@@ -319,31 +319,13 @@ end
 
 ## Tuples and records
 
-A tuple is `(a, b)` with two or more items. `()` is the unit value, and `(x)` only groups; `(x,)` is `E0108`.
-A tuple prints its items in order, and a string inside a tuple or record is shown in quotes.
-
-```kachel run
-pub fn main()
-  let pair = (1, "a")
-  let (n, s) = pair
-  print(pair)
-  print((s, n + 1))
-end
-```
-
-```output
-(1, "a")
-("a", 2)
-```
-
-A record is `{x = 1.0, y = 2.0}`, and `{x}` is short for `{x = x}`. Its fields print in alphabetical order, and
-`e.x` reads a field. A record type is structural: a function that reads `p.x` and `p.y` takes any record with those
-fields, and its type prints with a row variable `r`, as in `fn({x: float, y: float | r}) -> float`. A record literal is
-closed, so reading a field it does not have is `E0312`. A label appears once (`E0313`).
-
-`{e with x = v}` is a copy of `e` with `x` replaced; the field must exist and keep its type (`E0314`). In a `var`
-record, `r.x = v` and `r.x += v` replace a field; on a `let` that is `E0203`. A `let` pattern destructures a tuple,
-`let (a, b) = pair`, or a record, `let {x, y = yy} = p`, which matches any record with those fields.
+A tuple is `(a, b)` with two or more items; `()` is the unit value, `(x)` only groups, and `(x,)` is `E0108`. A record
+is `{x = 1.0, y = 2.0}`; `{x}` is `{x = x}`. Its fields print in alphabetical order and `e.x` reads one. A record type is
+structural: a function reading `p.x` and `p.y` takes any record with those fields, printed with a row variable:
+`fn({x: float, y: float | r}) -> float`. A record literal is closed (`E0312` for a missing field); a label appears once
+(`E0313`). `{e with x = v}` copies `e` with `x` replaced (`E0314` if the field is missing or changes type). In a `var`,
+`r.x = v` and `r.x += v` replace a field; on a `let` that is `E0203`. A `let` pattern destructures: `let (a, b) = pair`,
+or `let {x, y = yy} = p` for any record with those fields.
 
 ```kachel run
 fn norm(p)
@@ -351,6 +333,10 @@ fn norm(p)
 end
 
 pub fn main()
+  let pair = (1, "a")
+  let (n, s) = pair
+  print(pair)
+  print((s, n + 1))
   let p = {x = 3.0, y = 4.0, label = "p"}
   print(norm(p))
   print(p)
@@ -363,6 +349,8 @@ end
 ```
 
 ```output
+(1, "a")
+("a", 2)
 25.0
 {label = "p", x = 3.0, y = 4.0}
 {label = "p", x = 0.0, y = 4.0}
@@ -387,13 +375,11 @@ end
 
 ## Enums and match
 
-An enum lists its variants, each with an optional payload of positional fields. Its type parameters are lower-case
-names in brackets: `enum Tree[a]`. A variant without a payload is a value; a variant with one is a function that
-builds it. An enum is nominal: two enums with the same shape are different types. A type with parameters is written
-`Tree[int]` in an annotation; the number of arguments must match (`E0315`), and an unknown type name is `E0215`.
-Enum types can be recursive. A bare variant name must be unique among the enums of its package (otherwise `E0213`;
-the fix writes `Tree.Leaf`). `Enum.Variant` names a variant of that enum (`E0214` when it has none), and
-`pkg.Variant` names a variant of an imported package.
+An enum lists variants, each with optional positional payload fields; its parameters are lower-case names in brackets
+(`enum Tree[a]`). A variant without payload is a value, one with payload a function that builds it. Enums are nominal
+and may be recursive; `Tree[int]` is an annotation with a type argument (wrong count: `E0315`). An unknown type name is
+`E0215`. A bare variant name must be unique among the enums of its package (`E0213`; fix: `Tree.Leaf`). `Enum.Variant`
+names a variant of that enum (`E0214` if none); `pkg.Variant` one of an imported package.
 
 ```kachel run
 enum Shape
@@ -432,13 +418,15 @@ Rect(2.0, 3.0)
 Some(Leaf)
 ```
 
-`Option[a]` (`Some(a)`, `None`) and `Result[a, e]` (`Ok(a)`, `Err(e)`) are in the prelude, which every package sees
-without an import. A variant of your own package shadows a prelude variant of the same name.
+`Option[a]` (`Some`, `None`) and `Result[a, e]` (`Ok`, `Err`) are in the prelude, visible without import; a variant of
+your own package shadows a prelude variant of the same name.
 
-`match` tries its arms in order and gives the value of the first one that matches. An arm is a pattern, an optional
-`if` guard and `=>` with one expression. A pattern is `_`, a name (which binds the value), an int, string or bool
-literal, a tuple, a record, or a variant with a pattern for each payload field. A guard can use the names the pattern
-binds. A float literal is not a pattern (`E0404`).
+`match` gives the value of the first arm that matches. An arm is a pattern, an optional `if` guard and `=>` with one
+expression. A pattern is `_`, a name (binds), an int, string or bool literal, a tuple, a record, or a variant with a
+sub-pattern per payload field. A float literal is not a pattern (`E0404`). Every arm has the same type. The match must
+cover every value: an unguarded arm must cover what it matches, else `E0401`. The message names a missing value, such
+as `Rect(_, _)`; several missing values are listed in a note (up to three). Types with infinitely many values (`int`,
+`string`) need a `_` or name arm; a guarded arm does not count for coverage.
 
 ```kachel run
 fn classify(n: int): string
@@ -462,12 +450,6 @@ negative
 zero
 ```
 
-Every arm must give the same type. A `match` must cover every value of its scrutinee: an arm without a guard must
-cover what it matches, otherwise the program is rejected with `E0401`. The message gives a missing value, such as
-`Rect(_, _)`, where `_` stands for any part; when several values are missing, a note lists up to three. A type with
-infinitely many values, such as `int` or `string`, needs an arm that is `_` or a name. A guarded arm does not count
-towards coverage.
-
 ```kachel error=E0401
 enum Shape
   Circle(float)
@@ -481,7 +463,7 @@ fn area(s: Shape): float
 end
 ```
 
-An arm that no value can reach is the warning `W0001`; it does not stop the program, and `kachel check` exits with 0.
+An arm no value can reach is the warning `W0001`; `kachel check` still exits 0.
 
 ```kachel error=W0001
 pub fn main()
@@ -493,47 +475,33 @@ pub fn main()
 end
 ```
 
-A `let` binds a pattern that must match every value. A pattern that can fail, such as `Some(x)`, needs `match` (`E0402`).
-A variant pattern gives one sub-pattern per payload field (`E0403`).
+A `let` binds a pattern that must match every value: a refutable one such as `Some(x)` needs `match` (`E0402`). A
+variant pattern gives one sub-pattern per payload field (`E0403`).
 
 ## Constraints, comparisons and show
 
-There are no user-defined type classes. A type variable carries one of the constraints `num`, `eq`, `ord`, `hash` and `serde`;
-the compiler derives them from the operators. `num` is `+ - * / %` and unary `-`, `eq` is `==` and `!=`, `ord` is
-`< <= > >=`, and `hash` is for the keys of a `Map`. Every type has `show`, so `print`, `show` and interpolation take
-any value. A function's type shows its constraints after `where`.
+There are no user-defined type classes. A type variable carries the constraints `num` (`+ - * / %`, unary `-`), `eq`
+(`== !=`), `ord` (`< <= > >=`) and `hash` (keys of a `Map`), derived from the operators. Every type has `show`. A
+function type shows its constraints after `where`, as in `fn(a, a) -> a where ord a`.
+
+`eq` and `ord` follow the structure of a value: tuples compare items in order, enums by declaration order of variants
+and then payloads. A record has `==` but no `<`, and so has `()`. Comparing two functions is `E0316`, also inside a
+record or enum; a comparison whose type is not known yet is ambiguous (`E0317`, as in `None == None`).
 
 ```kachel run
 fn larger(a, b)
   if a > b then a else b end
 end
 
-pub fn main()
-  print(larger(3, 7))
-  print(larger("pear", "apple"))
-  print(larger(false, true))
-end
-```
-
-```output
-7
-pear
-true
-```
-
-Messages show the constraints of a function's type, as in `fn(a, a) -> a where ord a`.
-
-`eq` and `ord` follow the structure of a value. A tuple compares its items in order. An enum compares its variants in
-declaration order, and two values of one variant compare their payloads in order. A record has `==` but no `<`, and
-`()` has `==` but no `<`. Comparing two functions is `E0316`, also inside a record or an enum.
-
-```kachel run
 enum Tree
   Leaf
   Node(left: Tree, value: string, right: Tree)
 end
 
 pub fn main()
+  print(larger(3, 7))
+  print(larger("pear", "apple"))
+  print(larger(false, true))
   print((1, "a") < (1, "b"))
   print({x = 1, y = 2} == {y = 2, x = 1})
   print(Leaf < Node(Leaf, "a", Leaf))
@@ -542,6 +510,9 @@ end
 ```
 
 ```output
+7
+pear
+true
 true
 true
 true
@@ -559,11 +530,9 @@ pub fn main()
 end
 ```
 
-A comparison of two values whose type is not known is ambiguous (`E0317`, as in `None == None`); give one a type.
-
 Floats follow IEEE 754 for `==`: `NaN` is not equal to itself, also inside a tuple, record or variant, and `0.0 == -0.0`.
-For `<` and the other orders, floats are ordered by value: `-0.0` is below `0.0`, and every NaN is above every other
-float, `+inf` included, and equal to every other NaN. This refines the IEEE total order of SPEC 6.5; see ADR 0015.
+For `<` and the other orders, `-0.0` is below `0.0`, and every NaN is above every other float, `+inf` included, and
+equal to every other NaN (ADR 0015 refines SPEC 6.5).
 
 ```kachel run
 pub fn main()
@@ -584,22 +553,18 @@ true
 true
 ```
 
-`show` writes an `int` in decimal, a `float` as `print` shows it, a `bool` as `true` or `false`, and `()`. A string
-is shown as it is at the top level, and in double quotes with `\n`, `\t`, `\\` and `\"` escaped inside a tuple,
-record or variant. A tuple is `(1, "a")`, a record `{x = 1.0, y = 2.0}` with its fields in label order, a variant
-`Some(1)` or `None`, and a function `<fn>`.
+`show` writes an `int` in decimal, a `float` as `print` does, `true`/`false`, and `()`. A string is shown bare at the
+top level, and in double quotes with `\n`, `\t`, `\\` and `\"` escaped inside a tuple, record or variant. A tuple is
+`(1, "a")`, a record `{x = 1.0, y = 2.0}` in label order, a variant `Some(1)` or `None`, a function `<fn>`.
 
 ## Annotations, aliases and `kachel annotate`
 
-Every name that is introduced can carry a type: parameters, return types, `let`, `var` and lambda parameters. An
-annotation is checked when it is present and never required; a missing annotation is never a warning. `pub` functions
-should be annotated, because the annotation is the contract other packages read; `kachel annotate --pub` writes the
-inferred one.
-
-Types in annotations: `int`, `float`, `bool`, `string`, `()`, tuples `(int, string)`, records `{x: float, y: float}`,
-open records `{x: float | r}` (at least field `x`), functions `fn(int) -> int`, enums `Option[int]` and `shapes.Shape`,
-aliases, and lower-case type variables such as `a`. A function can constrain its type variables after the return type
-with `where`, using the constraints of the previous section.
+Parameters, return types, `let`, `var` and lambda parameters may carry a type. An annotation is checked when present
+and never required; a missing one is never a warning. `pub` functions should be annotated, since the annotation is the
+contract other packages read. Types: `int`, `float`, `bool`, `string`, `()`, tuples `(int, string)`, records
+`{x: float, y: float}`, open records `{x: float | r}` (at least field `x`), functions `fn(int) -> int`, enums
+`Option[int]` and `shapes.Shape`, aliases, and lower-case type variables such as `a`. A function constrains its type
+variables after the return type with `where`.
 
 ```kachel run
 type Point = {x: float, y: float}
@@ -638,10 +603,9 @@ end
 ("s", 1)
 ```
 
-A lower-case type variable in an annotation belongs to the top-level item that contains it. Inside that item it is
-rigid: it stands for any type, so the body may not use it as a particular type. A function whose parameters and
-return type are all annotated has its declared type before inference, so it can call itself at another type (`wrap`
-above). Without the annotations `wrap` would be an infinite type.
+A lower-case type variable in an annotation belongs to the top-level item containing it and is rigid there: the body may
+not use it as a particular type. A function whose parameters and return type are all annotated has its declared type
+before inference, so it may call itself at another type (`wrap`); without the annotations `wrap` is an infinite type.
 
 ```kachel error=E0318
 fn first(x: a): a
@@ -649,7 +613,7 @@ fn first(x: a): a
 end
 ```
 
-A rigid variable is not compared or added unless its `where` clause says so (`E0319`). The fix adds the constraint:
+A rigid variable is not compared or added unless its `where` clause says so (`E0319`):
 
 ```kachel error=E0319
 fn max2(a: a, b: a): a
@@ -657,18 +621,17 @@ fn max2(a: a, b: a): a
 end
 ```
 
-A local `let` with a lower-case variable in its annotation shares the variable with the item: the annotation
-`let f: fn(a) -> a` makes `f` rigid in its function. Annotate the function instead.
+A local `let` with a lower-case variable in its annotation shares the variable with the item: `let f: fn(a) -> a`
+makes `f` rigid in its function. Annotate the function instead.
 
-**Aliases.** `type Name[params] = type` names a type. An alias is structural: `Point` and the record it stands for are
-the same type, and `pub type` makes it visible to other packages as `pkg.Point`. Messages print the alias name when the
-annotation wrote it. An alias cannot refer to itself, directly or through other aliases (`E0216`); recursive data is an enum.
+**Aliases.** `type Name[params] = type` names a type; it is structural (`Point` is the record it stands for), and
+`pub type` exports it as `pkg.Point`. Messages print the alias name when the annotation wrote it. An alias cannot refer
+to itself, directly or through others (`E0216`); recursive data is an enum.
 
-**`kachel annotate PATH [--pub] [--dry-run] [--json]`** inserts the inferred signature of every function that lacks a
-parameter or return annotation. Existing annotations stay. Type variables are named `a`, `b`, ..., row variables `r`,
-`r2`, ..., and the new `where` clause follows the return type. A package with errors is not changed; `--pub` only
-annotates `pub` functions, and `--dry-run --json` lists the edits without writing (`kachel annotate --pub --dry-run
---json shapes/`).
+**`kachel annotate PATH [--pub] [--dry-run] [--json]`** inserts the inferred signature of each function lacking a
+parameter or return annotation; existing annotations stay. Type variables are named `a`, `b`, ..., row variables `r`,
+`r2`, ..., and the `where` clause follows the return type. A package with errors is not changed; `--pub` only annotates
+`pub` functions; `--dry-run --json` lists the edits without writing.
 
 ```kachel run
 fn add(a, b) a + b end
@@ -688,23 +651,23 @@ end
 
 ## Arrays, ranges, maps and `for`
 
-`[a]` is an array, written `[1, 2, 3]`, or `[]` for the empty array (its element type comes from its use). `xs[i]` is
-the element at the 0-based index `i`; an index below 0, or `len(xs)` or more, panics with `E0503`. The built-ins are
-`len(xs)`, `append(xs, v)` (a new array with `v` at the end) and `range(a, b)`, the `Range` of the ints from `a` up to,
-not including, `b`. Arrays compare with `==`, are ordered lexicographically with `<` and are hashable when their
-elements are; they show as `[1, 2]`. A `Range` compares with `==`, but is not ordered; it shows as `range(0, 3)`.
+`[a]` is an array (`[1, 2, 3]`, or `[]` whose element type comes from its use). `xs[i]` is the element at the 0-based
+index `i`; an index below 0 or at least `len(xs)` panics with `E0503`. Built-ins: `len(xs)`, `append(xs, v)` (a new
+array), and `range(a, b)`, the `Range` of ints from `a` up to, not including, `b`. Arrays compare with `==`, order
+lexicographically with `<`, are hashable when their elements are, and show as `[1, 2]`. A `Range` compares with `==` but
+is not ordered; it shows as `range(0, 3)`.
 
-`Map[k, v]` maps keys to values. Its keys need `hash`: a `float` key is `E0310`. There is no literal syntax; build a map
-with `std/map`. Two maps are equal when they have the same keys with equal values, whatever their order. A map is not
-ordered and not hashable. It shows as `map{1: "a", 2: "b"}`, or `map{}`. Its entries keep their insertion order:
-updating a key keeps its place, and removing a key and inserting it again puts it last.
+`Map[k, v]` maps keys to values; keys need `hash` (a `float` key is `E0310`). There is no literal: build a map with
+`std/map`. Maps are equal when they have the same keys with equal values, in any order; they are not ordered or
+hashable. A map shows as `map{1: "a", 2: "b"}` or `map{}`, and keeps insertion order: an update keeps the place, a
+remove followed by an insert puts the key last.
 
-`for pattern in e do ... end` runs the body once for each element: an array gives its elements, a `Range` its ints, a
-`Map[k, v]` the pairs `(k, v)` in insertion order. `break` and `continue` work as in `while`. The pattern is
-irrefutable, as in a `let`. An iterable whose type is not known yet is taken to be an array; any other type is `E0320`.
+`for pattern in e do ... end` runs the body for each element: an array its elements, a `Range` its ints, a `Map[k, v]`
+the pairs `(k, v)` in insertion order. `break` and `continue` work as in `while`; the pattern is irrefutable. An
+iterable of unknown type is taken as an array; any other non-iterable is `E0320`.
 
-A `var` can be assigned through its indexes and fields: `grid[y][x] = 0`, `r.items[0] += 1`. The variable then holds an
-updated copy. Assigning to a place below a `let` is `E0203`, with the fix to use `var`.
+A `var` can be assigned through indexes and fields (`grid[y][x] = 0`, `r.items[0] += 1`); assigning below a `let` is
+`E0203`.
 
 ```kachel run
 import "std/array"
@@ -755,11 +718,6 @@ pub fn main()
   end
 end
 ```
-
-`std/array` (`import "std/array"`) has `get(xs, i): Option[a]`, `set(xs, i, v): [a]` (`E0503` when out of bounds),
-`insert(xs, i, v): [a]` (`i` may equal the length), `remove(xs, i): [a]` (`E0503` when out of bounds) and
-`repeat(v, n): [a]`. `std/map` (`import "std/map"`) has `new()`, `from(pairs)`, `get`, `has`, `insert`, `remove`, `len`,
-`keys` and `values`; each needs `hash k`, and the map is always the first argument.
 
 ## Option, Result, pipes, panics and tests
 
