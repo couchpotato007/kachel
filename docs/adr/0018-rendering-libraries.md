@@ -1,6 +1,6 @@
 # 0018: Rendering libraries for M2
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: proposed (decided by Claude, for review) · Superseded by ADR 0037 from M4 on (GPU rendering with wgpu only).
 
 ## Context
 SPEC section 10.5 renders M2 on the CPU into `wl_shm` buffers, with the same rasterizer that `kachel render` uses

@@ -16,6 +16,7 @@ devshell). A final review fixed 16 defects (released signal cells, cancelled tim
 sources, zero sizes, failed scopes, fractional scale, inspector timeouts and limits, ...). `docs/LANGUAGE.md` covers
 M1 and M2 in 998 lines. Known gaps are listed in the closing comments of #16 and its tickets.
 - ADRs 0018–0034 were proposed by Claude during M2, for review (0033 is a draft for M4: styles as typed utilities).
+- ADRs 0035–0038 were decided by the user for M3 and later (see below).
 
 M1 (issue #1, tickets #2–#15):
 M1 (the language without UI, issue #1, tickets #2–#15) is done on the integration branch `m1-language`: lexer,
@@ -27,7 +28,7 @@ unresolved variant patterns, E0005 for unreadable files, full-range `for`, `str.
 are listed in the closing comment of #1. The test suite is `nix develop -c cargo test` (golden tests
 at the CLI seam under `tests/golden/`, LANGUAGE.md blocks, annotate round trip, registry coverage). A sample program
 lives in `tests/golden/run/sample_shell/`.
-- `docs/SPEC.md`: normative for M1 and M2, provisional for later milestones.
+- `docs/SPEC.md`: normative for M1, M2 and M3, provisional for later milestones.
 - `docs/adr/`: 0001–0010 accepted by the user; 0011–0017 proposed by Claude during M1, for review:
   0011 closures cannot assign to captures, 0012 package loading details, 0013 `(`/`[` at line start never continue
   a call, 0014 enum and match details, 0015 constraint details (float order), 0016 annotations and `annotate`,
@@ -60,11 +61,21 @@ Status: proposed (decided by Claude, for review).
 - Hot reload keeps a component's state if position, name, and the state's name and type are unchanged.
 - Inspector socket at `$XDG_RUNTIME_DIR/kachel/<pid>.sock`, JSON-RPC 2.0.
 
+## M3 specified
+M3 "Speed" was settled with the user in a grilling session (2026-12-19): spec issue #34, tickets #51–#74 (milestone
+M3, native "blocked by" dependencies). Decisions: ADR 0035 (the JIT: whole language, monomorphization with an
+instance cache, Perceus in stages, identical panics, guaranteed tail calls, stack limit, overflow checks always on, no
+disk cache, hot reload with reference-counted code), ADR 0036 (one runtime value layout `kachel-rt` for both
+backends), ADR 0037 (from M4: wgpu only, headless on lavapipe; supersedes ADR 0018), ADR 0038 (headless first), and an
+amendment to ADR 0003 (the interpreter stays only as the oracle). SPEC sections 2, 7, 10.5, 11.3 and 13 were updated:
+the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later milestones moved by one.
+
 ## Next
-1. Review by the user: ADRs 0011–0017 (M1) and 0018–0034 (M2); then merge `m2-first-bar` into `main`.
-2. M3 (Cranelift JIT, `docs/SPEC.md` section 13): write its spec issue and tickets.
-3. Small follow-ups from M2 that fit anywhere: main-axis alignment/spacer for Row and Column (a right-aligned clock;
-   see ADR 0033), runnable LANGUAGE.md examples for `std/proc`, `time.after` and `kachel/niri`.
+1. Review by the user: ADRs 0011–0017 (M1) and 0018–0034 (M2), at least 0011, 0014, 0015, 0017, 0024 and 0028 before
+   M3 starts; then merge `m2-first-bar` into `main`.
+2. M3: start with #51 (tracer bullet), strictly one ticket after another.
+3. Small follow-ups from M2: runnable LANGUAGE.md examples for `std/proc`, `time.after` and `kachel/niri`
+   (main-axis alignment and spacers moved into M4).
 
 ## Open questions
 See `docs/SPEC.md` section 14.
