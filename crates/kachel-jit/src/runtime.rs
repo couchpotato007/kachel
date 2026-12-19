@@ -1,0 +1,119 @@
+//! The state the compiled code shares with Rust, and the helpers it calls (ADR 0039).
+//!
+//! Compiled code receives a pointer to a `JitCtx` as its hidden first argument. It reads `panicking` at offset 0 after
+//! every call and reads the global values through `globals`. A panic is recorded by `kachel_jit_panic`, and every caller
+//! on the way out adds its frame by `kachel_jit_push_frame`, so the stack of a panic is built exactly as the
+//! interpreter builds it (`kachel_ir::Panic`).
+
+use kachel_diag::Span;
+use kachel_ir::{Frame, Panic};
+use std::io::Write;
+
+/// The site of a panic in compiled code: what `kachel_jit_panic` records, indexed by the id the code passes.
+pub(crate) struct PanicSite {
+    pub code: &'static str,
+    pub message: String,
+    /// The function the panic is in: frame 0 of the stack.
+    pub function: String,
+    pub file: String,
+    pub span: Span,
+}
+
+/// The call site of a function that may panic: the frame `kachel_jit_push_frame` adds (the caller at the call).
+pub(crate) struct FrameSite {
+    pub function: String,
+    pub file: String,
+    pub span: Span,
+    /// The callee has no source location (an intrinsic of the standard library): its own panic is reported at this call,
+    /// and its frame is left out (the same rule as the interpreter).
+    pub callee_intrinsic: bool,
+}
+
+/// The tables of one compiled program. The code refers to them by index.
+#[derive(Default)]
+pub(crate) struct Tables {
+    pub sites: Vec<PanicSite>,
+    pub frames: Vec<FrameSite>,
+}
+
+/// The context of one run of the program. Its address is the first argument of every compiled function.
+#[repr(C)]
+pub(crate) struct JitCtx<'a> {
+    /// Set to 1 when a panic is pending. Must stay at offset 0: the code loads it after every call.
+    pub panicking: u8,
+    /// The values of the top-level lets, one `i64` each (a `bool` is 0 or 1).
+    pub globals: *mut i64,
+    pub out: &'a mut dyn Write,
+    pub tables: &'a Tables,
+    /// The panic that is pending while `panicking` is set.
+    pub pending: Option<Panic>,
+}
+
+impl JitCtx<'_> {
+    /// The pending panic. Only called when `panicking` is set, which a panic site does after it records the panic.
+    pub fn take_panic(&mut self) -> Panic {
+        self.panicking = 0;
+        self.pending.take().expect("a set panic flag has a pending panic")
+    }
+}
+
+/// The context as the helpers see it. The lifetime is erased: the context lives for the whole run that passes it, and
+/// the helpers only run during that run.
+///
+/// # Safety
+/// `ctx` must point to a live `JitCtx` created by `Compiled::run`, which is the only caller of compiled code.
+unsafe fn context<'c>(ctx: *mut u8) -> &'c mut JitCtx<'static> {
+    unsafe { &mut *(ctx as *mut JitCtx<'static>) }
+}
+
+/// Records the panic of site `site` and raises the flag. The compiled code returns right after the call.
+pub(crate) extern "C" fn kachel_jit_panic(ctx: *mut u8, site: u32) {
+    // SAFETY: called by compiled code with the context of the running `Compiled::run`.
+    let ctx = unsafe { context(ctx) };
+    let site = &ctx.tables.sites[site as usize];
+    let span = site.span.clone();
+    ctx.pending = Some(Panic {
+        code: site.code,
+        message: site.message.clone(),
+        file: site.file.clone(),
+        span: span.clone(),
+        stack: vec![Frame {
+            function: site.function.clone(),
+            file: site.file.clone(),
+            span,
+        }],
+    });
+    ctx.panicking = 1;
+}
+
+/// Adds the frame of call site `frame` to the pending panic, as the caller returns it.
+pub(crate) extern "C" fn kachel_jit_push_frame(ctx: *mut u8, frame: u32) {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let site = &ctx.tables.frames[frame as usize];
+    let panic = ctx.pending.as_mut().expect("a frame is pushed while a panic is pending");
+    if site.callee_intrinsic && panic.stack.len() == 1 {
+        panic.stack.clear();
+        panic.file = site.file.clone();
+        panic.span = site.span.clone();
+    }
+    panic.stack.push(Frame {
+        function: site.function.clone(),
+        file: site.file.clone(),
+        span: site.span.clone(),
+    });
+}
+
+/// `print` of an int: the number and a line break, as the interpreter writes it.
+pub(crate) extern "C" fn kachel_jit_print_int(ctx: *mut u8, value: i64) {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let _ = writeln!(ctx.out, "{value}");
+}
+
+/// `print` of a bool (0 or 1): `true` or `false` and a line break, as the interpreter writes it.
+pub(crate) extern "C" fn kachel_jit_print_bool(ctx: *mut u8, value: i8) {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let _ = writeln!(ctx.out, "{}", value != 0);
+}

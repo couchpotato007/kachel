@@ -676,8 +676,6 @@ dependencies = [
  "cranelift-native",
  "kachel-diag",
  "kachel-ir",
- "kachel-sema",
- "kachel-syntax",
 ]
 
 [[package]]

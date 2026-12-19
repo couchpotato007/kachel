@@ -1,19 +1,31 @@
-//! The Cranelift JIT of Kachel (ADR 0035, ADR 0039). It compiles the typed IR of `kachel_ir::Program` to machine code
-//! and runs it. Programs or constructs outside the supported subset are refused with `JitError::Unsupported` before
-//! anything runs.
+//! The Cranelift JIT of Kachel (ADR 0035, ADR 0039). It compiles the typed IR of `kachel_ir::Program` to machine code and
+//! runs it. A program, or a construct, outside the supported subset is refused with `JitError::Unsupported` before
+//! anything runs: compilation covers everything reached from the initializers and the entry, and only then does code run.
+//!
+//! Crate layout: `lower` turns IR into Cranelift IR (one function at a time, with the entry shims), `runtime` holds the
+//! context and the helpers the code calls. Kachel functions use the `tail` calling convention and take the context as
+//! their first argument; Rust calls them only through the SystemV shims generated for each entry point.
+
+mod lower;
+mod runtime;
 
 use kachel_diag::Span;
 use kachel_ir::{FnId, Panic, Program};
+use runtime::{JitCtx, Tables};
+use cranelift_jit::JITModule;
+use std::collections::HashMap;
 use std::io::Write;
 
 /// Why the JIT did not run a program: a runtime panic of the program, or a construct it does not compile yet.
 #[derive(Debug)]
 pub enum JitError {
     Panic(Panic),
+    /// `what` names the construct; `file` and `span` locate it.
     Unsupported { what: String, file: String, span: Span },
 }
 
-/// Runs `main` of the program, after the initializers of its top-level lets (the JIT counterpart of `kachel_ir::run`).
+/// Runs `main` of the program after the initializers of its top-level lets: the JIT counterpart of `kachel_ir::run`.
+/// A program without `main` does nothing (the CLI reports the missing `main` before it gets here).
 pub fn run(program: &Program, out: &mut dyn Write) -> Result<(), JitError> {
     let Some(main) = program.main else {
         return Ok(());
@@ -21,31 +33,275 @@ pub fn run(program: &Program, out: &mut dyn Write) -> Result<(), JitError> {
     run_entry(program, main, out)
 }
 
-/// Runs `entry` (a test function) after the initializers of the top-level lets.
+/// Runs the function `entry` (a test, or `main`) after the initializers of the top-level lets.
 pub fn run_entry(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), JitError> {
     let compiled = Compiled::compile(program, &[entry])?;
     compiled.run(entry, out).map_err(JitError::Panic)
 }
 
-/// The compiled program: every function reached from the initializers and the given entries.
+/// A compiled program: the initializers and every function reached from them and from the entries given to `compile`.
 pub struct Compiled {
-    _private: (),
+    /// Owns the machine code; the shims below point into it.
+    _module: JITModule,
+    tables: Tables,
+    global_count: usize,
+    /// The initializers that run, in order: (global index, the entry shim of the function that computes it).
+    inits: Vec<(usize, *const u8)>,
+    /// The entry shim of each entry point, by function.
+    shims: HashMap<FnId, *const u8>,
 }
 
 impl Compiled {
     /// Compiles everything reached from the initializers and `entries`. Nothing runs here.
     pub fn compile(program: &Program, entries: &[FnId]) -> Result<Compiled, JitError> {
-        let _ = (program, entries);
-        Err(JitError::Unsupported {
-            what: "every construct (the JIT has no lowering yet)".into(),
-            file: String::new(),
-            span: kachel_diag::span_of("", 0..0),
+        let product = lower::compile(program, entries)?;
+        Ok(Compiled {
+            _module: product.module,
+            tables: product.tables,
+            global_count: program.global_count,
+            inits: product.inits,
+            shims: product.shims,
         })
     }
 
-    /// Runs the initializers, then `entry`, writing the program output to `out`.
+    /// Runs the initializers, then the entry `entry` (one of the entries given to `compile`), writing the program output
+    /// to `out`. Each run starts with fresh globals.
     pub fn run(&self, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
-        let _ = (entry, out);
-        unreachable!("compile never returns a value yet")
+        let mut globals = vec![0i64; self.global_count];
+        let mut ctx = JitCtx {
+            panicking: 0,
+            globals: globals.as_mut_ptr(),
+            out,
+            tables: &self.tables,
+            pending: None,
+        };
+        let ctx_ptr = &mut ctx as *mut JitCtx<'_> as *mut u8;
+        let globals_ptr = ctx.globals;
+        for &(global, shim) in &self.inits {
+            let value = call_shim(shim, ctx_ptr);
+            if ctx.panicking != 0 {
+                return Err(ctx.take_panic());
+            }
+            // SAFETY: `global` is below `global_count`, the length of `globals`, which outlives the run.
+            unsafe { *globals_ptr.add(global) = value };
+        }
+        let shim = *self.shims.get(&entry).expect("the entry was given to compile");
+        call_shim(shim, ctx_ptr);
+        if ctx.panicking != 0 {
+            return Err(ctx.take_panic());
+        }
+        Ok(())
+    }
+}
+
+/// Calls the entry shim `shim` with the context. The shim returns the value of the function as an `i64` (0 for unit).
+fn call_shim(shim: *const u8, ctx: *mut u8) -> i64 {
+    // SAFETY: `shim` is the address of a function the module compiled with this signature (see `lower::Shim`).
+    let function: extern "C" fn(*mut u8) -> i64 = unsafe { std::mem::transmute(shim) };
+    function(ctx)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Programs built as IR, run on the JIT and on the interpreter: the output and the panic must agree.
+    use super::*;
+    use kachel_ir::{BinOp, Builtin, Expr, ExprKind, Function, Stmt, Ty};
+
+    fn span() -> Span {
+        kachel_diag::span_of("", 0..0)
+    }
+
+    fn expr(ty: Ty, kind: ExprKind) -> Expr {
+        Expr { ty, span: span(), kind }
+    }
+
+    fn int(n: i64) -> Expr {
+        expr(Ty::Int, ExprKind::Int(n))
+    }
+
+    fn binary(op: BinOp, ty: Ty, lhs: Expr, rhs: Expr) -> Expr {
+        expr(
+            ty,
+            ExprKind::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            },
+        )
+    }
+
+    fn print(arg: Expr) -> Expr {
+        let callee = expr(Ty::Unit, ExprKind::Builtin(Builtin::Print));
+        expr(
+            Ty::Unit,
+            ExprKind::Call {
+                callee: Box::new(callee),
+                args: vec![arg],
+            },
+        )
+    }
+
+    fn call(function: FnId, ty: Ty, args: Vec<Expr>) -> Expr {
+        let callee = expr(Ty::Unit, ExprKind::Function(function));
+        expr(
+            ty,
+            ExprKind::Call {
+                callee: Box::new(callee),
+                args,
+            },
+        )
+    }
+
+    fn block(stmts: Vec<Stmt>, tail: Option<Expr>) -> Expr {
+        expr(
+            tail.as_ref().map_or(Ty::Unit, |t| t.ty.clone()),
+            ExprKind::Block {
+                stmts,
+                tail: tail.map(Box::new),
+            },
+        )
+    }
+
+    fn function(name: &str, params: usize, ret: Ty, body: Expr) -> Function {
+        let mut body = body;
+        body.ty = ret;
+        Function {
+            name: name.into(),
+            file: "t.kl".into(),
+            params,
+            slots: params,
+            captures: Vec::new(),
+            body,
+        }
+    }
+
+    fn program(functions: Vec<Function>, main: FnId) -> Program {
+        Program {
+            functions,
+            global_count: 0,
+            inits: Vec::new(),
+            main: Some(main),
+            enums: Vec::new(),
+            tests: Vec::new(),
+            components: Vec::new(),
+            sources: Vec::new(),
+        }
+    }
+
+    /// Runs `program` on both backends and checks that the output and the outcome agree; returns the outcome.
+    fn agree(program: &Program) -> Result<String, Panic> {
+        let mut jit_out = Vec::new();
+        let jit = run(program, &mut jit_out);
+        let mut interp_out = Vec::new();
+        let interp = kachel_ir::run(program, program.main.expect("a test program has main"), &mut interp_out);
+        assert_eq!(jit_out, interp_out, "the output of the JIT and the interpreter");
+        match (jit, interp) {
+            (Ok(()), Ok(())) => Ok(String::from_utf8(jit_out).expect("the output is text")),
+            (Err(JitError::Panic(a)), Err(b)) => {
+                assert_eq!(a, b, "the panic of the JIT and the interpreter");
+                Err(a)
+            }
+            (jit, interp) => panic!("the JIT gave {jit:?}, the interpreter {interp:?}"),
+        }
+    }
+
+    #[test]
+    fn the_panic_flag_is_the_first_field_of_the_context() {
+        assert_eq!(std::mem::offset_of!(runtime::JitCtx<'static>, panicking), 0);
+    }
+
+    #[test]
+    fn integer_arithmetic_and_print() {
+        // print((7 - 10) * 3), print(-7 / 2), print(-7 % 2), print(i64::MIN % -1)
+        let minus_seven = expr(Ty::Int, ExprKind::Neg(Box::new(int(7))));
+        let body = block(
+            vec![
+                Stmt::Expr(print(binary(
+                    BinOp::Mul,
+                    Ty::Int,
+                    binary(BinOp::Sub, Ty::Int, int(7), int(10)),
+                    int(3),
+                ))),
+                Stmt::Expr(print(binary(BinOp::Div, Ty::Int, minus_seven.clone(), int(2)))),
+                Stmt::Expr(print(binary(BinOp::Rem, Ty::Int, minus_seven, int(2)))),
+                Stmt::Expr(print(binary(BinOp::Rem, Ty::Int, int(i64::MIN), int(-1)))),
+            ],
+            None,
+        );
+        let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
+        assert_eq!(out.as_deref(), Ok("-9\n-3\n-1\n0\n"));
+    }
+
+    #[test]
+    fn short_circuit_and_comparisons() {
+        // print(false and 1 / 0 == 0), print(true or 1 / 0 == 0), print(2 <= 2 and not (3 > 4))
+        let div_zero = || binary(BinOp::Div, Ty::Int, int(1), int(0));
+        let body = block(
+            vec![
+                Stmt::Expr(print(binary(
+                    BinOp::And,
+                    Ty::Bool,
+                    expr(Ty::Bool, ExprKind::Bool(false)),
+                    binary(BinOp::Eq, Ty::Bool, div_zero(), int(0)),
+                ))),
+                Stmt::Expr(print(binary(
+                    BinOp::Or,
+                    Ty::Bool,
+                    expr(Ty::Bool, ExprKind::Bool(true)),
+                    binary(BinOp::Eq, Ty::Bool, div_zero(), int(0)),
+                ))),
+                Stmt::Expr(print(binary(
+                    BinOp::And,
+                    Ty::Bool,
+                    binary(BinOp::Le, Ty::Bool, int(2), int(2)),
+                    expr(Ty::Bool, ExprKind::Not(Box::new(binary(BinOp::Gt, Ty::Bool, int(3), int(4))))),
+                ))),
+            ],
+            None,
+        );
+        let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
+        assert_eq!(out.as_deref(), Ok("false\ntrue\ntrue\n"));
+    }
+
+    #[test]
+    fn overflow_in_a_callee_gives_the_interpreters_stack() {
+        // fn big(n) = i64::MAX + n; main prints big(1)
+        let add = binary(
+            BinOp::Add,
+            Ty::Int,
+            int(i64::MAX),
+            expr(Ty::Int, ExprKind::Local(0)),
+        );
+        let main = block(vec![Stmt::Expr(print(call(1, Ty::Int, vec![int(1)])))], None);
+        let functions = vec![function("main", 0, Ty::Unit, main), function("big", 1, Ty::Int, add)];
+        let panic = agree(&program(functions, 0)).expect_err("the addition overflows");
+        assert_eq!(panic.code, "E0501");
+        let functions: Vec<&str> = panic.stack.iter().map(|f| f.function.as_str()).collect();
+        assert_eq!(functions, ["big", "main"]);
+    }
+
+    #[test]
+    fn division_by_zero_is_e0502() {
+        let main = block(
+            vec![Stmt::Expr(print(binary(BinOp::Rem, Ty::Int, int(5), int(0))))],
+            None,
+        );
+        let panic = agree(&program(vec![function("main", 0, Ty::Unit, main)], 0)).expect_err("division by zero");
+        assert_eq!(panic.code, "E0502");
+        assert_eq!(panic.message, "division by zero");
+    }
+
+    #[test]
+    fn an_unsupported_construct_is_refused_before_anything_runs() {
+        // print("text") is a string: not compiled yet, so nothing is printed.
+        let text = expr(Ty::Str, ExprKind::Str(Vec::new()));
+        let main = block(vec![Stmt::Expr(print(text))], None);
+        let program = program(vec![function("main", 0, Ty::Unit, main)], 0);
+        let mut out = Vec::new();
+        match run(&program, &mut out) {
+            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("string"), "{what}"),
+            other => panic!("expected an unsupported construct, got {other:?}"),
+        }
+        assert!(out.is_empty());
     }
 }

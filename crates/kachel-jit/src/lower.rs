@@ -1,0 +1,794 @@
+//! Lowering of the typed IR to Cranelift IR (ADR 0039).
+//!
+//! Every reached function is compiled once with the `tail` calling convention: its first parameter is the context
+//! pointer, then one machine value per non-unit parameter; a non-unit result is its only return value. A call of a
+//! Kachel function is followed by a check of the panic flag: when it is set, the caller adds its frame and returns. A
+//! panic site records the panic and returns. Both paths are cold blocks.
+//!
+//! The value of an expression is `Out`: a machine value, unit (no value), or diverged (the control flow left the
+//! function, by `return` or a panic path, so the code after it is not emitted).
+
+use crate::runtime::{self, FrameSite, PanicSite, Tables};
+use crate::JitError;
+use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::{types, AbiParam, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, TrapCode, UserFuncName, Value};
+use cranelift_codegen::isa::CallConv;
+use cranelift_codegen::settings::{self, Configurable};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
+use kachel_diag::Span;
+use kachel_ir::{BinOp, Builtin, Expr, ExprKind, FnId, Function, Program, Stmt, Ty};
+use std::collections::HashMap;
+use std::mem::offset_of;
+
+/// What lowering produces: the module that owns the code, the tables of the panic sites, and the addresses of the shims.
+pub(crate) struct Product {
+    pub module: JITModule,
+    pub tables: Tables,
+    /// The initializers that run, in order: (global index, the shim of the function that computes it).
+    pub inits: Vec<(usize, *const u8)>,
+    /// The shim of each entry point (initializers and given entries).
+    pub shims: HashMap<FnId, *const u8>,
+}
+
+/// A declared Kachel function: its Cranelift id and the Kachel types of its parameters and result.
+#[derive(Clone)]
+struct Declared {
+    id: FuncId,
+    params: Vec<Ty>,
+    ret: Ty,
+}
+
+/// The whole compilation: the module, and the functions declared and still to compile.
+struct Unit<'p> {
+    program: &'p Program,
+    module: JITModule,
+    ptr: types::Type,
+    tables: Tables,
+    funcs: HashMap<FnId, Declared>,
+    pending: Vec<FnId>,
+    panic_fn: FuncId,
+    push_frame_fn: FuncId,
+    print_int_fn: FuncId,
+    print_bool_fn: FuncId,
+}
+
+/// Compiles the initializers of `program` and the functions reached from them and from `entries`.
+pub(crate) fn compile(program: &Program, entries: &[FnId]) -> Result<Product, JitError> {
+    if let Some(component) = program.components.first() {
+        let function = &program.functions[component.function];
+        return Err(unsupported(
+            format!("the component `{}` (a shell program)", component.name),
+            &function.file,
+            &function.body.span,
+        ));
+    }
+    // A source is read at each use and its initializer never runs (ADR 0027): it is not an initializer here.
+    let inits: Vec<(usize, FnId)> = program
+        .inits
+        .iter()
+        .copied()
+        .filter(|(global, _)| program.source_of(*global).is_none())
+        .collect();
+    let roots: Vec<FnId> = inits.iter().map(|(_, f)| *f).chain(entries.iter().copied()).collect();
+
+    let mut unit = Unit::new(program);
+    for &root in &roots {
+        unit.declare_root(root)?;
+    }
+    while let Some(fid) = unit.pending.pop() {
+        unit.compile_function(fid)?;
+    }
+    let mut shim_ids: HashMap<FnId, FuncId> = HashMap::new();
+    for &root in &roots {
+        if !shim_ids.contains_key(&root) {
+            let id = unit.shim(root)?;
+            shim_ids.insert(root, id);
+        }
+    }
+    unit.module
+        .finalize_definitions()
+        .unwrap_or_else(|e| panic!("the JIT cannot link its functions: {e}"));
+    let pointer = |module: &JITModule, id: FuncId| module.get_finalized_function(id);
+    let inits = inits.iter().map(|(g, f)| (*g, pointer(&unit.module, shim_ids[f]))).collect();
+    let shims = shim_ids.iter().map(|(f, id)| (*f, pointer(&unit.module, *id))).collect();
+    Ok(Product {
+        module: unit.module,
+        tables: unit.tables,
+        inits,
+        shims,
+    })
+}
+
+impl<'p> Unit<'p> {
+    fn new(program: &'p Program) -> Unit<'p> {
+        let mut flags = settings::builder();
+        flags.set("opt_level", "speed").expect("`opt_level` is a setting of Cranelift");
+        let isa = cranelift_native::builder()
+            .expect("the host architecture is supported by Cranelift")
+            .finish(settings::Flags::new(flags))
+            .expect("the host ISA is built with the default flags");
+        let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+        builder.symbol("kachel_jit_panic", runtime::kachel_jit_panic as *const u8);
+        builder.symbol("kachel_jit_push_frame", runtime::kachel_jit_push_frame as *const u8);
+        builder.symbol("kachel_jit_print_int", runtime::kachel_jit_print_int as *const u8);
+        builder.symbol("kachel_jit_print_bool", runtime::kachel_jit_print_bool as *const u8);
+        let mut module = JITModule::new(builder);
+        let ptr = module.target_config().pointer_type();
+        let panic_fn = declare_import(&mut module, "kachel_jit_panic", &[ptr, types::I32]);
+        let push_frame_fn = declare_import(&mut module, "kachel_jit_push_frame", &[ptr, types::I32]);
+        let print_int_fn = declare_import(&mut module, "kachel_jit_print_int", &[ptr, types::I64]);
+        let print_bool_fn = declare_import(&mut module, "kachel_jit_print_bool", &[ptr, types::I8]);
+        Unit {
+            program,
+            module,
+            ptr,
+            tables: Tables::default(),
+            funcs: HashMap::new(),
+            pending: Vec::new(),
+            panic_fn,
+            push_frame_fn,
+            print_int_fn,
+            print_bool_fn,
+        }
+    }
+
+    /// Declares an entry point: a function without parameters, as an initializer or an entry is.
+    fn declare_root(&mut self, fid: FnId) -> Result<(), JitError> {
+        if self.funcs.contains_key(&fid) {
+            return Ok(());
+        }
+        let function = &self.program.functions[fid];
+        let ret = function.body.ty.clone();
+        self.declare(fid, &[], &ret, &function.file, &function.body.span)?;
+        Ok(())
+    }
+
+    /// The Cranelift id of function `fid`, declared on its first call. The call site gives the types of the arguments.
+    fn callee(&mut self, fid: FnId, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<FuncId, JitError> {
+        if let Some(declared) = self.funcs.get(&fid) {
+            return Ok(declared.id);
+        }
+        self.declare(fid, params, ret, file, span)
+    }
+
+    fn declare(&mut self, fid: FnId, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<FuncId, JitError> {
+        let signature = self.signature(params, ret, file, span)?;
+        let name = format!("kachel_{fid}_{}", self.program.functions[fid].name);
+        let id = self
+            .module
+            .declare_function(&name, Linkage::Local, &signature)
+            .unwrap_or_else(|e| panic!("the JIT cannot declare {name}: {e}"));
+        self.funcs.insert(
+            fid,
+            Declared {
+                id,
+                params: params.to_vec(),
+                ret: ret.clone(),
+            },
+        );
+        self.pending.push(fid);
+        Ok(id)
+    }
+
+    fn signature(&self, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<Signature, JitError> {
+        let mut signature = Signature::new(CallConv::Tail);
+        signature.params.push(AbiParam::new(self.ptr));
+        for param in params {
+            if let Some(t) = machine_type(param, file, span)? {
+                signature.params.push(AbiParam::new(t));
+            }
+        }
+        if let Some(t) = machine_type(ret, file, span)? {
+            signature.returns.push(AbiParam::new(t));
+        }
+        Ok(signature)
+    }
+
+    fn compile_function(&mut self, fid: FnId) -> Result<(), JitError> {
+        let program = self.program;
+        let function = &program.functions[fid];
+        let declared = self.funcs[&fid].clone();
+        let signature = self.signature(&declared.params, &declared.ret, &function.file, &function.body.span)?;
+        let mut cl = self.module.make_context();
+        cl.func.signature = signature;
+        cl.func.name = UserFuncName::user(0, declared.id.as_u32());
+        let mut builder_ctx = FunctionBuilderContext::new();
+        {
+            let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
+            let compiler = FnCompiler::start(self, builder, function, &declared)?;
+            compiler.body(function, &declared)?;
+        }
+        self.module
+            .define_function(declared.id, &mut cl)
+            .unwrap_or_else(|e| panic!("the JIT cannot compile {}: {e}", function.name));
+        self.module.clear_context(&mut cl);
+        Ok(())
+    }
+
+    /// The shim of entry `fid`: a function with the SystemV calling convention that calls `fid` with the context and
+    /// returns its value as an `i64` (0 for unit). Rust calls only shims, because it cannot call `tail` functions.
+    fn shim(&mut self, fid: FnId) -> Result<FuncId, JitError> {
+        let declared = self.funcs[&fid].clone();
+        let mut signature = self.module.make_signature();
+        signature.params.push(AbiParam::new(self.ptr));
+        signature.returns.push(AbiParam::new(types::I64));
+        let name = format!("kachel_shim_{fid}");
+        let id = self
+            .module
+            .declare_function(&name, Linkage::Local, &signature)
+            .unwrap_or_else(|e| panic!("the JIT cannot declare {name}: {e}"));
+        let mut cl = self.module.make_context();
+        cl.func.signature = signature;
+        let mut builder_ctx = FunctionBuilderContext::new();
+        {
+            let mut b = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
+            let entry = b.create_block();
+            b.append_block_params_for_function_params(entry);
+            b.switch_to_block(entry);
+            let ctx = b.block_params(entry)[0];
+            let callee = self.module.declare_func_in_func(declared.id, b.func);
+            let inst = b.ins().call(callee, &[ctx]);
+            let value = match machine_repr(&declared.ret) {
+                Some(Some(t)) if t == types::I8 => {
+                    let result = b.inst_results(inst)[0];
+                    b.ins().uextend(types::I64, result)
+                }
+                Some(Some(_)) => b.inst_results(inst)[0],
+                _ => b.ins().iconst(types::I64, 0),
+            };
+            b.ins().return_(&[value]);
+            b.seal_all_blocks();
+            let config = self.module.target_config();
+            b.finalize(config);
+        }
+        self.module
+            .define_function(id, &mut cl)
+            .unwrap_or_else(|e| panic!("the JIT cannot compile {name}: {e}"));
+        self.module.clear_context(&mut cl);
+        Ok(id)
+    }
+}
+
+fn declare_import(module: &mut JITModule, name: &str, params: &[types::Type]) -> FuncId {
+    let mut signature = module.make_signature();
+    for &param in params {
+        signature.params.push(AbiParam::new(param));
+    }
+    module
+        .declare_function(name, Linkage::Import, &signature)
+        .unwrap_or_else(|e| panic!("the JIT cannot declare the helper {name}: {e}"))
+}
+
+/// The value of an expression.
+#[derive(Clone, Copy)]
+enum Out {
+    Value(Value),
+    Unit,
+    Diverged,
+}
+
+/// Compiles the body of one function.
+struct FnCompiler<'c, 'p, 'f> {
+    unit: &'c mut Unit<'p>,
+    b: FunctionBuilder<'f>,
+    function: &'p Function,
+    /// The context pointer: the first parameter of the function.
+    ctx: Value,
+    /// The machine type of the result, `None` for unit.
+    ret: Option<types::Type>,
+    vars: HashMap<(usize, types::Type), Variable>,
+}
+
+impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
+    /// Starts the entry block of `function`, binding the context and the parameters.
+    fn start(
+        unit: &'c mut Unit<'p>,
+        mut b: FunctionBuilder<'f>,
+        function: &'p Function,
+        declared: &Declared,
+    ) -> Result<FnCompiler<'c, 'p, 'f>, JitError> {
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let values = b.block_params(entry).to_vec();
+        let ret = machine_type(&declared.ret, &function.file, &function.body.span)?;
+        let mut compiler = FnCompiler {
+            unit,
+            b,
+            function,
+            ctx: values[0],
+            ret,
+            vars: HashMap::new(),
+        };
+        let mut next = 1;
+        for (slot, param) in declared.params.iter().enumerate() {
+            if let Some(t) = machine_type(param, &function.file, &function.body.span)? {
+                let var = compiler.var(slot, t);
+                compiler.b.def_var(var, values[next]);
+                next += 1;
+            }
+        }
+        Ok(compiler)
+    }
+
+    /// Compiles the body and finishes the function.
+    fn body(mut self, function: &'p Function, _declared: &Declared) -> Result<(), JitError> {
+        let out = self.expr(&function.body)?;
+        match out {
+            Out::Value(v) => {
+                self.b.ins().return_(&[v]);
+            }
+            Out::Unit => {
+                self.b.ins().return_(&[]);
+            }
+            Out::Diverged => {}
+        }
+        self.b.seal_all_blocks();
+        let config = self.unit.module.target_config();
+        self.b.finalize(config);
+        Ok(())
+    }
+
+    fn unsupported(&self, what: &str, span: &Span) -> JitError {
+        unsupported(what.to_string(), &self.function.file, span)
+    }
+
+    /// The Cranelift variable of local `slot` with machine type `t`. A slot holds values of one type at a time, so the
+    /// variable is keyed by the type too.
+    fn var(&mut self, slot: usize, t: types::Type) -> Variable {
+        if let Some(var) = self.vars.get(&(slot, t)) {
+            return *var;
+        }
+        let var = self.b.declare_var(t);
+        self.vars.insert((slot, t), var);
+        var
+    }
+
+    /// The value of `e` when it is a machine value: `None` when the control flow left before it.
+    fn value(&mut self, e: &Expr) -> Result<Option<Value>, JitError> {
+        match self.expr(e)? {
+            Out::Value(v) => Ok(Some(v)),
+            Out::Unit => unreachable!("sema checks that an operand has a value"),
+            Out::Diverged => Ok(None),
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) -> Result<Out, JitError> {
+        match &e.kind {
+            ExprKind::Int(n) => Ok(Out::Value(self.b.ins().iconst(types::I64, *n))),
+            ExprKind::Bool(v) => Ok(Out::Value(self.b.ins().iconst(types::I8, i64::from(*v)))),
+            ExprKind::Unit => Ok(Out::Unit),
+            ExprKind::Local(slot) => self.local(*slot, e),
+            ExprKind::Global(global) => self.global(*global, e),
+            ExprKind::Call { callee, args } => self.call(e, callee, args),
+            ExprKind::Neg(x) => self.neg(e, x),
+            ExprKind::Not(x) => self.not(e, x),
+            ExprKind::Binary { op, lhs, rhs } => self.binary(e, *op, lhs, rhs),
+            ExprKind::If { cond, then, els } => self.if_(e, cond, then, els),
+            ExprKind::Block { stmts, tail } => self.block(&e.span, stmts, tail.as_deref()),
+            other => Err(self.unsupported(&describe(other), &e.span)),
+        }
+    }
+
+    fn local(&mut self, slot: usize, e: &Expr) -> Result<Out, JitError> {
+        match machine_type(&e.ty, &self.function.file, &e.span)? {
+            None => Ok(Out::Unit),
+            Some(t) => {
+                let var = self.var(slot, t);
+                Ok(Out::Value(self.b.use_var(var)))
+            }
+        }
+    }
+
+    /// Reads a top-level let from the globals array of the context (each global is one `i64`).
+    fn global(&mut self, global: usize, e: &Expr) -> Result<Out, JitError> {
+        if self.unit.program.source_of(global).is_some() {
+            return Err(self.unsupported("a read of a source (a service such as niri)", &e.span));
+        }
+        let Some(t) = machine_type(&e.ty, &self.function.file, &e.span)? else {
+            return Ok(Out::Unit);
+        };
+        let offset = i32::try_from(global * 8).expect("a program has fewer globals than fit an i32 offset");
+        let globals_offset = offset_of!(runtime::JitCtx<'static>, globals) as i32;
+        let flags = MemFlagsData::trusted();
+        let base = self.b.ins().load(self.unit.ptr, flags, self.ctx, globals_offset);
+        let raw = self.b.ins().load(types::I64, flags, base, offset);
+        let value = if t == types::I8 {
+            self.b.ins().ireduce(types::I8, raw)
+        } else {
+            raw
+        };
+        Ok(Out::Value(value))
+    }
+
+    fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Result<Out, JitError> {
+        match &callee.kind {
+            ExprKind::Function(fid) => self.direct_call(e, *fid, args),
+            ExprKind::Builtin(Builtin::Print) => self.print(e, args),
+            ExprKind::Builtin(builtin) => Err(self.unsupported(&format!("the built-in `{}`", builtin.name()), &e.span)),
+            _ => Err(self.unsupported("a call of a value (a closure or a function held in a variable)", &e.span)),
+        }
+    }
+
+    /// A call of a top-level function. Its arguments are evaluated first, in order.
+    fn direct_call(&mut self, e: &Expr, fid: FnId, args: &[Expr]) -> Result<Out, JitError> {
+        let program = self.unit.program;
+        let callee = &program.functions[fid];
+        let mut values = vec![self.ctx];
+        let mut arg_types = Vec::with_capacity(args.len());
+        for arg in args {
+            arg_types.push(arg.ty.clone());
+            match self.expr(arg)? {
+                Out::Value(v) => values.push(v),
+                Out::Unit => {}
+                Out::Diverged => return Ok(Out::Diverged),
+            }
+        }
+        let id = self
+            .unit
+            .callee(fid, &arg_types, &e.ty, &self.function.file, &e.span)?;
+        let callee_ref: FuncRef = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(callee_ref, &values);
+        let results = self.b.inst_results(inst).to_vec();
+
+        let frame = self.unit.tables.frames.len() as u32;
+        self.unit.tables.frames.push(FrameSite {
+            function: self.function.name.clone(),
+            file: self.function.file.clone(),
+            span: e.span.clone(),
+            callee_intrinsic: callee.file.is_empty(),
+        });
+        let flags = MemFlagsData::trusted();
+        let flag = self.b.ins().load(types::I8, flags, self.ctx, 0);
+        let propagate = self.b.create_block();
+        self.b.set_cold_block(propagate);
+        let cont = self.b.create_block();
+        self.b.ins().brif(flag, propagate, &[], cont, &[]);
+
+        self.b.switch_to_block(propagate);
+        let frame_id = self.b.ins().iconst(types::I32, i64::from(frame));
+        let push = self.unit.module.declare_func_in_func(self.unit.push_frame_fn, self.b.func);
+        self.b.ins().call(push, &[self.ctx, frame_id]);
+        self.return_dummy();
+
+        self.b.switch_to_block(cont);
+        match machine_type(&e.ty, &self.function.file, &e.span)? {
+            None => Ok(Out::Unit),
+            Some(_) => Ok(Out::Value(results[0])),
+        }
+    }
+
+    /// Returns a dummy result from the current function: a panic path has no value to give.
+    fn return_dummy(&mut self) {
+        match self.ret {
+            Some(t) => {
+                let zero = self.b.ins().iconst(t, 0);
+                self.b.ins().return_(&[zero]);
+            }
+            None => {
+                self.b.ins().return_(&[]);
+            }
+        }
+    }
+
+    /// `print(x)` of an int or a bool: a helper writes the value and a line break.
+    fn print(&mut self, e: &Expr, args: &[Expr]) -> Result<Out, JitError> {
+        let [arg] = args else {
+            unreachable!("sema checks the arity of print")
+        };
+        let helper = match machine_repr(&arg.ty) {
+            Some(Some(types::I64)) => self.unit.print_int_fn,
+            Some(Some(types::I8)) => self.unit.print_bool_fn,
+            _ => return Err(self.unsupported(&format!("`print` of a value of type {}", arg.ty), &e.span)),
+        };
+        let Some(value) = self.value(arg)? else {
+            return Ok(Out::Diverged);
+        };
+        let print = self.unit.module.declare_func_in_func(helper, self.b.func);
+        self.b.ins().call(print, &[self.ctx, value]);
+        Ok(Out::Unit)
+    }
+
+    fn neg(&mut self, e: &Expr, x: &Expr) -> Result<Out, JitError> {
+        self.expect_type(&x.ty, types::I64, "negation", &e.span)?;
+        let Some(value) = self.value(x)? else {
+            return Ok(Out::Diverged);
+        };
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let (negated, overflow) = self.b.ins().ssub_overflow(zero, value);
+        self.trap_if(overflow, "E0501", "integer overflow", &e.span);
+        Ok(Out::Value(negated))
+    }
+
+    fn not(&mut self, e: &Expr, x: &Expr) -> Result<Out, JitError> {
+        self.expect_type(&x.ty, types::I8, "`not`", &e.span)?;
+        let Some(value) = self.value(x)? else {
+            return Ok(Out::Diverged);
+        };
+        Ok(Out::Value(self.b.ins().bxor_imm_u(value, 1)))
+    }
+
+    /// The operand types the operator takes: ints for arithmetic, ints or bools for comparisons. Other types are not
+    /// compiled yet.
+    fn expect_type(&self, ty: &Ty, want: types::Type, what: &str, span: &Span) -> Result<(), JitError> {
+        match machine_type(ty, &self.function.file, span)? {
+            Some(t) if t == want => Ok(()),
+            _ => Err(self.unsupported(&format!("{what} on a value of type {ty}"), span)),
+        }
+    }
+
+    fn binary(&mut self, e: &Expr, op: BinOp, lhs: &Expr, rhs: &Expr) -> Result<Out, JitError> {
+        match op {
+            BinOp::And => return self.logical(true, lhs, rhs),
+            BinOp::Or => return self.logical(false, lhs, rhs),
+            BinOp::Concat => return Err(self.unsupported("string concatenation", &e.span)),
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let t = machine_type(&lhs.ty, &self.function.file, &e.span)?;
+                if t != Some(types::I64) && t != Some(types::I8) {
+                    return Err(self.unsupported(&format!("the comparison `{op:?}` of a value of type {}", lhs.ty), &e.span));
+                }
+            }
+            _ => self.expect_type(&lhs.ty, types::I64, &format!("the operator `{op:?}`"), &e.span)?,
+        }
+        let Some(l) = self.value(lhs)? else {
+            return Ok(Out::Diverged);
+        };
+        let Some(r) = self.value(rhs)? else {
+            return Ok(Out::Diverged);
+        };
+        let result = match op {
+            BinOp::Add => {
+                let (sum, overflow) = self.b.ins().sadd_overflow(l, r);
+                self.trap_if(overflow, "E0501", "integer overflow", &e.span);
+                sum
+            }
+            BinOp::Sub => {
+                let (difference, overflow) = self.b.ins().ssub_overflow(l, r);
+                self.trap_if(overflow, "E0501", "integer overflow", &e.span);
+                difference
+            }
+            BinOp::Mul => {
+                let (product, overflow) = self.b.ins().smul_overflow(l, r);
+                self.trap_if(overflow, "E0501", "integer overflow", &e.span);
+                product
+            }
+            BinOp::Div | BinOp::Rem => self.divide(op == BinOp::Div, l, r, &e.span),
+            BinOp::Eq => self.b.ins().icmp(IntCC::Equal, l, r),
+            BinOp::Ne => self.b.ins().icmp(IntCC::NotEqual, l, r),
+            BinOp::Lt => self.b.ins().icmp(IntCC::SignedLessThan, l, r),
+            BinOp::Le => self.b.ins().icmp(IntCC::SignedLessThanOrEqual, l, r),
+            BinOp::Gt => self.b.ins().icmp(IntCC::SignedGreaterThan, l, r),
+            BinOp::Ge => self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, l, r),
+            BinOp::Concat | BinOp::And | BinOp::Or => unreachable!("handled above"),
+        };
+        Ok(Out::Value(result))
+    }
+
+    /// Integer division or remainder. A zero divisor panics (E0502); `i64::MIN / -1` overflows (E0501). The remainder of
+    /// `i64::MIN % -1` is 0, as in the interpreter, and the machine instruction is not run on it.
+    fn divide(&mut self, quotient: bool, l: Value, r: Value, span: &Span) -> Value {
+        let zero = self.b.ins().icmp_imm_s(IntCC::Equal, r, 0);
+        self.trap_if(zero, "E0502", "division by zero", span);
+        let minus_one = self.b.ins().icmp_imm_s(IntCC::Equal, r, -1);
+        if quotient {
+            let min = self.b.ins().icmp_imm_s(IntCC::Equal, l, i64::MIN);
+            let overflow = self.b.ins().band(min, minus_one);
+            self.trap_if(overflow, "E0501", "integer overflow", span);
+            self.b.ins().sdiv(l, r)
+        } else {
+            let one = self.b.ins().iconst(types::I64, 1);
+            let safe = self.b.ins().select(minus_one, one, r);
+            let remainder = self.b.ins().srem(l, safe);
+            let zero = self.b.ins().iconst(types::I64, 0);
+            self.b.ins().select(minus_one, zero, remainder)
+        }
+    }
+
+    /// `a and b` / `a or b`: `b` is evaluated only when it decides the result.
+    fn logical(&mut self, and: bool, lhs: &Expr, rhs: &Expr) -> Result<Out, JitError> {
+        let Some(l) = self.value(lhs)? else {
+            return Ok(Out::Diverged);
+        };
+        let rhs_block = self.b.create_block();
+        let short = self.b.create_block();
+        let merge = self.b.create_block();
+        self.b.append_block_param(merge, types::I8);
+        if and {
+            self.b.ins().brif(l, rhs_block, &[], short, &[]);
+        } else {
+            self.b.ins().brif(l, short, &[], rhs_block, &[]);
+        }
+
+        self.b.switch_to_block(rhs_block);
+        if let Some(r) = self.value(rhs)? {
+            self.b.ins().jump(merge, &[BlockArg::Value(r)]);
+        }
+
+        self.b.switch_to_block(short);
+        let decided = self.b.ins().iconst(types::I8, i64::from(!and));
+        self.b.ins().jump(merge, &[BlockArg::Value(decided)]);
+
+        self.b.switch_to_block(merge);
+        Ok(Out::Value(self.b.block_params(merge)[0]))
+    }
+
+    fn if_(&mut self, e: &Expr, cond: &Expr, then: &Expr, els: &Expr) -> Result<Out, JitError> {
+        let Some(condition) = self.value(cond)? else {
+            return Ok(Out::Diverged);
+        };
+        let result = machine_type(&e.ty, &self.function.file, &e.span)?;
+        let then_block = self.b.create_block();
+        let else_block = self.b.create_block();
+        let merge = self.b.create_block();
+        if let Some(t) = result {
+            self.b.append_block_param(merge, t);
+        }
+        self.b.ins().brif(condition, then_block, &[], else_block, &[]);
+
+        let mut reached = false;
+        for (block, branch) in [(then_block, then), (else_block, els)] {
+            self.b.switch_to_block(block);
+            match self.expr(branch)? {
+                Out::Value(v) => {
+                    self.b.ins().jump(merge, &[BlockArg::Value(v)]);
+                    reached = true;
+                }
+                Out::Unit => {
+                    self.b.ins().jump(merge, &[]);
+                    reached = true;
+                }
+                Out::Diverged => {}
+            }
+        }
+
+        self.b.switch_to_block(merge);
+        if !reached {
+            // Both branches left the function: the merge block has no predecessor, so it gets a trap.
+            self.b.ins().trap(TrapCode::unwrap_user(1));
+            return Ok(Out::Diverged);
+        }
+        Ok(match result {
+            Some(_) => Out::Value(self.b.block_params(merge)[0]),
+            None => Out::Unit,
+        })
+    }
+
+    fn block(&mut self, span: &Span, stmts: &[Stmt], tail: Option<&Expr>) -> Result<Out, JitError> {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let { slot, value } => match self.expr(value)? {
+                    Out::Value(v) => {
+                        let t = machine_type(&value.ty, &self.function.file, &value.span)?
+                            .expect("a value has a machine type");
+                        let var = self.var(*slot, t);
+                        self.b.def_var(var, v);
+                    }
+                    Out::Unit => {}
+                    Out::Diverged => return Ok(Out::Diverged),
+                },
+                Stmt::Expr(x) => {
+                    if let Out::Diverged = self.expr(x)? {
+                        return Ok(Out::Diverged);
+                    }
+                }
+                Stmt::Return(x) => {
+                    match self.expr(x)? {
+                        Out::Value(v) => {
+                            self.b.ins().return_(&[v]);
+                        }
+                        Out::Unit => {
+                            self.b.ins().return_(&[]);
+                        }
+                        Out::Diverged => {}
+                    }
+                    return Ok(Out::Diverged);
+                }
+                other => return Err(self.unsupported(&describe_stmt(other), span)),
+            }
+        }
+        match tail {
+            Some(tail) => self.expr(tail),
+            None => Ok(Out::Unit),
+        }
+    }
+
+    /// Branches to a cold block when `flag` is set: the block records the panic of a new site and returns. Continues in
+    /// the block after the check.
+    fn trap_if(&mut self, flag: Value, code: &'static str, message: &str, span: &Span) {
+        let panic_block = self.b.create_block();
+        self.b.set_cold_block(panic_block);
+        let cont = self.b.create_block();
+        self.b.ins().brif(flag, panic_block, &[], cont, &[]);
+
+        self.b.switch_to_block(panic_block);
+        let site = self.unit.tables.sites.len() as u32;
+        self.unit.tables.sites.push(PanicSite {
+            code,
+            message: message.to_string(),
+            function: self.function.name.clone(),
+            file: self.function.file.clone(),
+            span: span.clone(),
+        });
+        let site_id = self.b.ins().iconst(types::I32, i64::from(site));
+        let panic = self.unit.module.declare_func_in_func(self.unit.panic_fn, self.b.func);
+        self.b.ins().call(panic, &[self.ctx, site_id]);
+        self.return_dummy();
+
+        self.b.switch_to_block(cont);
+    }
+}
+
+/// The machine type of a Kachel type, or `None` for a type that is not compiled yet. The inner `None` is unit.
+fn machine_repr(ty: &Ty) -> Option<Option<types::Type>> {
+    match ty {
+        Ty::Int => Some(Some(types::I64)),
+        Ty::Bool => Some(Some(types::I8)),
+        Ty::Unit => Some(None),
+        Ty::Alias { ty, .. } => machine_repr(ty),
+        _ => None,
+    }
+}
+
+/// The machine type of a Kachel type: `None` for unit, and an error for a type the JIT does not compile yet.
+fn machine_type(ty: &Ty, file: &str, span: &Span) -> Result<Option<types::Type>, JitError> {
+    match machine_repr(ty) {
+        Some(t) => Ok(t),
+        None => Err(unsupported(format!("a value of type {ty}"), file, span)),
+    }
+}
+
+fn unsupported(what: String, file: &str, span: &Span) -> JitError {
+    JitError::Unsupported {
+        what,
+        file: file.to_string(),
+        span: span.clone(),
+    }
+}
+
+/// The name of an expression the JIT does not compile, for the diagnostic.
+fn describe(kind: &ExprKind) -> String {
+    let name = match kind {
+        ExprKind::Float(_) => "a float",
+        ExprKind::Length(_) => "a length",
+        ExprKind::Duration(_) => "a duration",
+        ExprKind::Color(_) => "a color",
+        ExprKind::Str(_) => "a string",
+        ExprKind::Lambda { .. } => "a lambda",
+        ExprKind::Function(_) => "a function used as a value",
+        ExprKind::Builtin(_) => "a built-in function used as a value",
+        ExprKind::Native { .. } => "a call of a standard library native",
+        ExprKind::Tuple(_) => "a tuple",
+        ExprKind::Array(_) => "an array",
+        ExprKind::Index { .. } => "an index",
+        ExprKind::For { .. } => "a for loop",
+        ExprKind::While { .. } => "a while loop",
+        ExprKind::Record(_) | ExprKind::RecordUpdate { .. } => "a record",
+        ExprKind::Field { .. } => "a field access",
+        ExprKind::TupleItem { .. } => "a tuple item",
+        ExprKind::Variant { .. } => "an enum variant",
+        ExprKind::Try { .. } => "`try`",
+        ExprKind::Assert { .. } => "`assert`",
+        ExprKind::JsonDecode { .. } => "`json.decode`",
+        ExprKind::Match { .. } => "`match`",
+        ExprKind::Element { .. } | ExprKind::Children(_) => "an element",
+        ExprKind::Signal(_) => "a signal",
+        ExprKind::NewState { .. } => "`state`",
+        ExprKind::NewDerived { .. } => "`derived`",
+        _ => "this expression",
+    };
+    name.to_string()
+}
+
+fn describe_stmt(stmt: &Stmt) -> String {
+    match stmt {
+        Stmt::Assign { .. } => "an assignment to a variable",
+        Stmt::WriteState { .. } => "a write of a state",
+        Stmt::Update { .. } => "an update of a place",
+        Stmt::Break => "`break`",
+        Stmt::Continue => "`continue`",
+        Stmt::Let { .. } | Stmt::Expr(_) | Stmt::Return(_) => "this statement",
+    }
+    .to_string()
+}
