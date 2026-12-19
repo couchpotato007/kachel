@@ -12,7 +12,7 @@ use kachel_render::{font_system, FontSystem, Painter, Pixmap};
 use serde_json::{json, Value as Json};
 
 use crate::inspect::Inspector;
-use crate::reload::{Carry, Check, Reload, QUIET_MS};
+use crate::reload::{Carry, CarriedSurface, Check, Reload, QUIET_MS};
 use crate::{layout, paint, scene, Node, Tree};
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
@@ -158,6 +158,9 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     refused: usize,
     /// The hot reload of the shell (ADR 0033).
     pub(crate) reload: Reload,
+    /// The surfaces of the last generation that this one may reuse; the ones it does not reopen are closed after its first
+    /// pass over the loop (ADR 0033).
+    carried: Vec<CarriedSurface>,
 }
 
 /// A function that is given the panics of the inspector's requests.
@@ -178,6 +181,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             reporter: None,
             refused: 0,
             reload: Reload::new(),
+            carried: Vec::new(),
         }
     }
 
@@ -198,13 +202,21 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     pub fn resume(&mut self, carry: Carry) {
         self.reload.generation = carry.generation;
         self.tree.adopt(carry.states);
+        self.carried = carry.surfaces;
     }
 
     /// The backend, and what the next generation of the program keeps: the generation and the states (ADR 0033).
     pub fn into_parts(self) -> (B, Carry) {
+        let mut surfaces = self.carried;
+        surfaces.extend(self.open.iter().map(|open| CarriedSurface {
+            id: open.id,
+            desc: open.desc.clone(),
+            frames: open.frames,
+        }));
         let carry = Carry {
             generation: self.reload.generation,
             states: self.tree.carry_out(),
+            surfaces,
         };
         (self.backend, carry)
     }
@@ -234,6 +246,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         loop {
             self.apply_backend_events();
             self.apply_events();
+            self.close_carried();
             self.tree.settle();
             self.frame();
             if !self.tree.runtime().step() {
@@ -311,14 +324,26 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             height: request.height as f32,
             scale: request.scale as f32,
         };
-        let id = match self.backend.open(&desc) {
-            Ok(id) => id,
-            Err(message) => {
-                eprintln!("error[E0016]: {message}");
-                self.refused += 1;
-                self.tree.runtime().refuse_surface(request.id);
-                return;
+        // A surface of the last generation on the same output and anchor is reused (ADR 0033): it is shown on the same
+        // backend surface, and its frames go on counting.
+        let reused = self
+            .carried
+            .iter()
+            .position(|c| c.desc.output == desc.output && c.desc.anchor == desc.anchor);
+        let (id, frames) = match reused {
+            Some(at) => {
+                let kept = self.carried.remove(at);
+                (kept.id, kept.frames)
             }
+            None => match self.backend.open(&desc) {
+                Ok(id) => (id, 0),
+                Err(message) => {
+                    eprintln!("error[E0016]: {message}");
+                    self.refused += 1;
+                    self.tree.runtime().refuse_surface(request.id);
+                    return;
+                }
+            },
         };
         let scope = self.tree.add_surface(&request.root);
         self.open.push(Open {
@@ -326,7 +351,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             scope,
             id,
             desc,
-            frames: 0,
+            frames,
             last: None,
         });
         if let Some((path, hold_clock)) = self.inspect_path.take() {
@@ -342,6 +367,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             if let Err(e) = self.tree.runtime().watch_files(&root, QUIET_MS, on_change, on_quiet) {
                 eprintln!("kachel: cannot watch the project {}: {e}", root.display());
             }
+        }
+    }
+
+    /// Closes the surfaces of the last generation that this one did not reopen (ADR 0033).
+    fn close_carried(&mut self) {
+        for kept in std::mem::take(&mut self.carried) {
+            self.backend.close(kept.id);
         }
     }
 

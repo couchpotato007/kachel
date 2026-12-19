@@ -10,6 +10,8 @@ use kachel_diag::{report_to_json, report_to_text, Report};
 use kachel_ir::Program;
 use serde_json::Value as Json;
 
+use crate::shell::{SurfaceDesc, SurfaceId};
+
 /// The delay after the last change before the project is checked, on the loop clock (ADR 0033).
 pub const QUIET_MS: i64 = 100;
 
@@ -27,11 +29,19 @@ pub struct CarriedState {
     pub value: Json,
 }
 
-/// What a generation hands on to the next one when the project is reloaded (ADR 0033): the generation number and the
-/// states it keeps.
+/// A surface that the next generation may reuse (ADR 0033): its id in the backend, what it was opened with, and its frames.
+pub struct CarriedSurface {
+    pub id: SurfaceId,
+    pub desc: SurfaceDesc,
+    pub frames: u64,
+}
+
+/// What a generation hands on to the next one when the project is reloaded (ADR 0033): the generation number, the
+/// states it keeps, and its surfaces.
 pub struct Carry {
     pub generation: u64,
     pub states: Vec<CarriedState>,
+    pub surfaces: Vec<CarriedSurface>,
 }
 
 /// The hot reload of a shell: its generation (the number of the program that runs; the first one is 1), the state of the

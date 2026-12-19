@@ -137,6 +137,11 @@ impl Shell {
         self.call("reload.status", json!({}))
     }
 
+    /// The number of frames the bar on HEADLESS-1 has presented (the `frames` of its scene).
+    fn frames(&self) -> u64 {
+        self.call("tree", json!({}))["surfaces"]["bar-HEADLESS-1"]["frames"].as_u64().expect("the frames of the bar")
+    }
+
     /// The texts of the `Text` nodes of the surfaces in the tree, in order.
     fn texts(&self) -> Vec<String> {
         let tree = self.call("tree", json!({}));
@@ -196,6 +201,18 @@ fn counter_bar(label: &str, state: &str) -> String {
         ),
         "Bar {}",
     )
+}
+
+#[test]
+fn a_bar_is_reused_across_a_reload() {
+    let dir = scratch("bar_reuse");
+    let shell = Shell::start(&dir, &text_bar("one"));
+    let before = shell.frames();
+
+    // The new program opens the bar on the same output again: it is the same surface, so its frames go on counting.
+    shell.reload_after(&text_bar("two"));
+
+    assert!(shell.frames() > before, "the bar was reopened: its frame count went on from {before}");
 }
 
 #[test]

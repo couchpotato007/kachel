@@ -13,7 +13,7 @@ use taffy::prelude::*;
 
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use shell::{BackendEvent, Headless, NoDisplay, Shell, SurfaceBackend, SurfaceDesc, SurfaceId, SurfaceView};
-pub use reload::{Carry, CarriedState, Check, QUIET_MS};
+pub use reload::{Carry, CarriedState, CarriedSurface, Check, QUIET_MS};
 pub use tree::{StateError, Tree};
 
 mod inspect;
