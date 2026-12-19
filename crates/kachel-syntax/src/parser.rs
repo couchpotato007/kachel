@@ -941,8 +941,49 @@ impl<'a> Parser<'a> {
 
     // ----- expressions --------------------------------------------------------------------------
 
+    /// `pipe_expr = or_expr ("|>" or_expr)*`, left-associative, the lowest precedence (SPEC 4).
     fn expr(&mut self) -> PResult<Expr> {
-        self.or_expr()
+        let mut lhs = self.or_expr()?;
+        while self.at_punct("|>") {
+            self.bump();
+            let rhs = self.or_expr()?;
+            lhs = self.pipe(lhs, rhs);
+        }
+        Ok(lhs)
+    }
+
+    /// `lhs |> rhs` is a call: `f(a)` on the right becomes `f(lhs, a)`, any other expression `e` becomes `e(lhs)`.
+    /// The call keeps the node of the right-hand call, so the callee and the arguments keep their spans: a
+    /// mismatch of the piped value points at `lhs`, a wrong callee at the right stage.
+    fn pipe(&mut self, lhs: Expr, rhs: Expr) -> Expr {
+        let span = lhs.span.start..rhs.span.end;
+        let Expr { id, span: rhs_span, kind } = rhs;
+        match kind {
+            ExprKind::Call { callee, mut args } => {
+                args.insert(0, lhs);
+                Expr {
+                    id,
+                    span,
+                    kind: ExprKind::Call { callee, args },
+                }
+            }
+            kind => {
+                let callee = Expr {
+                    id,
+                    span: rhs_span,
+                    kind,
+                };
+                let call = self.id();
+                Expr {
+                    id: call,
+                    span,
+                    kind: ExprKind::Call {
+                        callee: Box::new(callee),
+                        args: vec![lhs],
+                    },
+                }
+            }
+        }
     }
 
     fn or_expr(&mut self) -> PResult<Expr> {

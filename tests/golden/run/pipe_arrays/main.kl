@@ -1,0 +1,13 @@
+import "std/array"
+
+fn add(a: int, b: int): int
+  a + b
+end
+
+pub fn main()
+  [1, 3] |> array.insert(1, 2) |> array.set(0, 9) |> print
+  let total = 5 |> add(2) |> add(10)
+  print(total)
+  print([4, 5] |> array.remove(0) |> len)
+  print(2 + 3 |> add(1))
+end

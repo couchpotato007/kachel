@@ -1,0 +1,6 @@
+import "std/array"
+
+pub fn main()
+  let n = 5 |> array.insert(1, 2)
+  print(n)
+end

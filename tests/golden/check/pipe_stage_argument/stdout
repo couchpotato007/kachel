@@ -1,0 +1,2 @@
+main.kl:4:35: error[E0301]: expected int, found string
+  label at 4:12: int because of this argument

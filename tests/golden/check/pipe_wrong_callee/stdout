@@ -1,0 +1,1 @@
+main.kl:2:16: error[E0303]: called value is not a function, found int
