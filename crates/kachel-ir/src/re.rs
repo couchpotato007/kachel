@@ -110,7 +110,11 @@ fn result(program: &Program, ok: bool, v: Value) -> Value {
     }
 }
 
-/// The message of the regex parser on one line: its lines are trimmed and joined with a space.
+/// The message of the regex parser on one line. A parse error spans several lines (pattern, caret, `error: ...`);
+/// only its `error:` line is kept, as `invalid pattern: ...`. Other messages are trimmed and joined with a space.
 fn one_line(message: &str) -> String {
+    if let Some(reason) = message.lines().find_map(|l| l.trim().strip_prefix("error:")) {
+        return format!("invalid pattern: {}", reason.trim());
+    }
     message.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }

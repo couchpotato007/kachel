@@ -6,5 +6,5 @@ None
 ["22", "33"]
 1=a 2=b
 ["a", "b", "c"]
-Err("regex parse error: ( ^ error: unclosed group")
-Err("regex parse error: a{1, ^^^ error: unclosed counted repetition")
+Err("invalid pattern: unclosed group")
+Err("invalid pattern: unclosed counted repetition")
