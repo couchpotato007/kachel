@@ -1,0 +1,1 @@
+{"diagnostics": [{"code": "E0303", "severity": "error", "message": "called value is not a function, found int", "file": "callee.kl", "span": {"start": {"line": 3, "col": 9}, "end": {"line": 3, "col": 10}}, "labels": [], "notes": [], "fixes": []}], "files_checked": 1}

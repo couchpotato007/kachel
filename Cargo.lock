@@ -13,6 +13,10 @@ name = "kachel-cli"
 version = "0.1.0"
 dependencies = [
  "kachel-diag",
+ "kachel-ir",
+ "kachel-sema",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -26,10 +30,20 @@ dependencies = [
 [[package]]
 name = "kachel-ir"
 version = "0.1.0"
+dependencies = [
+ "kachel-diag",
+ "kachel-sema",
+ "kachel-syntax",
+ "serde",
+]
 
 [[package]]
 name = "kachel-sema"
 version = "0.1.0"
+dependencies = [
+ "kachel-diag",
+ "kachel-syntax",
+]
 
 [[package]]
 name = "kachel-std"

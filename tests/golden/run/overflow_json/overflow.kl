@@ -1,0 +1,15 @@
+fn fib(n: int): int
+  if n < 2 then
+    return n
+  end
+  fib(n - 1) + fib(n - 2)
+end
+
+fn big(n: int): int
+  9223372036854775807 + n
+end
+
+pub fn main()
+  print(fib(3))
+  print(big(1))
+end

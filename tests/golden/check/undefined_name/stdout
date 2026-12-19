@@ -1,0 +1,1 @@
+{"diagnostics": [{"code": "E0201", "severity": "error", "message": "undefined name `totl`", "file": "undefined.kl", "span": {"start": {"line": 3, "col": 9}, "end": {"line": 3, "col": 13}}, "labels": [{"span": {"start": {"line": 3, "col": 9}, "end": {"line": 3, "col": 13}}, "message": "not defined in this scope"}], "notes": [], "fixes": []}], "files_checked": 1}

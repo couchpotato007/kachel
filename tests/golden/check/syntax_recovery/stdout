@@ -1,0 +1,2 @@
+syntax.kl:2:13: error[E0103]: unexpected character `$`
+syntax.kl:3:9: error[E0101]: expected `=`, found integer `2`

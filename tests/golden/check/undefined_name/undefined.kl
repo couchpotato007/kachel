@@ -1,0 +1,4 @@
+pub fn main()
+  let total = 3
+  print(totl)
+end

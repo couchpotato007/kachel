@@ -1,0 +1,7 @@
+-- every int literal form, and a block that ends in a statement
+pub fn main()
+  print(42 + 1_000 + 0xff + 0b1010)
+  do
+    let unused = 0
+  end
+end

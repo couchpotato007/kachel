@@ -1,0 +1,12 @@
+fn first(a: int): int
+  a +
+end
+
+fn second(b: int): int
+  let = b
+  b
+end
+
+pub fn main()
+  print(first(1))
+end

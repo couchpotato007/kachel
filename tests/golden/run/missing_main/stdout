@@ -1,0 +1,1 @@
+nomain.kl:1:1: error[E0002]: no `pub fn main()` in the program
