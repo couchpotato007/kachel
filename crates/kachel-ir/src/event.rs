@@ -670,7 +670,9 @@ impl<'a> Runtime<'a> {
         // The source waits on a duplicate of the descriptor; the events are read through the watch itself.
         let ready = watch.try_clone_fd()?;
         let watch = Rc::new(RefCell::new(watch));
-        let sched = Rc::clone(&self.sched);
+        // Weak: the loop holds this callback, so a strong reference would keep the scheduler, and with it the sources of the
+        // loop, alive after the runtime is dropped (a reload drops it, ADR 0033).
+        let sched = Rc::downgrade(&self.sched);
         let handle = self.sched.borrow().handle.clone();
         handle
             .insert_source(
@@ -678,7 +680,9 @@ impl<'a> Runtime<'a> {
                 move |_, _, _| {
                     if watch.borrow_mut().read_changes() {
                         on_change();
-                        sched.borrow_mut().debounce("watch.quiet", quiet_ms, Rc::clone(&on_quiet));
+                        if let Some(sched) = sched.upgrade() {
+                            sched.borrow_mut().debounce("watch.quiet", quiet_ms, Rc::clone(&on_quiet));
+                        }
                     }
                     Ok(calloop::PostAction::Continue)
                 },

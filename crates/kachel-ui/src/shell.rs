@@ -5,12 +5,14 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use kachel_ir::{Anchor, FnId, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
 use kachel_render::{font_system, FontSystem, Painter, Pixmap};
 use serde_json::{json, Value as Json};
 
 use crate::inspect::Inspector;
+use crate::reload::{Check, Reload, QUIET_MS};
 use crate::{layout, paint, scene, Node, Tree};
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
@@ -154,6 +156,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) reporter: Option<Reporter>,
     /// The surfaces the backend refused to open (E0016).
     refused: usize,
+    /// The hot reload of the shell (ADR 0033).
+    pub(crate) reload: Reload,
 }
 
 /// A function that is given the panics of the inspector's requests.
@@ -173,7 +177,36 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             inspector: None,
             reporter: None,
             refused: 0,
+            reload: Reload::new(),
         }
+    }
+
+    /// Makes the shell hot-reloadable (ADR 0033): its project directory is watched from the first surface on, and `check`
+    /// runs when the edits have settled. With `json`, the diagnostics of a failed reload are printed as JSON.
+    pub fn hot_reload(&mut self, project: PathBuf, json: bool, check: Check) {
+        self.reload.watch = Some(project);
+        self.reload.json = json;
+        self.reload.check = Some(check);
+    }
+
+    /// The program of a successful reload, if one ran. The driver runs it in the next generation (ADR 0033).
+    pub fn take_reloaded(&mut self) -> Option<Program> {
+        self.reload.reloaded.take()
+    }
+
+    /// The generation of the program the shell runs: 1 for the first program, one more after each reload (ADR 0033).
+    pub fn generation(&self) -> u64 {
+        self.reload.generation
+    }
+
+    /// Sets the generation of a shell that runs the program of a reload (ADR 0033).
+    pub fn set_generation(&mut self, generation: u64) {
+        self.reload.generation = generation;
+    }
+
+    /// The backend of the shell, which the next generation of the program is presented on (ADR 0033).
+    pub fn into_backend(self) -> B {
+        self.backend
     }
 
     /// The number of surfaces the backend refused to open (each was reported as E0016).
@@ -207,6 +240,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 break;
             }
             self.serve_inspector();
+            if self.reload.run_due() {
+                break;
+            }
         }
         let mut panics = self.tree.runtime().take_panics();
         panics.splice(0..0, std::mem::take(&mut self.tree.panics));
@@ -297,6 +333,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             match Inspector::open(path.clone(), self.tree.runtime(), hold_clock) {
                 Ok(inspector) => self.inspector = Some(inspector),
                 Err(message) => eprintln!("error[E0015]: {message}: {}", path.display()),
+            }
+        }
+        if let Some(root) = self.reload.watch.take() {
+            let (pending, due) = (Rc::clone(&self.reload.pending), Rc::clone(&self.reload.due));
+            let on_change: Rc<dyn Fn()> = Rc::new(move || pending.set(true));
+            let on_quiet: Rc<dyn Fn()> = Rc::new(move || due.set(true));
+            if let Err(e) = self.tree.runtime().watch_files(&root, QUIET_MS, on_change, on_quiet) {
+                eprintln!("kachel: cannot watch the project {}: {e}", root.display());
             }
         }
     }

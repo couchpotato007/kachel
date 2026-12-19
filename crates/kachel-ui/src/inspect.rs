@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use kachel_diag::Span;
+use kachel_diag::{report_to_json, Span};
 use kachel_ir::{Panic, Program, Runtime, Value, ROOT_OWNER};
 use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
@@ -316,6 +316,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "click" => self.click(params),
             "time.advance" => self.time_advance(params),
             "fake.log" => self.fake_log(params),
+            "reload.status" => Ok(self.reload_status()),
             _ => Err(RpcError {
                 code: METHOD_NOT_FOUND,
                 message: format!("no method `{method}`"),
@@ -350,7 +351,27 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 return Err(invalid(format!("no open surface `{only}`")));
             }
         }
-        Ok(json!({"surfaces": surfaces}))
+        Ok(json!({"generation": self.reload.generation, "surfaces": surfaces}))
+    }
+
+    /// `reload.status`: the generation, whether changes wait for the reload, whether the last reload had no errors, and the
+    /// diagnostics of the last reload if it failed (ADR 0033).
+    fn reload_status(&self) -> Json {
+        let diagnostics = self.reload.failed.as_ref().map_or_else(
+            || json!([]),
+            |report| {
+                serde_json::from_str::<Json>(&report_to_json(report))
+                    .ok()
+                    .and_then(|report| report.get("diagnostics").cloned())
+                    .unwrap_or_else(|| json!([]))
+            },
+        );
+        json!({
+            "generation": self.reload.generation,
+            "pending": self.reload.pending.get(),
+            "ok": self.reload.failed.is_none(),
+            "diagnostics": diagnostics,
+        })
     }
 
     /// `state.get {path}`: the `state` and `derived` values of the component at `path`.

@@ -1,0 +1,177 @@
+//! Hot reload of a headless shell (SPEC 10.6, ADR 0033), driven through its inspector socket. Each test copies its program into
+//! its own scratch directory and edits the file there. The shell runs in the background and is killed when a test ends, also
+//! when the test fails. Every wait has a timeout.
+//!
+//! The clock is held by `--inspect-socket`: a reload is due 100 ms after an edit on the fake clock, so each test advances the
+//! clock with `time.advance` once the edit is seen (`reload.status` shows it pending).
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value as Json};
+
+const KACHEL: &str = env!("CARGO_BIN_EXE_kachel");
+const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:05Z"}"#;
+
+/// A scratch directory of one test. Its name is short: a Unix socket path has a length limit.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kr-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("a scratch directory");
+    dir
+}
+
+/// A bar on HEADLESS-1 whose root is `root`, the rest of the program being `body`.
+fn bar(body: &str, root: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+{body}
+pub fn main()
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, {root})
+end
+"#
+    )
+}
+
+/// A bar whose one text is `text`.
+fn text_bar(text: &str) -> String {
+    bar(&format!("component Bar()\n  Text {{ text = \"{text}\" }}\nend\n"), "Bar {}")
+}
+
+/// A headless shell of the program in `dir/main.kl`, in the background, with its inspector socket in `dir`. Killed on drop.
+struct Shell {
+    child: Child,
+    socket: PathBuf,
+    dir: PathBuf,
+}
+
+impl Shell {
+    fn start(dir: &Path, program: &str) -> Shell {
+        fs::write(dir.join("main.kl"), program).expect("the program is written");
+        fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
+        let socket = dir.join("s.sock");
+        let child = Command::new(KACHEL)
+            .current_dir(dir)
+            .args(["run", "--headless", "--inspect-socket"])
+            .arg(&socket)
+            .args(["--fake", "time=clock.json", "main.kl"])
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(dir.join("shell.err")).expect("the stderr file"))
+            .spawn()
+            .expect("the shell starts");
+        let mut shell = Shell {
+            child,
+            socket,
+            dir: dir.to_path_buf(),
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while rpc(&shell.socket, "tree", json!({})).is_err() {
+            if let Ok(Some(status)) = shell.child.try_wait() {
+                panic!("the shell exited before it answered ({status})");
+            }
+            assert!(Instant::now() < deadline, "the shell did not answer within 30 s");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        shell
+    }
+
+    /// The result of a request. A reload closes the socket for a moment, so a request that cannot connect is retried for
+    /// up to 20 s; an error of the shell is a panic.
+    fn call(&self, method: &str, params: Json) -> Json {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match rpc(&self.socket, method, params.clone()) {
+                Ok(answer) => {
+                    assert!(answer.get("error").is_none(), "{method} failed: {answer}");
+                    return answer["result"].clone();
+                }
+                Err(e) => {
+                    assert!(Instant::now() < deadline, "{method} did not answer within 20 s: {e}");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+    }
+
+    /// Replaces the program with `program` (the file is written in place, as an editor does).
+    fn edit(&self, program: &str) {
+        fs::write(self.dir.join("main.kl"), program).expect("the edit is written");
+    }
+
+    /// Waits until `condition` holds for the status of the reload (`reload.status`), for at most 10 s.
+    fn wait_for(&self, condition: impl Fn() -> bool, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !condition() {
+            assert!(Instant::now() < deadline, "{what} within 10 s");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Waits until the edit is seen, advances the clock past the debounce, and waits for the reload to be done (ADR 0033).
+    /// Returns the status of the reload.
+    fn reload(&self) -> Json {
+        let before = self.status()["generation"].as_u64().expect("a generation");
+        self.wait_for(|| self.status()["pending"] == true, "the edit is seen");
+        self.call("time.advance", json!({"ms": 100}));
+        self.wait_for(|| self.status()["generation"].as_u64() != Some(before), "the reload runs");
+        self.status()
+    }
+
+    fn status(&self) -> Json {
+        self.call("reload.status", json!({}))
+    }
+
+    /// The texts of the `Text` nodes of the surfaces in the tree, in order.
+    fn texts(&self) -> Vec<String> {
+        let tree = self.call("tree", json!({}));
+        let mut texts = Vec::new();
+        for scene in tree["surfaces"].as_object().into_iter().flat_map(|s| s.values()) {
+            collect_texts(&scene["root"], &mut texts);
+        }
+        texts
+    }
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn collect_texts(node: &Json, out: &mut Vec<String>) {
+    if let Some(text) = node.pointer("/props/text").and_then(Json::as_str) {
+        out.push(text.to_string());
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        collect_texts(child, out);
+    }
+}
+
+/// One request on the socket: the response, or the reason the socket did not answer.
+fn rpc(socket: &Path, method: &str, params: Json) -> Result<Json, String> {
+    let mut stream = UnixStream::connect(socket).map_err(|e| e.to_string())?;
+    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    writeln!(stream, "{request}").map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).map_err(|e| e.to_string())?;
+    serde_json::from_str(&line).map_err(|e| e.to_string())
+}
+
+#[test]
+fn an_edit_of_a_text_shows_in_the_next_tree() {
+    let dir = scratch("text");
+    let shell = Shell::start(&dir, &text_bar("one"));
+    assert_eq!(shell.texts(), vec!["one".to_string()]);
+
+    shell.edit(&text_bar("two"));
+    shell.reload();
+
+    assert_eq!(shell.texts(), vec!["two".to_string()], "the next tree shows the edit");
+}
