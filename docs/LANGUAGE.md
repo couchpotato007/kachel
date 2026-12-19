@@ -1222,8 +1222,10 @@ for MS ms before the snapshot, so scripted events show in the scene.
   of its own. An output that niri does not list gives W0007 and no bar. Not in a binding (E0510).
 - `shell.each_output(f: fn(niri.Output) -> ()): ()`: calls `f` for each output and again when one appears. The surfaces
   opened in the call for an output close when it disappears. One bar per output: `each_output` with `bar` in `f`.
-- An open surface keeps the run alive (a finite run needs `--fake time=FILE` with `until`). Without `--headless`,
-  `shell.bar` gives W0008 and no bar.
+- An open surface keeps the run alive (a finite run needs `--fake time=FILE` with `until`). Without a Wayland display,
+  `shell.bar` gives E0016 and no bar, and the run exits with code 1.
+- `kachel run DIR` (no `--headless`) shows the bars on `$WAYLAND_DISPLAY`: layer-shell surfaces, one per output, with the
+  outputs of the display (ADR 0032). A click on a button runs its `on_click`. `--headless` renders offscreen without one.
 - `kachel run --headless [--snapshot DIR]`: the surfaces are rendered offscreen. Without `--fake niri` (and without
   `$NIRI_SOCKET`) there is one output, `HEADLESS-1`, 1920 by 1080. `--snapshot DIR` writes `bar-OUTPUT.png` and
   `bar-OUTPUT.json` (the scene as `render` writes it, and `frames`) when the run ends.
@@ -1243,7 +1245,7 @@ end
 
 ## Inspector (`kachel inspect`)
 
-A headless shell answers requests on a socket (SPEC 11.2, ADR 0031). It opens with its first surface, at
+A shell answers requests on a socket (SPEC 11.2, ADR 0031, ADR 0032). It opens with its first surface, at
 `$XDG_RUNTIME_DIR/kachel/PID.sock` (`/tmp/kachel-UID/` without it) or at the path of `--inspect-socket`.
 
 ```sh

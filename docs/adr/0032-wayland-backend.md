@@ -1,0 +1,70 @@
+# 0032: The Wayland backend: layer-shell, wl_shm and the test on sway
+
+Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+
+## Context
+M2 ticket #30 presents the bars on a real Wayland compositor, niri first. ADR 0030 fixed the seam (`SurfaceBackend`, the frame
+model with damage) and ADR 0031 the inspector and its click path. This ADR fixes the Wayland client, the parameters of the
+layer surfaces, the frame pacing, where the outputs come from, and how the backend is tested without niri (the container has
+none).
+
+## Decision
+1. **Client.** `smithay-client-toolkit` 0.21 (sctk) with its default features off: keyboard support (`xkbcommon`) needs a system
+   library, and the backend uses the pointer only. `wayland-client` 0.31 (the pure Rust backend, no libwayland). `calloop` 0.14 is
+   the loop of ADR 0025, the one sctk uses too.
+2. **Crate.** `crates/kachel-wayland` implements `SurfaceBackend`. `start(runtime)` inserts the connection as a calloop source of
+   the runtime's loop (`Generic` over the file descriptor, level-triggered); the callback reads and dispatches the events. The
+   loop sleeps on the descriptor, so an idle shell wakes for nothing. The run is kept alive while connected
+   (`Runtime::keep_alive`).
+3. **Layer surface per bar.** Layer `Top`, namespace `kachel`, anchor `Top` (or `Bottom`) with `Left` and `Right`, size
+   `(0, height)`, exclusive zone = height, keyboard interactivity `None`. The compositor gives the full width of the output, which
+   the bar takes as its logical width; the configured size is used for layout.
+4. **Scale.** The integer scale of the output: `set_buffer_scale(round(scale))`, and the buffer is the logical size times the
+   scale (the painter does the multiplication). Fractional scale and a change of scale are not followed yet.
+5. **Frames.** A frame is committed with a frame callback, and a bar has at most one frame in flight. `ready(id)` gives the
+   logical size only when the bar is configured and its last frame has been shown; otherwise the shell keeps the damage of the
+   bar (`Tree::damage`) for the next iteration. The frame is converted to ARGB8888 with `rgba_to_argb8888_in_place` and copied
+   into a `wl_shm` buffer of sctk's `SlotPool`; the whole buffer is damaged.
+6. **Outputs.** From `wl_output` and xdg-output: name, make, model, logical position and size, scale and transform, filled into
+   `niri_ipc::Output` records, the record `niri.outputs` gives. An output without an xdg-output name is not listed. Under a
+   Wayland run the outputs come from the display only: `Runtime::set_outputs` marks them external, and the answers of niri for
+   the outputs are ignored from then on. The outputs are known before `main` runs, so `shell.bar` finds them (no W0007 race of
+   ADR 0030). An added or removed output gives `BackendEvent::Outputs`; the shell applies it with the `each_output` rules of
+   ADR 0030, so the bars of a removed output close.
+7. **Pointer.** A press of `BTN_LEFT` on a bar gives `BackendEvent::Click` with the surface-local logical coordinates. The shell
+   runs the same hit test and `on_click` as the inspector's `click` (ADR 0031), as a transaction, then settles and renders.
+8. **Choice of display.** `kachel run` without `--headless` connects to `$WAYLAND_DISPLAY` when it is set and not empty; a failed
+   connection stops the run with E0016. Without a display the run uses `NoDisplay`: each `shell.bar` is refused with E0016, the
+   run goes on without the bar, and the exit code is 1. `--headless` is unchanged.
+9. **Inspector.** `--inspect-socket` and the default socket work for every run; ADR 0031's E0010 for `--inspect-socket` without
+   `--headless` is dropped. `kachel inspect` without `--socket` skips a socket whose process is gone (its name is a pid with no
+   `/proc` entry, which is what a killed shell leaves behind). Sockets with other names are kept.
+10. **Diagnostics.** E0016 "no Wayland display for the bars" (new, with explain text and goldens). W0008 is retired: the
+    branch of kachel-ir that has no UI now prints E0016 too, and the registry entry is removed.
+11. **Test on sway.** `crates/kachel-cli/tests/wayland_sway.rs` runs headless sway (`WLR_BACKENDS=headless`,
+    `WLR_RENDERER=pixman`, `WLR_LIBINPUT_NO_DEVICES=1`, `LIBSEAT_BACKEND=noop`) with a config (HEADLESS-1 800 by 600 at the
+    origin, a flat desktop colour). The shell runs with `--inspect-socket`. `grim -t ppm` checks that the bar is at the top of the
+    output. A click goes through a wlr virtual pointer: a headless seat has no pointer capability without an input device
+    (`swaymsg ... cursor press` does not reach a client then), so the test creates one. `swaymsg create_output` gives a bar on
+    HEADLESS-2, and `output HEADLESS-2 unplug` closes it. The test is skipped with a printed reason when sway, grim or timeout is
+    not on PATH; the devshell has sway and grim.
+12. **niri in the container.** niri 26.04 from nixpkgs has no headless backend. Run nested in the headless sway it does not start
+    (winit reports that there is no compositor), so it is not used in the test and is not in the flake.
+
+## Deviations
+- A lost display while running ends the process with E0016 (exit code 1): no bar can be kept on it.
+- A change of an output's size or scale is not followed (as in ADR 0030); the surface keeps the size it was configured with.
+- A refused bar gives exit code 1 (an error), where the work order did not say.
+- With `--fake time=FILE`, a Wayland run follows the fake clock as a headless run does: it ends when its timers do.
+- The exclusive zone is now reserved by the compositor (ADR 0030 carried it without effect).
+
+## Consequences
+- New workspace member `crates/kachel-wayland`. The flake adds `sway` and `grim` (the test). No system library is linked.
+- `Cargo.lock` gains sctk, wayland-client, wayland-protocols-wlr (dev, for the test) and their crates.
+- The runtime has `loop_handle`, `keep_alive`, `set_outputs` and `refuse_surface`; the UI trait `SurfaceBackend` has `start`,
+  a fallible `open`, `ready` and `take_events`, and `BackendEvent` carries outputs and clicks.
+- Goldens: `shell/each_output_no_backend` expects E0016 and exit 1; `inspect/socket_needs_headless` is renamed
+  `inspect/socket_without_bar` (no bar, exit 0); the fixture sockets of `inspect/several_sockets` are named `a.sock` and `b.sock`,
+  because numeric names are checked against `/proc`. The golden harness removes `WAYLAND_DISPLAY`, as it removes `NIRI_SOCKET`.
+- Open: fractional and changing scale, keyboard input, cursor shape and hover, a reserved exclusive zone checked on niri. The
+  acceptance items on niri (bar per output, click, idle CPU, output plug and unplug) wait for a check on niri.

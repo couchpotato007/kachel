@@ -1,6 +1,7 @@
 # 0031: Inspector socket, handler transactions and `kachel inspect`
 
 Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Amended by ADR 0032: the socket is also opened by a run on a Wayland display, and `--inspect-socket` needs no `--headless`.
 
 ## Context
 M2 ticket #29 gives an agent a way to drive a running shell (SPEC 11.2, ADR 0010): read the tree, write state, click, take
