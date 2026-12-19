@@ -954,3 +954,90 @@ end
 [1, 2, 3]
 None
 ```
+
+## Option, Result, pipes, panics and tests
+
+`try e` takes the value out of an `Option` or a `Result`. On `None` or `Err(x)` the enclosing function returns that
+value at once. The function must return `Option[b]`, or `Result[b, E]` with the same `E`; otherwise the code is
+`E0322`. A top-level `let` and a `test` block are not functions, so `try` is `E0322` there too.
+
+```kachel run
+fn half(n: int): Option[int]
+  if n % 2 == 0 then Some(n / 2) else None end
+end
+
+fn quarter(n: int): Option[int]
+  let h = try half(n)
+  Some(try half(h))
+end
+
+pub fn main()
+  print(quarter(8))
+  print(quarter(6))
+end
+```
+
+```output
+Some(2)
+None
+```
+
+```kachel error=E0322
+fn half(n: int): Option[int]
+  if n % 2 == 0 then Some(n / 2) else None end
+end
+
+fn plain(n: int): int
+  try half(n)
+end
+```
+
+`x |> f(a)` is the call `f(x, a)`, and `x |> e` for any other `e` is `e(x)`. `|>` binds loosest of all operators:
+`2 + 3 |> add(1)` is `add(2 + 3, 1)`. A wrong piped value is reported at the value on the left.
+
+```kachel run
+import "std/array"
+
+fn add(a: int, b: int): int
+  a + b
+end
+
+pub fn main()
+  [1, 3] |> array.insert(1, 2) |> array.set(0, 9) |> print
+  print(2 + 3 |> add(1))
+end
+```
+
+```output
+[9, 2, 3]
+6
+```
+
+```kachel error=E0301
+import "std/array"
+
+pub fn main()
+  let n = 5 |> array.insert(1, 2)
+  print(n)
+end
+```
+
+`assert(cond)` panics with `E0504` and the message `assertion failed: cond` (the source text) when `cond` is false.
+`panic(msg)` panics with `E0505`. A panic stops `kachel run` with exit code 101. A call stack deeper than 20 000
+frames panics with `E0506`.
+
+A `test "name" ... end` block is not a function. `kachel test [--json] [--filter TEXT] [PATH]` runs every test of
+the packages below `PATH` (default `.`) whose name contains `TEXT`; each one runs alone and its output is captured.
+Text mode prints `PASS name` or `FAIL name` (with the panic), then `N passed, M failed`. `--json` prints
+`{"tests": [{"name", "file", "span", "status", "duration_ms", "panic", "output"}], "passed", "failed"}`. The exit code
+is 1 when a test fails. A `kachel` block with `test` items is only checked.
+
+```kachel check
+fn double(n: int): int
+  n * 2
+end
+
+test "doubles two"
+  assert(double(2) == 4)
+end
+```

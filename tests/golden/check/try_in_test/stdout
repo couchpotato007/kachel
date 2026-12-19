@@ -1,0 +1,3 @@
+main.kl:6:11: error[E0322]: try needs a function that returns Option or Result
+  label at 6:11: `try` is used here
+  note: `try` returns early from a function; a top-level `let` and a `test` block are not functions

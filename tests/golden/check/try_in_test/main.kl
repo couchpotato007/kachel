@@ -1,0 +1,8 @@
+fn half(n: int): Option[int]
+  if n % 2 == 0 then Some(n / 2) else None end
+end
+
+test "try needs a function"
+  let v = try half(2)
+  print(v)
+end
