@@ -20,3 +20,6 @@ serde_json = { version = "1", features = ["preserve_order"] }
 [dev-dependencies]
 serde_json = "1"
 niri-ipc = "26.4"
+# The Wayland test (tests/wayland_sway.rs) moves and clicks with a virtual pointer of sway (ADR 0032).
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
