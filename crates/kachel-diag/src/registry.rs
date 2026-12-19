@@ -335,6 +335,27 @@ Corrected: run the program with the interpreter.
 ",
     },
     CodeInfo {
+        code: "E0018",
+        title: "backend mismatch",
+        explain: "\
+E0018: backend mismatch
+
+`kachel run --backend=both` and `kachel test --backend=both` run the program on the interpreter and on the JIT, and compare
+their stdout, stderr and exit code (for `test`: the result of each test). This error means that they differ. The message
+names the first differing stream (`stdout`, `stderr` or `exit`, or `test` for `kachel test`) and its line, and the notes show
+both sides of that line. The interpreter is the oracle, so the JIT has the bug: a program that runs the same on both
+backends does not produce this error.
+
+Wrong: a JIT that prints a different number than the interpreter does.
+
+    kachel run --backend=both hello.kl
+
+Corrected: run the program with the interpreter, and file the program with the output of `--backend=both --json`.
+
+    kachel run --backend=interp hello.kl
+",
+    },
+    CodeInfo {
         code: "E0101",
         title: "unexpected token",
         explain: "\

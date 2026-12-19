@@ -1,0 +1,7 @@
+test "passes without output"
+  let two = 1 + 1
+end
+
+test "prints five"
+  print(5)
+end
