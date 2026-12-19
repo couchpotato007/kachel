@@ -1,12 +1,14 @@
 //! The tree-walking interpreter. Panics carry a stack: frame 0 is the function where the failing
 //! operation is, each following frame is a caller at the call expression, ending with `main`.
 
+use crate::event::{Action, Sched};
 use crate::signal::{self, EqFn, Host, NodeId, Signals};
-use crate::{BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
+use crate::{time, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
 use indexmap::IndexMap;
 use kachel_diag::Span;
-use kachel_std::{ArrayOp, MapOp, MathOp, StrOp};
+use kachel_std::{ArrayOp, MapOp, MathOp, StrOp, TimeOp};
 use serde::Serialize;
+use std::cell::RefCell;
 use std::cmp::Ordering;
 
 use std::hash::{Hash, Hasher};
@@ -22,6 +24,8 @@ pub enum Value {
     Length(f64),
     /// A `Duration` in milliseconds (M2).
     Duration(i64),
+    /// A `Time`: UTC milliseconds since the epoch (M2 ticket #24).
+    Time(i64),
     /// A `Color` as RGBA bytes (M2).
     Color([u8; 4]),
     Str(Rc<str>),
@@ -141,6 +145,10 @@ fn hash_value<H: Hasher>(v: &Value, state: &mut H) {
             12u8.hash(state);
             n.hash(state);
         }
+        Value::Time(n) => {
+            14u8.hash(state);
+            n.hash(state);
+        }
         Value::Color(rgba) => {
             13u8.hash(state);
             rgba.hash(state);
@@ -245,11 +253,38 @@ struct Machine<'a> {
     /// Every signal made so far, in order, with its declaration if it is a `state` or `derived` value. The UI takes the
     /// ones made by a closure from the position before the call.
     made: Vec<(NodeId, Option<Declared>)>,
+    /// The event loop's state: the clock, the timers and the due queue (ADR 0025).
+    sched: Rc<RefCell<Sched>>,
+    /// The scope that owns the signals made now: a component instance (its index in the UI tree), or `ROOT_OWNER` for the
+    /// program. A binding made in a scope keeps its owner, and so does a source opened by its computation.
+    owner: usize,
+    /// The sources opened so far (`time.now`), in order. A source is open until its owner is released.
+    sources: Vec<Source>,
+}
+
+/// The owner of the signals of `main` and of the handlers: the program itself, which lives until the run ends.
+pub const ROOT_OWNER: usize = usize::MAX;
+
+/// An open source (SPEC 9.1): its identity is the owner, the call site and the arguments. Its cell holds its value; its
+/// timer is the one that updates the cell (in `Sched`).
+struct Source {
+    owner: usize,
+    site: (FnId, Span),
+    interval: i64,
+    cell: NodeId,
+    name: String,
 }
 
 impl<'a> Host<Value, Panic> for Machine<'a> {
     fn run_thunk(&mut self, thunk: &Value, span: Span) -> Result<Value, Panic> {
         self.call_closure(thunk, Vec::new(), span)
+    }
+
+    fn run_thunk_in(&mut self, owner: usize, thunk: &Value, span: Span) -> Result<Value, Panic> {
+        let saved = std::mem::replace(&mut self.owner, owner);
+        let result = self.call_closure(thunk, Vec::new(), span);
+        self.owner = saved;
+        result
     }
 }
 
@@ -259,17 +294,11 @@ pub const MAX_DEPTH: usize = 20_000;
 /// The frames a stack overflow keeps at each end: the innermost ones, and the outermost one (`main`).
 const KEPT_INNER: usize = 20;
 
-/// Runs `entry` after the initializers of the top-level lets. Program output goes to `out`.
+/// Runs `entry` after the initializers of the top-level lets, without the event loop: the program's timers do not run.
+/// Program output goes to `out`. (`kachel test` uses it; `kachel run` uses `event::run_program`.)
 pub fn run(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
-    let mut machine = Machine {
-        signals: Signals::new(),
-        made: Vec::new(),
-        program,
-        out,
-        globals: vec![None; program.global_count],
-        stack: Vec::new(),
-    };
-    start(&mut machine, entry).map_err(shorten_overflow)
+    let mut runtime = crate::event::Runtime::new(program, out, crate::event::Clock::Real)?;
+    runtime.session().call(ROOT_OWNER, entry, Vec::new()).map(|_| ()).map_err(shorten_overflow)
 }
 
 /// A program whose top-level lets are set, which the caller can call function by function (the runtime of
@@ -279,8 +308,8 @@ pub struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    /// Sets the top-level lets, in initialisation order.
-    pub fn new(program: &'a Program, out: &'a mut dyn Write) -> Result<Session<'a>, Panic> {
+    /// Sets the top-level lets, in initialisation order, on the event loop `sched`.
+    pub(crate) fn new(program: &'a Program, out: &'a mut dyn Write, sched: Rc<RefCell<Sched>>) -> Result<Session<'a>, Panic> {
         let mut machine = Machine {
             signals: Signals::new(),
             made: Vec::new(),
@@ -288,6 +317,9 @@ impl<'a> Session<'a> {
             out,
             globals: vec![None; program.global_count],
             stack: Vec::new(),
+            sched,
+            owner: ROOT_OWNER,
+            sources: Vec::new(),
         };
         for &(global, init) in &program.inits {
             let value = machine.call(init, Vec::new(), None).map_err(into_panic)?;
@@ -296,15 +328,50 @@ impl<'a> Session<'a> {
         Ok(Session { machine })
     }
 
-    /// Calls function `func` with `args`.
-    pub fn call(&mut self, func: FnId, args: Vec<Value>) -> Result<Value, Panic> {
-        self.machine.call(func, args, None).map_err(into_panic)
+    /// Calls function `func` with `args`, as a computation of `owner` (a component's body, or `ROOT_OWNER`).
+    pub fn call(&mut self, owner: usize, func: FnId, args: Vec<Value>) -> Result<Value, Panic> {
+        let saved = std::mem::replace(&mut self.machine.owner, owner);
+        let result = self.machine.call(func, args, None).map_err(into_panic);
+        self.machine.owner = saved;
+        result
     }
 
-    /// Calls a closure value of the program (the thunk of a binding, or a branch or item of a region) with `args`. `span`
-    /// is where the UI calls it, for the stack of a panic.
-    pub fn call_closure(&mut self, f: &Value, args: Vec<Value>, span: Span) -> Result<Value, Panic> {
-        self.machine.call_closure(f, args, span)
+    /// Calls a closure value of the program (the thunk of a binding, or a branch or item of a region) with `args`, as a
+    /// computation of `owner`. `span` is where the UI calls it, for the stack of a panic.
+    pub fn call_closure(&mut self, owner: usize, f: &Value, args: Vec<Value>, span: Span) -> Result<Value, Panic> {
+        let saved = std::mem::replace(&mut self.machine.owner, owner);
+        let result = self.machine.call_closure(f, args, span);
+        self.machine.owner = saved;
+        result
+    }
+
+    /// Destroys the sources that `owner` opened: their timers are cancelled and their cells released (a scope that is
+    /// gone takes its sources with it, SPEC 9.1).
+    pub fn release_owner(&mut self, owner: usize) {
+        let cells: Vec<NodeId> = self.machine.sources.iter().filter(|s| s.owner == owner).map(|s| s.cell).collect();
+        if cells.is_empty() {
+            return;
+        }
+        self.machine.sources.retain(|s| s.owner != owner);
+        self.machine
+            .sched
+            .borrow_mut()
+            .cancel_where(|action| matches!(action, Action::Tick { cell, .. } if cells.contains(cell)));
+        self.machine.signals.release(&cells);
+    }
+
+    /// The number of timers that are scheduled and not yet handled (the loop waits for them, SPEC 7).
+    pub fn pending_timers(&self) -> usize {
+        self.machine.sched.borrow().pending_count()
+    }
+
+    /// The open sources: their cell, the owner, and the name the scene shows (`time.now(1s)`, with `source` before it).
+    pub fn sources(&self) -> Vec<(NodeId, usize, String)> {
+        self.machine
+            .sources
+            .iter()
+            .map(|s| (s.cell, s.owner, s.name.clone()))
+            .collect()
     }
 
     /// The outcome a signal holds now, without refreshing it: its value, or the panic of its computation.
@@ -388,21 +455,9 @@ impl<'a> Session<'a> {
     }
 }
 
-fn start(machine: &mut Machine, entry: FnId) -> Result<(), Panic> {
-    let program = machine.program;
-    for &(global, init) in &program.inits {
-        let value = machine.call(init, Vec::new(), None).map_err(into_panic)?;
-        machine.globals[global] = Some(value);
-    }
-    machine
-        .call(entry, Vec::new(), None)
-        .map(|_| ())
-        .map_err(into_panic)
-}
-
 /// A stack overflow keeps the innermost `KEPT_INNER` frames and the outermost one; one frame in between says how many
 /// were left out, and carries the location of the last of them (the call that was left out last).
-fn shorten_overflow(mut panic: Panic) -> Panic {
+pub(crate) fn shorten_overflow(mut panic: Panic) -> Panic {
     let n = panic.stack.len();
     if panic.code != "E0506" || n <= KEPT_INNER + 1 {
         return panic;
@@ -657,8 +712,9 @@ impl<'a> Machine<'a> {
     fn binding(&mut self, thunk: &Value, span: Span) -> NodeId {
         let sig = self.signals.clone();
         let thunk = thunk.clone();
+        let owner = self.owner;
         let id = sig.binding(self, span, Some(value_eq()), move |_sig, cx| {
-            cx.run_thunk(&thunk, span)
+            cx.run_thunk_in(owner, &thunk, span)
         });
         self.made.push((id, None));
         id
@@ -720,8 +776,9 @@ impl<'a> Machine<'a> {
         let closure = self.eval(thunk, locals)?;
         let span = e.span;
         let sig = self.signals.clone();
+        let owner = self.owner;
         let id = sig.memo(self, span, Some(value_eq()), move |_sig, cx| {
-            cx.run_thunk(&closure, span)
+            cx.run_thunk_in(owner, &closure, span)
         });
         self.made.push((
             id,
@@ -951,6 +1008,7 @@ impl<'a> Machine<'a> {
                         kachel_std::JsonOp::Decode => unreachable!("json.decode is lowered with the type its call expects"),
                     },
                     Native::Re(op) => crate::re::run(self.program, *op, values),
+                    Native::Time(op) => self.time_op(*op, values, e.span)?,
                     Native::Math(op) => math_op(*op, &values),
                     Native::Str(op) => self.str_op(*op, values, &e.span)?,
                     Native::Array(op) => self.array_op(*op, values, &e.span)?,
@@ -1498,6 +1556,78 @@ impl<'a> Machine<'a> {
     }
 
     /// The text of a value for `print` and interpolation: a string is written as it is.
+    /// The operations of `std/time` (ADR 0025), called by `eval_native`. `now` is a source: reading it is a tracked read of
+    /// its cell. `after` is an action, which a binding may not run (E0510).
+    fn time_op(&mut self, op: TimeOp, mut args: Vec<Value>, span: Span) -> Result<Value, Flow> {
+        match op {
+            TimeOp::Format => {
+                let (Value::Time(ms), Value::Str(fmt)) = (&args[0], &args[1]) else {
+                    unreachable!("sema checks that format takes a Time and a string")
+                };
+                let zone = self.sched.borrow().zone();
+                Ok(Value::Str(time::format(*ms, fmt, zone).into()))
+            }
+            TimeOp::Now => {
+                let Value::Duration(interval) = args[0] else {
+                    unreachable!("sema checks that now takes a Duration")
+                };
+                if interval <= 0 {
+                    let message = format!("`time.now` needs a positive interval, found {}", self.show(&args[0]));
+                    return Err(self.fail("E0511", &message, span));
+                }
+                let cell = self.source_cell(interval, span);
+                let sig = self.signals.clone();
+                sig.read(self, cell).map_err(|p| Flow::Panic(Box::new(p)))
+            }
+            TimeOp::After => {
+                if let Err(forbidden) = signal::forbid_in_computation("time.after", span) {
+                    let at = forbidden.origin.start;
+                    let message = format!(
+                        "`time.after` is called in a binding or derived value, computed at {}:{}",
+                        at.line, at.col
+                    );
+                    return Err(self.fail("E0510", &message, span));
+                }
+                let Value::Duration(delay) = &args[0] else {
+                    unreachable!("sema checks that after takes a Duration")
+                };
+                let delay = *delay;
+                let callback = args.pop().expect("two arguments");
+                self.sched.borrow_mut().schedule(delay, Action::Once { callback, span });
+                Ok(Value::Unit)
+            }
+        }
+    }
+
+    /// The cell of the `time.now(interval)` source that the call at `span` names, which is opened now if it is not open
+    /// yet. Its identity is the owner, the call site and the interval (SPEC 9.1). It holds the start of the current interval
+    /// and its timer keeps it up to date.
+    fn source_cell(&mut self, interval: i64, span: Span) -> NodeId {
+        let site = (*self.stack.last().expect("code runs inside a function"), span);
+        let owner = self.owner;
+        if let Some(source) = self
+            .sources
+            .iter()
+            .find(|s| s.owner == owner && s.site == site && s.interval == interval)
+        {
+            return source.cell;
+        }
+        let now = self.sched.borrow().now_ms();
+        let start = now - now.rem_euclid(interval);
+        let cell = self.signals.clone().cell(Value::Time(start));
+        let name = format!("source time.now({})", self.show(&Value::Duration(interval)));
+        self.sources.push(Source {
+            owner,
+            site,
+            interval,
+            cell,
+            name,
+        });
+        let delay = start.saturating_add(interval).saturating_sub(now);
+        self.sched.borrow_mut().schedule(delay, Action::Tick { cell, interval });
+        cell
+    }
+
     fn show(&self, v: &Value) -> String {
         match v {
             Value::Str(s) => s.to_string(),
@@ -1528,6 +1658,7 @@ impl<'a> Machine<'a> {
             // Whole seconds are shown in `s`, everything else in `ms`; zero is `0ms`.
             Value::Duration(n) if *n != 0 && n % 1000 == 0 => format!("{}s", n / 1000),
             Value::Duration(n) => format!("{n}ms"),
+            Value::Time(n) => time::show(*n),
             Value::Color([r, g, b, a]) if *a == 0xff => format!("#{r:02x}{g:02x}{b:02x}"),
             Value::Color([r, g, b, a]) => format!("#{r:02x}{g:02x}{b:02x}{a:02x}"),
             Value::Str(s) => quote(s),
@@ -1859,6 +1990,7 @@ fn order(l: &Value, r: &Value) -> Ordering {
         (Value::Float(a), Value::Float(b)) => float_order(*a, *b),
         (Value::Length(a), Value::Length(b)) => float_order(*a, *b),
         (Value::Duration(a), Value::Duration(b)) => a.cmp(b),
+        (Value::Time(a), Value::Time(b)) => a.cmp(b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
         (Value::Tuple(a), Value::Tuple(b)) => lexicographic(a, b),

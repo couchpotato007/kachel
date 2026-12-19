@@ -25,7 +25,7 @@ fn is_prelude(program: &Program, enum_id: usize, name: &str) -> bool {
 fn to_json(program: &Program, v: &Value) -> Json {
     match v {
         Value::Signal(_) | Value::Region(_) => Json::Null,
-        Value::Int(n) | Value::Duration(n) => Json::Number((*n).into()),
+        Value::Int(n) | Value::Duration(n) | Value::Time(n) => Json::Number((*n).into()),
         Value::Float(x) | Value::Length(x) => Number::from_f64(*x).map_or(Json::Null, Json::Number),
         Value::Color([r, g, b, a]) => Json::String(format!("#{r:02x}{g:02x}{b:02x}{a:02x}")),
         Value::Str(s) => Json::String(s.to_string()),
@@ -205,6 +205,7 @@ impl<'a> Decoder<'a> {
             JsonShape::Int => as_int(json).map(Value::Int).ok_or_else(|| mismatch(path, "int", json)),
             JsonShape::Float => as_float(json).map(Value::Float).ok_or_else(|| mismatch(path, "float", json)),
             JsonShape::Length => as_float(json).map(Value::Length).ok_or_else(|| mismatch(path, "Length", json)),
+            JsonShape::Time => as_int(json).map(Value::Time).ok_or_else(|| mismatch(path, "int (milliseconds)", json)),
             JsonShape::Duration => {
                 as_int(json).map(Value::Duration).ok_or_else(|| mismatch(path, "int (milliseconds)", json))
             }

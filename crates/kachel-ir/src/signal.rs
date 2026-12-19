@@ -39,6 +39,13 @@ pub struct Forbidden {
 pub trait Host<V, E> {
     /// Runs a closure of no parameters, the thunk of a computation, and gives its value or its error.
     fn run_thunk(&mut self, thunk: &V, span: Span) -> Result<V, E>;
+
+    /// Runs the thunk as a computation of `owner`, the scope that owns the signal it makes (ADR 0025): a source that the
+    /// thunk opens belongs to that scope. Other hosts ignore the owner.
+    fn run_thunk_in(&mut self, owner: usize, thunk: &V, span: Span) -> Result<V, E> {
+        let _ = owner;
+        self.run_thunk(thunk, span)
+    }
 }
 
 type ComputeFn<V, E> = Rc<dyn Fn(&Signals<V, E>, &mut dyn Host<V, E>) -> Result<V, E>>;

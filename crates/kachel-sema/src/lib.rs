@@ -157,6 +157,8 @@ pub enum JsonShape {
     Float,
     Length,
     Duration,
+    /// A `Time`: its milliseconds since the epoch, as an integer (ADR 0025).
+    Time,
     Color,
     Bool,
     Str,

@@ -163,6 +163,43 @@ Corrected: name a state of the component.
 ",
     },
     CodeInfo {
+        code: "E0009",
+        title: "fake time file cannot be read or parsed",
+        explain: "\
+E0009: the fake time file cannot be read or parsed
+
+`kachel run` and `kachel render` take `--fake time=FILE`: a JSON file with the start of the clock as an RFC 3339 time,
+an optional zone (an IANA name, UTC by default) and an optional end, `until` (default: start plus 60s). A file that
+cannot be read, is not JSON, has another field, or has a time or a zone that is not valid gives this error.
+
+Wrong: `start` is not an RFC 3339 time.
+
+    {\"start\": \"19.12.2026 12:34\"}
+
+Corrected: write the time as RFC 3339, with a zone.
+
+    {\"start\": \"2026-12-19T12:34:00Z\", \"tz\": \"Europe/Berlin\"}
+",
+    },
+    CodeInfo {
+        code: "E0010",
+        title: "no fake for the service, or a malformed --fake",
+        explain: "\
+E0010: there is no fake for the service `niri`
+
+`--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
+(ADR 0025). Only `time` has a fake so far. The option must have the form SERVICE=FILE.
+
+Wrong: `niri` has no fake yet.
+
+    kachel run --fake niri=workspaces.json main.kl
+
+Corrected: give the fake clock.
+
+    kachel run --fake time=clock.json main.kl
+",
+    },
+    CodeInfo {
         code: "E0101",
         title: "unexpected token",
         explain: "\
@@ -1231,6 +1268,28 @@ Wrong: the `derived` value `d` writes `n` through `bump`.
     end
 
 Corrected: write the state from an event handler, such as the `on_click` of a `Button`, which runs when the user acts.
+",
+    },
+    CodeInfo {
+        code: "E0511",
+        title: "`time.now` with an interval that is not positive",
+        explain: "\
+E0511: `time.now` needs a positive interval, found 0ms
+
+`time.now(interval)` is a source of the current time that changes every `interval` (SPEC 9.1). An interval of zero or
+less never changes, so the call panics when it is made. The panic is reported like any other (exit code 101).
+
+Wrong: the interval is zero.
+
+    pub fn main()
+      print(time.format(time.now(0ms), \"%H\"))
+    end
+
+Corrected: use an interval of at least a millisecond.
+
+    pub fn main()
+      print(time.format(time.now(1s), \"%H\"))
+    end
 ",
     },
     CodeInfo {

@@ -285,7 +285,7 @@ fn scalar_holds(constraint: Constraint, t: &Ty) -> bool {
     match constraint {
         Constraint::Num => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration),
         Constraint::Eq => !matches!(t, Ty::Element),
-        Constraint::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Str | Ty::Bool),
+        Constraint::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Time | Ty::Str | Ty::Bool),
         Constraint::Hash => !matches!(t, Ty::Float | Ty::Length | Ty::Element),
         Constraint::Serde => !matches!(t, Ty::Element),
         Constraint::Conv => matches!(t, Ty::Int | Ty::Length | Ty::Duration),
@@ -428,6 +428,7 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
         TypeKind::Duration => Ty::Duration,
         TypeKind::Color => Ty::Color,
         TypeKind::Regex => Ty::Regex,
+        TypeKind::Time => Ty::Time,
         TypeKind::Element => Ty::Element,
         TypeKind::Bool => Ty::Bool,
         TypeKind::String => Ty::Str,
@@ -488,7 +489,7 @@ fn has_var(t: &Ty) -> bool {
         Ty::Alias { args, ty, .. } => args.iter().any(has_var) || has_var(ty),
         Ty::Array(item) => has_var(item),
         Ty::Map(k, v) => has_var(k) || has_var(v),
-        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Regex | Ty::Element | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range => {
+        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Regex | Ty::Time | Ty::Element | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range => {
             false
         }
     }
@@ -3777,6 +3778,7 @@ impl<'a> Checker<'a> {
             Ty::Duration => "Duration".into(),
             Ty::Color => "Color".into(),
             Ty::Regex => "Regex".into(),
+            Ty::Time => "Time".into(),
             Ty::Element => "Element".into(),
             Ty::Str => "string".into(),
             Ty::Bool => "bool".into(),
@@ -5305,6 +5307,7 @@ impl<'a> Checker<'a> {
             | (Ty::Duration, Ty::Duration)
             | (Ty::Color, Ty::Color)
             | (Ty::Regex, Ty::Regex)
+            | (Ty::Time, Ty::Time)
             | (Ty::Element, Ty::Element)
             | (Ty::Str, Ty::Str)
             | (Ty::Bool, Ty::Bool)
@@ -5482,7 +5485,7 @@ impl<'a> Checker<'a> {
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
             // A regex has no constraint at all (ADR 0021): it is neither equal, ordered, hashed, numeric nor data.
             Ty::Regex | Ty::Element => Err(Clash::Unsatisfied(need.clone(), t.clone())),
-            Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Str | Ty::Bool | Ty::Unit => {
+            Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Time | Ty::Str | Ty::Bool | Ty::Unit => {
                 if scalar_holds(need.constraint, &t) {
                     Ok(())
                 } else {
@@ -5695,6 +5698,7 @@ impl<'a> Checker<'a> {
             Ty::Float => JsonShape::Float,
             Ty::Length => JsonShape::Length,
             Ty::Duration => JsonShape::Duration,
+            Ty::Time => JsonShape::Time,
             Ty::Color => JsonShape::Color,
             Ty::Bool => JsonShape::Bool,
             Ty::Str => JsonShape::Str,
@@ -6048,6 +6052,7 @@ impl<'a> Checker<'a> {
             Ty::Duration => "Duration".into(),
             Ty::Color => "Color".into(),
             Ty::Regex => "Regex".into(),
+            Ty::Time => "Time".into(),
             Ty::Element => "Element".into(),
             Ty::Str => "string".into(),
             Ty::Bool => "bool".into(),

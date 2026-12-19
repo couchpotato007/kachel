@@ -14,6 +14,19 @@ pub enum Native {
     Map(MapOp),
     Json(JsonOp),
     Re(ReOp),
+    Time(TimeOp),
+}
+
+/// The operations of `std/time` (M2 ticket #24, ADR 0025). `now` is a source and `after` an action: the interpreter
+/// gives them their semantics (sources and the event loop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeOp {
+    /// `now(interval: Duration): Time`: a source of the current time, refreshed every `interval`.
+    Now,
+    /// `format(t: Time, fmt: string): string`: strftime in the local zone.
+    Format,
+    /// `after(d: Duration, callback: fn() -> ()): ()`: an action that runs `callback` once, after `d`.
+    After,
 }
 
 /// The operations of `std/re` (M2 ticket #23, ADR 0021). A `Regex` is compiled by `compile`; the others take one.
@@ -183,10 +196,38 @@ pub const PACKAGES: &[StdPackage] = &[
         path: "std/re",
         files: &[("re.kl", include_str!("../std/re/re.kl"))],
     },
+    StdPackage {
+        path: "std/time",
+        files: &[("time.kl", include_str!("../std/time/time.kl"))],
+    },
 ];
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "std/time",
+        name: "now",
+        signature: "fn(Duration) -> Time",
+        native: Native::Time(TimeOp::Now),
+        public: true,
+        doc: "A source of the current time, aligned to multiples of `interval` since the epoch: `now(1s)` changes on each whole second. A binding that reads it is updated when the value changes. The interval must be positive (E0511).",
+    },
+    Intrinsic {
+        package: "std/time",
+        name: "format",
+        signature: "fn(Time, string) -> string",
+        native: Native::Time(TimeOp::Format),
+        public: true,
+        doc: "The time in the local zone, formatted by strftime (`%H:%M:%S`, `%Y-%m-%d`, ...). The zone is the one of `TZ`, or of the `--fake time` file, and UTC when neither names a valid zone. An invalid format gives the text `<invalid format>`.",
+    },
+    Intrinsic {
+        package: "std/time",
+        name: "after",
+        signature: "fn(Duration, fn() -> ()) -> ()",
+        native: Native::Time(TimeOp::After),
+        public: true,
+        doc: "Runs the callback once, after the duration, as an event handler. The program keeps running until it has run. A negative duration is zero. Not allowed in a binding or `derived` value (E0510).",
+    },
     Intrinsic {
         package: "std/json",
         name: "encode",

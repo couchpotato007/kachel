@@ -1,14 +1,17 @@
 //! The typed IR: lowering from the checked model (`lower`) and a tree-walking interpreter (`run`).
 
+mod event;
 mod interp;
 mod json;
 mod lower;
 mod re;
 pub mod signal;
+mod time;
 
 use std::rc::Rc;
 
-pub use interp::{run, Declared, ElementValue, Frame, Panic, Region, Session, Value};
+pub use event::{parse_fake_time, run_program, Clock, Fake, Runtime};
+pub use interp::{run, Declared, ElementValue, Frame, Panic, Region, Session, Value, ROOT_OWNER};
 pub use signal::NodeId;
 pub use json::{decode_props, decode_value, to_json_value};
 pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};

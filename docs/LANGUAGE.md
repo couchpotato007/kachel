@@ -1126,6 +1126,35 @@ more). The path is the root component's name, then the child instances (`Counter
 `state` and `derived` values of each component and the `bindings` of each element. A state that is not a `state` of
 that component, or a value that does not fit its type, is an error (E0008, E0006).
 
+## Async, sources and std/time
+
+`Async[a]` is `Pending | Done(a)` (prelude), the value of a slow source (SPEC 9.2). A source changes over time: calling its
+function opens it once per call site and owner, and reading it is tracked like a `state` (ADR 0025).
+
+`Time` is a built-in type: UTC milliseconds since the epoch, shown as RFC 3339.
+- `time.now(interval: Duration): Time`: a source, aligned to multiples of the interval; zero or less panics (E0511).
+- `time.format(t: Time, fmt: string): string`: strftime in the zone of `TZ` or `--fake time`; a bad format gives `<invalid format>`.
+- `time.after(d: Duration, callback: fn() -> ()): ()`: runs the callback once, as a handler; not in a binding (E0510).
+
+```kachel run
+import "std/time"
+
+pub fn main()
+  print("before")
+  time.after(200ms, fn() print("later") end)
+end
+```
+
+```output
+before
+later
+```
+
+A run ends when `main` has returned and no timer is pending; a live source keeps it running. `--fake time=FILE` (for
+`run` and `render`) replaces the clock with `{"start": RFC 3339, "tz": IANA name, "until": RFC 3339}`; `tz` defaults to
+UTC and `until` to start plus 60s. The loop then does not wait: it jumps to the next timer and stops after `until`.
+A panic in a callback is reported and aborts only that callback; the exit code is 101.
+
 ## Queries (`kachel query`)
 
 `kachel query` answers questions about a project for tools and agents (ADR 0010). The project is the directory given by

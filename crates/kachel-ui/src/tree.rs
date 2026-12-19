@@ -191,6 +191,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 self.destroy(root);
                 let owned = std::mem::take(&mut self.scopes[scope].owned);
                 self.release(&owned);
+                self.session.release_owner(scope);
                 self.scopes[scope].alive = false;
             }
             Entry::Region { groups, ids, .. } => {
@@ -304,7 +305,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 Some(Source::Binding { id, .. }) => self.session.peek(id)?,
                 None => {
                     let default = prop.default.expect("an omitted prop has a default");
-                    self.session.call(default, Vec::new())?
+                    self.session.call(scope, default, Vec::new())?
                 }
             };
             let cell = self.session.new_cell(value);
@@ -323,7 +324,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         record.sort_by(|a, b| a.0.cmp(&b.0));
         self.scopes[scope].props = props;
         let arg = Value::Record(Rc::new(record));
-        let body = self.session.call(component.function, vec![arg])?;
+        let body = self.session.call(scope, component.function, vec![arg])?;
         self.child(&body, scope)
     }
 
@@ -440,7 +441,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         let source = self.session.peek(items)?;
         let mut keyed: Vec<(Value, Value)> = Vec::new();
         for item in self.session.items(&source) {
-            let k = self.session.call_closure(key, vec![item.clone()], key_span)?;
+            let k = self.session.call_closure(scope, key, vec![item.clone()], key_span)?;
             if keyed.iter().any(|(other, _)| *other == k) {
                 return Err(self.session.duplicate_key(key, key_span));
             }
@@ -472,7 +473,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         scope: usize,
     ) -> Result<Group, Panic> {
         let mark = self.session.made_mark();
-        let kids = match self.session.call_closure(closure, args, span) {
+        let kids = match self.session.call_closure(scope, closure, args, span) {
             Ok(kids) => kids,
             Err(panic) => {
                 self.release_since(mark);
@@ -589,7 +590,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         let source = self.session.peek(*items)?;
         let mut keyed: Vec<(Value, Value)> = Vec::new();
         for item in self.session.items(&source) {
-            let k = self.session.call_closure(key, vec![item.clone()], *key_span)?;
+            let k = self.session.call_closure(scope, key, vec![item.clone()], *key_span)?;
             if keyed.iter().any(|(other, _)| *other == k) {
                 let panic = self.session.duplicate_key(key, *key_span);
                 return Err(panic);
@@ -736,6 +737,11 @@ impl<'s, 'a> Tree<'s, 'a> {
                 names.insert(*id, format!("prop {path}.{label}"));
             }
         }
+        for (id, owner, name) in self.session.sources() {
+            if owner < self.scopes.len() && self.scopes[owner].alive && !paths[owner].is_empty() {
+                names.insert(id, name);
+            }
+        }
         names
     }
 
@@ -848,6 +854,11 @@ impl<'s, 'a> Tree<'s, 'a> {
                 (!deps.is_empty()).then(|| (label.clone(), deps))
             })
             .collect()
+    }
+
+    /// The number of timers the event loop has pending for this tree's sources (SPEC 9.1).
+    pub fn pending_timers(&self) -> usize {
+        self.session.pending_timers()
     }
 
     /// Sets the `state` named `name` of the instance at `path` from the JSON text `json` (`--state`, SPEC 10.2), and

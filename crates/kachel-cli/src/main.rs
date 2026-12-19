@@ -3,7 +3,7 @@
 
 use kachel_diag::registry;
 use kachel_diag::{report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Pos, Report, Severity, Span};
-use kachel_ir::{lower, run, Panic};
+use kachel_ir::{lower, run, run_program, Panic};
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::{analyze, analyze_std, Analysis, Arg};
 use serde::Serialize;
@@ -111,11 +111,25 @@ fn check(args: &[String]) -> ExitCode {
     }
 }
 
-/// `kachel run PATH`: analyse, then execute `pub fn main()` of the package at PATH.
+/// `kachel run [--json] [--fake SERVICE=FILE]... PATH`: analyse, then execute `pub fn main()` of the package at PATH on
+/// the event loop (SPEC 7, ADR 0025). The run ends when nothing is pending. A panic of `main` ends it with exit code 101;
+/// a panic in a callback is reported and the run goes on (exit code 101 at the end).
 fn run_command(args: &[String]) -> ExitCode {
-    let Some((json, paths)) = split_flags(args) else {
-        return usage_error();
-    };
+    let mut json = false;
+    let mut fakes = Vec::new();
+    let mut paths = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--json" => json = true,
+            "--fake" => match rest.next() {
+                Some(fake) => fakes.push(fake.clone()),
+                None => return usage_error(),
+            },
+            flag if flag.starts_with("--") => return usage_error(),
+            path => paths.push(path),
+        }
+    }
     let [path] = paths.as_slice() else {
         return usage_error();
     };
@@ -135,6 +149,14 @@ fn run_command(args: &[String]) -> ExitCode {
         print_report(&report, json);
         return ExitCode::from(1);
     }
+    let clock = match fake_clock(&fakes) {
+        Ok(clock) => clock,
+        Err(diagnostic) => {
+            report.diagnostics.push(*diagnostic);
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+    };
 
     // The program is lowered and run on a thread with a large stack (`on_big_stack`): the interpreter recurses
     // with the calls of the program, up to the depth limit of SPEC 7.
@@ -143,7 +165,7 @@ fn run_command(args: &[String]) -> ExitCode {
         let main = program.main?;
         let stdout = std::io::stdout();
         let mut out = BufWriter::new(stdout.lock());
-        let result = run(&program, main, &mut out);
+        let result = run_program(&program, main, &mut out, clock);
         let _ = out.flush();
         Some(result)
     });
@@ -153,12 +175,39 @@ fn run_command(args: &[String]) -> ExitCode {
             print_report(&report, json);
             ExitCode::from(1)
         }
-        Some(Ok(())) => ExitCode::SUCCESS,
+        Some(Ok(callback_panics)) => {
+            for panic in &callback_panics {
+                print_panic(panic, json);
+            }
+            if callback_panics.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(101)
+            }
+        }
         Some(Err(panic)) => {
             print_panic(&panic, json);
             ExitCode::from(101)
         }
     }
+}
+
+/// The clock of the `--fake SERVICE=FILE` options (ADR 0025). Only `time` has a fake so far. A file that cannot be read or
+/// parsed is E0009; a service with no fake (or a malformed option) is E0010.
+fn fake_clock(fakes: &[String]) -> Result<kachel_ir::Clock, Box<Diagnostic>> {
+    let mut clock = kachel_ir::Clock::Real;
+    for fake in fakes {
+        let Some((service, file)) = fake.split_once('=') else {
+            return Err(Box::new(driver_error("E0010", format!("`--fake` takes SERVICE=FILE, found `{fake}`"), fake)));
+        };
+        if service != "time" {
+            return Err(Box::new(driver_error("E0010", format!("there is no fake for the service `{service}`"), file)));
+        }
+        let text = std::fs::read_to_string(file)
+            .map_err(|e| Box::new(driver_error("E0009", format!("cannot read the fake time file: {e}"), file)))?;
+        clock = kachel_ir::parse_fake_time(&text).map_err(|message| Box::new(driver_error("E0009", message, file)))?;
+    }
+    Ok(clock)
 }
 
 /// `kachel render PATH --component Name [--props JSON] --size WxH --out x.png [--scale N] [--background COLOR] [--json]`
@@ -170,6 +219,7 @@ fn render_command(args: &[String]) -> ExitCode {
     let mut component = None;
     let mut props = "{}".to_string();
     let mut states = Vec::new();
+    let mut fakes = Vec::new();
     let mut size = None;
     let mut out = None;
     let mut scale = 1.0_f32;
@@ -185,6 +235,10 @@ fn render_command(args: &[String]) -> ExitCode {
             },
             "--props" => match value() {
                 Some(text) => props = text,
+                None => return usage_error(),
+            },
+            "--fake" => match value() {
+                Some(fake) => fakes.push(fake),
                 None => return usage_error(),
             },
             "--state" => match value().as_deref().and_then(parse_state) {
@@ -231,9 +285,17 @@ fn render_command(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
+    let clock = match fake_clock(&fakes) {
+        Ok(clock) => clock,
+        Err(diagnostic) => {
+            report.diagnostics.push(*diagnostic);
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+    };
     let target = path.clone();
     let outcome = on_big_stack(move || {
-        render_outcome(&analysis, &target, &component, &props, &states, (size, scale, background))
+        render_outcome(&analysis, &target, &component, &props, &states, (size, scale, background), clock)
     });
     match outcome {
         RenderOutcome::Driver(diagnostics) => {
@@ -295,6 +357,7 @@ fn render_outcome(
     props: &str,
     states: &[kachel_ui::StateInput],
     (size, scale, background): ((u32, u32), f32, [u8; 4]),
+    clock: kachel_ir::Clock,
 ) -> RenderOutcome {
     let root = analysis.root.map(|r| &analysis.packages[r]);
     let function = root.and_then(|pkg| find_component(pkg, component));
@@ -312,7 +375,12 @@ fn render_outcome(
     };
     let stderr = std::io::stderr();
     let mut err = stderr.lock();
-    match kachel_ui::render(&program, component_def, given, states, size, (scale, background), &mut err) {
+    let options = kachel_ui::Options {
+        scale,
+        background,
+        clock,
+    };
+    match kachel_ui::render(&program, component_def, given, states, size, options, &mut err) {
         Ok(rendered) => RenderOutcome::Rendered(rendered),
         Err(kachel_ui::RenderError::Panic(panic)) => RenderOutcome::Panic(panic),
         Err(kachel_ui::RenderError::State(e)) => RenderOutcome::Driver(vec![driver_error(e.code, e.message, path)]),

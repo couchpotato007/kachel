@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::rc::Rc;
 
-use kachel_ir::{to_json_value, Component, ElementKind, Panic, Program, Session, Value};
+use kachel_ir::{to_json_value, Clock, Component, ElementKind, Panic, Program, Runtime, Value};
 use kachel_render::{font_system, text_size, FontSystem, Painter};
 use serde_json::{json, Map, Value as Json};
 use taffy::prelude::*;
@@ -490,21 +490,32 @@ pub enum RenderError {
     State(StateError),
 }
 
+/// How a render looks and runs: the scale and background of the surface, and the clock of the program (ADR 0025).
+pub struct Options {
+    pub scale: f32,
+    pub background: [u8; 4],
+    pub clock: Clock,
+}
+
 /// Renders `component` with the props given (`None` for a prop left out, which takes its default) and the `states` set
-/// in order, on a surface of `width` x `height` logical pixels at `scale`, over `background`. Program output goes to
-/// `out`. A panic of the program's own initialisation is returned as it is; a panic inside a component is reported in
-/// `Rendered::panics`.
+/// in order, on a surface of `width` x `height` logical pixels, with `options`. Program output goes to `out`. A panic of
+/// the program's own initialisation is returned as it is; a panic inside a component is reported in `Rendered::panics`.
 pub fn render(
     program: &Program,
     component: &Component,
     given: Vec<(Rc<str>, Option<Value>)>,
     states: &[StateInput],
     (width, height): (u32, u32),
-    (scale, background): (f32, [u8; 4]),
+    options: Options,
     out: &mut dyn Write,
 ) -> Result<Rendered, RenderError> {
-    let mut session = Session::new(program, out).map_err(RenderError::Panic)?;
-    let mut tree = Tree::new(&mut session, program);
+    let Options {
+        scale,
+        background,
+        clock,
+    } = options;
+    let mut runtime = Runtime::new(program, out, clock).map_err(RenderError::Panic)?;
+    let mut tree = Tree::new(runtime.session(), program);
     tree.build_root(component, given);
     for input in states {
         tree.set_state(&input.path, &input.name, &input.json).map_err(RenderError::State)?;

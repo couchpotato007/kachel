@@ -193,6 +193,8 @@ pub enum TypeKind {
     Color,
     /// `Regex`: a compiled regular expression, from `std/re` (M2 ticket #23).
     Regex,
+    /// `Time`: UTC milliseconds since the epoch, from `std/time` (M2 ticket #24).
+    Time,
     /// `Element`: the value of an element expression (SPEC 10.1).
     Element,
     Bool,

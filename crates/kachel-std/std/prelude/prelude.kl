@@ -15,3 +15,9 @@ pub enum Align
   Center
   End
 end
+
+-- The value of a source that is not known yet (SPEC 9.2, ADR 0025): `Pending` until the result arrives, then `Done`.
+pub enum Async[a]
+  Pending
+  Done(a)
+end

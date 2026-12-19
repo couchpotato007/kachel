@@ -653,6 +653,7 @@ impl<'a> Parser<'a> {
                     "Duration" => Some(TypeKind::Duration),
                     "Color" => Some(TypeKind::Color),
                     "Regex" => Some(TypeKind::Regex),
+                    "Time" => Some(TypeKind::Time),
                     "Element" => Some(TypeKind::Element),
                     _ => None,
                 };
