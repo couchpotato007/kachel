@@ -1003,9 +1003,14 @@ fn under_root(path: &PathBuf, root: &PathBuf) -> bool {
     }
 }
 
+/// Whether `path` names an embedded package: a standard one (`std/...`) or a built-in service (`kachel/...`).
+fn is_embedded(path: &str) -> bool {
+    path.starts_with("std/") || path.starts_with("kachel/")
+}
+
 /// `symbols PATH`: the packages under PATH (a directory, or a file for its package) or a standard package (`std/...`).
 fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
-    let (analysis, include): (Analysis, Box<dyn Fn(&str) -> bool>) = if path.starts_with("std/") {
+    let (analysis, include): (Analysis, Box<dyn Fn(&str) -> bool>) = if is_embedded(path) {
         let analysis = match analyze_std(path) {
             Ok(analysis) => analysis,
             Err(e) => {
@@ -1046,7 +1051,7 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
     };
     let q = Query::new(&analysis);
     let symbols: Vec<Symbol> = q.symbols(&*include);
-    if path.starts_with("std/") && symbols.is_empty() {
+    if is_embedded(path) && symbols.is_empty() {
         return query_failed(vec![query_error("E0001", format!("no standard package `{path}`"), path)], json);
     }
     #[derive(Serialize)]

@@ -1182,6 +1182,35 @@ done
 
 Under `--fake time` the clock waits while a child runs; children still running at the end are killed.
 
+## kachel/niri
+
+`import "kachel/niri"` is the niri compositor (SPEC 9.4, ADR 0027). Its types follow niri's IPC types; outputs are given
+in their logical layout. Disabled outputs are not listed.
+- `niri.Output = {name, make, model, x, y, width, height, scale}`: `niri.outputs`, by name.
+- `niri.Workspace = {id, idx, name: Option[string], output: Option[string], is_active, is_focused, is_urgent, active_window_id: Option[int]}`: `niri.workspaces`, by output, then index.
+- `niri.Window = {id, title: Option[string], app_id: Option[string], pid: Option[int], workspace_id: Option[int], is_focused, is_floating, is_urgent}`: `niri.windows`, by id.
+- `niri.focused_window: Option[niri.Window]`. The four are sources: read them without parentheses, tracked like a `state`.
+- `niri.focus_workspace(id: int): ()` and `niri.focus_window(id: int): ()`: actions; not in a binding (E0510).
+
+```kachel run
+import "kachel/niri"
+
+pub fn main()
+  print(show(len(niri.workspaces)))
+end
+```
+
+```output
+0
+```
+
+Without a backend the sources are empty and the actions do nothing, with the warning W0002; the real backend is ticket #27.
+`--fake niri=FILE` (for `run` and `render`) gives the state of a file with niri's JSON shapes: `outputs` (by name),
+`workspaces`, `windows`, and `events` as `{"after_ms": N, "event": ...}`, which arrive on the loop's clock. An event for
+an unknown id is ignored with W0003. Actions are applied as niri applies them and recorded with `--fake-log FILE`, one
+JSON line per action, such as `{"FocusWorkspace":{"reference":{"Id":3}}}`. `kachel render --advance MS` runs the loop
+for MS ms before the snapshot, so scripted events show in the scene.
+
 ## Queries (`kachel query`)
 
 `kachel query` answers questions about a project for tools and agents (ADR 0010). The project is the directory given by

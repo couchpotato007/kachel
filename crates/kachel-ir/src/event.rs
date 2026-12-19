@@ -380,8 +380,10 @@ pub struct Runtime<'a> {
     /// The panics of the callbacks of `time.after` and `proc.spawn`: each aborts its callback only (ADR 0009), and is
     /// reported by the caller.
     panics: Vec<Panic>,
-    /// The signals that changed at a flush and have not been taken yet by the UI (see `take_changed`).
+    /// The signals that changed at a flush and have not been taken yet by the UI (see `take_changed`). They are kept only
+    /// once a UI asks for them (`keep_changes`), so that a run without a UI does not collect them.
     changed: Vec<NodeId>,
+    keep_changed: bool,
 }
 
 impl<'a> Runtime<'a> {
@@ -415,7 +417,13 @@ impl<'a> Runtime<'a> {
             events,
             panics: Vec::new(),
             changed: Vec::new(),
+            keep_changed: false,
         })
+    }
+
+    /// From now on the signals that a flush of the loop changes are kept for `take_changed`. A UI calls it once.
+    pub fn keep_changes(&mut self) {
+        self.keep_changed = true;
     }
 
     /// The signals that changed since the last call, in the order of the flushes (SPEC 10.4). The UI settles its tree from
@@ -458,7 +466,9 @@ impl<'a> Runtime<'a> {
         while self.wait() {
             self.handle_ready();
             let changed = self.session.flush();
-            self.changed.extend(changed);
+            if self.keep_changed {
+                self.changed.extend(changed);
+            }
         }
     }
 

@@ -121,6 +121,7 @@ pub struct Tree<'s, 'a> {
 
 impl<'s, 'a> Tree<'s, 'a> {
     pub fn new(runtime: &'s mut Runtime<'a>, program: &'a Program) -> Self {
+        runtime.keep_changes();
         Tree {
             runtime,
             program,
