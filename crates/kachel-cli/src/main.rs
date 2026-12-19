@@ -227,12 +227,20 @@ fn run_command(args: &[String]) -> ExitCode {
         let _ = out.flush();
         Some(end)
     });
-    match outcome {
+    let (earlier, outcome) = match outcome {
+        Some(RunEnd::Earlier(panics, end)) => (panics, Some(*end)),
+        other => (Vec::new(), other),
+    };
+    for panic in &earlier {
+        print_panic(panic, json);
+    }
+    let code = match outcome {
         None => {
             report.diagnostics.push(missing_main(path));
             print_report(&report, json);
             ExitCode::from(1)
         }
+        Some(RunEnd::Earlier(..)) => unreachable!("the earlier panics were taken out"),
         Some(RunEnd::Done(callback_panics, refused)) => {
             for panic in &callback_panics {
                 print_panic(panic, json);
@@ -264,6 +272,11 @@ fn run_command(args: &[String]) -> ExitCode {
             print_report(&report, json);
             ExitCode::from(1)
         }
+    };
+    if earlier.is_empty() {
+        code
+    } else {
+        ExitCode::from(101)
     }
 }
 
@@ -276,6 +289,18 @@ enum RunEnd {
     Display(String),
     /// A fake of the run could not be set up again for a new generation.
     Driver(Box<Diagnostic>),
+    /// The callback panics of earlier generations of a reloaded run, with how the last generation ended (ADR 0034).
+    Earlier(Vec<Panic>, Box<RunEnd>),
+}
+
+/// Keeps the callback panics of earlier generations when the last one ends otherwise (a panic of `main`, a display that
+/// is missing): they are reported, and the exit code is 101 (ADR 0034).
+fn keep_panics(panics: Vec<Panic>, end: RunEnd) -> RunEnd {
+    if panics.is_empty() {
+        end
+    } else {
+        RunEnd::Earlier(panics, Box::new(end))
+    }
 }
 
 /// The options of a run of a shell: its fakes (as the `--fake` arguments, rebuilt for each generation), the snapshot directory,
@@ -361,7 +386,7 @@ fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &She
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
             }
-            Generation::Done(end) => return end,
+            Generation::Done(end) => return keep_panics(panics, end),
             Generation::Reloaded {
                 program: next,
                 backend: next_backend,
@@ -1381,5 +1406,30 @@ fn explain(args: &[String]) -> ExitCode {
             eprintln!("unknown code: {code}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_of_an_earlier_generation_is_kept_when_the_last_one_ends_otherwise() {
+        let at = Pos { line: 1, col: 1 };
+        let panic = Panic {
+            code: "E0505",
+            message: "boom".into(),
+            file: "main.kl".into(),
+            span: Span { start: at, end: at },
+            stack: Vec::new(),
+        };
+        match keep_panics(vec![panic.clone()], RunEnd::Display("no display".into())) {
+            RunEnd::Earlier(kept, end) => {
+                assert_eq!(kept, vec![panic]);
+                assert!(matches!(*end, RunEnd::Display(_)), "the last generation's end is kept");
+            }
+            _ => panic!("the earlier panic is kept"),
+        }
+        assert!(matches!(keep_panics(Vec::new(), RunEnd::Display("no display".into())), RunEnd::Display(_)));
     }
 }
