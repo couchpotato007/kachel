@@ -4,7 +4,7 @@
 //! cell), or a region (`if`, `match` or `for`) that is rebuilt, reconciled by key. A component that panics is replaced by
 //! an error node (ADR 0023); that is the owner of the binding that panicked.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use kachel_diag::Span;
@@ -57,6 +57,8 @@ struct ScopeData {
     declared: Vec<(Rc<str>, NodeId, bool, Option<JsonSchema>)>,
     /// The signals the instance owns (its cells and memos, and those of its props): released with it.
     owned: Vec<NodeId>,
+    /// The surface this scope belongs to: the index of the surface's own scope, or `usize::MAX` outside shells (ADR 0030).
+    surface: usize,
 }
 
 /// One item of a `for` region, or the branch of an `if` or `match` (its key is then the index): its children, and the
@@ -117,6 +119,8 @@ pub struct Tree<'s, 'a> {
     root: Idx,
     /// The panics that replaced a component by an error node, in the order they happened.
     pub panics: Vec<Panic>,
+    /// The surfaces with damage since the last `take_damage` (ADR 0030), by surface.
+    dirty: BTreeSet<usize>,
 }
 
 impl<'s, 'a> Tree<'s, 'a> {
@@ -130,8 +134,9 @@ impl<'s, 'a> Tree<'s, 'a> {
             scopes: Vec::new(),
             owners: HashMap::new(),
             key_context: None,
-            root: 0,
+            root: usize::MAX,
             panics: Vec::new(),
+            dirty: BTreeSet::new(),
         }
     }
 
@@ -143,6 +148,11 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// The session, for the reads that need no `&mut`.
     fn session_ref(&self) -> &Session<'a> {
         self.runtime.session_ref()
+    }
+
+    /// The runtime of the tree, on which a shell runs its loop (`Shell`, ADR 0030).
+    pub fn runtime(&mut self) -> &mut Runtime<'a> {
+        &mut *self.runtime
     }
 
     /// Runs the event loop until nothing is pending (a fake clock stops at its end), and settles the tree after each turn.
@@ -159,7 +169,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             .into_iter()
             .filter_map(|(name, value)| value.map(|v| (name, Source::Value(v))))
             .collect();
-        self.root = self.instance(component, sources);
+        self.root = self.instance(component, sources, usize::MAX);
         self.settle();
     }
 
@@ -264,7 +274,7 @@ impl<'s, 'a> Tree<'s, 'a> {
 
     /// The instance of `component` with the props of `sources`. Its body runs here, once. A panic while its props or its
     /// body are computed replaces the instance with an error node (ADR 0023).
-    fn instance(&mut self, component: &Component, sources: Vec<(Rc<str>, Source)>) -> Idx {
+    fn instance(&mut self, component: &Component, sources: Vec<(Rc<str>, Source)>, surface: usize) -> Idx {
         let scope = self.scopes.len();
         self.scopes.push(ScopeData {
             component: component.name.to_string(),
@@ -274,6 +284,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             props: Vec::new(),
             declared: Vec::new(),
             owned: Vec::new(),
+            surface,
         });
         let mark = self.session().made_mark();
         match self.body(component, sources, scope) {
@@ -375,7 +386,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 self.session().peek(*id)?;
                 sources.push((label.clone(), Source::Binding { id: *id, owner: scope }));
             }
-            return Ok(self.instance(def, sources));
+            return Ok(self.instance(def, sources, self.scopes[scope].surface));
         }
         let mut props = Vec::with_capacity(element.props.len());
         for (label, value) in &element.props {
@@ -588,6 +599,11 @@ impl<'s, 'a> Tree<'s, 'a> {
                 if !self.scopes[owner.scope].alive {
                     continue;
                 }
+                // A change in a tree damages the surface of its owner (SPEC 10.4, ADR 0030).
+                let surface = self.scopes[owner.scope].surface;
+                if surface != usize::MAX {
+                    self.dirty.insert(surface);
+                }
                 let outcome = match owner.target {
                     Target::Prop => self.session().peek(id).map(|_| ()),
                     Target::Sink(cell) => self.session().peek(id).map(|v| self.session().write(cell, v)),
@@ -757,11 +773,21 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// `[i]` (0-based) when its parent has several instances of its name (SPEC 10.2).
     fn paths(&self) -> Vec<String> {
         let mut paths = vec![String::new(); self.scopes.len()];
-        let root_scope = match self.entries[self.root] {
-            Entry::Instance { scope } => scope,
-            _ => return paths,
-        };
-        self.assign_paths(root_scope, self.scopes[root_scope].component.clone(), &mut paths);
+        // The roots: the tree of `build_root`, and the root of each open surface (ADR 0030).
+        let mut roots: Vec<usize> = Vec::new();
+        if let Some(Entry::Instance { scope }) = self.entries.get(self.root) {
+            roots.push(*scope);
+        }
+        for (scope, data) in self.scopes.iter().enumerate() {
+            if data.alive && data.surface == scope {
+                if let Some(Entry::Instance { scope }) = self.entries.get(data.root) {
+                    roots.push(*scope);
+                }
+            }
+        }
+        for scope in roots {
+            self.assign_paths(scope, self.scopes[scope].component.clone(), &mut paths);
+        }
         paths
     }
 
@@ -807,6 +833,73 @@ impl<'s, 'a> Tree<'s, 'a> {
             }
         }
         names
+    }
+
+    /// Adds the surface of a `shell.bar` whose root is `element` (ADR 0030). The root is built in a scope of its own, which
+    /// owns the signals of the element. The surface has damage at once. Returns the surface: the index of its scope.
+    pub fn add_surface(&mut self, element: &Rc<ElementValue>) -> usize {
+        let surface = self.scopes.len();
+        self.scopes.push(ScopeData {
+            component: String::new(),
+            keyed: None,
+            alive: true,
+            root: usize::MAX,
+            props: Vec::new(),
+            declared: Vec::new(),
+            owned: Vec::new(),
+            surface,
+        });
+        let root = match self.element(element, surface) {
+            Ok(root) => root,
+            Err(panic) => {
+                self.panics.push(panic.clone());
+                let component = match element.kind {
+                    ElementKind::Component(function) => self
+                        .program
+                        .components
+                        .iter()
+                        .find(|c| c.function == function)
+                        .map_or_else(|| "Element".to_string(), |c| c.name.clone()),
+                    _ => "Element".to_string(),
+                };
+                let at = format!("{}:{}:{}", panic.file, panic.span.start.line, panic.span.start.col);
+                self.alloc(Entry::Error {
+                    component,
+                    code: panic.code,
+                    message: panic.message.clone(),
+                    at,
+                })
+            }
+        };
+        self.scopes[surface].root = root;
+        self.dirty.insert(surface);
+        surface
+    }
+
+    /// Removes a surface: its tree is destroyed and the signals it owns are released (ADR 0030).
+    pub fn remove_surface(&mut self, surface: usize) {
+        let root = self.scopes[surface].root;
+        if root != usize::MAX {
+            self.destroy(root);
+        }
+        self.session().release_owner(surface);
+        self.scopes[surface].alive = false;
+        self.dirty.remove(&surface);
+    }
+
+    /// The surfaces that have damage since the last call, in order (SPEC 10.4): a binding of their tree changed, or they
+    /// were just added.
+    pub fn take_damage(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.dirty).into_iter().collect()
+    }
+
+    /// The tree of a surface as the layout and the painter see it (see `snapshot`).
+    pub fn surface_snapshot(&self, surface: usize) -> Node {
+        let paths = self.paths();
+        let names = self.signal_names(&paths);
+        let mut out = Vec::new();
+        self.nodes(self.scopes[surface].root, &paths, &names, &mut out);
+        out.pop().expect("a surface has one root node")
     }
 
     /// The tree as the layout and the painter see it: values read now, regions expanded.

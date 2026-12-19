@@ -1,0 +1,215 @@
+//! The surfaces of a shell (SPEC 10.4, 10.6, ADR 0030). The runtime queues the surfaces that the program opens and closes; this
+//! module takes them, builds their trees (`Tree`), and runs the frame model: each iteration of the loop handles the events,
+//! then lays out and renders the surfaces with damage and presents them on a backend. A surface without damage is not laid
+//! out or rendered, so an idle shell renders nothing.
+
+use std::collections::HashMap;
+
+use kachel_ir::{Anchor, FnId, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
+use kachel_render::{font_system, FontSystem, Painter, Pixmap};
+use serde_json::{json, Value as Json};
+
+use crate::{layout, paint, scene, Node, Tree};
+
+/// The background of a surface: opaque black, as `kachel render` paints it by default.
+const BACKGROUND: [u8; 4] = [0, 0, 0, 0xff];
+
+/// A surface in its backend: an id the backend gives it when it opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SurfaceId(pub u64);
+
+/// What a backend needs to open a surface: its output, its anchor, and its logical size and scale (the size of the output's
+/// width, and the height of the bar).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SurfaceDesc {
+    pub output: String,
+    pub anchor: Anchor,
+    pub width: f32,
+    pub height: f32,
+    pub scale: f32,
+}
+
+/// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; a Wayland backend
+/// presents them as layer-shell surfaces (ticket #30).
+pub trait SurfaceBackend {
+    /// Opens a surface and returns its id.
+    fn open(&mut self, desc: &SurfaceDesc) -> SurfaceId;
+    /// Closes a surface: it is not presented again.
+    fn close(&mut self, id: SurfaceId);
+    /// Presents a rendered frame of the surface, at the surface's size in pixels (its logical size times the scale).
+    fn present(&mut self, id: SurfaceId, frame: &Pixmap);
+}
+
+/// The headless backend: the surfaces are rendered and kept offscreen. It counts the frames it is given per surface.
+#[derive(Default)]
+pub struct Headless {
+    next: u64,
+    presented: HashMap<SurfaceId, u64>,
+}
+
+impl Headless {
+    /// The number of frames presented on the surface `id`.
+    pub fn presented(&self, id: SurfaceId) -> u64 {
+        self.presented.get(&id).copied().unwrap_or(0)
+    }
+}
+
+impl SurfaceBackend for Headless {
+    fn open(&mut self, _desc: &SurfaceDesc) -> SurfaceId {
+        self.next += 1;
+        SurfaceId(self.next)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.presented.remove(&id);
+    }
+
+    fn present(&mut self, id: SurfaceId, _frame: &Pixmap) {
+        *self.presented.entry(id).or_insert(0) += 1;
+    }
+}
+
+/// An open surface of the shell: its id in the runtime and in the backend, its scope in the tree, what it was opened with,
+/// its frames so far, and its last frame.
+struct Open {
+    request: u64,
+    scope: usize,
+    id: SurfaceId,
+    desc: SurfaceDesc,
+    frames: u64,
+    last: Option<(Node, Pixmap)>,
+}
+
+/// One open surface as the snapshot of a run shows it (ADR 0030): its output, the number of frames rendered for it, its scene
+/// (as `kachel render` writes it, with `frames`), and its last frame.
+pub struct SurfaceView<'v> {
+    pub output: &'v str,
+    pub frames: u64,
+    pub scene: Json,
+    pub frame: &'v Pixmap,
+}
+
+/// The shell of a run: the tree of its surfaces, the surfaces that are open, and the backend they are presented on.
+pub struct Shell<'s, 'a, B: SurfaceBackend> {
+    tree: Tree<'s, 'a>,
+    program: &'a Program,
+    backend: B,
+    fonts: FontSystem,
+    open: Vec<Open>,
+}
+
+impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
+    /// A shell of `program` on `runtime`, presented on `backend`. The runtime takes the surfaces of `shell.bar` from now on.
+    pub fn new(runtime: &'s mut Runtime<'a>, program: &'a Program, backend: B) -> Self {
+        runtime.enable_surfaces();
+        Shell {
+            tree: Tree::new(runtime, program),
+            program,
+            backend,
+            fonts: font_system(),
+            open: Vec::new(),
+        }
+    }
+
+    /// Runs `main` and then the loop until nothing is pending (SPEC 7): the events are handled, the trees of the surfaces are
+    /// settled, and the surfaces with damage are rendered, in each iteration (SPEC 10.4). Returns the panics of the callbacks
+    /// and of the components, in order. A panic of `main` ends the run.
+    pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
+        self.tree.runtime().start_main(main)?;
+        loop {
+            self.apply_events();
+            self.tree.settle();
+            self.frame();
+            if !self.tree.runtime().step() {
+                break;
+            }
+        }
+        let mut panics = self.tree.runtime().take_panics();
+        panics.splice(0..0, std::mem::take(&mut self.tree.panics));
+        Ok(panics)
+    }
+
+    /// The open surfaces, in the order they were opened, for a snapshot.
+    pub fn surfaces(&self) -> Vec<SurfaceView<'_>> {
+        self.open
+            .iter()
+            .filter_map(|open| {
+                let (node, frame) = open.last.as_ref()?;
+                let mut scene = scene(node, self.program, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
+                if let Json::Object(map) = &mut scene {
+                    map.insert("frames".into(), json!(open.frames));
+                }
+                Some(SurfaceView {
+                    output: &open.desc.output,
+                    frames: open.frames,
+                    scene,
+                    frame,
+                })
+            })
+            .collect()
+    }
+
+    /// The backend the surfaces were presented on.
+    pub fn backend(&self) -> &B {
+        &self.backend
+    }
+
+    /// Opens and closes the surfaces that the program asked for, in order (SPEC 10.6).
+    fn apply_events(&mut self) {
+        for event in self.tree.runtime().take_surface_events() {
+            match event {
+                SurfaceEvent::Open(request) => self.open_surface(request),
+                SurfaceEvent::Close(request) => self.close_surface(request),
+            }
+        }
+    }
+
+    fn open_surface(&mut self, request: SurfaceRequest) {
+        let scope = self.tree.add_surface(&request.root);
+        let desc = SurfaceDesc {
+            output: request.output,
+            anchor: request.anchor,
+            width: request.width as f32,
+            height: request.height as f32,
+            scale: request.scale as f32,
+        };
+        let id = self.backend.open(&desc);
+        self.open.push(Open {
+            request: request.id,
+            scope,
+            id,
+            desc,
+            frames: 0,
+            last: None,
+        });
+    }
+
+    fn close_surface(&mut self, request: u64) {
+        let Some(at) = self.open.iter().position(|open| open.request == request) else {
+            return;
+        };
+        let open = self.open.remove(at);
+        self.backend.close(open.id);
+        self.tree.remove_surface(open.scope);
+    }
+
+    /// Lays out and renders each surface with damage, and presents its frame (SPEC 10.4). A surface without damage is not
+    /// touched.
+    fn frame(&mut self) {
+        for scope in self.tree.take_damage() {
+            let Some(open) = self.open.iter_mut().find(|open| open.scope == scope) else {
+                continue;
+            };
+            let (width, height, scale) = (open.desc.width, open.desc.height, open.desc.scale);
+            let mut node = self.tree.surface_snapshot(scope);
+            layout(&mut node, width, height, &mut self.fonts);
+            let mut painter = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
+                .expect("a non-empty surface");
+            paint(&node, &mut painter);
+            let frame = painter.into_pixmap();
+            self.backend.present(open.id, &frame);
+            open.frames += 1;
+            open.last = Some((node, frame));
+        }
+    }
+}

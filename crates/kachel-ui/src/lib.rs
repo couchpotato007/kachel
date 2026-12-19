@@ -11,8 +11,10 @@ use kachel_render::{font_system, text_size, FontSystem, Painter};
 use serde_json::{json, Map, Value as Json};
 use taffy::prelude::*;
 
+pub use shell::{Headless, Shell, SurfaceBackend, SurfaceDesc, SurfaceId, SurfaceView};
 pub use tree::{StateError, Tree};
 
+mod shell;
 mod tree;
 
 /// A component instance: its id (unique within one tree, the root is 0), its name, its path (`Counter/Row[1]`, SPEC 10.2),

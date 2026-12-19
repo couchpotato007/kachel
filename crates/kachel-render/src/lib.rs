@@ -11,7 +11,8 @@ use cosmic_text::{
     Attrs, Buffer, CacheKeyFlags, Color, Family, Metrics, Shaping, SwashCache, Wrap,
 };
 use taffy::prelude::*;
-use tiny_skia::{Color as SkColor, Paint, Pixmap, Rect, Transform};
+pub use tiny_skia::Pixmap;
+use tiny_skia::{Color as SkColor, Paint, Rect, Transform};
 
 /// The bundled face (DejaVu Sans, see `fonts/LICENSE`). It is the only font the renderer loads.
 pub const FONT_DATA: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
