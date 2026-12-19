@@ -201,3 +201,94 @@ pub fn main()
   print(a)
 end
 ```
+
+## Lambdas, closures and polymorphism
+
+A lambda is a function value, written `fn(PARAMS) [: TYPE] ... end`. Its parameters and result take the same
+optional annotations as a named function. A function type is written `fn(int, string) -> bool`. A lambda can use
+the names around it (a closure). It captures their values when it is created: a captured `var` keeps the value it
+had at that moment, and later changes on either side do not affect the other. Changes made by the lambda itself
+are kept between its calls. A function value prints as `<fn>`.
+
+```kachel run
+fn adder(n: int): fn(int) -> int
+  fn(x: int): int
+    x + n
+  end
+end
+
+pub fn main()
+  let add3 = adder(3)
+  var count = 0
+  let next = fn()
+    count += 1
+    count
+  end
+  print(add3(1))
+  print(next())
+  print(next())
+  print(count)
+end
+```
+
+```output
+4
+1
+2
+0
+```
+
+Functions and `let`s whose value is a lambda or a literal are polymorphic: each use gets its own copy of the type, so
+`id` below is used at `int` and at `string`. Top-level functions may be declared in any order and may call each
+other (also mutually).
+
+```kachel run
+fn id(x) x end
+
+fn is_even(n)
+  if n == 0 then true else is_odd(n - 1) end
+end
+
+fn is_odd(n)
+  if n == 0 then false else is_even(n - 1) end
+end
+
+pub fn main()
+  let pair = fn(x) x end
+  print(id(1))
+  print(id("a"))
+  print(pair(true))
+  print(is_even(4))
+end
+```
+
+```output
+1
+a
+true
+true
+```
+
+A `let` whose value is anything else (a call, a name) is not generalised, and neither is a `var`. Its type is fixed by
+its first use, so using `f` at two types is an error. A parameter has one type throughout its function body.
+
+```kachel error=E0301
+fn id(x) x end
+
+pub fn main()
+  let f = id(id)
+  print(f(1))
+  print(f("a"))
+end
+```
+
+A type that would contain itself is `E0311`:
+
+```kachel error=E0311
+fn self_apply(x)
+  x(x)
+end
+```
+
+The type of `fn add(a, b) a + b end` is printed `fn(a, a) -> a where num a`: the `where` clause is the constraint
+of the variable (`num` allows `+ - * / %`). Each use of `add` checks the constraint on its own argument types.
