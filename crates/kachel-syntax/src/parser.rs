@@ -1,0 +1,643 @@
+//! Recursive-descent parser for the M1 subset of SPEC section 4. Recovery works per item: after an
+//! error the parser skips to the next item start or to the `end` that closes the open blocks.
+
+use crate::ast::*;
+use crate::lexer::{int_value, lex, Kind, Token};
+use crate::SyntaxError;
+use std::ops::Range;
+
+type PResult<T> = Result<T, SyntaxError>;
+
+/// Keywords that open a block closed by `end` (counted while skipping during recovery).
+const OPENERS: &[&str] = &["fn", "if", "do", "while", "for", "match"];
+/// Keywords that start an item.
+const ITEM_STARTS: &[&str] = &["fn", "let", "pub", "local", "import", "type", "enum", "test"];
+
+pub(crate) fn parse(src: &str) -> (File, Vec<SyntaxError>, usize) {
+    let (tokens, mut errors) = lex(src);
+    let toks: Vec<Token> = tokens
+        .into_iter()
+        .filter(|t| !matches!(t.kind, Kind::LineComment | Kind::DocComment))
+        .collect();
+    let mut parser = Parser {
+        src,
+        toks,
+        pos: 0,
+        next_id: 0,
+        open: 0,
+        in_fn: false,
+        prev_end: 0,
+    };
+    let (file, parse_errors) = parser.file();
+    errors.extend(parse_errors);
+    errors.sort_by_key(|e| e.span.start);
+    (file, errors, parser.next_id as usize)
+}
+
+struct Parser<'a> {
+    src: &'a str,
+    /// The tokens without comments; the last one is `Eof`.
+    toks: Vec<Token>,
+    pos: usize,
+    next_id: u32,
+    /// Blocks opened and not yet closed. Recovery uses it to know how many `end`s to skip.
+    open: usize,
+    /// Whether the parser is inside a function body, where `return` is allowed.
+    in_fn: bool,
+    /// End offset of the last consumed token.
+    prev_end: usize,
+}
+
+impl<'a> Parser<'a> {
+    // ----- items and recovery -------------------------------------------------------------------
+
+    fn file(&mut self) -> (File, Vec<SyntaxError>) {
+        let mut items = Vec::new();
+        let mut errors = Vec::new();
+        while !self.at_eof() {
+            let start = self.pos;
+            let open0 = self.open;
+            match self.item() {
+                Ok(item) => items.push(item),
+                Err(e) => {
+                    errors.push(e);
+                    self.recover(open0, start);
+                }
+            }
+        }
+        (File { items }, errors)
+    }
+
+    /// Skips to the next item start, or past the `end`s that close the blocks open at the error.
+    /// Always consumes at least one token when the error did not happen at an item start.
+    fn recover(&mut self, open0: usize, start: usize) {
+        let mut need = self.open - open0;
+        self.open = open0;
+        let mut depth = 0usize;
+        while !self.at_eof() {
+            let kind = self.kind().clone();
+            if need == 0
+                && depth == 0
+                && self.pos > start
+                && matches!(&kind, Kind::Keyword(k) if ITEM_STARTS.contains(k))
+            {
+                break;
+            }
+            self.bump();
+            match kind {
+                Kind::Keyword(k) if OPENERS.contains(&k) => depth += 1,
+                Kind::Keyword("end") => {
+                    if depth > 0 {
+                        depth -= 1;
+                    } else if need > 0 {
+                        need -= 1;
+                        if need == 0 {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn item(&mut self) -> PResult<Item> {
+        self.in_fn = false;
+        let had_vis = self.at_kw("pub") || self.at_kw("local");
+        let public = self.at_kw("pub");
+        if had_vis {
+            self.bump();
+        }
+        if self.at_kw("fn") {
+            self.fn_item(public).map(Item::Fn)
+        } else if self.at_kw("let") {
+            self.let_item(public).map(Item::Let)
+        } else if had_vis {
+            Err(self.unexpected("`fn` or `let`"))
+        } else {
+            Err(self.unexpected("item"))
+        }
+    }
+
+    fn fn_item(&mut self, public: bool) -> PResult<FnItem> {
+        let start = self.bump().span.start;
+        self.open += 1;
+        let name = self.ident()?;
+        self.expect_punct("(")?;
+        let mut params = Vec::new();
+        if !self.at_punct(")") {
+            loop {
+                let name = self.ident()?;
+                let ty = self.opt_type()?;
+                let id = self.id();
+                params.push(Param { name, ty, id });
+                if self.at_punct(",") {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+        }
+        self.expect_punct(")")?;
+        let ret = self.opt_type()?;
+        let saved = self.in_fn;
+        self.in_fn = true;
+        let body = self.block()?;
+        self.in_fn = saved;
+        let end = self.expect_kw("end")?;
+        self.open -= 1;
+        Ok(FnItem {
+            public,
+            name,
+            params,
+            ret,
+            body,
+            span: start..end.end,
+        })
+    }
+
+    fn let_item(&mut self, public: bool) -> PResult<LetItem> {
+        let start = self.bump().span.start;
+        let pattern = self.pattern()?;
+        let ty = self.opt_type()?;
+        self.expect_punct("=")?;
+        let value = self.expr()?;
+        Ok(LetItem {
+            public,
+            pattern,
+            ty,
+            value,
+            span: start..self.prev_end,
+        })
+    }
+
+    // ----- types and patterns -------------------------------------------------------------------
+
+    fn opt_type(&mut self) -> PResult<Option<TypeExpr>> {
+        if self.at_punct(":") {
+            self.bump();
+            Ok(Some(self.type_expr()?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn type_expr(&mut self) -> PResult<TypeExpr> {
+        let tok = self.peek().clone();
+        match &tok.kind {
+            Kind::Ident => {
+                let kind = match self.text(&tok.span) {
+                    "int" => TypeKind::Int,
+                    "bool" => TypeKind::Bool,
+                    _ => return Err(self.unexpected("type")),
+                };
+                self.bump();
+                Ok(TypeExpr {
+                    kind,
+                    span: tok.span,
+                })
+            }
+            Kind::Punct("(") => {
+                self.bump();
+                self.expect_punct(")")?;
+                Ok(TypeExpr {
+                    kind: TypeKind::Unit,
+                    span: tok.span.start..self.prev_end,
+                })
+            }
+            _ => Err(self.unexpected("type")),
+        }
+    }
+
+    fn pattern(&mut self) -> PResult<Pattern> {
+        let name = self.ident()?;
+        if name.name == "_" {
+            Ok(Pattern::Wild { span: name.span })
+        } else {
+            let id = self.id();
+            Ok(Pattern::Bind { name, id })
+        }
+    }
+
+    // ----- blocks and statements ----------------------------------------------------------------
+
+    /// Statements up to (not including) `end`, `elseif`, `else` or the end of the file.
+    fn block(&mut self) -> PResult<Block> {
+        let start = self.peek().span.start;
+        let id = self.id();
+        let mut stmts = Vec::new();
+        loop {
+            if self.at_eof() || self.at_kw("end") || self.at_kw("elseif") || self.at_kw("else") {
+                break;
+            }
+            if self.at_punct(";") {
+                self.bump();
+                continue;
+            }
+            let stmt = if self.at_kw("let") {
+                self.let_stmt()?
+            } else if self.at_kw("return") {
+                self.return_stmt()?
+            } else {
+                Stmt::Expr(self.expr()?)
+            };
+            stmts.push(stmt);
+        }
+        let span = if stmts.is_empty() {
+            start..start
+        } else {
+            start..self.prev_end
+        };
+        Ok(Block { id, stmts, span })
+    }
+
+    fn let_stmt(&mut self) -> PResult<Stmt> {
+        let start = self.bump().span.start;
+        let pattern = self.pattern()?;
+        let ty = self.opt_type()?;
+        self.expect_punct("=")?;
+        let value = self.expr()?;
+        Ok(Stmt::Let {
+            pattern,
+            ty,
+            value,
+            span: start..self.prev_end,
+        })
+    }
+
+    fn return_stmt(&mut self) -> PResult<Stmt> {
+        let kw = self.peek().span.clone();
+        if !self.in_fn {
+            return Err(SyntaxError {
+                code: "E0101",
+                message: "expected expression, found `return` outside a function".into(),
+                span: kw,
+            });
+        }
+        self.bump();
+        let value = if self.can_start_expr() {
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        Ok(Stmt::Return {
+            value,
+            span: kw.start..self.prev_end,
+        })
+    }
+
+    fn can_start_expr(&self) -> bool {
+        match self.kind() {
+            Kind::Int | Kind::Float | Kind::Str | Kind::Ident | Kind::Invalid => true,
+            Kind::Keyword(k) => matches!(*k, "true" | "false" | "not" | "if" | "do"),
+            Kind::Punct(p) => matches!(*p, "(" | "-"),
+            _ => false,
+        }
+    }
+
+    // ----- expressions --------------------------------------------------------------------------
+
+    fn expr(&mut self) -> PResult<Expr> {
+        self.or_expr()
+    }
+
+    fn or_expr(&mut self) -> PResult<Expr> {
+        let mut lhs = self.and_expr()?;
+        while self.at_kw("or") {
+            let op = self.bump().span;
+            let rhs = self.and_expr()?;
+            lhs = self.binary(BinOp::Or, op, lhs, rhs);
+        }
+        Ok(lhs)
+    }
+
+    fn and_expr(&mut self) -> PResult<Expr> {
+        let mut lhs = self.cmp_expr()?;
+        while self.at_kw("and") {
+            let op = self.bump().span;
+            let rhs = self.cmp_expr()?;
+            lhs = self.binary(BinOp::And, op, lhs, rhs);
+        }
+        Ok(lhs)
+    }
+
+    /// Non-associative: `a < b < c` leaves the second `<` for the caller, which reports it.
+    fn cmp_expr(&mut self) -> PResult<Expr> {
+        let lhs = self.add_expr()?;
+        let op = match self.kind() {
+            Kind::Punct("==") => BinOp::Eq,
+            Kind::Punct("!=") => BinOp::Ne,
+            Kind::Punct("<") => BinOp::Lt,
+            Kind::Punct("<=") => BinOp::Le,
+            Kind::Punct(">") => BinOp::Gt,
+            Kind::Punct(">=") => BinOp::Ge,
+            _ => return Ok(lhs),
+        };
+        let op_span = self.bump().span;
+        let rhs = self.add_expr()?;
+        Ok(self.binary(op, op_span, lhs, rhs))
+    }
+
+    fn add_expr(&mut self) -> PResult<Expr> {
+        let mut lhs = self.mul_expr()?;
+        loop {
+            let op = match self.kind() {
+                Kind::Punct("+") => BinOp::Add,
+                Kind::Punct("-") => BinOp::Sub,
+                _ => break,
+            };
+            let op_span = self.bump().span;
+            let rhs = self.mul_expr()?;
+            lhs = self.binary(op, op_span, lhs, rhs);
+        }
+        Ok(lhs)
+    }
+
+    fn mul_expr(&mut self) -> PResult<Expr> {
+        let mut lhs = self.unary()?;
+        loop {
+            let op = match self.kind() {
+                Kind::Punct("*") => BinOp::Mul,
+                Kind::Punct("/") => BinOp::Div,
+                Kind::Punct("%") => BinOp::Rem,
+                _ => break,
+            };
+            let op_span = self.bump().span;
+            let rhs = self.unary()?;
+            lhs = self.binary(op, op_span, lhs, rhs);
+        }
+        Ok(lhs)
+    }
+
+    fn unary(&mut self) -> PResult<Expr> {
+        let op = if self.at_punct("-") {
+            UnOp::Neg
+        } else if self.at_kw("not") {
+            UnOp::Not
+        } else {
+            return self.postfix();
+        };
+        let op_span = self.bump().span;
+        let operand = self.unary()?;
+        let span = op_span.start..operand.span.end;
+        let id = self.id();
+        Ok(Expr {
+            id,
+            span,
+            kind: ExprKind::Unary {
+                op,
+                op_span,
+                operand: Box::new(operand),
+            },
+        })
+    }
+
+    fn postfix(&mut self) -> PResult<Expr> {
+        let mut e = self.primary()?;
+        while self.at_punct("(") {
+            self.bump();
+            let mut args = Vec::new();
+            if !self.at_punct(")") {
+                loop {
+                    args.push(self.expr()?);
+                    if self.at_punct(",") {
+                        self.bump();
+                        if self.at_punct(")") {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            }
+            let close = self.expect_punct(")")?;
+            let span = e.span.start..close.end;
+            let id = self.id();
+            e = Expr {
+                id,
+                span,
+                kind: ExprKind::Call {
+                    callee: Box::new(e),
+                    args,
+                },
+            };
+        }
+        Ok(e)
+    }
+
+    fn primary(&mut self) -> PResult<Expr> {
+        let tok = self.peek().clone();
+        let kind = match &tok.kind {
+            Kind::Int => {
+                self.bump();
+                ExprKind::Int(int_value(self.text(&tok.span)).unwrap_or(0))
+            }
+            Kind::Ident => {
+                self.bump();
+                ExprKind::Name(self.text(&tok.span).to_string())
+            }
+            Kind::Keyword("true") => {
+                self.bump();
+                ExprKind::Bool(true)
+            }
+            Kind::Keyword("false") => {
+                self.bump();
+                ExprKind::Bool(false)
+            }
+            Kind::Keyword("if") => return self.if_expr(),
+            Kind::Keyword("do") => {
+                self.bump();
+                self.open += 1;
+                let block = self.block()?;
+                self.expect_kw("end")?;
+                self.open -= 1;
+                ExprKind::Block(block)
+            }
+            Kind::Punct("(") => {
+                self.bump();
+                if self.at_punct(")") {
+                    self.bump();
+                    ExprKind::Unit
+                } else {
+                    let inner = self.expr()?;
+                    self.expect_punct(")")?;
+                    return Ok(inner);
+                }
+            }
+            Kind::Invalid => {
+                self.bump();
+                ExprKind::Int(0)
+            }
+            _ => return Err(self.unexpected("expression")),
+        };
+        let id = self.id();
+        Ok(Expr {
+            id,
+            span: tok.span.start..self.prev_end,
+            kind,
+        })
+    }
+
+    /// `if c then b {elseif c then b} [else b] end`. Each `elseif` becomes a nested `If`.
+    fn if_expr(&mut self) -> PResult<Expr> {
+        let kw = self.bump().span;
+        self.open += 1;
+        let mut branches = Vec::new();
+        let cond = self.expr()?;
+        self.expect_kw("then")?;
+        let then = self.block()?;
+        branches.push((kw.clone(), cond, then));
+        let mut els: Option<Expr> = None;
+        loop {
+            if self.at_kw("elseif") {
+                let kw2 = self.bump().span;
+                let cond = self.expr()?;
+                self.expect_kw("then")?;
+                let block = self.block()?;
+                branches.push((kw2, cond, block));
+            } else if self.at_kw("else") {
+                self.bump();
+                let block = self.block()?;
+                let span = block.span.clone();
+                let id = self.id();
+                els = Some(Expr {
+                    id,
+                    span,
+                    kind: ExprKind::Block(block),
+                });
+                break;
+            } else {
+                break;
+            }
+        }
+        let end = self.expect_kw("end")?;
+        self.open -= 1;
+
+        let mut acc: Option<Box<Expr>> = els.map(Box::new);
+        for (kw, cond, then) in branches.into_iter().rev() {
+            let id = self.id();
+            let node = Expr {
+                id,
+                span: kw.start..end.end,
+                kind: ExprKind::If {
+                    kw_span: kw,
+                    cond: Box::new(cond),
+                    then,
+                    els: acc.take(),
+                },
+            };
+            acc = Some(Box::new(node));
+        }
+        Ok(*acc.expect("an if has at least one branch"))
+    }
+
+    fn binary(&mut self, op: BinOp, op_span: Range<usize>, lhs: Expr, rhs: Expr) -> Expr {
+        let span = lhs.span.start..rhs.span.end;
+        let id = self.id();
+        Expr {
+            id,
+            span,
+            kind: ExprKind::Binary {
+                op,
+                op_span,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            },
+        }
+    }
+
+    // ----- token helpers ------------------------------------------------------------------------
+
+    fn peek(&self) -> &Token {
+        &self.toks[self.pos]
+    }
+
+    fn kind(&self) -> &Kind {
+        &self.toks[self.pos].kind
+    }
+
+    fn at_eof(&self) -> bool {
+        matches!(self.kind(), Kind::Eof)
+    }
+
+    fn at_kw(&self, kw: &str) -> bool {
+        matches!(self.kind(), Kind::Keyword(k) if *k == kw)
+    }
+
+    fn at_punct(&self, p: &str) -> bool {
+        matches!(self.kind(), Kind::Punct(q) if *q == p)
+    }
+
+    /// Consumes the current token (the end of file is never consumed).
+    fn bump(&mut self) -> Token {
+        let tok = self.toks[self.pos].clone();
+        if !matches!(tok.kind, Kind::Eof) {
+            self.pos += 1;
+        }
+        self.prev_end = tok.span.end;
+        tok
+    }
+
+    fn text(&self, span: &Range<usize>) -> &'a str {
+        &self.src[span.clone()]
+    }
+
+    fn id(&mut self) -> NodeId {
+        let id = NodeId(self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    fn describe(&self, tok: &Token) -> String {
+        match &tok.kind {
+            Kind::Eof => "end of file".into(),
+            Kind::Ident => format!("identifier `{}`", self.text(&tok.span)),
+            Kind::Int => format!("integer `{}`", self.text(&tok.span)),
+            Kind::Float => format!("float `{}`", self.text(&tok.span)),
+            Kind::Str => "string".into(),
+            Kind::Keyword(k) | Kind::Punct(k) => format!("`{k}`"),
+            Kind::Invalid => "invalid token".into(),
+            Kind::LineComment | Kind::DocComment => "comment".into(),
+        }
+    }
+
+    fn unexpected(&self, expected: &str) -> SyntaxError {
+        let tok = self.peek();
+        SyntaxError {
+            code: "E0101",
+            message: format!("expected {expected}, found {}", self.describe(tok)),
+            span: tok.span.clone(),
+        }
+    }
+
+    fn expect_punct(&mut self, p: &str) -> PResult<Range<usize>> {
+        if self.at_punct(p) {
+            Ok(self.bump().span)
+        } else {
+            Err(self.unexpected(&format!("`{p}`")))
+        }
+    }
+
+    fn expect_kw(&mut self, kw: &str) -> PResult<Range<usize>> {
+        if self.at_kw(kw) {
+            Ok(self.bump().span)
+        } else {
+            Err(self.unexpected(&format!("`{kw}`")))
+        }
+    }
+
+    fn ident(&mut self) -> PResult<Ident> {
+        if matches!(self.kind(), Kind::Ident) {
+            let tok = self.bump();
+            let name = self.text(&tok.span).to_string();
+            Ok(Ident {
+                name,
+                span: tok.span,
+            })
+        } else {
+            Err(self.unexpected("identifier"))
+        }
+    }
+}

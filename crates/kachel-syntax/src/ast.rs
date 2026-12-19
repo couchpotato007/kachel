@@ -1,0 +1,161 @@
+//! The abstract syntax tree of one source file. Spans are byte ranges. Every expression, block and
+//! binding has a `NodeId`; the ids of one file are dense (`0..node_count`), so later passes can keep
+//! their per-node data in vectors.
+
+use std::ops::Range;
+
+/// Identifies an expression, block or binding within one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NodeId(pub u32);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File {
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Item {
+    Fn(FnItem),
+    Let(LetItem),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ident {
+    pub name: String,
+    pub span: Range<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FnItem {
+    pub public: bool,
+    pub name: Ident,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeExpr>,
+    pub body: Block,
+    pub span: Range<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LetItem {
+    pub public: bool,
+    pub pattern: Pattern,
+    pub ty: Option<TypeExpr>,
+    pub value: Expr,
+    pub span: Range<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Param {
+    pub name: Ident,
+    pub ty: Option<TypeExpr>,
+    pub id: NodeId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeExpr {
+    pub kind: TypeKind,
+    pub span: Range<usize>,
+}
+
+/// The types M1 can write in annotations so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeKind {
+    Int,
+    Bool,
+    Unit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pattern {
+    /// `_`
+    Wild { span: Range<usize> },
+    /// A name that binds the value.
+    Bind { name: Ident, id: NodeId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub id: NodeId,
+    pub stmts: Vec<Stmt>,
+    /// From the first statement to the end of the last one; empty blocks have an empty span.
+    pub span: Range<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stmt {
+    Let {
+        pattern: Pattern,
+        ty: Option<TypeExpr>,
+        value: Expr,
+        span: Range<usize>,
+    },
+    Return {
+        value: Option<Expr>,
+        span: Range<usize>,
+    },
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expr {
+    pub id: NodeId,
+    pub span: Range<usize>,
+    pub kind: ExprKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExprKind {
+    Int(i64),
+    Bool(bool),
+    /// `()`
+    Unit,
+    Name(String),
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+    },
+    Unary {
+        op: UnOp,
+        op_span: Range<usize>,
+        operand: Box<Expr>,
+    },
+    Binary {
+        op: BinOp,
+        op_span: Range<usize>,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+    /// `if` with its `elseif` chain. An `elseif` is a nested `If` whose `kw_span` is the `elseif`
+    /// keyword. `els` is an `If` (for `elseif`) or a `Block` expression (for `else`).
+    If {
+        kw_span: Range<usize>,
+        cond: Box<Expr>,
+        then: Block,
+        els: Option<Box<Expr>>,
+    },
+    /// `do ... end`
+    Block(Block),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
