@@ -43,6 +43,8 @@ that trait until a second backend exists.
 10. **Diagnostics.** W0002 now says that `$NIRI_SOCKET` is not set. New: W0004 (cannot connect, lost connection, outputs
     not read), W0005 (action refused or not sent), W0006 (line or event not used). W0003 stays for the fake.
 
+- An incomplete line of the event stream longer than 1 MiB is a lost connection: W0004, then a reconnect with backoff.
+
 ## Deviations
 - ADR 0027 §4 said the trait is written when there are two backends; it is written now, with the fake as its first
   implementation. The work order's `snapshot` is not a method: the state is read through `Niri::value`, which both

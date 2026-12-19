@@ -206,8 +206,12 @@ fn open(path: &Path, sched: &mut Sched) -> Result<(), String> {
     Ok(())
 }
 
+/// The longest incomplete line the stream may hold: a longer one without a line break is a lost connection (ADR 0029).
+const MAX_PENDING: usize = 1 << 20;
+
 /// The loop's callback of the event stream: every complete line becomes an event of the loop, in order. The stream ending
-/// or failing is queued as `NiriLost`, and the source is removed.
+/// or failing, or a line that grows past `MAX_PENDING`, is queued as `NiriLost` (W0004, then a retry), and the source is
+/// removed.
 fn read_events(mut stream: &UnixStream, pending: &RefCell<Vec<u8>>, queue: &RefCell<Queue>) -> PostAction {
     loop {
         {
@@ -217,6 +221,10 @@ fn read_events(mut stream: &UnixStream, pending: &RefCell<Vec<u8>>, queue: &RefC
                     Ok(event) => queue.borrow_mut().push_back((None, Action::Niri(event))),
                     Err(e) => eprintln!("warning[W0006]: niri sent a line that is not an event: {e}"),
                 }
+            }
+            // Every complete line is taken, so what is left is one incomplete line.
+            if buf.len() > MAX_PENDING {
+                return lost(queue);
             }
         }
         let mut chunk = [0u8; 4096];
@@ -302,3 +310,32 @@ fn io_message(e: io::Error) -> String {
         e.to_string()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    #[test]
+    fn a_line_longer_than_a_mebibyte_loses_the_connection() {
+        let (reader, mut writer) = UnixStream::pair().expect("a socket pair");
+        reader.set_nonblocking(true).expect("a nonblocking reader");
+        // The writer stops being read once the reader has given up, so its error is not an error of the test.
+        thread::spawn(move || {
+            let _ = writer.write_all(&vec![b'a'; 2 << 20]);
+        });
+        let pending = RefCell::new(Vec::new());
+        let queue: RefCell<Queue> = RefCell::new(VecDeque::new());
+        // The loop calls the callback again when the stream is readable, so the test calls it until it gives up.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut result = PostAction::Continue;
+        while matches!(result, PostAction::Continue) && std::time::Instant::now() < deadline {
+            result = read_events(&reader, &pending, &queue);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(matches!(result, PostAction::Remove), "the stream is removed");
+        assert!(matches!(queue.borrow().back(), Some((None, Action::NiriLost))), "the loss is queued");
+        assert!(pending.borrow().len() <= 2 << 20, "the buffer does not grow without a line break");
+    }
+}
+
