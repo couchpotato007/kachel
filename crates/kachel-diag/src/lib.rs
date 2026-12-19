@@ -34,6 +34,188 @@ pub fn span_of(source: &str, byte_range: Range<usize>) -> Span {
     }
 }
 
+/// Whether a diagnostic stops the build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// A secondary span with a message, shown next to the primary span.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Label {
+    pub span: Span,
+    pub message: String,
+}
+
+/// A single text replacement in a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Edit {
+    pub file: String,
+    pub span: Span,
+    pub text: String,
+}
+
+/// A machine-applicable fix: a message and the edits it consists of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Fix {
+    pub message: String,
+    pub edits: Vec<Edit>,
+}
+
+/// One diagnostic. Field order is the order of the JSON output (SPEC 11.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Diagnostic {
+    pub code: String,
+    pub severity: Severity,
+    pub message: String,
+    pub file: String,
+    pub span: Span,
+    pub labels: Vec<Label>,
+    pub notes: Vec<String>,
+    pub fixes: Vec<Fix>,
+}
+
+/// The result of a command: all diagnostics and how many files were checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Report {
+    pub diagnostics: Vec<Diagnostic>,
+    pub files_checked: usize,
+}
+
+impl Report {
+    /// True if any diagnostic is an error; decides the exit code (0 without errors, 1 otherwise).
+    pub fn has_errors(&self) -> bool {
+        self.diagnostics.iter().any(|d| d.severity == Severity::Error)
+    }
+}
+
+/// Renders a report as one line of JSON with `": "` and `", "` separators (no trailing newline).
+pub fn report_to_json(report: &Report) -> String {
+    let mut buf = Vec::new();
+    let mut serializer = serde_json::Serializer::with_formatter(&mut buf, SpacedFormatter);
+    report
+        .serialize(&mut serializer)
+        .expect("serializing to a Vec cannot fail");
+    String::from_utf8(buf).expect("serde_json output is UTF-8")
+}
+
+/// Compact JSON with a space after `:` and `,`, matching the examples in SPEC 11.1.
+struct SpacedFormatter;
+
+impl serde_json::ser::Formatter for SpacedFormatter {
+    fn begin_array_value<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> std::io::Result<()> {
+        if first {
+            Ok(())
+        } else {
+            writer.write_all(b", ")
+        }
+    }
+
+    fn begin_object_key<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> std::io::Result<()> {
+        if first {
+            Ok(())
+        } else {
+            writer.write_all(b", ")
+        }
+    }
+
+    fn begin_object_value<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        writer.write_all(b": ")
+    }
+}
+
+#[cfg(test)]
+mod json_tests {
+    use super::*;
+
+    fn span(sl: usize, sc: usize, el: usize, ec: usize) -> Span {
+        Span {
+            start: Pos { line: sl, col: sc },
+            end: Pos { line: el, col: ec },
+        }
+    }
+
+    #[test]
+    fn empty_report_is_one_spaced_line() {
+        let report = Report {
+            diagnostics: vec![],
+            files_checked: 1,
+        };
+        assert_eq!(
+            report_to_json(&report),
+            r#"{"diagnostics": [], "files_checked": 1}"#
+        );
+    }
+
+    #[test]
+    fn diagnostic_matches_spec_section_11_1_shape() {
+        let report = Report {
+            diagnostics: vec![Diagnostic {
+                code: "E0301".into(),
+                severity: Severity::Error,
+                message: "expected float, found int".into(),
+                file: "bar.kl".into(),
+                span: span(3, 14, 3, 15),
+                labels: vec![Label {
+                    span: span(3, 14, 3, 15),
+                    message: "float expected because of this annotation".into(),
+                }],
+                notes: vec!["int and float are never converted implicitly".into()],
+                fixes: vec![Fix {
+                    message: "write 1.0".into(),
+                    edits: vec![Edit {
+                        file: "bar.kl".into(),
+                        span: span(3, 14, 3, 15),
+                        text: "1.0".into(),
+                    }],
+                }],
+            }],
+            files_checked: 1,
+        };
+        let expected = concat!(
+            r#"{"diagnostics": [{"code": "E0301", "severity": "error", "message": "expected float, found int", "#,
+            r#""file": "bar.kl", "span": {"start": {"line": 3, "col": 14}, "end": {"line": 3, "col": 15}}, "#,
+            r#""labels": [{"span": {"start": {"line": 3, "col": 14}, "end": {"line": 3, "col": 15}}, "#,
+            r#""message": "float expected because of this annotation"}], "#,
+            r#""notes": ["int and float are never converted implicitly"], "#,
+            r#""fixes": [{"message": "write 1.0", "edits": [{"file": "bar.kl", "#,
+            r#""span": {"start": {"line": 3, "col": 14}, "end": {"line": 3, "col": 15}}, "text": "1.0"}]}]}], "#,
+            r#""files_checked": 1}"#,
+        );
+        assert_eq!(report_to_json(&report), expected);
+    }
+
+    #[test]
+    fn has_errors_is_false_for_warnings_only() {
+        let mut report = Report {
+            diagnostics: vec![Diagnostic {
+                code: "W0001".into(),
+                severity: Severity::Warning,
+                message: "m".into(),
+                file: "a.kl".into(),
+                span: span(1, 1, 1, 1),
+                labels: vec![],
+                notes: vec![],
+                fixes: vec![],
+            }],
+            files_checked: 1,
+        };
+        assert!(!report.has_errors());
+        report.diagnostics[0].severity = Severity::Error;
+        assert!(report.has_errors());
+    }
+}
+
 #[cfg(test)]
 mod span_tests {
     use super::*;
