@@ -4,10 +4,11 @@
 use crate::{BinOp, Builtin, Expr, ExprKind, FnId, Program, Stmt, StrPart};
 use kachel_diag::Span;
 use serde::Serialize;
+use std::cell::RefCell;
 use std::io::Write;
 use std::rc::Rc;
 
-/// A runtime value. Functions and builtins are referred to by id, so nothing here is heap-allocated yet.
+/// A runtime value. Top-level functions and builtins are referred to by id; a lambda is a closure.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Int(i64),
@@ -16,7 +17,24 @@ pub enum Value {
     Bool(bool),
     Unit,
     Function(FnId),
+    Closure(Rc<Closure>),
     Builtin(Builtin),
+}
+
+/// A lambda value: its function and its environment, the values it captured by value. A call runs
+/// with a copy of the environment, and the copy is written back afterwards, so a captured `var`
+/// keeps its value from one call to the next (and the creating frame does not see the changes).
+#[derive(Debug)]
+pub struct Closure {
+    pub func: FnId,
+    pub env: RefCell<Vec<Value>>,
+}
+
+impl PartialEq for Closure {
+    /// Closures are equal only to themselves (`==` on functions is not allowed by sema anyway).
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
 }
 
 /// A runtime panic: a stable code, a message, the location and the stack (see the module comment).
@@ -84,13 +102,35 @@ impl<'a> Machine<'a> {
     /// Calls a function. `call_span` is the call expression in the caller, or `None` when the
     /// runtime itself calls (the entry point and the initializers).
     fn call(&mut self, id: FnId, args: Vec<Value>, call_span: Option<Span>) -> Result<Value, Flow> {
+        self.invoke(id, args, None, call_span)
+    }
+
+    /// Calls function `id`; `closure` is its environment when it is a lambda.
+    fn invoke(
+        &mut self,
+        id: FnId,
+        args: Vec<Value>,
+        closure: Option<&Closure>,
+        call_span: Option<Span>,
+    ) -> Result<Value, Flow> {
         let program = self.program;
         let function = &program.functions[id];
         let mut locals = args;
         locals.resize(function.slots, Value::Unit);
+        if let Some(c) = closure {
+            for (value, &slot) in c.env.borrow().iter().zip(&function.captures) {
+                locals[slot] = value.clone();
+            }
+        }
         self.stack.push(id);
         let result = self.eval(&function.body, &mut locals);
         self.stack.pop();
+        if let Some(c) = closure {
+            let mut env = c.env.borrow_mut();
+            for (value, &slot) in env.iter_mut().zip(&function.captures) {
+                *value = locals[slot].clone();
+            }
+        }
         match result {
             Ok(v) | Err(Flow::Return(v)) => Ok(v),
             Err(Flow::Break | Flow::Continue) => unreachable!("sema keeps jumps inside a loop"),
@@ -159,6 +199,13 @@ impl<'a> Machine<'a> {
                 None => unreachable!("global {g} is read before its initializer ran"),
             },
             ExprKind::Function(id) => Value::Function(*id),
+            ExprKind::Lambda { func, captures } => {
+                let env = captures.iter().map(|&slot| locals[slot].clone()).collect();
+                Value::Closure(Rc::new(Closure {
+                    func: *func,
+                    env: RefCell::new(env),
+                }))
+            }
             ExprKind::Builtin(b) => Value::Builtin(*b),
             ExprKind::Call { callee, args } => {
                 let f = self.eval(callee, locals)?;
@@ -168,6 +215,9 @@ impl<'a> Machine<'a> {
                 }
                 match f {
                     Value::Function(id) => return self.call(id, values, Some(e.span.clone())),
+                    Value::Closure(c) => {
+                        return self.invoke(c.func, values, Some(&*c), Some(e.span.clone()));
+                    }
                     Value::Builtin(b) => self.builtin(b, values, &e.span)?,
                     other => unreachable!("sema checks that callees are functions, found {other:?}"),
                 }
@@ -351,8 +401,7 @@ impl<'a> Machine<'a> {
             Value::Str(s) => s.to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Unit => "()".to_string(),
-            Value::Function(id) => format!("<fn {}>", self.program.functions[*id].name),
-            Value::Builtin(b) => format!("<builtin {}>", b.name()),
+            Value::Function(_) | Value::Closure(_) | Value::Builtin(_) => "<fn>".to_string(),
         }
     }
 }

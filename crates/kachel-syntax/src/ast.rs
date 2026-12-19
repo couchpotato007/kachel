@@ -57,14 +57,16 @@ pub struct TypeExpr {
     pub span: Range<usize>,
 }
 
-/// The types M1 can write in annotations so far.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The types M1 can write in annotations: the primitives, `()`, and function types.
+#[derive(Debug, Clone, PartialEq)]
 pub enum TypeKind {
     Int,
     Float,
     Bool,
     String,
     Unit,
+    /// `fn(T, ...) -> T`
+    Fn(Vec<TypeExpr>, Box<TypeExpr>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,6 +178,12 @@ pub enum ExprKind {
     },
     /// `do ... end`
     Block(Block),
+    /// `fn(params) [: type] body end`, a function value. Its body can use the names around it.
+    Lambda {
+        params: Vec<Param>,
+        ret: Option<TypeExpr>,
+        body: Block,
+    },
 }
 
 /// One piece of a string literal: text, or an interpolated `{expr}`.

@@ -1,0 +1,3 @@
+panic[E0502]: division by zero
+  at <lambda> (lambda_panic.kl:3:5)
+  at main (lambda_panic.kl:6:9)

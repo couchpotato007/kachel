@@ -35,6 +35,9 @@ pub struct Function {
     pub params: usize,
     /// The number of local slots, parameters included.
     pub slots: usize,
+    /// For a lambda: the slots that hold its captured values, in the order of the closure's
+    /// environment. Empty for a function item.
+    pub captures: Vec<usize>,
     pub body: Expr,
 }
 
@@ -55,6 +58,12 @@ pub enum ExprKind {
     Local(usize),
     Global(usize),
     Function(FnId),
+    /// A lambda value: its function, and the slots of the creating frame whose values it captures
+    /// (copied, in order, into its environment).
+    Lambda {
+        func: FnId,
+        captures: Vec<usize>,
+    },
     Builtin(Builtin),
     Call {
         callee: Box<Expr>,

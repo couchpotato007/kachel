@@ -1,5 +1,7 @@
 //! Lowering from the checked AST and model to the IR. Every top-level item gets one function: a
-//! function item, or the initializer of a top-level `let`.
+//! function item, or the initializer of a top-level `let`. Each lambda gets a function of its own;
+//! a local of an enclosing frame that a lambda uses becomes a capture (a slot of the lambda's frame
+//! that is filled from the creating frame when the lambda is created).
 
 use crate::{Expr, ExprKind, FnId, Function, Program, Stmt};
 use kachel_diag::{span_of, Span};
@@ -26,20 +28,7 @@ fn lower_file(file: &CheckedFile, program: &mut Program) {
     let base = program.functions.len();
     let items = &file.file.items;
     for _ in items {
-        program.functions.push(Function {
-            name: String::new(),
-            file: file.path.clone(),
-            params: 0,
-            slots: 0,
-            body: Expr {
-                ty: Ty::Unit,
-                span: Span {
-                    start: kachel_diag::Pos { line: 1, col: 1 },
-                    end: kachel_diag::Pos { line: 1, col: 1 },
-                },
-                kind: ExprKind::Unit,
-            },
-        });
+        program.functions.push(placeholder(&file.path));
     }
 
     let mut global_of: Vec<Option<usize>> = vec![None; items.len()];
@@ -66,8 +55,8 @@ fn lower_file(file: &CheckedFile, program: &mut Program) {
             file,
             base,
             global_of: &global_of,
-            slots: HashMap::new(),
-            next_slot: 0,
+            ctxs: vec![FrameCtx::default()],
+            functions: &mut program.functions,
         };
         let function = match item {
             Item::Fn(f) => lowerer.function_item(f),
@@ -77,14 +66,43 @@ fn lower_file(file: &CheckedFile, program: &mut Program) {
     }
 }
 
+fn placeholder(file: &str) -> Function {
+    Function {
+        name: String::new(),
+        file: file.to_string(),
+        params: 0,
+        slots: 0,
+        captures: Vec::new(),
+        body: Expr {
+            ty: Ty::Unit,
+            span: Span {
+                start: kachel_diag::Pos { line: 1, col: 1 },
+                end: kachel_diag::Pos { line: 1, col: 1 },
+            },
+            kind: ExprKind::Unit,
+        },
+    }
+}
+
+/// The slots of one frame while it is lowered.
+#[derive(Default)]
+struct FrameCtx {
+    /// Slot of each binding of this frame, by the binding's node id.
+    slots: HashMap<NodeId, usize>,
+    next_slot: usize,
+    /// The bindings of enclosing frames this frame captures: (binding, slot in this frame).
+    captures: Vec<(NodeId, usize)>,
+}
+
 struct Lowerer<'a> {
     file: &'a CheckedFile,
     /// The function id of item 0; item `i` is function `base + i`.
     base: FnId,
     global_of: &'a [Option<usize>],
-    /// Slot of each local binding, by the binding's node id.
-    slots: HashMap<NodeId, usize>,
-    next_slot: usize,
+    /// The frames being lowered, the innermost last. The first one is the item's own frame.
+    ctxs: Vec<FrameCtx>,
+    /// All functions of the program; lambdas are appended here while their items are lowered.
+    functions: &'a mut Vec<Function>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -93,11 +111,13 @@ impl<'a> Lowerer<'a> {
             self.bind(p.id);
         }
         let body = self.block(&f.body);
+        let ctx = self.ctxs.pop().expect("one frame per item");
         Function {
             name: f.name.name.clone(),
             file: self.file.path.clone(),
             params: f.params.len(),
-            slots: self.next_slot,
+            slots: ctx.next_slot,
+            captures: Vec::new(),
             body,
         }
     }
@@ -108,20 +128,44 @@ impl<'a> Lowerer<'a> {
             Pattern::Bind { name, .. } => name.name.clone(),
             Pattern::Wild { .. } => "_".to_string(),
         };
+        let ctx = self.ctxs.pop().expect("one frame per item");
         Function {
             name,
             file: self.file.path.clone(),
             params: 0,
-            slots: self.next_slot,
+            slots: ctx.next_slot,
+            captures: Vec::new(),
             body,
         }
     }
 
+    /// Allocates a slot in the innermost frame for a binding.
     fn bind(&mut self, id: NodeId) -> usize {
-        let slot = self.next_slot;
-        self.slots.insert(id, slot);
-        self.next_slot += 1;
+        let ctx = self.ctxs.last_mut().expect("a frame is open");
+        let slot = ctx.next_slot;
+        ctx.slots.insert(id, slot);
+        ctx.next_slot += 1;
         slot
+    }
+
+    /// The slot of a local binding in frame `depth`. A binding of an enclosing frame is captured: the
+    /// frame gets a slot for it, and the capture is recorded so that the lambda's creation copies it.
+    fn local_slot(&mut self, id: NodeId, depth: usize) -> usize {
+        if let Some(&slot) = self.ctxs[depth].slots.get(&id) {
+            return slot;
+        }
+        assert!(depth > 0, "sema resolves a local to a binding in scope");
+        self.local_slot(id, depth - 1);
+        let ctx = &mut self.ctxs[depth];
+        let slot = ctx.next_slot;
+        ctx.next_slot += 1;
+        ctx.slots.insert(id, slot);
+        ctx.captures.push((id, slot));
+        slot
+    }
+
+    fn top(&self) -> usize {
+        self.ctxs.len() - 1
     }
 
     fn span(&self, range: &Range<usize>) -> Span {
@@ -165,7 +209,8 @@ impl<'a> Lowerer<'a> {
                     let Some(Res::Local(binding)) = self.file.model.res[id.0 as usize].clone() else {
                         unreachable!("sema resolves an assignment target to a local")
                     };
-                    let slot = self.slots[&binding];
+                    let top = self.top();
+                    let slot = self.local_slot(binding, top);
                     let rhs = self.expr(value);
                     let value = match op {
                         AssignOp::Set => rhs,
@@ -218,6 +263,35 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Lowers a lambda to a function of its own, and returns the expression that creates the closure.
+    fn lambda(&mut self, params: &[kachel_syntax::ast::Param], body: &Block) -> ExprKind {
+        let func = self.functions.len();
+        self.functions.push(placeholder(&self.file.path));
+        self.ctxs.push(FrameCtx::default());
+        for p in params {
+            self.bind(p.id);
+        }
+        let body = self.block(body);
+        let ctx = self.ctxs.pop().expect("the lambda's frame");
+        // The captured bindings are slots of the creating frame, which is now the innermost one.
+        let outer = self.top();
+        let mut captures = Vec::new();
+        let mut inner = Vec::new();
+        for (id, slot) in &ctx.captures {
+            captures.push(self.local_slot(*id, outer));
+            inner.push(*slot);
+        }
+        self.functions[func] = Function {
+            name: "<lambda>".to_string(),
+            file: self.file.path.clone(),
+            params: params.len(),
+            slots: ctx.next_slot,
+            captures: inner,
+            body,
+        };
+        ExprKind::Lambda { func, captures }
+    }
+
     fn expr(&mut self, e: &AExpr) -> Expr {
         let ty = self.ty(e.id);
         let span = self.span(&e.span);
@@ -236,7 +310,10 @@ impl<'a> Lowerer<'a> {
             AKind::Bool(b) => ExprKind::Bool(*b),
             AKind::Unit => ExprKind::Unit,
             AKind::Name(_) => match self.file.model.res[e.id.0 as usize].clone() {
-                Some(Res::Local(id)) => ExprKind::Local(self.slots[&id]),
+                Some(Res::Local(id)) => {
+                    let top = self.top();
+                    ExprKind::Local(self.local_slot(id, top))
+                }
                 Some(Res::Item(i)) => match self.global_of[i] {
                     Some(g) => ExprKind::Global(g),
                     None => ExprKind::Function(self.base + i),
@@ -244,6 +321,7 @@ impl<'a> Lowerer<'a> {
                 Some(Res::Builtin(b)) => ExprKind::Builtin(b),
                 None => unreachable!("sema resolves every name it accepts"),
             },
+            AKind::Lambda { params, body, .. } => self.lambda(params, body),
             AKind::Call { callee, args } => ExprKind::Call {
                 callee: Box::new(self.expr(callee)),
                 args: args.iter().map(|a| self.expr(a)).collect(),

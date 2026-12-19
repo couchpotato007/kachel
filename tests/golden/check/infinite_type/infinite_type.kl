@@ -1,0 +1,3 @@
+fn self_apply(x)
+  x(x)
+end

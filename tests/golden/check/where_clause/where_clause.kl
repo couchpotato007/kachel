@@ -1,0 +1,6 @@
+fn add(a, b) a + b end
+
+pub fn main()
+  let f: int = add
+  print(f)
+end

@@ -1,0 +1,11 @@
+fn first(x) x end
+
+fn second(y) first(y) end
+
+pub fn main()
+  let a = 1
+  let b = second(a)
+  let c = b
+  let d: string = c
+  print(d)
+end

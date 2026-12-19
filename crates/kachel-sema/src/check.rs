@@ -1,5 +1,7 @@
-//! The checker: resolves names and infers types for one file (monomorphic: top-level functions are
-//! not generalised yet; `print` is instantiated at each use).
+//! The checker: resolves names and infers types for one file. Top-level items are inferred per
+//! strongly connected component of their reference graph, in dependency order, and each component is
+//! generalised after it is inferred (SPEC 6.2: levels, value restriction). Every binding of a type
+//! variable records where it came from, so that a mismatch can point back to its cause.
 
 use crate::types::Ty;
 use crate::{diagnostic, Builtin, Model, Res};
@@ -8,15 +10,14 @@ use kachel_syntax::ast::*;
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// Where a unification happened: the offending expression, and optionally the origin of the
-/// expected type with a short description (used as a label, e.g. "this annotation").
+/// Where a unification happened: the offending expression, optionally the origin of the expected type
+/// with a short description (a label, e.g. "this annotation"), and what the found side is.
+#[derive(Clone)]
 struct Reason {
     span: Range<usize>,
     origin: Option<(Range<usize>, &'static str)>,
-}
-
-fn reason(span: Range<usize>) -> Reason {
-    Reason { span, origin: None }
+    /// What the found side is, for origin records: "this argument", "this literal", ...
+    desc: &'static str,
 }
 
 /// A local binding: a parameter, a `let` or a `var`.
@@ -25,6 +26,8 @@ struct Local {
     name: String,
     id: NodeId,
     ty: Ty,
+    /// The generalised type of a `let` whose value is a syntactic value (SPEC 6.2).
+    scheme: Option<Scheme>,
     /// Only a `var` can be assigned to.
     mutable: bool,
     /// The `let` keyword of a `let` binding (for the label and fix of E0203).
@@ -44,6 +47,12 @@ impl Constraint {
             Constraint::Num => matches!(t, Ty::Int | Ty::Float),
         }
     }
+
+    fn text(self) -> &'static str {
+        match self {
+            Constraint::Num => "num",
+        }
+    }
 }
 
 /// A constraint a type variable carries, with the operator that asked for it (for the message).
@@ -54,9 +63,21 @@ struct Need {
     op_span: Range<usize>,
 }
 
-/// Why a unification failed: the types clash, or a constraint of a variable is not satisfied.
+/// A type scheme: the quantified variables with their constraints, and the type that mentions them.
+/// Instantiation copies the variables (and their constraints) at each use.
+#[derive(Debug, Clone)]
+struct Scheme {
+    vars: Vec<(u32, Vec<Need>)>,
+    ty: Ty,
+}
+
+/// Why a unification failed.
 enum Clash {
-    Mismatch,
+    /// The two types clash; the pair is the innermost pair of types that do not match.
+    Mismatch(Ty, Ty),
+    /// A variable would contain itself.
+    Infinite(u32, Ty),
+    /// A constraint of a variable is not satisfied by the concrete type.
     Unsatisfied(Need, Ty),
 }
 
@@ -68,12 +89,32 @@ enum Compare {
 }
 
 fn ty_of(t: &TypeExpr) -> Ty {
-    match t.kind {
+    match &t.kind {
         TypeKind::Int => Ty::Int,
         TypeKind::Float => Ty::Float,
         TypeKind::Bool => Ty::Bool,
         TypeKind::String => Ty::Str,
         TypeKind::Unit => Ty::Unit,
+        TypeKind::Fn(params, ret) => Ty::Fn(params.iter().map(ty_of).collect(), Box::new(ty_of(ret))),
+    }
+}
+
+/// A syntactic value (SPEC 6.2): the only right-hand sides a `let` is generalised for. Lambdas and
+/// literals; constructors and records do not exist yet.
+fn is_value(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Lambda { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => true,
+        ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
+        _ => false,
+    }
+}
+
+/// The description of a value in origin records ("this literal", "this function", ...).
+fn value_desc(e: &Expr) -> &'static str {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => "this literal",
+        ExprKind::Lambda { .. } => "this function",
+        _ => "this value",
     }
 }
 
@@ -129,6 +170,25 @@ fn op_text(op: BinOp) -> &'static str {
     }
 }
 
+/// The name of the n-th type variable in a message: a, b, ..., z, aa, ab, ...
+fn letter_name(index: usize) -> String {
+    let mut i = index;
+    let mut name = String::new();
+    loop {
+        name.insert(0, (b'a' + (i % 26) as u8) as char);
+        if i < 26 {
+            break;
+        }
+        i = i / 26 - 1;
+    }
+    name
+}
+
+/// Whether a function item is the entry point: `pub fn main()` with no parameters.
+fn is_main(f: &FnItem) -> bool {
+    f.public && f.name.name == "main" && f.params.is_empty()
+}
+
 pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize) -> (Vec<Diagnostic>, Model) {
     let mut c = Checker {
         path,
@@ -137,26 +197,26 @@ pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize)
         types: vec![None; node_count],
         res: vec![None; node_count],
         subst: Vec::new(),
+        levels: Vec::new(),
+        origin: Vec::new(),
         cons: Vec::new(),
+        level: 0,
         diags: Vec::new(),
         top: HashMap::new(),
-        item_tys: Vec::new(),
+        item_tys: vec![Ty::Unit; file.items.len()],
+        item_schemes: vec![None; file.items.len()],
         param_spans: Vec::new(),
         scopes: Vec::new(),
         ret: None,
-        owner: 0,
         refs: vec![Vec::new(); file.items.len()],
         operands: Vec::new(),
         int_lits: Vec::new(),
     };
     c.collect_items();
-    for (i, item) in file.items.iter().enumerate() {
-        match item {
-            Item::Fn(f) => c.check_fn(i, f),
-            Item::Let(l) => c.check_let(i, l),
-        }
+    c.refs = c.item_refs();
+    for scc in strongly_connected(&c.refs) {
+        c.check_scc(&scc);
     }
-    c.default_nums();
     c.check_operands();
     let init_order = c.order_inits();
     let types = c
@@ -172,6 +232,169 @@ pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize)
     (c.diags, model)
 }
 
+/// Tarjan's algorithm. The components come out with every component before the ones that use it,
+/// so a component can be inferred once the components it refers to are. Each component is sorted.
+fn strongly_connected(graph: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    const UNVISITED: usize = usize::MAX;
+    struct Tarjan<'g> {
+        graph: &'g [Vec<usize>],
+        index: Vec<usize>,
+        low: Vec<usize>,
+        on_stack: Vec<bool>,
+        stack: Vec<usize>,
+        next: usize,
+        out: Vec<Vec<usize>>,
+    }
+    fn visit(v: usize, t: &mut Tarjan) {
+        t.index[v] = t.next;
+        t.low[v] = t.next;
+        t.next += 1;
+        t.stack.push(v);
+        t.on_stack[v] = true;
+        let graph = t.graph;
+        for &w in &graph[v] {
+            if t.index[w] == UNVISITED {
+                visit(w, t);
+                t.low[v] = t.low[v].min(t.low[w]);
+            } else if t.on_stack[w] {
+                t.low[v] = t.low[v].min(t.index[w]);
+            }
+        }
+        if t.low[v] == t.index[v] {
+            let mut component = Vec::new();
+            loop {
+                let w = t.stack.pop().expect("v is on the stack");
+                t.on_stack[w] = false;
+                component.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            component.sort_unstable();
+            t.out.push(component);
+        }
+    }
+    let n = graph.len();
+    let mut t = Tarjan {
+        graph,
+        index: vec![UNVISITED; n],
+        low: vec![0; n],
+        on_stack: vec![false; n],
+        stack: Vec::new(),
+        next: 0,
+        out: Vec::new(),
+    };
+    for v in 0..n {
+        if t.index[v] == UNVISITED {
+            visit(v, &mut t);
+        }
+    }
+    t.out
+}
+
+/// Finds the top-level items a body refers to, skipping names that a local binding shadows.
+struct RefFinder<'a> {
+    top: &'a HashMap<String, usize>,
+    scopes: Vec<Vec<String>>,
+    found: Vec<usize>,
+}
+
+impl RefFinder<'_> {
+    fn is_local(&self, name: &str) -> bool {
+        self.scopes.iter().any(|s| s.iter().any(|n| n == name))
+    }
+
+    fn name(&mut self, name: &str) {
+        if !self.is_local(name) {
+            if let Some(&i) = self.top.get(name) {
+                self.found.push(i);
+            }
+        }
+    }
+
+    fn bind(&mut self, name: &str) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.push(name.to_string());
+        }
+    }
+
+    fn block(&mut self, b: &Block) {
+        self.scopes.push(Vec::new());
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+        self.scopes.pop();
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        match s {
+            Stmt::Let { pattern, value, .. } => {
+                self.expr(value);
+                if let Pattern::Bind { name, .. } = pattern {
+                    self.bind(&name.name);
+                }
+            }
+            Stmt::Var { name, value, .. } => {
+                self.expr(value);
+                self.bind(&name.name);
+            }
+            Stmt::Assign { name, value, .. } => {
+                self.name(&name.name);
+                self.expr(value);
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(v) = value {
+                    self.expr(v);
+                }
+            }
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            Stmt::Expr(e) => self.expr(e),
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => {}
+            ExprKind::Str(parts) => {
+                for part in parts {
+                    if let StrPart::Expr(x) = part {
+                        self.expr(x);
+                    }
+                }
+            }
+            ExprKind::Name(n) => self.name(n),
+            ExprKind::Call { callee, args } => {
+                self.expr(callee);
+                for a in args {
+                    self.expr(a);
+                }
+            }
+            ExprKind::Unary { operand, .. } => self.expr(operand),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs);
+            }
+            ExprKind::If { cond, then, els, .. } => {
+                self.expr(cond);
+                self.block(then);
+                if let Some(x) = els {
+                    self.expr(x);
+                }
+            }
+            ExprKind::While { cond, body } => {
+                self.expr(cond);
+                self.block(body);
+            }
+            ExprKind::Block(b) => self.block(b),
+            ExprKind::Lambda { params, body, .. } => {
+                self.scopes.push(params.iter().map(|p| p.name.name.clone()).collect());
+                self.block(body);
+                self.scopes.pop();
+            }
+        }
+    }
+}
+
 struct Checker<'a> {
     path: &'a str,
     text: &'a str,
@@ -181,22 +404,30 @@ struct Checker<'a> {
     res: Vec<Option<Res>>,
     /// Union-find style substitution: `subst[v]` is the binding of variable `v`.
     subst: Vec<Option<Ty>>,
+    /// The level of each variable: the let-nesting depth it was created at (SPEC 6.2). Only
+    /// variables above the level of a `let` are generalised by it.
+    levels: Vec<u32>,
+    /// Where each bound variable got its binding: the span and a short text, for origin chains.
+    origin: Vec<Option<(Range<usize>, String)>>,
     /// The constraints of each variable. Only roots (unbound variables) carry them.
     cons: Vec<Vec<Need>>,
+    /// The current level.
+    level: u32,
     diags: Vec<Diagnostic>,
     /// Top-level names to item index.
     top: HashMap<String, usize>,
-    /// Per item: the function type, or the type of a top-level `let`.
+    /// Per item: the monomorphic type while its component is inferred (a function type, or the type
+    /// of a top-level `let`).
     item_tys: Vec<Ty>,
+    /// Per item: the scheme once the item's component is generalised.
+    item_schemes: Vec<Option<Scheme>>,
     /// Per item: the spans of the parameter names of a function (empty for lets).
     param_spans: Vec<Vec<Range<usize>>>,
     /// Local scopes, innermost last.
     scopes: Vec<Vec<Local>>,
     /// The return type of the function being checked, with the span of its annotation if any.
     ret: Option<(Ty, Option<Range<usize>>)>,
-    /// The index of the top-level item whose body is being checked.
-    owner: usize,
-    /// Per top-level item: the top-level items its body refers to, in the order of the references.
+    /// Per top-level item: the top-level items it refers to (by its body or value).
     refs: Vec<Vec<usize>>,
     /// Operands of comparisons, checked once all types are known.
     operands: Vec<(Range<usize>, Ty, Compare)>,
@@ -212,30 +443,10 @@ impl<'a> Checker<'a> {
         for (i, item) in items.iter().enumerate() {
             match item {
                 Item::Fn(f) => {
-                    let mut params = Vec::new();
-                    let mut spans = Vec::new();
-                    for p in &f.params {
-                        let t = match &p.ty {
-                            Some(t) => ty_of(t),
-                            None => self.fresh(),
-                        };
-                        params.push(t);
-                        spans.push(p.name.span.clone());
-                    }
-                    let ret = match &f.ret {
-                        Some(t) => ty_of(t),
-                        None => self.fresh(),
-                    };
-                    self.item_tys.push(Ty::Fn(params, Box::new(ret)));
-                    self.param_spans.push(spans);
+                    self.param_spans.push(f.params.iter().map(|p| p.name.span.clone()).collect());
                     self.declare(i, &f.name);
                 }
                 Item::Let(l) => {
-                    let t = match &l.ty {
-                        Some(t) => ty_of(t),
-                        None => self.fresh(),
-                    };
-                    self.item_tys.push(t);
                     self.param_spans.push(Vec::new());
                     if let Pattern::Bind { name, .. } = &l.pattern {
                         self.declare(i, name);
@@ -259,8 +470,88 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The reference graph of the top-level items: for each item, the items its body or value uses.
+    fn item_refs(&self) -> Vec<Vec<usize>> {
+        self.items
+            .iter()
+            .map(|item| {
+                let mut finder = RefFinder {
+                    top: &self.top,
+                    scopes: Vec::new(),
+                    found: Vec::new(),
+                };
+                match item {
+                    Item::Fn(f) => {
+                        finder.scopes.push(f.params.iter().map(|p| p.name.name.clone()).collect());
+                        finder.block(&f.body);
+                    }
+                    Item::Let(l) => finder.expr(&l.value),
+                }
+                let mut found = finder.found;
+                found.sort_unstable();
+                found.dedup();
+                found
+            })
+            .collect()
+    }
+
+    /// Infers one strongly connected component of items: declares their monomorphic types, checks
+    /// their bodies and values, then generalises them (SPEC 6.2). Inside the component uses are
+    /// monomorphic, because the items have no schemes yet.
+    fn check_scc(&mut self, component: &[usize]) {
+        let items = self.items;
+        self.level = 1;
+        for &i in component {
+            self.item_tys[i] = match &items[i] {
+                Item::Fn(f) => {
+                    let params = f
+                        .params
+                        .iter()
+                        .map(|p| match &p.ty {
+                            Some(t) => ty_of(t),
+                            None => self.fresh(),
+                        })
+                        .collect();
+                    let ret = match &f.ret {
+                        Some(t) => ty_of(t),
+                        None => self.fresh(),
+                    };
+                    Ty::Fn(params, Box::new(ret))
+                }
+                Item::Let(l) => match &l.ty {
+                    Some(t) => ty_of(t),
+                    None => self.fresh(),
+                },
+            };
+        }
+        for &i in component {
+            match &items[i] {
+                Item::Fn(f) => {
+                    let before = self.subst.len();
+                    self.check_fn(i, f);
+                    if is_main(f) {
+                        self.default_nums_from(before);
+                    }
+                }
+                Item::Let(l) => self.check_let(i, l),
+            }
+        }
+        self.level = 0;
+        for &i in component {
+            let ty = self.item_tys[i].clone();
+            let generalise = match &items[i] {
+                Item::Fn(_) => true,
+                Item::Let(l) => is_value(&l.value),
+            };
+            if generalise {
+                self.item_schemes[i] = Some(self.generalize(&ty));
+            } else {
+                self.demote(&ty);
+            }
+        }
+    }
+
     fn check_fn(&mut self, index: usize, f: &FnItem) {
-        self.owner = index;
         let (params, ret) = match &self.item_tys[index] {
             Ty::Fn(params, ret) => (params.clone(), (**ret).clone()),
             other => unreachable!("a function item has a function type, found {other}"),
@@ -273,6 +564,7 @@ impl<'a> Checker<'a> {
                 name: p.name.name.clone(),
                 id: p.id,
                 ty: t,
+                scheme: None,
                 mutable: false,
                 let_kw: None,
             })
@@ -284,6 +576,7 @@ impl<'a> Checker<'a> {
         let body_reason = Reason {
             span: f.body.span.clone(),
             origin: origin.map(|o| (o, "this return type")),
+            desc: "this body",
         };
         self.unify(&ret, &body, &body_reason);
         self.scopes.clear();
@@ -291,7 +584,6 @@ impl<'a> Checker<'a> {
     }
 
     fn check_let(&mut self, index: usize, l: &LetItem) {
-        self.owner = index;
         self.scopes.clear();
         let value = self.expr(&l.value);
         let declared = self.item_tys[index].clone();
@@ -302,6 +594,7 @@ impl<'a> Checker<'a> {
             &Reason {
                 span: l.value.span.clone(),
                 origin,
+                desc: value_desc(&l.value),
             },
         );
     }
@@ -319,7 +612,10 @@ impl<'a> Checker<'a> {
                     value,
                     span,
                 } => {
+                    // The value is one level deeper: its variables are generalised below if it is a value.
+                    self.level += 1;
                     let vt = self.expr(value);
+                    self.level -= 1;
                     let bound = match ty {
                         Some(t) => {
                             let at = ty_of(t);
@@ -330,21 +626,32 @@ impl<'a> Checker<'a> {
                                 &Reason {
                                     span: value.span.clone(),
                                     origin,
+                                    desc: value_desc(value),
                                 },
                             );
                             at
                         }
                         None => vt,
                     };
-                    if let Pattern::Bind { name, id } = pattern {
-                        let local = Local {
-                            name: name.name.clone(),
-                            id: *id,
-                            ty: bound,
-                            mutable: false,
-                            let_kw: Some(span.start..span.start + "let".len()),
-                        };
-                        self.declare_local(local);
+                    match pattern {
+                        Pattern::Bind { name, id } => {
+                            let scheme = if is_value(value) {
+                                Some(self.generalize(&bound))
+                            } else {
+                                self.demote(&bound);
+                                None
+                            };
+                            let local = Local {
+                                name: name.name.clone(),
+                                id: *id,
+                                ty: bound,
+                                scheme,
+                                mutable: false,
+                                let_kw: Some(span.start..span.start + "let".len()),
+                            };
+                            self.declare_local(local);
+                        }
+                        Pattern::Wild { .. } => self.demote(&bound),
                     }
                     Ty::Unit
                 }
@@ -360,16 +667,20 @@ impl<'a> Checker<'a> {
                                 &Reason {
                                     span: value.span.clone(),
                                     origin,
+                                    desc: value_desc(value),
                                 },
                             );
                             at
                         }
                         None => vt,
                     };
+                    // A `var` is never generalised.
+                    self.demote(&bound);
                     let local = Local {
                         name: name.name.clone(),
                         id: *id,
                         ty: bound,
+                        scheme: None,
                         mutable: true,
                         let_kw: None,
                     };
@@ -397,6 +708,7 @@ impl<'a> Checker<'a> {
                         None => Ty::Unit,
                     };
                     let at = value.as_ref().map_or(span.clone(), |v| v.span.clone());
+                    let desc = value.as_ref().map_or("this return", value_desc);
                     if let Some((ret, origin)) = self.ret.clone() {
                         self.unify(
                             &ret,
@@ -404,6 +716,7 @@ impl<'a> Checker<'a> {
                             &Reason {
                                 span: at,
                                 origin: origin.map(|o| (o, "this return type")),
+                                desc,
                             },
                         );
                     }
@@ -455,6 +768,7 @@ impl<'a> Checker<'a> {
                             &Reason {
                                 span: operand.span.clone(),
                                 origin: Some((op_span.clone(), "this operator")),
+                                desc: "this operand",
                             },
                         );
                         a
@@ -466,6 +780,7 @@ impl<'a> Checker<'a> {
                             &Reason {
                                 span: operand.span.clone(),
                                 origin: Some((op_span.clone(), "this operator")),
+                                desc: "this operand",
                             },
                         );
                         Ty::Bool
@@ -477,6 +792,7 @@ impl<'a> Checker<'a> {
                 self.if_expr(kw_span, cond, then, els.as_deref())
             }
             ExprKind::Block(b) => self.block(b),
+            ExprKind::Lambda { params, ret, body } => self.lambda(params, ret.as_ref(), body),
             ExprKind::While { cond, body } => {
                 let ct = self.expr(cond);
                 self.unify(
@@ -485,6 +801,7 @@ impl<'a> Checker<'a> {
                     &Reason {
                         span: cond.span.clone(),
                         origin: None,
+                        desc: "this condition",
                     },
                 );
                 // The body's value is discarded, so it can have any type.
@@ -494,6 +811,46 @@ impl<'a> Checker<'a> {
         };
         self.types[e.id.0 as usize] = Some(ty.clone());
         ty
+    }
+
+    /// `fn(params) [: type] body end`: the parameters are fresh (or annotated) and the body sees the
+    /// names around the lambda, which it captures by value (SPEC 7).
+    fn lambda(&mut self, params: &[Param], ret: Option<&TypeExpr>, body: &Block) -> Ty {
+        let ptys: Vec<Ty> = params
+            .iter()
+            .map(|p| match &p.ty {
+                Some(t) => ty_of(t),
+                None => self.fresh(),
+            })
+            .collect();
+        let rty = match ret {
+            Some(t) => ty_of(t),
+            None => self.fresh(),
+        };
+        let locals = params
+            .iter()
+            .zip(&ptys)
+            .map(|(p, t)| Local {
+                name: p.name.name.clone(),
+                id: p.id,
+                ty: t.clone(),
+                scheme: None,
+                mutable: false,
+                let_kw: None,
+            })
+            .collect();
+        self.scopes.push(locals);
+        let saved = self.ret.replace((rty.clone(), ret.map(|t| t.span.clone())));
+        let bt = self.block(body);
+        let body_reason = Reason {
+            span: body.span.clone(),
+            origin: ret.map(|t| (t.span.clone(), "this return type")),
+            desc: "this body",
+        };
+        self.unify(&rty, &bt, &body_reason);
+        self.ret = saved;
+        self.scopes.pop();
+        Ty::Fn(ptys, Box::new(rty))
     }
 
     fn declare_local(&mut self, local: Local) {
@@ -509,6 +866,17 @@ impl<'a> Checker<'a> {
             }
         }
         None
+    }
+
+    /// The type of a use of a local: a fresh instance of its scheme, or its type.
+    fn local_ty(&mut self, local: &Local) -> Ty {
+        match &local.scheme {
+            Some(s) => {
+                let s = s.clone();
+                self.instantiate(&s)
+            }
+            None => local.ty.clone(),
+        }
     }
 
     /// `target = value` or `target op= value`. Only a `var` can be assigned to (E0203).
@@ -532,7 +900,7 @@ impl<'a> Checker<'a> {
                         fixes,
                     );
                 }
-                local.ty
+                self.local_ty(&local)
             }
             None => match self.top.get(&name.name).copied() {
                 Some(index) => {
@@ -552,7 +920,7 @@ impl<'a> Checker<'a> {
                         name.span.clone(),
                         vec![label],
                     );
-                    self.item_tys[index].clone()
+                    self.item_use(index)
                 }
                 None => {
                     self.error(
@@ -574,6 +942,7 @@ impl<'a> Checker<'a> {
                 &Reason {
                     span: value.span.clone(),
                     origin: Some((name.span.clone(), "this variable")),
+                    desc: value_desc(value),
                 },
             ),
             AssignOp::Compound(bin) => {
@@ -587,15 +956,23 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The type of a use of a top-level item: its scheme instance, or its monomorphic type while its
+    /// component is being inferred.
+    fn item_use(&mut self, index: usize) -> Ty {
+        match self.item_schemes[index].clone() {
+            Some(s) => self.instantiate(&s),
+            None => self.item_tys[index].clone(),
+        }
+    }
+
     fn name(&mut self, e: &Expr, name: &str) -> Ty {
         if let Some(local) = self.lookup_local(name) {
             self.res[e.id.0 as usize] = Some(Res::Local(local.id));
-            return local.ty;
+            return self.local_ty(&local);
         }
         if let Some(&index) = self.top.get(name) {
             self.res[e.id.0 as usize] = Some(Res::Item(index));
-            self.refs[self.owner].push(index);
-            return self.item_tys[index].clone();
+            return self.item_use(index);
         }
         let builtin = [Builtin::Print, Builtin::Show, Builtin::Int, Builtin::Float]
             .into_iter()
@@ -657,6 +1034,7 @@ impl<'a> Checker<'a> {
                         &Reason {
                             span: args[i].span.clone(),
                             origin,
+                            desc: "this argument",
                         },
                     );
                 }
@@ -666,16 +1044,33 @@ impl<'a> Checker<'a> {
                 let params: Vec<Ty> = args.iter().map(|_| self.fresh()).collect();
                 let ret = self.fresh();
                 let shape = Ty::Fn(params.clone(), Box::new(ret.clone()));
-                self.unify(&callee_ty, &shape, &reason(callee.span.clone()));
+                self.unify(
+                    &callee_ty,
+                    &shape,
+                    &Reason {
+                        span: callee.span.clone(),
+                        origin: None,
+                        desc: "this function",
+                    },
+                );
                 for ((p, a), arg) in params.iter().zip(arg_tys.iter()).zip(args) {
-                    self.unify(p, a, &reason(arg.span.clone()));
+                    self.unify(
+                        p,
+                        a,
+                        &Reason {
+                            span: arg.span.clone(),
+                            origin: None,
+                            desc: "this argument",
+                        },
+                    );
                 }
                 ret
             }
             other => {
+                let shown = self.show(&other);
                 self.error(
                     "E0303",
-                    format!("called value is not a function, found {other}"),
+                    format!("called value is not a function, found {shown}"),
                     callee.span.clone(),
                     vec![],
                 );
@@ -696,6 +1091,7 @@ impl<'a> Checker<'a> {
                     &Reason {
                         span: lhs.span.clone(),
                         origin: origin.clone(),
+                        desc: "this operand",
                     },
                 );
                 self.unify(
@@ -704,6 +1100,7 @@ impl<'a> Checker<'a> {
                     &Reason {
                         span: rhs.span.clone(),
                         origin,
+                        desc: "this operand",
                     },
                 );
                 Ty::Str
@@ -723,6 +1120,7 @@ impl<'a> Checker<'a> {
                     &Reason {
                         span: rhs.span.clone(),
                         origin: Some((lhs.span.clone(), "this operand")),
+                        desc: "this operand",
                     },
                 );
                 let kind = if matches!(op, BinOp::Eq | BinOp::Ne) {
@@ -741,6 +1139,7 @@ impl<'a> Checker<'a> {
                     &Reason {
                         span: lhs.span.clone(),
                         origin: op_origin.clone(),
+                        desc: "this operand",
                     },
                 );
                 self.unify(
@@ -749,6 +1148,7 @@ impl<'a> Checker<'a> {
                     &Reason {
                         span: rhs.span.clone(),
                         origin: op_origin,
+                        desc: "this operand",
                     },
                 );
                 Ty::Bool
@@ -768,6 +1168,7 @@ impl<'a> Checker<'a> {
             &Reason {
                 span: lhs.clone(),
                 origin: Some((op_span, "this operator")),
+                desc: "this operand",
             },
         );
         if self.diags.len() == before {
@@ -777,6 +1178,7 @@ impl<'a> Checker<'a> {
                 &Reason {
                     span: rhs,
                     origin: Some((lhs, "this operand")),
+                    desc: "this operand",
                 },
             );
         }
@@ -791,6 +1193,7 @@ impl<'a> Checker<'a> {
             &Reason {
                 span: cond.span.clone(),
                 origin: Some((kw.clone(), "this `if`")),
+                desc: "this condition",
             },
         );
         let tt = self.block(then);
@@ -802,6 +1205,7 @@ impl<'a> Checker<'a> {
                     &Reason {
                         span: then.span.clone(),
                         origin: Some((kw.clone(), "this `if` without `else`")),
+                        desc: "this branch",
                     },
                 );
                 Ty::Unit
@@ -814,6 +1218,7 @@ impl<'a> Checker<'a> {
                     &Reason {
                         span: e.span.clone(),
                         origin: Some((then.span.clone(), "this branch")),
+                        desc: "this branch",
                     },
                 );
                 tt
@@ -821,9 +1226,10 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Gives every still unbound variable that carries `num` the type `int` (SPEC 6.5).
-    fn default_nums(&mut self) {
-        for v in 0..self.subst.len() {
+    /// Gives every still unbound variable from `start` on that carries `num` the type `int` (SPEC 6.5).
+    /// Used for the body of `pub fn main()`; a test body (M1 ticket #12) calls it the same way.
+    fn default_nums_from(&mut self, start: usize) {
+        for v in start..self.subst.len() {
             if self.subst[v].is_none() && self.cons[v].iter().any(|n| n.constraint == Constraint::Num) {
                 self.subst[v] = Some(Ty::Int);
             }
@@ -833,18 +1239,17 @@ impl<'a> Checker<'a> {
     fn check_operands(&mut self) {
         for (span, ty, kind) in std::mem::take(&mut self.operands) {
             let t = self.zonk(&ty);
-            let (ok, expected) = match kind {
-                Compare::Eq => (
-                    matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Var(_)),
-                    "int, float, string, bool or (), found",
-                ),
-                Compare::Ord => (
-                    matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Var(_)),
-                    "int, float or string, found",
-                ),
+            let ok = match kind {
+                Compare::Eq => matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Var(_)),
+                Compare::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Var(_)),
             };
             if !ok {
-                self.error("E0301", format!("expected {expected} {t}"), span, vec![]);
+                let expected = match kind {
+                    Compare::Eq => "int, float, string, bool or (), found",
+                    Compare::Ord => "int, float or string, found",
+                };
+                let shown = self.show(&t);
+                self.error("E0301", format!("expected {expected} {shown}"), span, vec![]);
             }
         }
     }
@@ -937,11 +1342,13 @@ impl<'a> Checker<'a> {
         );
     }
 
-    // ----- unification --------------------------------------------------------------------------
+    // ----- type variables -----------------------------------------------------------------------
 
     fn fresh(&mut self) -> Ty {
         self.subst.push(None);
         self.cons.push(Vec::new());
+        self.levels.push(self.level);
+        self.origin.push(None);
         Ty::Var((self.subst.len() - 1) as u32)
     }
 
@@ -980,6 +1387,24 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The unbound variables of a type, in order of appearance.
+    fn free_vars(&self, t: &Ty, out: &mut Vec<u32>) {
+        match self.shallow(t) {
+            Ty::Var(v) => {
+                if !out.contains(&v) {
+                    out.push(v);
+                }
+            }
+            Ty::Fn(params, ret) => {
+                for p in &params {
+                    self.free_vars(p, out);
+                }
+                self.free_vars(&ret, out);
+            }
+            _ => {}
+        }
+    }
+
     fn occurs(&self, v: u32, t: &Ty) -> bool {
         match self.shallow(t) {
             Ty::Var(w) => w == v,
@@ -988,13 +1413,69 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn try_unify(&mut self, a: &Ty, b: &Ty) -> Result<(), Clash> {
-        let a = self.shallow(a);
-        let b = self.shallow(b);
-        match (&a, &b) {
+    /// Lowers the level of every variable in `t` to the current level (at most): they escape a `let`
+    /// that is not generalised, so no enclosing generalisation may quantify them away.
+    fn demote(&mut self, t: &Ty) {
+        let level = self.level;
+        self.lower_levels(t, level);
+    }
+
+    fn lower_levels(&mut self, t: &Ty, level: u32) {
+        let mut vars = Vec::new();
+        self.free_vars(t, &mut vars);
+        for v in vars {
+            let l = &mut self.levels[v as usize];
+            *l = (*l).min(level);
+        }
+    }
+
+    /// Quantifies the variables of `t` above the current level (SPEC 6.2).
+    fn generalize(&mut self, t: &Ty) -> Scheme {
+        let mut vars = Vec::new();
+        self.free_vars(t, &mut vars);
+        let level = self.level;
+        let vars = vars
+            .into_iter()
+            .filter(|&v| self.levels[v as usize] > level)
+            .map(|v| (v, self.cons[v as usize].clone()))
+            .collect();
+        Scheme {
+            vars,
+            ty: self.zonk(t),
+        }
+    }
+
+    /// A copy of a scheme with fresh variables (and their constraints) at the current level.
+    fn instantiate(&mut self, s: &Scheme) -> Ty {
+        let mut map = HashMap::new();
+        for (v, needs) in &s.vars {
+            let fresh = self.fresh();
+            if let Ty::Var(w) = fresh {
+                self.cons[w as usize] = needs.clone();
+            }
+            map.insert(*v, fresh);
+        }
+        self.substitute(&s.ty, &map)
+    }
+
+    fn substitute(&self, t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
+        match self.shallow(t) {
+            Ty::Var(v) => map.get(&v).cloned().unwrap_or(Ty::Var(v)),
+            Ty::Fn(params, ret) => Ty::Fn(
+                params.iter().map(|p| self.substitute(p, map)).collect(),
+                Box::new(self.substitute(&ret, map)),
+            ),
+            other => other,
+        }
+    }
+
+    fn try_unify(&mut self, a: &Ty, b: &Ty, reason: &Reason) -> Result<(), Clash> {
+        let sa = self.shallow(a);
+        let sb = self.shallow(b);
+        match (&sa, &sb) {
             (Ty::Var(x), Ty::Var(y)) if x == y => Ok(()),
-            (Ty::Var(x), _) => self.bind(*x, &b),
-            (_, Ty::Var(y)) => self.bind(*y, &a),
+            (Ty::Var(x), _) => self.bind(*x, &sb, reason),
+            (_, Ty::Var(y)) => self.bind(*y, &sa, reason),
             (Ty::Int, Ty::Int)
             | (Ty::Float, Ty::Float)
             | (Ty::Str, Ty::Str)
@@ -1002,21 +1483,28 @@ impl<'a> Checker<'a> {
             | (Ty::Unit, Ty::Unit) => Ok(()),
             (Ty::Fn(ps, r), Ty::Fn(qs, s)) if ps.len() == qs.len() => {
                 for (p, q) in ps.iter().zip(qs.iter()) {
-                    self.try_unify(p, q)?;
+                    self.try_unify(p, q, reason)?;
                 }
-                self.try_unify(r, s)
+                self.try_unify(r, s, reason)
             }
-            _ => Err(Clash::Mismatch),
+            _ => Err(Clash::Mismatch(a.clone(), b.clone())),
         }
     }
 
-    /// Binds the root variable `v` to `t` (shallow). Constraints move to a variable, or are checked
-    /// against a concrete type. The binding is made even when a constraint fails, so that one
-    /// mistake is reported once.
-    fn bind(&mut self, v: u32, t: &Ty) -> Result<(), Clash> {
+    /// Binds the root variable `v` to `t` (shallow). The binding records its origin, moves the
+    /// levels and constraints, and checks constraints against a concrete type. The binding is made
+    /// even when a constraint fails, so that one mistake is reported once.
+    fn bind(&mut self, v: u32, t: &Ty, reason: &Reason) -> Result<(), Clash> {
         if self.occurs(v, t) {
-            return Err(Clash::Mismatch);
+            return Err(Clash::Infinite(v, t.clone()));
         }
+        let text = match t {
+            Ty::Var(_) => format!("the same type because of {}", reason.desc),
+            _ => format!("{} because of {}", self.show(t), reason.desc),
+        };
+        self.origin[v as usize] = Some((reason.span.clone(), text));
+        let level = self.levels[v as usize];
+        self.lower_levels(t, level);
         let needs = std::mem::take(&mut self.cons[v as usize]);
         self.subst[v as usize] = Some(t.clone());
         match t {
@@ -1033,16 +1521,18 @@ impl<'a> Checker<'a> {
 
     /// Unifies the expected type with the found one, reporting the failure at the reason's span.
     fn unify(&mut self, expected: &Ty, found: &Ty, reason: &Reason) {
-        match self.try_unify(expected, found) {
+        match self.try_unify(expected, found, reason) {
             Ok(()) => {}
             Err(Clash::Unsatisfied(need, t)) => self.report_unsatisfied(&need, &t, reason.span.clone()),
-            Err(Clash::Mismatch) => self.report_mismatch(expected, found, reason),
+            Err(Clash::Infinite(v, t)) => self.report_infinite(v, &t, reason),
+            Err(Clash::Mismatch(a, b)) => self.report_mismatch(expected, found, &a, &b, reason),
         }
     }
 
     /// `T does not support OP` (E0310). For `string` with `+` the fix is `..`.
     fn report_unsatisfied(&mut self, need: &Need, t: &Ty, span: Range<usize>) {
-        let message = format!("{t} does not support {}", need.op);
+        let shown = self.show(t);
+        let message = format!("{shown} does not support {}", need.op);
         let (notes, fixes) = match (t, need.op) {
             (Ty::Str, "+") => (
                 vec!["use .. to concatenate strings".to_string()],
@@ -1057,19 +1547,38 @@ impl<'a> Checker<'a> {
         self.push("E0310", message, span, vec![], notes, fixes);
     }
 
-    fn report_mismatch(&mut self, expected: &Ty, found: &Ty, reason: &Reason) {
-        let e = self.zonk(expected);
-        let f = self.zonk(found);
-        let labels = match &reason.origin {
+    /// E0311: a variable would have to contain itself. The message names the variable and its type.
+    fn report_infinite(&mut self, v: u32, t: &Ty, reason: &Reason) {
+        let var = Ty::Var(v);
+        let (names, wh) = self.render(&[&var, t]);
+        let message = format!("cannot construct the infinite type {} = {}{wh}", names[0], names[1]);
+        let labels = self.chain(&var);
+        self.push("E0311", message, reason.span.clone(), labels, vec![], vec![]);
+    }
+
+    fn report_mismatch(&mut self, expected: &Ty, found: &Ty, a: &Ty, b: &Ty, reason: &Reason) {
+        let (names, wh) = self.render(&[expected, found]);
+        let (e, f) = (&names[0], &names[1]);
+        let mut labels = match &reason.origin {
             Some((span, desc)) => vec![(span.clone(), format!("{e} expected because of {desc}"))],
             None => vec![],
         };
+        // The origin chain of both sides, nearest first: where the conflicting types came from.
+        for list in [self.chain(expected), self.chain(found), self.chain(a), self.chain(b)] {
+            for label in list {
+                let known = labels.iter().any(|l| l.0 == label.0);
+                if !known && labels.len() < 5 {
+                    labels.push(label);
+                }
+            }
+        }
         let mut notes = Vec::new();
         let mut fixes = Vec::new();
-        if matches!((&e, &f), (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)) {
+        let (ze, zf) = (self.zonk(expected), self.zonk(found));
+        if matches!((&ze, &zf), (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)) {
             notes.push("int and float are never converted implicitly".to_string());
             // The int side is the expected side when it is `e`, and the found side otherwise.
-            let int_side = if e == Ty::Int {
+            let int_side = if ze == Ty::Int {
                 reason.origin.as_ref().map(|(span, _)| span.clone())
             } else {
                 Some(reason.span.clone())
@@ -1081,12 +1590,90 @@ impl<'a> Checker<'a> {
         }
         self.push(
             "E0301",
-            format!("expected {e}, found {f}"),
+            format!("expected {e}, found {f}{wh}"),
             reason.span.clone(),
             labels,
             notes,
             fixes,
         );
+    }
+
+    /// The origin records along the bindings of a type: the variable's own binding first, then the
+    /// variables it is bound to. At most 4 entries.
+    fn chain(&self, t: &Ty) -> Vec<(Range<usize>, String)> {
+        let mut out = Vec::new();
+        let mut t = t.clone();
+        loop {
+            let v = match &t {
+                Ty::Var(v) => *v as usize,
+                _ => break,
+            };
+            if let Some((span, text)) = &self.origin[v] {
+                out.push((span.clone(), text.clone()));
+            }
+            match &self.subst[v] {
+                Some(next) => t = next.clone(),
+                None => break,
+            }
+        }
+        out.truncate(4);
+        out
+    }
+
+    /// Renders the types of one message with shared variable names (a, b, c, ...), in order of first
+    /// appearance. Returns the rendered types, and the trailing `where` clause for the constraints of
+    /// the named variables (empty if there are none).
+    fn render(&self, tys: &[&Ty]) -> (Vec<String>, String) {
+        let mut names: Vec<u32> = Vec::new();
+        let texts = tys
+            .iter()
+            .map(|t| {
+                let z = self.zonk(t);
+                self.render_ty(&z, &mut names)
+            })
+            .collect();
+        let mut clauses = Vec::new();
+        for (i, v) in names.iter().enumerate() {
+            for need in &self.cons[*v as usize] {
+                clauses.push(format!("{} {}", need.constraint.text(), letter_name(i)));
+            }
+        }
+        let wh = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!(" where {}", clauses.join(", "))
+        };
+        (texts, wh)
+    }
+
+    fn render_ty(&self, t: &Ty, names: &mut Vec<u32>) -> String {
+        match t {
+            Ty::Int => "int".into(),
+            Ty::Float => "float".into(),
+            Ty::Str => "string".into(),
+            Ty::Bool => "bool".into(),
+            Ty::Unit => "()".into(),
+            Ty::Fn(params, ret) => {
+                let ps: Vec<String> = params.iter().map(|p| self.render_ty(p, names)).collect();
+                format!("fn({}) -> {}", ps.join(", "), self.render_ty(ret, names))
+            }
+            Ty::Var(v) => {
+                let index = match names.iter().position(|x| x == v) {
+                    Some(i) => i,
+                    None => {
+                        names.push(*v);
+                        names.len() - 1
+                    }
+                };
+                letter_name(index)
+            }
+        }
+    }
+
+    /// One type rendered alone, with its `where` clause.
+    fn show(&self, t: &Ty) -> String {
+        let (mut texts, wh) = self.render(&[t]);
+        format!("{}{wh}", texts.remove(0))
     }
 
     fn error(&mut self, code: &'static str, message: String, span: Range<usize>, labels: Vec<(Range<usize>, String)>) {

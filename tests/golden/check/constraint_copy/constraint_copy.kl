@@ -1,0 +1,6 @@
+fn add(a, b) a + b end
+
+pub fn main()
+  print(add(1, 2))
+  print(add("x", "y"))
+end

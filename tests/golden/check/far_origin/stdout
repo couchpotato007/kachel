@@ -1,0 +1,3 @@
+far_origin.kl:9:19: error[E0301]: expected string, found int
+  label at 9:10: string expected because of this annotation
+  label at 7:18: int because of this argument

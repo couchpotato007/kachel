@@ -1,0 +1,7 @@
+pub fn main()
+  let half = fn(d: int): int
+    10 / d
+  end
+  print(half(2))
+  print(half(0))
+end

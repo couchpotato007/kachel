@@ -135,22 +135,7 @@ impl<'a> Parser<'a> {
         let start = self.bump().span.start;
         self.open += 1;
         let name = self.ident()?;
-        self.expect_punct("(")?;
-        let mut params = Vec::new();
-        if !self.at_punct(")") {
-            loop {
-                let name = self.ident()?;
-                let ty = self.opt_type()?;
-                let id = self.id();
-                params.push(Param { name, ty, id });
-                if self.at_punct(",") {
-                    self.bump();
-                } else {
-                    break;
-                }
-            }
-        }
-        self.expect_punct(")")?;
+        let params = self.params()?;
         let ret = self.opt_type()?;
         let saved = (self.in_fn, self.loop_depth);
         self.in_fn = true;
@@ -167,6 +152,30 @@ impl<'a> Parser<'a> {
             body,
             span: start..end.end,
         })
+    }
+
+    /// The parenthesised parameter list of a function or lambda: `(a, b: int, c: fn(int) -> int)`.
+    fn params(&mut self) -> PResult<Vec<Param>> {
+        self.expect_punct("(")?;
+        let mut params = Vec::new();
+        if !self.at_punct(")") {
+            loop {
+                let name = self.ident()?;
+                let ty = self.opt_type()?;
+                let id = self.id();
+                params.push(Param { name, ty, id });
+                if self.at_punct(",") {
+                    self.bump();
+                    if self.at_punct(")") {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+        self.expect_punct(")")?;
+        Ok(params)
     }
 
     fn let_item(&mut self, public: bool) -> PResult<LetItem> {
@@ -217,6 +226,31 @@ impl<'a> Parser<'a> {
                 self.expect_punct(")")?;
                 Ok(TypeExpr {
                     kind: TypeKind::Unit,
+                    span: tok.span.start..self.prev_end,
+                })
+            }
+            Kind::Keyword("fn") => {
+                self.bump();
+                self.expect_punct("(")?;
+                let mut params = Vec::new();
+                if !self.at_punct(")") {
+                    loop {
+                        params.push(self.type_expr()?);
+                        if self.at_punct(",") {
+                            self.bump();
+                            if self.at_punct(")") {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                self.expect_punct(")")?;
+                self.expect_punct("->")?;
+                let ret = self.type_expr()?;
+                Ok(TypeExpr {
+                    kind: TypeKind::Fn(params, Box::new(ret)),
                     span: tok.span.start..self.prev_end,
                 })
             }
@@ -398,7 +432,7 @@ impl<'a> Parser<'a> {
     fn can_start_expr(&self) -> bool {
         match self.kind() {
             Kind::Int | Kind::Float | Kind::Str | Kind::StrOpen | Kind::Ident | Kind::Invalid => true,
-            Kind::Keyword(k) => matches!(*k, "true" | "false" | "not" | "if" | "do" | "while"),
+            Kind::Keyword(k) => matches!(*k, "true" | "false" | "not" | "if" | "do" | "while" | "fn"),
             Kind::Punct(p) => matches!(*p, "(" | "-"),
             _ => false,
         }
@@ -575,6 +609,7 @@ impl<'a> Parser<'a> {
                 ExprKind::Bool(false)
             }
             Kind::Keyword("if") => return self.if_expr(),
+            Kind::Keyword("fn") => self.lambda()?,
             Kind::Keyword("while") => {
                 self.bump();
                 self.open += 1;
@@ -621,6 +656,23 @@ impl<'a> Parser<'a> {
             span: tok.span.start..self.prev_end,
             kind,
         })
+    }
+
+    /// `fn(params) [: type] block end`, the lambda form of SPEC section 4. Like a function body, its
+    /// block allows `return` and `var`, and no `break` outside a loop inside it.
+    fn lambda(&mut self) -> PResult<ExprKind> {
+        self.bump();
+        self.open += 1;
+        let params = self.params()?;
+        let ret = self.opt_type()?;
+        let saved = (self.in_fn, self.loop_depth);
+        self.in_fn = true;
+        self.loop_depth = 0;
+        let body = self.block()?;
+        (self.in_fn, self.loop_depth) = saved;
+        self.expect_kw("end")?;
+        self.open -= 1;
+        Ok(ExprKind::Lambda { params, ret, body })
     }
 
     /// A string with interpolations. The tokens are `StrOpen expr StrMid expr ... StrClose`; the

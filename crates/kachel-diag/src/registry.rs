@@ -418,6 +418,30 @@ Corrected: `..` concatenates strings.
 ",
     },
     CodeInfo {
+        code: "E0311",
+        title: "infinite type",
+        explain: "\
+E0311: cannot construct the infinite type a = T
+
+A type variable cannot be bound to a type that contains it: a function cannot take itself as an
+argument, because its type would have to contain itself. The message names the variable (a) and the
+type it would have to be (T). The labels show where the variable got its type.
+
+Wrong: `x` is called with itself as the argument, so its type would be fn(a) -> b with a = fn(a) -> b.
+
+    fn self_apply(x)
+      x(x)
+    end
+
+Corrected: give the function a type that does not contain itself, for example one that takes a
+function of a known type.
+
+    fn apply_to_one(f: fn(int) -> int)
+      f(1)
+    end
+",
+    },
+    CodeInfo {
         code: "E0507",
         title: "float cannot be converted to int",
         explain: "\
