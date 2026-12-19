@@ -1,0 +1,7 @@
+local fn h(): int
+  2
+end
+
+pub fn g(): int
+  h()
+end

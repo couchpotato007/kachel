@@ -637,6 +637,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         diags: Vec::new(),
         ambiguous: Vec::new(),
         top: HashMap::new(),
+        local: HashMap::new(),
         imports: input.imports.clone(),
         exports: input.exports,
         shared: HashMap::new(),
@@ -780,6 +781,9 @@ fn strongly_connected(graph: &[Vec<usize>]) -> Vec<Vec<usize>> {
 /// Finds the top-level items a body refers to, skipping names that a local binding shadows.
 struct RefFinder<'a> {
     top: &'a HashMap<String, Top>,
+    local: &'a HashMap<(usize, String), usize>,
+    /// The file of the item whose body is searched: it sees its own `local` items.
+    file: usize,
     scopes: Vec<Vec<String>>,
     found: Vec<usize>,
 }
@@ -791,8 +795,15 @@ impl RefFinder<'_> {
 
     fn name(&mut self, name: &str) {
         if !self.is_local(name) {
-            if let Some(Top::Item(i)) = self.top.get(name) {
-                self.found.push(*i);
+            let found = match self.local.get(&(self.file, name.to_string())) {
+                Some(&i) => Some(i),
+                None => match self.top.get(name) {
+                    Some(Top::Item(i)) => Some(*i),
+                    _ => None,
+                },
+            };
+            if let Some(i) = found {
+                self.found.push(i);
             }
         }
     }
@@ -976,8 +987,11 @@ struct Checker<'a> {
     diags: Vec<Diagnostic>,
     /// The E0317 diagnostics found so far. They are reported only if the package has no error (ADR 0015).
     ambiguous: Vec<Diagnostic>,
-    /// Top-level names of the package (one namespace over all files).
+    /// Top-level names of the package: the non-local items and the intrinsics, and the first `local` item of each
+    /// name. The `local` items of each file are in `local`.
     top: HashMap<String, Top>,
+    /// The `local` items by file and name (ADR 0012 rule 4): each file sees its own.
+    local: HashMap<(usize, String), usize>,
     /// The imports of each file, in source order.
     imports: Vec<Vec<ImportIn>>,
     /// The exports of the packages checked before this one.
@@ -1116,7 +1130,7 @@ impl<'a> Checker<'a> {
                 );
                 continue;
             }
-            match self.top.get(&imp.name).copied() {
+            match self.top_in(file, &imp.name) {
                 Some(Top::Item(j)) if self.visible(j, file) => {
                     let label = Mark {
                         loc: Loc::Own(self.item_file[j]),
@@ -1146,25 +1160,54 @@ impl<'a> Checker<'a> {
     }
 
     fn declare(&mut self, index: usize, name: &Ident) {
-        if let Some(&first) = self.top.get(&name.name) {
-            let label = match first {
-                Top::Item(first) => vec![Mark {
-                    loc: Loc::Own(self.item_file[first]),
-                    span: name_span(self.items[first]),
-                    msg: "first defined here".into(),
-                }],
-                Top::Intrinsic(_) => vec![],
-            };
-            self.push_marks(
-                "E0202",
-                format!("`{}` is already defined", name.name),
-                name.span.clone(),
-                label,
-                vec![],
-                vec![],
-            );
+        let file = self.item_file[index];
+        let local = vis_of(self.items[index]) == Visibility::Local;
+        // A `local` item conflicts with the items of its own file and with the non-local items of the package;
+        // a non-local item conflicts with every item of the name (ADR 0012 rule 4).
+        let first = if local {
+            match self.local.get(&(file, name.name.clone())) {
+                Some(&j) => Some(Top::Item(j)),
+                None => match self.top.get(&name.name).copied() {
+                    Some(Top::Item(j)) if vis_of(self.items[j]) == Visibility::Local => None,
+                    other => other,
+                },
+            }
         } else {
-            self.top.insert(name.name.clone(), Top::Item(index));
+            self.top.get(&name.name).copied()
+        };
+        match first {
+            Some(first) => {
+                let label = match first {
+                    Top::Item(first) => vec![Mark {
+                        loc: Loc::Own(self.item_file[first]),
+                        span: name_span(self.items[first]),
+                        msg: "first defined here".into(),
+                    }],
+                    Top::Intrinsic(_) => vec![],
+                };
+                self.push_marks(
+                    "E0202",
+                    format!("`{}` is already defined", name.name),
+                    name.span.clone(),
+                    label,
+                    vec![],
+                    vec![],
+                );
+            }
+            None => {
+                if local {
+                    self.local.insert((file, name.name.clone()), index);
+                }
+                self.top.entry(name.name.clone()).or_insert(Top::Item(index));
+            }
+        }
+    }
+
+    /// The top-level name `name` as seen from `file`: the file's own `local` item, else the package's name.
+    fn top_in(&self, file: usize, name: &str) -> Option<Top> {
+        match self.local.get(&(file, name.to_string())) {
+            Some(&j) => Some(Top::Item(j)),
+            None => self.top.get(name).copied(),
         }
     }
 
@@ -1373,7 +1416,7 @@ impl<'a> Checker<'a> {
                         vec![],
                         vec![],
                     );
-                } else if let Some(top) = self.top.get(&name).copied() {
+                } else if let Some(top) = self.top_in(self.cur_file, &name) {
                     let labels = match top {
                         Top::Item(j) => vec![Mark {
                             loc: Loc::Own(self.item_file[j]),
@@ -1719,9 +1762,12 @@ impl<'a> Checker<'a> {
     fn item_refs(&self) -> Vec<Vec<usize>> {
         self.items
             .iter()
-            .map(|item| {
+            .enumerate()
+            .map(|(index, item)| {
                 let mut finder = RefFinder {
                     top: &self.top,
+                    local: &self.local,
+                    file: self.item_file[index],
                     scopes: Vec::new(),
                     found: Vec::new(),
                 };
@@ -2430,7 +2476,7 @@ impl<'a> Checker<'a> {
                 }
                 self.local_ty(&local)
             }
-            None => match self.top.get(&name.name).copied() {
+            None => match self.top_in(self.cur_file, &name.name) {
                 Some(Top::Item(index)) if !self.visible(index, self.cur_file) => {
                     self.push_marks(
                         "E0209",
@@ -2728,7 +2774,7 @@ impl<'a> Checker<'a> {
             );
             return self.fresh();
         }
-        match self.top.get(name).copied() {
+        match self.top_in(self.cur_file, name) {
             Some(Top::Item(index)) => {
                 if !self.visible(index, self.cur_file) {
                     self.push_marks(
@@ -2873,7 +2919,7 @@ impl<'a> Checker<'a> {
     fn member(&mut self, e: &Expr, base: &Expr, name: &Ident) -> Ty {
         // `Option.Some`: a variant of an enum named by a bare name, unless a local or an item shadows it.
         if let ExprKind::Name(n) = &base.kind {
-            if self.lookup_local(n).is_none() && !self.top.contains_key(n) && self.enum_named(n).is_some() {
+            if self.lookup_local(n).is_none() && self.top_in(self.cur_file, n).is_none() && self.enum_named(n).is_some() {
                 let qual = Ident {
                     name: n.clone(),
                     span: base.span.clone(),

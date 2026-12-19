@@ -1,0 +1,8 @@
+local fn h(): int
+  1
+end
+
+pub fn main()
+  print(h())
+  print(g())
+end
