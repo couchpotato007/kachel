@@ -203,3 +203,28 @@ fn a_timer_that_writes_the_state_of_a_removed_component_does_not_crash() {
     assert!(stdout(&tree).contains("gone"), "the component is removed: {}", stdout(&tree));
     assert!(!shell.stderr().contains("panic"), "no panic: {}", shell.stderr());
 }
+
+/// A bar whose root is an element, `Row { Counter {} }`, not an instance: the instance below it is still a component with a
+/// path (ADR 0030).
+const ELEMENT_ROOT: &str = r#"import "kachel/shell"
+
+component Counter()
+  state count = 3
+  Text { text = show(count) }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Row { Counter {} })
+end
+"#;
+
+#[test]
+fn a_component_below_an_element_root_of_a_bar_has_a_path() {
+    let dir = scratch("element_root");
+    let shell = Shell::start(&dir, ELEMENT_ROOT);
+
+    let state = shell.inspect(&["state.get", "path=Counter"]);
+    assert!(state.status.success(), "the component has a path: {}", stderr_of(&state));
+    assert!(stdout(&state).contains("state count = 3"), "{}", stdout(&state));
+}
+

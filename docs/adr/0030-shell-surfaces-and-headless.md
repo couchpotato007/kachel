@@ -39,6 +39,8 @@ it, and the loop that decides when to render. Wayland (layer-shell) is ticket #3
    and `DIR/bar-OUTPUT.json`, the scene of `kachel render` (ADR 0022) with `"frames"` added. Panics of callbacks and of
    components are reported as for `kachel run` (exit code 101). The background is opaque black.
 - `shell.bar` with a height below 1px opens no bar and prints W0009; `kachel render --size` with a zero dimension is E0010.
+- A surface whose root is an element (`Row { Bar {} }`) gives its instances their paths as well (the instances below the root).
+
 ## Deviations
 - The exclusive zone of a bar (its height) is carried in the request but nothing reserves it yet; headless has no
   compositor to reserve it in.

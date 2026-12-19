@@ -793,18 +793,24 @@ impl<'s, 'a> Tree<'s, 'a> {
 
     /// The path of every live instance: the names from the root, with `[key]` for an instance built by a `for`, or
     /// `[i]` (0-based) when its parent has several instances of its name (SPEC 10.2).
+    /// The scopes at the top of the paths of a tree whose root is `idx`: the instance itself, or the instances directly below
+    /// an element root (a bar whose root is `Row { Bar {} }`, ADR 0030).
+    fn root_scopes(&self, idx: Idx, out: &mut Vec<usize>) {
+        match self.entries.get(idx) {
+            Some(Entry::Instance { scope }) => out.push(*scope),
+            Some(_) => self.child_scopes(idx, out),
+            None => {}
+        }
+    }
+
     fn paths(&self) -> Vec<String> {
         let mut paths = vec![String::new(); self.scopes.len()];
         // The roots: the tree of `build_root`, and the root of each open surface (ADR 0030).
         let mut roots: Vec<usize> = Vec::new();
-        if let Some(Entry::Instance { scope }) = self.entries.get(self.root) {
-            roots.push(*scope);
-        }
+        self.root_scopes(self.root, &mut roots);
         for (scope, data) in self.scopes.iter().enumerate() {
             if data.alive && data.surface == scope {
-                if let Some(Entry::Instance { scope }) = self.entries.get(data.root) {
-                    roots.push(*scope);
-                }
+                self.root_scopes(data.root, &mut roots);
             }
         }
         for scope in roots {
