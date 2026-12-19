@@ -16,6 +16,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use kachel_sema::Ty;
 
@@ -442,4 +443,11 @@ pub fn opaque_new(value: Box<dyn Any>) -> u64 {
 pub unsafe fn opaque_get<'a>(p: u64) -> &'a dyn Any {
     let data = word(p, OPAQUE_BOX) as *const Box<dyn Any>;
     &**data
+}
+
+/// The Rust value of a regular expression in an opaque object: its pattern (what `show` writes) and the compiled value
+/// that the backend keeps (`value`, for the operations of `std/re`).
+pub struct RegexObj {
+    pub pattern: String,
+    pub value: Rc<dyn Any>,
 }

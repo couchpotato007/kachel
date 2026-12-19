@@ -1,4 +1,6 @@
-//! The calling convention of natives (ADR 0036): `extern "C" fn(ctx, args, ret) -> u32`, shared by both backends.
+//! The calling convention of natives (ADR 0036): `extern "C" fn(ctx, tys, args, ret) -> u32`, shared by both backends.
+
+use crate::typeinfo::TypeInfo;
 
 /// The return code of a native that succeeded; its result is in `ret`.
 pub const OK: u32 = 0;
@@ -24,10 +26,11 @@ pub struct RtPanic {
     pub span: (usize, usize),
 }
 
-/// A native function: `args` are the argument words in order (unboxed tuples and records flattened), borrowed; `ret`
-/// is room for the result's words, which the caller owns. Returns `OK` or `PANIC`.
+/// A native function. `tys` are the concrete type arguments of the call, in the order of the signature's type
+/// variables (null when there are none). `args` are the argument words in order (unboxed tuples and records
+/// flattened), borrowed. `ret` is room for the result's words, which the caller owns. Returns `OK` or `PANIC`.
 ///
 /// # Safety
-/// The caller passes a valid context, an args array with the words of the parameters, and a ret array with room for
-/// the words of the result.
-pub type NativeFn = unsafe extern "C" fn(ctx: *mut RtCtx, args: *const u64, ret: *mut u64) -> u32;
+/// The caller passes a valid context, `tys` with one entry per type variable of the native, an args array with the
+/// words of the parameters, and a ret array with room for the words of the result.
+pub type NativeFn = unsafe extern "C" fn(ctx: *mut RtCtx, tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32;

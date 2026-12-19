@@ -128,7 +128,10 @@ fn write(value: &Value, ty: &Ty, program: &Program, out: &mut Out) -> Result<(),
             out.word(*end as u64);
         }
         Value::Str(s) => out.ptr(rt::str_new(s)),
-        Value::Regex(re) => out.ptr(rt::opaque_new(Box::new(Rc::clone(re)))),
+        Value::Regex(re) => {
+            let obj = rt::RegexObj { pattern: re.pattern.to_string(), value: Rc::new(Rc::clone(re)) };
+            out.ptr(rt::opaque_new(Box::new(obj)));
+        }
         Value::Tuple(items) => {
             let Ty::Tuple(tys) = ty else { return mismatch(value, ty) };
             if tys.len() != items.len() {
@@ -317,7 +320,8 @@ fn read(ty: &Ty, words: &[u64], pos: &mut usize, program: &Program) -> Result<Va
             let p = next(words, pos);
             // SAFETY: as for `Str`: the opaque object is live while the owned value is.
             let any = unsafe { rt::opaque_get(p) };
-            match any.downcast_ref::<Rc<Compiled>>() {
+            let compiled = any.downcast_ref::<rt::RegexObj>().and_then(|obj| obj.value.downcast_ref::<Rc<Compiled>>());
+            match compiled {
                 Some(re) => Value::Regex(Rc::clone(re)),
                 None => return unsupported("an opaque object that is not a regular expression"),
             }
