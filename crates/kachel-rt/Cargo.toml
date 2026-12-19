@@ -1,0 +1,7 @@
+[package]
+name = "kachel-rt"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+kachel-sema = { path = "../kachel-sema" }

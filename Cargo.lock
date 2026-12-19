@@ -689,6 +689,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kachel-rt"
+version = "0.1.0"
+dependencies = [
+ "kachel-sema",
+]
+
+[[package]]
 name = "kachel-sema"
 version = "0.1.0"
 dependencies = [
