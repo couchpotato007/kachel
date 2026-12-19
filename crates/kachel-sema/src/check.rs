@@ -6,7 +6,7 @@
 use crate::exhaust::{self, Pat, Sig, BOOL};
 use crate::load::SourceFile;
 use crate::types::Ty;
-use crate::{Builtin, Model, Res};
+use crate::{Annotation, Builtin, Model, Res};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_syntax::ast::*;
 use std::collections::HashMap;
@@ -65,6 +65,56 @@ pub(crate) struct Export {
     pub names: HashMap<String, Named>,
     /// The enums of the package, in declaration order (their types and variants).
     pub enums: Vec<EnumExport>,
+    /// The type aliases of the package, in declaration order.
+    pub aliases: Vec<AliasExport>,
+}
+
+/// A type alias (SPEC 6.2) as the checker and the importing packages see it. The body is resolved once: its
+/// parameters are the variables `params`, substituted at each use. `body` is `None` until it is resolved.
+#[derive(Clone)]
+pub(crate) struct AliasExport {
+    pub name: String,
+    /// The item index of the declaration in the package (for its file and body).
+    pub item: usize,
+    pub vis: Visibility,
+    pub file: usize,
+    pub name_span: Range<usize>,
+    pub vis_span: Option<Range<usize>>,
+    /// Where the `type` keyword starts (where `pub ` is inserted in a fix).
+    pub item_start: usize,
+    pub arity: usize,
+    pub params: Vec<u32>,
+    pub body: Option<Ty>,
+}
+
+/// Where a `where` clause can be written for an item: the file, the offset, and whether the clause already
+/// exists (then new constraints extend it with `, ord a`) or must start after the signature (` where ord a`).
+#[derive(Clone, Copy)]
+pub(crate) struct WhereSpot {
+    pub file: usize,
+    pub at: usize,
+    pub extend: bool,
+}
+
+/// A lower-case type variable of an annotation, rigid inside its top-level item (SPEC 6.2): what the
+/// annotation says about it, for the messages.
+#[derive(Clone)]
+struct RigidInfo {
+    name: String,
+    /// A row variable (the tail of a record type).
+    row: bool,
+    file: usize,
+    /// The first occurrence in the annotations of the item.
+    span: Range<usize>,
+    /// Where the item's `where` clause goes, if the item has a signature that can carry one.
+    where_at: Option<WhereSpot>,
+}
+
+/// The annotation `kachel annotate` writes for one function: the offsets and the text to insert.
+pub(crate) struct AnnotationOut {
+    pub file: usize,
+    pub public: bool,
+    pub edits: Vec<(usize, String)>,
 }
 
 /// An enum as the checker and the importing packages see it (SPEC 6.4).
@@ -108,6 +158,13 @@ impl EnumExport {
     }
 }
 
+/// The type a name in an annotation refers to: an enum or an alias.
+#[derive(Clone)]
+enum TypeRef {
+    Enum(EnumExport),
+    Alias(AliasExport),
+}
+
 /// One top-level name of a checked package.
 pub(crate) struct Named {
     pub global: usize,
@@ -145,6 +202,7 @@ pub(crate) struct PackageOut {
     /// `init_order` holds the global ids of the package's lets in initialisation order.
     pub model: Model,
     pub export: Export,
+    pub annotations: Vec<Annotation>,
 }
 
 /// Where a unification happened: the offending expression, optionally the origin of the expected type
@@ -242,6 +300,51 @@ enum Clash {
     Function(Need, Ty),
     /// A closed record lacks a field the other side has: the label, and the record that lacks it.
     Missing(String, Ty),
+    /// A rigid variable (of an annotation) would be bound to this type: E0318.
+    Rigid(u32, Ty),
+    /// A rigid variable needs this constraint, which its annotation does not declare: E0319.
+    Undeclared(Need, u32),
+}
+
+/// The names of the variables of an annotation that `kachel annotate` writes: type variables are `a`, `b`, ...
+/// and row variables `r`, `r2`, ..., skipping the names the item's annotations already use.
+#[derive(Default)]
+struct AnnNamer {
+    taken: Vec<String>,
+    names: Vec<(u32, String)>,
+    types: usize,
+    rows: usize,
+    /// The variables that got a name, in order of first appearance.
+    order: Vec<u32>,
+}
+
+impl AnnNamer {
+    fn name_for(&mut self, v: u32, row: bool) -> String {
+        if let Some((_, name)) = self.names.iter().find(|(x, _)| *x == v) {
+            return name.clone();
+        }
+        let name = loop {
+            let candidate = if row {
+                let c = row_name(self.rows);
+                self.rows += 1;
+                c
+            } else {
+                let c = letter_name(self.types);
+                self.types += 1;
+                c
+            };
+            if !self.taken.contains(&candidate) {
+                break candidate;
+            }
+        };
+        self.names.push((v, name.clone()));
+        self.order.push(v);
+        name
+    }
+
+    fn name_of(&self, v: u32) -> String {
+        self.names.iter().find(|(x, _)| *x == v).map(|(_, n)| n.clone()).unwrap_or_default()
+    }
 }
 
 /// The names of the variables of one message: type variables are `a`, `b`, ...; row variables are
@@ -277,7 +380,9 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
         TypeKind::Unit => Ty::Unit,
         TypeKind::Fn(params, ret) => Ty::Fn(params.iter().map(ty_of).collect(), Box::new(ty_of(ret))),
         TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(ty_of).collect()),
-        TypeKind::Record(fields) => record_of(fields.iter().map(|f| (f.name.name.clone(), ty_of(&f.ty))).collect()),
+        TypeKind::Record { fields, .. } => {
+            record_of(fields.iter().map(|f| (f.name.name.clone(), ty_of(&f.ty))).collect())
+        }
         TypeKind::Var(_) | TypeKind::Named { .. } => unreachable!("intrinsic signatures have no enum types"),
     }
 }
@@ -307,6 +412,55 @@ fn name_span(item: &Item) -> Range<usize> {
         Item::Fn(f) => f.name.span.clone(),
         Item::Let(l) => l.pattern.span(),
         Item::Enum(en) => en.name.span.clone(),
+        Item::Alias(a) => a.name.span.clone(),
+    }
+}
+
+/// The type without aliases: the type an alias stands for, everywhere inside (for the IR and the model).
+pub(crate) fn unalias(t: &Ty) -> Ty {
+    match t {
+        Ty::Alias { ty, .. } => unalias(ty),
+        Ty::Fn(params, ret) => Ty::Fn(params.iter().map(unalias).collect(), Box::new(unalias(ret))),
+        Ty::Tuple(items) => Ty::Tuple(items.iter().map(unalias).collect()),
+        Ty::Record(fields, tail) => Ty::Record(fields.iter().map(|(l, t)| (l.clone(), unalias(t))).collect(), *tail),
+        Ty::Enum { id, name, args } => Ty::Enum {
+            id: *id,
+            name: name.clone(),
+            args: args.iter().map(unalias).collect(),
+        },
+        other => other.clone(),
+    }
+}
+
+/// The constraint a `where` clause names (SPEC 6.5). `show` holds for every type and is not recorded.
+fn constraint_of(name: &str) -> Option<Constraint> {
+    match name {
+        "num" => Some(Constraint::Num),
+        "eq" => Some(Constraint::Eq),
+        "ord" => Some(Constraint::Ord),
+        "hash" => Some(Constraint::Hash),
+        _ => None,
+    }
+}
+
+/// Whether every parameter and the return type of a function are annotated (SPEC 6.2).
+fn fully_annotated(f: &FnItem) -> bool {
+    f.ret.is_some() && f.params.iter().all(|p| p.ty.is_some())
+}
+
+/// Where the `where` clause of a function goes: after its last constraint, or after the signature.
+fn where_spot(file: usize, f: &FnItem) -> WhereSpot {
+    match f.where_clause.last() {
+        Some(w) => WhereSpot {
+            file,
+            at: w.span.end,
+            extend: true,
+        },
+        None => WhereSpot {
+            file,
+            at: f.sig_end,
+            extend: false,
+        },
     }
 }
 
@@ -403,6 +557,11 @@ fn substitute_exported(t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
             name: name.clone(),
             args: args.iter().map(|a| substitute_exported(a, map)).collect(),
         },
+        Ty::Alias { name, args, ty } => Ty::Alias {
+            name: name.clone(),
+            args: args.iter().map(|a| substitute_exported(a, map)).collect(),
+            ty: Box::new(substitute_exported(ty, map)),
+        },
         other => other.clone(),
     }
 }
@@ -430,6 +589,7 @@ fn vis_of(item: &Item) -> Visibility {
         Item::Fn(f) => f.vis,
         Item::Let(l) => l.vis,
         Item::Enum(en) => en.vis,
+        Item::Alias(a) => a.vis,
     }
 }
 
@@ -477,10 +637,21 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         prelude: input.prelude,
         sigs: HashMap::from([(BOOL, vec![("false".to_string(), 0), ("true".to_string(), 0)])]),
         type_env: Vec::new(),
+        aliases: Vec::new(),
+        alias_stack: Vec::new(),
+        closed: None,
+        ann_scope: Vec::new(),
+        item_scope: vec![Vec::new(); n],
+        rigid: HashMap::new(),
+        cur_where: None,
+        item_where: vec![None; n],
+        fully: vec![false; n],
     };
     c.collect_items();
+    c.resolve_aliases();
     c.resolve_enums();
     c.refs = c.item_refs();
+    c.declare_annotated();
     for scc in strongly_connected(&c.refs) {
         c.check_scc(&scc);
     }
@@ -488,8 +659,9 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     let types = c
         .types
         .iter()
-        .map(|t| t.as_ref().map_or(Ty::Unit, |t| c.zonk(t)))
+        .map(|t| t.as_ref().map_or(Ty::Unit, |t| unalias(&c.zonk(t))))
         .collect();
+    let annotations = c.annotations();
     let export = c.export();
     let model = Model {
         types,
@@ -500,6 +672,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         diags: c.diags,
         model,
         export,
+        annotations: annotations.into_iter().map(|a| Annotation { file: a.file, public: a.public, edits: a.edits }).collect(),
     }
 }
 
@@ -761,8 +934,9 @@ struct Checker<'a> {
     item_tys: Vec<Ty>,
     /// Per item: the scheme once the item's component is generalised.
     item_schemes: Vec<Option<Scheme>>,
-    /// Per item: the spans of the parameter names of a function (empty for lets).
-    param_spans: Vec<Vec<Range<usize>>>,
+    /// Per item: the spans and labels of the parameters of a function (empty for lets): the annotation of
+    /// an annotated parameter, else its name.
+    param_spans: Vec<Vec<(Range<usize>, &'static str)>>,
     /// Local scopes, innermost last.
     scopes: Vec<Vec<Local>>,
     /// The index of the first scope of the current function or lambda. Locals in earlier scopes are captures.
@@ -784,6 +958,26 @@ struct Checker<'a> {
     sigs: HashMap<usize, Sig>,
     /// The type parameters in scope while the payload of an enum is annotated: name and type variable.
     type_env: Vec<(String, Ty)>,
+    /// The type aliases of the package (own aliases first, then none of the imported ones).
+    aliases: Vec<AliasExport>,
+    /// The aliases being resolved, innermost last (a cycle is E0216).
+    alias_stack: Vec<usize>,
+    /// Set while an alias body or an enum payload is resolved: a lower-case name must be a parameter (the
+    /// text names what declares it).
+    closed: Option<&'static str>,
+    /// The type variables of the top-level item being checked (its annotations): name and variable.
+    ann_scope: Vec<(String, u32)>,
+    /// Per item: its annotation scope, kept until the item is checked.
+    item_scope: Vec<Vec<(String, u32)>>,
+    /// The rigid variables of annotations, by variable.
+    rigid: HashMap<u32, RigidInfo>,
+    /// Where the `where` clause of the item being checked goes.
+    cur_where: Option<WhereSpot>,
+    /// Per item: where its `where` clause goes.
+    item_where: Vec<Option<WhereSpot>>,
+    /// Per item: whether every parameter and the return type are annotated (SPEC 6.2): such a function has
+    /// its declared scheme before inference and is not inferred.
+    fully: Vec<bool>,
 }
 
 impl<'a> Checker<'a> {
@@ -795,8 +989,20 @@ impl<'a> Checker<'a> {
             self.cur_file = self.item_file[i];
             match item {
                 Item::Fn(f) => {
-                    self.param_spans.push(f.params.iter().map(|p| p.name.span.clone()).collect());
+                    self.param_spans.push(
+                        f.params
+                            .iter()
+                            .map(|p| match &p.ty {
+                                Some(t) => (t.span.clone(), "this annotation"),
+                                None => (p.name.span.clone(), "this parameter"),
+                            })
+                            .collect(),
+                    );
                     self.declare(i, &f.name);
+                }
+                Item::Alias(a) => {
+                    self.param_spans.push(Vec::new());
+                    self.declare_alias(i, a);
                 }
                 Item::Let(l) => {
                     self.param_spans.push(Vec::new());
@@ -934,6 +1140,131 @@ impl<'a> Checker<'a> {
         });
     }
 
+    /// Declares a type alias: its name, arity and where it is. Its body is resolved by `resolve_aliases`.
+    /// Two aliases of one name are E0202 (an alias and an enum of one name are checked there too).
+    fn declare_alias(&mut self, index: usize, a: &AliasItem) {
+        if let Some(first) = self.aliases.iter().find(|x| x.name == a.name.name).map(|x| x.name_span.clone()) {
+            self.push_marks(
+                "E0202",
+                format!("`{}` is already defined", a.name.name),
+                a.name.span.clone(),
+                vec![Mark {
+                    loc: Loc::Own(self.cur_file),
+                    span: first,
+                    msg: "first defined here".into(),
+                }],
+                vec![],
+                vec![],
+            );
+            return;
+        }
+        self.aliases.push(AliasExport {
+            name: a.name.name.clone(),
+            item: index,
+            vis: a.vis,
+            file: self.cur_file,
+            name_span: a.name.span.clone(),
+            vis_span: a.vis_span.clone(),
+            item_start: a.span.start,
+            arity: a.params.len(),
+            params: Vec::new(),
+            body: None,
+        });
+    }
+
+    /// Resolves the body of every alias of the package (SPEC 6.2). Runs after the enums are declared, before their
+    /// payloads, so that a payload can name an alias. An alias with the name of an enum is E0202.
+    fn resolve_aliases(&mut self) {
+        for k in 0..self.aliases.len() {
+            let name = self.aliases[k].name.clone();
+            if let Some(en) = self.own_enums.iter().find(|e| e.name == name).map(|e| e.name_span.clone()) {
+                let span = self.aliases[k].name_span.clone();
+                let file = self.aliases[k].file;
+                self.push_marks(
+                    "E0202",
+                    format!("`{name}` is already defined"),
+                    span,
+                    vec![Mark {
+                        loc: Loc::Own(file),
+                        span: en,
+                        msg: "first defined here".into(),
+                    }],
+                    vec![],
+                    vec![],
+                );
+                continue;
+            }
+            self.resolve_alias(k);
+        }
+    }
+
+    /// The body of own alias `k`, resolved on first use. `None` if the alias is being resolved (a cycle; the
+    /// caller reports it).
+    fn resolve_alias(&mut self, k: usize) -> Option<Ty> {
+        if let Some(body) = &self.aliases[k].body {
+            return Some(body.clone());
+        }
+        if self.alias_stack.contains(&k) {
+            return None;
+        }
+        let items = self.items;
+        let index = self.aliases[k].item;
+        let Item::Alias(a) = items[index] else {
+            unreachable!("an alias is an alias item")
+        };
+        let saved_file = std::mem::replace(&mut self.cur_file, self.item_file[index]);
+        self.alias_stack.push(k);
+        let params: Vec<u32> = a
+            .params
+            .iter()
+            .map(|_| match self.fresh() {
+                Ty::Var(v) => v,
+                _ => unreachable!("fresh makes a variable"),
+            })
+            .collect();
+        let saved_env = std::mem::replace(
+            &mut self.type_env,
+            a.params.iter().zip(&params).map(|(p, v)| (p.name.clone(), Ty::Var(*v))).collect(),
+        );
+        let saved_closed = self.closed.replace("the alias");
+        let body = self.ann(&a.body);
+        self.closed = saved_closed;
+        self.type_env = saved_env;
+        self.alias_stack.pop();
+        self.cur_file = saved_file;
+        self.aliases[k].params = params;
+        self.aliases[k].body = Some(body.clone());
+        Some(body)
+    }
+
+    /// E0216 for an alias that refers to itself, directly or through other aliases. Each alias of the cycle is
+    /// labelled with the alias it refers to next.
+    fn report_alias_cycle(&mut self, k: usize, span: Range<usize>) {
+        let start = self.alias_stack.iter().position(|&x| x == k).unwrap_or(0);
+        let cycle: Vec<usize> = self.alias_stack[start..].to_vec();
+        let marks = cycle
+            .iter()
+            .enumerate()
+            .map(|(pos, &m)| {
+                let next = cycle[(pos + 1) % cycle.len()];
+                Mark {
+                    loc: Loc::Own(self.aliases[m].file),
+                    span: self.aliases[m].name_span.clone(),
+                    msg: format!("`{}` refers to `{}`", self.aliases[m].name, self.aliases[next].name),
+                }
+            })
+            .collect();
+        let name = self.aliases[k].name.clone();
+        self.push_marks(
+            "E0216",
+            format!("recursive type alias `{name}`"),
+            span,
+            marks,
+            vec!["use an enum for recursive data".into()],
+            vec![],
+        );
+    }
+
     /// Resolves the variants of every enum of the package: the payload types, with the enum's parameters in
     /// scope, and the constructor of each variant. A variant name twice in one enum, or a name that another item
     /// of the package has, is E0202.
@@ -959,6 +1290,7 @@ impl<'a> Checker<'a> {
                 .zip(&params)
                 .map(|(p, v)| (p.name.clone(), Ty::Var(*v)))
                 .collect();
+            self.closed = Some("its enum");
             let global = self.own_enums[k].global;
             let enum_ty = Ty::Enum {
                 id: global,
@@ -1017,6 +1349,7 @@ impl<'a> Checker<'a> {
                 });
             }
             self.type_env.clear();
+            self.closed = None;
             self.own_enums[k].variants = variants;
             let sig = self.own_enums[k].sig();
             self.sigs.insert(global, sig);
@@ -1200,21 +1533,26 @@ impl<'a> Checker<'a> {
         );
     }
 
-    /// The enum a type annotation names: `Name` or `pkg.Name`. E0215 if there is none.
-    fn resolve_type(&mut self, qual: Option<&Ident>, name: &Ident, span: &Range<usize>) -> Option<EnumExport> {
+    /// The type a name in an annotation refers to: an enum or an alias of this package or the prelude, or of an
+    /// imported package (`pkg.Name`). E0215 if there is none; E0216 for an alias that is being resolved again.
+    fn resolve_type_name(&mut self, qual: Option<&Ident>, name: &Ident, span: &Range<usize>) -> Option<TypeRef> {
         let Some(q) = qual else {
-            return match self.enum_named(&name.name) {
-                Some(en) => Some(en),
-                None => {
-                    self.error(
-                        "E0215",
-                        format!("unknown type name `{}`", name.name),
-                        span.clone(),
-                        vec![(span.clone(), "no enum of this name".into())],
-                    );
-                    None
-                }
-            };
+            if let Some(en) = self.own_enums.iter().find(|e| e.name == name.name).cloned() {
+                return Some(TypeRef::Enum(en));
+            }
+            if let Some(k) = self.aliases.iter().position(|a| a.name == name.name) {
+                return self.own_alias_ref(k, span);
+            }
+            if let Some(en) = self.prelude_export().and_then(|p| p.enums.iter().find(|e| e.name == name.name)).cloned() {
+                return Some(TypeRef::Enum(en));
+            }
+            self.error(
+                "E0215",
+                format!("unknown type name `{}`", name.name),
+                span.clone(),
+                vec![(span.clone(), "no enum of this name".into())],
+            );
+            return None;
         };
         let import = self.imports[self.cur_file].iter().find(|i| i.name == q.name).cloned();
         let Some(import) = import else {
@@ -1227,25 +1565,68 @@ impl<'a> Checker<'a> {
             return None;
         };
         let target = import.target?;
-        let found = self.exports[target]
-            .as_ref()?
-            .enums
-            .iter()
-            .find(|e| e.name == name.name)
-            .cloned();
-        let Some(en) = found else {
-            self.error(
-                "E0215",
-                format!("unknown type name `{}.{}`", q.name, name.name),
-                span.clone(),
-                vec![(span.clone(), "no enum of this name in the package".into())],
-            );
-            return None;
-        };
-        if en.vis != Visibility::Pub {
-            self.not_pub_enum(&en, target, name);
+        let exports = self.exports;
+        let export = exports[target].as_ref()?;
+        if let Some(en) = export.enums.iter().find(|e| e.name == name.name).cloned() {
+            if en.vis != Visibility::Pub {
+                self.not_pub_enum(&en, target, name);
+            }
+            return Some(TypeRef::Enum(en));
         }
-        Some(en)
+        if let Some(al) = export.aliases.iter().find(|a| a.name == name.name).cloned() {
+            if al.vis != Visibility::Pub {
+                self.not_pub_alias(&al, target, name);
+            }
+            return Some(TypeRef::Alias(al));
+        }
+        self.error(
+            "E0215",
+            format!("unknown type name `{}.{}`", q.name, name.name),
+            span.clone(),
+            vec![(span.clone(), "no enum of this name in the package".into())],
+        );
+        None
+    }
+
+    /// Own alias `k` as a type name: resolved on first use. Its own cycle is E0216.
+    fn own_alias_ref(&mut self, k: usize, span: &Range<usize>) -> Option<TypeRef> {
+        if self.alias_stack.contains(&k) {
+            self.report_alias_cycle(k, span.clone());
+            return None;
+        }
+        self.resolve_alias(k);
+        Some(TypeRef::Alias(self.aliases[k].clone()))
+    }
+
+    /// E0208 for an alias of an imported package that is not pub; the fix makes it pub.
+    fn not_pub_alias(&mut self, al: &AliasExport, target: usize, name: &Ident) {
+        let fix = match (al.vis, &al.vis_span) {
+            (Visibility::Local, Some(vis)) => FixEdit {
+                message: "replace local with pub".into(),
+                loc: Loc::Other(target, al.file),
+                span: vis.clone(),
+                text: "pub".into(),
+            },
+            _ => FixEdit {
+                message: "write pub before the declaration".into(),
+                loc: Loc::Other(target, al.file),
+                span: al.item_start..al.item_start,
+                text: "pub ".into(),
+            },
+        };
+        let mark = Mark {
+            loc: Loc::Other(target, al.file),
+            span: al.name_span.clone(),
+            msg: format!("`{}` is declared here", al.name),
+        };
+        self.push_marks(
+            "E0208",
+            format!("`{}` is not pub", al.name),
+            name.span.clone(),
+            vec![mark],
+            vec![],
+            vec![fix],
+        );
     }
 
     /// Whether `e` is a value in the sense of SPEC 6.2 (the right-hand sides a `let` is generalised for):
@@ -1290,7 +1671,7 @@ impl<'a> Checker<'a> {
                         finder.block(&f.body);
                     }
                     Item::Let(l) => finder.expr(&l.value),
-                    Item::Enum(_) => {}
+                    Item::Enum(_) | Item::Alias(_) => {}
                 }
                 let mut found = finder.found;
                 found.sort_unstable();
@@ -1302,20 +1683,27 @@ impl<'a> Checker<'a> {
 
     /// Infers one strongly connected component of items: declares their monomorphic types, checks
     /// their bodies and values, then generalises them (SPEC 6.2). Inside the component uses are
-    /// monomorphic, because the items have no schemes yet.
+    /// monomorphic, because the items have no schemes yet; a fully annotated function already has its scheme.
     fn check_scc(&mut self, component: &[usize]) {
         let items = self.items;
-        // Enums are declared before inference (`resolve_enums`) and have no type of their own to infer.
+        // Enums and aliases are declared before inference and have no type of their own to infer.
         let component: Vec<usize> = component
             .iter()
             .copied()
-            .filter(|&i| !matches!(items[i], Item::Enum(_)))
+            .filter(|&i| !matches!(items[i], Item::Enum(_) | Item::Alias(_)))
             .collect();
         let component = component.as_slice();
         self.level = 1;
         for &i in component {
+            if self.fully[i] {
+                continue;
+            }
+            self.cur_file = self.item_file[i];
+            self.ann_scope.clear();
+            self.cur_where = None;
             self.item_tys[i] = match &items[i] {
                 Item::Fn(f) => {
+                    self.cur_where = Some(where_spot(self.item_file[i], f));
                     let params = f
                         .params
                         .iter()
@@ -1328,17 +1716,22 @@ impl<'a> Checker<'a> {
                         Some(t) => self.ann(t),
                         None => self.fresh(),
                     };
+                    self.apply_where(&f.where_clause);
                     Ty::Fn(params, Box::new(ret))
                 }
                 Item::Let(l) => match &l.ty {
                     Some(t) => self.ann(t),
                     None => self.fresh(),
                 },
-                Item::Enum(_) => unreachable!("enums are filtered out of the component"),
+                Item::Enum(_) | Item::Alias(_) => unreachable!("filtered out of the component"),
             };
+            self.item_scope[i] = std::mem::take(&mut self.ann_scope);
+            self.item_where[i] = self.cur_where.take();
         }
         for &i in component {
             self.cur_file = self.item_file[i];
+            self.ann_scope = self.item_scope[i].clone();
+            self.cur_where = self.item_where[i];
             match &items[i] {
                 Item::Fn(f) => {
                     let before = self.subst.len();
@@ -1353,19 +1746,24 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Item::Let(l) => self.check_let(i, l),
-                Item::Enum(_) => unreachable!("enums are filtered out of the component"),
+                Item::Enum(_) | Item::Alias(_) => unreachable!("filtered out of the component"),
             }
+            self.ann_scope.clear();
         }
         self.level = 0;
         for &i in component {
+            if self.fully[i] {
+                continue;
+            }
             let ty = self.item_tys[i].clone();
+            let rigid: Vec<u32> = self.item_scope[i].iter().map(|(_, v)| *v).collect();
             let generalise = match &items[i] {
                 Item::Fn(_) => true,
                 Item::Let(l) => self.is_value(&l.value),
-                Item::Enum(_) => false,
+                Item::Enum(_) | Item::Alias(_) => false,
             };
             if generalise {
-                self.item_schemes[i] = Some(self.generalize(&ty));
+                self.item_schemes[i] = Some(self.generalize_with(&ty, &rigid));
             } else {
                 self.demote(&ty);
             }
@@ -1398,7 +1796,7 @@ impl<'a> Checker<'a> {
         let body = self.block(&f.body);
         let body_reason = Reason {
             span: f.body.span.clone(),
-            origin: origin.map(|o| (o, "this return type")),
+            origin: origin.map(|o| (o, "this annotation")),
             desc: "this body",
         };
         self.unify(&ret, &body, &body_reason);
@@ -1565,7 +1963,7 @@ impl<'a> Checker<'a> {
                             &vt,
                             &Reason {
                                 span: at,
-                                origin: origin.map(|o| (o, "this return type")),
+                                origin: origin.map(|o| (o, "this annotation")),
                                 desc,
                             },
                         );
@@ -1704,7 +2102,7 @@ impl<'a> Checker<'a> {
         let bt = self.block(body);
         let body_reason = Reason {
             span: body.span.clone(),
-            origin: ret.map(|t| (t.span.clone(), "this return type")),
+            origin: ret.map(|t| (t.span.clone(), "this annotation")),
             desc: "this body",
         };
         self.unify(&rty, &bt, &body_reason);
@@ -1819,7 +2217,7 @@ impl<'a> Checker<'a> {
                             span: f.name.span.clone(),
                             msg: format!("`{}` is a function", name.name),
                         },
-                        Item::Enum(_) => unreachable!("an enum is not a name that can be assigned"),
+                        Item::Enum(_) | Item::Alias(_) => unreachable!("an enum is not a name that can be assigned"),
                     };
                     self.push_marks(
                         "E0203",
@@ -2112,6 +2510,146 @@ impl<'a> Checker<'a> {
         ty
     }
 
+    // ----- annotate (SPEC 11.1) -----------------------------------------------------------------
+
+    /// The insertions `kachel annotate` makes: for each function with an unannotated parameter or return type, the
+    /// inferred types of those parts, and the `where` clause of the new constraints. Annotations that exist are
+    /// not touched. Runs after every item is inferred.
+    fn annotations(&mut self) -> Vec<AnnotationOut> {
+        let items = self.items;
+        let mut out = Vec::new();
+        for i in 0..items.len() {
+            let Item::Fn(f) = items[i] else {
+                continue;
+            };
+            let missing: Vec<usize> = (0..f.params.len()).filter(|&k| f.params[k].ty.is_none()).collect();
+            if missing.is_empty() && f.ret.is_some() {
+                continue;
+            }
+            let Some(scheme) = self.item_schemes[i].clone() else {
+                continue;
+            };
+            let Ty::Fn(params, ret) = unalias(&self.zonk(&scheme.ty)) else {
+                continue;
+            };
+            let file = self.item_file[i];
+            let mut namer = AnnNamer {
+                taken: self.item_scope[i].iter().map(|(n, _)| n.clone()).collect(),
+                ..AnnNamer::default()
+            };
+            let texts: Vec<String> = missing
+                .iter()
+                .map(|&k| self.ann_text(&params[k], file, &mut namer))
+                .collect();
+            let ret_text = match f.ret {
+                Some(_) => None,
+                None => Some(self.ann_text(&ret, file, &mut namer)),
+            };
+            let mut clauses = Vec::new();
+            for &v in &namer.order {
+                let mut kinds: Vec<Constraint> = self.cons[v as usize].iter().map(|n| n.constraint).collect();
+                kinds.sort();
+                kinds.dedup();
+                for kind in kinds {
+                    clauses.push(format!("{} {}", kind.text(), namer.name_of(v)));
+                }
+            }
+            let mut edits = Vec::new();
+            for (text, &k) in texts.iter().zip(&missing) {
+                edits.push((f.params[k].name.span.end, format!(": {text}")));
+            }
+            if let Some(text) = ret_text {
+                edits.push((f.params_end, format!(": {text}")));
+            }
+            if !clauses.is_empty() {
+                match f.where_clause.last() {
+                    Some(w) => edits.push((w.span.end, format!(", {}", clauses.join(", ")))),
+                    None => edits.push((f.sig_end, format!(" where {}", clauses.join(", ")))),
+                }
+            }
+            out.push(AnnotationOut {
+                file,
+                public: f.vis == Visibility::Pub,
+                edits,
+            });
+        }
+        out
+    }
+
+    /// The source text of a type for an annotation: the names of rigid variables, the names `namer` gives the
+    /// other variables, and enum names qualified as the file imports them.
+    fn ann_text(&self, t: &Ty, file: usize, namer: &mut AnnNamer) -> String {
+        match t {
+            Ty::Int => "int".into(),
+            Ty::Float => "float".into(),
+            Ty::Str => "string".into(),
+            Ty::Bool => "bool".into(),
+            Ty::Unit => "()".into(),
+            Ty::Fn(params, ret) => {
+                let ps: Vec<String> = params.iter().map(|p| self.ann_text(p, file, namer)).collect();
+                format!("fn({}) -> {}", ps.join(", "), self.ann_text(ret, file, namer))
+            }
+            Ty::Tuple(items) => {
+                let parts: Vec<String> = items.iter().map(|i| self.ann_text(i, file, namer)).collect();
+                format!("({})", parts.join(", "))
+            }
+            Ty::Record(fields, tail) => {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|(label, t)| format!("{label}: {}", self.ann_text(t, file, namer)))
+                    .collect();
+                let mut text = parts.join(", ");
+                if let Some(v) = tail {
+                    let name = self.var_name(*v, true, namer);
+                    text.push_str(if text.is_empty() { "| " } else { " | " });
+                    text.push_str(&name);
+                }
+                format!("{{{text}}}")
+            }
+            Ty::Enum { id, name, args } => {
+                let shown = self.enum_text(*id, name, file);
+                if args.is_empty() {
+                    return shown;
+                }
+                let parts: Vec<String> = args.iter().map(|a| self.ann_text(a, file, namer)).collect();
+                format!("{shown}[{}]", parts.join(", "))
+            }
+            Ty::Alias { ty, .. } => self.ann_text(ty, file, namer),
+            Ty::Var(v) => self.var_name(*v, false, namer),
+        }
+    }
+
+    /// The name of a variable in an annotation: a rigid variable keeps the name of its annotation.
+    fn var_name(&self, v: u32, row: bool, namer: &mut AnnNamer) -> String {
+        match self.rigid.get(&v) {
+            Some(info) => info.name.clone(),
+            None => namer.name_for(v, row),
+        }
+    }
+
+    /// The name of an enum in a file: its own name, or `pkg.Name` for an enum of a package the file imports.
+    fn enum_text(&self, id: usize, name: &str, file: usize) -> String {
+        let own = self.own_enums.iter().any(|e| e.global == id);
+        let prelude = self.prelude_export().is_some_and(|p| p.enums.iter().any(|e| e.global == id));
+        if own || prelude {
+            return name.to_string();
+        }
+        for imp in &self.imports[file] {
+            let Some(target) = imp.target else {
+                continue;
+            };
+            let found = self
+                .exports
+                .get(target)
+                .and_then(|x| x.as_ref())
+                .is_some_and(|x| x.enums.iter().any(|e| e.global == id));
+            if found {
+                return format!("{}.{name}", imp.name);
+            }
+        }
+        name.to_string()
+    }
+
     // ----- tuples and records -------------------------------------------------------------------
 
     /// The text of a span of the current file.
@@ -2119,7 +2657,8 @@ impl<'a> Checker<'a> {
         self.files[self.cur_file].text[span.clone()].to_string()
     }
 
-    /// The type of an annotation. A repeated field of a record type is E0313 and a 1-tuple is E0108.
+    /// The type of an annotation. A repeated field of a record type is E0313 and a 1-tuple is E0108. A lower-case
+    /// name is a rigid variable of the item (`ann_var`); an enum or alias is its type.
     fn ann(&mut self, t: &TypeExpr) -> Ty {
         match &t.kind {
             TypeKind::Tuple(items) => {
@@ -2133,59 +2672,230 @@ impl<'a> Checker<'a> {
                 }
                 Ty::Tuple(items.iter().map(|i| self.ann(i)).collect())
             }
-            TypeKind::Record(fields) => {
+            TypeKind::Record { fields, row } => {
                 let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
                 self.check_duplicates(&names, "a record type");
                 let pairs = fields.iter().map(|f| (f.name.name.clone(), self.ann(&f.ty))).collect();
-                record_of(pairs)
+                let Ty::Record(sorted, _) = record_of(pairs) else {
+                    unreachable!("record_of makes a record");
+                };
+                let tail = row.as_ref().map(|r| match self.ann_var(&r.name, &r.span, true) {
+                    Ty::Var(v) => v,
+                    _ => unreachable!("a row variable is a variable"),
+                });
+                Ty::Record(sorted, tail)
             }
             TypeKind::Fn(params, ret) => {
                 let ps = params.iter().map(|p| self.ann(p)).collect();
                 Ty::Fn(ps, Box::new(self.ann(ret)))
             }
-            TypeKind::Var(name) => match self.type_env.iter().rev().find(|(n, _)| n == name).map(|(_, t)| t.clone()) {
-                Some(t) => t,
-                None => {
-                    self.error(
-                        "E0215",
-                        format!("unknown type name `{name}`"),
-                        t.span.clone(),
-                        vec![(t.span.clone(), "a type parameter must be declared by its enum".into())],
-                    );
-                    self.fresh()
-                }
-            },
-            TypeKind::Named { qual, name, args } => {
-                let arg_tys: Vec<Ty> = args.iter().map(|a| self.ann(a)).collect();
-                let Some(en) = self.resolve_type(qual.as_ref(), name, &t.span) else {
-                    return self.fresh();
-                };
-                if arg_tys.len() != en.arity {
-                    let (n, m) = (en.arity, arg_tys.len());
-                    let plural = |k: usize| if k == 1 { "argument" } else { "arguments" };
-                    self.error(
-                        "E0315",
-                        format!(
-                            "wrong number of type arguments for `{}`: expected {n}, found {m}",
-                            en.name
-                        ),
-                        t.span.clone(),
-                        vec![(t.span.clone(), format!("{} {} expected", n, plural(n)))],
-                    );
-                }
-                let mut arg_tys = arg_tys;
-                arg_tys.truncate(en.arity);
-                while arg_tys.len() < en.arity {
-                    arg_tys.push(self.fresh());
-                }
-                Ty::Enum {
-                    id: en.global,
-                    name: en.name.clone(),
-                    args: arg_tys,
-                }
-            }
+            TypeKind::Var(name) => self.ann_var(name, &t.span, false),
+            TypeKind::Named { qual, name, args } => self.ann_named(qual.as_ref(), name, args, &t.span),
             _ => ty_of(t),
         }
+    }
+
+    /// A lower-case name in an annotation. In an enum payload or an alias body it must be a parameter. In an item's
+    /// annotations it is the item's rigid variable of that name, created at its first occurrence (SPEC 6.2).
+    fn ann_var(&mut self, name: &str, span: &Range<usize>, row: bool) -> Ty {
+        if let Some((_, t)) = self.type_env.iter().rev().find(|(n, _)| n == name) {
+            return t.clone();
+        }
+        if let Some(closed) = self.closed {
+            self.error(
+                "E0215",
+                format!("unknown type name `{name}`"),
+                span.clone(),
+                vec![(span.clone(), format!("a type parameter must be declared by {closed}"))],
+            );
+            return self.fresh();
+        }
+        if let Some((_, v)) = self.ann_scope.iter().find(|(n, _)| n == name) {
+            return Ty::Var(*v);
+        }
+        let t = self.fresh();
+        let Ty::Var(v) = t else {
+            unreachable!("fresh makes a variable")
+        };
+        self.rigid.insert(
+            v,
+            RigidInfo {
+                name: name.to_string(),
+                row,
+                file: self.cur_file,
+                span: span.clone(),
+                where_at: self.cur_where,
+            },
+        );
+        self.ann_scope.push((name.to_string(), v));
+        t
+    }
+
+    /// `Name[args]` or `pkg.Name[args]`: an enum, or an alias expanded with its arguments (SPEC 6.2). The argument
+    /// count must match (E0315); an unknown name is E0215.
+    fn ann_named(&mut self, qual: Option<&Ident>, name: &Ident, args: &[TypeExpr], span: &Range<usize>) -> Ty {
+        let arg_tys: Vec<Ty> = args.iter().map(|a| self.ann(a)).collect();
+        let Some(found) = self.resolve_type_name(qual, name, span) else {
+            return self.fresh();
+        };
+        let (what, arity) = match &found {
+            TypeRef::Enum(en) => (en.name.clone(), en.arity),
+            TypeRef::Alias(al) => (al.name.clone(), al.arity),
+        };
+        if arg_tys.len() != arity {
+            let (n, m) = (arity, arg_tys.len());
+            let plural = |k: usize| if k == 1 { "argument" } else { "arguments" };
+            self.error(
+                "E0315",
+                format!("wrong number of type arguments for `{what}`: expected {n}, found {m}"),
+                span.clone(),
+                vec![(span.clone(), format!("{} {} expected", n, plural(n)))],
+            );
+        }
+        let mut arg_tys = arg_tys;
+        arg_tys.truncate(arity);
+        while arg_tys.len() < arity {
+            arg_tys.push(self.fresh());
+        }
+        match found {
+            TypeRef::Enum(en) => Ty::Enum {
+                id: en.global,
+                name: en.name.clone(),
+                args: arg_tys,
+            },
+            TypeRef::Alias(al) => {
+                let body = al.body.clone().unwrap_or(Ty::Unit);
+                let map: HashMap<u32, Ty> = al.params.iter().copied().zip(arg_tys.iter().cloned()).collect();
+                let ty = substitute_exported(&body, &map);
+                Ty::Alias {
+                    name: al.name.clone(),
+                    args: arg_tys,
+                    ty: Box::new(ty),
+                }
+            }
+        }
+    }
+
+    /// Declares the constraints of a `where` clause on their variables (SPEC 6.5). `show` always holds and is
+    /// not recorded.
+    fn apply_where(&mut self, clause: &[WhereConstraint]) {
+        for wc in clause {
+            let Some(constraint) = constraint_of(&wc.class.name) else {
+                continue;
+            };
+            if let Ty::Var(v) = self.ann_var(&wc.var.name, &wc.var.span, false) {
+                self.push_need(
+                    v,
+                    Need {
+                        constraint,
+                        from_scheme: false,
+                        op: "where clause",
+                        op_span: wc.class.span.clone(),
+                        at: wc.span.clone(),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Declares the functions whose parameters and return type are all annotated (SPEC 6.2). Their declared
+    /// scheme is known before inference, so every use, also inside their component, is at that type.
+    fn declare_annotated(&mut self) {
+        let items = self.items;
+        for i in 0..items.len() {
+            let Item::Fn(f) = items[i] else {
+                continue;
+            };
+            if !fully_annotated(f) {
+                continue;
+            }
+            self.cur_file = self.item_file[i];
+            self.ann_scope.clear();
+            self.cur_where = Some(where_spot(self.item_file[i], f));
+            let params: Vec<Ty> = f
+                .params
+                .iter()
+                .map(|p| self.ann(p.ty.as_ref().expect("a fully annotated parameter")))
+                .collect();
+            let ret = self.ann(f.ret.as_ref().expect("a fully annotated return type"));
+            self.apply_where(&f.where_clause);
+            let ty = Ty::Fn(params, Box::new(ret));
+            let mut vars = Vec::new();
+            self.free_vars(&ty, &mut vars);
+            let vars = vars.into_iter().map(|v| (v, self.cons[v as usize].clone())).collect();
+            self.item_tys[i] = ty.clone();
+            self.item_schemes[i] = Some(Scheme { vars, ty });
+            self.fully[i] = true;
+            self.item_scope[i] = std::mem::take(&mut self.ann_scope);
+            self.item_where[i] = self.cur_where.take();
+        }
+    }
+
+    /// Whether `v` is a rigid variable of an annotation.
+    fn is_rigid(&self, v: u32) -> bool {
+        self.rigid.contains_key(&v)
+    }
+
+    /// Adds a constraint to a variable. A rigid variable must declare it (E0319): it is only checked here.
+    fn need_on_var(&mut self, v: u32, need: &Need) -> Result<(), Clash> {
+        if self.is_rigid(v) {
+            if self.cons[v as usize].iter().any(|n| n.constraint == need.constraint) {
+                return Ok(());
+            }
+            return Err(Clash::Undeclared(need.clone(), v));
+        }
+        self.push_need(v, need.clone());
+        Ok(())
+    }
+
+    /// E0318: a rigid variable of an annotation would have to be a concrete type (or another rigid variable).
+    /// The label is on the annotation that declares the variable.
+    fn report_rigid(&mut self, v: u32, t: &Ty, reason: &Reason) {
+        let info = self.rigid[&v].clone();
+        let what = if info.row { "any set of fields" } else { "any type" };
+        let shown = self.show(t);
+        let message = format!("the annotation says `{}` can be {what}, but this requires {shown}", info.name);
+        let mark = Mark {
+            loc: Loc::Own(info.file),
+            span: info.span.clone(),
+            msg: format!("`{}` is declared here", info.name),
+        };
+        self.push_marks("E0318", message, reason.span.clone(), vec![mark], vec![], vec![]);
+    }
+
+    /// E0319: a rigid variable needs a constraint its annotation does not declare. The fix adds it to the
+    /// `where` clause of the function (or starts one).
+    fn report_undeclared(&mut self, need: &Need, v: u32, span: Range<usize>) {
+        let info = self.rigid[&v].clone();
+        let class = need.constraint.text();
+        let message = format!("{} needs `{class}` here", info.name);
+        let marks = vec![
+            Mark {
+                loc: Loc::Own(self.cur_file),
+                span: need.op_span.clone(),
+                msg: format!("{class} required by this {}", need.op),
+            },
+            Mark {
+                loc: Loc::Own(info.file),
+                span: info.span.clone(),
+                msg: format!("`{}` is declared here without `{class}`", info.name),
+            },
+        ];
+        let mut fixes = Vec::new();
+        if let Some(spot) = info.where_at {
+            let (message, text) = if spot.extend {
+                (format!("add `{class} {}` to the where clause", info.name), format!(", {class} {}", info.name))
+            } else {
+                (format!("add `where {class} {}`", info.name), format!(" where {class} {}", info.name))
+            };
+            fixes.push(FixEdit {
+                message,
+                loc: Loc::Own(spot.file),
+                span: spot.at..spot.at,
+                text,
+            });
+        }
+        self.push_marks("E0319", message, span, marks, vec![], fixes);
     }
 
     /// E0108: a tuple with one item. `fixes` make it an ordinary value; `note` says what to write instead.
@@ -2634,11 +3344,11 @@ impl<'a> Checker<'a> {
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Ty {
         let callee_ty = self.expr(callee);
         let arg_tys: Vec<Ty> = args.iter().map(|a| self.expr(a)).collect();
-        let origins: Option<Vec<Range<usize>>> = match &self.res[callee.id.0 as usize] {
+        let origins: Option<Vec<(Range<usize>, &'static str)>> = match &self.res[callee.id.0 as usize] {
             Some(Res::Item(g)) if *g >= self.base && *g - self.base < self.items.len() => {
                 match self.items[*g - self.base] {
                     Item::Fn(_) => Some(self.param_spans[*g - self.base].clone()),
-                    Item::Let(_) | Item::Enum(_) => None,
+                    Item::Let(_) | Item::Enum(_) | Item::Alias(_) => None,
                 }
             }
             _ => None,
@@ -2660,7 +3370,7 @@ impl<'a> Checker<'a> {
                     return *ret;
                 }
                 for (i, (p, a)) in params.iter().zip(arg_tys.iter()).enumerate() {
-                    let origin = origins.as_ref().and_then(|o| o.get(i)).map(|s| (s.clone(), "this parameter"));
+                    let origin = origins.as_ref().and_then(|o| o.get(i)).map(|(s, desc)| (s.clone(), *desc));
                     self.unify(
                         p,
                         a,
@@ -2874,7 +3584,10 @@ impl<'a> Checker<'a> {
     /// Used for the body of `pub fn main()`; a test body (M1 ticket #12) calls it the same way.
     fn default_nums_from(&mut self, start: usize) {
         for v in start..self.subst.len() {
-            if self.subst[v].is_none() && self.cons[v].iter().any(|n| n.constraint == Constraint::Num) {
+            if self.subst[v].is_none()
+                && !self.is_rigid(v as u32)
+                && self.cons[v].iter().any(|n| n.constraint == Constraint::Num)
+            {
                 self.subst[v] = Some(Ty::Int);
             }
         }
@@ -2995,11 +3708,29 @@ impl<'a> Checker<'a> {
 
     /// Follows variable bindings at the top level only. A record is returned with its row merged: a row
     /// variable that is bound to a row contributes that row's fields (SPEC 6.3).
-    fn shallow(&self, t: &Ty) -> Ty {
+    /// The type with the bindings of its variables followed at the top level. An alias is kept.
+    fn peel(&self, t: &Ty) -> Ty {
         let mut t = t.clone();
         loop {
             let next = match &t {
                 Ty::Var(v) => self.subst[*v as usize].clone(),
+                _ => None,
+            };
+            match next {
+                Some(n) => t = n,
+                None => break,
+            }
+        }
+        t
+    }
+
+    /// Follows variable bindings and alias tags at the top level: the type an alias stands for. A record is
+    /// returned with its row merged: a row variable that is bound to a row contributes that row's fields (SPEC 6.3).
+    fn shallow(&self, t: &Ty) -> Ty {
+        let mut t = self.peel(t);
+        loop {
+            let next = match &t {
+                Ty::Alias { ty, .. } => Some(self.peel(ty)),
                 _ => None,
             };
             match next {
@@ -3033,23 +3764,30 @@ impl<'a> Checker<'a> {
         (fields, tail)
     }
 
-    /// The type with all bindings substituted.
+    /// The type with all bindings substituted. Aliases stay, so that messages print their names.
     fn zonk(&self, t: &Ty) -> Ty {
-        match self.shallow(t) {
-            Ty::Fn(params, ret) => Ty::Fn(
-                params.iter().map(|p| self.zonk(p)).collect(),
-                Box::new(self.zonk(&ret)),
-            ),
-            Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.zonk(i)).collect()),
-            Ty::Enum { id, name, args } => Ty::Enum {
-                id,
+        match self.peel(t) {
+            Ty::Alias { name, args, ty } => Ty::Alias {
                 name,
                 args: args.iter().map(|a| self.zonk(a)).collect(),
+                ty: Box::new(self.zonk(&ty)),
             },
-            Ty::Record(fields, tail) => {
-                Ty::Record(fields.iter().map(|(l, t)| (l.clone(), self.zonk(t))).collect(), tail)
-            }
-            other => other,
+            other => match self.shallow(&other) {
+                Ty::Fn(params, ret) => Ty::Fn(
+                    params.iter().map(|p| self.zonk(p)).collect(),
+                    Box::new(self.zonk(&ret)),
+                ),
+                Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.zonk(i)).collect()),
+                Ty::Enum { id, name, args } => Ty::Enum {
+                    id,
+                    name,
+                    args: args.iter().map(|a| self.zonk(a)).collect(),
+                },
+                Ty::Record(fields, tail) => {
+                    Ty::Record(fields.iter().map(|(l, t)| (l.clone(), self.zonk(t))).collect(), tail)
+                }
+                other => other,
+            },
         }
     }
 
@@ -3118,14 +3856,20 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Quantifies the variables of `t` above the current level (SPEC 6.2).
+    /// Quantifies the variables of `t` above the current level (SPEC 6.2). Rigid variables are not quantified here.
     fn generalize(&mut self, t: &Ty) -> Scheme {
+        self.generalize_with(t, &[])
+    }
+
+    /// Quantifies the variables of `t` above the current level, and the rigid variables `rigid` of the item being
+    /// generalised (an item is generalised over its annotations' variables, SPEC 6.2).
+    fn generalize_with(&mut self, t: &Ty, rigid: &[u32]) -> Scheme {
         let mut vars = Vec::new();
         self.free_vars(t, &mut vars);
         let level = self.level;
         let vars: Vec<(u32, Vec<Need>)> = vars
             .into_iter()
-            .filter(|&v| self.levels[v as usize] > level)
+            .filter(|&v| (self.levels[v as usize] > level && !self.is_rigid(v)) || rigid.contains(&v))
             .map(|v| (v, self.cons[v as usize].clone()))
             .collect();
         self.quantified.extend(vars.iter().map(|(v, _)| *v));
@@ -3162,23 +3906,30 @@ impl<'a> Checker<'a> {
     }
 
     fn substitute(&self, t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
-        match self.shallow(t) {
+        match self.peel(t) {
             Ty::Var(v) => map.get(&v).cloned().unwrap_or(Ty::Var(v)),
-            Ty::Fn(params, ret) => Ty::Fn(
-                params.iter().map(|p| self.substitute(p, map)).collect(),
-                Box::new(self.substitute(&ret, map)),
-            ),
-            Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.substitute(i, map)).collect()),
-            Ty::Enum { id, name, args } => Ty::Enum {
-                id,
+            Ty::Alias { name, args, ty } => Ty::Alias {
                 name,
                 args: args.iter().map(|a| self.substitute(a, map)).collect(),
+                ty: Box::new(self.substitute(&ty, map)),
             },
-            Ty::Record(fields, tail) => {
-                let fields = fields.iter().map(|(l, t)| (l.clone(), self.substitute(t, map))).collect();
-                substitute_row(fields, tail, map)
-            }
-            other => other,
+            other => match self.shallow(&other) {
+                Ty::Fn(params, ret) => Ty::Fn(
+                    params.iter().map(|p| self.substitute(p, map)).collect(),
+                    Box::new(self.substitute(&ret, map)),
+                ),
+                Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.substitute(i, map)).collect()),
+                Ty::Enum { id, name, args } => Ty::Enum {
+                    id,
+                    name,
+                    args: args.iter().map(|a| self.substitute(a, map)).collect(),
+                },
+                Ty::Record(fields, tail) => {
+                    let fields = fields.iter().map(|(l, t)| (l.clone(), self.substitute(t, map))).collect();
+                    substitute_row(fields, tail, map)
+                }
+                other => other,
+            },
         }
     }
 
@@ -3239,6 +3990,10 @@ impl<'a> Checker<'a> {
         if only_a.is_empty() && only_b.is_empty() {
             return match (*ta, *tb) {
                 (None, None) => Ok(()),
+                (Some(v), None) | (None, Some(v)) if self.is_rigid(v) => {
+                    let closed = if *ta == Some(v) { fb.clone() } else { fa.clone() };
+                    Err(Clash::Rigid(v, Ty::Record(closed, None)))
+                }
                 (Some(v), None) | (None, Some(v)) => self.bind(v, &Ty::Record(Vec::new(), None), reason),
                 (Some(v), Some(w)) if v == w => Ok(()),
                 (Some(v), Some(w)) => self.bind(v, &Ty::Record(Vec::new(), Some(w)), reason),
@@ -3285,6 +4040,13 @@ impl<'a> Checker<'a> {
     /// levels and constraints, and checks constraints against a concrete type. The binding is made
     /// even when a constraint fails, so that one mistake is reported once.
     fn bind(&mut self, v: u32, t: &Ty, reason: &Reason) -> Result<(), Clash> {
+        if self.is_rigid(v) {
+            // A rigid variable stands for any type: it is never bound, so a use that needs a concrete type is E0318.
+            return match t {
+                Ty::Var(w) if !self.is_rigid(*w) => self.bind(*w, &Ty::Var(v), reason),
+                _ => Err(Clash::Rigid(v, t.clone())),
+            };
+        }
         if self.occurs(v, t) {
             return Err(Clash::Infinite(v, t.clone()));
         }
@@ -3300,7 +4062,7 @@ impl<'a> Checker<'a> {
         match t {
             Ty::Var(w) => {
                 for need in needs {
-                    self.push_need(*w, need);
+                    self.need_on_var(*w, &need)?;
                 }
                 Ok(())
             }
@@ -3330,8 +4092,7 @@ impl<'a> Checker<'a> {
     fn constrain(&mut self, need: &Need, src: &Ty, active: &mut Vec<(Ty, Constraint)>) -> Result<(), Clash> {
         let t = self.shallow(src);
         if let Ty::Var(v) = t {
-            self.push_need(v, need.clone());
-            return Ok(());
+            return self.need_on_var(v, need);
         }
         if need.constraint == Constraint::Num {
             return match t {
@@ -3363,12 +4124,12 @@ impl<'a> Checker<'a> {
                     self.constrain(need, field, active)?;
                 }
                 if let Some(v) = tail {
-                    self.push_need(*v, need.clone());
+                    self.need_on_var(*v, need)?;
                 }
                 Ok(())
             }
             Ty::Enum { id, args, .. } => {
-                let key = (self.zonk(&t), need.constraint);
+                let key = (unalias(&self.zonk(&t)), need.constraint);
                 if active.contains(&key) || active.len() > MAX_CHECK_DEPTH {
                     return Ok(());
                 }
@@ -3378,7 +4139,7 @@ impl<'a> Checker<'a> {
                 active.pop();
                 result
             }
-            Ty::Var(_) => unreachable!("a variable is handled above"),
+            Ty::Var(_) | Ty::Alias { .. } => unreachable!("a variable and an alias are handled above"),
         }
     }
 
@@ -3438,6 +4199,7 @@ impl<'a> Checker<'a> {
         match clash {
             Clash::Unsatisfied(need, t) => self.report_unsatisfied(&need, &t, span, direct),
             Clash::Function(need, src) => self.report_function(&need, &src, span, direct),
+            Clash::Undeclared(need, v) => self.report_undeclared(&need, v, span),
             _ => unreachable!("only constraint clashes come from constrain"),
         }
     }
@@ -3459,7 +4221,11 @@ impl<'a> Checker<'a> {
     /// scheme has no type. `fallback` is where the error points when every constraint comes from a scheme.
     fn check_ambiguous(&mut self, start: usize, fallback: Range<usize>) {
         for v in start..self.subst.len() {
-            if self.subst[v].is_some() || self.cons[v].is_empty() || self.quantified.contains(&(v as u32)) {
+            if self.subst[v].is_some()
+                || self.cons[v].is_empty()
+                || self.is_rigid(v as u32)
+                || self.quantified.contains(&(v as u32))
+            {
                 continue;
             }
             let needs = self.cons[v].clone();
@@ -3491,7 +4257,10 @@ impl<'a> Checker<'a> {
 
     fn report_clash(&mut self, clash: Clash, expected: &Ty, found: &Ty, reason: &Reason) {
         match clash {
-            Clash::Unsatisfied(..) | Clash::Function(..) => self.report_constraint(clash, reason.span.clone(), false),
+            Clash::Unsatisfied(..) | Clash::Function(..) | Clash::Undeclared(..) => {
+                self.report_constraint(clash, reason.span.clone(), false)
+            }
+            Clash::Rigid(v, t) => self.report_rigid(v, &t, reason),
             Clash::Infinite(v, t) => self.report_infinite(v, &t, reason),
             Clash::Mismatch(a, b) => self.report_mismatch(expected, found, &a, &b, reason),
             Clash::Missing(label, record) => self.report_missing(&label, &record, expected, found, reason),
@@ -3573,7 +4342,7 @@ impl<'a> Checker<'a> {
         }
         let mut notes = Vec::new();
         let mut fixes = Vec::new();
-        let (ze, zf) = (self.zonk(expected), self.zonk(found));
+        let (ze, zf) = (unalias(&self.zonk(expected)), unalias(&self.zonk(found)));
         if matches!((&ze, &zf), (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)) {
             notes.push("int and float are never converted implicitly".to_string());
             // The int side is the expected side when it is `e`, and the found side otherwise.
@@ -3656,6 +4425,25 @@ impl<'a> Checker<'a> {
         (texts, wh)
     }
 
+    /// The name of the `index`-th variable of a message that is not rigid: `a`, `b`, ... or `r`, `r2`, ...,
+    /// skipping the names of rigid variables, so that a message never names two variables alike.
+    fn free_name(&self, row: bool, index: usize) -> String {
+        let rigid: Vec<&str> = self.rigid.values().map(|info| info.name.as_str()).collect();
+        let mut free = 0;
+        let mut k = 0;
+        loop {
+            let candidate = if row { row_name(k) } else { letter_name(k) };
+            k += 1;
+            if rigid.contains(&candidate.as_str()) {
+                continue;
+            }
+            if free == index {
+                return candidate;
+            }
+            free += 1;
+        }
+    }
+
     fn render_ty(&self, t: &Ty, names: &mut Namer) -> String {
         match t {
             Ty::Int => "int".into(),
@@ -3674,6 +4462,13 @@ impl<'a> Checker<'a> {
                 let parts: Vec<String> = args.iter().map(|a| self.render_ty(a, names)).collect();
                 format!("{name}[{}]", parts.join(", "))
             }
+            Ty::Alias { name, args, .. } => {
+                if args.is_empty() {
+                    return name.clone();
+                }
+                let parts: Vec<String> = args.iter().map(|a| self.render_ty(a, names)).collect();
+                format!("{name}[{}]", parts.join(", "))
+            }
             Ty::Tuple(items) => {
                 let parts: Vec<String> = items.iter().map(|i| self.render_ty(i, names)).collect();
                 format!("({})", parts.join(", "))
@@ -3685,20 +4480,29 @@ impl<'a> Checker<'a> {
                     .collect();
                 let mut text = parts.join(", ");
                 if let Some(v) = tail {
-                    let index = match names.rows.iter().position(|x| x == v) {
-                        Some(i) => i,
+                    let name = match self.rigid.get(v) {
+                        Some(info) => info.name.clone(),
                         None => {
-                            names.rows.push(*v);
-                            names.order.push((true, *v));
-                            names.rows.len() - 1
+                            let index = match names.rows.iter().position(|x| x == v) {
+                                Some(i) => i,
+                                None => {
+                                    names.rows.push(*v);
+                                    names.order.push((true, *v));
+                                    names.rows.len() - 1
+                                }
+                            };
+                            self.free_name(true, index)
                         }
                     };
                     text.push_str(if text.is_empty() { "| " } else { " | " });
-                    text.push_str(&row_name(index));
+                    text.push_str(&name);
                 }
                 format!("{{{text}}}")
             }
             Ty::Var(v) => {
+                if let Some(info) = self.rigid.get(v) {
+                    return info.name.clone();
+                }
                 let index = match names.types.iter().position(|x| x == v) {
                     Some(i) => i,
                     None => {
@@ -3707,7 +4511,7 @@ impl<'a> Checker<'a> {
                         names.types.len() - 1
                     }
                 };
-                letter_name(index)
+                self.free_name(false, index)
             }
         }
     }
@@ -3819,7 +4623,7 @@ impl<'a> Checker<'a> {
                     _ => continue,
                 },
                 // Enums are exported with their types and variants (`enums`), not as names.
-                Item::Enum(_) => continue,
+                Item::Enum(_) | Item::Alias(_) => continue,
             };
             if names.contains_key(&name.name) {
                 continue;
@@ -3861,6 +4665,7 @@ impl<'a> Checker<'a> {
             files: self.files.to_vec(),
             names,
             enums: self.own_enums.clone(),
+            aliases: self.aliases.clone(),
         }
     }
 

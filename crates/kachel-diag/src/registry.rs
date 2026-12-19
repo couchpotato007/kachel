@@ -935,6 +935,28 @@ Corrected: declare the enum, or fix the name.
 ",
     },
     CodeInfo {
+        code: "E0216",
+        title: "recursive type alias",
+        explain: "\
+E0216: recursive type alias
+
+A type alias is a structural name for a type: it is expanded wherever it is used (SPEC 6.2). An alias that
+needs itself, directly or through other aliases, would never finish expanding, so it is an error. Recursive
+data is an enum: an enum can name itself in its payload (SPEC 6.4).
+
+Wrong: `Chain` refers to itself.
+
+    type Chain = {value: int, next: Chain}
+
+Corrected: declare an enum, which may be recursive.
+
+    enum Chain
+      End
+      Link(int, Chain)
+    end
+",
+    },
+    CodeInfo {
         code: "E0315",
         title: "wrong number of type arguments",
         explain: "\
@@ -1009,6 +1031,53 @@ Corrected: an annotation gives the type.
     pub fn main()
       let none: Option[int] = None
       print(none == None)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0318",
+        title: "annotation is too general",
+        explain: "\
+E0318: annotation is too general
+
+A lower-case name in an annotation, such as `a` in `fn first(x: a): a`, stands for any type, and the body of
+the function has to work for every such type. The body cannot use a value of that type as a particular type,
+and it cannot take a row of fields that the annotation does not list. The label shows the annotation that
+declares the name.
+
+Wrong: the body returns an int, but the annotation says `a` can be any type.
+
+    fn first(x: a): a
+      1
+    end
+
+Corrected: return the value that the annotation promises.
+
+    fn first(x: a): a
+      x
+    end
+",
+    },
+    CodeInfo {
+        code: "E0319",
+        title: "missing constraint",
+        explain: "\
+E0319: missing constraint
+
+A type variable of an annotation carries only the constraints that its `where` clause declares (SPEC 6.5).
+The body needs a constraint that the clause does not declare: `<` needs `ord`, `+` needs `num`, `==` needs
+`eq`. The fix adds the constraint to the `where` clause.
+
+Wrong: `a` is compared with `>` but the signature declares no constraint.
+
+    fn max2(a: a, b: a): a
+      if a > b then a else b end
+    end
+
+Corrected: declare the constraint.
+
+    fn max2(a: a, b: a): a where ord a
+      if a > b then a else b end
     end
 ",
     },

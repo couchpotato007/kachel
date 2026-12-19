@@ -10,6 +10,7 @@ use kachel_diag::{span_of, Diagnostic, Label, Severity};
 use kachel_std::Native;
 use kachel_syntax::ast::{File, NodeId};
 use std::io;
+use std::path::PathBuf;
 
 pub use load::Arg;
 pub use types::Ty;
@@ -65,8 +66,18 @@ pub struct Model {
 pub struct CheckedFile {
     /// The path the file is reported under.
     pub path: String,
+    /// The path on disk (empty for an embedded standard file).
+    pub disk_path: PathBuf,
     pub text: String,
     pub file: File,
+}
+
+/// The insertions that annotate one function (`kachel annotate`, SPEC 11.1): the file index in the package, whether
+/// the function is `pub`, and the text to insert at each byte offset of that file, in order.
+pub struct Annotation {
+    pub file: usize,
+    pub public: bool,
+    pub edits: Vec<(usize, String)>,
 }
 
 /// An intrinsic of a checked package.
@@ -97,6 +108,11 @@ pub struct CheckedPackage {
     pub model: Model,
     /// The enums the package declares, in declaration order.
     pub enums: Vec<CheckedEnum>,
+    /// Whether the package was named by the arguments (or lies inside a directory they name): `kachel annotate`
+    /// writes only these. Standard packages and packages found through imports from elsewhere are not owned.
+    pub owned: bool,
+    /// The annotations of the package's functions that lack one (`kachel annotate`).
+    pub annotations: Vec<Annotation>,
 }
 
 pub struct Analysis {
@@ -210,6 +226,7 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
             })
             .collect();
         let natives: Vec<Native> = kachel_std::intrinsics_of(&pkgs[p].name).map(|i| i.native).collect();
+        let owned = owned_by(args, &pkgs[p]);
         let package = &mut pkgs[p];
         let out = check::check_package(&check::PackageIn {
             files: &package.files,
@@ -244,6 +261,7 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
                 .zip(asts)
                 .map(|(f, ast)| CheckedFile {
                     path: f.display,
+                    disk_path: f.path,
                     text: f.text,
                     file: ast,
                 })
@@ -261,6 +279,8 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
                 .collect(),
             model: out.model,
             enums,
+            owned,
+            annotations: out.annotations,
         });
         item_base += item_count + intrinsics.len();
     }
@@ -272,6 +292,29 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
         root,
         files_checked,
         item_count: item_base,
+    })
+}
+
+/// Whether a package lies under one of the arguments: a file argument is the package itself, a directory argument
+/// holds every package below it. Standard packages have no file on disk and are never owned.
+fn owned_by(args: &[Arg], package: &load::Package) -> bool {
+    if package.std {
+        return false;
+    }
+    package.files.iter().any(|f| {
+        let Ok(file) = std::fs::canonicalize(&f.path) else {
+            return false;
+        };
+        args.iter().any(|arg| {
+            let Ok(root) = std::fs::canonicalize(&arg.path) else {
+                return false;
+            };
+            if arg.path.is_dir() {
+                file.starts_with(&root)
+            } else {
+                file == root
+            }
+        })
     })
 }
 

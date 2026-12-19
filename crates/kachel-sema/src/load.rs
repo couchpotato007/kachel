@@ -14,6 +14,8 @@ use std::path::{Component, Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct SourceFile {
     pub display: String,
+    /// The path on disk (empty for embedded standard files).
+    pub path: PathBuf,
     pub text: String,
 }
 
@@ -134,6 +136,7 @@ impl Loader {
             .into_iter()
             .map(|(n, text)| SourceFile {
                 display: join_display(&[&display_dir, &n]),
+                path: dir.join(&n),
                 text,
             })
             .collect();
@@ -170,6 +173,7 @@ impl Loader {
             root_display,
             files: vec![SourceFile {
                 display: display.to_string(),
+                path: path.to_path_buf(),
                 text,
             }],
             asts: Vec::new(),
@@ -193,6 +197,7 @@ impl Loader {
             .iter()
             .map(|(name, text)| SourceFile {
                 display: format!("{path}/{name}"),
+                path: PathBuf::new(),
                 text: text.to_string(),
             })
             .collect();
@@ -344,7 +349,7 @@ fn item_names(package: &Package) -> Vec<String> {
         for item in &ast.items {
             match item {
                 ast::Item::Fn(f) => names.push(f.name.name.clone()),
-                ast::Item::Enum(_) => {}
+                ast::Item::Enum(_) | ast::Item::Alias(_) => {}
                 ast::Item::Let(l) => {
                     if let ast::Pattern::Bind { name, .. } = &l.pattern {
                         names.push(name.name.clone());

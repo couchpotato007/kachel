@@ -17,6 +17,9 @@ pub enum Ty {
     /// A nominal enum type: the global id of its declaration, its name (for messages) and its type
     /// arguments (SPEC 6.4). Two enum types are equal when the ids and the arguments are.
     Enum { id: usize, name: String, args: Vec<Ty> },
+    /// A type written with an alias (SPEC 6.2): the alias name, its arguments and the type it stands for.
+    /// Transparent to unification (`shallow` removes it); diagnostics print the name.
+    Alias { name: String, args: Vec<Ty>, ty: Box<Ty> },
     Var(u32),
 }
 
@@ -62,6 +65,20 @@ impl fmt::Display for Ty {
                 }
             }
             Ty::Enum { name, args, .. } => {
+                write!(f, "{name}")?;
+                if !args.is_empty() {
+                    write!(f, "[")?;
+                    for (i, t) in args.iter().enumerate() {
+                        if i > 0 {
+                            write!(f, ", ")?;
+                        }
+                        write!(f, "{t}")?;
+                    }
+                    write!(f, "]")?;
+                }
+                Ok(())
+            }
+            Ty::Alias { name, args, .. } => {
                 write!(f, "{name}")?;
                 if !args.is_empty() {
                     write!(f, "[")?;
