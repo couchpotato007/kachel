@@ -761,8 +761,8 @@ Corrected: remove the prop that does not exist and set each prop once.
         explain: "\
 E0307: `Text` takes no children
 
-Only `Row` takes children: the unnamed entries of its element, each an `Element`. `Text` and components take their
-content through props. A component's props are set with `name = value`.
+`Row`, `Column` and `Box` take children: the unnamed entries of their element, each an `Element`. `Text`, `Button` and
+components take their content through props. A component's props are set with `name = value`.
 
 Wrong: `Text` takes no children, so `Text { text = \"b\" }` cannot be inside `Text`.
 
@@ -919,6 +919,67 @@ Corrected: write all six digits.
 ",
     },
     CodeInfo {
+        code: "E0112",
+        title: "`for` in an element needs a key",
+        explain: "\
+E0112: `for` in an element needs a key
+
+A `for` entry in an element builds one child for each item. Each item needs a key that tells it apart from the others,
+so that the same item keeps its identity when the list changes (SPEC 10.1). Write `key <expr>` after the iterable,
+before `do`.
+
+Wrong: there is no key.
+
+    component Bad({names = [\"a\", \"b\"]})
+      Column {
+        for n in names do
+          Text { text = n },
+        end,
+      }
+    end
+
+Corrected: the name is different for each item, so it is the key.
+
+    component Good({names = [\"a\", \"b\"]})
+      Column {
+        for n in names key n do
+          Text { text = n },
+        end,
+      }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0113",
+        title: "property inside `if`, `for` or `match` in an element",
+        explain: "\
+E0113: property inside `if`, `for` or `match` in an element
+
+Inside `if`, `for` and `match`, the entries of an element are children only. A property (`name = value`) belongs to the
+element itself, so it is set outside the control flow.
+
+Wrong: `text` is set inside the `if`.
+
+    component Bad({on = true})
+      Row {
+        if on then
+          text = \"a\",
+        end,
+      }
+    end
+
+Corrected: put the whole element inside the branch.
+
+    component Good({on = true})
+      Row {
+        if on then
+          Text { text = \"a\" },
+        end,
+      }
+    end
+",
+    },
+    CodeInfo {
         code: "E0312",
         title: "record has no field",
         explain: "\
@@ -1051,6 +1112,29 @@ Corrected: check the range before converting.
         print(int(x))
       end
     end
+",
+    },
+    CodeInfo {
+        code: "E0508",
+        title: "duplicate key in a `for` element",
+        explain: "\
+E0508: two items of a `for` in an element have the same key
+
+The key of a `for` in an element tells its items apart, so each item must give a different key. When two items give
+the same key, the element cannot be built: the component that contains it is replaced by an error node, and the panic
+is reported with this code (ADR 0023).
+
+Wrong: `n` is the same for both items.
+
+    component Bad({names = [\"a\", \"a\"]})
+      Column {
+        for n in names key n do
+          Text { text = n },
+        end,
+      }
+    end
+
+Corrected: give each item its own key, such as its id.
 ",
     },
     CodeInfo {

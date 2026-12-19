@@ -1422,7 +1422,24 @@ impl<'a> Parser<'a> {
                 let name = self.ident()?;
                 self.bump();
                 let entries = self.element_entries()?;
-                ExprKind::Element { name, entries }
+                ExprKind::Element { qual: None, name, entries }
+            }
+            Kind::Ident
+                if !self.upper_at(0)
+                    && matches!(self.kind_at(1), Kind::Punct("."))
+                    && self.upper_at(2)
+                    && matches!(self.kind_at(3), Kind::Punct("{")) =>
+            {
+                let qual = self.ident()?;
+                self.bump();
+                let name = self.ident()?;
+                self.bump();
+                let entries = self.element_entries()?;
+                ExprKind::Element {
+                    qual: Some(qual),
+                    name,
+                    entries,
+                }
             }
             Kind::Ident => {
                 self.bump();
@@ -1552,36 +1569,139 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// The entries of an element, up to and including the closing `}` (SPEC 10.1). A property is `name = value`; any
-    /// other entry is a child. `if`, `for` and `match` entries are not parsed yet (M2 ticket #20).
+    /// The entries of an element, up to and including the closing `}` (SPEC 10.1). At the top level a bare name is a
+    /// property or a child (sema decides); in control flow it is a child.
     fn element_entries(&mut self) -> PResult<Vec<ElementEntry>> {
+        let entries = self.entries(false)?;
+        self.expect_punct("}")?;
+        Ok(entries)
+    }
+
+    /// Entries separated by commas, up to a token that ends them (not consumed): `}`, `end`, `elseif` or `else`.
+    /// `nested` is true inside control flow, where a property is E0113.
+    fn entries(&mut self, nested: bool) -> PResult<Vec<ElementEntry>> {
         let mut entries = Vec::new();
-        while !self.at_punct("}") {
-            if matches!(self.kind(), Kind::Ident) && matches!(self.kind_at(1), Kind::Punct("=")) {
-                let name = self.ident()?;
-                self.bump();
-                let value = self.expr()?;
-                entries.push(ElementEntry::Prop(FieldInit { name, value }));
-            } else if matches!(self.kind(), Kind::Ident) && matches!(self.kind_at(1), Kind::Punct("," | "}")) {
-                let name = self.ident()?;
-                let id = self.id();
-                let expr = Expr {
-                    id,
-                    span: name.span.clone(),
-                    kind: ExprKind::Name(name.name.clone()),
-                };
-                entries.push(ElementEntry::Bare(expr));
-            } else {
-                entries.push(ElementEntry::Child(self.expr()?));
-            }
+        while !(self.at_punct("}") || self.at_kw("end") || self.at_kw("elseif") || self.at_kw("else")) {
+            entries.push(self.entry(nested)?);
             if self.at_punct(",") {
                 self.bump();
             } else {
                 break;
             }
         }
-        self.expect_punct("}")?;
         Ok(entries)
+    }
+
+    /// One entry: a property, a bare name, a child, or `if`, `for` or `match` (SPEC 4).
+    fn entry(&mut self, nested: bool) -> PResult<ElementEntry> {
+        if self.at_kw("if") {
+            return self.if_entry();
+        }
+        if self.at_kw("for") {
+            return self.for_entry();
+        }
+        if self.at_kw("match") {
+            return self.match_entry();
+        }
+        if matches!(self.kind(), Kind::Ident) && matches!(self.kind_at(1), Kind::Punct("=")) {
+            if nested {
+                return Err(SyntaxError {
+                    code: "E0113",
+                    message: "a property is not allowed inside `if`, `for` or `match` in an element".into(),
+                    span: self.peek().span.clone(),
+                });
+            }
+            let name = self.ident()?;
+            self.bump();
+            let value = self.expr()?;
+            return Ok(ElementEntry::Prop(FieldInit { name, value }));
+        }
+        let expr = self.expr()?;
+        if !nested && matches!(expr.kind, ExprKind::Name(_)) {
+            return Ok(ElementEntry::Bare(expr));
+        }
+        Ok(ElementEntry::Child(expr))
+    }
+
+    /// `if cond then entries (elseif cond then entries)* [else entries] end` as an element entry.
+    fn if_entry(&mut self) -> PResult<ElementEntry> {
+        self.bump();
+        self.open += 1;
+        let cond = self.expr()?;
+        self.expect_kw("then")?;
+        let mut branches = vec![(cond, self.entries(true)?)];
+        let mut otherwise = None;
+        loop {
+            if self.at_kw("elseif") {
+                self.bump();
+                let cond = self.expr()?;
+                self.expect_kw("then")?;
+                branches.push((cond, self.entries(true)?));
+            } else if self.at_kw("else") {
+                self.bump();
+                otherwise = Some(self.entries(true)?);
+                break;
+            } else {
+                break;
+            }
+        }
+        self.expect_kw("end")?;
+        self.open -= 1;
+        Ok(ElementEntry::If { branches, otherwise })
+    }
+
+    /// `for pattern in iter key key do entries end` as an element entry. The key is required (E0112).
+    fn for_entry(&mut self) -> PResult<ElementEntry> {
+        self.bump();
+        self.open += 1;
+        let pattern = self.pattern()?;
+        self.expect_kw("in")?;
+        let iter = self.expr()?;
+        if !self.at_kw("key") {
+            return Err(SyntaxError {
+                code: "E0112",
+                message: "a `for` in an element needs a key: add `key <expr>` before `do`".into(),
+                span: self.peek().span.clone(),
+            });
+        }
+        self.bump();
+        let key = self.expr()?;
+        self.expect_kw("do")?;
+        let body = self.entries(true)?;
+        self.expect_kw("end")?;
+        self.open -= 1;
+        Ok(ElementEntry::For {
+            pattern,
+            iter: Box::new(iter),
+            key: Box::new(key),
+            body,
+        })
+    }
+
+    /// `match scrutinee (pattern [if guard] => entry)+ end` as an element entry.
+    fn match_entry(&mut self) -> PResult<ElementEntry> {
+        self.bump();
+        self.open += 1;
+        let scrutinee = self.expr()?;
+        let mut arms = Vec::new();
+        while !self.at_kw("end") || arms.is_empty() {
+            let pattern = self.pattern()?;
+            let guard = if self.at_kw("if") {
+                self.bump();
+                Some(self.expr()?)
+            } else {
+                None
+            };
+            self.expect_punct("=>")?;
+            let body = self.entry(true)?;
+            arms.push(ElementArm { pattern, guard, body });
+        }
+        self.expect_kw("end")?;
+        self.open -= 1;
+        Ok(ElementEntry::Match {
+            scrutinee: Box::new(scrutinee),
+            arms,
+        })
     }
 
     /// The fields of a record, up to and including the closing `}`. A field is `name = value` or

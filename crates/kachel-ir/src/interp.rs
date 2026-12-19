@@ -1,12 +1,13 @@
 //! The tree-walking interpreter. Panics carry a stack: frame 0 is the function where the failing
 //! operation is, each following frame is a caller at the call expression, ending with `main`.
 
-use crate::{BinOp, Builtin, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
+use crate::{BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
 use indexmap::IndexMap;
 use kachel_diag::Span;
 use kachel_std::{ArrayOp, MapOp, MathOp, StrOp};
 use serde::Serialize;
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::rc::Rc;
@@ -281,6 +282,32 @@ fn shorten_overflow(mut panic: Panic) -> Panic {
 
 /// Whether `value` matches `pat`; the bindings it makes are stored in `locals`. Sema has checked the types, so a
 /// pattern and a value of another shape simply do not match.
+/// The number of items a `for` loop over `source` visits: the elements of an array, the integers of a range, or the
+/// pairs of a map (SPEC 4).
+fn count_of(source: &Value) -> u64 {
+    // The length of a range can be 2^64 - 1 (`range(i64::MIN, i64::MAX)`), so it is counted in i128.
+    match source {
+        Value::Array(items) => items.len() as u64,
+        Value::Range(a, b) => (i128::from(*b) - i128::from(*a)).clamp(0, i128::from(u64::MAX)) as u64,
+        Value::Map(entries) => entries.len() as u64,
+        other => unreachable!("sema checks that a for loop iterates, found {other:?}"),
+    }
+}
+
+/// The item `n` (below `count_of(source)`) of a `for` loop over `source`.
+fn item_at(source: &Value, n: u64) -> Value {
+    match source {
+        Value::Array(items) => items[n as usize].clone(),
+        // `a + n` is below `b`, so it fits i64; wrapping gives it exactly for n above i64::MAX.
+        Value::Range(a, _) => Value::Int(a.wrapping_add(n as i64)),
+        Value::Map(entries) => {
+            let (k, v) = entries.get_index(n as usize).expect("n is below the length");
+            Value::Tuple(Rc::from(vec![k.0.clone(), v.clone()]))
+        }
+        _ => unreachable!("checked by count_of"),
+    }
+}
+
 fn match_pattern(pat: &MatchPat, value: &Value, locals: &mut [Value]) -> bool {
     match (pat, value) {
         (MatchPat::Wild, _) => true,
@@ -470,14 +497,81 @@ impl<'a> Machine<'a> {
             values.push((label.clone(), self.eval(x, locals)?));
         }
         let mut kids = Vec::with_capacity(children.len());
-        for x in children {
-            kids.push(self.eval(x, locals)?);
-        }
+        self.children(children, locals, &mut kids)?;
         Ok(Value::Element(Rc::new(ElementValue {
             kind: *kind,
             props: values,
             children: kids,
         })))
+    }
+
+    /// Evaluates the children of an element in order, appending the elements they give to `out`. Control flow gives the
+    /// children of the branch, item or arm it takes. This is the one place that evaluates children (ADR 0023).
+    fn children(&mut self, children: &[Child], locals: &mut Vec<Value>, out: &mut Vec<Value>) -> Result<(), Flow> {
+        for child in children {
+            self.child(child, locals, out)?;
+        }
+        Ok(())
+    }
+
+    /// Evaluates one child, called by `children`.
+    fn child(&mut self, child: &Child, locals: &mut Vec<Value>, out: &mut Vec<Value>) -> Result<(), Flow> {
+        match child {
+            Child::One(x) => {
+                let element = self.eval(x, locals)?;
+                out.push(element);
+            }
+            Child::If { branches, otherwise } => {
+                for (cond, body) in branches {
+                    if self.bool(cond, locals)? {
+                        return self.children(body, locals, out);
+                    }
+                }
+                self.children(otherwise, locals, out)?;
+            }
+            Child::For {
+                pat,
+                iter,
+                key,
+                key_span,
+                body,
+            } => {
+                let source = self.eval(iter, locals)?;
+                // Keys are compared and hashed by their values; the `Rc`s in them are never changed.
+                #[allow(clippy::mutable_key_type)]
+                let mut keys = HashSet::new();
+                for n in 0..count_of(&source) {
+                    if !match_pattern(pat, &item_at(&source, n), locals) {
+                        unreachable!("sema checks that a for pattern is irrefutable")
+                    }
+                    let k = Key(self.eval(key, locals)?);
+                    if !keys.insert(k) {
+                        return Err(self.fail(
+                            "E0508",
+                            "two items of a `for` in an element have the same key",
+                            *key_span,
+                        ));
+                    }
+                    self.children(body, locals, out)?;
+                }
+            }
+            Child::Match { scrutinee, arms } => {
+                let value = self.eval(scrutinee, locals)?;
+                for arm in arms {
+                    if !match_pattern(&arm.pat, &value, locals) {
+                        continue;
+                    }
+                    if let Some(guard) = &arm.guard {
+                        if !self.bool(guard, locals)? {
+                            continue;
+                        }
+                    }
+                    return self.child(&arm.body, locals, out);
+                }
+                unreachable!("sema checks that a match is exhaustive")
+            }
+        }
+        Ok(())
     }
 
     /// Evaluates `ExprKind::Str`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -816,24 +910,8 @@ impl<'a> Machine<'a> {
         };
         Ok({
                 let source = self.eval(iter, locals)?;
-                // The length of a range can be 2^64 - 1 (`range(i64::MIN, i64::MAX)`), so it is counted in i128.
-                let count: u64 = match &source {
-                    Value::Array(items) => items.len() as u64,
-                    Value::Range(a, b) => (i128::from(*b) - i128::from(*a)).clamp(0, i128::from(u64::MAX)) as u64,
-                    Value::Map(entries) => entries.len() as u64,
-                    other => unreachable!("sema checks that a for loop iterates, found {other:?}"),
-                };
-                for n in 0..count {
-                    let item = match &source {
-                        Value::Array(items) => items[n as usize].clone(),
-                        // `a + n` is below `b`, so it fits i64; wrapping gives it exactly for n above i64::MAX.
-                        Value::Range(a, _) => Value::Int(a.wrapping_add(n as i64)),
-                        Value::Map(entries) => {
-                            let (k, v) = entries.get_index(n as usize).expect("n is below the length");
-                            Value::Tuple(Rc::from(vec![k.0.clone(), v.clone()]))
-                        }
-                        _ => unreachable!("checked above"),
-                    };
+                for n in 0..count_of(&source) {
+                    let item = item_at(&source, n);
                     if !match_pattern(pat, &item, locals) {
                         unreachable!("sema checks that a for pattern is irrefutable")
                     }
@@ -1208,6 +1286,9 @@ impl<'a> Machine<'a> {
             Value::Element(element) => match element.kind {
                 ElementKind::Text => "<Element Text>".to_string(),
                 ElementKind::Row => "<Element Row>".to_string(),
+                ElementKind::Column => "<Element Column>".to_string(),
+                ElementKind::Box => "<Element Box>".to_string(),
+                ElementKind::Button => "<Element Button>".to_string(),
                 ElementKind::Component(function) => {
                     let name = self.program.components.iter().find(|c| c.function == function);
                     format!("<Element {}>", name.map_or("?", |c| c.name.as_str()))

@@ -1,0 +1,8 @@
+import "ui"
+
+component Shelf()
+  Row { spacing = 6px,
+    ui.Badge { label = "ok" },
+    ui.Badge { label = "new", color = #a3be8c },
+  }
+end

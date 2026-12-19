@@ -185,10 +185,44 @@ fn visit_expr<'a>(e: &'a Expr, f: &mut NodeVisitor<'_, 'a>) {
         }
         ExprKind::Element { entries, .. } => {
             for entry in entries {
-                match entry {
-                    ElementEntry::Prop(field) => visit_expr(&field.value, f),
-                    ElementEntry::Bare(expr) | ElementEntry::Child(expr) => visit_expr(expr, f),
+                visit_entry(entry, f);
+            }
+        }
+    }
+}
+
+/// An entry of an element and, for control flow, the entries and patterns it holds.
+fn visit_entry<'a>(entry: &'a ElementEntry, f: &mut NodeVisitor<'_, 'a>) {
+    match entry {
+        ElementEntry::Prop(field) => visit_expr(&field.value, f),
+        ElementEntry::Bare(expr) | ElementEntry::Child(expr) => visit_expr(expr, f),
+        ElementEntry::If { branches, otherwise } => {
+            for (cond, body) in branches {
+                visit_expr(cond, f);
+                for entry in body {
+                    visit_entry(entry, f);
                 }
+            }
+            for entry in otherwise.iter().flatten() {
+                visit_entry(entry, f);
+            }
+        }
+        ElementEntry::For { pattern, iter, key, body } => {
+            visit_pattern(pattern, f);
+            visit_expr(iter, f);
+            visit_expr(key, f);
+            for entry in body {
+                visit_entry(entry, f);
+            }
+        }
+        ElementEntry::Match { scrutinee, arms } => {
+            visit_expr(scrutinee, f);
+            for arm in arms {
+                visit_pattern(&arm.pattern, f);
+                if let Some(guard) = &arm.guard {
+                    visit_expr(guard, f);
+                }
+                visit_entry(&arm.body, f);
             }
         }
     }

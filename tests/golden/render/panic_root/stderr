@@ -1,0 +1,2 @@
+panic[E0502]: division by zero
+  at Root (main.kl:2:19)

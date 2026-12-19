@@ -1,0 +1,1 @@
+render main.kl --component Panel --size 240x220 --out out.png

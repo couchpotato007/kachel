@@ -1,0 +1,1 @@
+main.kl:4:7: error[E0113]: a property is not allowed inside `if`, `for` or `match` in an element

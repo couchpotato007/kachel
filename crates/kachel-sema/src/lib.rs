@@ -40,6 +40,12 @@ pub enum ElementRef {
     Text,
     /// `Row` (SPEC 10.1, built-in).
     Row,
+    /// `Column` (SPEC 10.1, built-in).
+    Column,
+    /// `Box` (SPEC 10.1, built-in).
+    Box,
+    /// `Button` (SPEC 10.1, built-in).
+    Button,
     /// A component of the package, by global item id.
     Component(usize),
 }

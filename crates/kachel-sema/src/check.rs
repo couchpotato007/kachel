@@ -74,6 +74,9 @@ pub(crate) struct Export {
     pub enums: Vec<EnumExport>,
     /// The type aliases of the package, in declaration order.
     pub aliases: Vec<AliasExport>,
+    /// The props of each component of the package, by name, in declaration order: the name and whether it has a
+    /// default (SPEC 10.1).
+    pub components: HashMap<String, Vec<(String, bool)>>,
 }
 
 /// A type alias (SPEC 6.2) as the checker and the importing packages see it. The body is resolved once: its
@@ -287,6 +290,27 @@ fn scalar_holds(constraint: Constraint, t: &Ty) -> bool {
         Constraint::Serde => !matches!(t, Ty::Element),
         Constraint::Conv => matches!(t, Ty::Int | Ty::Length | Ty::Duration),
     }
+}
+
+/// A component of an imported package as an element (SPEC 10.1): its global id, its function type, and its props by
+/// name with whether each has a default.
+type ImportedComponent = (usize, Ty, Vec<(String, bool)>);
+
+/// How a missing prop of an element is filled in (SPEC 10.1): it must be set, it has a default, or it is optional and
+/// has none (it is then left out of the element).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PropFill {
+    Required,
+    Default,
+    Optional,
+}
+
+/// What an element allows as children: nothing known (the element is unknown), children, or none (E0307).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChildRule {
+    Unknown,
+    Allowed,
+    Refused,
 }
 
 /// A constraint a type variable carries, with the operator that asked for it (for the message).
@@ -1012,13 +1036,53 @@ impl RefFinder<'_> {
                     self.scopes.pop();
                 }
             }
-            ExprKind::Element { name, entries } => {
-                self.name(&name.name);
+            ExprKind::Element { qual, name, entries } => {
+                if qual.is_none() {
+                    self.name(&name.name);
+                }
                 for entry in entries {
-                    match entry {
-                        ElementEntry::Prop(field) => self.expr(&field.value),
-                        ElementEntry::Bare(expr) | ElementEntry::Child(expr) => self.expr(expr),
+                    self.entry(entry);
+                }
+            }
+        }
+    }
+
+    /// An element entry: its expressions, and for control flow the patterns (which bind for the entries they scope).
+    fn entry(&mut self, entry: &ElementEntry) {
+        match entry {
+            ElementEntry::Prop(field) => self.expr(&field.value),
+            ElementEntry::Bare(expr) | ElementEntry::Child(expr) => self.expr(expr),
+            ElementEntry::If { branches, otherwise } => {
+                for (cond, body) in branches {
+                    self.expr(cond);
+                    for e in body {
+                        self.entry(e);
                     }
+                }
+                for e in otherwise.iter().flatten() {
+                    self.entry(e);
+                }
+            }
+            ElementEntry::For { pattern, iter, key, body } => {
+                self.expr(iter);
+                self.scopes.push(Vec::new());
+                self.bind_pattern(pattern);
+                self.expr(key);
+                for e in body {
+                    self.entry(e);
+                }
+                self.scopes.pop();
+            }
+            ElementEntry::Match { scrutinee, arms } => {
+                self.expr(scrutinee);
+                for arm in arms {
+                    self.scopes.push(Vec::new());
+                    self.bind_pattern(&arm.pattern);
+                    if let Some(g) = &arm.guard {
+                        self.expr(g);
+                    }
+                    self.entry(&arm.body);
+                    self.scopes.pop();
                 }
             }
         }
@@ -2294,7 +2358,7 @@ impl<'a> Checker<'a> {
             ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms),
             ExprKind::Try { op_span, operand } => self.try_expr(op_span, operand),
             ExprKind::Lambda { params, ret, body } => self.lambda(params, ret.as_ref(), body),
-            ExprKind::Element { name, entries } => self.element(e, name, entries),
+            ExprKind::Element { qual, name, entries } => self.element(e, qual.as_ref(), name, entries),
             ExprKind::While { cond, body } => {
                 let ct = self.expr(cond);
                 self.unify(
@@ -2315,42 +2379,52 @@ impl<'a> Checker<'a> {
         ty
     }
 
-    /// An element `Name { entries }` (SPEC 10.1). The name is `Text`, `Row` or a component of the package; a name
-    /// that is none of them is E0217 and its entries are only checked for their own types. Each property is checked
-    /// against the prop of the target (E0306 if there is none, or it is set twice); a required prop that is not set is
-    /// E0305; a child must be an `Element` (E0307 if the target takes no children). The value is an `Element`.
-    fn element(&mut self, e: &Expr, name: &Ident, entries: &[ElementEntry]) -> Ty {
-        let target = match self.top_in(self.cur_file, &name.name) {
-            Some(Top::Item(i)) => match &self.items[i] {
-                Item::Fn(f) if f.component.is_some() => Some(ElementRef::Component(self.base + i)),
-                _ => None,
-            },
-            Some(Top::Intrinsic(_)) => None,
-            None => match name.name.as_str() {
-                "Text" => Some(ElementRef::Text),
-                "Row" => Some(ElementRef::Row),
-                _ => None,
+    /// An element `Name { entries }` (SPEC 10.1). The name is a built-in element or a component of the package; a name
+    /// that is neither is E0217 and its entries are only checked for their own types. Each property is checked against
+    /// the prop of the target (E0306 if there is none, or it is set twice); a required prop that is not set is E0305;
+    /// a child must be an `Element` (E0307 if the target takes no children). The value is an `Element`.
+    fn element(&mut self, e: &Expr, qual: Option<&Ident>, name: &Ident, entries: &[ElementEntry]) -> Ty {
+        // A component of an imported package: its function type and props come from the export.
+        let mut foreign: Option<(Ty, Vec<(String, bool)>)> = None;
+        let target = match qual {
+            Some(q) => self.imported_component(q, name).map(|(global, ty, props)| {
+                foreign = Some((ty, props));
+                ElementRef::Component(global)
+            }),
+            None => match self.top_in(self.cur_file, &name.name) {
+                Some(Top::Item(i)) => match &self.items[i] {
+                    Item::Fn(f) if f.component.is_some() => Some(ElementRef::Component(self.base + i)),
+                    _ => None,
+                },
+                Some(Top::Intrinsic(_)) => None,
+                None => match name.name.as_str() {
+                    "Text" => Some(ElementRef::Text),
+                    "Row" => Some(ElementRef::Row),
+                    "Column" => Some(ElementRef::Column),
+                    "Box" => Some(ElementRef::Box),
+                    "Button" => Some(ElementRef::Button),
+                    _ => None,
+                },
             },
         };
-        // The props of the target: name, type, and whether a default fills it in. A component's props are the
-        // fields of its props record; if that is not known yet (its component is inferred), it is unified later.
+        // The props of the target: name, type, and how a missing one is filled in. A component's props are the fields
+        // of its props record; if that is not known yet (its component is inferred), it is unified later.
         let mut open_props = None;
-        let mut expected: Vec<(String, Ty, bool)> = Vec::new();
-        let children_ok = match target {
-            Some(ElementRef::Text) => {
-                expected.push(("text".into(), Ty::Str, false));
-                expected.push(("color".into(), Ty::Color, true));
-                expected.push(("size".into(), Ty::Length, true));
-                false
-            }
-            Some(ElementRef::Row) => {
-                expected.push(("spacing".into(), Ty::Length, true));
-                expected.push(("padding".into(), Ty::Length, true));
-                true
-            }
+        let (expected, rule): (Vec<(String, Ty, PropFill)>, ChildRule) = match target {
             Some(ElementRef::Component(global)) => {
-                let i = global - self.base;
-                let Ty::Fn(params, _) = self.item_use(i) else {
+                let (fn_ty, spec_props) = match foreign.take() {
+                    Some(found) => found,
+                    None => {
+                        let i = global - self.base;
+                        let spec = match &self.items[i] {
+                            Item::Fn(f) => f.component.clone().expect("a component has props"),
+                            _ => unreachable!("a component is a function item"),
+                        };
+                        let spec_props = spec.props.iter().map(|p| (p.name.name.clone(), p.default.is_some())).collect();
+                        (self.item_use(i), spec_props)
+                    }
+                };
+                let Ty::Fn(params, _) = fn_ty else {
                     unreachable!("a component has a function type");
                 };
                 let props_ty = params[0].clone();
@@ -2361,27 +2435,35 @@ impl<'a> Checker<'a> {
                 if fields.is_none() {
                     open_props = Some(props_ty);
                 }
-                let spec = match &self.items[i] {
-                    Item::Fn(f) => f.component.clone().expect("a component has props"),
-                    _ => unreachable!("a component is a function item"),
-                };
-                for prop in &spec.props {
-                    let ty = match fields.as_ref().and_then(|fs| fs.iter().find(|(l, _)| *l == prop.name.name)) {
+                let mut expected = Vec::new();
+                for (prop, has_default) in &spec_props {
+                    let ty = match fields.as_ref().and_then(|fs| fs.iter().find(|(l, _)| l == prop)) {
                         Some((_, t)) => t.clone(),
                         None => self.fresh(),
                     };
-                    expected.push((prop.name.name.clone(), ty, prop.default.is_some()));
+                    let fill = if *has_default { PropFill::Default } else { PropFill::Required };
+                    expected.push((prop.clone(), ty, fill));
                 }
-                false
+                (expected, ChildRule::Refused)
+            }
+            Some(builtin) => {
+                let rule = match builtin {
+                    ElementRef::Row | ElementRef::Column | ElementRef::Box => ChildRule::Allowed,
+                    _ => ChildRule::Refused,
+                };
+                (self.builtin_props(builtin), rule)
             }
             None => {
-                self.error(
-                    "E0217",
-                    format!("`{}` is not an element", name.name),
-                    name.span.clone(),
-                    vec![(name.span.clone(), "no built-in element or component of this name".into())],
-                );
-                false
+                // A qualified name that did not resolve was reported by `imported_component`.
+                if qual.is_none() {
+                    self.error(
+                        "E0217",
+                        format!("`{}` is not an element", name.name),
+                        name.span.clone(),
+                        vec![(name.span.clone(), "no built-in element or component of this name".into())],
+                    );
+                }
+                (Vec::new(), ChildRule::Unknown)
             }
         };
         let elem_name = name.name.clone();
@@ -2396,7 +2478,7 @@ impl<'a> Checker<'a> {
                     }
                     _ => None,
                 },
-                ElementEntry::Child(_) => None,
+                _ => None,
             };
             if let Some((prop_name, prop_span, value)) = prop {
                 let found = expected.iter().position(|(n, _, _)| *n == prop_name);
@@ -2434,37 +2516,12 @@ impl<'a> Checker<'a> {
                 }
                 continue;
             }
-            // A child: any other expression, or a bare name that is not a prop.
-            let child = match entry {
-                ElementEntry::Bare(child) | ElementEntry::Child(child) => child,
-                ElementEntry::Prop(_) => unreachable!("a property was handled above"),
-            };
-            let t = self.expr(child);
-            if target.is_none() {
-                continue;
-            }
-            if children_ok {
-                self.unify(
-                    &Ty::Element,
-                    &t,
-                    &Reason {
-                        span: child.span.clone(),
-                        origin: None,
-                        desc: value_desc(child),
-                    },
-                );
-            } else {
-                self.error(
-                    "E0307",
-                    format!("`{elem_name}` takes no children"),
-                    child.span.clone(),
-                    vec![(child.span.clone(), "a child is not allowed here".into())],
-                );
-            }
+            // A child, or control flow that yields children.
+            self.child_entry(entry, rule, &elem_name);
         }
         if target.is_some() {
-            for (k, (prop, _, has_default)) in expected.iter().enumerate() {
-                if !set[k] && !has_default {
+            for (k, (prop, _, fill)) in expected.iter().enumerate() {
+                if !set[k] && *fill == PropFill::Required {
                     self.error(
                         "E0305",
                         format!("missing required prop `{prop}` of `{elem_name}`"),
@@ -2497,6 +2554,170 @@ impl<'a> Checker<'a> {
             self.res[e.id.0 as usize] = Some(Res::Element(target));
         }
         Ty::Element
+    }
+
+    /// The `pub` component `name` of the package imported as `qual` (SPEC 10.1): its global id, its function type and
+    /// its props, by name with whether each has a default. E0201 for an unknown package name, E0217 for a name that is
+    /// not a component of it, E0208 for one that is not `pub`.
+    fn imported_component(&mut self, qual: &Ident, name: &Ident) -> Option<ImportedComponent> {
+        let import = self.imports[self.cur_file].iter().find(|i| i.name == qual.name).cloned();
+        let Some(import) = import else {
+            self.error(
+                "E0201",
+                format!("undefined name `{}`", qual.name),
+                qual.span.clone(),
+                vec![(qual.span.clone(), "not defined in this scope".into())],
+            );
+            return None;
+        };
+        let target = import.target?;
+        let exports = self.exports;
+        let export = exports[target].as_ref()?;
+        let named = export.names.get(&name.name).map(|n| (n.global, n.vis, n.scheme.clone()));
+        let props = export.components.get(&name.name).cloned();
+        let (Some((global, vis, scheme)), Some(props)) = (named, props) else {
+            self.error(
+                "E0217",
+                format!("`{}.{}` is not an element", qual.name, name.name),
+                name.span.clone(),
+                vec![(name.span.clone(), "no component of this name in the package".into())],
+            );
+            return None;
+        };
+        if vis != Visibility::Pub {
+            self.error(
+                "E0208",
+                format!("`{}` is not pub", name.name),
+                name.span.clone(),
+                vec![(name.span.clone(), "a component of another package must be pub".into())],
+            );
+            return None;
+        }
+        let ty = self.instantiate_foreign(&scheme);
+        Some((global, ty, props))
+    }
+
+    /// The props of a built-in element, in declaration order (SPEC 10.1), each with its type and how it is filled in
+    /// when it is left out. Every element also takes `width` and `height`, which are optional.
+    fn builtin_props(&self, target: ElementRef) -> Vec<(String, Ty, PropFill)> {
+        use PropFill::{Default as D, Optional as O, Required as R};
+        let p = |name: &str, ty: Ty, fill: PropFill| (name.to_string(), ty, fill);
+        let mut props = match target {
+            ElementRef::Text => vec![p("text", Ty::Str, R), p("color", Ty::Color, D), p("size", Ty::Length, D)],
+            ElementRef::Button => vec![
+                p("text", Ty::Str, R),
+                p("active", Ty::Bool, D),
+                p("on_click", Ty::Fn(Vec::new(), Box::new(Ty::Unit)), O),
+                p("color", Ty::Color, D),
+                p("background", Ty::Color, D),
+                p("active_background", Ty::Color, D),
+                p("padding", Ty::Length, D),
+                p("radius", Ty::Length, D),
+                p("size", Ty::Length, D),
+            ],
+            ElementRef::Row | ElementRef::Column => {
+                vec![p("spacing", Ty::Length, D), p("padding", Ty::Length, D), p("align", self.align_ty(), D)]
+            }
+            ElementRef::Box => vec![
+                p("padding", Ty::Length, D),
+                p("background", Ty::Color, D),
+                p("radius", Ty::Length, D),
+                p("align", self.align_ty(), D),
+            ],
+            ElementRef::Component(_) => unreachable!("a component's props are its own"),
+        };
+        props.push(p("width", Ty::Length, O));
+        props.push(p("height", Ty::Length, O));
+        props
+    }
+
+    /// The type `Align` of the prelude (SPEC 10.1).
+    fn align_ty(&self) -> Ty {
+        let en = self.prelude_enum("Align").expect("the prelude declares Align");
+        Ty::Enum {
+            id: en.global,
+            name: en.name.clone(),
+            args: Vec::new(),
+        }
+    }
+
+    /// An entry that is a child, or control flow that yields children (SPEC 10.1). `rule` says what the element allows;
+    /// the expressions are checked in every case.
+    fn child_entry(&mut self, entry: &ElementEntry, rule: ChildRule, elem: &str) {
+        match entry {
+            ElementEntry::Prop(_) => unreachable!("an element's own properties are handled by the element"),
+            ElementEntry::Bare(child) | ElementEntry::Child(child) => {
+                let t = self.expr(child);
+                match rule {
+                    ChildRule::Unknown => {}
+                    ChildRule::Allowed => self.unify(
+                        &Ty::Element,
+                        &t,
+                        &Reason {
+                            span: child.span.clone(),
+                            origin: None,
+                            desc: value_desc(child),
+                        },
+                    ),
+                    ChildRule::Refused => self.error(
+                        "E0307",
+                        format!("`{elem}` takes no children"),
+                        child.span.clone(),
+                        vec![(child.span.clone(), "a child is not allowed here".into())],
+                    ),
+                }
+            }
+            ElementEntry::If { branches, otherwise } => {
+                for (cond, body) in branches {
+                    let ct = self.expr(cond);
+                    self.unify(
+                        &Ty::Bool,
+                        &ct,
+                        &Reason {
+                            span: cond.span.clone(),
+                            origin: None,
+                            desc: "this condition",
+                        },
+                    );
+                    for entry in body {
+                        self.child_entry(entry, rule, elem);
+                    }
+                }
+                for entry in otherwise.iter().flatten() {
+                    self.child_entry(entry, rule, elem);
+                }
+            }
+            ElementEntry::For { pattern, iter, key, body } => {
+                let iter_ty = self.expr(iter);
+                let item = self.iter_elem(iter, &iter_ty);
+                self.scopes.push(Vec::new());
+                let pat = self.bind_pattern(pattern, item);
+                self.check_irrefutable(pattern.span(), pat);
+                // The key tells the items apart, so it needs `eq` and `hash` (SPEC 10.1).
+                let kt = self.expr(key);
+                for constraint in [Constraint::Eq, Constraint::Hash] {
+                    let need = Need {
+                        constraint,
+                        from_scheme: false,
+                        op: "key",
+                        op_span: key.span.clone(),
+                        at: key.span.clone(),
+                    };
+                    if let Err(clash) = self.constrain(&need, &kt, &mut Vec::new()) {
+                        self.report_constraint(clash, key.span.clone(), true);
+                    }
+                }
+                for entry in body {
+                    self.child_entry(entry, rule, elem);
+                }
+                self.scopes.pop();
+            }
+            ElementEntry::Match { scrutinee, arms } => {
+                let heads: Vec<(&Pattern, Option<&Expr>)> =
+                    arms.iter().map(|a| (&a.pattern, a.guard.as_ref())).collect();
+                self.match_arms(scrutinee, &heads, |s, i| s.child_entry(&arms[i].body, rule, elem));
+            }
+        }
     }
 
     /// The props of a component are the closed record its bindings describe (SPEC 10.1). Called after the body is
@@ -4275,20 +4496,48 @@ impl<'a> Checker<'a> {
     /// `match scrutinee arm+ end` (SPEC 4). The arm bodies unify (W0001 for an arm no value reaches, E0401 for
     /// values no arm matches). Guarded arms do not count toward exhaustiveness.
     fn match_expr(&mut self, scrutinee: &Expr, arms: &[Arm]) -> Ty {
-        let st = self.expr(scrutinee);
         let rt = self.fresh();
-        let mut rows: Vec<Vec<Pat>> = Vec::new();
         let mut first_body: Option<Range<usize>> = None;
+        let heads: Vec<(&Pattern, Option<&Expr>)> = arms.iter().map(|a| (&a.pattern, a.guard.as_ref())).collect();
+        self.match_arms(scrutinee, &heads, |s, i| {
+            let arm = &arms[i];
+            let bt = s.expr(&arm.body);
+            let origin = first_body.clone().map(|span| (span, "the first arm"));
+            s.unify(
+                &rt,
+                &bt,
+                &Reason {
+                    span: arm.body.span.clone(),
+                    origin,
+                    desc: value_desc(&arm.body),
+                },
+            );
+            first_body.get_or_insert_with(|| arm.body.span.clone());
+        });
+        rt
+    }
+
+    /// The checks of a `match` that do not depend on what the arms produce (SPEC 4): the scrutinee, then for each arm
+    /// its pattern and guard in the scope of its bindings, then `body(i)` for arm `i` in that scope. Then W0001 and
+    /// E0401. `arms` holds each arm's pattern and guard.
+    fn match_arms(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[(&Pattern, Option<&Expr>)],
+        mut body: impl FnMut(&mut Self, usize),
+    ) {
+        let st = self.expr(scrutinee);
+        let mut rows: Vec<Vec<Pat>> = Vec::new();
         // The arms no value reaches. They are reported after the loop, and only when every pattern resolved:
         // an unresolved pattern is a wildcard, and the arms after it would look unreachable.
         let mut unreachable: Vec<Range<usize>> = Vec::new();
         let mut unresolved = false;
-        for arm in arms {
+        for (i, (pattern, guard)) in arms.iter().enumerate() {
             self.scopes.push(Vec::new());
             self.unresolved_pattern = false;
-            let pat = self.bind_pattern(&arm.pattern, st.clone());
+            let pat = self.bind_pattern(pattern, st.clone());
             unresolved |= self.unresolved_pattern;
-            if let Some(g) = &arm.guard {
+            if let Some(g) = guard {
                 let gt = self.expr(g);
                 self.unify(
                     &Ty::Bool,
@@ -4300,30 +4549,19 @@ impl<'a> Checker<'a> {
                     },
                 );
             }
-            let bt = self.expr(&arm.body);
-            let origin = first_body.clone().map(|s| (s, "the first arm"));
-            self.unify(
-                &rt,
-                &bt,
-                &Reason {
-                    span: arm.body.span.clone(),
-                    origin,
-                    desc: value_desc(&arm.body),
-                },
-            );
-            first_body.get_or_insert_with(|| arm.body.span.clone());
+            body(self, i);
             self.scopes.pop();
 
             let sigs = self.sig_fn();
             if !exhaust::useful(&rows, std::slice::from_ref(&pat), &sigs) {
-                unreachable.push(arm.pattern.span());
+                unreachable.push(pattern.span());
             }
-            if arm.guard.is_none() {
+            if guard.is_none() {
                 rows.push(vec![pat]);
             }
         }
         if unresolved {
-            return rt;
+            return;
         }
         for span in unreachable {
             self.warn(
@@ -4349,7 +4587,6 @@ impl<'a> Checker<'a> {
                 last.notes.push(format!("missing examples: {list}"));
             }
         }
-        rt
     }
 
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Ty {
@@ -5903,11 +6140,21 @@ impl<'a> Checker<'a> {
                 shared: false,
             });
         }
+        let mut components = HashMap::new();
+        for item in items.iter() {
+            if let Item::Fn(f) = item {
+                if let Some(spec) = &f.component {
+                    let props = spec.props.iter().map(|p| (p.name.name.clone(), p.default.is_some())).collect();
+                    components.insert(f.name.name.clone(), props);
+                }
+            }
+        }
         Export {
             files: self.files.to_vec(),
             names,
             enums: self.own_enums.clone(),
             aliases: self.aliases.clone(),
+            components,
         }
     }
 

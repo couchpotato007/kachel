@@ -3,7 +3,7 @@
 //! a local of an enclosing frame that a lambda uses becomes a capture (a slot of the lambda's frame
 //! that is filled from the creating frame when the lambda is created).
 
-use crate::{Arm, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, PathStep, Program, Prop, Stmt, Value};
+use crate::{Arm, Child, ChildArm, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, PathStep, Program, Prop, Stmt, Value};
 use std::rc::Rc;
 use kachel_diag::{span_of, Span};
 use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
@@ -19,6 +19,11 @@ type PropTable = HashMap<usize, Vec<(Rc<str>, Option<(FnId, Ty)>)>>;
 /// spacing and padding.
 const TEXT_COLOR: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 const TEXT_SIZE: f64 = 14.0;
+const BUTTON_COLOR: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+const BUTTON_BACKGROUND: [u8; 4] = [0x33, 0x33, 0x33, 0xff];
+const BUTTON_ACTIVE: [u8; 4] = [0x5e, 0x81, 0xac, 0xff];
+const BUTTON_PADDING: f64 = 4.0;
+const BUTTON_RADIUS: f64 = 4.0;
 
 /// Lowers the checked packages into one program. Functions are numbered by global item id: the items
 /// of the packages in order, then one function per intrinsic. Lambdas follow.
@@ -151,6 +156,25 @@ struct EnumTable {
     /// The function of each variant with a payload, by (index of its enum, tag). A variant without a payload is
     /// a value; it has no function.
     constructors: HashMap<(usize, usize), FnId>,
+    /// The prelude's enums by name: the index in `Program::enums` and the global item id (SPEC 8).
+    prelude: HashMap<String, (usize, usize)>,
+}
+
+impl EnumTable {
+    /// The index and the global item id of a prelude enum (`Align` for the built-in elements).
+    fn prelude_enum(&self, name: &str) -> (usize, usize) {
+        self.prelude[name]
+    }
+}
+
+/// How a prop of a built-in element is filled in when it is not given (SPEC 10.1).
+enum Fill {
+    /// Sema reports a missing one (E0305).
+    Required,
+    /// The value of a literal default.
+    Default(ExprKind),
+    /// Left out of the element.
+    Optional,
 }
 
 /// Numbers the enums of all packages (in package order) and makes one constructor function per variant with a
@@ -160,9 +184,13 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
         index: HashMap::new(),
         names: Vec::new(),
         constructors: HashMap::new(),
+        prelude: HashMap::new(),
     };
     for pkg in &analysis.packages {
         for e in &pkg.enums {
+            if pkg.name == kachel_std::PRELUDE_PATH {
+                table.prelude.insert(e.name.clone(), (program.enums.len(), e.global));
+            }
             table.index.insert(e.global, program.enums.len());
             table.names.push(e.variants.iter().map(|(n, _)| n.clone()).collect());
             program.enums.push(EnumDef {
@@ -791,17 +819,16 @@ impl<'a> Lowerer<'a> {
     }
 
     /// An element (SPEC 10.1). Each prop is the value given, else the built-in default, else a call of the default of a
-    /// component prop. The props are in label order, the order of a component's props record.
+    /// component prop. The props are in label order, the order of a component's props record. Children keep their order.
     fn element(&mut self, e: &AExpr, entries: &[ElementEntry]) -> ExprKind {
         let span = self.span(&e.span);
         let target = self.model.res[e.id.0 as usize].clone();
         // The names of the props of the target: a bare name is one of them, or else a child (sema decides the same).
         let prop_names: Vec<String> = match &target {
-            Some(Res::Element(ElementRef::Text)) => ["text", "color", "size"].map(String::from).to_vec(),
-            Some(Res::Element(ElementRef::Row)) => ["spacing", "padding"].map(String::from).to_vec(),
             Some(Res::Element(ElementRef::Component(global))) => {
                 self.props[global].iter().map(|(name, _)| name.to_string()).collect()
             }
+            Some(Res::Element(builtin)) => self.builtin_props(*builtin).into_iter().map(|(name, _, _)| name.to_string()).collect(),
             _ => Vec::new(),
         };
         let mut given: Vec<(Rc<str>, Expr)> = Vec::new();
@@ -811,9 +838,9 @@ impl<'a> Lowerer<'a> {
                 ElementEntry::Prop(field) => given.push((label(&field.name.name), self.expr(&field.value))),
                 ElementEntry::Bare(expr) => match &expr.kind {
                     AKind::Name(name) if prop_names.contains(name) => given.push((label(name), self.expr(expr))),
-                    _ => children.push(self.expr(expr)),
+                    _ => children.push(self.child(entry)),
                 },
-                ElementEntry::Child(child) => children.push(self.expr(child)),
+                _ => children.push(self.child(entry)),
             }
         }
         let literal = |ty: Ty, kind: ExprKind| Expr {
@@ -822,42 +849,166 @@ impl<'a> Lowerer<'a> {
             kind,
         };
         let (kind, mut props) = match target {
-            Some(Res::Element(ElementRef::Text)) => {
-                let defaults = [
-                    (label("text"), Ty::Str, None),
-                    (label("color"), Ty::Color, Some(ExprKind::Color(TEXT_COLOR))),
-                    (label("size"), Ty::Length, Some(ExprKind::Length(TEXT_SIZE))),
-                ];
-                (ElementKind::Text, builtin_props(&mut given, &defaults, &literal))
-            }
-            Some(Res::Element(ElementRef::Row)) => {
-                let defaults = [
-                    (label("spacing"), Ty::Length, Some(ExprKind::Length(0.0))),
-                    (label("padding"), Ty::Length, Some(ExprKind::Length(0.0))),
-                ];
-                (ElementKind::Row, builtin_props(&mut given, &defaults, &literal))
-            }
             Some(Res::Element(ElementRef::Component(global))) => {
+                // The props given. A prop left out takes its default when the instance is built (ADR 0023), so a panic in
+                // the default belongs to this component. Sema reports a required prop that is not set (E0305).
                 let table = self.props;
                 let mut props = Vec::new();
-                for (name, default) in &table[&global] {
-                    let value = match take_prop(&mut given, name) {
-                        Some(value) => value,
-                        None => {
-                            // Sema reports a required prop that is not set (E0305), so an unset prop has a default.
-                            let (function, ty) = default.clone().expect("an unset prop has a default");
-                            let callee = literal(Ty::Fn(Vec::new(), Box::new(ty.clone())), ExprKind::Function(function));
-                            literal(ty, ExprKind::Call { callee: Box::new(callee), args: Vec::new() })
-                        }
-                    };
-                    props.push((name.clone(), value));
+                for (name, _) in &table[&global] {
+                    if let Some(value) = take_prop(&mut given, name) {
+                        props.push((name.clone(), value));
+                    }
                 }
                 (ElementKind::Component(global), props)
+            }
+            Some(Res::Element(builtin)) => {
+                let kind = match builtin {
+                    ElementRef::Text => ElementKind::Text,
+                    ElementRef::Row => ElementKind::Row,
+                    ElementRef::Column => ElementKind::Column,
+                    ElementRef::Box => ElementKind::Box,
+                    ElementRef::Button => ElementKind::Button,
+                    ElementRef::Component(_) => unreachable!("a component is handled above"),
+                };
+                let mut props = Vec::new();
+                for (name, ty, fill) in self.builtin_props(builtin) {
+                    let value = match (take_prop(&mut given, name), fill) {
+                        (Some(value), _) => Some(value),
+                        (None, Fill::Default(default)) => Some(literal(ty, default)),
+                        (None, Fill::Optional) => None,
+                        // Sema reports a required prop that is not set (E0305).
+                        (None, Fill::Required) => unreachable!("sema reports a missing required prop (E0305)"),
+                    };
+                    if let Some(value) = value {
+                        props.push((label(name), value));
+                    }
+                }
+                (kind, props)
             }
             _ => unreachable!("sema resolves every element of a checked package"),
         };
         props.sort_by(|a, b| a.0.cmp(&b.0));
         ExprKind::Element { kind, props, children }
+    }
+
+    /// A child of an element: an element expression, or control flow of children (SPEC 4, 10.1). Not a property.
+    fn child(&mut self, entry: &ElementEntry) -> Child {
+        match entry {
+            ElementEntry::Prop(_) => unreachable!("a property is given to its element, not a child"),
+            ElementEntry::Bare(x) | ElementEntry::Child(x) => Child::One(self.expr(x)),
+            ElementEntry::If { branches, otherwise } => {
+                let branches = branches
+                    .iter()
+                    .map(|(cond, body)| {
+                        let cond = self.expr(cond);
+                        (cond, body.iter().map(|x| self.child(x)).collect())
+                    })
+                    .collect();
+                let otherwise = otherwise.iter().flatten().map(|x| self.child(x)).collect();
+                Child::If { branches, otherwise }
+            }
+            ElementEntry::For { pattern, iter, key, body } => {
+                // As for a `for` statement, the iterable is lowered before the pattern binds; the key sees the names of the loop.
+                let iter = self.expr(iter);
+                let pat = self.match_pat(pattern);
+                let key_span = self.span(&key.span);
+                let key = self.expr(key);
+                Child::For {
+                    pat,
+                    iter: Box::new(iter),
+                    key: Box::new(key),
+                    key_span,
+                    body: body.iter().map(|x| self.child(x)).collect(),
+                }
+            }
+            ElementEntry::Match { scrutinee, arms } => {
+                let scrutinee = self.expr(scrutinee);
+                let arms = arms
+                    .iter()
+                    .map(|arm| {
+                        let pat = self.match_pat(&arm.pattern);
+                        let guard = arm.guard.as_ref().map(|g| self.expr(g));
+                        ChildArm {
+                            pat,
+                            guard,
+                            body: self.child(&arm.body),
+                        }
+                    })
+                    .collect();
+                Child::Match {
+                    scrutinee: Box::new(scrutinee),
+                    arms,
+                }
+            }
+        }
+    }
+
+    /// The props of a built-in element (SPEC 10.1), in declaration order: its type and how each is filled in.
+    fn builtin_props(&self, target: ElementRef) -> Vec<(&'static str, Ty, Fill)> {
+        let text_color = Fill::Default(ExprKind::Color(TEXT_COLOR));
+        let length = |x: f64| Fill::Default(ExprKind::Length(x));
+        let mut props = match target {
+            ElementRef::Text => vec![
+                ("text", Ty::Str, Fill::Required),
+                ("color", Ty::Color, text_color),
+                ("size", Ty::Length, length(TEXT_SIZE)),
+            ],
+            ElementRef::Button => vec![
+                ("text", Ty::Str, Fill::Required),
+                ("active", Ty::Bool, Fill::Default(ExprKind::Bool(false))),
+                ("on_click", Ty::Fn(Vec::new(), Box::new(Ty::Unit)), Fill::Optional),
+                ("color", Ty::Color, Fill::Default(ExprKind::Color(BUTTON_COLOR))),
+                ("background", Ty::Color, Fill::Default(ExprKind::Color(BUTTON_BACKGROUND))),
+                ("active_background", Ty::Color, Fill::Default(ExprKind::Color(BUTTON_ACTIVE))),
+                ("padding", Ty::Length, length(BUTTON_PADDING)),
+                ("radius", Ty::Length, length(BUTTON_RADIUS)),
+                ("size", Ty::Length, length(TEXT_SIZE)),
+            ],
+            ElementRef::Row => vec![
+                ("spacing", Ty::Length, length(0.0)),
+                ("padding", Ty::Length, length(0.0)),
+                ("align", self.align_ty(), Fill::Default(self.align_variant("Center"))),
+            ],
+            ElementRef::Column => vec![
+                ("spacing", Ty::Length, length(0.0)),
+                ("padding", Ty::Length, length(0.0)),
+                ("align", self.align_ty(), Fill::Default(self.align_variant("Start"))),
+            ],
+            ElementRef::Box => vec![
+                ("padding", Ty::Length, length(0.0)),
+                ("background", Ty::Color, Fill::Default(ExprKind::Color([0, 0, 0, 0]))),
+                ("radius", Ty::Length, length(0.0)),
+                ("align", self.align_ty(), Fill::Default(self.align_variant("Start"))),
+            ],
+            ElementRef::Component(_) => unreachable!("a component's props are its own"),
+        };
+        props.push(("width", Ty::Length, Fill::Optional));
+        props.push(("height", Ty::Length, Fill::Optional));
+        props
+    }
+
+    /// The type `Align` of the prelude (SPEC 10.1).
+    fn align_ty(&self) -> Ty {
+        let (_, global) = self.enums.prelude_enum("Align");
+        Ty::Enum {
+            id: global,
+            name: "Align".into(),
+            args: Vec::new(),
+        }
+    }
+
+    /// A variant of the prelude's `Align`, as a value.
+    fn align_variant(&self, variant: &str) -> ExprKind {
+        let (index, _) = self.enums.prelude_enum("Align");
+        let tag = self.enums.names[index]
+            .iter()
+            .position(|name| name == variant)
+            .expect("the prelude's Align has the variant");
+        ExprKind::Variant {
+            enum_id: index,
+            tag,
+            args: Vec::new(),
+        }
     }
 
     fn expr(&mut self, e: &AExpr) -> Expr {
@@ -1032,20 +1183,3 @@ fn take_prop(given: &mut Vec<(Rc<str>, Expr)>, name: &str) -> Option<Expr> {
     Some(given.remove(at).1)
 }
 
-/// The props of a built-in element: each prop is the value given, else its default literal. A prop without a default
-/// must be given; sema reports it otherwise.
-fn builtin_props(
-    given: &mut Vec<(Rc<str>, Expr)>,
-    defaults: &[(Rc<str>, Ty, Option<ExprKind>)],
-    literal: &dyn Fn(Ty, ExprKind) -> Expr,
-) -> Vec<(Rc<str>, Expr)> {
-    let mut props = Vec::new();
-    for (name, ty, default) in defaults {
-        let value = match take_prop(given, name) {
-            Some(value) => value,
-            None => literal(ty.clone(), default.clone().expect("sema reports a missing required prop (E0305)")),
-        };
-        props.push((name.clone(), value));
-    }
-    props
-}

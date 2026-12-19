@@ -241,6 +241,10 @@ fn render_command(args: &[String]) -> ExitCode {
             ExitCode::from(101)
         }
         RenderOutcome::Rendered(rendered) => {
+            // A component that panicked is an error node in the output; the panic is still reported (ADR 0023).
+            for panic in &rendered.panics {
+                print_panic(panic, json);
+            }
             let scene_path = std::path::Path::new(&out).with_extension("json");
             let scene_text = serde_json::to_string_pretty(&rendered.scene).expect("the scene is JSON") + "\n";
             let written = std::fs::write(&out, &rendered.png).and_then(|_| std::fs::write(&scene_path, scene_text));

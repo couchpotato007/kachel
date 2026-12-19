@@ -1,0 +1,2 @@
+panic[E0502]: division by zero
+  at Boom (main.kl:2:19)

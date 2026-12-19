@@ -1,0 +1,15 @@
+component Bad({on = 1, mode = 2})
+  Row {
+    if on then
+      Text { text = "a" },
+    end,
+    for x in [1.5] key x do
+      Text { text = "b" },
+    end,
+    match mode
+      1 => Text { text = "one" }
+    end,
+    Button { text = "c", on_click = fn() () end },
+    Button { text = "d", Text { text = "x" } },
+  }
+end

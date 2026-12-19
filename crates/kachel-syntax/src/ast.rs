@@ -440,9 +440,10 @@ pub enum ExprKind {
         ret: Option<TypeExpr>,
         body: Block,
     },
-    /// `Name { entries }`: an element (SPEC 10.1), of type `Element`. The name is a built-in element or a component of
-    /// the package.
+    /// `[pkg.]Name { entries }`: an element (SPEC 10.1), of type `Element`. The name is a built-in element, a component
+    /// of the package, or with `pkg` a `pub` component of the imported package `pkg`.
     Element {
+        qual: Option<Ident>,
         name: Ident,
         entries: Vec<ElementEntry>,
     },
@@ -456,6 +457,33 @@ pub enum ElementEntry {
     Prop(FieldInit),
     Bare(Expr),
     Child(Expr),
+    /// `if c then entries (elseif c then entries)* [else entries] end` (SPEC 4): the entries of the first branch whose
+    /// condition holds, none if no branch does.
+    If {
+        branches: Vec<(Expr, Vec<ElementEntry>)>,
+        otherwise: Option<Vec<ElementEntry>>,
+    },
+    /// `for pattern in iter key key do entries end` (SPEC 4): the entries for each item of `iter`. `key` gives each
+    /// item an identity that must differ from the others.
+    For {
+        pattern: Pattern,
+        iter: Box<Expr>,
+        key: Box<Expr>,
+        body: Vec<ElementEntry>,
+    },
+    /// `match scrutinee (pattern [if guard] => entry)+ end` (SPEC 4): the entry of the first arm that matches.
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<ElementArm>,
+    },
+}
+
+/// One arm of a `match` in an element: `pattern [if guard] => entry`. Its body is one entry, which is never a property.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ElementArm {
+    pub pattern: Pattern,
+    pub guard: Option<Expr>,
+    pub body: ElementEntry,
 }
 
 /// One arm of a `match`: `pattern [if guard] => body`. The arm's bindings are in scope in the guard and the body.

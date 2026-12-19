@@ -1,0 +1,11 @@
+component Boom({n = 0})
+  Text { text = "{10 / n}" }
+end
+
+component Mixed()
+  Row { spacing = 8px,
+    Text { text = "left" },
+    Boom { n = 0 },
+    Text { text = "right" },
+  }
+end

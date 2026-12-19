@@ -61,7 +61,44 @@ pub struct Prop {
 pub enum ElementKind {
     Text,
     Row,
+    Column,
+    Box,
+    Button,
     Component(FnId),
+}
+
+/// One child of an element, in order (SPEC 10.1). Control flow yields the children of the branch, item or arm it takes.
+#[derive(Debug, Clone)]
+pub enum Child {
+    /// An element expression: one child.
+    One(Expr),
+    /// `if`: the children of the first branch whose condition holds, else `otherwise`.
+    If {
+        branches: Vec<(Expr, Vec<Child>)>,
+        otherwise: Vec<Child>,
+    },
+    /// `for`: `pat` binds each item of `iter` in turn, and `body` gives its children. `key` must be different for each
+    /// item (E0508 otherwise); `key_span` is where it is.
+    For {
+        pat: MatchPat,
+        iter: Box<Expr>,
+        key: Box<Expr>,
+        key_span: Span,
+        body: Vec<Child>,
+    },
+    /// `match`: the child of the first arm whose pattern matches and whose guard holds.
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<ChildArm>,
+    },
+}
+
+/// One arm of a `match` in an element: its pattern (which binds first), its guard and its child.
+#[derive(Debug, Clone)]
+pub struct ChildArm {
+    pub pat: MatchPat,
+    pub guard: Option<Expr>,
+    pub body: Child,
 }
 
 /// One `test` block: its name, its location, and the function that runs its body (no parameters).
@@ -225,7 +262,7 @@ pub enum ExprKind {
     Element {
         kind: ElementKind,
         props: Vec<(Rc<str>, Expr)>,
-        children: Vec<Expr>,
+        children: Vec<Child>,
     },
 }
 

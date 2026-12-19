@@ -2,7 +2,7 @@
 //! the bundled font. Positions and sizes are logical pixels; the painter multiplies them by its scale when it draws.
 
 use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Wrap};
-use tiny_skia::{Color as SkColor, Paint, Pixmap, Rect, Transform};
+use tiny_skia::{Color as SkColor, FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
 
 use crate::FONT_FAMILY;
 
@@ -76,6 +76,40 @@ impl<'a> Painter<'a> {
                 pixmap.fill_rect(rect, &paint, Transform::identity(), None);
             }
         });
+    }
+
+    /// The width and height of one line of `text` at `size`, in logical pixels (as `text_size`).
+    pub fn measure(&mut self, text: &str, size: f32) -> (f32, f32) {
+        text_size(self.fs, text, size)
+    }
+
+    /// Fills the rectangle at (`x`, `y`) of `w` by `h` logical pixels with `color` (straight RGBA). Its corners are
+    /// rounded with `radius`, at most half the smaller side.
+    pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: [u8; 4]) {
+        let scale = self.scale;
+        let r = radius.clamp(0.0, (w.min(h) / 2.0).max(0.0)) * scale;
+        let (l, t) = (x * scale, y * scale);
+        let (rt, b) = ((x + w) * scale, (y + h) * scale);
+        let mut path = PathBuilder::new();
+        path.move_to(l + r, t);
+        path.line_to(rt - r, t);
+        path.quad_to(rt, t, rt, t + r);
+        path.line_to(rt, b - r);
+        path.quad_to(rt, b, rt - r, b);
+        path.line_to(l + r, b);
+        path.quad_to(l, b, l, b - r);
+        path.line_to(l, t + r);
+        path.quad_to(l, t, l + r, t);
+        path.close();
+        let Some(path) = path.finish() else {
+            return;
+        };
+        let [r, g, b, a] = color;
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(r, g, b, a);
+        paint.anti_alias = true;
+        self.pixmap
+            .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
     }
 
     /// The painted pixmap (premultiplied RGBA8).
