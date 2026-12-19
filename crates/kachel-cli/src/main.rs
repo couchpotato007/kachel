@@ -1,8 +1,8 @@
-//! The `kachel` command line: `kachel check [--json] PATH...`, `kachel run [--json] PATH` and
-//! `kachel explain CODE`.
+//! The `kachel` command line: `kachel check [--json] PATH...`, `kachel run [--json] PATH`,
+//! `kachel annotate [--pub] [--dry-run] [--json] PATH` and `kachel explain CODE`.
 
 use kachel_diag::registry;
-use kachel_diag::{report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Report, Severity};
+use kachel_diag::{report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Report, Severity};
 use kachel_ir::{lower, run, Panic};
 use kachel_sema::{analyze, Analysis, Arg};
 use serde::Serialize;
@@ -10,13 +10,14 @@ use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] PATH\n       kachel explain CODE\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] PATH\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("check") => check(&args[1..]),
         Some("run") => run_command(&args[1..]),
+        Some("annotate") => annotate(&args[1..]),
         Some("explain") => explain(&args[1..]),
         _ => usage_error(),
     }
@@ -148,6 +149,133 @@ fn run_command(args: &[String]) -> ExitCode {
             ExitCode::from(101)
         }
     }
+}
+
+/// `kachel annotate --dry-run --json` (SPEC 11.1): the edits and the number of functions they annotate.
+#[derive(Serialize)]
+struct AnnotateOut {
+    edits: Vec<Edit>,
+    functions: usize,
+}
+
+/// One insertion of `kachel annotate`: where it goes, and the file it writes to.
+struct Insertion {
+    /// The package and file index of the file in the analysis.
+    file: (usize, usize),
+    offset: usize,
+    text: String,
+}
+
+/// `kachel annotate [--pub] [--dry-run] [--json] PATH` (SPEC 11.1): inserts the inferred signature of every
+/// function that lacks a parameter or return annotation. The package must have no errors; then nothing is
+/// written if `--dry-run` is given.
+fn annotate(args: &[String]) -> ExitCode {
+    let mut pub_only = false;
+    let mut dry_run = false;
+    let mut json = false;
+    let mut paths = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--pub" => pub_only = true,
+            "--dry-run" => dry_run = true,
+            "--json" => json = true,
+            flag if flag.starts_with("--") => return usage_error(),
+            path => paths.push(path),
+        }
+    }
+    let [path] = paths.as_slice() else {
+        return usage_error();
+    };
+
+    let mut report = Report {
+        diagnostics: Vec::new(),
+        files_checked: 0,
+    };
+    let mut analysis = match analyse(&[path], &mut report) {
+        Ok(analysis) => analysis,
+        Err(code) => return code,
+    };
+    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    report.files_checked = analysis.files_checked;
+    if report.has_errors() {
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
+
+    let mut insertions = Vec::new();
+    let mut functions = 0;
+    for (p, package) in analysis.packages.iter().enumerate().filter(|(_, p)| p.owned) {
+        for annotation in &package.annotations {
+            if pub_only && !annotation.public {
+                continue;
+            }
+            functions += 1;
+            for (offset, text) in &annotation.edits {
+                insertions.push(Insertion {
+                    file: (p, annotation.file),
+                    offset: *offset,
+                    text: text.clone(),
+                });
+            }
+        }
+    }
+    // Edits are reported in file order, then position order; insertions at one offset keep their order.
+    insertions.sort_by_key(|i| {
+        let file = &analysis.packages[i.file.0].files[i.file.1].path;
+        (file.clone(), i.offset)
+    });
+    let file_count = {
+        let mut files: Vec<(usize, usize)> = insertions.iter().map(|i| i.file).collect();
+        files.dedup();
+        files.len()
+    };
+
+    if dry_run {
+        let edits: Vec<Edit> = insertions
+            .iter()
+            .map(|i| {
+                let file = &analysis.packages[i.file.0].files[i.file.1];
+                Edit {
+                    file: file.path.clone(),
+                    span: span_of(&file.text, i.offset..i.offset),
+                    text: i.text.clone(),
+                }
+            })
+            .collect();
+        if json {
+            println!("{}", to_json_line(&AnnotateOut { edits, functions }));
+        } else {
+            for edit in &edits {
+                println!(
+                    "{}:{}:{}: insert {:?}",
+                    edit.file, edit.span.start.line, edit.span.start.col, edit.text
+                );
+            }
+            println!("would annotate {functions} functions in {file_count} files");
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    // Write each file once, with its insertions applied from the start (offsets are of the analysed text).
+    let mut files: Vec<(usize, usize)> = insertions.iter().map(|i| i.file).collect();
+    files.dedup();
+    for (p, f) in files {
+        let file = &analysis.packages[p].files[f];
+        let mut out = String::new();
+        let mut last = 0;
+        for insertion in insertions.iter().filter(|i| i.file == (p, f)) {
+            out.push_str(&file.text[last..insertion.offset]);
+            out.push_str(&insertion.text);
+            last = insertion.offset;
+        }
+        out.push_str(&file.text[last..]);
+        if let Err(e) = std::fs::write(&file.disk_path, out) {
+            eprintln!("kachel: {}: {e}", file.path);
+            return ExitCode::from(1);
+        }
+    }
+    println!("annotated {functions} functions in {file_count} files");
+    ExitCode::SUCCESS
 }
 
 #[derive(Serialize)]
