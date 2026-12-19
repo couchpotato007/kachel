@@ -1157,36 +1157,30 @@ A panic in a callback is reported and aborts only that callback; the exit code i
 
 ## Processes (`std/proc`)
 
-A command is an argv array; `["sh", "-c", s]` runs a shell line, and there is no shell string (SPEC 9.3, ADR 0026).
-- `proc.Options = {stdin: string, env: [(string, string)], cwd: string}`; `proc.defaults` has empty stdin, no extra
-  environment and an empty cwd (the current directory). Write `{proc.defaults with cwd = "/tmp"}`.
-- `proc.Output = {stdout: string, stderr: string, status: int}`: `status` is the exit code, or `-N` for signal N. A
-  non-zero status is still `Ok`.
-- `proc.run(argv, opts): Async[Result[Output, string]]`: a source, `Pending` until the process exits; it starts when first read.
-- `proc.spawn(argv, opts, callback): ()`: an action; the callback runs as a handler with the result. Not in a binding (E0510).
-- `proc.lines(argv, opts, keep): [string]`: a source of the last `keep` stdout lines. When the process exits it starts
-  again after 1s, doubling up to 30s; the delay is 1s again after a run of 10s. An empty argv panics (E0512).
-- `Err` for a missing program (`proc: NAME: OS error`), an empty argv (`proc: empty command`) or output that is not
-  UTF-8 (one-shot runs only; lines are decoded lossily).
+A command is an argv array, never a shell string (`["sh", "-c", s]` runs a shell line; SPEC 9.3, ADR 0026).
+- `proc.Options = {stdin, env: [(string, string)], cwd}`; `proc.defaults` is empty stdin, no extra env, the current dir.
+- `proc.Output = {stdout, stderr, status}`: `status` is the exit code, or `-N` for signal N; a non-zero status is `Ok`.
+- `proc.run(argv, opts): Async[Result[Output, string]]`: a source, `Pending` until the process exits.
+- `proc.spawn(argv, opts, callback): ()`: an action; the callback runs as a handler. Not in a binding (E0510).
+- `proc.lines(argv, opts, keep): [string]`: the last `keep` stdout lines; an exited process restarts after 1s, doubling
+  to 30s. An empty argv panics (E0512).
+- `Err`: `proc: NAME: OS error` (missing program), `proc: empty command`, or non-UTF-8 output (one-shot runs).
 
 ```kachel run
 import "std/proc"
-import "std/result"
 
 pub fn main()
-  proc.spawn(["echo", "hi"], proc.defaults, fn(r) print(result.is_ok(r)) end)
+  proc.spawn(["echo", "hi"], proc.defaults, fn(r) print("done") end)
   print("started")
 end
 ```
 
 ```output
 started
-true
+done
 ```
 
-A run ends when no process runs and no timer is pending; a `lines` source keeps it running until its owner is gone. With
-`--fake time`, the clock waits while a child runs, so the output does not depend on how fast the process is. Children
-still running at the end of the run are killed.
+Under `--fake time` the clock waits while a child runs; children still running at the end are killed.
 
 ## Queries (`kachel query`)
 
