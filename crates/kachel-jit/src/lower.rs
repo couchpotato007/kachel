@@ -30,6 +30,8 @@ pub(crate) struct Product {
     pub inits: Vec<(usize, *const u8)>,
     /// The shim of each entry point (initializers and given entries).
     pub shims: HashMap<FnId, *const u8>,
+    /// The Kachel name and the Cranelift IR text of each compiled function, in the order they were compiled (shims excluded).
+    pub clif: Vec<(String, String)>,
 }
 
 /// A declared Kachel function: its Cranelift id and the Kachel types of its parameters and result.
@@ -48,6 +50,8 @@ struct Unit<'p> {
     tables: Tables,
     funcs: HashMap<FnId, Declared>,
     pending: Vec<FnId>,
+    /// The Kachel name and the CLIF text of each compiled function, in compile order (see `Product::clif`).
+    clif: Vec<(String, String)>,
     panic_fn: FuncId,
     push_frame_fn: FuncId,
     print_int_fn: FuncId,
@@ -97,6 +101,7 @@ pub(crate) fn compile(program: &Program, entries: &[FnId]) -> Result<Product, Ji
         tables: unit.tables,
         inits,
         shims,
+        clif: unit.clif,
     })
 }
 
@@ -126,6 +131,7 @@ impl<'p> Unit<'p> {
             tables: Tables::default(),
             funcs: HashMap::new(),
             pending: Vec::new(),
+            clif: Vec::new(),
             panic_fn,
             push_frame_fn,
             print_int_fn,
@@ -199,6 +205,8 @@ impl<'p> Unit<'p> {
             let compiler = FnCompiler::start(self, builder, function, &declared)?;
             compiler.body(function, &declared)?;
         }
+        // The CLIF text is taken before the context is compiled, which optimizes it in place.
+        self.clif.push((function.name.clone(), cl.func.to_string()));
         self.module
             .define_function(declared.id, &mut cl)
             .unwrap_or_else(|e| panic!("the JIT cannot compile {}: {e}", function.name));

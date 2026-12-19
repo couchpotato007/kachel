@@ -39,6 +39,27 @@ pub fn run_entry(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<
     compiled.run(entry, out).map_err(JitError::Panic)
 }
 
+/// A compiled Kachel function as `dump_clif` returns it: its name as panic stack frames show it, and its Cranelift IR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClifFunction {
+    pub name: String,
+    /// The Cranelift IR text of the function, as Cranelift prints it before it is compiled.
+    pub clif: String,
+}
+
+/// The Cranelift IR of the program, for `kachel dump` (ADR 0041). It compiles what `Compiled::compile` compiles for
+/// `main` (the initializers and the functions they reach) and returns each compiled Kachel function, in the order the
+/// JIT compiles them. The shims are not included. A program without `main` has no functions. Nothing runs.
+pub fn dump_clif(program: &Program) -> Result<Vec<ClifFunction>, JitError> {
+    let entries: Vec<FnId> = program.main.into_iter().collect();
+    let product = lower::compile(program, &entries)?;
+    Ok(product
+        .clif
+        .into_iter()
+        .map(|(name, clif)| ClifFunction { name, clif })
+        .collect())
+}
+
 /// A compiled program: the initializers and every function reached from them and from the entries given to `compile`.
 pub struct Compiled {
     /// Owns the machine code; the shims below point into it.
@@ -293,6 +314,36 @@ mod tests {
         let panic = agree(&program(vec![function("main", 0, Ty::Unit, main)], 0)).expect_err("division by zero");
         assert_eq!(panic.code, "E0502");
         assert_eq!(panic.message, "division by zero");
+    }
+
+    #[test]
+    fn dump_lists_the_compiled_functions_in_compile_order_with_their_clif() {
+        // fn big(n) = i64::MAX + n; main prints big(1): main is compiled first, then the callee it reaches.
+        let add = binary(
+            BinOp::Add,
+            Ty::Int,
+            int(i64::MAX),
+            expr(Ty::Int, ExprKind::Local(0)),
+        );
+        let main = block(vec![Stmt::Expr(print(call(1, Ty::Int, vec![int(1)])))], None);
+        let functions = vec![function("main", 0, Ty::Unit, main), function("big", 1, Ty::Int, add)];
+        let dumped = dump_clif(&program(functions, 0)).expect("the program compiles");
+        let names: Vec<&str> = dumped.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["main", "big"], "the Kachel names, in the order the JIT compiles them");
+        for function in &dumped {
+            assert!(function.clif.starts_with("function "), "{} has CLIF text: {}", function.name, function.clif);
+        }
+        assert!(dumped[1].clif.contains("sadd_overflow"), "the addition of `big` checks overflow: {}", dumped[1].clif);
+    }
+
+    #[test]
+    fn dump_refuses_an_unsupported_construct_like_run() {
+        let text = expr(Ty::Str, ExprKind::Str(Vec::new()));
+        let main = block(vec![Stmt::Expr(print(text))], None);
+        match dump_clif(&program(vec![function("main", 0, Ty::Unit, main)], 0)) {
+            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("string"), "{what}"),
+            other => panic!("expected an unsupported construct, got {other:?}"),
+        }
     }
 
     #[test]
