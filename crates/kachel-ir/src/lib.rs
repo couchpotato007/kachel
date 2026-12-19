@@ -4,6 +4,7 @@ mod interp;
 mod json;
 mod lower;
 mod re;
+pub mod signal;
 
 use std::rc::Rc;
 
