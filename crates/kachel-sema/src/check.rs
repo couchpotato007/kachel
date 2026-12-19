@@ -7,7 +7,7 @@ use crate::exhaust::{self, Pat, Sig, BOOL};
 use crate::load::SourceFile;
 use crate::nodes::{visit_item, visit_test, Node};
 use crate::types::Ty;
-use crate::{Annotation, Builtin, ItemText, Model, Res, Texts};
+use crate::{Annotation, Builtin, ItemText, JsonEnum, JsonSchema, JsonShape, Model, Res, Texts};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_syntax::ast::*;
 use std::collections::HashMap;
@@ -61,6 +61,8 @@ pub(crate) struct IntrinsicIn {
     pub global: usize,
     /// Whether importing packages can use the intrinsic (`pub` in the table).
     pub public: bool,
+    /// Whether the intrinsic is `json.decode`: its calls need the type they expect (ADR 0020).
+    pub decode: bool,
 }
 
 /// What an importing package can see of a checked package: its files (for labels in them) and its
@@ -180,6 +182,8 @@ pub(crate) struct Named {
     /// Where the item's keyword starts (where `pub ` is inserted in a fix).
     pub item_start: usize,
     pub scheme: Scheme,
+    /// Whether the name is `json.decode` (see `IntrinsicIn::decode`).
+    pub decode: bool,
     /// A top-level let that the value restriction kept monomorphic: its variables are not generalised.
     /// Every importing package shares one instance of them, so one use fixes the type for all.
     pub shared: bool,
@@ -251,6 +255,9 @@ enum Constraint {
     /// Nothing asks for `hash` before `Map` (M1 ticket #11) does.
     #[allow(dead_code)]
     Hash,
+    /// `serde` (M2 ticket #22, ADR 0020): the values `std/json` can encode and decode. No function, no range,
+    /// and a map only with string keys.
+    Serde,
     /// Internal, not nameable in `where` (M2, ADR 0019): the argument of `float(x)`, an `int`, `Length` or
     /// `Duration`. It is printed as the list of those types.
     Conv,
@@ -263,6 +270,7 @@ impl Constraint {
             Constraint::Eq => "eq",
             Constraint::Ord => "ord",
             Constraint::Hash => "hash",
+            Constraint::Serde => "serde",
             Constraint::Conv => "int, Length or Duration",
         }
     }
@@ -276,6 +284,7 @@ fn scalar_holds(constraint: Constraint, t: &Ty) -> bool {
         Constraint::Eq => true,
         Constraint::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Str | Ty::Bool),
         Constraint::Hash => !matches!(t, Ty::Float | Ty::Length),
+        Constraint::Serde => true,
         Constraint::Conv => matches!(t, Ty::Int | Ty::Length | Ty::Duration),
     }
 }
@@ -442,6 +451,23 @@ fn name_span(item: &Item) -> Range<usize> {
     }
 }
 
+/// Whether a type still has a variable (a type that is not known yet, or a variable of a scheme).
+fn has_var(t: &Ty) -> bool {
+    match t {
+        Ty::Var(_) => true,
+        Ty::Fn(params, ret) => params.iter().any(has_var) || has_var(ret),
+        Ty::Tuple(items) => items.iter().any(has_var),
+        Ty::Record(fields, tail) => tail.is_some() || fields.iter().any(|(_, t)| has_var(t)),
+        Ty::Enum { args, .. } => args.iter().any(has_var),
+        Ty::Alias { args, ty, .. } => args.iter().any(has_var) || has_var(ty),
+        Ty::Array(item) => has_var(item),
+        Ty::Map(k, v) => has_var(k) || has_var(v),
+        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range => {
+            false
+        }
+    }
+}
+
 /// The type without aliases: the type an alias stands for, everywhere inside (for the IR and the model).
 pub(crate) fn unalias(t: &Ty) -> Ty {
     match t {
@@ -467,6 +493,7 @@ fn constraint_of(name: &str) -> Option<Constraint> {
         "eq" => Some(Constraint::Eq),
         "ord" => Some(Constraint::Ord),
         "hash" => Some(Constraint::Hash),
+        "serde" => Some(Constraint::Serde),
         _ => None,
     }
 }
@@ -681,6 +708,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         item_where: vec![None; n],
         fully: vec![false; n],
         pat_tys: HashMap::new(),
+        calling: None,
+        decode_calls: Vec::new(),
     };
     let schemes: Vec<Scheme> = input.intrinsics.iter().map(|i| c.intrinsic_scheme(&i.sig, &i.wheres)).collect();
     c.intrinsic_schemes = schemes;
@@ -703,6 +732,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
             c.check_test(f, test);
         }
     }
+    let json = c.json_schemas();
     // E0317 is reported only when the package has no other error (ADR 0015 point 7). Warnings do not count.
     if !c.diags.iter().any(|d| d.severity == Severity::Error) {
         let ambiguous = std::mem::take(&mut c.ambiguous);
@@ -723,6 +753,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         res: c.res.clone(),
         init_order,
         texts,
+        json,
     };
     PackageOut {
         diags: c.diags,
@@ -1075,6 +1106,10 @@ struct Checker<'a> {
     fully: Vec<bool>,
     /// The type of every pattern that is not a binding, by (file, start, end) of its span (for the queries).
     pat_tys: HashMap<(usize, usize, usize), Ty>,
+    /// The call being checked and its callee (a name): the only place where `json.decode` may appear (E0324).
+    calling: Option<(NodeId, NodeId)>,
+    /// The calls of `json.decode` in this package: the call's node and its span. Checked after inference (E0323).
+    decode_calls: Vec<(NodeId, Range<usize>)>,
 }
 
 impl<'a> Checker<'a> {
@@ -2302,6 +2337,20 @@ impl<'a> Checker<'a> {
         Ty::Fn(ptys, Box::new(rty))
     }
 
+    /// `json.decode` was named at `e`: it must be the callee of a call (E0324), whose type is checked at the end
+    /// of the package (E0323).
+    fn decode_use(&mut self, e: &Expr) {
+        match self.calling {
+            Some((call, callee)) if callee == e.id => self.decode_calls.push((call, e.span.clone())),
+            _ => self.error(
+                "E0324",
+                "json.decode must be called".into(),
+                e.span.clone(),
+                vec![(e.span.clone(), "json.decode is used here as a value".into())],
+            ),
+        }
+    }
+
     /// An enum of the prelude (`Option`, `Result`), by name.
     fn prelude_enum(&self, name: &str) -> Option<EnumExport> {
         self.prelude_export()?.enums.iter().find(|e| e.name == name).cloned()
@@ -2780,6 +2829,18 @@ impl<'a> Checker<'a> {
                 Ty::Map(Box::new(k), Box::new(v))
             }
             TypeKind::Named { qual: None, name, args } if name.name == "Range" && args.is_empty() => Ty::Range,
+            // `Result[a, e]` in a signature of the standard library (`std/json`): the prelude's enum.
+            TypeKind::Named { qual: None, name, args } if name.name == "Result" && args.len() == 2 => {
+                let Some(result) = self.prelude_enum("Result") else {
+                    unreachable!("the prelude declares Result")
+                };
+                let args = args.iter().map(|a| self.intrinsic_ty(a, vars)).collect();
+                Ty::Enum {
+                    id: result.global,
+                    name: result.name.clone(),
+                    args,
+                }
+            }
             _ => ty_of(t),
         }
     }
@@ -2829,6 +2890,9 @@ impl<'a> Checker<'a> {
             }
             Some(Top::Intrinsic(k)) => {
                 self.res[e.id.0 as usize] = Some(Res::Item(self.intrinsics[k].global));
+                if self.intrinsics[k].decode {
+                    self.decode_use(e);
+                }
                 let scheme = self.intrinsic_schemes[k].clone();
                 return self.instantiate(&scheme);
             }
@@ -3031,6 +3095,9 @@ impl<'a> Checker<'a> {
         let global = named.global;
         let shared = named.shared;
         self.res[e.id.0 as usize] = Some(Res::Item(global));
+        if named.decode {
+            self.decode_use(e);
+        }
         if !shared {
             return self.instantiate_foreign(&scheme);
         }
@@ -4028,7 +4095,9 @@ impl<'a> Checker<'a> {
     }
 
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Ty {
+        let saved = self.calling.replace((e.id, callee.id));
         let callee_ty = self.expr(callee);
+        self.calling = saved;
         let arg_tys: Vec<Ty> = args.iter().map(|a| self.expr(a)).collect();
         let origins: Option<Vec<(Range<usize>, &'static str)>> = match &self.res[callee.id.0 as usize] {
             Some(Res::Item(g)) if *g >= self.base && *g - self.base < self.items.len() => {
@@ -4813,6 +4882,8 @@ impl<'a> Checker<'a> {
             };
         }
         match &t {
+            // A function is not data: `serde` reports it as an unsatisfied constraint, not as a comparison (ADR 0020).
+            Ty::Fn(..) if need.constraint == Constraint::Serde => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
             Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Str | Ty::Bool | Ty::Unit => {
                 if scalar_holds(need.constraint, &t) {
@@ -4858,6 +4929,23 @@ impl<'a> Checker<'a> {
             Ty::Map(k, v) => match need.constraint {
                 // A map is neither ordered nor hashable; equality ignores the order of the entries.
                 Constraint::Ord | Constraint::Hash => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+                // JSON object keys are strings, so a serde map has string keys. A variable key becomes a string.
+                Constraint::Serde => {
+                    let (k, v) = ((**k).clone(), (**v).clone());
+                    match self.shallow(&k) {
+                        Ty::Str => {}
+                        Ty::Var(_) => {
+                            let reason = Reason {
+                                span: need.at.clone(),
+                                origin: None,
+                                desc: "this value",
+                            };
+                            self.try_unify(&k, &Ty::Str, &reason)?;
+                        }
+                        _ => return Err(Clash::Unsatisfied(need.clone(), t.clone())),
+                    }
+                    self.constrain(need, &v, active)
+                }
                 _ => {
                     let (k, v) = ((**k).clone(), (**v).clone());
                     self.constrain(need, &k, active)?;
@@ -4865,7 +4953,7 @@ impl<'a> Checker<'a> {
                 }
             },
             Ty::Range => match need.constraint {
-                Constraint::Ord => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+                Constraint::Ord | Constraint::Serde => Err(Clash::Unsatisfied(need.clone(), t.clone())),
                 _ => Ok(()),
             },
             Ty::Var(_) | Ty::Alias { .. } => unreachable!("a variable and an alias are handled above"),
@@ -4899,6 +4987,110 @@ impl<'a> Checker<'a> {
 
     /// The type parameters of the enum `id` (its global id) and the payload types of its variants, in terms of
     /// the parameters. The enum is an own enum of the package or one of an imported package.
+    /// The export of the enum `id` (its global id): an enum of this package or of an imported one.
+    fn enum_export(&self, id: usize) -> Option<EnumExport> {
+        self.own_enums
+            .iter()
+            .find(|e| e.global == id)
+            .cloned()
+            .or_else(|| self.exports.iter().flatten().flat_map(|x| x.enums.iter()).find(|e| e.global == id).cloned())
+    }
+
+    /// The checks of `json.decode` calls, once inference of the package is done (ADR 0020): the type each call
+    /// expects must have no variable left (E0323). The shapes of those types are returned by call.
+    fn json_schemas(&mut self) -> HashMap<NodeId, JsonSchema> {
+        let mut out = HashMap::new();
+        for (call, span) in std::mem::take(&mut self.decode_calls) {
+            let Some(found) = self.types[call.0 as usize].clone() else {
+                continue;
+            };
+            let found = unalias(&self.zonk(&found));
+            let Ty::Enum { args, .. } = &found else {
+                continue;
+            };
+            let decoded = args[0].clone();
+            if has_var(&decoded) {
+                self.error(
+                    "E0323",
+                    "the type decoded by json.decode must be known here; annotate it".into(),
+                    span.clone(),
+                    vec![(span, "the type this call expects is not known".into())],
+                );
+                continue;
+            }
+            let mut enums = Vec::new();
+            let mut memo = Vec::new();
+            let root = self.json_shape(&decoded, &mut enums, &mut memo);
+            out.insert(call, JsonSchema { root, enums });
+        }
+        out
+    }
+
+    /// The JSON shape of a type that has no variable and satisfies `serde`. An enum is entered once per
+    /// instance (`memo`), so a recursive enum refers to itself by index.
+    fn json_shape(&mut self, t: &Ty, enums: &mut Vec<JsonEnum>, memo: &mut Vec<(usize, Vec<Ty>, usize)>) -> JsonShape {
+        match t {
+            Ty::Int => JsonShape::Int,
+            Ty::Float => JsonShape::Float,
+            Ty::Length => JsonShape::Length,
+            Ty::Duration => JsonShape::Duration,
+            Ty::Color => JsonShape::Color,
+            Ty::Bool => JsonShape::Bool,
+            Ty::Str => JsonShape::Str,
+            Ty::Unit => JsonShape::Unit,
+            Ty::Tuple(items) => {
+                JsonShape::Tuple(items.iter().map(|i| self.json_shape(i, enums, memo)).collect())
+            }
+            Ty::Record(fields, _) => JsonShape::Record(
+                fields.iter().map(|(label, ft)| (label.clone(), self.json_shape(ft, enums, memo))).collect(),
+            ),
+            Ty::Array(item) => JsonShape::Array(Box::new(self.json_shape(item, enums, memo))),
+            Ty::Map(_, v) => JsonShape::Map(Box::new(self.json_shape(v, enums, memo))),
+            Ty::Alias { ty, .. } => self.json_shape(ty, enums, memo),
+            Ty::Enum { id, name, args } => {
+                let option = self.prelude_enum("Option").map(|e| e.global);
+                if option == Some(*id) {
+                    return JsonShape::Option(Box::new(self.json_shape(&args[0], enums, memo)));
+                }
+                if let Some((_, _, index)) = memo.iter().find(|(mid, margs, _)| mid == id && margs == args) {
+                    return JsonShape::Enum(*index);
+                }
+                let index = enums.len();
+                enums.push(JsonEnum {
+                    id: *id,
+                    name: name.clone(),
+                    variants: Vec::new(),
+                });
+                memo.push((*id, args.clone(), index));
+                let Some(en) = self.enum_export(*id) else {
+                    unreachable!("an enum type has an export")
+                };
+                let params: Vec<u32> = en
+                    .variants
+                    .first()
+                    .map(|v| v.scheme.vars.iter().map(|(p, _)| *p).collect())
+                    .unwrap_or_default();
+                let map: HashMap<u32, Ty> = params.into_iter().zip(args.iter().cloned()).collect();
+                let mut variants = Vec::new();
+                for v in &en.variants {
+                    let fields = match &v.scheme.ty {
+                        Ty::Fn(fields, _) => fields.clone(),
+                        _ => Vec::new(),
+                    };
+                    let mut shapes = Vec::new();
+                    for field in &fields {
+                        let ft = unalias(&substitute_exported(field, &map));
+                        shapes.push(self.json_shape(&ft, enums, memo));
+                    }
+                    variants.push((v.name.clone(), shapes));
+                }
+                enums[index].variants = variants;
+                JsonShape::Enum(index)
+            }
+            Ty::Fn(..) | Ty::Range | Ty::Var(_) => unreachable!("serde rejects functions, ranges and variables"),
+        }
+    }
+
     fn enum_payloads(&self, id: usize) -> Option<(Vec<u32>, Vec<Vec<Ty>>)> {
         let en = self.own_enums.iter().find(|e| e.global == id).or_else(|| {
             self.exports
@@ -5036,6 +5228,10 @@ impl<'a> Checker<'a> {
             ),
             (Ty::Str, "+=") => (
                 vec!["use `x = x .. y` to concatenate strings".to_string()],
+                vec![],
+            ),
+            _ if need.constraint == Constraint::Serde => (
+                vec!["a JSON value cannot hold a function, a range or a map whose keys are not strings".to_string()],
                 vec![],
             ),
             _ => (vec![], vec![]),
@@ -5385,6 +5581,7 @@ impl<'a> Checker<'a> {
                     vis_span,
                     item_start,
                     scheme,
+                    decode: false,
                     shared,
                 },
             );
@@ -5399,6 +5596,7 @@ impl<'a> Checker<'a> {
                 vis_span: None,
                 item_start: 0,
                 scheme: self.intrinsic_schemes[k].clone(),
+                decode: intrinsic.decode,
                 shared: false,
             });
         }

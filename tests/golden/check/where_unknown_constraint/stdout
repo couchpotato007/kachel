@@ -1,1 +1,1 @@
-main.kl:1:33: error[E0101]: expected a constraint (num, eq, ord, hash or show), found `printable`
+main.kl:1:33: error[E0101]: expected a constraint (num, eq, ord, hash, serde or show), found `printable`

@@ -10,3 +10,4 @@ kachel-sema = { path = "../kachel-sema" }
 kachel-std = { path = "../kachel-std" }
 serde = { version = "1", features = ["derive"] }
 indexmap = { workspace = true }
+serde_json = { version = "1", features = ["preserve_order"] }

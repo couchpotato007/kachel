@@ -9,7 +9,7 @@ pub mod query;
 mod types;
 
 use kachel_diag::{span_of, Diagnostic, Label, Severity};
-use kachel_std::Native;
+use kachel_std::{JsonOp, Native};
 use kachel_syntax::ast::{File, NodeId};
 use std::collections::HashMap;
 use std::io;
@@ -113,6 +113,47 @@ pub struct Model {
     pub init_order: Vec<usize>,
     /// The texts the queries show (`kachel query`), computed once by the checker.
     pub texts: Texts,
+    /// Per `json.decode` call (its node id): the schema of the type the call expects (ADR 0020).
+    pub json: HashMap<NodeId, JsonSchema>,
+}
+
+/// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry
+/// by index, so a recursive enum has a finite schema).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonSchema {
+    pub root: JsonShape,
+    pub enums: Vec<JsonEnum>,
+}
+
+/// The JSON shape of a type that satisfies `serde` (ADR 0020). `Option` is its own shape: `None` is `null`
+/// (and an absent record field), `Some(x)` is `x`. Other enums are externally tagged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JsonShape {
+    Int,
+    Float,
+    Length,
+    Duration,
+    Color,
+    Bool,
+    Str,
+    Unit,
+    Tuple(Vec<JsonShape>),
+    /// A record: its fields sorted by label, as the checker prints them.
+    Record(Vec<(String, JsonShape)>),
+    Array(Box<JsonShape>),
+    /// A map with string keys: a JSON object, in insertion order.
+    Map(Box<JsonShape>),
+    Option(Box<JsonShape>),
+    /// An enum, by its index in `JsonSchema::enums`.
+    Enum(usize),
+}
+
+/// An enum of a decoded type: its global id, its name and its variants by tag, with the shape of each payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonEnum {
+    pub id: usize,
+    pub name: String,
+    pub variants: Vec<(String, Vec<JsonShape>)>,
 }
 
 /// The type texts of one package for the queries (SPEC 11.1): annotation syntax, aliases by name, and the `where`
@@ -284,6 +325,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
                     wheres,
                     global: item_base + item_count + k,
                     public: intr.public,
+                    decode: matches!(intr.native, Native::Json(JsonOp::Decode)),
                 }
             })
             .collect();

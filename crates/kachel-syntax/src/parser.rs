@@ -340,14 +340,10 @@ impl<'a> Parser<'a> {
         self.bump();
         loop {
             let class = self.ident()?;
-            if !matches!(class.name.as_str(), "num" | "eq" | "ord" | "hash" | "show") {
+            if !matches!(class.name.as_str(), "num" | "eq" | "ord" | "hash" | "serde" | "show") {
                 return Err(SyntaxError {
                     code: "E0101",
-                    message: if class.name == "serde" {
-                        "the `serde` constraint is not supported yet".into()
-                    } else {
-                        format!("expected a constraint (num, eq, ord, hash or show), found `{}`", class.name)
-                    },
+                    message: format!("expected a constraint (num, eq, ord, hash, serde or show), found `{}`", class.name),
                     span: class.span.clone(),
                 });
             }

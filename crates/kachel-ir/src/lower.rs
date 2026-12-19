@@ -119,6 +119,8 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
             table.names.push(e.variants.iter().map(|(n, _)| n.clone()).collect());
             program.enums.push(EnumDef {
                 name: e.name.clone(),
+                id: e.global,
+                prelude: pkg.name == kachel_std::PRELUDE_PATH,
                 variants: e.variants.clone(),
             });
         }
@@ -794,6 +796,11 @@ impl<'a> Lowerer<'a> {
                         text: self.text.get(arg.span.clone()).unwrap_or("").into(),
                     }
                 }
+                // `json.decode` is lowered with the type its call expects (ADR 0020); sema recorded that type.
+                _ if self.model.json.contains_key(&e.id) => ExprKind::JsonDecode {
+                    schema: self.model.json[&e.id].clone(),
+                    arg: Box::new(self.expr(&args[0])),
+                },
                 _ => ExprKind::Call {
                     callee: Box::new(self.expr(callee)),
                     args: args.iter().map(|a| self.expr(a)).collect(),

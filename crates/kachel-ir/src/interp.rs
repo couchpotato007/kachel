@@ -411,6 +411,7 @@ impl<'a> Machine<'a> {
             ExprKind::Try { .. } => self.eval_try(e, locals),
             ExprKind::Assert { .. } => self.eval_assert(e, locals),
             ExprKind::Match { .. } => self.eval_match(e, locals),
+            ExprKind::JsonDecode { .. } => self.eval_json_decode(e, locals),
             ExprKind::Block { .. } => self.eval_block(e, locals),
         }
     }
@@ -550,6 +551,17 @@ impl<'a> Machine<'a> {
             })
     }
 
+    /// Evaluates `ExprKind::JsonDecode`, called by `eval` (ADR 0020): the text, decoded to the schema's type.
+    fn eval_json_decode(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::JsonDecode { schema, arg } = &e.kind else {
+            unreachable!("`eval_json_decode` is called for its kind only")
+        };
+        let Value::Str(text) = self.eval(arg, locals)? else {
+            unreachable!("sema checks that json.decode takes a string")
+        };
+        Ok(crate::json::decode(self.program, schema, &text))
+    }
+
     /// Evaluates `ExprKind::Native`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
     /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
     fn eval_native(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
@@ -573,6 +585,10 @@ impl<'a> Machine<'a> {
                         Value::Float(f(&floats))
                     }
                     Native::Map(op) => self.map_op(*op, values),
+                    Native::Json(op) => match op {
+                        kachel_std::JsonOp::Encode => Value::Str(crate::json::encode(self.program, &values[0]).into()),
+                        kachel_std::JsonOp::Decode => unreachable!("json.decode is lowered with the type its call expects"),
+                    },
                     Native::Math(op) => math_op(*op, &values),
                     Native::Str(op) => self.str_op(*op, values, &e.span)?,
                     Native::Array(op) => self.array_op(*op, values, &e.span)?,

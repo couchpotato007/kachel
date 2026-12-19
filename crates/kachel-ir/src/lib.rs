@@ -1,12 +1,13 @@
 //! The typed IR: lowering from the checked model (`lower`) and a tree-walking interpreter (`run`).
 
 mod interp;
+mod json;
 mod lower;
 
 use std::rc::Rc;
 
 pub use interp::{run, Frame, Panic, Value};
-pub use kachel_sema::{Builtin, Ty};
+pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
@@ -45,6 +46,10 @@ pub struct Test {
 #[derive(Debug, Clone)]
 pub struct EnumDef {
     pub name: String,
+    /// The global item id of the enum (sema's identity for it, used by `json.decode`).
+    pub id: usize,
+    /// Whether the enum is declared by the prelude (`Option`, `Result`): `json` treats `Option` specially.
+    pub prelude: bool,
     pub variants: Vec<(String, usize)>,
 }
 
@@ -173,6 +178,11 @@ pub enum ExprKind {
     Assert {
         cond: Box<Expr>,
         text: Rc<str>,
+    },
+    /// `json.decode(arg)` for the type `schema` describes: `Ok(value)` or `Err(message)` (ADR 0020).
+    JsonDecode {
+        schema: JsonSchema,
+        arg: Box<Expr>,
     },
     /// `match`: the first arm whose pattern matches, and whose guard holds, gives the value.
     Match {

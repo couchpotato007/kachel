@@ -12,6 +12,17 @@ pub enum Native {
     Str(StrOp),
     Array(ArrayOp),
     Map(MapOp),
+    Json(JsonOp),
+}
+
+/// The operations of `std/json` (M2 ticket #22). `decode` is never run as a function: the checker records the
+/// type of each call, and the call is lowered to a decoding that knows that type (ADR 0020).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonOp {
+    /// `encode(v: a): string where serde a`: the compact JSON text of the value.
+    Encode,
+    /// `decode(s: string): Result[a, string] where serde a`: the value of the type the call expects.
+    Decode,
 }
 
 /// The operations of `std/math` that are not float to float (M1 ticket #13). Wrapping operations use two's
@@ -142,10 +153,30 @@ pub const PACKAGES: &[StdPackage] = &[
         path: "std/result",
         files: &[("result.kl", include_str!("../std/result/result.kl"))],
     },
+    StdPackage {
+        path: "std/json",
+        files: &[("json.kl", include_str!("../std/json/json.kl"))],
+    },
 ];
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "std/json",
+        name: "encode",
+        signature: "fn(a) -> string where serde a",
+        native: Native::Json(JsonOp::Encode),
+        public: true,
+        doc: "The compact JSON text of the value (no whitespace). Records and enums map as described in ADR 0020.",
+    },
+    Intrinsic {
+        package: "std/json",
+        name: "decode",
+        signature: "fn(string) -> Result[a, string] where serde a",
+        native: Native::Json(JsonOp::Decode),
+        public: true,
+        doc: "The value of the type the call expects, or `Err` with the JSON path of the first mismatch.",
+    },
     Intrinsic {
         package: "std/math",
         name: "sqrt",

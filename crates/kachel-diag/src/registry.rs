@@ -1538,6 +1538,59 @@ Corrected: the function returns an `Option`.
     end
 ",
     },
+    CodeInfo {
+        code: "E0323",
+        title: "the type decoded by json.decode must be known",
+        explain: "\
+E0323: the type decoded by json.decode must be known here; annotate it
+
+`json.decode(s)` builds a value of the type the call expects, so the checker needs that type at the call (ADR 0020).
+The type must have no unknown part when the enclosing function is checked. A generic function that decodes into
+its own type variable has no such type: write the concrete type, for example with an annotation of the result
+(`let r: Result[Config, string] = json.decode(s)`).
+
+Wrong: the function does not say what it decodes, so the type is unknown.
+
+    fn parse(s: string)
+      json.decode(s)
+    end
+
+    pub fn main()
+      print(parse(\"1\"))
+    end
+
+Corrected: the call gets a type from its annotation.
+
+    pub fn main()
+      let r: Result[int, string] = json.decode(\"1\")
+      print(r)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0324",
+        title: "json.decode must be called",
+        explain: "\
+E0324: json.decode must be called
+
+`json.decode` is not a function value. Its call is lowered with the type the call expects (ADR 0020), so the name
+must stand in a call: `json.decode(s)`. A reference to it as a value has no type to decode into.
+
+Wrong: `json.decode` is passed on without a call.
+
+    pub fn main()
+      let f = json.decode
+      print(f)
+    end
+
+Corrected: call it where the type is known.
+
+    pub fn main()
+      let r: Result[int, string] = json.decode(\"1\")
+      print(r)
+    end
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.
