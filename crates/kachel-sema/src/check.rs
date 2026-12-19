@@ -99,6 +99,25 @@ fn compound_text(op: BinOp) -> &'static str {
     }
 }
 
+/// The name of a top-level `let` (`_` for a pattern that binds nothing).
+fn let_name(item: &Item) -> String {
+    match item {
+        Item::Let(LetItem {
+            pattern: Pattern::Bind { name, .. },
+            ..
+        }) => name.name.clone(),
+        _ => "_".to_string(),
+    }
+}
+
+/// The state of a top-level let in the initialisation order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visit {
+    New,
+    OnPath,
+    Done,
+}
+
 fn op_text(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
@@ -125,7 +144,8 @@ pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize)
         param_spans: Vec::new(),
         scopes: Vec::new(),
         ret: None,
-        current_let: None,
+        owner: 0,
+        refs: vec![Vec::new(); file.items.len()],
         operands: Vec::new(),
         int_lits: Vec::new(),
     };
@@ -138,6 +158,7 @@ pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize)
     }
     c.default_nums();
     c.check_operands();
+    let init_order = c.order_inits();
     let types = c
         .types
         .iter()
@@ -146,6 +167,7 @@ pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize)
     let model = Model {
         types,
         res: c.res.clone(),
+        init_order,
     };
     (c.diags, model)
 }
@@ -172,8 +194,10 @@ struct Checker<'a> {
     scopes: Vec<Vec<Local>>,
     /// The return type of the function being checked, with the span of its annotation if any.
     ret: Option<(Ty, Option<Range<usize>>)>,
-    /// The index of the top-level `let` being checked, if any.
-    current_let: Option<usize>,
+    /// The index of the top-level item whose body is being checked.
+    owner: usize,
+    /// Per top-level item: the top-level items its body refers to, in the order of the references.
+    refs: Vec<Vec<usize>>,
     /// Operands of comparisons, checked once all types are known.
     operands: Vec<(Range<usize>, Ty, Compare)>,
     /// The spans of all integer literals, so that a mismatch can offer `1.0` as a fix.
@@ -236,6 +260,7 @@ impl<'a> Checker<'a> {
     }
 
     fn check_fn(&mut self, index: usize, f: &FnItem) {
+        self.owner = index;
         let (params, ret) = match &self.item_tys[index] {
             Ty::Fn(params, ret) => (params.clone(), (**ret).clone()),
             other => unreachable!("a function item has a function type, found {other}"),
@@ -266,7 +291,7 @@ impl<'a> Checker<'a> {
     }
 
     fn check_let(&mut self, index: usize, l: &LetItem) {
-        self.current_let = Some(index);
+        self.owner = index;
         self.scopes.clear();
         let value = self.expr(&l.value);
         let declared = self.item_tys[index].clone();
@@ -279,7 +304,6 @@ impl<'a> Checker<'a> {
                 origin,
             },
         );
-        self.current_let = None;
     }
 
     // ----- blocks and statements ----------------------------------------------------------------
@@ -569,21 +593,8 @@ impl<'a> Checker<'a> {
             return local.ty;
         }
         if let Some(&index) = self.top.get(name) {
-            if let Some(current) = self.current_let {
-                if index >= current && matches!(self.items[index], Item::Let(_)) {
-                    self.error(
-                        "E0201",
-                        format!("undefined name `{name}`"),
-                        e.span.clone(),
-                        vec![(
-                            e.span.clone(),
-                            "this value is set later in the file, so it is not in scope yet".into(),
-                        )],
-                    );
-                    return self.fresh();
-                }
-            }
             self.res[e.id.0 as usize] = Some(Res::Item(index));
+            self.refs[self.owner].push(index);
             return self.item_tys[index].clone();
         }
         let builtin = [Builtin::Print, Builtin::Show, Builtin::Int, Builtin::Float]
@@ -836,6 +847,94 @@ impl<'a> Checker<'a> {
                 self.error("E0301", format!("expected {expected} {t}"), span, vec![]);
             }
         }
+    }
+
+    // ----- initialisation order -----------------------------------------------------------------
+
+    /// The order in which the top-level lets are initialised (item indices): each let comes after
+    /// the lets it needs, where a let needs the lets its value reaches through the bodies of the
+    /// functions it refers to. A cycle is E0204.
+    fn order_inits(&mut self) -> Vec<usize> {
+        let items = self.items;
+        let n = items.len();
+        let lets: Vec<usize> = (0..n).filter(|&i| matches!(items[i], Item::Let(_))).collect();
+
+        let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for &l in &lets {
+            let mut seen = vec![false; n];
+            let mut stack = vec![l];
+            while let Some(i) = stack.pop() {
+                for &j in &self.refs[i] {
+                    if seen[j] {
+                        continue;
+                    }
+                    seen[j] = true;
+                    if matches!(items[j], Item::Let(_)) {
+                        deps[l].push(j);
+                    } else {
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+
+        let mut state = vec![Visit::New; n];
+        let mut path = Vec::new();
+        let mut order = Vec::new();
+        for &l in &lets {
+            if state[l] == Visit::New {
+                self.visit_init(l, &deps, &mut state, &mut path, &mut order);
+            }
+        }
+        order
+    }
+
+    fn visit_init(
+        &mut self,
+        l: usize,
+        deps: &[Vec<usize>],
+        state: &mut [Visit],
+        path: &mut Vec<usize>,
+        order: &mut Vec<usize>,
+    ) {
+        state[l] = Visit::OnPath;
+        path.push(l);
+        for &m in &deps[l] {
+            match state[m] {
+                Visit::New => self.visit_init(m, deps, state, path, order),
+                Visit::OnPath => {
+                    let start = path.iter().position(|&x| x == m).expect("m is on the path");
+                    let cycle = path[start..].to_vec();
+                    self.report_cycle(&cycle);
+                }
+                Visit::Done => {}
+            }
+        }
+        path.pop();
+        state[l] = Visit::Done;
+        order.push(l);
+    }
+
+    /// E0204 for a cycle of lets, each labelled with the let it needs next.
+    fn report_cycle(&mut self, cycle: &[usize]) {
+        let labels = cycle
+            .iter()
+            .enumerate()
+            .map(|(k, &i)| {
+                let next = cycle[(k + 1) % cycle.len()];
+                (
+                    name_span(&self.items[i]),
+                    format!("`{}` needs `{}`", let_name(&self.items[i]), let_name(&self.items[next])),
+                )
+            })
+            .collect();
+        let primary = name_span(&self.items[cycle[0]]);
+        self.error(
+            "E0204",
+            "cyclic initialization of top-level let".into(),
+            primary,
+            labels,
+        );
     }
 
     // ----- unification --------------------------------------------------------------------------

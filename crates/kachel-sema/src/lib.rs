@@ -56,6 +56,8 @@ impl Builtin {
 pub struct Model {
     pub types: Vec<Ty>,
     pub res: Vec<Option<Res>>,
+    /// The item indices of the top-level lets in the order they are initialised.
+    pub init_order: Vec<usize>,
 }
 
 /// One analysed file without errors, ready for lowering.

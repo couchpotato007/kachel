@@ -1,0 +1,16 @@
+-- top-level lets are initialised in dependency order, also through the body of a function
+let a = b + 1
+let b = c * 2
+let c = 5
+
+fn base(): int
+  total
+end
+
+let total = 7
+let doubled = base() * 2
+
+pub fn main()
+  print(a)
+  print(doubled)
+end

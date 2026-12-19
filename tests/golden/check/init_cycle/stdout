@@ -1,0 +1,3 @@
+cycle.kl:1:5: error[E0204]: cyclic initialization of top-level let
+  label at 1:5: `a` needs `b`
+  label at 2:5: `b` needs `a`

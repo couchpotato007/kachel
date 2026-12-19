@@ -45,16 +45,20 @@ fn lower_file(file: &CheckedFile, program: &mut Program) {
     let mut global_of: Vec<Option<usize>> = vec![None; items.len()];
     for (i, item) in items.iter().enumerate() {
         if let Item::Let(_) = item {
-            let g = program.global_count;
+            global_of[i] = Some(program.global_count);
             program.global_count += 1;
-            global_of[i] = Some(g);
-            program.inits.push((g, base + i));
         }
         if let Item::Fn(f) = item {
             if f.public && f.name.name == "main" && f.params.is_empty() && program.main.is_none() {
                 program.main = Some(base + i);
             }
         }
+    }
+
+    // Initialisers run in the order sema computed, so that every global is set before it is read.
+    for &i in &file.model.init_order {
+        let global = global_of[i].expect("the init order holds lets only");
+        program.inits.push((global, base + i));
     }
 
     for (i, item) in items.iter().enumerate() {

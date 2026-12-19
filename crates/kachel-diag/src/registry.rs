@@ -219,8 +219,7 @@ Corrected: declare the variable inside the function that changes it.
 E0201: undefined name
 
 A name is used where no parameter, local, top-level item or built-in has that name. Check the
-spelling, or define the name. A top-level `let` is set in file order, so it cannot be used by an
-earlier `let`.
+spelling, or define the name. Top-level items can refer to each other in any order.
 
 Wrong: `total` is misspelled as `totl`.
 
@@ -280,6 +279,35 @@ Corrected: declare it with `var`.
       var count = 1
       count = 2
       print(count)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0204",
+        title: "cyclic initialization of top-level let",
+        explain: "\
+E0204: cyclic initialization of top-level let
+
+Top-level `let`s are set before `main` runs, each after the lets it needs. A `let` needs the lets its value
+uses, directly or through the body of a function it calls. When these needs form a cycle, no order
+exists, and the label on each `let` names the `let` it needs next.
+
+Wrong: `a` needs `b`, and `b` needs `a`.
+
+    let a = b + 1
+    let b = a * 2
+
+    pub fn main()
+      print(a)
+    end
+
+Corrected: break the cycle, for example by giving one of the values directly.
+
+    let b = 1
+    let a = b + 1
+
+    pub fn main()
+      print(a)
     end
 ",
     },
