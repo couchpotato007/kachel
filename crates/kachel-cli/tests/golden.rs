@@ -1,0 +1,142 @@
+//! Golden tests at the CLI seam. Every directory under `tests/golden/` (repo root) that contains a
+//! file `cmd` is a case: `cmd` holds one line of arguments for `kachel`, run with the case directory
+//! as working directory. The expected `stdout`, `stderr` and `exit` files next to it are compared
+//! with the actual output. A missing expected file means empty output (`stdout`, `stderr`) or exit
+//! code 0 (`exit`). With `UPDATE_GOLDEN=1` the expected files are rewritten instead.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const GOLDEN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
+
+/// Applied to stdout and stderr before comparing, on both sides. Identity for now; later tickets
+/// use it to mask volatile values such as durations.
+fn normalize(output: &str) -> String {
+    output.to_string()
+}
+
+/// The actual result of one case.
+struct Actual {
+    stdout: String,
+    stderr: String,
+    /// The exit code as text, without a newline.
+    exit: String,
+}
+
+fn collect_cases(dir: &Path, cases: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
+        .map(|entry| entry.expect("readable directory entry").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            if path.join("cmd").is_file() {
+                cases.push(path.clone());
+            }
+            collect_cases(&path, cases);
+        }
+    }
+}
+
+fn run_case(dir: &Path) -> Actual {
+    let cmd = fs::read_to_string(dir.join("cmd"))
+        .unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
+    let args: Vec<&str> = cmd.split_whitespace().collect();
+    let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+        .args(&args)
+        .current_dir(dir)
+        .output()
+        .expect("kachel runs");
+    Actual {
+        stdout: normalize(&String::from_utf8_lossy(&output.stdout)),
+        stderr: normalize(&String::from_utf8_lossy(&output.stderr)),
+        exit: output.status.code().unwrap_or(-1).to_string(),
+    }
+}
+
+fn read_expected(dir: &Path, name: &str, default: &str) -> String {
+    match fs::read_to_string(dir.join(name)) {
+        Ok(text) => normalize(&text),
+        Err(_) => default.to_string(),
+    }
+}
+
+/// Appends a description of the differences between `expected` and `actual` to `problems`.
+fn compare(problems: &mut Vec<String>, channel: &str, expected: &str, actual: &str) {
+    if expected == actual {
+        return;
+    }
+    problems.push(format!("  {channel} differs:"));
+    let exp_lines: Vec<&str> = expected.lines().collect();
+    let act_lines: Vec<&str> = actual.lines().collect();
+    for i in 0..exp_lines.len().max(act_lines.len()) {
+        let exp = exp_lines.get(i);
+        let act = act_lines.get(i);
+        if exp != act {
+            if let Some(line) = exp {
+                problems.push(format!("    -{line}"));
+            }
+            if let Some(line) = act {
+                problems.push(format!("    +{line}"));
+            }
+        }
+    }
+}
+
+fn write_expected(dir: &Path, actual: &Actual) {
+    if !actual.stdout.is_empty() || dir.join("stdout").exists() {
+        fs::write(dir.join("stdout"), &actual.stdout).expect("write stdout");
+    }
+    if !actual.stderr.is_empty() || dir.join("stderr").exists() {
+        fs::write(dir.join("stderr"), &actual.stderr).expect("write stderr");
+    }
+    fs::write(dir.join("exit"), format!("{}\n", actual.exit)).expect("write exit");
+}
+
+#[test]
+fn golden_cases() {
+    let mut cases = Vec::new();
+    collect_cases(Path::new(GOLDEN_ROOT), &mut cases);
+    assert!(!cases.is_empty(), "no golden cases found under {GOLDEN_ROOT}");
+
+    let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+    let mut failures = Vec::new();
+
+    for case in &cases {
+        let actual = run_case(case);
+        if update {
+            write_expected(case, &actual);
+            continue;
+        }
+        let name = case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string();
+        let mut problems = Vec::new();
+        compare(
+            &mut problems,
+            "stdout",
+            &read_expected(case, "stdout", ""),
+            &normalize(&actual.stdout),
+        );
+        compare(
+            &mut problems,
+            "stderr",
+            &read_expected(case, "stderr", ""),
+            &normalize(&actual.stderr),
+        );
+        let expected_exit = read_expected(case, "exit", "0");
+        if expected_exit.trim() != actual.exit {
+            problems.push(format!("  exit: expected {}, got {}", expected_exit.trim(), actual.exit));
+        }
+        if !problems.is_empty() {
+            failures.push(format!("case {name}\n{}", problems.join("\n")));
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{} golden case(s) differ (run with UPDATE_GOLDEN=1 to accept):\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
