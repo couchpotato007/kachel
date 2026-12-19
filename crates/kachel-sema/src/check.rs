@@ -2456,8 +2456,9 @@ impl<'a> Checker<'a> {
                 (Some(v), Some(w)) => self.bind(v, &Ty::Record(Vec::new(), Some(w)), reason),
             };
         }
-        if ta.is_some() && ta == tb {
-            // One row variable would have to hold labels that the row already has.
+        // Two closed records with different labels are a mismatch; E0312 is for a row that could have
+        // had the field (an open row). One row variable would also have to hold labels it already has.
+        if (ta.is_none() && tb.is_none()) || (ta.is_some() && ta == tb) {
             return Err(Clash::Mismatch(a.clone(), b.clone()));
         }
         let rest = self.fresh_row();

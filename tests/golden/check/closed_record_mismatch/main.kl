@@ -1,0 +1,8 @@
+fn take(p: {x: float}): float
+  p.x
+end
+
+pub fn main()
+  print(take({y = 1.0}))
+  print(take({x = 1.0, y = 2.0}))
+end

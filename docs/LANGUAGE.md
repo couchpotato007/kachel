@@ -374,3 +374,91 @@ project/
     area.kl            pub fn area(side: int): int   usable as shapes.area
     helpers.kl         fn scale(...)                 usable in geo/shapes only
 ```
+
+## Tuples and records
+
+A tuple is written `(a, b)` and has two or more items. `()` is the unit value, and `(x)` only groups. A tuple
+of one item, `(x,)`, is `E0108`; the fix removes the comma. A tuple prints its items in order, and a string
+inside a tuple or record is shown in quotes.
+
+```kachel run
+pub fn main()
+  let pair = (1, "a")
+  let (n, s) = pair
+  print(pair)
+  print((s, n + 1))
+end
+```
+
+```output
+(1, "a")
+("a", 2)
+```
+
+```kachel error=E0108
+pub fn main()
+  print((1,))
+end
+```
+
+A record is written `{x = 1.0, y = 2.0}`, and `{x}` is short for `{x = x}`. Its fields print in alphabetical
+order. `e.x` reads a field. A record type is structural: a function that reads `p.x` and `p.y` takes any record
+with those fields, and its type prints with a row variable `r`, as in `fn({x: float, y: float | r}) -> float`.
+A label appears once. A record literal is closed, so reading a field it does not have is `E0312`. Row variables
+cannot be written in annotations yet (`E0101`).
+
+`{e with x = v}` is a copy of `e` with `x` replaced. The field must exist and keep its type (`E0312`, `E0314`).
+In a `var` record, `r.x = v` and `r.x += v` replace a field; on a `let` that is `E0203`. A `let` pattern
+destructures a tuple, `let (a, b) = pair`, or a record, `let {x, y = yy} = p`, which matches any record with
+those fields. A top-level `let` binds one name (`E0101`).
+
+```kachel run
+fn norm(p)
+  p.x * p.x + p.y * p.y
+end
+
+pub fn main()
+  let p = {x = 3.0, y = 4.0, label = "p"}
+  print(norm(p))
+  print(p)
+  print({p with x = 0.0})
+  var q = {x = 1.0, y = 0.0}
+  q.y += 2.5
+  let {x, y} = q
+  print(x + y)
+end
+```
+
+```output
+25.0
+{label = "p", x = 3.0, y = 4.0}
+{label = "p", x = 0.0, y = 4.0}
+3.5
+```
+
+```kachel error=E0312
+pub fn main()
+  let p = {x = 1.0}
+  print(p.y)
+end
+```
+
+```kachel error=E0313
+pub fn main()
+  print({x = 1, x = 2})
+end
+```
+
+```kachel error=E0314
+pub fn main()
+  let p = {x = 1.0}
+  print({p with x = "s"})
+end
+```
+
+```kachel error=E0203
+pub fn main()
+  let p = {x = 1.0}
+  p.x = 2.0
+end
+```
