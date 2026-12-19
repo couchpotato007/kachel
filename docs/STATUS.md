@@ -3,7 +3,7 @@
 Last update: 2026-12-19
 
 ## Where we are
-M1 in progress on the integration branch `m1-language`. Done: #2 (workspace, flake, diagnostics, golden harness), #3 (tracer bullet: integer programs run), #4 (floats, strings, var, loops), #5 (lambdas, let-polymorphism; ADR 0011 proposed), #6 (packages; ADR 0012 proposed), #7 (tuples, records, rows), #8 (enums, match; ADRs 0013, 0014 proposed).
+M1 in progress on the integration branch `m1-language`. Done: #2 (workspace, flake, diagnostics, golden harness), #3 (tracer bullet: integer programs run), #4 (floats, strings, var, loops), #5 (lambdas, let-polymorphism; ADR 0011 proposed), #6 (packages; ADR 0012 proposed), #7 (tuples, records, rows), #8 (enums, match; ADRs 0013, 0014 proposed), #9 (constraints; ADR 0015 proposed).
 Design phase finished; On 2026-12-19 the user reviewed every decision Claude had made; the spec and the ADRs were
 rewritten from that review.
 - `docs/SPEC.md`: normative for M1 and M2, provisional for later milestones.
@@ -25,7 +25,7 @@ Status: proposed (decided by Claude, for review).
 - Strings cannot be indexed; `std/str` works on them. Strings do not span lines.
 - `for` over a `Map` yields `(k, v)` in insertion order; there is no map literal.
 - `int(f)` panics for NaN or out-of-range values; `/` on `int` truncates toward zero; `%` has the sign of the dividend.
-- `ord` on `float` is the IEEE total order; enum variants are ordered by declaration.
+- `ord` on `float` is `total_cmp` with every NaN equal and above +inf (ADR 0015); enum variants are ordered by declaration.
 - An unresolved `num` variable in `main` or a test defaults to `int`.
 - Diagnostic code ranges: `E00xx` driver, `E01xx` syntax, `E02xx` names and packages, `E03xx` types, `E04xx`
   patterns, `E05xx` runtime panics (`E0501` overflow … `E0510` write in a binding), `W0xxx` warnings.
@@ -36,7 +36,7 @@ Status: proposed (decided by Claude, for review).
 - Inspector socket at `$XDG_RUNTIME_DIR/kachel/<pid>.sock`, JSON-RPC 2.0.
 
 ## Next
-1. M1 spec is issue #1 ("M1: Language", milestone `M1`); its tickets are sub-issues #2–#15. Next: #9, then #11.
+1. M1 spec is issue #1 ("M1: Language", milestone `M1`); its tickets are sub-issues #2–#15. Next: #10, then #11.
 2. Implement the M1 tickets strictly in order.
 
 ## Open questions
