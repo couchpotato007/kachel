@@ -1,0 +1,63 @@
+-- Text helpers for the listing: padding, tables and the words for states.
+import "std/array"
+import "std/str"
+import "model"
+
+--- The text padded with spaces on the right to `width` scalar values (unchanged when already wider).
+pub fn pad(s: string, width: int): string
+  s .. str.repeat(" ", max(0, width - str.len(s)))
+end
+
+--- The text for a window mode, with the width of a floating window.
+pub fn state_text(s: model.State): string
+  match s
+    model.Tiled => "tiled"
+    model.Floating(w) if w >= 30 => "float wide {w}"
+    model.Floating(w) => "float {w}"
+    model.Fullscreen => "fullscreen"
+  end
+end
+
+--- A short note on the mode of an optional window.
+pub fn note(o: Option[model.State]): string
+  match o
+    Some(model.Floating(w)) if w > 30 => "wide float"
+    Some(model.Floating(_)) => "float"
+    Some(s) => state_text(s)
+    None => "no window"
+  end
+end
+
+--- The widest cell of each column of `rows`.
+local fn widths(rows: [[string]]): [int]
+  var out = array.repeat(0, len(rows[0]))
+  for row in rows do
+    for i in range(0, len(row)) do
+      out[i] = max(out[i], str.len(row[i]))
+    end
+  end
+  out
+end
+
+--- The rows as aligned text lines. The first row is the header and is followed by a rule.
+pub fn table(rows: [[string]]): [string]
+  let ws = widths(rows)
+  var lines = []
+  for row in rows do
+    var line = ""
+    for i in range(0, len(row)) do
+      line = line .. pad(row[i], ws[i]) .. "  "
+    end
+    lines = append(lines, str.trim_end(line))
+  end
+  array.insert(lines, 1, str.repeat("-", array.sum(ws) + 2 * (len(ws) - 1)))
+end
+
+test "padding widens short text"
+  assert(pad("ab", 4) == "ab  ")
+end
+
+test "a table has a header rule after the header"
+  assert(len(table([["a", "b"], ["cc", "d"]])) == 3)
+  assert(table([["a", "b"], ["cc", "d"]])[1] == "-----")
+end
