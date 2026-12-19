@@ -1,0 +1,6 @@
+pub fn main()
+  print(8px + 200ms)
+  print(8px + 1)
+  let d: Duration = 3px
+  print(d)
+end

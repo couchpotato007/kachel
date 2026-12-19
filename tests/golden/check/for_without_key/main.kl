@@ -1,0 +1,7 @@
+component Bad({names = ["a", "b"]})
+  Column {
+    for n in names do
+      Text { text = n },
+    end,
+  }
+end

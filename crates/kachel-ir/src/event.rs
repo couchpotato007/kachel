@@ -1,0 +1,1109 @@
+//! The event loop (SPEC 7, 10.4, ADR 0025): one loop on the program thread, built on calloop. A timer is a calloop timer
+//! source. An iteration handles the events that are ready, in order (the handlers, and the sources they update), then
+//! runs `flush`, so that the bindings are up to date; the shell's layout and render come after that (SPEC 10.4).
+//!
+//! The clock is real (`Clock::Real`) or fake (`--fake time=FILE`, `Clock::Fake`). A fake clock does not wait: when nothing
+//! is ready, it jumps to the earliest due timer. Those timers wait in a heap ordered by their due time and enter the
+//! queue one at a time, so their order is the order of their due times and the same run gives the same output.
+
+use std::cell::RefCell;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
+use std::io::Write;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use calloop::channel::{self, Sender};
+use calloop::timer::{TimeoutAction, Timer};
+use calloop::{EventLoop, LoopHandle, RegistrationToken};
+use chrono_tz::Tz;
+use kachel_diag::Span;
+
+use kachel_std::NiriOp;
+
+use crate::interp::{shorten_overflow, Panic, Session, ROOT_OWNER};
+use crate::shell::{SurfaceEvent, Surfaces};
+use crate::niri::{Answer, Backend, FakeNiri, Niri};
+use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
+use crate::signal::NodeId;
+use crate::watch::FileWatch;
+use crate::{time, FnId, Program, Value};
+
+/// The first delay before a `lines` source starts its process again, and the largest one (SPEC 9.3, ADR 0026).
+const BACKOFF_MIN: i64 = 1_000;
+const BACKOFF_MAX: i64 = 30_000;
+/// A process that ran at least this long (ms) restarts after the first delay again.
+const BACKOFF_RESET_AFTER: i64 = 10_000;
+
+/// The clock of a program: the real time, or a fake one given by `--fake time=FILE` (ADR 0025).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Clock {
+    Real,
+    Fake(Fake),
+}
+
+/// A fake clock: the time it starts at, the time `kachel run` stops at (no timer after it runs), and the zone of
+/// `time.format`. All times are milliseconds since the epoch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fake {
+    pub start: i64,
+    pub until: i64,
+    pub zone: Option<Tz>,
+}
+
+/// Reads the `--fake time=FILE` contents: `{"start": RFC 3339, "tz": IANA name (default UTC), "until": RFC 3339 (default
+/// start + 60s)}`. The error is the message of E0009.
+pub fn parse_fake_time(text: &str) -> Result<Clock, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct File {
+        start: String,
+        tz: Option<String>,
+        until: Option<String>,
+    }
+    let file: File = serde_json::from_str(text).map_err(|e| format!("the fake time file is not valid JSON: {e}"))?;
+    let start = time::parse_rfc3339(&file.start)
+        .ok_or_else(|| format!("`start` is not an RFC 3339 time: \"{}\"", file.start))?;
+    let until = match &file.until {
+        Some(text) => time::parse_rfc3339(text).ok_or_else(|| format!("`until` is not an RFC 3339 time: \"{text}\""))?,
+        None => start.saturating_add(60_000),
+    };
+    let zone = match &file.tz {
+        Some(name) => Some(time::parse_zone(name).ok_or_else(|| format!("`tz` is not an IANA time zone: \"{name}\""))?),
+        None => None,
+    };
+    Ok(Clock::Fake(Fake { start, until, zone }))
+}
+
+/// What a timer does when it is due.
+#[derive(Clone)]
+pub(crate) enum Action {
+    /// The source whose cell is `cell` takes the start of the current interval of `interval` ms, then waits for the next one.
+    Tick { cell: NodeId, interval: i64 },
+    /// The callback of `time.after`: a closure of the program, called at `span` (the call of `time.after`).
+    Once { callback: Value, span: Span },
+    /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
+    Restart { proc: u64 },
+    /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
+    Proc { proc: u64, event: ProcEvent },
+    /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027), or
+    /// one read from the niri socket (ADR 0029).
+    Niri(niri_ipc::Event),
+    /// The socket backend of niri retries its connection after its backoff (ADR 0029).
+    NiriRetry,
+    /// The event stream of the socket backend ended (ADR 0029).
+    NiriLost,
+    /// The answer of a request to niri, posted by its worker thread (ADR 0029).
+    NiriAnswer(Answer),
+    /// A callback of the shell itself, such as the reload that waits for the edits to settle (ADR 0034). The name
+    /// identifies the timer for `debounce`.
+    Host { name: &'static str, callback: Rc<dyn Fn()> },
+}
+
+/// An open process (SPEC 9.3): a one-shot `run` source, an action with a callback, or a `lines` source. `child` is the pid
+/// of the running child; it is None while the process waits for its restart.
+pub(crate) struct ProcEntry {
+    kind: ProcKind,
+    spec: Spec,
+    child: Option<Running>,
+    /// When the current child started (ms, on the loop's clock).
+    started: i64,
+    /// The delay of the next restart of a `lines` source (ms).
+    backoff: i64,
+}
+
+pub(crate) enum ProcKind {
+    /// `proc.run`: the cell holds `Pending`, then `Done(result)`.
+    Run { cell: NodeId },
+    /// `proc.spawn`: the callback is called with the result, at `span` (the call of `proc.spawn`).
+    Spawn { callback: Value, span: Span },
+    /// `proc.lines`: the cell holds the last `keep` lines, which are kept in `lines`. `credits` limits the lines waiting in the loop.
+    Lines {
+        cell: NodeId,
+        keep: usize,
+        lines: VecDeque<Rc<str>>,
+        credits: Credits,
+    },
+}
+
+impl ProcKind {
+    /// The cell of a source, if the process is one.
+    fn cell(&self) -> Option<NodeId> {
+        match self {
+            ProcKind::Run { cell } | ProcKind::Lines { cell, .. } => Some(*cell),
+            ProcKind::Spawn { .. } => None,
+        }
+    }
+}
+
+/// The events that are due, in order (see `Sched::queue`).
+pub(crate) type Queue = VecDeque<(Option<u64>, Action)>;
+
+/// A timer that is scheduled and not yet handled: its action, and its calloop token (real time only).
+struct Pending {
+    action: Action,
+    token: Option<RegistrationToken>,
+}
+
+/// The state of the loop that the signals of the program need: the clock, the timers, and the queue of timers that are due.
+pub(crate) struct Sched {
+    fake: Option<Fake>,
+    /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
+    now: i64,
+    pub(crate) handle: LoopHandle<'static, ()>,
+    /// The events that are due, in order: the id of a timer (None for a process event), and the action. Filled by the
+    /// calloop callbacks (real time), by the fake clock, and by the channel of the processes.
+    pub(crate) queue: Rc<RefCell<Queue>>,
+    pending: HashMap<u64, Pending>,
+    /// The fake timers by (due, id), earliest first. Stale entries (cancelled timers) are skipped when they reach the top.
+    heap: BinaryHeap<Reverse<(i64, u64)>>,
+    next_id: u64,
+    /// The open processes by id (SPEC 9.3).
+    procs: HashMap<u64, ProcEntry>,
+    next_proc: u64,
+    /// The channel the worker threads post their events to.
+    tx: Sender<(u64, ProcEvent)>,
+    /// The niri service of the run: its state (ADR 0027).
+    pub(crate) niri: Niri,
+    /// The backend of the niri service, set by the runtime. It is taken out while it runs (see `with_backend`).
+    niri_backend: Option<Box<dyn Backend>>,
+    /// Whether the service has been started, which its backend does before the first read or action.
+    niri_started: bool,
+    /// The requests to niri whose answer has not come yet (ADR 0029). The loop waits for them.
+    pub(crate) niri_inflight: usize,
+    /// The channel the worker threads of niri post their answers to.
+    pub(crate) reply: Sender<Answer>,
+    /// Whether a connected niri keeps the loop waiting, as a running child does (`kachel run`, not `render --advance`).
+    keep_niri: bool,
+    /// An inspector socket is open (ADR 0031): the run is kept alive while it is open.
+    pub(crate) inspector: bool,
+    /// A backend is connected to the display (ADR 0032): the run is kept alive while it is connected.
+    pub(crate) connected: bool,
+    /// The fake clock is held (ADR 0031): it moves only with `advance`, not when the loop is idle.
+    pub(crate) hold_clock: bool,
+    /// The surfaces of a shell and the `each_output` watchers (ADR 0030).
+    pub(crate) surfaces: Surfaces,
+    /// The panics of the callbacks of `time.after`, `proc.spawn` and `shell.each_output`: each aborts its callback only
+    /// (ADR 0009), and is reported by the caller.
+    pub(crate) panics: Vec<Panic>,
+}
+
+impl Sched {
+    fn new(clock: Clock, handle: LoopHandle<'static, ()>) -> Self {
+        let (fake, now) = match clock {
+            Clock::Real => (None, 0),
+            Clock::Fake(fake) => {
+                let now = fake.start;
+                (Some(fake), now)
+            }
+        };
+        let queue: Rc<RefCell<Queue>> = Rc::new(RefCell::new(VecDeque::new()));
+        let (tx, rx) = channel::channel::<(u64, ProcEvent)>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(rx, move |event, _, _| {
+                if let channel::Event::Msg((proc, event)) = event {
+                    posted.borrow_mut().push_back((None, Action::Proc { proc, event }));
+                }
+            })
+            .expect("the event loop accepts the channel of the processes");
+        let (reply, answers) = channel::channel::<Answer>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answers, move |event, _, _| {
+                if let channel::Event::Msg(answer) = event {
+                    posted.borrow_mut().push_back((None, Action::NiriAnswer(answer)));
+                }
+            })
+            .expect("the event loop accepts the channel of niri");
+        Sched {
+            fake,
+            now,
+            handle,
+            queue,
+            pending: HashMap::new(),
+            heap: BinaryHeap::new(),
+            next_id: 0,
+            procs: HashMap::new(),
+            next_proc: 0,
+            tx,
+            niri: Niri::empty(),
+            niri_backend: None,
+            niri_started: false,
+            niri_inflight: 0,
+            reply,
+            keep_niri: false,
+            inspector: false,
+            connected: false,
+            hold_clock: false,
+            surfaces: Surfaces::default(),
+            panics: Vec::new(),
+        }
+    }
+
+    /// Runs `f` with the backend of niri and the loop's state. The backend is taken out meanwhile, so it cannot be reached
+    /// from `f` through the service.
+    pub(crate) fn with_backend<R>(&mut self, f: impl FnOnce(&mut dyn Backend, &mut Sched) -> R) -> R {
+        let mut backend = self.niri_backend.take().expect("the niri backend is not in use");
+        let result = f(backend.as_mut(), self);
+        self.niri_backend = Some(backend);
+        result
+    }
+
+    /// Starts the niri backend, once, before its first read or action (ADR 0029).
+    pub(crate) fn niri_start(&mut self) {
+        if !self.niri_started {
+            self.niri_started = true;
+            self.with_backend(|backend, sched| backend.start(sched));
+        }
+    }
+
+    /// The value of a niri source now (ADR 0027).
+    pub(crate) fn niri_value(&mut self, program: &Program, op: NiriOp) -> Value {
+        self.niri_start();
+        self.niri.value(program, op)
+    }
+
+    /// Makes a niri action. The events that the fake reports for it come back; the socket reports none (ADR 0029).
+    pub(crate) fn niri_act(&mut self, action: niri_ipc::Action) -> Vec<niri_ipc::Event> {
+        self.niri_start();
+        self.with_backend(|backend, sched| backend.act(sched, action))
+    }
+
+    /// Whether the niri backend has an open connection.
+    fn niri_connected(&self) -> bool {
+        self.niri_backend.as_ref().is_some_and(|backend| backend.connected())
+    }
+
+    /// The current time in ms: the virtual time of a fake clock, else the real time.
+    pub(crate) fn now_ms(&self) -> i64 {
+        match self.fake {
+            Some(_) => self.now,
+            None => SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
+        }
+    }
+
+    /// The zone of `time.format`: the one of the fake clock (UTC if it names none), else the one of `TZ` (UTC if none).
+    pub(crate) fn zone(&self) -> Option<Tz> {
+        match &self.fake {
+            Some(fake) => fake.zone,
+            None => time::zone_from_env(),
+        }
+    }
+
+    /// Schedules `action` to be due after `delay` ms (none if it is negative). Returns the id of the timer.
+    pub(crate) fn schedule(&mut self, delay: i64, action: Action) -> u64 {
+        let delay = delay.max(0);
+        let due = self.now_ms().saturating_add(delay);
+        let id = self.next_id;
+        self.next_id += 1;
+        let token = if self.fake.is_none() {
+            let queue = Rc::clone(&self.queue);
+            let due_action = action.clone();
+            let timer = Timer::from_duration(Duration::from_millis(delay as u64));
+            let token = self
+                .handle
+                .insert_source(timer, move |_, _, _| {
+                    queue.borrow_mut().push_back((Some(id), due_action.clone()));
+                    TimeoutAction::Drop
+                })
+                .expect("the event loop accepts a timer");
+            Some(token)
+        } else {
+            self.heap.push(Reverse((due, id)));
+            None
+        };
+        self.pending.insert(id, Pending { action, token });
+        id
+    }
+
+    /// Calls `callback` `delay` ms after the last call with `name` (a debounce, ADR 0034): an earlier call that is still
+    /// waiting is cancelled.
+    pub(crate) fn debounce(&mut self, name: &'static str, delay: i64, callback: Rc<dyn Fn()>) {
+        self.cancel_where(|action| matches!(action, Action::Host { name: n, .. } if *n == name));
+        self.schedule(delay, Action::Host { name, callback });
+    }
+
+    /// Cancels the timers whose action `matches`. A cancelled timer is never handled.
+    pub(crate) fn cancel_where(&mut self, matches: impl Fn(&Action) -> bool) {
+        let ids: Vec<u64> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| matches(&p.action))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Some(p) = self.pending.remove(&id) {
+                if let Some(token) = p.token {
+                    self.handle.remove(token);
+                }
+            }
+        }
+    }
+
+    /// The number of timers scheduled and not yet handled.
+    pub(crate) fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Whether nothing is pending: no timer, no event waiting to be handled, no child or request running, and no open
+    /// surface (ADR 0030).
+    fn idle(&self) -> bool {
+        self.pending.is_empty()
+            && self.queue.borrow().is_empty()
+            && !self.busy()
+            && !self.surfaces.has_open()
+            && !self.inspector
+            && !self.connected
+    }
+
+    /// Whether a child is running or a request to niri is unanswered: their events are still to come, so the loop waits
+    /// for them. A connected niri counts too while the run is kept alive (ADR 0029).
+    fn busy(&self) -> bool {
+        self.procs.values().any(|p| p.child.is_some())
+            || self.niri_inflight > 0
+            || (self.keep_niri && self.niri_connected())
+    }
+
+    /// Opens a process of `kind` for `spec` and starts it now. Returns its id.
+    pub(crate) fn open_proc(&mut self, kind: ProcKind, spec: Spec) -> u64 {
+        let id = self.next_proc;
+        self.next_proc += 1;
+        let started = self.now_ms();
+        self.procs.insert(
+            id,
+            ProcEntry {
+                kind,
+                spec,
+                child: None,
+                started,
+                backoff: BACKOFF_MIN,
+            },
+        );
+        self.launch(id);
+        id
+    }
+
+    /// Starts the child of process `id`. A start that fails is queued as `Done(Err)`, like an exit.
+    fn launch(&mut self, id: u64) {
+        let now = self.now_ms();
+        let tx = self.tx.clone();
+        let queue = Rc::clone(&self.queue);
+        let Some(entry) = self.procs.get_mut(&id) else {
+            return;
+        };
+        let lines = match &entry.kind {
+            ProcKind::Lines { credits, .. } => Some(credits.clone()),
+            _ => None,
+        };
+        let reaped = Arc::new(AtomicBool::new(false));
+        match process::start(&entry.spec, lines.is_some()) {
+            Ok(child) => {
+                entry.child = Some(Running {
+                    pid: child.id(),
+                    reaped: Arc::clone(&reaped),
+                });
+                entry.started = now;
+                process::supervise(child, &entry.spec, lines, reaped, id, tx);
+            }
+            Err(message) => {
+                queue
+                    .borrow_mut()
+                    .push_back((None, Action::Proc { proc: id, event: ProcEvent::Done(Err(message)) }));
+            }
+        }
+    }
+
+    /// Destroys the sources of `cells` (SPEC 9.1): their timers are cancelled, and their processes killed (SPEC 9.3).
+    pub(crate) fn release_cells(&mut self, cells: &[NodeId]) {
+        let gone: Vec<u64> = self
+            .procs
+            .iter()
+            .filter(|(_, p)| p.kind.cell().is_some_and(|c| cells.contains(&c)))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &gone {
+            if let Some(entry) = self.procs.remove(id) {
+                if let ProcKind::Lines { credits, .. } = &entry.kind {
+                    credits.close();
+                }
+                if let Some(running) = &entry.child {
+                    running.terminate();
+                }
+            }
+        }
+        self.cancel_where(|action| match action {
+            Action::Tick { cell, .. } => cells.contains(cell),
+            Action::Restart { proc } => gone.contains(proc),
+            _ => false,
+        });
+    }
+
+    /// The number of open processes (see `Session::open_procs`).
+    pub(crate) fn open_proc_count(&self) -> usize {
+        self.procs.len()
+    }
+
+    /// Kills every running child (the end of the run, SPEC 9.3).
+    fn kill_all(&self) {
+        for entry in self.procs.values() {
+            if let Some(running) = &entry.child {
+                running.terminate();
+            }
+        }
+    }
+
+    /// Fake time: moves the clock to the earliest due timer and queues it. False if there is none, or if it is after
+    /// `until`, the time the run stops at.
+    fn advance_fake(&mut self) -> bool {
+        let Some(fake) = self.fake.as_ref() else {
+            return false;
+        };
+        let until = fake.until;
+        self.pop_due(until)
+    }
+
+    /// Fake time: moves the clock to the earliest due timer if it is not after `limit`, and queues it. False otherwise.
+    fn pop_due(&mut self, limit: i64) -> bool {
+        while let Some(Reverse((due, id))) = self.heap.peek().copied() {
+            if !self.pending.contains_key(&id) {
+                self.heap.pop();
+                continue;
+            }
+            if due > limit {
+                return false;
+            }
+            self.heap.pop();
+            self.now = due;
+            let action = self.pending[&id].action.clone();
+            self.queue.borrow_mut().push_back((Some(id), action));
+            return true;
+        }
+        false
+    }
+}
+
+/// The runtime of a program: its session of the interpreter and its event loop. `kachel run` and `kachel render` both use
+/// one (SPEC 7, ADR 0025).
+pub struct Runtime<'a> {
+    program: &'a Program,
+    session: Session<'a>,
+    sched: Rc<RefCell<Sched>>,
+    events: EventLoop<'static, ()>,
+    /// The signals that changed at a flush and have not been taken yet by the UI (see `take_changed`). They are kept only
+    /// once a UI asks for them (`keep_changes`), so that a run without a UI does not collect them.
+    changed: Vec<NodeId>,
+    keep_changed: bool,
+}
+
+impl<'a> Runtime<'a> {
+    /// A runtime of `program` with `clock`, and no service backend. The top-level lets of the program are set (their panics
+    /// are returned).
+    pub fn new(program: &'a Program, out: &'a mut dyn Write, clock: Clock) -> Result<Self, Panic> {
+        Self::with_niri(program, out, clock, None)
+    }
+
+    /// A runtime with the fake niri `fake` (`--fake niri=FILE`), or the real backend, which is not there yet (ADR 0027). The
+    /// scripted events of the fake are scheduled on the loop's clock.
+    pub fn with_niri(
+        program: &'a Program,
+        out: &'a mut dyn Write,
+        clock: Clock,
+        fake: Option<FakeNiri>,
+    ) -> Result<Self, Panic> {
+        let events = EventLoop::try_new().expect("the event loop starts");
+        let mut sched = Sched::new(clock, events.handle());
+        let (niri, scripted, backend) = Niri::new(fake);
+        sched.niri = niri;
+        sched.niri_backend = Some(backend);
+        for event in scripted {
+            sched.schedule(event.after_ms, Action::Niri(event.event));
+        }
+        let sched = Rc::new(RefCell::new(sched));
+        let session = Session::new(program, out, Rc::clone(&sched))?;
+        Ok(Runtime {
+            program,
+            session,
+            sched,
+            events,
+            changed: Vec::new(),
+            keep_changed: false,
+        })
+    }
+
+    /// From now on the signals that a flush of the loop changes are kept for `take_changed`. A UI calls it once.
+    pub fn keep_changes(&mut self) {
+        self.keep_changed = true;
+    }
+
+    /// The signals that changed since the last call, in the order of the flushes (SPEC 10.4). The UI settles its tree from
+    /// them; `Tree::settle` takes them before it flushes.
+    pub fn take_changed(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Runs the loop until nothing is pending, as `run_main` does after `main` (the UI calls it to show scripted events).
+    pub fn run_pending(&mut self) {
+        self.run_loop();
+    }
+
+    /// The panics of the callbacks run since the last call.
+    pub fn take_panics(&mut self) -> Vec<Panic> {
+        std::mem::take(&mut self.sched.borrow_mut().panics)
+    }
+
+    /// The session of the interpreter, which the UI and the runtime use to make and read signals.
+    pub fn session(&mut self) -> &mut Session<'a> {
+        &mut self.session
+    }
+
+    /// The session, for the reads that need no `&mut`.
+    pub fn session_ref(&self) -> &Session<'a> {
+        &self.session
+    }
+
+    /// Calls `main`, then runs the loop until nothing is pending (SPEC 7). A panic of `main` is returned and ends the run.
+    /// The panics of the callbacks are returned in order, and the other callbacks still run.
+    pub fn run_main(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
+        self.start_main(main)?;
+        self.run_loop();
+        Ok(self.take_panics())
+    }
+
+    /// Calls `main` without running the loop (the first half of `run_main`). A connected niri keeps the run alive, as a
+    /// shell is kept alive by its sources (ADR 0029). The UI runs the loop with `step`, so that it can build the surfaces.
+    pub fn start_main(&mut self, main: FnId) -> Result<(), Panic> {
+        self.session.call(ROOT_OWNER, main, Vec::new()).map_err(shorten_overflow)?;
+        self.sched.borrow_mut().keep_niri = true;
+        Ok(())
+    }
+
+    /// One iteration of the loop (SPEC 10.4): wait for the next event, handle what is ready, then flush the signals. False
+    /// when nothing is left to wait for, so the run is over.
+    pub fn step(&mut self) -> bool {
+        if !self.wait() {
+            return false;
+        }
+        self.iterate();
+        true
+    }
+
+    /// The part of an iteration after the wait: the ready events are handled, then the signals are flushed.
+    fn iterate(&mut self) {
+        self.handle_ready();
+        let changed = self.session.flush();
+        if self.keep_changed {
+            self.changed.extend(changed);
+        }
+    }
+
+    /// Keeps the run alive for an inspector socket (ADR 0031): `on_ready` runs when a connection is waiting on the listener,
+    /// between two iterations of the loop's dispatch. With `hold_clock`, a fake clock then moves only with `advance`.
+    pub fn watch_listener(
+        &mut self,
+        listener: std::os::unix::net::UnixListener,
+        hold_clock: bool,
+        on_ready: impl Fn(&std::os::unix::net::UnixListener) + 'static,
+    ) -> std::io::Result<()> {
+        let source = calloop::generic::Generic::new(listener, calloop::Interest::READ, calloop::Mode::Level);
+        let handle = self.sched.borrow().handle.clone();
+        handle
+            .insert_source(source, move |_, listener, _| {
+                on_ready(listener);
+                Ok(calloop::PostAction::Continue)
+            })
+            .map_err(|e| std::io::Error::other(e.error.to_string()))?;
+        let mut sched = self.sched.borrow_mut();
+        sched.inspector = true;
+        sched.hold_clock = hold_clock;
+        Ok(())
+    }
+
+    /// Fake time (`time.advance`, ADR 0031): moves the virtual clock forward by `ms`. The events that are ready are
+    /// handled, and the timers due on the way run in order, as the loop runs them. Only a fake clock can be advanced.
+    pub fn advance(&mut self, ms: i64) -> Result<(), String> {
+        let target = {
+            let sched = self.sched.borrow();
+            if sched.fake.is_none() {
+                return Err("the clock is not fake: run with `--fake time=FILE`".into());
+            }
+            sched.now.saturating_add(ms)
+        };
+        loop {
+            let ready = !self.sched.borrow().queue.borrow().is_empty();
+            let busy = self.sched.borrow().busy();
+            if ready {
+                self.iterate();
+            } else if busy {
+                self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+            } else if !self.sched.borrow_mut().pop_due(target) {
+                break;
+            }
+        }
+        self.sched.borrow_mut().now = target;
+        self.iterate();
+        Ok(())
+    }
+
+    /// The actions that the fake of `service` recorded so far, as JSON lines (`fake.log`, ADR 0031). None for a service
+    /// that has no fake in this run.
+    pub fn fake_log(&self, service: &str) -> Option<Vec<String>> {
+        if service != "niri" {
+            return None;
+        }
+        let sched = self.sched.borrow();
+        sched.niri_backend.as_ref()?.recorded()
+    }
+
+    /// The loop until nothing is pending (see `step`).
+    fn run_loop(&mut self) {
+        while self.step() {}
+    }
+
+    /// Watches the `.kl` files under `root` (ADR 0034). `on_change` runs for each batch of changes seen; `on_quiet` runs
+    /// `quiet_ms` after the last one, so that a save made of several writes is checked once.
+    pub fn watch_files(
+        &mut self,
+        root: &Path,
+        quiet_ms: i64,
+        on_change: Rc<dyn Fn()>,
+        on_quiet: Rc<dyn Fn()>,
+    ) -> std::io::Result<()> {
+        let watch = FileWatch::new(root)?;
+        // The source waits on a duplicate of the descriptor; the events are read through the watch itself.
+        let ready = watch.try_clone_fd()?;
+        let watch = Rc::new(RefCell::new(watch));
+        // Weak: the loop holds this callback, so a strong reference would keep the scheduler, and with it the sources of the
+        // loop, alive after the runtime is dropped (a reload drops it, ADR 0034).
+        let sched = Rc::downgrade(&self.sched);
+        let handle = self.sched.borrow().handle.clone();
+        handle
+            .insert_source(
+                calloop::generic::Generic::new(ready, calloop::Interest::READ, calloop::Mode::Level),
+                move |_, _, _| {
+                    if watch.borrow_mut().read_changes() {
+                        on_change();
+                        if let Some(sched) = sched.upgrade() {
+                            sched.borrow_mut().debounce("watch.quiet", quiet_ms, Rc::clone(&on_quiet));
+                        }
+                    }
+                    Ok(calloop::PostAction::Continue)
+                },
+            )
+            .map_err(|e| std::io::Error::other(e.error.to_string()))?;
+        Ok(())
+    }
+
+    /// A UI takes the surfaces of the shell: `shell.bar` opens one (ADR 0030). Without it a bar gives W0008.
+    pub fn enable_surfaces(&mut self) {
+        self.sched.borrow_mut().surfaces.enabled = true;
+    }
+
+    /// The surface events since the last call, in order: the UI opens and closes its surfaces with them.
+    pub fn take_surface_events(&mut self) -> Vec<SurfaceEvent> {
+        std::mem::take(&mut self.sched.borrow_mut().surfaces.events)
+    }
+
+    /// The handle of the event loop. A backend that waits on a file descriptor (the Wayland connection, ADR 0032) inserts
+    /// its source here; the source runs between two iterations, as the inspector's listener does (ADR 0031).
+    pub fn loop_handle(&self) -> LoopHandle<'static, ()> {
+        self.sched.borrow().handle.clone()
+    }
+
+    /// Keeps the run alive while a backend is connected (ADR 0032): the loop waits for its events, as it does for open
+    /// surfaces and an inspector socket.
+    pub fn keep_alive(&mut self) {
+        self.sched.borrow_mut().connected = true;
+    }
+
+    /// Sets the outputs from a backend that knows them itself (the Wayland display, ADR 0032). The answers of niri for the
+    /// outputs are ignored from now on. The `each_output` callbacks run for the outputs that are new, and the surfaces of
+    /// the outputs that are gone are closed.
+    pub fn set_outputs(&mut self, outputs: BTreeMap<String, niri_ipc::Output>) {
+        {
+            let mut sched = self.sched.borrow_mut();
+            sched.niri.set_outputs(outputs);
+            sched.surfaces.external_outputs = true;
+        }
+        self.session.refresh_niri();
+        self.session.check_outputs();
+    }
+
+    /// The UI could not open the surface `request` (ADR 0032): it is not open, so it does not keep the loop running.
+    pub fn refuse_surface(&mut self, request: u64) {
+        self.sched.borrow_mut().surfaces.open.retain(|(id, _)| *id != request);
+    }
+
+    /// Waits until an event is ready. False when the loop has nothing left to wait for.
+    ///
+    /// A fake clock does not move while a child runs: the loop waits for the child's events first, so that the output of
+    /// a run does not depend on the speed of the process (ADR 0026).
+    fn wait(&mut self) -> bool {
+        if !self.sched.borrow().queue.borrow().is_empty() {
+            return true;
+        }
+        let (fake, busy, hold) = {
+            let sched = self.sched.borrow();
+            (sched.fake.is_some(), sched.busy(), sched.hold_clock)
+        };
+        if fake {
+            if busy || hold {
+                self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+                return true;
+            }
+            return self.sched.borrow_mut().advance_fake();
+        }
+        if self.sched.borrow().idle() {
+            return false;
+        }
+        self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+        true
+    }
+
+    /// Handles the due events in order. A handler may schedule more timers; they are handled in the next iteration.
+    fn handle_ready(&mut self) {
+        loop {
+            let next = {
+                let sched = self.sched.borrow();
+                let next = sched.queue.borrow_mut().pop_front();
+                next
+            };
+            let Some((id, action)) = next else {
+                break;
+            };
+            if let Some(id) = id {
+                // A timer cancelled after it was queued (ADR 0025) does not run.
+                if self.sched.borrow_mut().pending.remove(&id).is_none() {
+                    continue;
+                }
+            }
+            match action {
+                Action::Tick { cell, interval } => self.tick(cell, interval),
+                Action::Once { callback, span } => {
+                    if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, Vec::new(), span) {
+                        self.sched.borrow_mut().panics.push(panic);
+                    }
+                }
+                Action::Restart { proc } => self.sched.borrow_mut().launch(proc),
+                Action::Proc { proc, event } => self.proc_event(proc, event),
+                Action::Niri(event) => self.niri_event(event),
+                Action::NiriRetry => {
+                    self.sched.borrow_mut().with_backend(|backend, sched| backend.retry(sched));
+                    self.session.refresh_niri();
+                }
+                Action::NiriLost => {
+                    self.sched.borrow_mut().with_backend(|backend, sched| backend.lost(sched));
+                }
+                Action::NiriAnswer(answer) => self.niri_answer(answer),
+                Action::Host { callback, .. } => callback(),
+            }
+        }
+    }
+
+    /// An event of the niri service (ADR 0027): applied to its state, and the sources that read it are written again. The
+    /// workspaces changing means the outputs may have too, so the socket asks for them (ADR 0029).
+    fn niri_event(&mut self, event: niri_ipc::Event) {
+        let mut sched = self.sched.borrow_mut();
+        if !sched.niri.apply(event.clone()) {
+            sched.with_backend(|backend, _| backend.warn_ignored(&event));
+            return;
+        }
+        if matches!(event, niri_ipc::Event::WorkspacesChanged { .. }) && !sched.surfaces.external_outputs {
+            sched.with_backend(|backend, sched| backend.outputs_changed(sched));
+        }
+        drop(sched);
+        self.session.refresh_niri();
+    }
+
+    /// The answer of a request to niri (ADR 0029): the outputs are kept, and a failed action is reported (W0004, W0005).
+    fn niri_answer(&mut self, answer: Answer) {
+        {
+            let mut sched = self.sched.borrow_mut();
+            sched.niri_inflight = sched.niri_inflight.saturating_sub(1);
+        }
+        match answer {
+            // The outputs of a backend that knows them (ADR 0032) are not replaced by niri's.
+            Answer::Outputs(Ok(_)) if self.sched.borrow().surfaces.external_outputs => {}
+            Answer::Outputs(Ok(outputs)) => {
+                self.sched.borrow_mut().niri.set_outputs(outputs);
+                self.session.refresh_niri();
+                self.session.check_outputs();
+            }
+            Answer::Outputs(Err(message)) => eprintln!("warning[W0004]: niri: {message}"),
+            Answer::Action(Ok(())) => {}
+            Answer::Action(Err(message)) => eprintln!("warning[W0005]: niri: {message}"),
+        }
+    }
+
+    /// An event of a process (SPEC 9.3). A process that is gone (its source was released) has no entry, and its events are
+    /// dropped. A `lines` source that exited schedules its restart with backoff: 1s, doubling, at most 30s, and back to 1s
+    /// after a run of at least 10s.
+    fn proc_event(&mut self, id: u64, event: ProcEvent) {
+        let now = self.sched.borrow().now_ms();
+        let mut sched = self.sched.borrow_mut();
+        let Some(entry) = sched.procs.get_mut(&id) else {
+            return;
+        };
+        match event {
+            ProcEvent::Line(line) => {
+                let ProcKind::Lines {
+                    cell,
+                    keep,
+                    lines,
+                    credits,
+                } = &mut entry.kind
+                else {
+                    return;
+                };
+                lines.push_back(line.into());
+                while lines.len() > *keep {
+                    lines.pop_front();
+                }
+                credits.give();
+                let value = Value::Array(Rc::new(lines.iter().map(|l| Value::Str(l.clone())).collect()));
+                let cell = *cell;
+                drop(sched);
+                self.session.write(cell, value);
+            }
+            ProcEvent::Done(outcome) => {
+                entry.child = None;
+                match &entry.kind {
+                    ProcKind::Run { cell } => {
+                        let cell = *cell;
+                        sched.procs.remove(&id);
+                        drop(sched);
+                        self.session.write(cell, process::done(self.program, outcome));
+                    }
+                    ProcKind::Spawn { callback, span } => {
+                        let (callback, span) = (callback.clone(), *span);
+                        sched.procs.remove(&id);
+                        drop(sched);
+                        let arg = process::result_value(self.program, outcome);
+                        if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![arg], span) {
+                            self.sched.borrow_mut().panics.push(panic);
+                        }
+                    }
+                    ProcKind::Lines { .. } => {
+                        if now - entry.started >= BACKOFF_RESET_AFTER {
+                            entry.backoff = BACKOFF_MIN;
+                        }
+                        let delay = entry.backoff;
+                        entry.backoff = (entry.backoff * 2).min(BACKOFF_MAX);
+                        sched.schedule(delay, Action::Restart { proc: id });
+                    }
+                }
+            }
+        }
+    }
+
+    /// A source takes the start of its current interval and waits for the next one. A source that is released is not
+    /// updated (its timer is cancelled, and a timer that was already due is skipped here).
+    fn tick(&mut self, cell: NodeId, interval: i64) {
+        if !self.session.is_live(cell) {
+            return;
+        }
+        let now = self.sched.borrow().now_ms();
+        let start = now - now.rem_euclid(interval);
+        self.session.write(cell, Value::Time(start));
+        let delay = start.saturating_add(interval).saturating_sub(now);
+        self.sched
+            .borrow_mut()
+            .schedule(delay, Action::Tick { cell, interval });
+    }
+}
+
+impl Drop for Runtime<'_> {
+    /// The children still running at the end of the run are killed (SPEC 9.3).
+    fn drop(&mut self) {
+        self.sched.borrow().kill_all();
+    }
+}
+
+/// Runs `main` of `program` on a runtime with `clock`, and writes the program's output to `out` (`kachel run`). Returns the
+/// panics of the callbacks; a panic of `main` is the error.
+pub fn run_program(
+    program: &Program,
+    main: FnId,
+    out: &mut dyn Write,
+    clock: Clock,
+    fake: Option<FakeNiri>,
+) -> Result<Vec<Panic>, Panic> {
+    let mut runtime = Runtime::with_niri(program, out, clock, fake)?;
+    runtime.run_main(main)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program with no functions: the loop is tested without any code of the program.
+    fn empty_program() -> Program {
+        Program {
+            functions: Vec::new(),
+            global_count: 0,
+            inits: Vec::new(),
+            main: None,
+            enums: Vec::new(),
+            tests: Vec::new(),
+            components: Vec::new(),
+            sources: Vec::new(),
+        }
+    }
+
+    fn fake(start: i64, until: i64) -> Clock {
+        Clock::Fake(Fake {
+            start,
+            until,
+            zone: None,
+        })
+    }
+
+    #[test]
+    fn the_loop_exits_when_nothing_is_pending() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, fake(0, 60_000)).expect("a runtime");
+        runtime.run_loop();
+        assert_eq!(runtime.sched.borrow().pending.len(), 0);
+    }
+
+    #[test]
+    fn a_tick_updates_its_cell_until_the_end_of_the_fake_clock() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, fake(0, 2_500)).expect("a runtime");
+        let cell = runtime.session().new_cell(Value::Time(-1));
+        runtime
+            .sched
+            .borrow_mut()
+            .schedule(1_000, Action::Tick { cell, interval: 1_000 });
+        runtime.run_loop();
+        // The ticks at 1000 and 2000 ran; the next one, at 3000, is after `until`, so the loop stopped.
+        assert_eq!(runtime.session().peek(cell).expect("a value"), Value::Time(2_000));
+        assert_eq!(runtime.sched.borrow().now, 2_000);
+        assert_eq!(runtime.sched.borrow().pending.len(), 1);
+    }
+
+    #[test]
+    fn a_debounced_timer_restarts_on_each_call_and_fires_once() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, fake(0, 10_000)).expect("a runtime");
+        let fired = Rc::new(std::cell::Cell::new(0));
+        let counter = Rc::clone(&fired);
+        let callback: Rc<dyn Fn()> = Rc::new(move || counter.set(counter.get() + 1));
+        runtime.sched.borrow_mut().debounce("reload", 100, Rc::clone(&callback));
+        runtime.advance(50).expect("a fake clock");
+        // The second call at 50 ms moves the due time to 150 ms: the first one never runs.
+        runtime.sched.borrow_mut().debounce("reload", 100, Rc::clone(&callback));
+        runtime.advance(99).expect("a fake clock");
+        assert_eq!(fired.get(), 0, "not yet at 149 ms");
+        runtime.advance(1).expect("a fake clock");
+        assert_eq!(fired.get(), 1, "due at 150 ms");
+        runtime.advance(1_000).expect("a fake clock");
+        assert_eq!(fired.get(), 1, "a debounced timer fires once");
+    }
+
+    #[test]
+    fn a_debounce_re_armed_after_its_timer_was_queued_runs_once() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, fake(0, 10_000)).expect("a runtime");
+        let fired = Rc::new(std::cell::Cell::new(0));
+        let counter = Rc::clone(&fired);
+        let callback: Rc<dyn Fn()> = Rc::new(move || counter.set(counter.get() + 1));
+        runtime.sched.borrow_mut().debounce("reload", 100, Rc::clone(&callback));
+        // The timer is due and waits in the queue of the batch; another handler of the batch re-arms the debounce.
+        assert!(runtime.sched.borrow_mut().pop_due(100));
+        runtime.sched.borrow_mut().debounce("reload", 100, Rc::clone(&callback));
+        runtime.handle_ready();
+        assert_eq!(fired.get(), 0, "the cancelled timer does not run");
+        runtime.advance(100).expect("a fake clock");
+        assert_eq!(fired.get(), 1, "the re-armed timer runs once, at 200 ms");
+    }
+
+    /// Polls `check` for up to five seconds; whether it became true.
+    fn wait_for(check: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !check() {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    /// Whether a process of `/proc` has `command` in its command line (a zombie has none).
+    fn running(command: &str) -> bool {
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            std::fs::read(entry.path().join("cmdline"))
+                .map(|bytes| String::from_utf8_lossy(&bytes).replace('\0', " ").contains(command))
+                .unwrap_or(false)
+        })
+    }
+
+    #[test]
+    fn releasing_a_lines_source_kills_its_grandchildren() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, fake(0, 10_000)).expect("a runtime");
+        let cell = runtime.session().new_cell(Value::Unit);
+        // The marker is unique to this test process, so a process left over from another run is not taken for this one.
+        let marker = format!("sleep 1000.{}", std::process::id());
+        let spec = Spec {
+            argv: vec!["sh".into(), "-c".into(), format!("{marker} & echo hi")],
+            stdin: String::new(),
+            env: Vec::new(),
+            cwd: None,
+        };
+        let kind = ProcKind::Lines {
+            cell,
+            keep: 1,
+            lines: VecDeque::new(),
+            credits: process::Credits::new(process::LINE_CAPACITY),
+        };
+        runtime.sched.borrow_mut().open_proc(kind, spec);
+        assert!(wait_for(|| running(&marker)), "the grandchild starts");
+        runtime.sched.borrow_mut().release_cells(&[cell]);
+        assert!(wait_for(|| !running(&marker)), "releasing the source kills the grandchild");
+    }
+
+    #[test]
+    fn a_cancelled_timer_never_runs() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, fake(0, 60_000)).expect("a runtime");
+        let cell = runtime.session().new_cell(Value::Time(-1));
+        runtime
+            .sched
+            .borrow_mut()
+            .schedule(1_000, Action::Tick { cell, interval: 1_000 });
+        runtime.sched.borrow_mut().cancel_where(|a| matches!(a, Action::Tick { .. }));
+        runtime.run_loop();
+        assert_eq!(runtime.session().peek(cell).expect("a value"), Value::Time(-1));
+    }
+
+    #[test]
+    fn a_fake_file_gives_the_clock_and_its_defaults() {
+        let Clock::Fake(fake) = parse_fake_time(r#"{"start": "2026-12-19T12:34:00Z", "tz": "Europe/Berlin"}"#)
+            .expect("a clock")
+        else {
+            panic!("a fake clock")
+        };
+        assert_eq!(Some(fake.start), time::parse_rfc3339("2026-12-19T12:34:00Z"));
+        assert_eq!(fake.until, fake.start + 60_000);
+        assert!(fake.zone.is_some());
+        assert!(parse_fake_time(r#"{"start": "nope"}"#).is_err());
+        assert!(parse_fake_time(r#"{"start": "2026-12-19T12:34:00Z", "tz": "Mars/Base"}"#).is_err());
+        assert!(parse_fake_time(r#"{"start": "2026-12-19T12:34:00Z", "speed": 2}"#).is_err());
+    }
+}

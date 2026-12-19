@@ -1,0 +1,1 @@
+render main.kl --component Workspaces --props {"output":"DP-1"} --fake niri=fake.json --advance 1000 --size 200x40 --out out.png

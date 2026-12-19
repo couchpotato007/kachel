@@ -1,0 +1,6 @@
+import "std/json"
+
+pub fn main()
+  let f = json.decode
+  print(f)
+end

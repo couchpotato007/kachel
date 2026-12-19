@@ -1,15 +1,31 @@
 //! The typed IR: lowering from the checked model (`lower`) and a tree-walking interpreter (`run`).
 
+mod event;
 mod interp;
+mod json;
 mod lower;
+mod niri;
+mod niri_socket;
+mod proc;
+mod re;
+pub mod signal;
+mod shell;
+mod time;
+mod watch;
 
 use std::rc::Rc;
 
-pub use interp::{run, Frame, Panic, Value};
-pub use kachel_sema::{Builtin, Ty};
+pub use event::{parse_fake_time, run_program, Clock, Fake, Runtime};
+pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Scripted};
+pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
+pub use interp::{run, Declared, ElementValue, Frame, Panic, Region, Session, Value, ROOT_OWNER};
+pub use signal::NodeId;
+pub use json::{decode_props, decode_value, to_json_value};
+pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
+pub use watch::FileWatch;
 
 use kachel_diag::Span;
 
@@ -30,7 +46,73 @@ pub struct Program {
     pub enums: Vec<EnumDef>,
     /// The `test` blocks of all packages, in package order, then file, then position (SPEC 11.1).
     pub tests: Vec<Test>,
+    /// The components of all packages, in global item order (SPEC 10.1). Their `function` is the global item id.
+    pub components: Vec<Component>,
+    /// The top-level lets that are sources: a global whose initializer is the native read of a zero-argument source
+    /// (ADR 0027). Each read of the global is a read of the source, and its initializer never runs.
+    pub sources: Vec<(usize, Native)>,
 }
+
+impl Program {
+    /// The native read of the source that global `global` is, if it is one.
+    pub fn source_of(&self, global: usize) -> Option<Native> {
+        self.sources.iter().find(|(g, _)| *g == global).map(|(_, native)| *native)
+    }
+}
+
+/// A component (SPEC 10.1): its function takes the props record and returns the `Element` it builds.
+#[derive(Debug, Clone)]
+pub struct Component {
+    pub name: String,
+    /// The function of the component (its global item id).
+    pub function: FnId,
+    /// The props in declaration order.
+    pub props: Vec<Prop>,
+    /// The JSON schema of the props record (ADR 0020), if every prop satisfies `serde`.
+    pub schema: Option<JsonSchema>,
+}
+
+/// One prop of a component: its name and, if it is optional, the function that computes its default (no parameters).
+#[derive(Debug, Clone)]
+pub struct Prop {
+    pub name: Rc<str>,
+    pub default: Option<FnId>,
+}
+
+/// What an element builds (SPEC 10.1): a built-in, or a component by its function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementKind {
+    Text,
+    Row,
+    Column,
+    Box,
+    Button,
+    Component(FnId),
+}
+
+/// One child of an element, in order (SPEC 10.1). Control flow is a reactive region (SPEC 10.2): the interpreter gives a
+/// selector binding and closures that build the children of the branch or item taken.
+#[derive(Debug, Clone)]
+pub enum Child {
+    /// An element expression: one child.
+    One(Box<Expr>),
+    /// `if` and `match`. `select` is a closure of no parameters that gives `(index, value)`: the index of the branch
+    /// taken, and the value a `match` branch binds (`()` for `if`). `branches[index]` is a closure of one parameter, the
+    /// value, that gives the children of that branch as an array. The last branch is the one taken when none is (empty).
+    Select { select: Box<Expr>, branches: Vec<Expr> },
+    /// `for`. `items` is a closure of no parameters that gives the items; `key` and `body` are closures of one parameter,
+    /// an item: the key (E0508 when two items share one) and the children of the item. `key_span` is where the key is.
+    /// `in_place`: the pattern is a name, so the body gets the item as a signal and an item whose key is kept keeps its
+    /// instance when its value changes (ADR 0028). Otherwise the body gets the plain item, and a changed item is rebuilt.
+    Each {
+        items: Box<Expr>,
+        key: Box<Expr>,
+        body: Box<Expr>,
+        key_span: Span,
+        in_place: bool,
+    },
+}
+
 
 /// One `test` block: its name, its location, and the function that runs its body (no parameters).
 #[derive(Debug, Clone)]
@@ -45,6 +127,10 @@ pub struct Test {
 #[derive(Debug, Clone)]
 pub struct EnumDef {
     pub name: String,
+    /// The global item id of the enum (sema's identity for it, used by `json.decode`).
+    pub id: usize,
+    /// Whether the enum is declared by the prelude (`Option`, `Result`): `json` treats `Option` specially.
+    pub prelude: bool,
     pub variants: Vec<(String, usize)>,
 }
 
@@ -73,6 +159,12 @@ pub struct Expr {
 pub enum ExprKind {
     Int(i64),
     Float(f64),
+    /// A `Length` literal, in pixels (M2).
+    Length(f64),
+    /// A `Duration` literal, in milliseconds (M2).
+    Duration(i64),
+    /// A `Color` literal as RGBA bytes (M2).
+    Color([u8; 4]),
     Str(Vec<StrPart>),
     Bool(bool),
     Unit,
@@ -168,11 +260,38 @@ pub enum ExprKind {
         cond: Box<Expr>,
         text: Rc<str>,
     },
+    /// `json.decode(arg)` for the type `schema` describes: `Ok(value)` or `Err(message)` (ADR 0020).
+    JsonDecode {
+        schema: JsonSchema,
+        arg: Box<Expr>,
+    },
     /// `match`: the first arm whose pattern matches, and whose guard holds, gives the value.
     Match {
         scrutinee: Box<Expr>,
         arms: Vec<Arm>,
     },
+    /// An element (SPEC 10.1): its props and its children. Each prop is a closure of no parameters (a binding, SPEC
+    /// 10.2): the interpreter makes a binding of it, so the element's description holds a signal per prop. A component's
+    /// props are the ones given, sorted by label; the others take their defaults when the instance is built (ADR 0023).
+    Element {
+        kind: ElementKind,
+        props: Vec<(Rc<str>, Expr)>,
+        children: Vec<Child>,
+    },
+    /// The children of a branch or item, as an array of element or region values (see `Child`).
+    Children(Vec<Child>),
+    /// The value of a signal held by a slot: a `state`, a `derived` value, or a prop (SPEC 10.2). Reading it is tracked.
+    Signal(usize),
+    /// `state x = value`: a new cell, holding the value. `name` is the name, for the scene and for `--state`; `schema`
+    /// is the JSON shape of its type, if it has one (ADR 0024); `ty` is the type as the checker prints it (ADR 0034).
+    NewState {
+        value: Box<Expr>,
+        name: Rc<str>,
+        schema: Option<JsonSchema>,
+        ty: Option<String>,
+    },
+    /// `derived x = value`: a memo of the closure `thunk` (no parameters), with the value's equality as the cut-off.
+    NewDerived { thunk: Box<Expr>, name: Rc<str> },
 }
 
 /// One arm of a `match`. Its pattern binds slots of the frame the match is in.
@@ -219,6 +338,13 @@ pub enum Stmt {
     Let { slot: usize, value: Expr },
     /// Replaces the value of a `var` slot.
     Assign { slot: usize, value: Expr },
+    /// Writes the value of the `state` whose cell is in `slot` (SPEC 10.2). E0510 inside a binding or `derived` value.
+    WriteState {
+        slot: usize,
+        value: Expr,
+        name: Rc<str>,
+        span: Span,
+    },
     /// Replaces the part of the value of a `var` slot that `path` names by `value`. The variable then holds an
     /// updated copy, made in place when the copy is not shared (M1 ticket #11). `span` is the assignment, for
     /// panics.

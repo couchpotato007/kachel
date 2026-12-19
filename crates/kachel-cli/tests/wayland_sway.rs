@@ -1,0 +1,391 @@
+//! The Wayland backend against headless sway (ADR 0032, M2 #30). `sway` and `grim` must be on PATH, as in the devshell; without
+//! them the test prints why it does nothing. The test starts sway with `WLR_BACKENDS=headless WLR_RENDERER=pixman`, runs a shell
+//! on its display, and checks that the bar is on the output (grim), that a pointer click reaches the bar's button, and that a
+//! created output gets a bar that closes when the output is unplugged. Every wait has a timeout, and every process is killed on
+//! the way out, also when the test fails.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use serde_json::Value as Json;
+use wayland_client::globals::{registry_queue_init, GlobalListContents};
+use wayland_client::protocol::{wl_pointer, wl_registry};
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
+use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1;
+
+const KACHEL: &str = env!("CARGO_BIN_EXE_kachel");
+
+/// `BTN_LEFT` of linux/input-event-codes.h.
+const BTN_LEFT: u32 = 0x110;
+
+/// The size of the first output (`SWAY_CONFIG`).
+const OUTPUT_SIZE: (u32, u32) = (800, 600);
+
+/// The longest a single wait may take.
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// A bar with a text and a button; the text shows the clicks of the button (its state, ADR 0024).
+const SHELL: &str = "import \"kachel/shell\"
+
+-- One bar per output: its name and the clicks of its button.
+component Bar({output})
+  state clicks = 0
+  Row { spacing = 6px,
+    Text { text = \"{output} {clicks}\", size = 16px },
+    Button {
+      text = \"+\",
+      on_click = fn()
+        clicks = clicks + 1
+      end,
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+/// The sway configuration: the first output is 800 by 600 at the origin, and the desktop is a flat colour (so that the bar is
+/// told apart from it on a screenshot).
+const SWAY_CONFIG: &str = "output HEADLESS-1 mode 800x600 pos 0 0
+output * bg #336699 solid_color
+";
+
+/// The colour of the desktop of `SWAY_CONFIG`.
+const DESKTOP: [u8; 3] = [0x33, 0x66, 0x99];
+
+/// A child process that is killed when it is dropped, so that a failing test leaves nothing running.
+struct Process(Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A headless sway on its own runtime directory, with its display and its IPC socket.
+struct Sway {
+    _process: Process,
+    dir: PathBuf,
+    display: String,
+    ipc: PathBuf,
+}
+
+impl Sway {
+    fn start(dir: &Path) -> Sway {
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir).expect("the runtime directory is created");
+        // sway refuses a runtime directory that other users can reach.
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).expect("the runtime directory is private");
+        let config = dir.join("sway.conf");
+        fs::write(&config, SWAY_CONFIG).expect("the sway configuration is written");
+        let log = fs::File::create(dir.join("sway.log")).expect("the sway log is created");
+        let child = Command::new("sway")
+            .arg("-c")
+            .arg(&config)
+            .env("XDG_RUNTIME_DIR", dir)
+            .env("WLR_BACKENDS", "headless")
+            .env("WLR_RENDERER", "pixman")
+            .env("WLR_LIBINPUT_NO_DEVICES", "1")
+            .env("LIBSEAT_BACKEND", "noop")
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().expect("the log can be shared"))
+            .stderr(log)
+            .spawn()
+            .expect("sway starts");
+        let mut sway = Sway {
+            _process: Process(child),
+            dir: dir.to_path_buf(),
+            display: String::new(),
+            ipc: PathBuf::new(),
+        };
+        wait_for("the sway display", || {
+            let display = names_in(dir, "wayland-").into_iter().find(|name| !name.ends_with(".lock"));
+            let ipc = names_in(dir, "sway-ipc.").into_iter().find(|name| name.ends_with(".sock"));
+            match (display, ipc) {
+                (Some(display), Some(ipc)) => {
+                    sway.display = display;
+                    sway.ipc = dir.join(ipc);
+                    true
+                }
+                _ => false,
+            }
+        });
+        sway
+    }
+
+    /// Runs `swaymsg` with the arguments, within ten seconds; its output is returned.
+    fn msg(&self, args: &[&str]) -> String {
+        let out = Command::new("timeout")
+            .arg("10")
+            .arg("swaymsg")
+            .args(args)
+            .env("SWAYSOCK", &self.ipc)
+            .env("XDG_RUNTIME_DIR", &self.dir)
+            .output()
+            .expect("swaymsg runs");
+        assert!(out.status.success(), "swaymsg {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// The screenshot of the output `name` in `format` (`ppm` or `png`), within ten seconds.
+    fn grim(&self, name: &str, format: &str, file: &Path) {
+        let status = Command::new("timeout")
+            .arg("10")
+            .arg("grim")
+            .args(["-o", name, "-t", format])
+            .arg(file)
+            .env("XDG_RUNTIME_DIR", &self.dir)
+            .env("WAYLAND_DISPLAY", &self.display)
+            .status()
+            .expect("grim runs");
+        assert!(status.success(), "grim of {name} failed");
+    }
+}
+
+/// The names in `dir` that start with `prefix`.
+fn names_in(dir: &Path, prefix: &str) -> Vec<String> {
+    fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with(prefix))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Polls `check` every 100 ms until it holds; panics with `what` after `TIMEOUT`.
+fn wait_for(what: &str, mut check: impl FnMut() -> bool) {
+    let deadline = Instant::now() + TIMEOUT;
+    while !check() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        sleep(Duration::from_millis(100));
+    }
+}
+
+/// The state of the test's Wayland client: it sends requests and handles no events.
+struct Nothing;
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Nothing {
+    fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for Nothing {
+    fn event(_: &mut Self, _: &ZwlrVirtualPointerManagerV1, _: <ZwlrVirtualPointerManagerV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+impl Dispatch<ZwlrVirtualPointerV1, ()> for Nothing {
+    fn event(_: &mut Self, _: &ZwlrVirtualPointerV1, _: <ZwlrVirtualPointerV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+/// A virtual pointer of sway (wlr-virtual-pointer-unstable-v1). A headless seat has no input device, so it has no pointer
+/// until one exists: the virtual pointer gives the seat one, and the bars get the pointer events (ADR 0032).
+struct VirtualPointer {
+    conn: Connection,
+    queue: EventQueue<Nothing>,
+    state: Nothing,
+    pointer: ZwlrVirtualPointerV1,
+}
+
+impl VirtualPointer {
+    fn connect(dir: &Path, display: &str) -> VirtualPointer {
+        let stream = UnixStream::connect(dir.join(display)).expect("the display accepts the virtual pointer");
+        let conn = Connection::from_socket(stream).expect("the connection to the display is made");
+        let (globals, queue) = registry_queue_init::<Nothing>(&conn).expect("the globals are listed");
+        let qh = queue.handle();
+        let manager: ZwlrVirtualPointerManagerV1 = globals.bind(&qh, 1..=2, ()).expect("sway has the virtual pointer manager");
+        let pointer = manager.create_virtual_pointer(None, &qh, ());
+        let mut virtual_pointer = VirtualPointer {
+            conn,
+            queue,
+            state: Nothing,
+            pointer,
+        };
+        virtual_pointer.flush();
+        virtual_pointer
+    }
+
+    fn flush(&mut self) {
+        self.conn.flush().expect("the requests are sent");
+        self.queue.roundtrip(&mut self.state).expect("the roundtrip completes");
+    }
+
+    /// Moves the pointer to (x, y) of the output of `size`.
+    fn move_to(&mut self, x: u32, y: u32, size: (u32, u32)) {
+        self.pointer.motion_absolute(0, x, y, size.0, size.1);
+        self.pointer.frame();
+        self.flush();
+    }
+
+    /// A press and a release of the left button.
+    fn click(&mut self) {
+        self.pointer.button(0, BTN_LEFT, wl_pointer::ButtonState::Pressed);
+        self.pointer.frame();
+        self.pointer.button(0, BTN_LEFT, wl_pointer::ButtonState::Released);
+        self.pointer.frame();
+        self.flush();
+    }
+}
+
+/// Whether `name` is an executable on PATH.
+fn on_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+}
+
+/// `kachel inspect --socket SOCKET METHOD ... --json`, parsed; None while the socket does not answer.
+fn try_inspect(socket: &Path, args: &[&str]) -> Option<Json> {
+    let out = Command::new(KACHEL)
+        .args(["inspect", "--socket"])
+        .arg(socket)
+        .args(args)
+        .arg("--json")
+        .output()
+        .expect("kachel inspect runs");
+    if !out.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+/// The surfaces of the shell (`tree`): the scene of each open bar, by name (`bar-OUTPUT`); None while the socket does not
+/// answer.
+fn try_surfaces(socket: &Path) -> Option<Json> {
+    try_inspect(socket, &["tree"]).map(|tree| tree["surfaces"].clone())
+}
+
+/// The surfaces of the shell, which must answer.
+fn surfaces(socket: &Path) -> Json {
+    try_surfaces(socket).expect("the inspector answers")
+}
+
+/// The first node of type `kind` in the scene `node`, depth first.
+fn find_node<'j>(node: &'j Json, kind: &str) -> Option<&'j Json> {
+    if node["type"] == kind {
+        return Some(node);
+    }
+    node["children"].as_array()?.iter().find_map(|child| find_node(child, kind))
+}
+
+/// The text of the bar `bar-OUTPUT`, if it is open and drawn.
+fn bar_text(surfaces: &Json, bar: &str) -> Option<String> {
+    let root = &surfaces[bar]["root"];
+    let text = find_node(root, "Text")?;
+    text["props"]["text"].as_str().map(str::to_string)
+}
+
+/// A PPM (P6) image: its size and its RGB bytes.
+fn read_ppm(bytes: &[u8]) -> (usize, usize, &[u8]) {
+    let mut at = 0;
+    let mut fields = Vec::new();
+    while fields.len() < 4 {
+        while bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        let start = at;
+        while !bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        fields.push(String::from_utf8_lossy(&bytes[start..at]).into_owned());
+    }
+    assert_eq!(fields[0], "P6", "grim wrote a PPM");
+    let width = fields[1].parse().expect("a width");
+    let height = fields[2].parse().expect("a height");
+    (width, height, &bytes[at + 1..])
+}
+
+fn pixel(data: &[u8], width: usize, x: usize, y: usize) -> [u8; 3] {
+    let i = (y * width + x) * 3;
+    [data[i], data[i + 1], data[i + 2]]
+}
+
+#[test]
+fn bars_show_on_each_output_take_clicks_and_close_with_their_output() {
+    for tool in ["sway", "grim", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}", std::process::id()));
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wayland-sway");
+    fs::create_dir_all(&out).expect("the output directory is created");
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, SHELL).expect("the shell is written");
+
+    // The shell runs on the display; the inspector socket opens with its first bar.
+    let socket = base.join("inspect.sock");
+    let kachel = Process(
+        Command::new(KACHEL)
+            .arg("run")
+            .arg("--inspect-socket")
+            .arg(&socket)
+            .arg(&shell)
+            .env("XDG_RUNTIME_DIR", &sway.dir)
+            .env("WAYLAND_DISPLAY", &sway.display)
+            .env_remove("NIRI_SOCKET")
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(base.join("kachel.err")).expect("the stderr log is created"))
+            .spawn()
+            .expect("kachel runs"),
+    );
+    wait_for("the bar of HEADLESS-1 to be drawn", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
+    });
+
+    // The bar is at the top of the output, and the desktop shows below it (grim, ADR 0032).
+    let shot = base.join("shot.ppm");
+    wait_for("the bar to be on the screenshot", || {
+        sway.grim("HEADLESS-1", "ppm", &shot);
+        let bytes = fs::read(&shot).expect("the screenshot is read");
+        let (width, _, data) = read_ppm(&bytes);
+        pixel(data, width, 2, 2) == [0, 0, 0]
+    });
+    let bytes = fs::read(&shot).expect("the screenshot is read");
+    let (width, height, data) = read_ppm(&bytes);
+    assert_eq!((width, height), (800, 600), "the output is 800 by 600");
+    assert_eq!(pixel(data, width, 2, 300), DESKTOP, "the desktop shows below the bar");
+    sway.grim("HEADLESS-1", "png", &out.join("bar-HEADLESS-1.png"));
+    eprintln!("the bar is on the output; its screenshot is {}", out.join("bar-HEADLESS-1.png").display());
+
+    // A pointer click on the button reaches the bar's `on_click` (ADR 0032).
+    let tree = surfaces(&socket);
+    let button = find_node(&tree["bar-HEADLESS-1"]["root"], "Button").expect("the bar has a button");
+    let (x, y) = (
+        button["bounds"]["x"].as_f64().expect("x") + button["bounds"]["w"].as_f64().expect("w") / 2.0,
+        button["bounds"]["y"].as_f64().expect("y") + button["bounds"]["h"].as_f64().expect("h") / 2.0,
+    );
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    pointer.move_to(x as u32, y as u32, OUTPUT_SIZE);
+    // The pointer enters the bar before the button is pressed: the press needs the enter to be handled first.
+    sleep(Duration::from_millis(300));
+    pointer.click();
+    wait_for("the click to count", || {
+        try_surfaces(&socket).and_then(|s| bar_text(&s, "bar-HEADLESS-1")).as_deref() == Some("HEADLESS-1 1")
+    });
+
+    // A created output gets a bar; unplugging it closes the bar and leaves the other one (SPEC 10.6).
+    sway.msg(&["create_output"]);
+    wait_for("the bar of HEADLESS-2 to open", || {
+        try_surfaces(&socket).and_then(|s| bar_text(&s, "bar-HEADLESS-2")).is_some()
+    });
+    sway.msg(&["output", "HEADLESS-2", "unplug"]);
+    wait_for("the bar of HEADLESS-2 to close", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-2").is_none())
+    });
+    assert!(surfaces(&socket).get("bar-HEADLESS-1").is_some(), "the bar of HEADLESS-1 stays open");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}

@@ -1,0 +1,55 @@
+{
+  "size": {
+    "w": 160,
+    "h": 30
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Label",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 160.0,
+      "h": 30.0
+    },
+    "props": {
+      "text": "default",
+      "color": "#00ff00ff",
+      "size": 20.0
+    },
+    "children": [
+      {
+        "type": "Text",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 160.0,
+          "h": 30.0
+        },
+        "props": {
+          "color": "#00ff00ff",
+          "size": 20.0,
+          "text": "default"
+        },
+        "children": [],
+        "bindings": {
+          "color": [
+            "prop Label.color"
+          ],
+          "size": [
+            "prop Label.size"
+          ],
+          "text": [
+            "prop Label.text"
+          ]
+        }
+      }
+    ],
+    "bindings": {},
+    "path": "Label",
+    "state": {},
+    "derived": {}
+  }
+}

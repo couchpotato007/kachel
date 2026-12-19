@@ -1,0 +1,1 @@
+warning[W0002]: the service `niri` has no backend: `NIRI_SOCKET` is not set, so its sources are empty and its actions do nothing

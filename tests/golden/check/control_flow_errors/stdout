@@ -1,0 +1,7 @@
+main.kl:6:24: error[E0310]: float does not support key
+  label at 6:24: hash required by this key
+main.kl:9:11: error[E0401]: match is not exhaustive: missing `_`
+  label at 9:11: this value is not matched by every arm
+main.kl:13:26: error[E0307]: `Button` takes no children
+  label at 13:26: a child is not allowed here
+main.kl:1:21: error[E0301]: expected bool, found int

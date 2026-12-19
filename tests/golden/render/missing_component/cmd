@@ -1,0 +1,1 @@
+render main.kl --component Nope --size 160x30 --out out.png

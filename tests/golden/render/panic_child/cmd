@@ -1,0 +1,1 @@
+render main.kl --component Mixed --size 200x40 --out out.png

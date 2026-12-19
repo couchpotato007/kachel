@@ -1,0 +1,33 @@
+$ inspect --socket {socket} tree
+surface bar-DP-1
+  Bar [0.0,0.0 1920.0x30.0]
+    Row [0.0,0.0 1920.0x30.0]
+      Text [0.0,5.0 53.0x20.0] text="DP-1 0"
+      Button [59.0,2.0 17.0x26.0] text="1"
+      Button [82.0,2.0 17.0x26.0] text="2"
+surface bar-HDMI-A-1
+  Bar [0.0,0.0 2560.0x30.0]
+    Row [0.0,0.0 2560.0x30.0]
+      Text [0.0,5.0 90.0x20.0] text="HDMI-A-1 0"
+      Button [96.0,2.0 17.0x26.0] text="1"
+$ inspect --socket {socket} state.set path=Bar name=clicks value=5
+ok
+$ inspect --socket {socket} state.get path=Bar
+state clicks = 5
+$ inspect --socket {socket} click surface=bar-DP-1 node=0/0/2
+clicked 0/0/2
+$ inspect --socket {socket} state.get path=Bar
+state clicks = 6
+$ inspect --socket {socket} fake.log service=niri
+{"FocusWorkspace":{"reference":{"Id":2}}}
+$ inspect --socket {socket} time.advance ms=1000
+advanced 1000
+$ inspect --socket {socket} screenshot surface=bar-DP-1 --out shot.png
+wrote shot.png (1920x30)
+$ inspect --socket {socket} tree surface=bar-DP-1
+surface bar-DP-1
+  Bar [0.0,0.0 1920.0x30.0]
+    Row [0.0,0.0 1920.0x30.0]
+      Text [0.0,5.0 53.0x20.0] text="DP-1 6"
+      Button [59.0,2.0 17.0x26.0] text="1"
+      Button [82.0,2.0 17.0x26.0] text="2"

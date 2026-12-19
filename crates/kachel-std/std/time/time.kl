@@ -1,0 +1,2 @@
+-- std/time (SPEC 8 and 9.2, M2 ticket #24, ADR 0025): the time. Every function is native (see the intrinsic table in
+-- `kachel-std/src/lib.rs`). `Time` is a built-in type: UTC milliseconds since the epoch.

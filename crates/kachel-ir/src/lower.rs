@@ -3,13 +3,27 @@
 //! a local of an enclosing frame that a lambda uses becomes a capture (a slot of the lambda's frame
 //! that is filled from the creating frame when the lambda is created).
 
-use crate::{Arm, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, PathStep, Program, Stmt, Value};
+use crate::{Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, Native, PathStep, Program, Prop, Stmt, Value};
 use std::rc::Rc;
 use kachel_diag::{span_of, Span};
-use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, Model, Res, Ty};
-use kachel_syntax::ast::{AssignOp, Arm as AArm, Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, LitValue, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp, Visibility};
-use std::collections::HashMap;
+use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
+use kachel_syntax::ast::{AssignOp, Arm as AArm, Block, Expr as AExpr, ElementEntry, ExprKind as AKind, FnItem, Item, LetItem, LitValue, NodeId, Pattern, ReactiveKind, Stmt as AStmt, StrPart, UnOp, Visibility};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+
+/// The props of each component by global item id, in declaration order: the label, and the function and type of the
+/// default if the prop has one (SPEC 10.1).
+type PropTable = HashMap<usize, Vec<(Rc<str>, Option<(FnId, Ty)>)>>;
+
+/// The defaults of the built-in props that are left out (SPEC 10.1, ADR 0022): `Text`'s color and size, `Row`'s
+/// spacing and padding.
+const TEXT_COLOR: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+const TEXT_SIZE: f64 = 14.0;
+const BUTTON_COLOR: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+const BUTTON_BACKGROUND: [u8; 4] = [0x33, 0x33, 0x33, 0xff];
+const BUTTON_ACTIVE: [u8; 4] = [0x5e, 0x81, 0xac, 0xff];
+const BUTTON_PADDING: f64 = 4.0;
+const BUTTON_RADIUS: f64 = 4.0;
 
 /// Lowers the checked packages into one program. Functions are numbered by global item id: the items
 /// of the packages in order, then one function per intrinsic. Lambdas follow.
@@ -21,6 +35,8 @@ pub fn lower(analysis: &Analysis) -> Program {
         main: None,
         enums: Vec::new(),
         tests: Vec::new(),
+        components: Vec::new(),
+        sources: Vec::new(),
     };
     for _ in 0..analysis.item_count {
         program.functions.push(placeholder(""));
@@ -42,8 +58,46 @@ pub fn lower(analysis: &Analysis) -> Program {
         }
     }
 
+    // Components (SPEC 10.1): each default is a function of its own. The functions are reserved here, so that an
+    // element can call the default whatever the order in which the packages are lowered.
+    let mut props: PropTable = HashMap::new();
+    for pkg in &analysis.packages {
+        let mut g = pkg.item_base;
+        for file in &pkg.files {
+            for item in &file.file.items {
+                if let Item::Fn(f) = item {
+                    if let Some(spec) = &f.component {
+                        let mut table = Vec::new();
+                        for prop in &spec.props {
+                            let default = prop.default.as_ref().map(|d| {
+                                let function = program.functions.len();
+                                program.functions.push(placeholder(&file.path));
+                                (function, pkg.model.types[d.id.0 as usize].clone())
+                            });
+                            table.push((label(&prop.name.name), default));
+                        }
+                        program.components.push(Component {
+                            name: f.name.name.clone(),
+                            function: g,
+                            props: table
+                                .iter()
+                                .map(|(name, default)| Prop {
+                                    name: name.clone(),
+                                    default: default.as_ref().map(|(function, _)| *function),
+                                })
+                                .collect(),
+                            schema: pkg.model.components.get(&g).cloned(),
+                        });
+                        props.insert(g, table);
+                    }
+                }
+                g += 1;
+            }
+        }
+    }
+
     for (index, pkg) in analysis.packages.iter().enumerate() {
-        lower_package(pkg, &global_of, &enums, &mut program);
+        lower_package(pkg, &global_of, &enums, &props, &mut program);
         if Some(index) == analysis.root {
             program.main = find_main(pkg);
         }
@@ -52,7 +106,30 @@ pub fn lower(analysis: &Analysis) -> Program {
             program.inits.push((global_of[g].expect("the init order holds lets only"), g));
         }
     }
+    // A top-level let whose initializer reads a zero-argument source is a source itself (ADR 0027).
+    for &(global, init) in &program.inits {
+        if let Some(native) = source_initializer(&program.functions, init) {
+            program.sources.push((global, native));
+        }
+    }
     program
+}
+
+/// The source that an initializer reads, if its body is a call of a zero-argument intrinsic that is a source.
+fn source_initializer(functions: &[Function], init: FnId) -> Option<Native> {
+    let ExprKind::Call { callee, args } = &functions[init].body.kind else {
+        return None;
+    };
+    let ExprKind::Function(intrinsic) = &callee.kind else {
+        return None;
+    };
+    if !args.is_empty() {
+        return None;
+    }
+    match &functions[*intrinsic].body.kind {
+        ExprKind::Native { native, args } if args.is_empty() && native.is_source() => Some(*native),
+        _ => None,
+    }
 }
 
 /// The global id of the `pub fn main()` of a package, if it has one.
@@ -103,6 +180,25 @@ struct EnumTable {
     /// The function of each variant with a payload, by (index of its enum, tag). A variant without a payload is
     /// a value; it has no function.
     constructors: HashMap<(usize, usize), FnId>,
+    /// The prelude's enums by name: the index in `Program::enums` and the global item id (SPEC 8).
+    prelude: HashMap<String, (usize, usize)>,
+}
+
+impl EnumTable {
+    /// The index and the global item id of a prelude enum (`Align` for the built-in elements).
+    fn prelude_enum(&self, name: &str) -> (usize, usize) {
+        self.prelude[name]
+    }
+}
+
+/// How a prop of a built-in element is filled in when it is not given (SPEC 10.1).
+enum Fill {
+    /// Sema reports a missing one (E0305).
+    Required,
+    /// The value of a literal default.
+    Default(ExprKind),
+    /// Left out of the element.
+    Optional,
 }
 
 /// Numbers the enums of all packages (in package order) and makes one constructor function per variant with a
@@ -112,13 +208,19 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
         index: HashMap::new(),
         names: Vec::new(),
         constructors: HashMap::new(),
+        prelude: HashMap::new(),
     };
     for pkg in &analysis.packages {
         for e in &pkg.enums {
+            if pkg.name == kachel_std::PRELUDE_PATH {
+                table.prelude.insert(e.name.clone(), (program.enums.len(), e.global));
+            }
             table.index.insert(e.global, program.enums.len());
             table.names.push(e.variants.iter().map(|(n, _)| n.clone()).collect());
             program.enums.push(EnumDef {
                 name: e.name.clone(),
+                id: e.global,
+                prelude: pkg.name == kachel_std::PRELUDE_PATH,
                 variants: e.variants.clone(),
             });
         }
@@ -160,7 +262,7 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
     table
 }
 
-fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &EnumTable, program: &mut Program) {
+fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &EnumTable, props: &PropTable, program: &mut Program) {
     let mut g = pkg.item_base;
     for file in &pkg.files {
         for item in &file.file.items {
@@ -175,8 +277,10 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                 model: &pkg.model,
                 global_of,
                 enums,
+                props,
                 ctxs: vec![FrameCtx::default()],
                 functions: &mut program.functions,
+                signal_ids: HashSet::new(),
             };
             let mut function = match item {
                 Item::Fn(f) => lowerer.function_item(f),
@@ -185,6 +289,29 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
             };
             function.name = qualified(&pkg.name, &function.name);
             program.functions[g] = function;
+            if let Item::Fn(f) = item {
+                if let Some(spec) = &f.component {
+                    for (prop, (_, default)) in spec.props.iter().zip(&props[&g]) {
+                        let (Some(value), Some((function, _))) = (&prop.default, default) else {
+                            continue;
+                        };
+                        let lowerer = Lowerer {
+                            path: &file.path,
+                            text: &file.text,
+                            model: &pkg.model,
+                            global_of,
+                            enums,
+                            props,
+                            ctxs: vec![FrameCtx::default()],
+                            functions: &mut program.functions,
+                            signal_ids: HashSet::new(),
+                        };
+                        let mut default_fn = lowerer.default_item(value);
+                        default_fn.name = qualified(&pkg.name, &format!("{}.{}", f.name.name, prop.name.name));
+                        program.functions[*function] = default_fn;
+                    }
+                }
+            }
             g += 1;
         }
     }
@@ -201,8 +328,10 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                 model: &pkg.model,
                 global_of,
                 enums,
+                props,
                 ctxs: vec![FrameCtx::default()],
                 functions: &mut program.functions,
+                signal_ids: HashSet::new(),
             };
             let mut body = lowerer.test_body(test);
             body.name = qualified(&pkg.name, &body.name);
@@ -281,6 +410,8 @@ struct FrameCtx {
 }
 
 struct Lowerer<'a> {
+    /// The props of every component (SPEC 10.1).
+    props: &'a PropTable,
     /// The path of the file the item is in (reported in panics).
     path: &'a str,
     /// The text of that file, for spans.
@@ -295,12 +426,21 @@ struct Lowerer<'a> {
     ctxs: Vec<FrameCtx>,
     /// All functions of the program; lambdas are appended here while their items are lowered.
     functions: &'a mut Vec<Function>,
+    /// The bindings that are signals (SPEC 10.2): `state` and `derived` names and the props of a component. A read of
+    /// one is a read of its signal, and a write of a `state` is a write of its cell.
+    signal_ids: HashSet<NodeId>,
 }
 
 impl<'a> Lowerer<'a> {
     fn function_item(mut self, f: &FnItem) -> Function {
         for p in &f.params {
             self.bind(p.id);
+        }
+        // The props of a component are signals (SPEC 10.2): the names its first `let` binds are cells.
+        if f.component.is_some() {
+            if let Some(AStmt::Let { pattern, .. }) = f.body.stmts.first() {
+                self.signal_ids.extend(record_binds(pattern));
+            }
         }
         let body = self.block(&f.body);
         let ctx = self.ctxs.pop().expect("one frame per item");
@@ -320,6 +460,20 @@ impl<'a> Lowerer<'a> {
         let ctx = self.ctxs.pop().expect("one frame per test");
         Function {
             name: format!("test \"{}\"", test.name),
+            file: self.path.to_string(),
+            params: 0,
+            slots: ctx.next_slot,
+            captures: Vec::new(),
+            body,
+        }
+    }
+
+    /// The function of the default of a component prop: no parameters, and the value of the expression.
+    fn default_item(mut self, value: &AExpr) -> Function {
+        let body = self.expr(value);
+        let ctx = self.ctxs.pop().expect("one frame per default");
+        Function {
+            name: String::new(),
             file: self.path.to_string(),
             params: 0,
             slots: ctx.next_slot,
@@ -484,6 +638,42 @@ impl<'a> Lowerer<'a> {
         span: &Range<usize>,
         stmts: &mut Vec<Stmt>,
     ) {
+        // A write of a state is a write of its cell (SPEC 10.2); a state is never a place with steps.
+        if let AKind::Name(name) = &target.kind {
+            if let Some(Res::Local(binding)) = self.model.res[target.id.0 as usize].clone() {
+                if self.signal_ids.contains(&binding) {
+                    let top = self.top();
+                    let slot = self.local_slot(binding, top);
+                    let rhs = self.expr(value);
+                    let new_value = match op {
+                        AssignOp::Set => rhs,
+                        AssignOp::Compound(bin) => {
+                            let current = Expr {
+                                ty: self.ty(target.id),
+                                span: self.span(&target.span),
+                                kind: ExprKind::Signal(slot),
+                            };
+                            Expr {
+                                ty: current.ty.clone(),
+                                span: self.span(&value.span),
+                                kind: ExprKind::Binary {
+                                    op: bin,
+                                    lhs: Box::new(current),
+                                    rhs: Box::new(rhs),
+                                },
+                            }
+                        }
+                    };
+                    stmts.push(Stmt::WriteState {
+                        slot,
+                        value: new_value,
+                        name: label(name),
+                        span: self.span(span),
+                    });
+                    return;
+                }
+            }
+        }
         let (slot, root_ty, steps) = self.place(target, stmts);
         let rhs = self.expr(value);
         let new_value = match op {
@@ -602,6 +792,41 @@ impl<'a> Lowerer<'a> {
                     span,
                     ..
                 } => self.assign(target, *op, value, span, &mut stmts),
+                AStmt::Reactive {
+                    kind,
+                    name,
+                    id,
+                    value,
+                    span,
+                    ..
+                } => {
+                    let at = self.span(span);
+                    let made = match kind {
+                        ReactiveKind::State => {
+                            let v = self.expr(value);
+                            ExprKind::NewState {
+                                value: Box::new(v),
+                                name: label(&name.name),
+                                schema: self.model.states.get(id).cloned(),
+                                ty: self.model.state_types.get(id).cloned(),
+                            }
+                        }
+                        ReactiveKind::Derived => {
+                            let thunk = self.closure(0, at, |lw| lw.expr(value));
+                            ExprKind::NewDerived {
+                                thunk: Box::new(thunk),
+                                name: label(&name.name),
+                            }
+                        }
+                    };
+                    let slot = self.bind(*id);
+                    self.signal_ids.insert(*id);
+                    let ty = self.ty(*id);
+                    stmts.push(Stmt::Let {
+                        slot,
+                        value: Expr { ty, span: at, kind: made },
+                    });
+                }
                 AStmt::Break { .. } => stmts.push(Stmt::Break),
                 AStmt::Continue { .. } => stmts.push(Stmt::Continue),
                 AStmt::Return { value, span } => {
@@ -700,12 +925,379 @@ impl<'a> Lowerer<'a> {
         Arm { pat, guard, body }
     }
 
+    /// A closure of `params` parameters whose body is lowered in a frame of its own (SPEC 10.2): a binding or a region
+    /// reads the bindings it needs through the captures of a lambda, so it is built from the scope it is written in.
+    fn closure(&mut self, params: usize, span: Span, body: impl FnOnce(&mut Self) -> Expr) -> Expr {
+        let func = self.functions.len();
+        self.functions.push(placeholder(&self.path));
+        self.ctxs.push(FrameCtx::default());
+        for _ in 0..params {
+            self.new_slot();
+        }
+        let body = body(self);
+        let ctx = self.ctxs.pop().expect("the closure's frame");
+        let outer = self.top();
+        let mut captures = Vec::new();
+        let mut inner = Vec::new();
+        for (id, slot) in &ctx.captures {
+            captures.push(self.local_slot(*id, outer));
+            inner.push(*slot);
+        }
+        self.functions[func] = Function {
+            name: "<closure>".to_string(),
+            file: self.path.to_string(),
+            params,
+            slots: ctx.next_slot,
+            captures: inner,
+            body,
+        };
+        Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Lambda { func, captures },
+        }
+    }
+
+    /// A fresh slot in the innermost frame, for a value that no name refers to.
+    fn new_slot(&mut self) -> usize {
+        let ctx = self.ctxs.last_mut().expect("a frame is open");
+        let slot = ctx.next_slot;
+        ctx.next_slot += 1;
+        slot
+    }
+
+    /// The closure of a prop: a binding of its value (SPEC 10.2). The expression is lowered inside the closure.
+    fn prop_binding(&mut self, src: Src, span: Span) -> Expr {
+        self.closure(0, span, |lw| match src {
+            Src::Ast(e) => lw.expr(e),
+            Src::Lit(ty, kind) => Expr { ty, span, kind },
+        })
+    }
+
+    /// The children of a list of entries, as one expression: the children of a branch, an item or an arm (SPEC 10.2).
+    fn children_expr(&mut self, entries: &[ElementEntry], span: Span) -> Expr {
+        let kids = entries.iter().map(|x| self.child(x)).collect();
+        Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Children(kids),
+        }
+    }
+
+    /// `match` on the local in slot 0 (the item or value of a closure) with one pattern, whose body is `body`.
+    fn match_one(&self, pat: MatchPat, body: Expr, span: Span) -> Expr {
+        let scrutinee = Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Local(0),
+        };
+        Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Match {
+                scrutinee: Box::new(scrutinee),
+                arms: vec![Arm {
+                    pat,
+                    guard: None,
+                    body,
+                }],
+            },
+        }
+    }
+
+    /// The pair `(index, value)` of a region's selector, as an expression: `value` is `()` for `if`.
+    fn branch_pair(&self, index: usize, value: ExprKind, span: Span) -> Expr {
+        let items = vec![
+            Expr {
+                ty: Ty::Int,
+                span,
+                kind: ExprKind::Int(index as i64),
+            },
+            Expr {
+                ty: Ty::Unit,
+                span,
+                kind: value,
+            },
+        ];
+        Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Tuple(items),
+        }
+    }
+
+    /// An element (SPEC 10.1). Each prop is a closure of no parameters, a binding of the value given or of the built-in
+    /// default (SPEC 10.2). The props are in label order, the order of a component's props record. Children keep their
+    /// order.
+    fn element(&mut self, e: &AExpr, entries: &[ElementEntry]) -> ExprKind {
+        let span = self.span(&e.span);
+        let target = self.model.res[e.id.0 as usize].clone();
+        // The names of the props of the target: a bare name is one of them, or else a child (sema decides the same).
+        let prop_names: Vec<String> = match &target {
+            Some(Res::Element(ElementRef::Component(global))) => {
+                self.props[global].iter().map(|(name, _)| name.to_string()).collect()
+            }
+            Some(Res::Element(builtin)) => self.builtin_props(*builtin).into_iter().map(|(name, _, _)| name.to_string()).collect(),
+            _ => Vec::new(),
+        };
+        let mut given: Vec<(Rc<str>, Src)> = Vec::new();
+        let mut children = Vec::new();
+        for entry in entries {
+            match entry {
+                ElementEntry::Prop(field) => given.push((label(&field.name.name), Src::Ast(&field.value))),
+                ElementEntry::Bare(expr) => match &expr.kind {
+                    AKind::Name(name) if prop_names.contains(name) => given.push((label(name), Src::Ast(expr))),
+                    _ => children.push(self.child(entry)),
+                },
+                _ => children.push(self.child(entry)),
+            }
+        }
+        let (kind, mut props) = match target {
+            Some(Res::Element(ElementRef::Component(global))) => {
+                // The props given. A prop left out takes its default when the instance is built (ADR 0023), so a panic in
+                // the default belongs to this component. Sema reports a required prop that is not set (E0305).
+                let table = self.props;
+                let mut props = Vec::new();
+                for (name, _) in &table[&global] {
+                    if let Some(src) = take_prop(&mut given, name) {
+                        let value = self.prop_binding(src, span);
+                        props.push((name.clone(), value));
+                    }
+                }
+                (ElementKind::Component(global), props)
+            }
+            Some(Res::Element(builtin)) => {
+                let kind = match builtin {
+                    ElementRef::Text => ElementKind::Text,
+                    ElementRef::Row => ElementKind::Row,
+                    ElementRef::Column => ElementKind::Column,
+                    ElementRef::Box => ElementKind::Box,
+                    ElementRef::Button => ElementKind::Button,
+                    ElementRef::Component(_) => unreachable!("a component is handled above"),
+                };
+                let mut props = Vec::new();
+                for (name, ty, fill) in self.builtin_props(builtin) {
+                    let src = match (take_prop(&mut given, name), fill) {
+                        (Some(src), _) => Some(src),
+                        (None, Fill::Default(default)) => Some(Src::Lit(ty, default)),
+                        (None, Fill::Optional) => None,
+                        // Sema reports a required prop that is not set (E0305).
+                        (None, Fill::Required) => unreachable!("sema reports a missing required prop (E0305)"),
+                    };
+                    if let Some(src) = src {
+                        let value = self.prop_binding(src, span);
+                        props.push((label(name), value));
+                    }
+                }
+                (kind, props)
+            }
+            _ => unreachable!("sema resolves every element of a checked package"),
+        };
+        props.sort_by(|a, b| a.0.cmp(&b.0));
+        ExprKind::Element { kind, props, children }
+    }
+
+    /// A child of an element: an element expression, or control flow, which is a region (SPEC 10.2). Not a property.
+    fn child(&mut self, entry: &ElementEntry) -> Child {
+        match entry {
+            ElementEntry::Prop(_) => unreachable!("a property is given to its element, not a child"),
+            ElementEntry::Bare(x) | ElementEntry::Child(x) => Child::One(Box::new(self.expr(x))),
+            ElementEntry::If { branches, otherwise } => {
+                let span = self.span(&branches[0].0.span);
+                let n = branches.len();
+                // The index of the first branch whose condition holds, else `n`; conditions are tried in order.
+                let select = self.closure(0, span, |lw| {
+                    let conds: Vec<Expr> = branches.iter().map(|(c, _)| lw.expr(c)).collect();
+                    let mut acc = lw.branch_pair(n, ExprKind::Unit, span);
+                    for (i, cond) in conds.into_iter().enumerate().rev() {
+                        let then = lw.branch_pair(i, ExprKind::Unit, span);
+                        acc = Expr {
+                            ty: Ty::Unit,
+                            span,
+                            kind: ExprKind::If {
+                                cond: Box::new(cond),
+                                then: Box::new(then),
+                                els: Box::new(acc),
+                            },
+                        };
+                    }
+                    acc
+                });
+                let mut bodies: Vec<Expr> = branches
+                    .iter()
+                    .map(|(_, body)| self.closure(1, span, |lw| lw.children_expr(body, span)))
+                    .collect();
+                let rest: &[ElementEntry] = otherwise.as_deref().unwrap_or(&[]);
+                bodies.push(self.closure(1, span, |lw| lw.children_expr(rest, span)));
+                Child::Select {
+                    select: Box::new(select),
+                    branches: bodies,
+                }
+            }
+            ElementEntry::For { pattern, iter, key, body } => {
+                let iter_span = self.span(&iter.span);
+                let items = self.closure(0, iter_span, |lw| lw.expr(iter));
+                let key_span = self.span(&key.span);
+                let key = self.closure(1, key_span, |lw| {
+                    let pat = lw.match_pat(pattern);
+                    let value = lw.expr(key);
+                    lw.match_one(pat, value, key_span)
+                });
+                // A name is bound to the item's signal (parameter 0), so its readers follow the item (ADR 0028).
+                let in_place = matches!(pattern, Pattern::Bind { .. });
+                let body = self.closure(1, key_span, |lw| {
+                    if let Pattern::Bind { id, .. } = pattern {
+                        lw.ctxs.last_mut().expect("a frame is open").slots.insert(*id, 0);
+                        lw.signal_ids.insert(*id);
+                        return lw.children_expr(body, key_span);
+                    }
+                    let pat = lw.match_pat(pattern);
+                    let kids = lw.children_expr(body, key_span);
+                    lw.match_one(pat, kids, key_span)
+                });
+                Child::Each {
+                    items: Box::new(items),
+                    key: Box::new(key),
+                    body: Box::new(body),
+                    key_span,
+                    in_place,
+                }
+            }
+            ElementEntry::Match { scrutinee, arms } => {
+                let span = self.span(&scrutinee.span);
+                let n = arms.len();
+                // The selector stores the scrutinee in a slot, and gives the index of the first arm that matches with it.
+                let select = self.closure(0, span, |lw| {
+                    let slot = lw.new_slot();
+                    let value = lw.expr(scrutinee);
+                    let mut matched = Vec::with_capacity(n + 1);
+                    for (i, arm) in arms.iter().enumerate() {
+                        let pat = lw.match_pat(&arm.pattern);
+                        let guard = arm.guard.as_ref().map(|g| lw.expr(g));
+                        let body = lw.branch_pair(i, ExprKind::Local(slot), span);
+                        matched.push(Arm { pat, guard, body });
+                    }
+                    let fallback = lw.branch_pair(n, ExprKind::Local(slot), span);
+                    matched.push(Arm {
+                        pat: MatchPat::Wild,
+                        guard: None,
+                        body: fallback,
+                    });
+                    let test = Expr {
+                        ty: Ty::Unit,
+                        span,
+                        kind: ExprKind::Match {
+                            scrutinee: Box::new(Expr {
+                                ty: Ty::Unit,
+                                span,
+                                kind: ExprKind::Local(slot),
+                            }),
+                            arms: matched,
+                        },
+                    };
+                    Expr {
+                        ty: Ty::Unit,
+                        span,
+                        kind: ExprKind::Block {
+                            stmts: vec![Stmt::Let { slot, value }],
+                            tail: Some(Box::new(test)),
+                        },
+                    }
+                });
+                let mut bodies = Vec::with_capacity(n + 1);
+                for arm in arms {
+                    bodies.push(self.closure(1, span, |lw| {
+                        let pat = lw.match_pat(&arm.pattern);
+                        let kids = lw.children_expr(std::slice::from_ref(&arm.body), span);
+                        lw.match_one(pat, kids, span)
+                    }));
+                }
+                bodies.push(self.closure(1, span, |lw| lw.children_expr(&[], span)));
+                Child::Select {
+                    select: Box::new(select),
+                    branches: bodies,
+                }
+            }
+        }
+    }
+
+    /// The props of a built-in element (SPEC 10.1), in declaration order: its type and how each is filled in.
+    fn builtin_props(&self, target: ElementRef) -> Vec<(&'static str, Ty, Fill)> {
+        let text_color = Fill::Default(ExprKind::Color(TEXT_COLOR));
+        let length = |x: f64| Fill::Default(ExprKind::Length(x));
+        let mut props = match target {
+            ElementRef::Text => vec![
+                ("text", Ty::Str, Fill::Required),
+                ("color", Ty::Color, text_color),
+                ("size", Ty::Length, length(TEXT_SIZE)),
+            ],
+            ElementRef::Button => vec![
+                ("text", Ty::Str, Fill::Required),
+                ("active", Ty::Bool, Fill::Default(ExprKind::Bool(false))),
+                ("on_click", Ty::Fn(Vec::new(), Box::new(Ty::Unit)), Fill::Optional),
+                ("color", Ty::Color, Fill::Default(ExprKind::Color(BUTTON_COLOR))),
+                ("background", Ty::Color, Fill::Default(ExprKind::Color(BUTTON_BACKGROUND))),
+                ("active_background", Ty::Color, Fill::Default(ExprKind::Color(BUTTON_ACTIVE))),
+                ("padding", Ty::Length, length(BUTTON_PADDING)),
+                ("radius", Ty::Length, length(BUTTON_RADIUS)),
+                ("size", Ty::Length, length(TEXT_SIZE)),
+            ],
+            ElementRef::Row => vec![
+                ("spacing", Ty::Length, length(0.0)),
+                ("padding", Ty::Length, length(0.0)),
+                ("align", self.align_ty(), Fill::Default(self.align_variant("Center"))),
+            ],
+            ElementRef::Column => vec![
+                ("spacing", Ty::Length, length(0.0)),
+                ("padding", Ty::Length, length(0.0)),
+                ("align", self.align_ty(), Fill::Default(self.align_variant("Start"))),
+            ],
+            ElementRef::Box => vec![
+                ("padding", Ty::Length, length(0.0)),
+                ("background", Ty::Color, Fill::Default(ExprKind::Color([0, 0, 0, 0]))),
+                ("radius", Ty::Length, length(0.0)),
+                ("align", self.align_ty(), Fill::Default(self.align_variant("Start"))),
+            ],
+            ElementRef::Component(_) => unreachable!("a component's props are its own"),
+        };
+        props.push(("width", Ty::Length, Fill::Optional));
+        props.push(("height", Ty::Length, Fill::Optional));
+        props
+    }
+
+    /// The type `Align` of the prelude (SPEC 10.1).
+    fn align_ty(&self) -> Ty {
+        let (_, global) = self.enums.prelude_enum("Align");
+        Ty::Enum {
+            id: global,
+            name: "Align".into(),
+            args: Vec::new(),
+        }
+    }
+
+    /// A variant of the prelude's `Align`, as a value.
+    fn align_variant(&self, variant: &str) -> ExprKind {
+        let (index, _) = self.enums.prelude_enum("Align");
+        let tag = self.enums.names[index]
+            .iter()
+            .position(|name| name == variant)
+            .expect("the prelude's Align has the variant");
+        ExprKind::Variant {
+            enum_id: index,
+            tag,
+            args: Vec::new(),
+        }
+    }
+
     fn expr(&mut self, e: &AExpr) -> Expr {
         let ty = self.ty(e.id);
         let span = self.span(&e.span);
         let kind = match &e.kind {
             AKind::Int(n) => ExprKind::Int(*n),
             AKind::Float(x) => ExprKind::Float(*x),
+            AKind::Length(x) => ExprKind::Length(*x),
+            AKind::Duration(n) => ExprKind::Duration(*n),
+            AKind::Color(rgba) => ExprKind::Color(*rgba),
             AKind::Str(parts) => ExprKind::Str(
                 parts
                     .iter()
@@ -733,6 +1325,7 @@ impl<'a> Lowerer<'a> {
                     body: Box::new(self.block(body)),
                 }
             }
+            AKind::Element { entries, .. } => self.element(e, entries),
             AKind::Record(fields) => ExprKind::Record(
                 fields
                     .iter()
@@ -754,13 +1347,19 @@ impl<'a> Lowerer<'a> {
             AKind::Name(_) | AKind::Member { .. } => match self.model.res[e.id.0 as usize].clone() {
                 Some(Res::Local(id)) => {
                     let top = self.top();
-                    ExprKind::Local(self.local_slot(id, top))
+                    let slot = self.local_slot(id, top);
+                    if self.signal_ids.contains(&id) {
+                        ExprKind::Signal(slot)
+                    } else {
+                        ExprKind::Local(slot)
+                    }
                 }
                 Some(Res::Item(g)) => match self.global_of[g] {
                     Some(global) => ExprKind::Global(global),
                     None => ExprKind::Function(g),
                 },
                 Some(Res::Builtin(b)) => ExprKind::Builtin(b),
+                Some(Res::Element(_)) => unreachable!("an element is not a name"),
                 // A payload-less variant is a value; one with a payload is its constructor function.
                 Some(Res::Variant { enum_id, tag }) => {
                     let idx = self.enums.index[&enum_id];
@@ -791,6 +1390,11 @@ impl<'a> Lowerer<'a> {
                         text: self.text.get(arg.span.clone()).unwrap_or("").into(),
                     }
                 }
+                // `json.decode` is lowered with the type its call expects (ADR 0020); sema recorded that type.
+                _ if self.model.json.contains_key(&e.id) => ExprKind::JsonDecode {
+                    schema: self.model.json[&e.id].clone(),
+                    arg: Box::new(self.expr(&args[0])),
+                },
                 _ => ExprKind::Call {
                     callee: Box::new(self.expr(callee)),
                     args: args.iter().map(|a| self.expr(a)).collect(),
@@ -855,3 +1459,30 @@ struct PlaceStep {
     path: PathStep,
     ty: Ty,
 }
+
+/// Takes the value of the prop `name` out of the props that are given, if it is given.
+/// Where the value of a prop comes from: the expression given (lowered inside the prop's closure), or a built-in default.
+enum Src<'b> {
+    Ast(&'b AExpr),
+    Lit(Ty, ExprKind),
+}
+
+fn take_prop<'b>(given: &mut Vec<(Rc<str>, Src<'b>)>, name: &str) -> Option<Src<'b>> {
+    let at = given.iter().position(|(label, _)| &**label == name)?;
+    Some(given.remove(at).1)
+}
+
+/// The bindings of the fields of a record pattern: the props of a component (SPEC 10.2).
+fn record_binds(pattern: &Pattern) -> Vec<NodeId> {
+    match pattern {
+        Pattern::Record { fields, .. } => fields
+            .iter()
+            .filter_map(|f| match &f.pattern {
+                Pattern::Bind { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+

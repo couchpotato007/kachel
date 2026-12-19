@@ -1,0 +1,17 @@
+import "std/re"
+import "std/result"
+
+pub fn main()
+  -- One line of `nmcli -t -f ACTIVE,SSID,SIGNAL,SECURITY device wifi list`.
+  let line = "yes:Home WiFi:78:WPA2"
+  let wifi = result.unwrap(re.compile("^(?P<active>[^:]*):(?P<ssid>[^:]*):(?P<signal>\\d+):(?P<security>.*)$"))
+  print(re.captures(wifi, line))
+  print(re.named(wifi, line))
+  print(re.named(wifi, "no colon here"))
+  let pair = result.unwrap(re.compile("(a)|(b)"))
+  print(re.captures(pair, "b"))
+  print(re.named(pair, "b"))
+  let optional = result.unwrap(re.compile("(?P<key>\\w+)(?:=(?P<value>\\d+))?"))
+  print(re.named(optional, "width"))
+  print(re.captures(optional, "height=40"))
+end

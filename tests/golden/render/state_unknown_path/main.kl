@@ -1,0 +1,4 @@
+component Counter({start = 0})
+  state count = start
+  Text { text = "{count}" }
+end

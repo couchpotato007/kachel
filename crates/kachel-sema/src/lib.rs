@@ -9,7 +9,7 @@ pub mod query;
 mod types;
 
 use kachel_diag::{span_of, Diagnostic, Label, Severity};
-use kachel_std::Native;
+use kachel_std::{JsonOp, Native};
 use kachel_syntax::ast::{File, NodeId};
 use std::collections::HashMap;
 use std::io;
@@ -29,6 +29,25 @@ pub enum Res {
     Builtin(Builtin),
     /// A variant of an enum: the global id of the enum and the tag (the declaration index) of the variant.
     Variant { enum_id: usize, tag: usize },
+    /// The element an element expression builds (SPEC 10.1).
+    Element(ElementRef),
+}
+
+/// The element of an element expression: a built-in, or a component by its global item id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementRef {
+    /// `Text` (SPEC 10.1, built-in).
+    Text,
+    /// `Row` (SPEC 10.1, built-in).
+    Row,
+    /// `Column` (SPEC 10.1, built-in).
+    Column,
+    /// `Box` (SPEC 10.1, built-in).
+    Box,
+    /// `Button` (SPEC 10.1, built-in).
+    Button,
+    /// A component of the package, by global item id.
+    Component(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,8 +58,12 @@ pub enum Builtin {
     Show,
     /// `fn(float) -> int`, truncating toward zero
     Int,
-    /// `fn(int) -> float`
+    /// `forall a where conv a. fn(a) -> float`: an int, a `Length` (pixels) or a `Duration` (milliseconds) (M2).
     Float,
+    /// `fn(float) -> Length` (M2).
+    Px,
+    /// `fn(int) -> Duration` (M2).
+    Ms,
     /// `forall a. fn([a]) -> int`: the number of elements of an array.
     Len,
     /// `forall a. fn([a], a) -> [a]`: the array with the value added at the end (in place when unshared).
@@ -61,7 +84,7 @@ pub enum Builtin {
 
 impl Builtin {
     /// Every built-in, in the order name lookup tries them.
-    pub const ALL: [Builtin; 12] = [
+    pub const ALL: [Builtin; 14] = [
         Builtin::Print,
         Builtin::Show,
         Builtin::Int,
@@ -74,6 +97,8 @@ impl Builtin {
         Builtin::Sort,
         Builtin::Min,
         Builtin::Max,
+        Builtin::Px,
+        Builtin::Ms,
     ];
 
     /// The name the built-in is called by.
@@ -91,6 +116,8 @@ impl Builtin {
             Builtin::Sort => "sort",
             Builtin::Min => "min",
             Builtin::Max => "max",
+            Builtin::Px => "px",
+            Builtin::Ms => "ms",
         }
     }
 }
@@ -105,6 +132,57 @@ pub struct Model {
     pub init_order: Vec<usize>,
     /// The texts the queries show (`kachel query`), computed once by the checker.
     pub texts: Texts,
+    /// Per `json.decode` call (its node id): the schema of the type the call expects (ADR 0020).
+    pub json: HashMap<NodeId, JsonSchema>,
+    /// Per component of the package (its global item id): the schema of its props record, if every prop satisfies
+    /// `serde` (SPEC 10.1, ADR 0020).
+    pub components: HashMap<usize, JsonSchema>,
+    /// Per `state` declaration (its binding node id): the schema of its type, if it has one (ADR 0024).
+    pub states: HashMap<NodeId, JsonSchema>,
+    /// Per `state` declaration: its type as the checker prints it. A hot reload keeps a state only if this is unchanged
+    /// (ADR 0034).
+    pub state_types: HashMap<NodeId, String>,
+}
+
+/// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry
+/// by index, so a recursive enum has a finite schema).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonSchema {
+    pub root: JsonShape,
+    pub enums: Vec<JsonEnum>,
+}
+
+/// The JSON shape of a type that satisfies `serde` (ADR 0020). `Option` is its own shape: `None` is `null`
+/// (and an absent record field), `Some(x)` is `x`. Other enums are externally tagged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JsonShape {
+    Int,
+    Float,
+    Length,
+    Duration,
+    /// A `Time`: its milliseconds since the epoch, as an integer (ADR 0025).
+    Time,
+    Color,
+    Bool,
+    Str,
+    Unit,
+    Tuple(Vec<JsonShape>),
+    /// A record: its fields sorted by label, as the checker prints them.
+    Record(Vec<(String, JsonShape)>),
+    Array(Box<JsonShape>),
+    /// A map with string keys: a JSON object, in insertion order.
+    Map(Box<JsonShape>),
+    Option(Box<JsonShape>),
+    /// An enum, by its index in `JsonSchema::enums`.
+    Enum(usize),
+}
+
+/// An enum of a decoded type: its global id, its name and its variants by tag, with the shape of each payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonEnum {
+    pub id: usize,
+    pub name: String,
+    pub variants: Vec<(String, Vec<JsonShape>)>,
 }
 
 /// The type texts of one package for the queries (SPEC 11.1): annotation syntax, aliases by name, and the `where`
@@ -276,6 +354,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
                     wheres,
                     global: item_base + item_count + k,
                     public: intr.public,
+                    decode: matches!(intr.native, Native::Json(JsonOp::Decode)),
                 }
             })
             .collect();

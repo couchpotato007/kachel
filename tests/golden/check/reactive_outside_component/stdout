@@ -1,0 +1,4 @@
+reactive_outside_component.kl:3:5: error[E0325]: `derived` outside a component body
+  label at 3:5: only the body of a component declares state and derived values
+reactive_outside_component.kl:9:3: error[E0325]: `state` outside a component body
+  label at 9:3: only the body of a component declares state and derived values

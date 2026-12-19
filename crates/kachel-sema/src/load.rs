@@ -256,7 +256,7 @@ impl Loader {
         if path == kachel_std::PRELUDE_PATH {
             return Ok(None);
         }
-        if path.starts_with("std/") {
+        if path.starts_with("std/") || path.starts_with("kachel/") {
             return Ok(self.add_std(path));
         }
         if self.packages[from].std {

@@ -6,6 +6,18 @@ use std::fmt;
 pub enum Ty {
     Int,
     Float,
+    /// `Length`: pixels, an `f64` (M2).
+    Length,
+    /// `Duration`: milliseconds, an `i64` (M2).
+    Duration,
+    /// `Color`: RGBA bytes (M2).
+    Color,
+    /// `Regex`: a compiled regular expression (M2 ticket #23, ADR 0021). No constraint holds for it.
+    Regex,
+    /// `Time`: UTC milliseconds since the epoch, an `i64` (M2 ticket #24).
+    Time,
+    /// `Element`: the value of an element expression (SPEC 10.1). It is opaque: no constraint holds for it.
+    Element,
     Bool,
     Str,
     Unit,
@@ -34,6 +46,12 @@ impl fmt::Display for Ty {
         match self {
             Ty::Int => write!(f, "int"),
             Ty::Float => write!(f, "float"),
+            Ty::Length => write!(f, "Length"),
+            Ty::Duration => write!(f, "Duration"),
+            Ty::Color => write!(f, "Color"),
+            Ty::Regex => write!(f, "Regex"),
+            Ty::Time => write!(f, "Time"),
+            Ty::Element => write!(f, "Element"),
             Ty::Str => write!(f, "string"),
             Ty::Bool => write!(f, "bool"),
             Ty::Unit => write!(f, "()"),

@@ -505,4 +505,5 @@ The order after M2 is provisional and reviewed after M2.
 - Parallelism for program code in the style of BEAM (isolated processes with messages), for later.
 - Rasterizer, text and layout libraries (spike at the start of M2).
 - The exact niri mechanism for output changes (before M5).
+- Styling model for M4: typed utilities with Tailwind's vocabulary, tokens and variants (draft ADR 0033).
 - Exact APIs of built-in services and elements (M2 tickets).

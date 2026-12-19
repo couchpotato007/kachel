@@ -122,6 +122,29 @@ pub struct FnItem {
     pub sig_end: usize,
     pub body: Block,
     pub span: Range<usize>,
+    /// Set for a `component` (SPEC 10.1). Its `body` then starts with a `let` that binds the props, and its
+    /// `params` is the one parameter `<props>` (see `COMPONENT_PARAM`), annotated with the props type if one is
+    /// written; `ret` is `Element`.
+    pub component: Option<ComponentSpec>,
+}
+
+/// The name of the one parameter of a component: the record of its props. It is not a valid identifier, so
+/// no written name can refer to it.
+pub const COMPONENT_PARAM: &str = "<props>";
+
+/// The props of a component (SPEC 10.1): `component Name({a, b = expr}: type)`. The props are fields of the record
+/// the component is called with; a prop with a default is optional.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComponentSpec {
+    /// The props in declaration order.
+    pub props: Vec<PropDecl>,
+}
+
+/// One prop of a component: its name and, if it is optional, its default expression.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PropDecl {
+    pub name: Ident,
+    pub default: Option<Expr>,
 }
 
 /// One constraint of a `where` clause: `ord a` (SPEC 4). `class` is the constraint name, `var` the type
@@ -162,6 +185,18 @@ pub struct TypeExpr {
 pub enum TypeKind {
     Int,
     Float,
+    /// `Length`: pixels (M2).
+    Length,
+    /// `Duration`: milliseconds (M2).
+    Duration,
+    /// `Color`: RGBA (M2).
+    Color,
+    /// `Regex`: a compiled regular expression, from `std/re` (M2 ticket #23).
+    Regex,
+    /// `Time`: UTC milliseconds since the epoch, from `std/time` (M2 ticket #24).
+    Time,
+    /// `Element`: the value of an element expression (SPEC 10.1).
+    Element,
     Bool,
     String,
     Unit,
@@ -273,6 +308,16 @@ pub enum Stmt {
         value: Expr,
         span: Range<usize>,
     },
+    /// `state name [: type] = value` or `derived name [: type] = value`, directly in a component body (SPEC 10.2).
+    /// `id` is the binding's node; sema reports the other places (E0325).
+    Reactive {
+        kind: ReactiveKind,
+        name: Ident,
+        id: NodeId,
+        ty: Option<TypeExpr>,
+        value: Expr,
+        span: Range<usize>,
+    },
     /// `var name [: type] = value`, only in function bodies. `id` is the binding's node.
     Var {
         name: Ident,
@@ -303,6 +348,13 @@ pub enum Stmt {
     Expr(Expr),
 }
 
+/// The keyword of a reactive declaration: `state` is a cell written by handlers, `derived` a memo (SPEC 10.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReactiveKind {
+    State,
+    Derived,
+}
+
 /// The operator of an assignment: `=`, or a compound operator with the binary operator it applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssignOp {
@@ -321,6 +373,12 @@ pub struct Expr {
 pub enum ExprKind {
     Int(i64),
     Float(f64),
+    /// `8px`: a `Length` in pixels (M2).
+    Length(f64),
+    /// `200ms`: a `Duration` in milliseconds (M2).
+    Duration(i64),
+    /// `#rrggbb`: a `Color` as RGBA bytes (M2).
+    Color([u8; 4]),
     /// A string literal: its pieces in order, text with escapes decoded, and interpolated expressions.
     Str(Vec<StrPart>),
     Bool(bool),
@@ -401,6 +459,50 @@ pub enum ExprKind {
         ret: Option<TypeExpr>,
         body: Block,
     },
+    /// `[pkg.]Name { entries }`: an element (SPEC 10.1), of type `Element`. The name is a built-in element, a component
+    /// of the package, or with `pkg` a `pub` component of the imported package `pkg`.
+    Element {
+        qual: Option<Ident>,
+        name: Ident,
+        entries: Vec<ElementEntry>,
+    },
+}
+
+/// One entry of an element (SPEC 10.1). `name = value` is a property. A bare name is a property `name = name` if the
+/// element has a prop of that name, else a child: the name is an expression of type `Element` (sema decides). Any
+/// other expression is a child.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ElementEntry {
+    Prop(FieldInit),
+    Bare(Expr),
+    Child(Expr),
+    /// `if c then entries (elseif c then entries)* [else entries] end` (SPEC 4): the entries of the first branch whose
+    /// condition holds, none if no branch does.
+    If {
+        branches: Vec<(Expr, Vec<ElementEntry>)>,
+        otherwise: Option<Vec<ElementEntry>>,
+    },
+    /// `for pattern in iter key key do entries end` (SPEC 4): the entries for each item of `iter`. `key` gives each
+    /// item an identity that must differ from the others.
+    For {
+        pattern: Pattern,
+        iter: Box<Expr>,
+        key: Box<Expr>,
+        body: Vec<ElementEntry>,
+    },
+    /// `match scrutinee (pattern [if guard] => entry)+ end` (SPEC 4): the entry of the first arm that matches.
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<ElementArm>,
+    },
+}
+
+/// One arm of a `match` in an element: `pattern [if guard] => entry`. Its body is one entry, which is never a property.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ElementArm {
+    pub pattern: Pattern,
+    pub guard: Option<Expr>,
+    pub body: ElementEntry,
 }
 
 /// One arm of a `match`: `pattern [if guard] => body`. The arm's bindings are in scope in the guard and the body.

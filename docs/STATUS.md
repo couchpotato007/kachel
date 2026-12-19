@@ -3,6 +3,21 @@
 Last update: 2026-12-19
 
 ## Where we are
+M2 "First bar" (spec issue #16, tickets #17–#32) is done on the integration branch `m2-first-bar` (pushed; based on
+`m1-language`, which is merged into `main`): units and colors, `std/json` with `serde`, `std/re`, components and
+elements (Text, Row, Column, Box, Button) with an error placeholder, fine-grained signals (`state`, `derived`,
+bindings), a calloop event loop with sources and fake time, `std/time`, `std/proc`, `kachel/niri` (fake and socket
+backends), `kachel/shell` (`shell.bar`, `shell.each_output`), `kachel render`, `kachel run --headless --snapshot`, the
+inspector socket and `kachel inspect`, a Wayland layer-shell backend, and hot reload. The sample bar is
+`examples/bar/` (golden `tests/golden/inspect/sample_bar`). The user ran a bar on real niri: one bar per output,
+clicks focus workspaces, 0.0 % CPU and 18 MB idle, monitor hotplug, sharp at scale 2. The Wayland backend is also
+tested automatically against headless sway (`crates/kachel-cli/tests/wayland_sway.rs`; sway and grim are in the
+devshell). A final review fixed 16 defects (released signal cells, cancelled timers, process groups and bounded line
+sources, zero sizes, failed scopes, fractional scale, inspector timeouts and limits, ...). `docs/LANGUAGE.md` covers
+M1 and M2 in 998 lines. Known gaps are listed in the closing comments of #16 and its tickets.
+- ADRs 0018–0034 were proposed by Claude during M2, for review (0033 is a draft for M4: styles as typed utilities).
+
+M1 (issue #1, tickets #2–#15):
 M1 (the language without UI, issue #1, tickets #2–#15) is done on the integration branch `m1-language`: lexer,
 parser with recovery, HM inference with rows and constraints, packages, enums and exhaustive match, annotations and
 `kachel annotate`, arrays/maps/`for`, `try`/pipes/panics, `kachel test`, the M1 standard library, `kachel query`,
@@ -46,8 +61,10 @@ Status: proposed (decided by Claude, for review).
 - Inspector socket at `$XDG_RUNTIME_DIR/kachel/<pid>.sock`, JSON-RPC 2.0.
 
 ## Next
-1. Review of the ADRs 0011–0017 by the user; merge `m1-language` into `main`.
-2. M2 (UI, services, rendering; `docs/SPEC.md` sections 9–10 and 11.2): write its spec issue and tickets.
+1. Review by the user: ADRs 0011–0017 (M1) and 0018–0034 (M2); then merge `m2-first-bar` into `main`.
+2. M3 (Cranelift JIT, `docs/SPEC.md` section 13): write its spec issue and tickets.
+3. Small follow-ups from M2 that fit anywhere: main-axis alignment/spacer for Row and Column (a right-aligned clock;
+   see ADR 0033), runnable LANGUAGE.md examples for `std/proc`, `time.after` and `kachel/niri`.
 
 ## Open questions
 See `docs/SPEC.md` section 14.

@@ -1,0 +1,8 @@
+pub fn main()
+  let a = 1.5ms
+  let b = 0.0005s
+  let c = 99999999999999999s
+  print(a)
+  print(b)
+  print(c)
+end

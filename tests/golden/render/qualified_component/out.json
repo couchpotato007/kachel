@@ -1,0 +1,168 @@
+{
+  "size": {
+    "w": 200,
+    "h": 40
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Shelf",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 200.0,
+      "h": 40.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Row",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 200.0,
+          "h": 40.0
+        },
+        "props": {
+          "align": "Center",
+          "padding": 0.0,
+          "spacing": 6.0
+        },
+        "children": [
+          {
+            "type": "Badge",
+            "component": true,
+            "bounds": {
+              "x": 0.0,
+              "y": 7.0,
+              "w": 25.0,
+              "h": 26.0
+            },
+            "props": {
+              "label": "ok",
+              "color": "#ebcb8bff"
+            },
+            "children": [
+              {
+                "type": "Box",
+                "component": false,
+                "bounds": {
+                  "x": 0.0,
+                  "y": 7.0,
+                  "w": 25.0,
+                  "h": 26.0
+                },
+                "props": {
+                  "align": "Start",
+                  "background": "#3b4252ff",
+                  "padding": 4.0,
+                  "radius": 4.0
+                },
+                "children": [
+                  {
+                    "type": "Text",
+                    "component": false,
+                    "bounds": {
+                      "x": 4.0,
+                      "y": 11.0,
+                      "w": 17.0,
+                      "h": 18.0
+                    },
+                    "props": {
+                      "color": "#ebcb8bff",
+                      "size": 14.0,
+                      "text": "ok"
+                    },
+                    "children": [],
+                    "bindings": {
+                      "color": [
+                        "prop Shelf/Badge[0].color"
+                      ],
+                      "text": [
+                        "prop Shelf/Badge[0].label"
+                      ]
+                    }
+                  }
+                ],
+                "bindings": {}
+              }
+            ],
+            "bindings": {},
+            "path": "Shelf/Badge[0]",
+            "state": {},
+            "derived": {}
+          },
+          {
+            "type": "Badge",
+            "component": true,
+            "bounds": {
+              "x": 31.0,
+              "y": 7.0,
+              "w": 37.0,
+              "h": 26.0
+            },
+            "props": {
+              "label": "new",
+              "color": "#a3be8cff"
+            },
+            "children": [
+              {
+                "type": "Box",
+                "component": false,
+                "bounds": {
+                  "x": 31.0,
+                  "y": 7.0,
+                  "w": 37.0,
+                  "h": 26.0
+                },
+                "props": {
+                  "align": "Start",
+                  "background": "#3b4252ff",
+                  "padding": 4.0,
+                  "radius": 4.0
+                },
+                "children": [
+                  {
+                    "type": "Text",
+                    "component": false,
+                    "bounds": {
+                      "x": 35.0,
+                      "y": 11.0,
+                      "w": 29.0,
+                      "h": 18.0
+                    },
+                    "props": {
+                      "color": "#a3be8cff",
+                      "size": 14.0,
+                      "text": "new"
+                    },
+                    "children": [],
+                    "bindings": {
+                      "color": [
+                        "prop Shelf/Badge[1].color"
+                      ],
+                      "text": [
+                        "prop Shelf/Badge[1].label"
+                      ]
+                    }
+                  }
+                ],
+                "bindings": {}
+              }
+            ],
+            "bindings": {},
+            "path": "Shelf/Badge[1]",
+            "state": {},
+            "derived": {}
+          }
+        ],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Shelf",
+    "state": {},
+    "derived": {}
+  }
+}

@@ -1,0 +1,12 @@
+import "kachel/shell"
+
+component Bar({output})
+  Row { Text { text = output } }
+end
+
+-- Without a Wayland display there is no surface backend, so the bars are refused (E0016). The callback runs once per output,
+-- and an unknown output gives W0007.
+pub fn main()
+  shell.each_output(fn(o) print(o.name) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+  shell.bar({output = "NOPE", anchor = Bottom, height = 20px}, Bar {output = "x"})
+end

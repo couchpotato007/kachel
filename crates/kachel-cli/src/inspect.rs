@@ -1,0 +1,265 @@
+//! `kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]` (SPEC 11.2, ADR 0031): the client
+//! of the inspector socket of a running shell. Each `key=value` is a parameter: its value is JSON, or else a plain string.
+//! Without `--socket` or `--pid` the only socket in the socket directory is used.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{json, Map, Value as Json};
+
+const USAGE: &str = "usage: kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n";
+
+/// A failure of the client: its diagnostic code and message (E0011 to E0013, or the code the shell gave).
+struct Failure {
+    code: String,
+    message: String,
+}
+
+fn fail(code: &str, message: String) -> Failure {
+    Failure {
+        code: code.to_string(),
+        message,
+    }
+}
+
+pub fn inspect_command(args: &[String]) -> ExitCode {
+    let mut json_out = false;
+    let mut socket = None;
+    let mut pid = None;
+    let mut out = None;
+    let mut method = None;
+    let mut params = Map::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--json" => json_out = true,
+            "--socket" => match rest.next() {
+                Some(path) => socket = Some(PathBuf::from(path)),
+                None => return usage(),
+            },
+            "--pid" => match rest.next().and_then(|p| p.parse::<u32>().ok()) {
+                Some(p) => pid = Some(p),
+                None => return usage(),
+            },
+            "--out" => match rest.next() {
+                Some(file) => out = Some(PathBuf::from(file)),
+                None => return usage(),
+            },
+            flag if flag.starts_with("--") => return usage(),
+            word => match word.split_once('=') {
+                Some((key, value)) => {
+                    params.insert(key.to_string(), parse_value(value));
+                }
+                None if method.is_none() => method = Some(word.to_string()),
+                None => return usage(),
+            },
+        }
+    }
+    let Some(method) = method else {
+        return usage();
+    };
+    if method == "screenshot" && out.is_none() {
+        eprintln!("error: `screenshot` writes its PNG to a file: give it `--out FILE`");
+        return ExitCode::from(1);
+    }
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": Json::Object(params)});
+    let answer = resolve_socket(socket, pid).and_then(|path| call(&path, &request));
+    let response = match answer {
+        Ok(response) => response,
+        Err(failure) => {
+            eprintln!("error[{}]: {}", failure.code, failure.message);
+            return ExitCode::from(1);
+        }
+    };
+    if let Some(error) = response.get("error") {
+        if json_out {
+            println!("{}", json!({"error": error}));
+        } else {
+            match error.pointer("/data/code").and_then(Json::as_str) {
+                Some(code) => eprintln!("error[{code}]: {}", error["data"]["message"].as_str().unwrap_or("")),
+                None => eprintln!("error: {}", error["message"].as_str().unwrap_or("")),
+            }
+        }
+        return ExitCode::from(1);
+    }
+    let result = response.get("result").cloned().unwrap_or(Json::Null);
+    if json_out {
+        print_json(&result);
+        return ExitCode::SUCCESS;
+    }
+    match show(&method, &result, out.as_deref()) {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(failure) => {
+            eprintln!("error[{}]: {}", failure.code, failure.message);
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn usage() -> ExitCode {
+    eprint!("{USAGE}");
+    ExitCode::from(2)
+}
+
+/// A parameter value: the JSON it is, or else the text itself.
+fn parse_value(text: &str) -> Json {
+    serde_json::from_str(text).unwrap_or_else(|_| Json::String(text.to_string()))
+}
+
+fn print_json(value: &impl Serialize) {
+    println!("{}", serde_json::to_string(value).expect("a result is JSON"));
+}
+
+/// The socket to talk to: the one named, the one of the process `pid`, or the only one in the socket directory (E0011 if
+/// there is none, E0012 if there are several).
+fn resolve_socket(socket: Option<PathBuf>, pid: Option<u32>) -> Result<PathBuf, Failure> {
+    if let Some(path) = socket {
+        return Ok(path);
+    }
+    let dir = kachel_ui::socket_dir();
+    if let Some(pid) = pid {
+        let path = dir.join(format!("{pid}.sock"));
+        return if path.exists() {
+            Ok(path)
+        } else {
+            Err(fail("E0011", format!("no inspector socket {}", path.display())))
+        };
+    }
+    let mut found = live_sockets(&dir);
+    match found.len() {
+        0 => Err(fail(
+            "E0011",
+            format!("no inspector socket in {}: start a shell with `kachel run --headless`", dir.display()),
+        )),
+        1 => Ok(found.remove(0)),
+        _ => {
+            let names: Vec<String> = found.iter().map(|p| p.display().to_string()).collect();
+            Err(fail(
+                "E0012",
+                format!("several inspector sockets ({}): name one with `--socket` or `--pid`", names.join(", ")),
+            ))
+        }
+    }
+}
+
+/// The sockets of the directory `dir` whose shell is still running (ADR 0032). A shell that was killed leaves its socket
+/// behind; such a socket is named by a pid that no process has, and it is skipped, so that it does not make the choice
+/// ambiguous (E0012). Sorted by name.
+fn live_sockets(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| path.extension().is_some_and(|ext| ext == "sock"))
+                .filter(|path| {
+                    let pid = path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<u32>().ok());
+                    // A socket whose name is not a pid is kept: only a known dead process makes a socket stale.
+                    pid.is_none_or(|pid| Path::new(&format!("/proc/{pid}")).exists())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found
+}
+
+/// Sends the request on the socket and reads the answer line (within 30 s). A socket that does not answer is E0013.
+fn call(path: &Path, request: &Json) -> Result<Json, Failure> {
+    let refused = |e: std::io::Error| fail("E0013", format!("cannot talk to {}: {e}", path.display()));
+    let mut stream = UnixStream::connect(path).map_err(refused)?;
+    stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(refused)?;
+    writeln!(stream, "{request}").map_err(refused)?;
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).map_err(refused)?;
+    serde_json::from_str(&line).map_err(|e| fail("E0013", format!("the answer of {} is not JSON: {e}", path.display())))
+}
+
+/// The text the default output shows for a result (ADR 0031). A screenshot is written to `out`.
+fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failure> {
+    Ok(match method {
+        "tree" => {
+            let mut text = String::new();
+            for (name, scene) in result["surfaces"].as_object().into_iter().flatten() {
+                text.push_str(&format!("surface {name}\n"));
+                outline(&scene["root"], 1, &mut text);
+            }
+            text
+        }
+        "state.get" => {
+            let mut text = String::new();
+            for (group, label) in [("state", "state"), ("derived", "derived")] {
+                for (name, value) in result[group].as_object().into_iter().flatten() {
+                    text.push_str(&format!("{label} {name} = {value}\n"));
+                }
+            }
+            text
+        }
+        "screenshot" => {
+            let path = out.expect("the caller checked --out");
+            let bytes = kachel_ui::unbase64(result["png"].as_str().unwrap_or("")).ok_or_else(|| {
+                fail("E0013", "the screenshot is not base64".into())
+            })?;
+            fs::write(path, &bytes).map_err(|e| fail("E0013", format!("cannot write {}: {e}", path.display())))?;
+            format!("wrote {} ({}x{})\n", path.display(), result["w"], result["h"])
+        }
+        "click" => match result["clicked"].as_str() {
+            Some(path) => format!("clicked {path}\n"),
+            None => "clicked nothing\n".to_string(),
+        },
+        "state.set" => "ok\n".to_string(),
+        "time.advance" => format!("advanced {}\n", result["advanced"]),
+        "fake.log" => result
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|action| format!("{action}\n"))
+            .collect(),
+        _ => format!("{result}\n"),
+    })
+}
+
+/// One line per node, indented by depth: `Type [x,y wxh] text=...` (the scene JSON of `kachel render`, ADR 0031).
+fn outline(node: &Json, depth: usize, out: &mut String) {
+    let b = &node["bounds"];
+    out.push_str(&format!(
+        "{}{} [{},{} {}x{}]",
+        "  ".repeat(depth),
+        node["type"].as_str().unwrap_or("?"),
+        b["x"],
+        b["y"],
+        b["w"],
+        b["h"]
+    ));
+    if let Some(text) = node["props"].get("text").and_then(Json::as_str) {
+        out.push_str(&format!(" text={text:?}"));
+    }
+    out.push('\n');
+    for child in node["children"].as_array().into_iter().flatten() {
+        outline(child, depth + 1, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_socket_of_a_dead_process_is_skipped() {
+        let own = format!("{}.sock", std::process::id());
+        let dir = std::env::temp_dir().join(format!("kachel-live-sockets-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a test directory");
+        fs::write(dir.join("4000000000.sock"), "").expect("a stale socket");
+        fs::write(dir.join(&own), "").expect("a live socket");
+        let found = live_sockets(&dir);
+        fs::remove_dir_all(&dir).expect("the test directory is removed");
+        assert_eq!(found, vec![dir.join(&own)]);
+    }
+}

@@ -1,0 +1,31 @@
+import "kachel/niri"
+import "std/array"
+import "std/time"
+
+-- The workspaces of one output as buttons; a click focuses the workspace.
+component Workspaces({output})
+  Row { spacing = 6px,
+    for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
+      Button {
+        text = "{ws.idx}",
+        active = ws.is_focused,
+        on_click = fn() niri.focus_workspace(ws.id) end,
+      },
+    end,
+  }
+end
+
+-- The current time, updated every second.
+component Clock({format = "%H:%M", color = #ffffff})
+  Text { text = time.format(time.now(1s), format), color }
+end
+
+-- The bar of one output: workspaces, then the clock.
+component Bar({output})
+  Box { padding = 4px, background = #2e3440,
+    Row { spacing = 16px,
+      Workspaces { output = output },
+      Clock {},
+    },
+  }
+end

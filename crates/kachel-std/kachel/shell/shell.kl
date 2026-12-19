@@ -1,0 +1,27 @@
+-- kachel/shell (SPEC 10.6, ADR 0030): the surfaces of a shell. The `*_raw` functions are native (see the intrinsic table in
+-- `kachel-std/src/lib.rs`); the functions here give them their public types. `Anchor` is in the prelude.
+
+import "kachel/niri"
+
+--- The options of a bar: the output it is on (by name), the edge it is anchored to, and its height in logical pixels.
+pub type Options = {output: string, anchor: Anchor, height: Length}
+
+--- An action: opens a bar on the output with the root element, full width of the output and `height` tall. An output
+--- that is not known gives a warning (W0007) and no bar. Its root is built in a scope of its own.
+pub fn bar(opts: Options, root: Element): ()
+  bar_raw(opts.output, anchor_tag(opts.anchor), opts.height, root)
+end
+
+--- The tag of an anchor, for the native side: 0 for Top, 1 for Bottom (intrinsic signatures name no enums).
+fn anchor_tag(a: Anchor): int
+  match a
+    Top => 0
+    Bottom => 1
+  end
+end
+
+--- An action: calls `f` for every output, and again whenever an output appears. A surface opened during a call for an
+--- output is closed when that output disappears. Use it to show one bar per output.
+pub fn each_output(f: fn(niri.Output) -> ()): ()
+  each_output_raw(f)
+end

@@ -1,0 +1,21 @@
+component Badge({label = "", n = 0})
+  Text { text = "{label}: {n}" }
+end
+
+component Panel({start = 1})
+  state count = start
+  derived even = count % 2 == 0
+  derived shown = [count, count + 1]
+  Column { spacing = 4px,
+    Badge { label = "count", n = count },
+    if even then
+      Text { text = "even" },
+    else
+      Text { text = "odd" },
+    end,
+    for i in shown key i do
+      Text { text = "item {i}" },
+    end,
+    Button { text = "+", on_click = fn() count = count + 1 end },
+  }
+end

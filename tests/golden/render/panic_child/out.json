@@ -1,0 +1,111 @@
+{
+  "size": {
+    "w": 200,
+    "h": 40
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Mixed",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 200.0,
+      "h": 40.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Row",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 200.0,
+          "h": 40.0
+        },
+        "props": {
+          "align": "Center",
+          "padding": 0.0,
+          "spacing": 8.0
+        },
+        "children": [
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 11.0,
+              "w": 23.0,
+              "h": 18.0
+            },
+            "props": {
+              "color": "#ffffffff",
+              "size": 14.0,
+              "text": "left"
+            },
+            "children": [],
+            "bindings": {}
+          },
+          {
+            "type": "Boom",
+            "component": true,
+            "bounds": {
+              "x": 31.0,
+              "y": 13.0,
+              "w": 80.0,
+              "h": 15.0
+            },
+            "props": {},
+            "children": [
+              {
+                "type": "Error",
+                "component": false,
+                "bounds": {
+                  "x": 31.0,
+                  "y": 13.0,
+                  "w": 80.0,
+                  "h": 15.0
+                },
+                "props": {
+                  "component": "Boom",
+                  "code": "E0502",
+                  "message": "division by zero",
+                  "at": "main.kl:2:19"
+                },
+                "children": [],
+                "bindings": {}
+              }
+            ],
+            "bindings": {},
+            "path": "Mixed/Boom",
+            "state": {},
+            "derived": {}
+          },
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 119.0,
+              "y": 11.0,
+              "w": 33.0,
+              "h": 18.0
+            },
+            "props": {
+              "color": "#ffffffff",
+              "size": 14.0,
+              "text": "right"
+            },
+            "children": [],
+            "bindings": {}
+          }
+        ],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Mixed",
+    "state": {},
+    "derived": {}
+  }
+}

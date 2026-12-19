@@ -1,0 +1,10 @@
+import "kachel/shell"
+
+component Bar()
+  Text { text = "zero", size = 0px }
+end
+
+-- Text of size 0px is laid out and painted at 1px (ADR 0023).
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end

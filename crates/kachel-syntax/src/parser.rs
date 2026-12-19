@@ -2,7 +2,7 @@
 //! error the parser skips to the next item start or to the `end` that closes the open blocks.
 
 use crate::ast::*;
-use crate::lexer::{int_value, lex, unescape, Kind, Token};
+use crate::lexer::{color_rgba, duration_ms, int_value, length_px, lex, unescape, Kind, Token};
 use crate::SyntaxError;
 use std::ops::Range;
 
@@ -11,9 +11,9 @@ type PResult<T> = Result<T, SyntaxError>;
 /// Keywords that open a block closed by `end` (counted while skipping during recovery). `while` and
 /// `for` are not listed: their block is opened by `do`. `fn` is listed, except for function types (see
 /// `is_fn_type_at`).
-const OPENERS: &[&str] = &["fn", "if", "do", "match", "enum"];
+const OPENERS: &[&str] = &["fn", "if", "do", "match", "enum", "component"];
 /// Keywords that start an item.
-const ITEM_STARTS: &[&str] = &["fn", "let", "pub", "local", "import", "type", "enum", "test"];
+const ITEM_STARTS: &[&str] = &["fn", "component", "let", "pub", "local", "import", "type", "enum", "test"];
 
 /// Parses one file whose node ids start at `first_id`. Returns the next free id.
 pub(crate) fn parse(src: &str, first_id: u32) -> (File, Vec<SyntaxError>, u32) {
@@ -287,6 +287,8 @@ impl<'a> Parser<'a> {
         };
         if self.at_kw("fn") {
             self.fn_item(vis, vis_span).map(Item::Fn)
+        } else if self.at_kw("component") {
+            self.component_item(vis, vis_span).map(Item::Fn)
         } else if self.at_kw("let") {
             self.let_item(vis, vis_span).map(Item::Let)
         } else if self.at_kw("enum") {
@@ -327,6 +329,101 @@ impl<'a> Parser<'a> {
             sig_end,
             body,
             span: start..end.end,
+            component: None,
+        })
+    }
+
+    /// `component Name({props}: type) block end` (SPEC 4, 10.1). The props become one parameter, `<props>`, and the
+    /// body starts with a `let` that binds each prop by name. The result is an `Element`.
+    fn component_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<FnItem> {
+        let start = self.bump().span.start;
+        self.open += 1;
+        let name = self.ident()?;
+        self.expect_punct("(")?;
+        let mut props = Vec::new();
+        let mut props_ty = None;
+        if self.at_punct("{") {
+            self.bump();
+            while !self.at_punct("}") {
+                let prop = self.ident()?;
+                let default = if self.at_punct("=") {
+                    self.bump();
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                props.push(PropDecl { name: prop, default });
+                if self.at_punct(",") {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            self.expect_punct("}")?;
+            props_ty = self.opt_type()?;
+        }
+        self.expect_punct(")")?;
+        let params_end = self.prev_end;
+        let head = start..params_end;
+        let saved = (self.in_fn, self.loop_depth);
+        self.in_fn = true;
+        self.loop_depth = 0;
+        let mut body = self.block()?;
+        (self.in_fn, self.loop_depth) = saved;
+        if !props.is_empty() {
+            let fields = props
+                .iter()
+                .map(|p| FieldPattern {
+                    name: p.name.clone(),
+                    pattern: Pattern::Bind {
+                        name: p.name.clone(),
+                        id: self.id(),
+                    },
+                })
+                .collect();
+            let value = Expr {
+                id: self.id(),
+                span: head.clone(),
+                kind: ExprKind::Name(COMPONENT_PARAM.to_string()),
+            };
+            body.stmts.insert(
+                0,
+                Stmt::Let {
+                    pattern: Pattern::Record {
+                        fields,
+                        span: head.clone(),
+                    },
+                    ty: None,
+                    value,
+                    span: head.clone(),
+                },
+            );
+        }
+        let end = self.expect_kw("end")?;
+        self.open -= 1;
+        let param = Param {
+            name: Ident {
+                name: COMPONENT_PARAM.to_string(),
+                span: head.clone(),
+            },
+            ty: props_ty,
+            id: self.id(),
+        };
+        Ok(FnItem {
+            vis,
+            vis_span,
+            name,
+            params: vec![param],
+            params_end,
+            ret: Some(TypeExpr {
+                kind: TypeKind::Element,
+                span: head.clone(),
+            }),
+            where_clause: Vec::new(),
+            sig_end: params_end,
+            body,
+            span: start..end.end,
+            component: Some(ComponentSpec { props }),
         })
     }
 
@@ -340,14 +437,10 @@ impl<'a> Parser<'a> {
         self.bump();
         loop {
             let class = self.ident()?;
-            if !matches!(class.name.as_str(), "num" | "eq" | "ord" | "hash" | "show") {
+            if !matches!(class.name.as_str(), "num" | "eq" | "ord" | "hash" | "serde" | "show") {
                 return Err(SyntaxError {
                     code: "E0101",
-                    message: if class.name == "serde" {
-                        "the `serde` constraint is not supported yet".into()
-                    } else {
-                        format!("expected a constraint (num, eq, ord, hash or show), found `{}`", class.name)
-                    },
+                    message: format!("expected a constraint (num, eq, ord, hash, serde or show), found `{}`", class.name),
                     span: class.span.clone(),
                 });
             }
@@ -554,6 +647,23 @@ impl<'a> Parser<'a> {
         match &tok.kind {
             Kind::Ident => {
                 let text = self.text(&tok.span);
+                // The M2 built-in types have their names; a qualified name is a package's type.
+                let unit_type = match text {
+                    "Length" => Some(TypeKind::Length),
+                    "Duration" => Some(TypeKind::Duration),
+                    "Color" => Some(TypeKind::Color),
+                    "Regex" => Some(TypeKind::Regex),
+                    "Time" => Some(TypeKind::Time),
+                    "Element" => Some(TypeKind::Element),
+                    _ => None,
+                };
+                if let (Some(kind), false) = (unit_type, matches!(self.kind_at(1), Kind::Punct("."))) {
+                    self.bump();
+                    return Ok(TypeExpr {
+                        kind,
+                        span: tok.span,
+                    });
+                }
                 if self.upper_at(0) || (matches!(self.kind_at(1), Kind::Punct(".")) && self.upper_at(2)) {
                     return self.named_type();
                 }
@@ -724,6 +834,13 @@ impl<'a> Parser<'a> {
                     span: tok.span.clone(),
                 })
             }
+            Kind::Length | Kind::Duration | Kind::Color => {
+                return Err(SyntaxError {
+                    code: "E0404",
+                    message: "unit and color literals cannot be patterns".into(),
+                    span: tok.span.clone(),
+                })
+            }
             _ => None,
         };
         if let Some(value) = literal {
@@ -862,6 +979,8 @@ impl<'a> Parser<'a> {
                 self.let_stmt()?
             } else if self.at_kw("var") {
                 self.var_stmt()?
+            } else if self.at_kw("state") || self.at_kw("derived") {
+                self.reactive_stmt()?
             } else if self.at_kw("return") {
                 self.return_stmt()?
             } else if self.at_kw("break") || self.at_kw("continue") {
@@ -892,6 +1011,30 @@ impl<'a> Parser<'a> {
         let value = self.expr()?;
         Ok(Stmt::Let {
             pattern,
+            ty,
+            value,
+            span: start..self.prev_end,
+        })
+    }
+
+    /// `state name [: type] = value` or `derived name [: type] = value`. Where it may appear is sema's business.
+    fn reactive_stmt(&mut self) -> PResult<Stmt> {
+        let kw = self.bump();
+        let start = kw.span.start;
+        let kind = if self.text(&kw.span) == "state" {
+            ReactiveKind::State
+        } else {
+            ReactiveKind::Derived
+        };
+        let name = self.ident()?;
+        let id = self.id();
+        let ty = self.opt_type()?;
+        self.expect_punct("=")?;
+        let value = self.expr()?;
+        Ok(Stmt::Reactive {
+            kind,
+            name,
+            id,
             ty,
             value,
             span: start..self.prev_end,
@@ -1001,7 +1144,15 @@ impl<'a> Parser<'a> {
 
     fn can_start_expr(&self) -> bool {
         match self.kind() {
-            Kind::Int | Kind::Float | Kind::Str | Kind::StrOpen | Kind::Ident | Kind::Invalid => true,
+            Kind::Int
+            | Kind::Float
+            | Kind::Length
+            | Kind::Duration
+            | Kind::Color
+            | Kind::Str
+            | Kind::StrOpen
+            | Kind::Ident
+            | Kind::Invalid => true,
             Kind::Keyword(k) => {
                 matches!(*k, "true" | "false" | "not" | "try" | "if" | "do" | "while" | "for" | "fn" | "match")
             }
@@ -1277,11 +1428,46 @@ impl<'a> Parser<'a> {
                 let text = self.text(&tok.span).replace('_', "");
                 ExprKind::Float(text.parse().unwrap_or(0.0))
             }
+            Kind::Length => {
+                self.bump();
+                ExprKind::Length(length_px(self.text(&tok.span)).unwrap_or(0.0))
+            }
+            Kind::Duration => {
+                self.bump();
+                ExprKind::Duration(duration_ms(self.text(&tok.span)).unwrap_or(0))
+            }
+            Kind::Color => {
+                self.bump();
+                ExprKind::Color(color_rgba(self.text(&tok.span)).unwrap_or([0, 0, 0, 0xff]))
+            }
             Kind::Str => {
                 self.bump();
                 ExprKind::Str(vec![StrPart::Text(unescape(self.piece_text(&tok.span)))])
             }
             Kind::StrOpen => self.interpolated_string()?,
+            Kind::Ident if self.upper_at(0) && matches!(self.kind_at(1), Kind::Punct("{")) => {
+                let name = self.ident()?;
+                self.bump();
+                let entries = self.element_entries()?;
+                ExprKind::Element { qual: None, name, entries }
+            }
+            Kind::Ident
+                if !self.upper_at(0)
+                    && matches!(self.kind_at(1), Kind::Punct("."))
+                    && self.upper_at(2)
+                    && matches!(self.kind_at(3), Kind::Punct("{")) =>
+            {
+                let qual = self.ident()?;
+                self.bump();
+                let name = self.ident()?;
+                self.bump();
+                let entries = self.element_entries()?;
+                ExprKind::Element {
+                    qual: Some(qual),
+                    name,
+                    entries,
+                }
+            }
             Kind::Ident => {
                 self.bump();
                 ExprKind::Name(self.text(&tok.span).to_string())
@@ -1407,6 +1593,141 @@ impl<'a> Parser<'a> {
         Ok(ExprKind::RecordUpdate {
             base: Box::new(base),
             fields,
+        })
+    }
+
+    /// The entries of an element, up to and including the closing `}` (SPEC 10.1). At the top level a bare name is a
+    /// property or a child (sema decides); in control flow it is a child.
+    fn element_entries(&mut self) -> PResult<Vec<ElementEntry>> {
+        let entries = self.entries(false)?;
+        self.expect_punct("}")?;
+        Ok(entries)
+    }
+
+    /// Entries separated by commas, up to a token that ends them (not consumed): `}`, `end`, `elseif` or `else`.
+    /// `nested` is true inside control flow, where a property is E0113.
+    fn entries(&mut self, nested: bool) -> PResult<Vec<ElementEntry>> {
+        let mut entries = Vec::new();
+        while !(self.at_punct("}") || self.at_kw("end") || self.at_kw("elseif") || self.at_kw("else")) {
+            entries.push(self.entry(nested)?);
+            if self.at_punct(",") {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        Ok(entries)
+    }
+
+    /// One entry: a property, a bare name, a child, or `if`, `for` or `match` (SPEC 4).
+    fn entry(&mut self, nested: bool) -> PResult<ElementEntry> {
+        if self.at_kw("if") {
+            return self.if_entry();
+        }
+        if self.at_kw("for") {
+            return self.for_entry();
+        }
+        if self.at_kw("match") {
+            return self.match_entry();
+        }
+        if matches!(self.kind(), Kind::Ident) && matches!(self.kind_at(1), Kind::Punct("=")) {
+            if nested {
+                return Err(SyntaxError {
+                    code: "E0113",
+                    message: "a property is not allowed inside `if`, `for` or `match` in an element".into(),
+                    span: self.peek().span.clone(),
+                });
+            }
+            let name = self.ident()?;
+            self.bump();
+            let value = self.expr()?;
+            return Ok(ElementEntry::Prop(FieldInit { name, value }));
+        }
+        let expr = self.expr()?;
+        if !nested && matches!(expr.kind, ExprKind::Name(_)) {
+            return Ok(ElementEntry::Bare(expr));
+        }
+        Ok(ElementEntry::Child(expr))
+    }
+
+    /// `if cond then entries (elseif cond then entries)* [else entries] end` as an element entry.
+    fn if_entry(&mut self) -> PResult<ElementEntry> {
+        self.bump();
+        self.open += 1;
+        let cond = self.expr()?;
+        self.expect_kw("then")?;
+        let mut branches = vec![(cond, self.entries(true)?)];
+        let mut otherwise = None;
+        loop {
+            if self.at_kw("elseif") {
+                self.bump();
+                let cond = self.expr()?;
+                self.expect_kw("then")?;
+                branches.push((cond, self.entries(true)?));
+            } else if self.at_kw("else") {
+                self.bump();
+                otherwise = Some(self.entries(true)?);
+                break;
+            } else {
+                break;
+            }
+        }
+        self.expect_kw("end")?;
+        self.open -= 1;
+        Ok(ElementEntry::If { branches, otherwise })
+    }
+
+    /// `for pattern in iter key key do entries end` as an element entry. The key is required (E0112).
+    fn for_entry(&mut self) -> PResult<ElementEntry> {
+        self.bump();
+        self.open += 1;
+        let pattern = self.pattern()?;
+        self.expect_kw("in")?;
+        let iter = self.expr()?;
+        if !self.at_kw("key") {
+            return Err(SyntaxError {
+                code: "E0112",
+                message: "a `for` in an element needs a key: add `key <expr>` before `do`".into(),
+                span: self.peek().span.clone(),
+            });
+        }
+        self.bump();
+        let key = self.expr()?;
+        self.expect_kw("do")?;
+        let body = self.entries(true)?;
+        self.expect_kw("end")?;
+        self.open -= 1;
+        Ok(ElementEntry::For {
+            pattern,
+            iter: Box::new(iter),
+            key: Box::new(key),
+            body,
+        })
+    }
+
+    /// `match scrutinee (pattern [if guard] => entry)+ end` as an element entry.
+    fn match_entry(&mut self) -> PResult<ElementEntry> {
+        self.bump();
+        self.open += 1;
+        let scrutinee = self.expr()?;
+        let mut arms = Vec::new();
+        while !self.at_kw("end") || arms.is_empty() {
+            let pattern = self.pattern()?;
+            let guard = if self.at_kw("if") {
+                self.bump();
+                Some(self.expr()?)
+            } else {
+                None
+            };
+            self.expect_punct("=>")?;
+            let body = self.entry(true)?;
+            arms.push(ElementArm { pattern, guard, body });
+        }
+        self.expect_kw("end")?;
+        self.open -= 1;
+        Ok(ElementEntry::Match {
+            scrutinee: Box::new(scrutinee),
+            arms,
         })
     }
 
@@ -1662,6 +1983,9 @@ impl<'a> Parser<'a> {
             Kind::Ident => format!("identifier `{}`", self.text(&tok.span)),
             Kind::Int => format!("integer `{}`", self.text(&tok.span)),
             Kind::Float => format!("float `{}`", self.text(&tok.span)),
+            Kind::Length => format!("length `{}`", self.text(&tok.span)),
+            Kind::Duration => format!("duration `{}`", self.text(&tok.span)),
+            Kind::Color => format!("color `{}`", self.text(&tok.span)),
             Kind::Str | Kind::StrOpen | Kind::StrMid | Kind::StrClose => "string".into(),
             Kind::Keyword(k) | Kind::Punct(k) => format!("`{k}`"),
             Kind::Invalid => "invalid token".into(),

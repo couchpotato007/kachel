@@ -2,7 +2,7 @@
 //! every `var` name, parents before children. Top-level `let` patterns are not visited: the item names are
 //! handled by the callers, since they are items and not local bindings.
 
-use kachel_syntax::ast::{Arm, Block, Expr, ExprKind, Item, Param, Pattern, Stmt, StrPart, TestItem};
+use kachel_syntax::ast::{Arm, Block, ElementEntry, Expr, ExprKind, Item, Param, Pattern, Stmt, StrPart, TestItem};
 use kachel_syntax::ast::{Ident, NodeId};
 
 /// One node of a walk.
@@ -24,6 +24,11 @@ pub(crate) fn visit_item<'a>(item: &'a Item, f: &mut NodeVisitor<'_, 'a>) {
                 visit_param(p, f);
             }
             visit_block(&func.body, f);
+            for prop in func.component.iter().flat_map(|c| &c.props) {
+                if let Some(default) = &prop.default {
+                    visit_expr(default, f);
+                }
+            }
         }
         Item::Let(l) => visit_expr(&l.value, f),
         Item::Enum(_) | Item::Alias(_) => {}
@@ -51,7 +56,7 @@ fn visit_stmt<'a>(s: &'a Stmt, f: &mut NodeVisitor<'_, 'a>) {
             visit_pattern(pattern, f);
             visit_expr(value, f);
         }
-        Stmt::Var { name, id, value, .. } => {
+        Stmt::Var { name, id, value, .. } | Stmt::Reactive { name, id, value, .. } => {
             f(Node::VarName(name, *id));
             visit_expr(value, f);
         }
@@ -102,7 +107,14 @@ fn visit_arm<'a>(arm: &'a Arm, f: &mut NodeVisitor<'_, 'a>) {
 fn visit_expr<'a>(e: &'a Expr, f: &mut NodeVisitor<'_, 'a>) {
     f(Node::Expr(e));
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit | ExprKind::Name(_) => {}
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Length(_)
+        | ExprKind::Duration(_)
+        | ExprKind::Color(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Unit
+        | ExprKind::Name(_) => {}
         ExprKind::Str(parts) => {
             for part in parts {
                 if let StrPart::Expr(inner) = part {
@@ -170,6 +182,48 @@ fn visit_expr<'a>(e: &'a Expr, f: &mut NodeVisitor<'_, 'a>) {
                 visit_param(p, f);
             }
             visit_block(body, f);
+        }
+        ExprKind::Element { entries, .. } => {
+            for entry in entries {
+                visit_entry(entry, f);
+            }
+        }
+    }
+}
+
+/// An entry of an element and, for control flow, the entries and patterns it holds.
+fn visit_entry<'a>(entry: &'a ElementEntry, f: &mut NodeVisitor<'_, 'a>) {
+    match entry {
+        ElementEntry::Prop(field) => visit_expr(&field.value, f),
+        ElementEntry::Bare(expr) | ElementEntry::Child(expr) => visit_expr(expr, f),
+        ElementEntry::If { branches, otherwise } => {
+            for (cond, body) in branches {
+                visit_expr(cond, f);
+                for entry in body {
+                    visit_entry(entry, f);
+                }
+            }
+            for entry in otherwise.iter().flatten() {
+                visit_entry(entry, f);
+            }
+        }
+        ElementEntry::For { pattern, iter, key, body } => {
+            visit_pattern(pattern, f);
+            visit_expr(iter, f);
+            visit_expr(key, f);
+            for entry in body {
+                visit_entry(entry, f);
+            }
+        }
+        ElementEntry::Match { scrutinee, arms } => {
+            visit_expr(scrutinee, f);
+            for arm in arms {
+                visit_pattern(&arm.pattern, f);
+                if let Some(guard) = &arm.guard {
+                    visit_expr(guard, f);
+                }
+                visit_entry(&arm.body, f);
+            }
         }
     }
 }

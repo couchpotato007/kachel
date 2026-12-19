@@ -1,0 +1,176 @@
+{
+  "size": {
+    "w": 260,
+    "h": 200
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Set",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 260.0,
+      "h": 200.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Column",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 260.0,
+          "h": 200.0
+        },
+        "props": {
+          "align": "Center",
+          "padding": 10.0,
+          "spacing": 8.0
+        },
+        "children": [
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 110.0,
+              "y": 10.0,
+              "w": 40.0,
+              "h": 25.0
+            },
+            "props": {
+              "color": "#ebcb8bff",
+              "size": 20.0,
+              "text": "Text"
+            },
+            "children": [],
+            "bindings": {}
+          },
+          {
+            "type": "Row",
+            "component": false,
+            "bounds": {
+              "x": 76.0,
+              "y": 43.0,
+              "w": 108.0,
+              "h": 40.0
+            },
+            "props": {
+              "align": "End",
+              "padding": 4.0,
+              "spacing": 6.0
+            },
+            "children": [
+              {
+                "type": "Button",
+                "component": false,
+                "bounds": {
+                  "x": 80.0,
+                  "y": 47.0,
+                  "w": 61.0,
+                  "h": 32.0
+                },
+                "props": {
+                  "active": true,
+                  "active_background": "#88c0d0ff",
+                  "background": "#3b4252ff",
+                  "color": "#ffffffff",
+                  "on_click": true,
+                  "padding": 6.0,
+                  "radius": 6.0,
+                  "size": 16.0,
+                  "text": "active"
+                },
+                "children": [],
+                "bindings": {}
+              },
+              {
+                "type": "Button",
+                "component": false,
+                "bounds": {
+                  "x": 147.0,
+                  "y": 54.0,
+                  "w": 33.0,
+                  "h": 25.0
+                },
+                "props": {
+                  "active": false,
+                  "active_background": "#5e81acff",
+                  "background": "#333333ff",
+                  "color": "#ffffffff",
+                  "padding": 4.0,
+                  "radius": 0.0,
+                  "size": 14.0,
+                  "text": "idle"
+                },
+                "children": [],
+                "bindings": {}
+              }
+            ],
+            "bindings": {}
+          },
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 50.0,
+              "y": 91.0,
+              "w": 160.0,
+              "h": 47.0
+            },
+            "props": {
+              "align": "End",
+              "background": "#434c5eff",
+              "padding": 6.0,
+              "radius": 10.0,
+              "width": 160.0
+            },
+            "children": [
+              {
+                "type": "Text",
+                "component": false,
+                "bounds": {
+                  "x": 162.0,
+                  "y": 97.0,
+                  "w": 42.0,
+                  "h": 18.0
+                },
+                "props": {
+                  "color": "#ffffffff",
+                  "size": 14.0,
+                  "text": "boxed"
+                },
+                "children": [],
+                "bindings": {}
+              },
+              {
+                "type": "Text",
+                "component": false,
+                "bounds": {
+                  "x": 163.0,
+                  "y": 115.0,
+                  "w": 41.0,
+                  "h": 17.0
+                },
+                "props": {
+                  "color": "#ffffffff",
+                  "size": 14.0,
+                  "text": "below"
+                },
+                "children": [],
+                "bindings": {}
+              }
+            ],
+            "bindings": {}
+          }
+        ],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Set",
+    "state": {},
+    "derived": {}
+  }
+}

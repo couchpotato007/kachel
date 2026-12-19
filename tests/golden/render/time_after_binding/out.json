@@ -1,0 +1,42 @@
+{
+  "size": {
+    "w": 200,
+    "h": 40
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Bad",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 200.0,
+      "h": 40.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Error",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 200.0,
+          "h": 40.0
+        },
+        "props": {
+          "component": "Bad",
+          "code": "E0510",
+          "message": "`time.after` is called in a binding or derived value, computed at 9:3",
+          "at": "main.kl:4:3"
+        },
+        "children": [],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Bad",
+    "state": {},
+    "derived": {}
+  }
+}

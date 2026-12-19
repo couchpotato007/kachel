@@ -530,7 +530,7 @@ impl<'a> Query<'a> {
                 enum_id: *enum_id,
                 tag: *tag,
             }),
-            Res::Builtin(_) => None,
+            Res::Builtin(_) | Res::Element(_) => None,
         }
     }
 

@@ -1,0 +1,25 @@
+component Panel({on = true, mode = 2, rows = [{name = "alpha", n = 1}, {name = "beta", n = 2}, {name = "gamma", n = 3}]})
+  Box { padding = 8px, background = #2e3440, radius = 8px,
+    Column { spacing = 6px,
+      if on then
+        Text { text = "on", color = #a3be8c },
+      elseif mode == 2 then
+        Text { text = "mode two" },
+      else
+        Text { text = "off" },
+      end,
+      for r in rows key r.name do
+        Row { spacing = 8px,
+          Text { text = r.name },
+          Text { text = "{r.n}", color = #ebcb8b },
+        },
+      end,
+      match mode
+        1 => Text { text = "one" }
+        2 => Text { text = "two", color = #88c0d0 }
+        n if n > 2 => Text { text = "big" }
+        _ => Text { text = "other" }
+      end,
+    },
+  }
+end

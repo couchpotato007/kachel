@@ -1,0 +1,10 @@
+# One `kachel inspect` per line; {socket} is the socket of the shell (ADR 0031). The bar counts its clicks in its state.
+inspect --socket {socket} tree
+inspect --socket {socket} state.set path=Bar name=clicks value=5
+inspect --socket {socket} state.get path=Bar
+inspect --socket {socket} click surface=bar-DP-1 node=0/0/2
+inspect --socket {socket} state.get path=Bar
+inspect --socket {socket} fake.log service=niri
+inspect --socket {socket} time.advance ms=1000
+inspect --socket {socket} screenshot surface=bar-DP-1 --out shot.png
+inspect --socket {socket} tree surface=bar-DP-1

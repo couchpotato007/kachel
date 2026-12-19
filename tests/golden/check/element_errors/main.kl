@@ -1,0 +1,19 @@
+component Clock({format = "%H:%M", color = #ffffff})
+  Text { text = format, color }
+end
+
+component Bad()
+  Row {
+    Foo {},
+    Text {},
+    Text { text = "a", bogus = 1 },
+    Text { text = 1 },
+    Text { text = "a", Text { text = "b" } },
+    Clock { Text { text = "x" } },
+    Clock { format = "%H", format = "%M" },
+  }
+end
+
+component NotElement()
+  3
+end

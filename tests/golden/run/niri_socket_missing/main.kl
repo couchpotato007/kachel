@@ -1,0 +1,5 @@
+import "kachel/niri"
+
+pub fn main()
+  print(show(len(niri.workspaces)))
+end

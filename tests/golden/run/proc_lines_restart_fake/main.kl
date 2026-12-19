@@ -1,0 +1,25 @@
+import "std/proc"
+import "std/time"
+
+-- The process prints two lines and exits. It starts again after 1s, then after 2s more; `all` keeps every line that it
+-- has received, and `tail` keeps the last three.
+pub fn main()
+  all()
+  tail()
+  time.after(2500ms, fn() all() end)
+  time.after(2500ms, fn() tail() end)
+end
+
+fn all()
+  for l in proc.lines(["sh", "-c", "echo a; echo b"], proc.defaults, 100) do
+    print(l)
+  end
+  print("--")
+end
+
+fn tail()
+  for l in proc.lines(["sh", "-c", "echo a; echo b"], proc.defaults, 3) do
+    print(l)
+  end
+  print("--")
+end

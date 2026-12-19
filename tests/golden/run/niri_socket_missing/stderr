@@ -1,0 +1,1 @@
+warning[W0004]: niri: cannot connect to $NIRI_SOCKET (niri.sock): No such file or directory (os error 2); retrying

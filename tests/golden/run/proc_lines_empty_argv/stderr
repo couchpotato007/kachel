@@ -1,0 +1,3 @@
+panic[E0512]: `proc.lines` needs a command, but its argv is empty
+  at std/proc.lines (std/proc/proc.kl:26:3)
+  at main (main.kl:4:9)

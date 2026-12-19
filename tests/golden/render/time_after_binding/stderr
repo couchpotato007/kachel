@@ -1,0 +1,4 @@
+panic[E0510]: `time.after` is called in a binding or derived value, computed at 9:3
+  at sneaky (main.kl:4:3)
+  at <closure> (main.kl:9:17)
+  at Bad (main.kl:9:3)

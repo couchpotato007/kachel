@@ -9,6 +9,12 @@ pub enum Kind {
     Ident,
     Int,
     Float,
+    /// `8px`, `1.5px`: a `Length` literal (M2). The span includes the unit.
+    Length,
+    /// `200ms`, `2s`: a `Duration` literal (M2). The span includes the unit.
+    Duration,
+    /// `#rrggbb` or `#rrggbbaa`: a `Color` literal (M2).
+    Color,
     /// A string literal without interpolation: `"..."`.
     Str,
     /// The first piece of an interpolated string, up to and including its `{`: `"a {`.
@@ -61,6 +67,82 @@ pub fn int_value(text: &str) -> Option<i64> {
     let clean: String = digits.chars().filter(|c| *c != '_').collect();
     i64::from_str_radix(&clean, radix).ok()
 }
+
+/// Why a `Duration` literal has no value in milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DurationError {
+    /// The value is not a whole number of milliseconds (`1.5ms`, `0.0005s`).
+    NotWhole,
+    /// The value does not fit in an `i64` of milliseconds.
+    Range,
+}
+
+/// The value in milliseconds of a `Duration` literal (`200ms`, `2s`, `1.5s`, `1e2ms`). `text` includes the unit.
+/// The arithmetic is exact: a decimal literal is never rounded.
+pub fn duration_ms(text: &str) -> Result<i64, DurationError> {
+    let (number, unit_exp) = match text.strip_suffix("ms") {
+        Some(n) => (n, 0i64),
+        None => (text.strip_suffix('s').unwrap_or(text), 3),
+    };
+    let clean: String = number.chars().filter(|c| *c != '_').collect();
+    let (mantissa, exp) = match clean.find(['e', 'E']) {
+        Some(i) => (&clean[..i], clean[i + 1..].parse::<i64>().map_err(|_| DurationError::Range)?),
+        None => (clean.as_str(), 0),
+    };
+    let (int_part, frac_part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{int_part}{frac_part}");
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        return Ok(0);
+    }
+    // The value is digits * 10^scale milliseconds.
+    let scale = exp
+        .checked_sub(frac_part.len() as i64)
+        .and_then(|s| s.checked_add(unit_exp))
+        .ok_or(DurationError::Range)?;
+    if scale > 0 {
+        // A value of more than 19 digits does not fit an i64; the check keeps the string short.
+        if scale > 19 {
+            return Err(DurationError::Range);
+        }
+        let mut value = digits.to_string();
+        value.extend(std::iter::repeat_n('0', scale as usize));
+        return value.parse::<i64>().map_err(|_| DurationError::Range);
+    }
+    // The last `k` digits are the fraction: they must all be zero.
+    let k = scale.unsigned_abs() as usize;
+    if k > digits.len() || digits[digits.len() - k..].bytes().any(|b| b != b'0') {
+        return Err(DurationError::NotWhole);
+    }
+    let head = &digits[..digits.len() - k];
+    if head.is_empty() {
+        return Ok(0);
+    }
+    head.parse::<i64>().map_err(|_| DurationError::Range)
+}
+
+/// The value of a `Length` literal (`8px`, `1.5px`, `1e2px`) in pixels. `None` if it is out of range.
+pub fn length_px(text: &str) -> Option<f64> {
+    let number = text.strip_suffix("px")?;
+    let clean: String = number.chars().filter(|c| *c != '_').collect();
+    clean.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// The value of a `Color` literal `#rrggbb` or `#rrggbbaa` as RGBA bytes. `None` if the literal is malformed.
+pub fn color_rgba(text: &str) -> Option<[u8; 4]> {
+    let hex = text.strip_prefix('#')?;
+    if !(hex.len() == 6 || hex.len() == 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut rgba = [0xff; 4];
+    for (i, byte) in rgba.iter_mut().enumerate().take(hex.len() / 2) {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(rgba)
+}
+
+/// The units of number literals (M2): `px` gives a `Length`, `ms` and `s` a `Duration`.
+const UNITS: &[&str] = &["px", "ms", "s"];
 
 /// Lexes the whole source. The last token is always `Eof`.
 pub fn lex(src: &str) -> (Vec<Token>, Vec<SyntaxError>) {
@@ -148,6 +230,8 @@ impl<'a> Lexer<'a> {
                 self.emit(kind, end);
             } else if c.is_ascii_digit() {
                 self.number();
+            } else if c == '#' {
+                self.color();
             } else if c == '"' {
                 self.string_piece(true);
             } else if c == '}' && self.braces.last() == Some(&0) {
@@ -225,6 +309,7 @@ impl<'a> Lexer<'a> {
             }
         }
         if matches!(bytes.get(end), Some(b'e' | b'E')) {
+            // An exponent needs a digit; without one, the `e` is left to the unit check below.
             let mut e = end + 1;
             if matches!(bytes.get(e), Some(b'+' | b'-')) {
                 e += 1;
@@ -232,31 +317,27 @@ impl<'a> Lexer<'a> {
             if bytes.get(e).is_some_and(|b| b.is_ascii_digit()) {
                 is_float = true;
                 end = self.scan(e, is_digit_us);
-            } else {
-                self.error(
-                    "E0102",
-                    format!("invalid float literal `{}`", &src[start..e]),
-                    start..e,
-                );
-                self.emit(Kind::Invalid, e);
-                return;
             }
         }
-        if bytes.get(end).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_') {
-            let stop = self.scan(end, |b| b.is_ascii_alphanumeric() || b == b'_');
-            self.error(
-                "E0102",
-                format!("invalid number literal `{}`", &src[start..stop]),
-                start..stop,
-            );
-            self.emit(Kind::Invalid, stop);
-            return;
-        }
-
+        let word_end = self.scan(end, |b| b.is_ascii_alphanumeric() || b == b'_');
+        let suffix = &src[end..word_end];
         let text = &src[start..end];
-        if text.ends_with('_') || text.contains("_.") || text.contains("_e") || text.contains("_E") {
-            self.error("E0102", format!("invalid number literal `{text}`"), start..end);
-            self.emit(Kind::Invalid, end);
+        let malformed = text.ends_with('_') || text.contains("_.") || text.contains("_e") || text.contains("_E");
+        if malformed || (!suffix.is_empty() && !UNITS.contains(&suffix)) {
+            // The whole word is the bad literal: a malformed number, or a number with an unknown unit.
+            let word = &src[start..word_end];
+            if malformed {
+                self.error("E0102", format!("invalid number literal `{word}`"), start..word_end);
+            } else {
+                self.error(
+                    "E0109",
+                    format!("unknown unit `{suffix}` on number `{word}`: the units are px, ms and s"),
+                    start..word_end,
+                );
+            }
+            self.emit(Kind::Invalid, word_end);
+        } else if !suffix.is_empty() {
+            self.unit_literal(start, word_end, suffix);
         } else if is_float {
             match text.replace('_', "").parse::<f64>() {
                 Ok(v) if v.is_finite() => self.emit(Kind::Float, end),
@@ -269,6 +350,52 @@ impl<'a> Lexer<'a> {
             self.emit(Kind::Int, end);
         } else {
             self.error("E0102", format!("integer literal out of range `{text}`"), start..end);
+            self.emit(Kind::Invalid, end);
+        }
+    }
+
+    /// A number with a unit (`8px`, `200ms`, `2s`), from `start` to `end`. `unit` is the suffix.
+    fn unit_literal(&mut self, start: usize, end: usize, unit: &str) {
+        let word = &self.src[start..end];
+        if unit == "px" {
+            if length_px(word).is_some() {
+                self.emit(Kind::Length, end);
+            } else {
+                self.error("E0102", format!("float literal out of range `{word}`"), start..end);
+                self.emit(Kind::Invalid, end);
+            }
+            return;
+        }
+        match duration_ms(word) {
+            Ok(_) => self.emit(Kind::Duration, end),
+            Err(DurationError::NotWhole) => {
+                self.error(
+                    "E0110",
+                    format!("duration `{word}` is not a whole number of milliseconds"),
+                    start..end,
+                );
+                self.emit(Kind::Invalid, end);
+            }
+            Err(DurationError::Range) => {
+                self.error("E0110", format!("duration `{word}` is out of range"), start..end);
+                self.emit(Kind::Invalid, end);
+            }
+        }
+    }
+
+    /// A color literal: `#` and the hex digits after it, which must be 6 or 8 in number.
+    fn color(&mut self) {
+        let start = self.pos;
+        let end = self.scan(start + 1, |b| b.is_ascii_alphanumeric());
+        let word = &self.src[start..end];
+        if color_rgba(word).is_some() {
+            self.emit(Kind::Color, end);
+        } else {
+            self.error(
+                "E0111",
+                format!("malformed color `{word}`: write `#` and 6 or 8 hex digits"),
+                start..end,
+            );
             self.emit(Kind::Invalid, end);
         }
     }
@@ -417,5 +544,57 @@ mod tests {
             kinds("-- note\n--- doc\n1"),
             vec![Kind::LineComment, Kind::DocComment, Kind::Int, Kind::Eof]
         );
+    }
+
+    #[test]
+    fn unit_and_color_literals_are_lexed() {
+        assert_eq!(
+            kinds("8px 1.5px 1e2px 200ms 2s #ff8800 #ff880080"),
+            vec![
+                Kind::Length,
+                Kind::Length,
+                Kind::Length,
+                Kind::Duration,
+                Kind::Duration,
+                Kind::Color,
+                Kind::Color,
+                Kind::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn durations_are_exact_whole_milliseconds() {
+        assert_eq!(duration_ms("200ms"), Ok(200));
+        assert_eq!(duration_ms("2s"), Ok(2000));
+        assert_eq!(duration_ms("1.5s"), Ok(1500));
+        assert_eq!(duration_ms("1.001s"), Ok(1001));
+        assert_eq!(duration_ms("1e2ms"), Ok(100));
+        assert_eq!(duration_ms("2_000ms"), Ok(2000));
+        assert_eq!(duration_ms("0.000s"), Ok(0));
+        assert_eq!(duration_ms("2000.0ms"), Ok(2000));
+        assert_eq!(duration_ms("1.5ms"), Err(DurationError::NotWhole));
+        assert_eq!(duration_ms("0.0005s"), Err(DurationError::NotWhole));
+        assert_eq!(duration_ms("9223372036854775807ms"), Ok(i64::MAX));
+        assert_eq!(duration_ms("9223372036854775808ms"), Err(DurationError::Range));
+        assert_eq!(duration_ms("9223372036854776s"), Err(DurationError::Range));
+        assert_eq!(duration_ms("1e400s"), Err(DurationError::Range));
+    }
+
+    #[test]
+    fn colors_need_six_or_eight_hex_digits() {
+        assert_eq!(color_rgba("#FF8800"), Some([0xff, 0x88, 0x00, 0xff]));
+        assert_eq!(color_rgba("#ff880080"), Some([0xff, 0x88, 0x00, 0x80]));
+        assert_eq!(color_rgba("#fff"), None);
+        assert_eq!(color_rgba("#ggggggg"), None);
+        assert_eq!(color_rgba("#1234567"), None);
+    }
+
+    #[test]
+    fn unknown_units_and_bad_durations_are_reported_with_codes() {
+        assert_eq!(lex("8pt").1[0].code, "E0109");
+        assert_eq!(lex("3em").1[0].code, "E0109");
+        assert_eq!(lex("1.5ms").1[0].code, "E0110");
+        assert_eq!(lex("#12").1[0].code, "E0111");
     }
 }

@@ -1,0 +1,252 @@
+//! The state of the Wayland client and the handlers of its protocols (sctk): the outputs, the layer surfaces of the bars and
+//! the pointer (ADR 0032). The handlers only record what happened; the shell applies it between two iterations of the loop
+//! (`BackendEvent`, `SurfaceBackend::take_events`).
+
+use kachel_ui::{BackendEvent, SurfaceId};
+use niri_ipc::{LogicalOutput, Output};
+use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::output::{OutputHandler, OutputInfo, OutputState};
+use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
+use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
+use smithay_client_toolkit::shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
+use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shm::slot::SlotPool;
+use smithay_client_toolkit::shm::{Shm, ShmHandler};
+use smithay_client_toolkit::{delegate_registry, registry_handlers};
+use std::collections::BTreeMap;
+use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_surface};
+use wayland_client::{Connection, QueueHandle};
+
+/// `BTN_LEFT` of linux/input-event-codes.h: the button that clicks (ADR 0032).
+const BTN_LEFT: u32 = 0x110;
+
+/// A bar: a layer surface on an output, with the state of its frames.
+pub(crate) struct Bar {
+    pub(crate) id: SurfaceId,
+    /// The name of the output, as niri names it (the xdg-output name).
+    pub(crate) output: String,
+    pub(crate) layer: LayerSurface,
+    /// The logical size: the size the bar was asked for, until the compositor configures it.
+    pub(crate) size: (f32, f32),
+    /// The compositor has configured the surface, so it may be drawn.
+    pub(crate) configured: bool,
+    /// A frame was committed and its callback has not come yet (ADR 0032: one frame in flight).
+    pub(crate) frame_pending: bool,
+    /// The compositor closed the surface; it is not drawn again.
+    pub(crate) closed: bool,
+}
+
+/// The dispatch state of the client.
+pub(crate) struct App {
+    pub(crate) registry_state: RegistryState,
+    pub(crate) output_state: OutputState,
+    pub(crate) seat_state: SeatState,
+    pub(crate) compositor: CompositorState,
+    pub(crate) layer_shell: LayerShell,
+    pub(crate) shm: Shm,
+    pub(crate) pool: SlotPool,
+    pub(crate) pointer: Option<wl_pointer::WlPointer>,
+    pub(crate) bars: Vec<Bar>,
+    /// What the handlers saw since the last `take_events`, in order.
+    pub(crate) events: Vec<BackendEvent>,
+}
+
+impl App {
+    /// The outputs that have a name and a logical size, by name, as niri describes them. `gone` is an output that is being
+    /// destroyed and is left out.
+    pub(crate) fn output_records(&self, gone: Option<&wl_output::WlOutput>) -> BTreeMap<String, Output> {
+        let mut records = BTreeMap::new();
+        for output in self.output_state.outputs() {
+            if gone == Some(&output) {
+                continue;
+            }
+            let Some(info) = self.output_state.info(&output) else {
+                continue;
+            };
+            if let Some(name) = info.name.clone() {
+                records.insert(name.clone(), record(&info, name));
+            }
+        }
+        records
+    }
+
+    /// The `wl_output` with the name `name`, if the display has it.
+    pub(crate) fn output_named(&self, name: &str) -> Option<wl_output::WlOutput> {
+        self.output_state
+            .outputs()
+            .find(|output| self.output_state.info(output).and_then(|info| info.name).as_deref() == Some(name))
+    }
+
+    /// Records that the outputs changed, with the output `gone` left out.
+    fn outputs_changed(&mut self, gone: Option<&wl_output::WlOutput>) {
+        let outputs = self.output_records(gone);
+        self.events.push(BackendEvent::Outputs(outputs));
+    }
+}
+
+/// The niri record of an output (`niri_ipc::Output`, the record `niri.outputs` gives). Modes and VRR are not tracked by the
+/// Wayland backend; they are empty and false.
+fn record(info: &OutputInfo, name: String) -> Output {
+    let logical = match (info.logical_position, info.logical_size) {
+        (Some((x, y)), Some((width, height))) => Some(LogicalOutput {
+            x,
+            y,
+            width: width.max(0) as u32,
+            height: height.max(0) as u32,
+            scale: f64::from(info.scale_factor),
+            transform: transform(info.transform),
+        }),
+        _ => None,
+    };
+    let (w, h) = info.physical_size;
+    Output {
+        name,
+        make: info.make.clone(),
+        model: info.model.clone(),
+        serial: None,
+        physical_size: (w > 0 && h > 0).then_some((w as u32, h as u32)),
+        modes: Vec::new(),
+        current_mode: None,
+        is_custom_mode: false,
+        vrr_supported: false,
+        vrr_enabled: false,
+        logical,
+    }
+}
+
+fn transform(t: wl_output::Transform) -> niri_ipc::Transform {
+    use niri_ipc::Transform as T;
+    use wl_output::Transform as W;
+    match t {
+        W::_90 => T::_90,
+        W::_180 => T::_180,
+        W::_270 => T::_270,
+        W::Flipped => T::Flipped,
+        W::Flipped90 => T::Flipped90,
+        W::Flipped180 => T::Flipped180,
+        W::Flipped270 => T::Flipped270,
+        _ => T::Normal,
+    }
+}
+
+impl CompositorHandler for App {
+    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {
+        // The scale of a bar is the one it was opened with; following a change is not done yet (ADR 0032).
+    }
+
+    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
+
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
+        if let Some(bar) = self.bars.iter_mut().find(|bar| bar.layer.wl_surface() == surface) {
+            bar.frame_pending = false;
+        }
+    }
+
+    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+
+    fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+}
+
+impl OutputHandler for App {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.outputs_changed(None);
+    }
+
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.outputs_changed(None);
+    }
+
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        self.outputs_changed(Some(&output));
+    }
+}
+
+impl LayerShellHandler for App {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        // The compositor removed the bar (its output is gone). The shell closes it when the output leaves the outputs.
+        if let Some(bar) = self.bars.iter_mut().find(|bar| bar.layer.wl_surface() == layer.wl_surface()) {
+            bar.closed = true;
+        }
+    }
+
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
+        // A zero size means the bar may pick it; the size it was asked for is kept then (the width of its output, the height).
+        let Some(bar) = self.bars.iter_mut().find(|bar| bar.layer.wl_surface() == layer.wl_surface()) else {
+            return;
+        };
+        let (w, h) = configure.new_size;
+        if w > 0 {
+            bar.size.0 = w as f32;
+        }
+        if h > 0 {
+            bar.size.1 = h as f32;
+        }
+        bar.configured = true;
+    }
+}
+
+impl SeatHandler for App {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+
+    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
+        }
+    }
+
+    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
+        if capability == Capability::Pointer {
+            if let Some(pointer) = self.pointer.take() {
+                pointer.release();
+            }
+        }
+    }
+
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+impl PointerHandler for App {
+    fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+        for event in events {
+            let PointerEventKind::Press { button, .. } = &event.kind else {
+                continue;
+            };
+            if *button != BTN_LEFT {
+                continue;
+            }
+            if let Some(bar) = self.bars.iter().find(|bar| bar.layer.wl_surface() == &event.surface) {
+                self.events.push(BackendEvent::Click {
+                    surface: bar.id,
+                    x: event.position.0 as f32,
+                    y: event.position.1 as f32,
+                });
+            }
+        }
+    }
+}
+
+impl ShmHandler for App {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+impl ProvidesRegistryState for App {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry_state
+    }
+
+    registry_handlers![OutputState, SeatState];
+}
+
+delegate_registry!(App);
+smithay_client_toolkit::delegate_dispatch2!(App);

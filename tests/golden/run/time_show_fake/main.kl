@@ -1,0 +1,9 @@
+import "std/time"
+
+pub fn main()
+  let now = time.now(1s)
+  print(show(now))
+  print(time.format(now, "%A %d.%m.%Y %H:%M:%S %Z"))
+  print(time.format(now, "%Q"))
+  print(time.format(now, "%Y-%m-%dT%H:%M:%S%.3f"))
+end

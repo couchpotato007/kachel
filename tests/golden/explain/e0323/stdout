@@ -1,0 +1,23 @@
+E0323: the type decoded by json.decode must be known here; annotate it
+
+`json.decode(s)` builds a value of the type the call expects, so the checker needs that type at the call (ADR 0020).
+The type must have no unknown part when the enclosing function is checked. A generic function that decodes into
+its own type variable has no such type: write the concrete type, for example with an annotation of the result
+(`let r: Result[Config, string] = json.decode(s)`).
+
+Wrong: the function does not say what it decodes, so the type is unknown.
+
+    fn parse(s: string)
+      json.decode(s)
+    end
+
+    pub fn main()
+      print(parse("1"))
+    end
+
+Corrected: the call gets a type from its annotation.
+
+    pub fn main()
+      let r: Result[int, string] = json.decode("1")
+      print(r)
+    end

@@ -1,0 +1,13 @@
+E0009: the fake time file cannot be read or parsed
+
+`kachel run` and `kachel render` take `--fake time=FILE`: a JSON file with the start of the clock as an RFC 3339 time,
+an optional zone (an IANA name, UTC by default) and an optional end, `until` (default: start plus 60s). A file that
+cannot be read, is not JSON, has another field, or has a time or a zone that is not valid gives this error.
+
+Wrong: `start` is not an RFC 3339 time.
+
+    {"start": "19.12.2026 12:34"}
+
+Corrected: write the time as RFC 3339, with a zone.
+
+    {"start": "2026-12-19T12:34:00Z", "tz": "Europe/Berlin"}

@@ -1,0 +1,1 @@
+render main.kl --component Label --props {"text":"Hi","size":24,"color":"#ff8800"} --size 160x30 --scale 2 --background #202020 --out out.png

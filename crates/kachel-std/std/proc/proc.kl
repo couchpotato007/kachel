@@ -1,0 +1,27 @@
+-- std/proc (SPEC 8 and 9.3, M2 ticket #25, ADR 0026): processes. A command is an argv array; there is no shell string.
+-- The `*_raw` functions are native (see the intrinsic table in `kachel-std/src/lib.rs`); the functions here give them
+-- their public types.
+
+--- The options of a process: its stdin text, environment entries added to the inherited ones, and working directory.
+pub type Options = {stdin: string, env: [(string, string)], cwd: string}
+
+--- The result of a finished process: its stdout and stderr as text, and its status (the exit code, or -N for signal N).
+pub type Output = {stdout: string, stderr: string, status: int}
+
+--- The default options: empty stdin, no extra environment, and the current directory (an empty cwd).
+pub let defaults: Options = {stdin = "", env = [], cwd = ""}
+
+--- A source of the result of one run of `argv`: Pending until the process exits, then Done. It starts when first read.
+pub fn run(argv: [string], opts: Options): Async[Result[Output, string]]
+  run_raw(argv, opts.stdin, opts.env, opts.cwd)
+end
+
+--- An action: starts `argv` now and calls `callback` with its result as a handler when it exits.
+pub fn spawn(argv: [string], opts: Options, callback: fn(Result[Output, string]) -> ()): ()
+  spawn_raw(argv, opts.stdin, opts.env, opts.cwd, callback)
+end
+
+--- A source of the last `keep` stdout lines of `argv`, oldest first. The process is restarted with backoff when it exits.
+pub fn lines(argv: [string], opts: Options, keep: int): [string]
+  lines_raw(argv, opts.stdin, opts.env, opts.cwd, keep)
+end

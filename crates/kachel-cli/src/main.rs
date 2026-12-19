@@ -3,26 +3,33 @@
 
 use kachel_diag::registry;
 use kachel_diag::{report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Pos, Report, Severity, Span};
-use kachel_ir::{lower, run, Panic};
+use kachel_ir::{lower, parse_fake_niri, run, Clock, Fake, FakeNiri, FnId, Panic, Program, Runtime};
+use kachel_ui::{Carry, Check, Headless, NoDisplay, Shell, SurfaceBackend, SurfaceView};
+use kachel_wayland::WaylandBackend;
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::{analyze, analyze_std, Analysis, Arg};
 use serde::Serialize;
+use std::fs;
 use std::io::{BufWriter, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] PATH\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
+mod inspect;
+
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("check") => check(&args[1..]),
         Some("run") => run_command(&args[1..]),
+        Some("render") => render_command(&args[1..]),
         Some("test") => test_command(&args[1..]),
         Some("annotate") => annotate(&args[1..]),
         Some("explain") => explain(&args[1..]),
         Some("query") => query_command(&args[1..]),
+        Some("inspect") => inspect::inspect_command(&args[1..]),
         _ => usage_error(),
     }
 }
@@ -110,11 +117,45 @@ fn check(args: &[String]) -> ExitCode {
     }
 }
 
-/// `kachel run PATH`: analyse, then execute `pub fn main()` of the package at PATH.
+/// `kachel run [--json] [--headless [--snapshot DIR]] [--fake SERVICE=FILE]... PATH`: analyse, then execute `pub fn main()` of
+/// the package at PATH on the event loop (SPEC 7, ADR 0025). The run ends when nothing is pending. A panic of `main` ends it
+/// with exit code 101; a panic in a callback is reported and the run goes on (exit code 101 at the end). `--headless` runs the
+/// surfaces of the shell offscreen (ADR 0030); `--snapshot DIR` writes them when the run ends.
 fn run_command(args: &[String]) -> ExitCode {
-    let Some((json, paths)) = split_flags(args) else {
-        return usage_error();
-    };
+    let mut json = false;
+    let mut headless = false;
+    let mut snapshot = None;
+    let mut inspect_socket = None;
+    let mut fake_args = Vec::new();
+    let mut fake_log = None;
+    let mut reload = true;
+    let mut paths = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--json" => json = true,
+            "--headless" => headless = true,
+            "--no-reload" => reload = false,
+            "--snapshot" => match rest.next() {
+                Some(dir) => snapshot = Some(dir.clone()),
+                None => return usage_error(),
+            },
+            "--inspect-socket" => match rest.next() {
+                Some(path) => inspect_socket = Some(path.clone()),
+                None => return usage_error(),
+            },
+            "--fake" => match rest.next() {
+                Some(fake) => fake_args.push(fake.clone()),
+                None => return usage_error(),
+            },
+            "--fake-log" => match rest.next() {
+                Some(file) => fake_log = Some(file.clone()),
+                None => return usage_error(),
+            },
+            flag if flag.starts_with("--") => return usage_error(),
+            path => paths.push(path),
+        }
+    }
     let [path] = paths.as_slice() else {
         return usage_error();
     };
@@ -134,29 +175,638 @@ fn run_command(args: &[String]) -> ExitCode {
         print_report(&report, json);
         return ExitCode::from(1);
     }
+    if snapshot.is_some() && !headless {
+        report.diagnostics.push(driver_error("E0010", "`--snapshot` needs `--headless`".into(), path));
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
+    let inspect = match inspect_socket_of(inspect_socket.as_deref(), path) {
+        Ok(inspect) => inspect,
+        Err(diagnostic) => {
+            report.diagnostics.push(*diagnostic);
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+    };
+    let run = ShellRun {
+        fake_args,
+        fake_log,
+        headless,
+        snapshot: if headless { snapshot } else { None },
+        inspect,
+        json,
+        project: path.to_string(),
+        reload,
+    };
+    if let Err(diagnostic) = fakes_of(&run) {
+        report.diagnostics.push(*diagnostic);
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
 
     // The program is lowered and run on a thread with a large stack (`on_big_stack`): the interpreter recurses
     // with the calls of the program, up to the depth limit of SPEC 7.
+    // A run with a display shows its bars there (ADR 0032); `--headless` renders them offscreen. Without a display a bar is
+    // refused with E0016 when the program asks for one.
+    let display = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty());
     let outcome = on_big_stack(move || {
         let program = lower(&analysis);
-        let main = program.main?;
+        program.main?;
         let stdout = std::io::stdout();
         let mut out = BufWriter::new(stdout.lock());
-        let result = run(&program, main, &mut out);
+        let end = if headless {
+            run_shell(program, &mut out, &run, Headless::default())
+        } else if display {
+            match WaylandBackend::connect() {
+                Ok(backend) => run_shell(program, &mut out, &run, backend),
+                Err(message) => RunEnd::Display(message),
+            }
+        } else {
+            run_shell(program, &mut out, &run, NoDisplay)
+        };
         let _ = out.flush();
-        Some(result)
+        Some(end)
     });
-    match outcome {
+    let (earlier, outcome) = match outcome {
+        Some(RunEnd::Earlier(panics, end)) => (panics, Some(*end)),
+        other => (Vec::new(), other),
+    };
+    for panic in &earlier {
+        print_panic(panic, json);
+    }
+    let code = match outcome {
         None => {
             report.diagnostics.push(missing_main(path));
             print_report(&report, json);
             ExitCode::from(1)
         }
-        Some(Ok(())) => ExitCode::SUCCESS,
-        Some(Err(panic)) => {
+        Some(RunEnd::Earlier(..)) => unreachable!("the earlier panics were taken out"),
+        Some(RunEnd::Done(callback_panics, refused)) => {
+            for panic in &callback_panics {
+                print_panic(panic, json);
+            }
+            if !callback_panics.is_empty() {
+                ExitCode::from(101)
+            } else if refused > 0 {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Some(RunEnd::Panic(panic)) => {
             print_panic(&panic, json);
             ExitCode::from(101)
         }
+        Some(RunEnd::Snapshot(message)) => {
+            report.diagnostics.push(driver_error("E0010", message, path));
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+        Some(RunEnd::Display(message)) => {
+            report.diagnostics.push(driver_error("E0016", message, path));
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+        Some(RunEnd::Driver(diagnostic)) => {
+            report.diagnostics.push(*diagnostic);
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+    };
+    if earlier.is_empty() {
+        code
+    } else {
+        ExitCode::from(101)
+    }
+}
+
+/// How a run ended: its callback panics and the number of bars the backend refused, a panic of `main`, a snapshot that
+/// could not be written, or a display that could not be connected.
+enum RunEnd {
+    Done(Vec<Panic>, usize),
+    Panic(Panic),
+    Snapshot(String),
+    Display(String),
+    /// A fake of the run could not be set up again for a new generation.
+    Driver(Box<Diagnostic>),
+    /// The callback panics of earlier generations of a reloaded run, with how the last generation ended (ADR 0034).
+    Earlier(Vec<Panic>, Box<RunEnd>),
+}
+
+/// Keeps the callback panics of earlier generations when the last one ends otherwise (a panic of `main`, a display that
+/// is missing): they are reported, and the exit code is 101 (ADR 0034).
+fn keep_panics(panics: Vec<Panic>, end: RunEnd) -> RunEnd {
+    if panics.is_empty() {
+        end
+    } else {
+        RunEnd::Earlier(panics, Box::new(end))
+    }
+}
+
+/// The options of a run of a shell: its fakes (as the `--fake` arguments, rebuilt for each generation), the snapshot directory,
+/// the socket of its inspector (ADR 0031), whether the panics are JSON, and the project with its hot reload (ADR 0034).
+struct ShellRun {
+    fake_args: Vec<String>,
+    fake_log: Option<String>,
+    headless: bool,
+    snapshot: Option<String>,
+    /// The socket of the inspector, and whether it was asked for with `--inspect-socket` (which holds the fake clock).
+    inspect: Option<(PathBuf, bool)>,
+    json: bool,
+    /// The file or directory the program was analysed from.
+    project: String,
+    /// Whether the project is watched and reloaded when it changes (`--no-reload` turns it off).
+    reload: bool,
+}
+
+/// The fakes of a run: its clock (ADR 0025) and its fake niri service (ADR 0027). A headless run without niri has one
+/// output of its own (ADR 0030), unless `NIRI_SOCKET` names a real niri.
+fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
+    let mut fakes = fake_options(&run.fake_args, run.fake_log.as_deref(), None)?;
+    if run.headless && fakes.niri.is_none() && std::env::var_os("NIRI_SOCKET").is_none() {
+        fakes.niri = Some(headless_outputs());
+    }
+    Ok(fakes)
+}
+
+/// The directory a project is watched in: the directory itself, or the one that holds the file (ADR 0034).
+fn project_root(path: &str) -> PathBuf {
+    let path = Path::new(path);
+    if path.is_dir() {
+        return path.to_path_buf();
+    }
+    match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
+/// The check of a project on a hot reload (ADR 0034): the analysis of `kachel run`, and the program when it has no errors
+/// and a `main`. Its report holds the diagnostics of the check.
+fn reload_check(path: String) -> Check {
+    Box::new(move || {
+        let mut report = Report {
+            diagnostics: Vec::new(),
+            files_checked: 0,
+        };
+        let args = arguments(&[path.as_str()], &mut report);
+        let mut analysis = match analyze(&args) {
+            Ok(analysis) => analysis,
+            Err(e) => {
+                report.diagnostics.push(driver_error("E0001", e.to_string(), &path));
+                return Err(report);
+            }
+        };
+        report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+        report.files_checked = analysis.files_checked;
+        if report.has_errors() {
+            return Err(report);
+        }
+        let program = lower(&analysis);
+        if program.main.is_none() {
+            report.diagnostics.push(missing_main(&path));
+            return Err(report);
+        }
+        Ok(program)
+    })
+}
+
+/// Runs the program on a shell whose surfaces are presented on `backend` (SPEC 10.4, ADR 0030, ADR 0032). A reload (ADR 0034)
+/// starts a new generation of the program on the same backend, with what the last one kept.
+fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &ShellRun, backend: B) -> RunEnd {
+    let mut program = program;
+    let mut backend = backend;
+    let mut carry = None;
+    let mut panics = Vec::new();
+    let mut refused = 0;
+    loop {
+        let main = program.main.expect("a checked program has a main");
+        match run_generation(&program, main, out, run, carry.take(), backend) {
+            Generation::Done(RunEnd::Done(last, count)) => {
+                panics.extend(last);
+                return RunEnd::Done(panics, refused + count);
+            }
+            Generation::Done(end) => return keep_panics(panics, end),
+            Generation::Reloaded {
+                program: next,
+                backend: next_backend,
+                carry: next_carry,
+                panics: done,
+                refused: count,
+            } => {
+                panics.extend(done);
+                refused += count;
+                program = next;
+                backend = next_backend;
+                carry = Some(next_carry);
+            }
+        }
+    }
+}
+
+/// What a generation of the program ended with: the run is over, or the project was reloaded and the next generation runs
+/// the new program on the same backend, with what this one kept.
+enum Generation<B> {
+    Done(RunEnd),
+    Reloaded {
+        program: Program,
+        backend: B,
+        carry: Carry,
+        panics: Vec<Panic>,
+        refused: usize,
+    },
+}
+
+/// Runs one generation of the program: its runtime and shell, from `main` until the loop ends or the project is reloaded.
+/// The runtime of the old generation is dropped before the new one starts, so its timers and processes end first (ADR 0034).
+fn run_generation<B: SurfaceBackend>(
+    program: &Program,
+    main: FnId,
+    out: &mut dyn Write,
+    run: &ShellRun,
+    carry: Option<Carry>,
+    backend: B,
+) -> Generation<B> {
+    let fakes = match fakes_of(run) {
+        Ok(fakes) => fakes,
+        Err(diagnostic) => return Generation::Done(RunEnd::Driver(diagnostic)),
+    };
+    let mut runtime = match Runtime::with_niri(program, out, fakes.clock, fakes.niri) {
+        Ok(runtime) => runtime,
+        Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
+    };
+    let mut shell = Shell::new(&mut runtime, program, backend);
+    if let Some(carry) = carry {
+        shell.resume(carry);
+    }
+    if let Some((path, explicit)) = run.inspect.clone() {
+        shell.inspect_at(path, explicit);
+    }
+    let json = run.json;
+    shell.report_panics(move |panic| print_panic(panic, json));
+    if run.reload {
+        shell.hot_reload(project_root(&run.project), json, reload_check(run.project.clone()));
+    }
+    let panics = match shell.run(main) {
+        Ok(panics) => panics,
+        Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
+    };
+    if let Some(next) = shell.take_reloaded() {
+        let refused = shell.refused();
+        let (backend, carry) = shell.into_parts();
+        return Generation::Reloaded {
+            program: next,
+            backend,
+            carry,
+            panics,
+            refused,
+        };
+    }
+    if let Some(dir) = run.snapshot.as_deref() {
+        if let Err(message) = write_snapshot(&shell.surfaces(), dir) {
+            return Generation::Done(RunEnd::Snapshot(message));
+        }
+    }
+    Generation::Done(RunEnd::Done(panics, shell.refused()))
+}
+
+/// The socket of the inspector of a run (ADR 0031, ADR 0032), and whether it was given: `--inspect-socket PATH`, or
+/// `$XDG_RUNTIME_DIR/kachel/PID.sock` by default. The directory of a given path must exist (E0015); the default directory
+/// is created.
+fn inspect_socket_of(given: Option<&str>, file: &str) -> Result<Option<(PathBuf, bool)>, Box<Diagnostic>> {
+    match given {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            match path.parent() {
+                Some(dir) if dir.as_os_str().is_empty() || dir.is_dir() => Ok(Some((path, true))),
+                _ => Err(Box::new(driver_error(
+                    "E0015",
+                    format!("the directory of the inspector socket {} does not exist", path.display()),
+                    file,
+                ))),
+            }
+        }
+        None => kachel_ui::default_socket(std::process::id())
+            .map(|path| Some((path, false)))
+            .map_err(|e| Box::new(driver_error("E0015", format!("cannot create the inspector directory: {e}"), file))),
+    }
+}
+
+/// Writes each open surface to `DIR/bar-OUTPUT.png` (the frame) and `DIR/bar-OUTPUT.json` (the scene, with `frames`), pretty
+/// printed. The directory is created if it does not exist.
+fn write_snapshot(surfaces: &[SurfaceView<'_>], dir: &str) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create the snapshot directory {dir}: {e}"))?;
+    for surface in surfaces {
+        let png = surface
+            .frame
+            .encode_png()
+            .map_err(|e| format!("cannot encode the frame of {}: {e}", surface.output))?;
+        let png_path = Path::new(dir).join(format!("bar-{}.png", surface.output));
+        fs::write(&png_path, png).map_err(|e| format!("cannot write {}: {e}", png_path.display()))?;
+        let json_path = Path::new(dir).join(format!("bar-{}.json", surface.output));
+        let text = serde_json::to_string_pretty(&surface.scene).expect("a scene is JSON");
+        fs::write(&json_path, format!("{text}\n")).map_err(|e| format!("cannot write {}: {e}", json_path.display()))?;
+    }
+    Ok(())
+}
+
+/// The niri of a headless run without one (ADR 0030): one output, `HEADLESS-1`, 1920 by 1080 at scale 1, and no windows.
+fn headless_outputs() -> FakeNiri {
+    const OUTPUTS: &str = r#"{"outputs": {"HEADLESS-1": {"name": "HEADLESS-1", "make": "Headless", "model": "1",
+        "modes": [], "current_mode": null, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
+        "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}}}"#;
+    FakeNiri {
+        file: parse_fake_niri(OUTPUTS).expect("the built-in outputs are a fake niri file"),
+        log: None,
+    }
+}
+
+/// The fakes of a run: its clock (ADR 0025) and its fake niri service (ADR 0027).
+struct Fakes {
+    clock: Clock,
+    niri: Option<FakeNiri>,
+}
+
+/// The fakes of the `--fake SERVICE=FILE` options, with `--fake-log FILE` (the actions of the fake niri) and `--advance MS`
+/// (the run ends MS after the start of the clock; without a `time` fake the clock starts at 0). A `time` file that cannot be
+/// read or parsed is E0009, a niri file is E0513; a service with no fake, a malformed option, or a log without a niri fake
+/// is E0010.
+fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Result<Fakes, Box<Diagnostic>> {
+    let mut clock = Clock::Real;
+    let mut niri = None;
+    for fake in fakes {
+        let Some((service, file)) = fake.split_once('=') else {
+            return Err(Box::new(driver_error("E0010", format!("`--fake` takes SERVICE=FILE, found `{fake}`"), fake)));
+        };
+        match service {
+            "time" => {
+                let text = std::fs::read_to_string(file)
+                    .map_err(|e| Box::new(driver_error("E0009", format!("cannot read the fake time file: {e}"), file)))?;
+                clock = kachel_ir::parse_fake_time(&text).map_err(|message| Box::new(driver_error("E0009", message, file)))?;
+            }
+            "niri" => {
+                let text = std::fs::read_to_string(file)
+                    .map_err(|e| Box::new(driver_error("E0513", format!("cannot read the fake niri file: {e}"), file)))?;
+                let parsed = kachel_ir::parse_fake_niri(&text).map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                niri = Some(FakeNiri { file: parsed, log: None });
+            }
+            _ => return Err(Box::new(driver_error("E0010", format!("there is no fake for the service `{service}`"), file))),
+        }
+    }
+    if let Some(log) = log {
+        match niri.as_mut() {
+            Some(fake) => fake.log = Some(PathBuf::from(log)),
+            None => {
+                return Err(Box::new(driver_error("E0010", "`--fake-log` needs `--fake niri=FILE`".into(), log)));
+            }
+        }
+    }
+    if let Some(ms) = advance {
+        clock = match clock {
+            Clock::Fake(fake) => Clock::Fake(Fake {
+                until: fake.start.saturating_add(ms),
+                ..fake
+            }),
+            Clock::Real => Clock::Fake(Fake {
+                start: 0,
+                until: ms,
+                zone: None,
+            }),
+        };
+    }
+    Ok(Fakes { clock, niri })
+}
+
+/// `kachel render PATH --component Name [--props JSON] --size WxH --out x.png [--scale N] [--background COLOR] [--json]`
+/// (SPEC 11.2, ADR 0022): analyses the project like `run`, renders the component `Name` of its root package headless,
+/// writes the PNG to `x.png` and the scene JSON to `x.json`. `--props` defaults to `{}`, `--background` to `#000000`.
+fn render_command(args: &[String]) -> ExitCode {
+    let mut json = false;
+    let mut paths = Vec::new();
+    let mut component = None;
+    let mut props = "{}".to_string();
+    let mut states = Vec::new();
+    let mut fakes = Vec::new();
+    let mut fake_log = None;
+    let mut advance = None;
+    let mut size = None;
+    let mut out = None;
+    let mut scale = 1.0_f32;
+    let mut background = [0, 0, 0, 0xff];
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let mut value = || rest.next().cloned();
+        match arg.as_str() {
+            "--json" => json = true,
+            "--component" => match value() {
+                Some(name) => component = Some(name),
+                None => return usage_error(),
+            },
+            "--props" => match value() {
+                Some(text) => props = text,
+                None => return usage_error(),
+            },
+            "--fake" => match value() {
+                Some(fake) => fakes.push(fake),
+                None => return usage_error(),
+            },
+            "--fake-log" => match value() {
+                Some(file) => fake_log = Some(file),
+                None => return usage_error(),
+            },
+            "--advance" => match value().and_then(|v| v.parse::<i64>().ok()) {
+                Some(ms) if ms >= 0 => advance = Some(ms),
+                _ => return usage_error(),
+            },
+            "--state" => match value().as_deref().and_then(parse_state) {
+                Some(state) => states.push(state),
+                None => return usage_error(),
+            },
+            "--size" => match value().as_deref().and_then(parse_size) {
+                Some(wh) => size = Some(wh),
+                None => return usage_error(),
+            },
+            "--out" => match value() {
+                Some(file) => out = Some(file),
+                None => return usage_error(),
+            },
+            "--scale" => match value().and_then(|v| v.parse::<f32>().ok()) {
+                Some(n) if n.is_finite() && n > 0.0 => scale = n,
+                _ => return usage_error(),
+            },
+            "--background" => match value().as_deref().and_then(kachel_syntax::color_rgba) {
+                Some(rgba) => background = rgba,
+                None => return usage_error(),
+            },
+            flag if flag.starts_with("--") => return usage_error(),
+            path => paths.push(path),
+        }
+    }
+    let ([path], Some(component), Some(size), Some(out)) = (paths.as_slice(), component, size, out) else {
+        return usage_error();
+    };
+    let path = path.to_string();
+
+    let mut report = Report {
+        diagnostics: Vec::new(),
+        files_checked: 0,
+    };
+    let mut analysis = match analyse(&[path.as_str()], &mut report) {
+        Ok(analysis) => analysis,
+        Err(code) => return code,
+    };
+    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    report.files_checked = analysis.files_checked;
+    if report.has_errors() {
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
+
+    let fakes = match fake_options(&fakes, fake_log.as_deref(), advance) {
+        Ok(fakes) => fakes,
+        Err(diagnostic) => {
+            report.diagnostics.push(*diagnostic);
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+    };
+    if size.0 == 0 || size.1 == 0 {
+        let message = format!("`--size` needs two positive numbers, found {}x{}", size.0, size.1);
+        report.diagnostics.push(driver_error("E0010", message, &path));
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
+    let run = advance.is_some();
+    let target = path.clone();
+    let outcome = on_big_stack(move || {
+        render_outcome(&analysis, &target, &component, &props, &states, (size, scale, background), fakes, run)
+    });
+    match outcome {
+        RenderOutcome::Driver(diagnostics) => {
+            report.diagnostics.extend(diagnostics);
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+        RenderOutcome::Panic(panic) => {
+            print_panic(&panic, json);
+            ExitCode::from(101)
+        }
+        RenderOutcome::Rendered(rendered) => {
+            // A component that panicked is an error node in the output; the panic is still reported (ADR 0023).
+            for panic in &rendered.panics {
+                print_panic(panic, json);
+            }
+            let scene_path = std::path::Path::new(&out).with_extension("json");
+            let scene_text = serde_json::to_string_pretty(&rendered.scene).expect("the scene is JSON") + "\n";
+            let written = std::fs::write(&out, &rendered.png).and_then(|_| std::fs::write(&scene_path, scene_text));
+            match written {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("kachel: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+    }
+}
+
+/// A `--state PATH.NAME=JSON` value: the path of the instance (its component, then `/` and the child names), the name of
+/// its `state`, and the JSON text. The name is the part after the last `.` before the `=`.
+fn parse_state(text: &str) -> Option<kachel_ui::StateInput> {
+    let (target, json) = text.split_once('=')?;
+    let (path, name) = target.rsplit_once('.')?;
+    if path.is_empty() || name.is_empty() {
+        return None;
+    }
+    Some(kachel_ui::StateInput {
+        path: path.to_string(),
+        name: name.to_string(),
+        json: json.to_string(),
+    })
+}
+
+/// What `render_command` needs from the thread that renders.
+enum RenderOutcome {
+    /// Driver diagnostics: the component is not there, or the props do not fit its type.
+    Driver(Vec<Diagnostic>),
+    Panic(Panic),
+    Rendered(kachel_ui::Rendered),
+}
+
+/// Lowers the program and renders the component (see `render_command`). The program's output goes to stderr.
+fn render_outcome(
+    analysis: &Analysis,
+    path: &str,
+    component: &str,
+    props: &str,
+    states: &[kachel_ui::StateInput],
+    (size, scale, background): ((u32, u32), f32, [u8; 4]),
+    fakes: Fakes,
+    run: bool,
+) -> RenderOutcome {
+    let root = analysis.root.map(|r| &analysis.packages[r]);
+    let function = root.and_then(|pkg| find_component(pkg, component));
+    let program = lower(analysis);
+    let Some(component_def) = function.and_then(|f| program.components.iter().find(|c| c.function == f)) else {
+        return RenderOutcome::Driver(vec![driver_error(
+            "E0007",
+            format!("no component `{component}` in the root package"),
+            path,
+        )]);
+    };
+    let given = match kachel_ir::decode_props(&program, component_def, props) {
+        Ok(given) => given,
+        Err(message) => return RenderOutcome::Driver(vec![driver_error("E0006", message, path)]),
+    };
+    let stderr = std::io::stderr();
+    let mut err = stderr.lock();
+    let options = kachel_ui::Options {
+        scale,
+        background,
+        clock: fakes.clock,
+        niri: fakes.niri,
+        run,
+    };
+    match kachel_ui::render(&program, component_def, given, states, size, options, &mut err) {
+        Ok(rendered) => RenderOutcome::Rendered(rendered),
+        Err(kachel_ui::RenderError::Panic(panic)) => RenderOutcome::Panic(panic),
+        Err(kachel_ui::RenderError::State(e)) => RenderOutcome::Driver(vec![driver_error(e.code, e.message, path)]),
+    }
+}
+
+/// The global id of the component `name` of a package (`pub` or not), if it has one.
+fn find_component(pkg: &kachel_sema::CheckedPackage, name: &str) -> Option<usize> {
+    let mut g = pkg.item_base;
+    for file in &pkg.files {
+        for item in &file.file.items {
+            if let kachel_syntax::ast::Item::Fn(f) = item {
+                if f.component.is_some() && f.name.name == name {
+                    return Some(g);
+                }
+            }
+            g += 1;
+        }
+    }
+    None
+}
+
+/// `WxH` in logical pixels. Zero is parsed here and refused by `render_command` (E0010).
+fn parse_size(text: &str) -> Option<(u32, u32)> {
+    let (w, h) = text.split_once('x')?;
+    Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
+}
+
+/// A driver diagnostic (E00xx) for the file or argument `file`.
+fn driver_error(code: &str, message: String, file: &str) -> Diagnostic {
+    Diagnostic {
+        code: code.into(),
+        severity: Severity::Error,
+        message,
+        file: file.into(),
+        span: span_of("", 0..0),
+        labels: vec![],
+        notes: vec![],
+        fixes: vec![],
     }
 }
 
@@ -682,9 +1332,14 @@ fn under_root(path: &PathBuf, root: &PathBuf) -> bool {
     }
 }
 
+/// Whether `path` names an embedded package: a standard one (`std/...`) or a built-in service (`kachel/...`).
+fn is_embedded(path: &str) -> bool {
+    path.starts_with("std/") || path.starts_with("kachel/")
+}
+
 /// `symbols PATH`: the packages under PATH (a directory, or a file for its package) or a standard package (`std/...`).
 fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
-    let (analysis, include): (Analysis, Box<dyn Fn(&str) -> bool>) = if path.starts_with("std/") {
+    let (analysis, include): (Analysis, Box<dyn Fn(&str) -> bool>) = if is_embedded(path) {
         let analysis = match analyze_std(path) {
             Ok(analysis) => analysis,
             Err(e) => {
@@ -725,7 +1380,7 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
     };
     let q = Query::new(&analysis);
     let symbols: Vec<Symbol> = q.symbols(&*include);
-    if path.starts_with("std/") && symbols.is_empty() {
+    if is_embedded(path) && symbols.is_empty() {
         return query_failed(vec![query_error("E0001", format!("no standard package `{path}`"), path)], json);
     }
     #[derive(Serialize)]
@@ -756,5 +1411,30 @@ fn explain(args: &[String]) -> ExitCode {
             eprintln!("unknown code: {code}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_of_an_earlier_generation_is_kept_when_the_last_one_ends_otherwise() {
+        let at = Pos { line: 1, col: 1 };
+        let panic = Panic {
+            code: "E0505",
+            message: "boom".into(),
+            file: "main.kl".into(),
+            span: Span { start: at, end: at },
+            stack: Vec::new(),
+        };
+        match keep_panics(vec![panic.clone()], RunEnd::Display("no display".into())) {
+            RunEnd::Earlier(kept, end) => {
+                assert_eq!(kept, vec![panic]);
+                assert!(matches!(*end, RunEnd::Display(_)), "the last generation's end is kept");
+            }
+            _ => panic!("the earlier panic is kept"),
+        }
+        assert!(matches!(keep_panics(Vec::new(), RunEnd::Display("no display".into())), RunEnd::Display(_)));
     }
 }

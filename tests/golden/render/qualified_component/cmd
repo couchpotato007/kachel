@@ -1,0 +1,1 @@
+render main.kl --component Shelf --size 200x40 --out out.png

@@ -1,0 +1,1 @@
+run --inspect-socket s.sock main.kl

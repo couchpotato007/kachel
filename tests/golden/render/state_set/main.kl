@@ -1,0 +1,9 @@
+component Counter({start = 0})
+  state count = start
+  derived doubled = count * 2
+  Column { spacing = 4px,
+    Text { text = "{count}" },
+    Text { text = "{doubled}" },
+    Button { text = "up", on_click = fn() count = count + 1 end },
+  }
+end

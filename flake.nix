@@ -25,6 +25,9 @@
             (pkgs.rust-bin.stable.latest.default.override {
               extensions = [ "rustfmt" "clippy" ];
             })
+            # Headless Wayland compositor and screenshot tool for the integration test of the Wayland backend (ADR 0032).
+            pkgs.sway
+            pkgs.grim
           ];
           # Build output goes to disk, not the RAM-backed /tmp; 2 cores, so 2 jobs.
           CARGO_BUILD_JOBS = "2";

@@ -1,0 +1,2 @@
+-- std/re (SPEC 8, M2 ticket #23): regular expressions. Every function is native (see the intrinsic table in
+-- `kachel-std/src/lib.rs`). The dialect and the results are in ADR 0021. `Regex` is a built-in type.

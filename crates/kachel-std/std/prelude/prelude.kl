@@ -9,3 +9,21 @@ pub enum Result[a, e]
   Ok(a)
   Err(e)
 end
+
+pub enum Align
+  Start
+  Center
+  End
+end
+
+-- The value of a source that is not known yet (SPEC 9.2, ADR 0025): `Pending` until the result arrives, then `Done`.
+pub enum Async[a]
+  Pending
+  Done(a)
+end
+
+-- The edge a shell surface is anchored to (SPEC 10.6, ADR 0030). Left and Right come with vertical bars.
+pub enum Anchor
+  Top
+  Bottom
+end

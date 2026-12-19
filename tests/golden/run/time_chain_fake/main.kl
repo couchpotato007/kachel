@@ -1,0 +1,17 @@
+import "std/time"
+
+fn now_text(): string
+  time.format(time.now(1s), "%H:%M:%S")
+end
+
+fn tick(n: int)
+  print("{n}: {now_text()}")
+  if n < 3 then
+    time.after(1s, fn() tick(n + 1) end)
+  end
+end
+
+pub fn main()
+  print("start: {now_text()}")
+  time.after(1s, fn() tick(1) end)
+end

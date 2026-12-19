@@ -7,7 +7,7 @@ use crate::exhaust::{self, Pat, Sig, BOOL};
 use crate::load::SourceFile;
 use crate::nodes::{visit_item, visit_test, Node};
 use crate::types::Ty;
-use crate::{Annotation, Builtin, ItemText, Model, Res, Texts};
+use crate::{Annotation, Builtin, ElementRef, ItemText, JsonEnum, JsonSchema, JsonShape, Model, Res, Texts};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_syntax::ast::*;
 use std::collections::HashMap;
@@ -61,6 +61,8 @@ pub(crate) struct IntrinsicIn {
     pub global: usize,
     /// Whether importing packages can use the intrinsic (`pub` in the table).
     pub public: bool,
+    /// Whether the intrinsic is `json.decode`: its calls need the type they expect (ADR 0020).
+    pub decode: bool,
 }
 
 /// What an importing package can see of a checked package: its files (for labels in them) and its
@@ -72,6 +74,9 @@ pub(crate) struct Export {
     pub enums: Vec<EnumExport>,
     /// The type aliases of the package, in declaration order.
     pub aliases: Vec<AliasExport>,
+    /// The props of each component of the package, by name, in declaration order: the name and whether it has a
+    /// default (SPEC 10.1).
+    pub components: HashMap<String, Vec<(String, bool)>>,
 }
 
 /// A type alias (SPEC 6.2) as the checker and the importing packages see it. The body is resolved once: its
@@ -180,6 +185,8 @@ pub(crate) struct Named {
     /// Where the item's keyword starts (where `pub ` is inserted in a fix).
     pub item_start: usize,
     pub scheme: Scheme,
+    /// Whether the name is `json.decode` (see `IntrinsicIn::decode`).
+    pub decode: bool,
     /// A top-level let that the value restriction kept monomorphic: its variables are not generalised.
     /// Every importing package shares one instance of them, so one use fixes the type for all.
     pub shared: bool,
@@ -251,6 +258,12 @@ enum Constraint {
     /// Nothing asks for `hash` before `Map` (M1 ticket #11) does.
     #[allow(dead_code)]
     Hash,
+    /// `serde` (M2 ticket #22, ADR 0020): the values `std/json` can encode and decode. No function, no range,
+    /// and a map only with string keys.
+    Serde,
+    /// Internal, not nameable in `where` (M2, ADR 0019): the argument of `float(x)`, an `int`, `Length` or
+    /// `Duration`. It is printed as the list of those types.
+    Conv,
 }
 
 impl Constraint {
@@ -260,6 +273,8 @@ impl Constraint {
             Constraint::Eq => "eq",
             Constraint::Ord => "ord",
             Constraint::Hash => "hash",
+            Constraint::Serde => "serde",
+            Constraint::Conv => "int, Length or Duration",
         }
     }
 }
@@ -268,11 +283,34 @@ impl Constraint {
 /// checked by `Checker::constrain`, which needs their parts.
 fn scalar_holds(constraint: Constraint, t: &Ty) -> bool {
     match constraint {
-        Constraint::Num => matches!(t, Ty::Int | Ty::Float),
-        Constraint::Eq => true,
-        Constraint::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Bool),
-        Constraint::Hash => !matches!(t, Ty::Float),
+        Constraint::Num => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration),
+        Constraint::Eq => !matches!(t, Ty::Element),
+        Constraint::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Time | Ty::Str | Ty::Bool),
+        Constraint::Hash => !matches!(t, Ty::Float | Ty::Length | Ty::Element),
+        Constraint::Serde => !matches!(t, Ty::Element),
+        Constraint::Conv => matches!(t, Ty::Int | Ty::Length | Ty::Duration),
     }
+}
+
+/// A component of an imported package as an element (SPEC 10.1): its global id, its function type, and its props by
+/// name with whether each has a default.
+type ImportedComponent = (usize, Ty, Vec<(String, bool)>);
+
+/// How a missing prop of an element is filled in (SPEC 10.1): it must be set, it has a default, or it is optional and
+/// has none (it is then left out of the element).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PropFill {
+    Required,
+    Default,
+    Optional,
+}
+
+/// What an element allows as children: nothing known (the element is unknown), children, or none (E0307).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChildRule {
+    Unknown,
+    Allowed,
+    Refused,
 }
 
 /// A constraint a type variable carries, with the operator that asked for it (for the message).
@@ -386,6 +424,12 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
     match &t.kind {
         TypeKind::Int => Ty::Int,
         TypeKind::Float => Ty::Float,
+        TypeKind::Length => Ty::Length,
+        TypeKind::Duration => Ty::Duration,
+        TypeKind::Color => Ty::Color,
+        TypeKind::Regex => Ty::Regex,
+        TypeKind::Time => Ty::Time,
+        TypeKind::Element => Ty::Element,
         TypeKind::Bool => Ty::Bool,
         TypeKind::String => Ty::Str,
         TypeKind::Unit => Ty::Unit,
@@ -411,7 +455,13 @@ fn record_of(mut fields: Vec<(String, Ty)>) -> Ty {
 /// The description of a value in origin records ("this literal", "this function", ...).
 fn value_desc(e: &Expr) -> &'static str {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => "this literal",
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Length(_)
+        | ExprKind::Duration(_)
+        | ExprKind::Color(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_) => "this literal",
         ExprKind::Lambda { .. } => "this function",
         ExprKind::Tuple(_) => "this tuple",
         ExprKind::Record(_) => "this record",
@@ -425,6 +475,23 @@ fn name_span(item: &Item) -> Range<usize> {
         Item::Let(l) => l.pattern.span(),
         Item::Enum(en) => en.name.span.clone(),
         Item::Alias(a) => a.name.span.clone(),
+    }
+}
+
+/// Whether a type still has a variable (a type that is not known yet, or a variable of a scheme).
+fn has_var(t: &Ty) -> bool {
+    match t {
+        Ty::Var(_) => true,
+        Ty::Fn(params, ret) => params.iter().any(has_var) || has_var(ret),
+        Ty::Tuple(items) => items.iter().any(has_var),
+        Ty::Record(fields, tail) => tail.is_some() || fields.iter().any(|(_, t)| has_var(t)),
+        Ty::Enum { args, .. } => args.iter().any(has_var),
+        Ty::Alias { args, ty, .. } => args.iter().any(has_var) || has_var(ty),
+        Ty::Array(item) => has_var(item),
+        Ty::Map(k, v) => has_var(k) || has_var(v),
+        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Regex | Ty::Time | Ty::Element | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range => {
+            false
+        }
     }
 }
 
@@ -453,6 +520,7 @@ fn constraint_of(name: &str) -> Option<Constraint> {
         "eq" => Some(Constraint::Eq),
         "ord" => Some(Constraint::Ord),
         "hash" => Some(Constraint::Hash),
+        "serde" => Some(Constraint::Serde),
         _ => None,
     }
 }
@@ -649,6 +717,9 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         param_spans: Vec::new(),
         scopes: Vec::new(),
         frame_base: 0,
+        reactive: HashMap::new(),
+        component_body: None,
+        states: Vec::new(),
         ret: None,
         refs: vec![Vec::new(); n],
         quantified: Vec::new(),
@@ -667,6 +738,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         item_where: vec![None; n],
         fully: vec![false; n],
         pat_tys: HashMap::new(),
+        calling: None,
+        decode_calls: Vec::new(),
     };
     let schemes: Vec<Scheme> = input.intrinsics.iter().map(|i| c.intrinsic_scheme(&i.sig, &i.wheres)).collect();
     c.intrinsic_schemes = schemes;
@@ -689,6 +762,10 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
             c.check_test(f, test);
         }
     }
+    let json = c.json_schemas();
+    let components = c.component_schemas();
+    let states = c.state_schemas();
+    let state_types = c.state_types();
     // E0317 is reported only when the package has no other error (ADR 0015 point 7). Warnings do not count.
     if !c.diags.iter().any(|d| d.severity == Severity::Error) {
         let ambiguous = std::mem::take(&mut c.ambiguous);
@@ -709,6 +786,10 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         res: c.res.clone(),
         init_order,
         texts,
+        json,
+        components,
+        states,
+        state_types,
     };
     PackageOut {
         diags: c.diags,
@@ -853,7 +934,7 @@ impl RefFinder<'_> {
                 self.expr(value);
                 self.bind_pattern(pattern);
             }
-            Stmt::Var { name, value, .. } => {
+            Stmt::Var { name, value, .. } | Stmt::Reactive { name, value, .. } => {
                 self.expr(value);
                 self.bind(&name.name);
             }
@@ -873,7 +954,13 @@ impl RefFinder<'_> {
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => {}
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Length(_)
+            | ExprKind::Duration(_)
+            | ExprKind::Color(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Unit => {}
             ExprKind::Str(parts) => {
                 for part in parts {
                     if let StrPart::Expr(x) = part {
@@ -957,6 +1044,55 @@ impl RefFinder<'_> {
                     self.scopes.pop();
                 }
             }
+            ExprKind::Element { qual, name, entries } => {
+                if qual.is_none() {
+                    self.name(&name.name);
+                }
+                for entry in entries {
+                    self.entry(entry);
+                }
+            }
+        }
+    }
+
+    /// An element entry: its expressions, and for control flow the patterns (which bind for the entries they scope).
+    fn entry(&mut self, entry: &ElementEntry) {
+        match entry {
+            ElementEntry::Prop(field) => self.expr(&field.value),
+            ElementEntry::Bare(expr) | ElementEntry::Child(expr) => self.expr(expr),
+            ElementEntry::If { branches, otherwise } => {
+                for (cond, body) in branches {
+                    self.expr(cond);
+                    for e in body {
+                        self.entry(e);
+                    }
+                }
+                for e in otherwise.iter().flatten() {
+                    self.entry(e);
+                }
+            }
+            ElementEntry::For { pattern, iter, key, body } => {
+                self.expr(iter);
+                self.scopes.push(Vec::new());
+                self.bind_pattern(pattern);
+                self.expr(key);
+                for e in body {
+                    self.entry(e);
+                }
+                self.scopes.pop();
+            }
+            ElementEntry::Match { scrutinee, arms } => {
+                self.expr(scrutinee);
+                for arm in arms {
+                    self.scopes.push(Vec::new());
+                    self.bind_pattern(&arm.pattern);
+                    if let Some(g) = &arm.guard {
+                        self.expr(g);
+                    }
+                    self.entry(&arm.body);
+                    self.scopes.pop();
+                }
+            }
         }
     }
 }
@@ -1016,6 +1152,12 @@ struct Checker<'a> {
     scopes: Vec<Vec<Local>>,
     /// The index of the first scope of the current function or lambda. Locals in earlier scopes are captures.
     frame_base: usize,
+    /// The binding of each `state` and `derived` declaration (SPEC 10.2), by its node id.
+    reactive: HashMap<NodeId, ReactiveKind>,
+    /// The body block of the component being checked: only its direct statements may declare `state` or `derived`.
+    component_body: Option<NodeId>,
+    /// Each `state` declaration: its binding, its type and its name's span (for the JSON schema of `--state`).
+    states: Vec<(NodeId, Ty, Range<usize>)>,
     /// The return type of the function being checked, with the span of its annotation if any.
     ret: Option<(Ty, Option<Range<usize>>)>,
     /// Per top-level item: the top-level items it refers to (by its body or value).
@@ -1055,6 +1197,10 @@ struct Checker<'a> {
     fully: Vec<bool>,
     /// The type of every pattern that is not a binding, by (file, start, end) of its span (for the queries).
     pat_tys: HashMap<(usize, usize, usize), Ty>,
+    /// The call being checked and its callee (a name): the only place where `json.decode` may appear (E0324).
+    calling: Option<(NodeId, NodeId)>,
+    /// The calls of `json.decode` in this package: the call's node and its span. Checked after inference (E0323).
+    decode_calls: Vec<(NodeId, Range<usize>)>,
 }
 
 impl<'a> Checker<'a> {
@@ -1739,7 +1885,14 @@ impl<'a> Checker<'a> {
     /// lambdas, literals, tuples and records of values, variant names, and variants applied to values.
     fn is_value(&self, e: &Expr) -> bool {
         match &e.kind {
-            ExprKind::Lambda { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => true,
+            ExprKind::Lambda { .. }
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Length(_)
+            | ExprKind::Duration(_)
+            | ExprKind::Color(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Unit => true,
             ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
             ExprKind::Tuple(items) | ExprKind::Array(items) => items.iter().all(|i| self.is_value(i)),
             ExprKind::Record(fields) => fields.iter().all(|f| self.is_value(&f.value)),
@@ -1778,6 +1931,11 @@ impl<'a> Checker<'a> {
                     Item::Fn(f) => {
                         finder.scopes.push(f.params.iter().map(|p| p.name.name.clone()).collect());
                         finder.block(&f.body);
+                        for prop in f.component.iter().flat_map(|c| &c.props) {
+                            if let Some(default) = &prop.default {
+                                finder.expr(default);
+                            }
+                        }
                     }
                     Item::Let(l) => finder.expr(&l.value),
                     Item::Enum(_) | Item::Alias(_) => {}
@@ -1883,7 +2041,7 @@ impl<'a> Checker<'a> {
         let bindings = f
             .params
             .iter()
-            .zip(params)
+            .zip(params.clone())
             .map(|(p, t)| Local {
                 name: p.name.name.clone(),
                 id: p.id,
@@ -1898,13 +2056,21 @@ impl<'a> Checker<'a> {
         self.scopes = vec![bindings];
         let origin = f.ret.as_ref().map(|t| t.span.clone());
         self.ret = Some((ret.clone(), origin.clone()));
+        let saved_body = std::mem::replace(
+            &mut self.component_body,
+            f.component.as_ref().map(|_| f.body.id),
+        );
         let body = self.block(&f.body);
+        self.component_body = saved_body;
         let body_reason = Reason {
             span: f.body.span.clone(),
             origin: origin.map(|o| (o, "this annotation")),
             desc: "this body",
         };
         self.unify(&ret, &body, &body_reason);
+        if let Some(spec) = &f.component {
+            self.component_props(&params[0], spec, f.name.span.clone());
+        }
         self.scopes.clear();
         self.ret = None;
     }
@@ -2039,6 +2205,62 @@ impl<'a> Checker<'a> {
                     }
                     Ty::Unit
                 }
+                Stmt::Reactive {
+                    kind,
+                    name,
+                    id,
+                    ty,
+                    value,
+                    span,
+                } => {
+                    let keyword = match kind {
+                        ReactiveKind::State => "state",
+                        ReactiveKind::Derived => "derived",
+                    };
+                    if self.component_body != Some(b.id) {
+                        let at = span.start..span.start + keyword.len();
+                        self.error(
+                            "E0325",
+                            format!("`{keyword}` outside a component body"),
+                            at.clone(),
+                            vec![(at, "only the body of a component declares state and derived values".into())],
+                        );
+                    }
+                    let vt = self.expr(value);
+                    let bound = match ty {
+                        Some(t) => {
+                            let at = self.ann(t);
+                            let origin = Some((t.span.clone(), "this annotation"));
+                            self.unify(
+                                &at,
+                                &vt,
+                                &Reason {
+                                    span: value.span.clone(),
+                                    origin,
+                                    desc: value_desc(value),
+                                },
+                            );
+                            at
+                        }
+                        None => vt,
+                    };
+                    self.demote(&bound);
+                    if *kind == ReactiveKind::State {
+                        self.states.push((*id, bound.clone(), name.span.clone()));
+                    }
+                    self.reactive.insert(*id, *kind);
+                    self.declare_local(Local {
+                        name: name.name.clone(),
+                        id: *id,
+                        ty: bound,
+                        scheme: None,
+                        mutable: false,
+                        let_kw: None,
+                        decl: name.span.clone(),
+                        destructured: false,
+                    });
+                    Ty::Unit
+                }
                 Stmt::Var { name, id, ty, value, .. } => {
                     let vt = self.expr(value);
                     let bound = match ty {
@@ -2125,6 +2347,9 @@ impl<'a> Checker<'a> {
                 Ty::Int
             }
             ExprKind::Float(_) => Ty::Float,
+            ExprKind::Length(_) => Ty::Length,
+            ExprKind::Duration(_) => Ty::Duration,
+            ExprKind::Color(_) => Ty::Color,
             ExprKind::Str(parts) => {
                 // An interpolated value can have any type: every type has `show`.
                 for part in parts {
@@ -2208,6 +2433,7 @@ impl<'a> Checker<'a> {
             ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms),
             ExprKind::Try { op_span, operand } => self.try_expr(op_span, operand),
             ExprKind::Lambda { params, ret, body } => self.lambda(params, ret.as_ref(), body),
+            ExprKind::Element { qual, name, entries } => self.element(e, qual.as_ref(), name, entries),
             ExprKind::While { cond, body } => {
                 let ct = self.expr(cond);
                 self.unify(
@@ -2226,6 +2452,385 @@ impl<'a> Checker<'a> {
         };
         self.types[e.id.0 as usize] = Some(ty.clone());
         ty
+    }
+
+    /// An element `Name { entries }` (SPEC 10.1). The name is a built-in element or a component of the package; a name
+    /// that is neither is E0217 and its entries are only checked for their own types. Each property is checked against
+    /// the prop of the target (E0306 if there is none, or it is set twice); a required prop that is not set is E0305;
+    /// a child must be an `Element` (E0307 if the target takes no children). The value is an `Element`.
+    fn element(&mut self, e: &Expr, qual: Option<&Ident>, name: &Ident, entries: &[ElementEntry]) -> Ty {
+        // A component of an imported package: its function type and props come from the export.
+        let mut foreign: Option<(Ty, Vec<(String, bool)>)> = None;
+        let target = match qual {
+            Some(q) => self.imported_component(q, name).map(|(global, ty, props)| {
+                foreign = Some((ty, props));
+                ElementRef::Component(global)
+            }),
+            None => match self.top_in(self.cur_file, &name.name) {
+                Some(Top::Item(i)) => match &self.items[i] {
+                    Item::Fn(f) if f.component.is_some() => Some(ElementRef::Component(self.base + i)),
+                    _ => None,
+                },
+                Some(Top::Intrinsic(_)) => None,
+                None => match name.name.as_str() {
+                    "Text" => Some(ElementRef::Text),
+                    "Row" => Some(ElementRef::Row),
+                    "Column" => Some(ElementRef::Column),
+                    "Box" => Some(ElementRef::Box),
+                    "Button" => Some(ElementRef::Button),
+                    _ => None,
+                },
+            },
+        };
+        // The props of the target: name, type, and how a missing one is filled in. A component's props are the fields
+        // of its props record; if that is not known yet (its component is inferred), it is unified later.
+        let mut open_props = None;
+        let (expected, rule): (Vec<(String, Ty, PropFill)>, ChildRule) = match target {
+            Some(ElementRef::Component(global)) => {
+                let (fn_ty, spec_props) = match foreign.take() {
+                    Some(found) => found,
+                    None => {
+                        let i = global - self.base;
+                        let spec = match &self.items[i] {
+                            Item::Fn(f) => f.component.clone().expect("a component has props"),
+                            _ => unreachable!("a component is a function item"),
+                        };
+                        let spec_props = spec.props.iter().map(|p| (p.name.name.clone(), p.default.is_some())).collect();
+                        (self.item_use(i), spec_props)
+                    }
+                };
+                let Ty::Fn(params, _) = fn_ty else {
+                    unreachable!("a component has a function type");
+                };
+                let props_ty = params[0].clone();
+                let fields = match self.zonk(&props_ty) {
+                    Ty::Record(fields, _) => Some(fields),
+                    _ => None,
+                };
+                if fields.is_none() {
+                    open_props = Some(props_ty);
+                }
+                let mut expected = Vec::new();
+                for (prop, has_default) in &spec_props {
+                    let ty = match fields.as_ref().and_then(|fs| fs.iter().find(|(l, _)| l == prop)) {
+                        Some((_, t)) => t.clone(),
+                        None => self.fresh(),
+                    };
+                    let fill = if *has_default { PropFill::Default } else { PropFill::Required };
+                    expected.push((prop.clone(), ty, fill));
+                }
+                (expected, ChildRule::Refused)
+            }
+            Some(builtin) => {
+                let rule = match builtin {
+                    ElementRef::Row | ElementRef::Column | ElementRef::Box => ChildRule::Allowed,
+                    _ => ChildRule::Refused,
+                };
+                (self.builtin_props(builtin), rule)
+            }
+            None => {
+                // A qualified name that did not resolve was reported by `imported_component`.
+                if qual.is_none() {
+                    self.error(
+                        "E0217",
+                        format!("`{}` is not an element", name.name),
+                        name.span.clone(),
+                        vec![(name.span.clone(), "no built-in element or component of this name".into())],
+                    );
+                }
+                (Vec::new(), ChildRule::Unknown)
+            }
+        };
+        let elem_name = name.name.clone();
+        let mut set = vec![false; expected.len()];
+        for entry in entries {
+            // A property: `name = value`, or a bare name that is a prop of the element (SPEC 10.1).
+            let prop = match entry {
+                ElementEntry::Prop(field) => Some((field.name.name.clone(), field.name.span.clone(), &field.value)),
+                ElementEntry::Bare(expr) => match &expr.kind {
+                    ExprKind::Name(n) if expected.iter().any(|(p, _, _)| p == n) => {
+                        Some((n.clone(), expr.span.clone(), expr))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((prop_name, prop_span, value)) = prop {
+                let found = expected.iter().position(|(n, _, _)| *n == prop_name);
+                match found {
+                    Some(k) if !set[k] && target.is_some() => {
+                        set[k] = true;
+                        let t = self.expr(value);
+                        let ty = expected[k].1.clone();
+                        self.unify(
+                            &ty,
+                            &t,
+                            &Reason {
+                                span: value.span.clone(),
+                                origin: None,
+                                desc: value_desc(value),
+                            },
+                        );
+                    }
+                    _ => {
+                        self.expr(value);
+                        if target.is_some() {
+                            let message = if found.is_some() {
+                                format!("prop `{prop_name}` is set twice")
+                            } else {
+                                format!("`{elem_name}` has no prop `{prop_name}`")
+                            };
+                            self.error(
+                                "E0306",
+                                message,
+                                prop_span.clone(),
+                                vec![(prop_span, "not a prop of this element".into())],
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
+            // A child, or control flow that yields children.
+            self.child_entry(entry, rule, &elem_name);
+        }
+        if target.is_some() {
+            for (k, (prop, _, fill)) in expected.iter().enumerate() {
+                if !set[k] && *fill == PropFill::Required {
+                    self.error(
+                        "E0305",
+                        format!("missing required prop `{prop}` of `{elem_name}`"),
+                        name.span.clone(),
+                        vec![(name.span.clone(), format!("`{prop}` has no default and is not set"))],
+                    );
+                }
+            }
+        }
+        if let Some(props_ty) = open_props {
+            // The component's props record is not known yet: it is the record of the props this element sets.
+            let fields = expected
+                .iter()
+                .zip(&set)
+                .filter(|(_, s)| **s)
+                .map(|((n, t, _), _)| (n.clone(), t.clone()))
+                .collect();
+            let closed = record_of(fields);
+            self.unify(
+                &props_ty,
+                &closed,
+                &Reason {
+                    span: e.span.clone(),
+                    origin: None,
+                    desc: "this element",
+                },
+            );
+        }
+        if let Some(target) = target {
+            self.res[e.id.0 as usize] = Some(Res::Element(target));
+        }
+        Ty::Element
+    }
+
+    /// The `pub` component `name` of the package imported as `qual` (SPEC 10.1): its global id, its function type and
+    /// its props, by name with whether each has a default. E0201 for an unknown package name, E0217 for a name that is
+    /// not a component of it, E0208 for one that is not `pub`.
+    fn imported_component(&mut self, qual: &Ident, name: &Ident) -> Option<ImportedComponent> {
+        let import = self.imports[self.cur_file].iter().find(|i| i.name == qual.name).cloned();
+        let Some(import) = import else {
+            self.error(
+                "E0201",
+                format!("undefined name `{}`", qual.name),
+                qual.span.clone(),
+                vec![(qual.span.clone(), "not defined in this scope".into())],
+            );
+            return None;
+        };
+        let target = import.target?;
+        let exports = self.exports;
+        let export = exports[target].as_ref()?;
+        let named = export.names.get(&name.name).map(|n| (n.global, n.vis, n.scheme.clone()));
+        let props = export.components.get(&name.name).cloned();
+        let (Some((global, vis, scheme)), Some(props)) = (named, props) else {
+            self.error(
+                "E0217",
+                format!("`{}.{}` is not an element", qual.name, name.name),
+                name.span.clone(),
+                vec![(name.span.clone(), "no component of this name in the package".into())],
+            );
+            return None;
+        };
+        if vis != Visibility::Pub {
+            self.error(
+                "E0208",
+                format!("`{}` is not pub", name.name),
+                name.span.clone(),
+                vec![(name.span.clone(), "a component of another package must be pub".into())],
+            );
+            return None;
+        }
+        let ty = self.instantiate_foreign(&scheme);
+        Some((global, ty, props))
+    }
+
+    /// The props of a built-in element, in declaration order (SPEC 10.1), each with its type and how it is filled in
+    /// when it is left out. Every element also takes `width` and `height`, which are optional.
+    fn builtin_props(&self, target: ElementRef) -> Vec<(String, Ty, PropFill)> {
+        use PropFill::{Default as D, Optional as O, Required as R};
+        let p = |name: &str, ty: Ty, fill: PropFill| (name.to_string(), ty, fill);
+        let mut props = match target {
+            ElementRef::Text => vec![p("text", Ty::Str, R), p("color", Ty::Color, D), p("size", Ty::Length, D)],
+            ElementRef::Button => vec![
+                p("text", Ty::Str, R),
+                p("active", Ty::Bool, D),
+                p("on_click", Ty::Fn(Vec::new(), Box::new(Ty::Unit)), O),
+                p("color", Ty::Color, D),
+                p("background", Ty::Color, D),
+                p("active_background", Ty::Color, D),
+                p("padding", Ty::Length, D),
+                p("radius", Ty::Length, D),
+                p("size", Ty::Length, D),
+            ],
+            ElementRef::Row | ElementRef::Column => {
+                vec![p("spacing", Ty::Length, D), p("padding", Ty::Length, D), p("align", self.align_ty(), D)]
+            }
+            ElementRef::Box => vec![
+                p("padding", Ty::Length, D),
+                p("background", Ty::Color, D),
+                p("radius", Ty::Length, D),
+                p("align", self.align_ty(), D),
+            ],
+            ElementRef::Component(_) => unreachable!("a component's props are its own"),
+        };
+        props.push(p("width", Ty::Length, O));
+        props.push(p("height", Ty::Length, O));
+        props
+    }
+
+    /// The type `Align` of the prelude (SPEC 10.1).
+    fn align_ty(&self) -> Ty {
+        let en = self.prelude_enum("Align").expect("the prelude declares Align");
+        Ty::Enum {
+            id: en.global,
+            name: en.name.clone(),
+            args: Vec::new(),
+        }
+    }
+
+    /// An entry that is a child, or control flow that yields children (SPEC 10.1). `rule` says what the element allows;
+    /// the expressions are checked in every case.
+    fn child_entry(&mut self, entry: &ElementEntry, rule: ChildRule, elem: &str) {
+        match entry {
+            ElementEntry::Prop(_) => unreachable!("an element's own properties are handled by the element"),
+            ElementEntry::Bare(child) | ElementEntry::Child(child) => {
+                let t = self.expr(child);
+                match rule {
+                    ChildRule::Unknown => {}
+                    ChildRule::Allowed => self.unify(
+                        &Ty::Element,
+                        &t,
+                        &Reason {
+                            span: child.span.clone(),
+                            origin: None,
+                            desc: value_desc(child),
+                        },
+                    ),
+                    ChildRule::Refused => self.error(
+                        "E0307",
+                        format!("`{elem}` takes no children"),
+                        child.span.clone(),
+                        vec![(child.span.clone(), "a child is not allowed here".into())],
+                    ),
+                }
+            }
+            ElementEntry::If { branches, otherwise } => {
+                for (cond, body) in branches {
+                    let ct = self.expr(cond);
+                    self.unify(
+                        &Ty::Bool,
+                        &ct,
+                        &Reason {
+                            span: cond.span.clone(),
+                            origin: None,
+                            desc: "this condition",
+                        },
+                    );
+                    for entry in body {
+                        self.child_entry(entry, rule, elem);
+                    }
+                }
+                for entry in otherwise.iter().flatten() {
+                    self.child_entry(entry, rule, elem);
+                }
+            }
+            ElementEntry::For { pattern, iter, key, body } => {
+                let iter_ty = self.expr(iter);
+                let item = self.iter_elem(iter, &iter_ty);
+                self.scopes.push(Vec::new());
+                let pat = self.bind_pattern(pattern, item);
+                self.check_irrefutable(pattern.span(), pat);
+                // The key tells the items apart, so it needs `eq` and `hash` (SPEC 10.1).
+                let kt = self.expr(key);
+                for constraint in [Constraint::Eq, Constraint::Hash] {
+                    let need = Need {
+                        constraint,
+                        from_scheme: false,
+                        op: "key",
+                        op_span: key.span.clone(),
+                        at: key.span.clone(),
+                    };
+                    if let Err(clash) = self.constrain(&need, &kt, &mut Vec::new()) {
+                        self.report_constraint(clash, key.span.clone(), true);
+                    }
+                }
+                for entry in body {
+                    self.child_entry(entry, rule, elem);
+                }
+                self.scopes.pop();
+            }
+            ElementEntry::Match { scrutinee, arms } => {
+                let heads: Vec<(&Pattern, Option<&Expr>)> =
+                    arms.iter().map(|a| (&a.pattern, a.guard.as_ref())).collect();
+                self.match_arms(scrutinee, &heads, |s, i| s.child_entry(&arms[i].body, rule, elem));
+            }
+        }
+    }
+
+    /// The props of a component are the closed record its bindings describe (SPEC 10.1). Called after the body is
+    /// checked: the record is closed, and each default has the type of its prop. A default sees no local name.
+    fn component_props(&mut self, props_ty: &Ty, spec: &ComponentSpec, name_span: Range<usize>) {
+        let fields = match self.zonk(props_ty) {
+            Ty::Record(fields, _) => fields,
+            _ => Vec::new(),
+        };
+        self.unify(
+            props_ty,
+            &Ty::Record(fields.clone(), None),
+            &Reason {
+                span: name_span,
+                origin: None,
+                desc: "this component",
+            },
+        );
+        for prop in &spec.props {
+            let Some(default) = &prop.default else {
+                continue;
+            };
+            let saved = std::mem::take(&mut self.scopes);
+            let found = self.expr(default);
+            self.scopes = saved;
+            if let Some((_, ty)) = fields.iter().find(|(l, _)| *l == prop.name.name) {
+                let ty = ty.clone();
+                self.unify(
+                    &ty,
+                    &found,
+                    &Reason {
+                        span: default.span.clone(),
+                        origin: None,
+                        desc: value_desc(default),
+                    },
+                );
+            }
+        }
     }
 
     /// `fn(params) [: type] body end`: the parameters are fresh (or annotated) and the body sees the
@@ -2270,6 +2875,20 @@ impl<'a> Checker<'a> {
         self.frame_base = saved_base;
         self.scopes.pop();
         Ty::Fn(ptys, Box::new(rty))
+    }
+
+    /// `json.decode` was named at `e`: it must be the callee of a call (E0324), whose type is checked at the end
+    /// of the package (E0323).
+    fn decode_use(&mut self, e: &Expr) {
+        match self.calling {
+            Some((call, callee)) if callee == e.id => self.decode_calls.push((call, e.span.clone())),
+            _ => self.error(
+                "E0324",
+                "json.decode must be called".into(),
+                e.span.clone(),
+                vec![(e.span.clone(), "json.decode is used here as a value".into())],
+            ),
+        }
     }
 
     /// An enum of the prelude (`Option`, `Result`), by name.
@@ -2446,7 +3065,33 @@ impl<'a> Checker<'a> {
                 self.res[id.0 as usize] = Some(Res::Local(local.id));
                 // A captured `let` gets the same E0206 as a captured `var` (ADR 0011): replacing the `let`
                 // with a `var` would only lead to this error.
-                if self.is_captured(&name.name) && (local.mutable || local.let_kw.is_some()) {
+                if let Some(kind) = self.reactive.get(&local.id).copied() {
+                    // A state is written by a closure of the component body, which captures the cell (SPEC 10.2).
+                    // Writing it directly in the body is E0326; a derived value is not a var (E0203).
+                    match kind {
+                        ReactiveKind::State if self.is_captured(&name.name) => {}
+                        ReactiveKind::State => self.error(
+                            "E0326",
+                            format!("cannot write `{}` in the body of its component", name.name),
+                            name.span.clone(),
+                            vec![
+                                (name.span.clone(), "written directly in the body".into()),
+                                (local.decl.clone(), format!("`{}` is declared with state here", name.name)),
+                            ],
+                        ),
+                        ReactiveKind::Derived => self.push(
+                            "E0203",
+                            format!("cannot assign to `{}`, which is not a var", name.name),
+                            name.span.clone(),
+                            vec![
+                                (name.span.clone(), "assigned here".into()),
+                                (local.decl.clone(), format!("`{}` is declared with derived here", name.name)),
+                            ],
+                            vec![],
+                            vec![],
+                        ),
+                    }
+                } else if self.is_captured(&name.name) && (local.mutable || local.let_kw.is_some()) {
                     let keyword = if local.mutable { "var" } else { "let" };
                     self.push(
                         "E0206",
@@ -2750,6 +3395,30 @@ impl<'a> Checker<'a> {
                 Ty::Map(Box::new(k), Box::new(v))
             }
             TypeKind::Named { qual: None, name, args } if name.name == "Range" && args.is_empty() => Ty::Range,
+            // `Result[a, e]` in a signature of the standard library (`std/json`): the prelude's enum.
+            TypeKind::Named { qual: None, name, args } if name.name == "Result" && args.len() == 2 => {
+                let Some(result) = self.prelude_enum("Result") else {
+                    unreachable!("the prelude declares Result")
+                };
+                let args = args.iter().map(|a| self.intrinsic_ty(a, vars)).collect();
+                Ty::Enum {
+                    id: result.global,
+                    name: result.name.clone(),
+                    args,
+                }
+            }
+            // `Option[a]` in a signature of the standard library (`std/re`): the prelude's enum.
+            TypeKind::Named { qual: None, name, args } if name.name == "Option" && args.len() == 1 => {
+                let Some(option) = self.prelude_enum("Option") else {
+                    unreachable!("the prelude declares Option")
+                };
+                let args = args.iter().map(|a| self.intrinsic_ty(a, vars)).collect();
+                Ty::Enum {
+                    id: option.global,
+                    name: option.name.clone(),
+                    args,
+                }
+            }
             _ => ty_of(t),
         }
     }
@@ -2799,6 +3468,9 @@ impl<'a> Checker<'a> {
             }
             Some(Top::Intrinsic(k)) => {
                 self.res[e.id.0 as usize] = Some(Res::Item(self.intrinsics[k].global));
+                if self.intrinsics[k].decode {
+                    self.decode_use(e);
+                }
                 let scheme = self.intrinsic_schemes[k].clone();
                 return self.instantiate(&scheme);
             }
@@ -2834,7 +3506,19 @@ impl<'a> Checker<'a> {
                     Ty::Fn(vec![v], Box::new(Ty::Str))
                 }
                 Builtin::Int => Ty::Fn(vec![Ty::Float], Box::new(Ty::Int)),
-                Builtin::Float => Ty::Fn(vec![Ty::Int], Box::new(Ty::Float)),
+                Builtin::Float => {
+                    // `float` takes an int, a `Length` or a `Duration`: the constraint is asked for at the name.
+                    let arg = self.fresh_need(Need {
+                        constraint: Constraint::Conv,
+                        from_scheme: false,
+                        op: b.name(),
+                        op_span: e.span.clone(),
+                        at: e.span.clone(),
+                    });
+                    Ty::Fn(vec![arg], Box::new(Ty::Float))
+                }
+                Builtin::Px => Ty::Fn(vec![Ty::Float], Box::new(Ty::Length)),
+                Builtin::Ms => Ty::Fn(vec![Ty::Int], Box::new(Ty::Duration)),
                 Builtin::Len => {
                     let item = self.fresh();
                     Ty::Fn(vec![Ty::Array(Box::new(item))], Box::new(Ty::Int))
@@ -2989,6 +3673,9 @@ impl<'a> Checker<'a> {
         let global = named.global;
         let shared = named.shared;
         self.res[e.id.0 as usize] = Some(Res::Item(global));
+        if named.decode {
+            self.decode_use(e);
+        }
         if !shared {
             return self.instantiate_foreign(&scheme);
         }
@@ -3035,6 +3722,10 @@ impl<'a> Checker<'a> {
             let Ty::Fn(params, ret) = unalias(&self.zonk(&scheme.ty)) else {
                 continue;
             };
+            // A generic `float` argument needs the internal `conv` constraint, which cannot be written (ADR 0019).
+            if scheme.vars.iter().any(|(_, needs)| needs.iter().any(|n| n.constraint == Constraint::Conv)) {
+                continue;
+            }
             let file = self.item_file[i];
             let mut namer = AnnNamer {
                 taken: self.item_scope[i].iter().map(|(n, _)| n.clone()).collect(),
@@ -3085,6 +3776,12 @@ impl<'a> Checker<'a> {
         match t {
             Ty::Int => "int".into(),
             Ty::Float => "float".into(),
+            Ty::Length => "Length".into(),
+            Ty::Duration => "Duration".into(),
+            Ty::Color => "Color".into(),
+            Ty::Regex => "Regex".into(),
+            Ty::Time => "Time".into(),
+            Ty::Element => "Element".into(),
             Ty::Str => "string".into(),
             Ty::Bool => "bool".into(),
             Ty::Unit => "()".into(),
@@ -3901,20 +4598,48 @@ impl<'a> Checker<'a> {
     /// `match scrutinee arm+ end` (SPEC 4). The arm bodies unify (W0001 for an arm no value reaches, E0401 for
     /// values no arm matches). Guarded arms do not count toward exhaustiveness.
     fn match_expr(&mut self, scrutinee: &Expr, arms: &[Arm]) -> Ty {
-        let st = self.expr(scrutinee);
         let rt = self.fresh();
-        let mut rows: Vec<Vec<Pat>> = Vec::new();
         let mut first_body: Option<Range<usize>> = None;
+        let heads: Vec<(&Pattern, Option<&Expr>)> = arms.iter().map(|a| (&a.pattern, a.guard.as_ref())).collect();
+        self.match_arms(scrutinee, &heads, |s, i| {
+            let arm = &arms[i];
+            let bt = s.expr(&arm.body);
+            let origin = first_body.clone().map(|span| (span, "the first arm"));
+            s.unify(
+                &rt,
+                &bt,
+                &Reason {
+                    span: arm.body.span.clone(),
+                    origin,
+                    desc: value_desc(&arm.body),
+                },
+            );
+            first_body.get_or_insert_with(|| arm.body.span.clone());
+        });
+        rt
+    }
+
+    /// The checks of a `match` that do not depend on what the arms produce (SPEC 4): the scrutinee, then for each arm
+    /// its pattern and guard in the scope of its bindings, then `body(i)` for arm `i` in that scope. Then W0001 and
+    /// E0401. `arms` holds each arm's pattern and guard.
+    fn match_arms(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[(&Pattern, Option<&Expr>)],
+        mut body: impl FnMut(&mut Self, usize),
+    ) {
+        let st = self.expr(scrutinee);
+        let mut rows: Vec<Vec<Pat>> = Vec::new();
         // The arms no value reaches. They are reported after the loop, and only when every pattern resolved:
         // an unresolved pattern is a wildcard, and the arms after it would look unreachable.
         let mut unreachable: Vec<Range<usize>> = Vec::new();
         let mut unresolved = false;
-        for arm in arms {
+        for (i, (pattern, guard)) in arms.iter().enumerate() {
             self.scopes.push(Vec::new());
             self.unresolved_pattern = false;
-            let pat = self.bind_pattern(&arm.pattern, st.clone());
+            let pat = self.bind_pattern(pattern, st.clone());
             unresolved |= self.unresolved_pattern;
-            if let Some(g) = &arm.guard {
+            if let Some(g) = guard {
                 let gt = self.expr(g);
                 self.unify(
                     &Ty::Bool,
@@ -3926,30 +4651,19 @@ impl<'a> Checker<'a> {
                     },
                 );
             }
-            let bt = self.expr(&arm.body);
-            let origin = first_body.clone().map(|s| (s, "the first arm"));
-            self.unify(
-                &rt,
-                &bt,
-                &Reason {
-                    span: arm.body.span.clone(),
-                    origin,
-                    desc: value_desc(&arm.body),
-                },
-            );
-            first_body.get_or_insert_with(|| arm.body.span.clone());
+            body(self, i);
             self.scopes.pop();
 
             let sigs = self.sig_fn();
             if !exhaust::useful(&rows, std::slice::from_ref(&pat), &sigs) {
-                unreachable.push(arm.pattern.span());
+                unreachable.push(pattern.span());
             }
-            if arm.guard.is_none() {
+            if guard.is_none() {
                 rows.push(vec![pat]);
             }
         }
         if unresolved {
-            return rt;
+            return;
         }
         for span in unreachable {
             self.warn(
@@ -3975,11 +4689,12 @@ impl<'a> Checker<'a> {
                 last.notes.push(format!("missing examples: {list}"));
             }
         }
-        rt
     }
 
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Ty {
+        let saved = self.calling.replace((e.id, callee.id));
         let callee_ty = self.expr(callee);
+        self.calling = saved;
         let arg_tys: Vec<Ty> = args.iter().map(|a| self.expr(a)).collect();
         let origins: Option<Vec<(Range<usize>, &'static str)>> = match &self.res[callee.id.0 as usize] {
             Some(Res::Item(g)) if *g >= self.base && *g - self.base < self.items.len() => {
@@ -4590,6 +5305,12 @@ impl<'a> Checker<'a> {
             (_, Ty::Var(y)) => self.bind(*y, &sa, reason),
             (Ty::Int, Ty::Int)
             | (Ty::Float, Ty::Float)
+            | (Ty::Length, Ty::Length)
+            | (Ty::Duration, Ty::Duration)
+            | (Ty::Color, Ty::Color)
+            | (Ty::Regex, Ty::Regex)
+            | (Ty::Time, Ty::Time)
+            | (Ty::Element, Ty::Element)
             | (Ty::Str, Ty::Str)
             | (Ty::Bool, Ty::Bool)
             | (Ty::Unit, Ty::Unit) => Ok(()),
@@ -4750,13 +5471,23 @@ impl<'a> Checker<'a> {
         }
         if need.constraint == Constraint::Num {
             return match t {
-                Ty::Int | Ty::Float => Ok(()),
+                Ty::Int | Ty::Float | Ty::Length | Ty::Duration => Ok(()),
+                other => Err(Clash::Unsatisfied(need.clone(), other)),
+            };
+        }
+        if need.constraint == Constraint::Conv {
+            return match t {
+                Ty::Int | Ty::Length | Ty::Duration => Ok(()),
                 other => Err(Clash::Unsatisfied(need.clone(), other)),
             };
         }
         match &t {
+            // A function is not data: `serde` reports it as an unsatisfied constraint, not as a comparison (ADR 0020).
+            Ty::Fn(..) if need.constraint == Constraint::Serde => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
-            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => {
+            // A regex has no constraint at all (ADR 0021): it is neither equal, ordered, hashed, numeric nor data.
+            Ty::Regex | Ty::Element => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+            Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Time | Ty::Str | Ty::Bool | Ty::Unit => {
                 if scalar_holds(need.constraint, &t) {
                     Ok(())
                 } else {
@@ -4800,6 +5531,23 @@ impl<'a> Checker<'a> {
             Ty::Map(k, v) => match need.constraint {
                 // A map is neither ordered nor hashable; equality ignores the order of the entries.
                 Constraint::Ord | Constraint::Hash => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+                // JSON object keys are strings, so a serde map has string keys. A variable key becomes a string.
+                Constraint::Serde => {
+                    let (k, v) = ((**k).clone(), (**v).clone());
+                    match self.shallow(&k) {
+                        Ty::Str => {}
+                        Ty::Var(_) => {
+                            let reason = Reason {
+                                span: need.at.clone(),
+                                origin: None,
+                                desc: "this value",
+                            };
+                            self.try_unify(&k, &Ty::Str, &reason)?;
+                        }
+                        _ => return Err(Clash::Unsatisfied(need.clone(), t.clone())),
+                    }
+                    self.constrain(need, &v, active)
+                }
                 _ => {
                     let (k, v) = ((**k).clone(), (**v).clone());
                     self.constrain(need, &k, active)?;
@@ -4807,7 +5555,7 @@ impl<'a> Checker<'a> {
                 }
             },
             Ty::Range => match need.constraint {
-                Constraint::Ord => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+                Constraint::Ord | Constraint::Serde => Err(Clash::Unsatisfied(need.clone(), t.clone())),
                 _ => Ok(()),
             },
             Ty::Var(_) | Ty::Alias { .. } => unreachable!("a variable and an alias are handled above"),
@@ -4841,6 +5589,187 @@ impl<'a> Checker<'a> {
 
     /// The type parameters of the enum `id` (its global id) and the payload types of its variants, in terms of
     /// the parameters. The enum is an own enum of the package or one of an imported package.
+    /// The export of the enum `id` (its global id): an enum of this package or of an imported one.
+    fn enum_export(&self, id: usize) -> Option<EnumExport> {
+        self.own_enums
+            .iter()
+            .find(|e| e.global == id)
+            .cloned()
+            .or_else(|| self.exports.iter().flatten().flat_map(|x| x.enums.iter()).find(|e| e.global == id).cloned())
+    }
+
+    /// The checks of `json.decode` calls, once inference of the package is done (ADR 0020): the type each call
+    /// expects must have no variable left (E0323). The shapes of those types are returned by call.
+    fn json_schemas(&mut self) -> HashMap<NodeId, JsonSchema> {
+        let mut out = HashMap::new();
+        for (call, span) in std::mem::take(&mut self.decode_calls) {
+            let Some(found) = self.types[call.0 as usize].clone() else {
+                continue;
+            };
+            let found = unalias(&self.zonk(&found));
+            let Ty::Enum { args, .. } = &found else {
+                continue;
+            };
+            let decoded = args[0].clone();
+            if has_var(&decoded) {
+                self.error(
+                    "E0323",
+                    "the type decoded by json.decode must be known here; annotate it".into(),
+                    span.clone(),
+                    vec![(span, "the type this call expects is not known".into())],
+                );
+                continue;
+            }
+            let mut enums = Vec::new();
+            let mut memo = Vec::new();
+            let root = self.json_shape(&decoded, &mut enums, &mut memo);
+            out.insert(call, JsonSchema { root, enums });
+        }
+        out
+    }
+
+    /// The type of each `state`, as the checker prints it (ADR 0034).
+    fn state_types(&mut self) -> HashMap<NodeId, String> {
+        let mut out = HashMap::new();
+        for (id, ty, _) in self.states.clone() {
+            let t = unalias(&self.zonk(&ty));
+            out.insert(id, self.show(&t));
+        }
+        out
+    }
+
+    /// The JSON schema of the props record of each component of the package, by global id (ADR 0020 mapping, used by
+    /// `kachel render --props`). A component with a prop that does not satisfy `serde` has none.
+    /// The JSON schema of each `state` whose type has no variable and satisfies `serde` (ADR 0024): what `--state`
+    /// decodes its value into. A state of another type has none.
+    fn state_schemas(&mut self) -> HashMap<NodeId, JsonSchema> {
+        let mut out = HashMap::new();
+        for (id, ty, span) in self.states.clone() {
+            let t = unalias(&self.zonk(&ty));
+            if has_var(&t) {
+                continue;
+            }
+            let need = Need {
+                constraint: Constraint::Serde,
+                from_scheme: false,
+                op: "state",
+                op_span: span.clone(),
+                at: span,
+            };
+            if self.constrain(&need, &t, &mut Vec::new()).is_err() {
+                continue;
+            }
+            let mut enums = Vec::new();
+            let mut memo = Vec::new();
+            let root = self.json_shape(&t, &mut enums, &mut memo);
+            out.insert(id, JsonSchema { root, enums });
+        }
+        out
+    }
+
+    fn component_schemas(&mut self) -> HashMap<usize, JsonSchema> {
+        let mut out = HashMap::new();
+        let items = self.items;
+        for (i, item) in items.iter().enumerate() {
+            let Item::Fn(f) = item else {
+                continue;
+            };
+            if f.component.is_none() {
+                continue;
+            }
+            let Ty::Fn(params, _) = self.item_tys[i].clone() else {
+                continue;
+            };
+            let props = unalias(&self.zonk(&params[0]));
+            if has_var(&props) || !matches!(props, Ty::Record(_, None)) {
+                continue;
+            }
+            let need = Need {
+                constraint: Constraint::Serde,
+                from_scheme: false,
+                op: "component",
+                op_span: f.name.span.clone(),
+                at: f.name.span.clone(),
+            };
+            if self.constrain(&need, &props, &mut Vec::new()).is_err() {
+                continue;
+            }
+            let mut enums = Vec::new();
+            let mut memo = Vec::new();
+            let root = self.json_shape(&props, &mut enums, &mut memo);
+            out.insert(self.base + i, JsonSchema { root, enums });
+        }
+        out
+    }
+
+    /// The JSON shape of a type that has no variable and satisfies `serde`. An enum is entered once per
+    /// instance (`memo`), so a recursive enum refers to itself by index.
+    fn json_shape(&mut self, t: &Ty, enums: &mut Vec<JsonEnum>, memo: &mut Vec<(usize, Vec<Ty>, usize)>) -> JsonShape {
+        match t {
+            Ty::Int => JsonShape::Int,
+            Ty::Float => JsonShape::Float,
+            Ty::Length => JsonShape::Length,
+            Ty::Duration => JsonShape::Duration,
+            Ty::Time => JsonShape::Time,
+            Ty::Color => JsonShape::Color,
+            Ty::Bool => JsonShape::Bool,
+            Ty::Str => JsonShape::Str,
+            Ty::Unit => JsonShape::Unit,
+            Ty::Tuple(items) => {
+                JsonShape::Tuple(items.iter().map(|i| self.json_shape(i, enums, memo)).collect())
+            }
+            Ty::Record(fields, _) => JsonShape::Record(
+                fields.iter().map(|(label, ft)| (label.clone(), self.json_shape(ft, enums, memo))).collect(),
+            ),
+            Ty::Array(item) => JsonShape::Array(Box::new(self.json_shape(item, enums, memo))),
+            Ty::Map(_, v) => JsonShape::Map(Box::new(self.json_shape(v, enums, memo))),
+            Ty::Alias { ty, .. } => self.json_shape(ty, enums, memo),
+            Ty::Enum { id, name, args } => {
+                let option = self.prelude_enum("Option").map(|e| e.global);
+                if option == Some(*id) {
+                    return JsonShape::Option(Box::new(self.json_shape(&args[0], enums, memo)));
+                }
+                if let Some((_, _, index)) = memo.iter().find(|(mid, margs, _)| mid == id && margs == args) {
+                    return JsonShape::Enum(*index);
+                }
+                let index = enums.len();
+                enums.push(JsonEnum {
+                    id: *id,
+                    name: name.clone(),
+                    variants: Vec::new(),
+                });
+                memo.push((*id, args.clone(), index));
+                let Some(en) = self.enum_export(*id) else {
+                    unreachable!("an enum type has an export")
+                };
+                let params: Vec<u32> = en
+                    .variants
+                    .first()
+                    .map(|v| v.scheme.vars.iter().map(|(p, _)| *p).collect())
+                    .unwrap_or_default();
+                let map: HashMap<u32, Ty> = params.into_iter().zip(args.iter().cloned()).collect();
+                let mut variants = Vec::new();
+                for v in &en.variants {
+                    let fields = match &v.scheme.ty {
+                        Ty::Fn(fields, _) => fields.clone(),
+                        _ => Vec::new(),
+                    };
+                    let mut shapes = Vec::new();
+                    for field in &fields {
+                        let ft = unalias(&substitute_exported(field, &map));
+                        shapes.push(self.json_shape(&ft, enums, memo));
+                    }
+                    variants.push((v.name.clone(), shapes));
+                }
+                enums[index].variants = variants;
+                JsonShape::Enum(index)
+            }
+            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Element | Ty::Var(_) => {
+                unreachable!("serde rejects functions, ranges, regexes, elements and variables")
+            }
+        }
+    }
+
     fn enum_payloads(&self, id: usize) -> Option<(Vec<u32>, Vec<Vec<Ty>>)> {
         let en = self.own_enums.iter().find(|e| e.global == id).or_else(|| {
             self.exports
@@ -4978,6 +5907,10 @@ impl<'a> Checker<'a> {
             ),
             (Ty::Str, "+=") => (
                 vec!["use `x = x .. y` to concatenate strings".to_string()],
+                vec![],
+            ),
+            _ if need.constraint == Constraint::Serde => (
+                vec!["a JSON value cannot hold a function, a range, a regex or a map whose keys are not strings".to_string()],
                 vec![],
             ),
             _ => (vec![], vec![]),
@@ -5127,6 +6060,12 @@ impl<'a> Checker<'a> {
         match t {
             Ty::Int => "int".into(),
             Ty::Float => "float".into(),
+            Ty::Length => "Length".into(),
+            Ty::Duration => "Duration".into(),
+            Ty::Color => "Color".into(),
+            Ty::Regex => "Regex".into(),
+            Ty::Time => "Time".into(),
+            Ty::Element => "Element".into(),
             Ty::Str => "string".into(),
             Ty::Bool => "bool".into(),
             Ty::Unit => "()".into(),
@@ -5324,6 +6263,7 @@ impl<'a> Checker<'a> {
                     vis_span,
                     item_start,
                     scheme,
+                    decode: false,
                     shared,
                 },
             );
@@ -5338,14 +6278,25 @@ impl<'a> Checker<'a> {
                 vis_span: None,
                 item_start: 0,
                 scheme: self.intrinsic_schemes[k].clone(),
+                decode: intrinsic.decode,
                 shared: false,
             });
+        }
+        let mut components = HashMap::new();
+        for item in items.iter() {
+            if let Item::Fn(f) = item {
+                if let Some(spec) = &f.component {
+                    let props = spec.props.iter().map(|p| (p.name.name.clone(), p.default.is_some())).collect();
+                    components.insert(f.name.name.clone(), props);
+                }
+            }
         }
         Export {
             files: self.files.to_vec(),
             names,
             enums: self.own_enums.clone(),
             aliases: self.aliases.clone(),
+            components,
         }
     }
 

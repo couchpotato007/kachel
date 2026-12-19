@@ -1,0 +1,14 @@
+import "std/proc"
+import "std/str"
+
+pub fn main()
+  proc.spawn(["echo", "hi"], proc.defaults, fn(r) show(r) end)
+  print("started")
+end
+
+fn show(r: Result[proc.Output, string])
+  match r
+    Ok(o) => print("{o.status} {str.trim(o.stdout)}")
+    Err(e) => print(e)
+  end
+end

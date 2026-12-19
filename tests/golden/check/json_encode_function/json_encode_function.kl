@@ -1,0 +1,9 @@
+import "std/json"
+
+fn twice(n: int): int
+  n * 2
+end
+
+pub fn main()
+  print(json.encode(twice))
+end

@@ -1,0 +1,7 @@
+import "std/json"
+import "std/map"
+
+pub fn main()
+  let m = map.from([(1, "a"), (2, "b")])
+  print(json.encode(m))
+end

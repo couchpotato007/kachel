@@ -23,8 +23,27 @@ fn golden_outputs(dir: &Path, out: &mut Vec<String>) {
 fn every_registered_code_has_explain_text_and_a_golden_test() {
     let mut golden = Vec::new();
     golden_outputs(Path::new(GOLDEN_ROOT), &mut golden);
-    let missing = missing_coverage(CODES, &golden);
+    let mut missing = missing_coverage(CODES, &golden);
+    missing.retain(|code| !ENVIRONMENT_ONLY.iter().any(|(c, _)| c == code));
     assert!(missing.is_empty(), "codes without explain text or golden test: {missing:?}");
+}
+
+/// Codes that only the environment can trigger (e.g. an OS limit), so no checked-in golden can show them. Each is
+/// emitted in the named source file and covered by a Rust test there; its explain text is still required.
+const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
+    // inotify cannot watch a directory (watch limit, permissions); git cannot store a mode-000 directory.
+    ("W0010", "crates/kachel-ir/src/watch.rs"),
+];
+
+#[test]
+fn environment_only_codes_are_explained_and_emitted_where_named() {
+    for (code, file) in ENVIRONMENT_ONLY {
+        let info = CODES.iter().find(|i| i.code == *code).unwrap_or_else(|| panic!("{code} is registered"));
+        assert!(!info.explain.trim().is_empty(), "{code} has an explain text");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(file);
+        let source = fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {file}: {e}"));
+        assert!(source.contains(&format!("[{code}]")), "{file} emits {code}");
+    }
 }
 
 #[test]

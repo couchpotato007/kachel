@@ -1,0 +1,18 @@
+E0324: json.decode must be called
+
+`json.decode` is not a function value. Its call is lowered with the type the call expects (ADR 0020), so the name
+must stand in a call: `json.decode(s)`. A reference to it as a value has no type to decode into.
+
+Wrong: `json.decode` is passed on without a call.
+
+    pub fn main()
+      let f = json.decode
+      print(f)
+    end
+
+Corrected: call it where the type is known.
+
+    pub fn main()
+      let r: Result[int, string] = json.decode("1")
+      print(r)
+    end

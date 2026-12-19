@@ -105,6 +105,216 @@ Corrected: save the file as UTF-8, which is the default of most editors.
 ",
     },
     CodeInfo {
+        code: "E0006",
+        title: "props do not fit the props type",
+        explain: "\
+E0006: `--props` does not fit the props of the component
+
+`kachel render --props JSON` decodes the props of the component with the mapping of std/json (ADR 0020): the
+JSON must be an object, each prop that is given must hold a value of its type, and a prop without a default must be
+given. The message gives the JSON path of the first mismatch (`$` is the object). Invalid JSON is E0006 too.
+A `--state` value is decoded the same way, with the JSON of the state's type; the message names the state (ADR 0024).
+
+Wrong: `name` is a string, but the JSON gives a number.
+
+    kachel render main.kl --component Greeting --props '{\"name\":3}' --size 200x40 --out x.png
+
+Corrected: give a string.
+
+    kachel render main.kl --component Greeting --props '{\"name\":\"world\"}' --size 200x40 --out x.png
+",
+    },
+    CodeInfo {
+        code: "E0007",
+        title: "no such component in the root package",
+        explain: "\
+E0007: no component `Nope` in the root package
+
+`kachel render` renders one component of the root package, whether it is `pub` or not. The name must be declared
+with `component` in that package; a function or a component of an imported package is not found.
+
+Wrong: the program declares `Greeting`, not `Nope`.
+
+    kachel render main.kl --component Nope --size 200x40 --out x.png
+
+Corrected: name the component.
+
+    kachel render main.kl --component Greeting --size 200x40 --out x.png
+",
+    },
+    CodeInfo {
+        code: "E0008",
+        title: "no such state, or a state without a JSON form",
+        explain: "\
+E0008: no `state` `total` in `Counter`
+
+`kachel render --state PATH.NAME=JSON` sets a `state` of the instance at PATH: the root component's name, then the
+names of the child instances (`Counter/Badge[0]`, SPEC 10.2). NAME must be a `state` declared in the body of that
+component; a `derived` value cannot be set. A `state` whose type has a variable or no JSON form cannot be set from the
+command line (ADR 0024).
+
+Wrong: `Counter` has no state `total`.
+
+    kachel render main.kl --component Counter --state Counter.total=5 --size 200x40 --out x.png
+
+Corrected: name a state of the component.
+
+    kachel render main.kl --component Counter --state Counter.count=5 --size 200x40 --out x.png
+",
+    },
+    CodeInfo {
+        code: "E0009",
+        title: "fake time file cannot be read or parsed",
+        explain: "\
+E0009: the fake time file cannot be read or parsed
+
+`kachel run` and `kachel render` take `--fake time=FILE`: a JSON file with the start of the clock as an RFC 3339 time,
+an optional zone (an IANA name, UTC by default) and an optional end, `until` (default: start plus 60s). A file that
+cannot be read, is not JSON, has another field, or has a time or a zone that is not valid gives this error.
+
+Wrong: `start` is not an RFC 3339 time.
+
+    {\"start\": \"19.12.2026 12:34\"}
+
+Corrected: write the time as RFC 3339, with a zone.
+
+    {\"start\": \"2026-12-19T12:34:00Z\", \"tz\": \"Europe/Berlin\"}
+",
+    },
+    CodeInfo {
+        code: "E0010",
+        title: "no fake for the service, or a malformed --fake",
+        explain: "\
+E0010: there is no fake for the service `dbus`
+
+`--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
+(ADR 0025, ADR 0027). The fakes are `time` and `niri`. The option must have the form SERVICE=FILE, and
+`--fake-log` needs `--fake niri=FILE`.
+
+Wrong: `dbus` has no fake.
+
+    kachel run --fake dbus=state.json main.kl
+
+Corrected: give the fake clock.
+
+    kachel run --fake time=clock.json main.kl
+",
+    },
+    CodeInfo {
+        code: "E0011",
+        title: "no inspector socket",
+        explain: "\
+E0011: no inspector socket found
+
+`kachel inspect` talks to a running shell through its inspector socket (ADR 0031). Without `--socket` or `--pid` it
+takes the only socket in `$XDG_RUNTIME_DIR/kachel/` (or `/tmp/kachel-UID/`). The socket opens when the shell opens its
+first surface, so none is there while no headless shell runs, or while the shell has not opened a bar yet.
+
+Wrong: no shell is running.
+
+    kachel inspect tree
+
+Corrected: start the shell, then inspect it.
+
+    kachel run --headless --fake time=clock.json shell.kl &
+    kachel inspect tree
+",
+    },
+    CodeInfo {
+        code: "E0012",
+        title: "several inspector sockets",
+        explain: "\
+E0012: several inspector sockets
+
+Without `--socket` or `--pid`, `kachel inspect` needs exactly one socket in the socket directory (ADR 0031). Two
+headless shells run at once have one each, named by their process id.
+
+Wrong: two shells run, and the client does not know which one to ask.
+
+    kachel inspect tree
+
+Corrected: name the process of the shell.
+
+    kachel inspect --pid 4242 tree
+",
+    },
+    CodeInfo {
+        code: "E0013",
+        title: "the inspector socket does not answer",
+        explain: "\
+E0013: cannot talk to the inspector socket
+
+The socket named by `--socket` or found by `kachel inspect` is not a running shell: the shell has exited, or the file is
+left over from a killed one (ADR 0031). A shell removes its socket when it exits normally.
+
+Wrong: the socket file names a shell that is gone.
+
+    kachel inspect --socket /run/user/1000/kachel/4242.sock tree
+
+Corrected: ask a shell that runs, or start one.
+
+    kachel run --headless shell.kl &
+    kachel inspect tree
+",
+    },
+    CodeInfo {
+        code: "E0014",
+        title: "time.advance needs a fake clock",
+        explain: "\
+E0014: the clock is not fake
+
+`time.advance` moves the virtual clock of the shell (ADR 0031). A real clock cannot be moved, so the shell must run with a
+fake clock, which does not move on its own while an inspector is open.
+
+Wrong: the shell has no fake clock.
+
+    kachel run --headless --inspect-socket s.sock shell.kl
+
+Corrected: give it the fake time file.
+
+    kachel run --headless --inspect-socket s.sock --fake time=clock.json shell.kl
+",
+    },
+    CodeInfo {
+        code: "E0015",
+        title: "the inspector socket cannot be opened",
+        explain: "\
+E0015: the inspector socket cannot be opened
+
+`--inspect-socket PATH` puts the socket of the inspector at PATH (ADR 0031). Its directory must exist: a socket is not
+created in a missing directory. The default directory `$XDG_RUNTIME_DIR/kachel` is created by the shell itself.
+
+Wrong: the directory of the socket does not exist.
+
+    kachel run --headless --inspect-socket run/s.sock shell.kl
+
+Corrected: create the directory first.
+
+    mkdir run
+    kachel run --headless --inspect-socket run/s.sock shell.kl
+",
+    },
+    CodeInfo {
+        code: "E0016",
+        title: "no Wayland display for the bars",
+        explain: "\
+E0016: no Wayland display for the bars
+
+`kachel run` shows its bars on the Wayland display named by `$WAYLAND_DISPLAY` (ADR 0032). When the variable is not set,
+a `shell.bar` the program asks for is refused with this error: the run goes on without the bar and exits with code 1.
+When the variable names a display that cannot be reached, the run stops with this error. `--headless` renders the bars
+offscreen instead, and needs no display.
+
+Wrong: a bar in a session without a Wayland display.
+
+    kachel run shell.kl
+
+Corrected: render the bars offscreen, or run in a Wayland session.
+
+    kachel run --headless shell.kl
+",
+    },
+    CodeInfo {
         code: "E0101",
         title: "unexpected token",
         explain: "\
@@ -653,6 +863,146 @@ Corrected: call a function.
 ",
     },
     CodeInfo {
+        code: "E0217",
+        title: "not an element",
+        explain: "\
+E0217: `Foo` is not an element
+
+An element `Name { ... }` names a built-in element (`Text` or `Row`) or a component declared in the same package
+(SPEC 10.1). Any other name is not an element.
+
+Wrong: `Foo` is neither a built-in element nor a component of the package.
+
+    component Bad()
+      Foo {}
+    end
+
+Corrected: use `Text` or a component.
+
+    component Good()
+      Text { text = \"hi\" }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0305",
+        title: "missing required prop",
+        explain: "\
+E0305: missing required prop `text` of `Text`
+
+A prop without a default must be set when the element is written. A prop written as `name = expr` is set, and
+`name` alone is `name = name`. The label names the prop.
+
+Wrong: `text` has no default, and this `Text` does not set it.
+
+    component Bad()
+      Text {}
+    end
+
+Corrected: set the prop.
+
+    component Good()
+      Text { text = \"hi\" }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0306",
+        title: "no such prop",
+        explain: "\
+E0306: `Text` has no prop `bogus`
+
+An element sets only the props its element or component declares, and each prop once. The label points at the
+name of the prop.
+
+Wrong: `Text` has no prop `bogus`, and `text` is set twice.
+
+    component Bad()
+      Text { text = \"a\", bogus = 1, text = \"b\" }
+    end
+
+Corrected: remove the prop that does not exist and set each prop once.
+
+    component Good()
+      Text { text = \"a\" }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0307",
+        title: "element takes no children",
+        explain: "\
+E0307: `Text` takes no children
+
+`Row`, `Column` and `Box` take children: the unnamed entries of their element, each an `Element`. `Text`, `Button` and
+components take their content through props. A component's props are set with `name = value`.
+
+Wrong: `Text` takes no children, so `Text { text = \"b\" }` cannot be inside `Text`.
+
+    component Bad()
+      Text { text = \"a\", Text { text = \"b\" } }
+    end
+
+Corrected: put the two texts in a `Row`.
+
+    component Good()
+      Row { Text { text = \"a\" }, Text { text = \"b\" } }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0325",
+        title: "state or derived outside a component body",
+        explain: "\
+E0325: `state` outside a component body
+
+`state` and `derived` declare reactive values (SPEC 10.2). They belong to a component: the body of a `component`
+declares them, directly and not inside an `if` or a nested block. A function, a `pub fn main()` or a top-level `let`
+cannot declare them. The label marks the keyword.
+
+Wrong: `state` in a function.
+
+    pub fn main()
+      state count = 0
+      print(count)
+    end
+
+Corrected: declare it in the body of a component.
+
+    component Counter()
+      state count = 0
+      Text { text = \"{count}\" }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0326",
+        title: "state written in the body of its component",
+        explain: "\
+E0326: cannot write `x` in the body of its component
+
+A `state` is written by a closure of its component, such as an event handler: `x = e` or `x += e` inside a `fn`.
+Written directly in the body, the write would run when the component is built, and the body runs once (ADR 0009).
+A `derived` value cannot be written at all (E0203). The label shows where the state is declared.
+
+Wrong: `count` is written in the body.
+
+    component Counter()
+      state count = 0
+      count = 1
+      Text { text = \"{count}\" }
+    end
+
+Corrected: the write is in a closure, which runs when it is called.
+
+    component Counter()
+      state count = 0
+      let bump = fn() count += 1 end
+      Text { text = \"{count}\" }
+    end
+",
+    },
+    CodeInfo {
         code: "E0310",
         title: "type does not support operator",
         explain: "\
@@ -721,6 +1071,136 @@ Corrected: write the value itself, or give the tuple a second item.
     pub fn main()
       let t = (1, 2)
       print(t)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0109",
+        title: "unknown unit suffix",
+        explain: "\
+E0109: unknown unit suffix
+
+A number can be followed directly, with no space, by a unit: `px` for a `Length` (`8px`), `ms` and `s` for a
+`Duration` (`200ms`, `2s`). Any other letters after a number are not a unit, and the literal is an error. The
+message names the suffix and the number. The unit must follow the number with no space.
+
+Wrong: `pt` is not a unit.
+
+    pub fn main()
+      print(12pt)
+    end
+
+Corrected: `px` is the unit of a length.
+
+    pub fn main()
+      print(12px)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0110",
+        title: "duration literal not whole or out of range",
+        explain: "\
+E0110: duration literal is not a whole number of milliseconds, or is out of range
+
+A `Duration` is a whole number of milliseconds, stored in an `i64`. `2s` is 2000 milliseconds and `1.5s` is
+1500 milliseconds, so both are fine. A literal that is a fraction of a millisecond (`1.5ms`, `0.0005s`) has no
+such value, and a literal too large for an `i64` of milliseconds is out of range.
+
+Wrong: half a millisecond is not a whole number of milliseconds.
+
+    pub fn main()
+      print(0.5ms)
+    end
+
+Corrected: write a whole number of milliseconds, or a value in seconds with at most three decimals.
+
+    pub fn main()
+      print(500ms)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0111",
+        title: "malformed color literal",
+        explain: "\
+E0111: malformed color literal
+
+A color literal is `#` followed by six hex digits (`#rrggbb`, the alpha is then ff) or by eight hex digits
+(`#rrggbbaa`). The digits may be upper or lower case. Any other number of digits, or any character that is not
+a hex digit, gives this error.
+
+Wrong: `#fff` has three digits, the short form is not part of the language.
+
+    pub fn main()
+      print(#fff)
+    end
+
+Corrected: write all six digits.
+
+    pub fn main()
+      print(#ffffff)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0112",
+        title: "`for` in an element needs a key",
+        explain: "\
+E0112: `for` in an element needs a key
+
+A `for` entry in an element builds one child for each item. Each item needs a key that tells it apart from the others,
+so that the same item keeps its identity when the list changes (SPEC 10.1). Write `key <expr>` after the iterable,
+before `do`.
+
+Wrong: there is no key.
+
+    component Bad({names = [\"a\", \"b\"]})
+      Column {
+        for n in names do
+          Text { text = n },
+        end,
+      }
+    end
+
+Corrected: the name is different for each item, so it is the key.
+
+    component Good({names = [\"a\", \"b\"]})
+      Column {
+        for n in names key n do
+          Text { text = n },
+        end,
+      }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0113",
+        title: "property inside `if`, `for` or `match` in an element",
+        explain: "\
+E0113: property inside `if`, `for` or `match` in an element
+
+Inside `if`, `for` and `match`, the entries of an element are children only. A property (`name = value`) belongs to the
+element itself, so it is set outside the control flow.
+
+Wrong: `text` is set inside the `if`.
+
+    component Bad({on = true})
+      Row {
+        if on then
+          text = \"a\",
+        end,
+      }
+    end
+
+Corrected: put the whole element inside the branch.
+
+    component Good({on = true})
+      Row {
+        if on then
+          Text { text = \"a\" },
+        end,
+      }
     end
 ",
     },
@@ -856,6 +1336,102 @@ Corrected: check the range before converting.
       if x < 9.0e18 then
         print(int(x))
       end
+    end
+",
+    },
+    CodeInfo {
+        code: "E0508",
+        title: "duplicate key in a `for` element",
+        explain: "\
+E0508: two items of a `for` in an element have the same key
+
+The key of a `for` in an element tells its items apart, so each item must give a different key. When two items give
+the same key, the element cannot be built: the component that contains it is replaced by an error node, and the panic
+is reported with this code (ADR 0023).
+
+Wrong: `n` is the same for both items.
+
+    component Bad({names = [\"a\", \"a\"]})
+      Column {
+        for n in names key n do
+          Text { text = n },
+        end,
+      }
+    end
+
+Corrected: give each item its own key, such as its id.
+",
+    },
+    CodeInfo {
+        code: "E0510",
+        title: "state written while a binding or a derived value is computed",
+        explain: "\
+E0510: state `n` is written in a binding or derived value, computed at 4:3
+
+A binding of an element prop, a `derived` value and a `for` key are computed when the tree is shown, and they must not
+write a `state`: the write would change the value that is being read. The message gives where the write is. The
+component whose tree needed the value is replaced by an error node, and the panic is reported with this code (ADR 0023,
+ADR 0024).
+
+Wrong: the `derived` value `d` writes `n` through `bump`.
+
+    component Bad()
+      state n = 0
+      let bump = fn() n = n + 1 end
+      derived d = bump()
+      Text { text = \"{d}\" }
+    end
+
+Corrected: write the state from an event handler, such as the `on_click` of a `Button`, which runs when the user acts.
+",
+    },
+    CodeInfo {
+        code: "E0512",
+        title: "`proc.lines` with an empty command",
+        explain: "\
+E0512: `proc.lines` needs a command, but its argv is empty
+
+`proc.lines(argv, opts, keep)` is a source of the stdout lines of a command that keeps running (SPEC 9.3). The argv is
+an array of the program and its arguments, so an empty one has no program to start. The call panics when it is made.
+The panic is reported like any other (exit code 101). `proc.run` and `proc.spawn` do not panic: they give `Err` with
+`proc: empty command`.
+
+Wrong: the argv is empty.
+
+    import \"std/proc\"
+
+    pub fn main()
+      print(proc.lines([], proc.defaults, 1))
+    end
+
+Corrected: the first element is the program.
+
+    import \"std/proc\"
+
+    pub fn main()
+      print(proc.lines([\"echo\", \"hi\"], proc.defaults, 1))
+    end
+",
+    },
+    CodeInfo {
+        code: "E0511",
+        title: "`time.now` with an interval that is not positive",
+        explain: "\
+E0511: `time.now` needs a positive interval, found 0ms
+
+`time.now(interval)` is a source of the current time that changes every `interval` (SPEC 9.1). An interval of zero or
+less never changes, so the call panics when it is made. The panic is reported like any other (exit code 101).
+
+Wrong: the interval is zero.
+
+    pub fn main()
+      print(time.format(time.now(0ms), \"%H\"))
+    end
+
+Corrected: use an interval of at least a millisecond.
+
+    pub fn main()
+      print(time.format(time.now(1s), \"%H\"))
     end
 ",
     },
@@ -1467,6 +2043,223 @@ Corrected: the function returns an `Option`.
       let h = try half(n)
       Some(h)
     end
+",
+    },
+    CodeInfo {
+        code: "E0323",
+        title: "the type decoded by json.decode must be known",
+        explain: "\
+E0323: the type decoded by json.decode must be known here; annotate it
+
+`json.decode(s)` builds a value of the type the call expects, so the checker needs that type at the call (ADR 0020).
+The type must have no unknown part when the enclosing function is checked. A generic function that decodes into
+its own type variable has no such type: write the concrete type, for example with an annotation of the result
+(`let r: Result[Config, string] = json.decode(s)`).
+
+Wrong: the function does not say what it decodes, so the type is unknown.
+
+    fn parse(s: string)
+      json.decode(s)
+    end
+
+    pub fn main()
+      print(parse(\"1\"))
+    end
+
+Corrected: the call gets a type from its annotation.
+
+    pub fn main()
+      let r: Result[int, string] = json.decode(\"1\")
+      print(r)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0324",
+        title: "json.decode must be called",
+        explain: "\
+E0324: json.decode must be called
+
+`json.decode` is not a function value. Its call is lowered with the type the call expects (ADR 0020), so the name
+must stand in a call: `json.decode(s)`. A reference to it as a value has no type to decode into.
+
+Wrong: `json.decode` is passed on without a call.
+
+    pub fn main()
+      let f = json.decode
+      print(f)
+    end
+
+Corrected: call it where the type is known.
+
+    pub fn main()
+      let r: Result[int, string] = json.decode(\"1\")
+      print(r)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0513",
+        title: "the fake niri file cannot be read or parsed",
+        explain: "\
+E0513: the fake niri file is not valid
+
+`--fake niri=FILE` runs the niri service from a JSON file (ADR 0027): `outputs` (by name), `workspaces`, `windows`, and
+`events`, a list of `{\"after_ms\": N, \"event\": ...}`. The shapes are niri's own IPC types. A file that cannot be read,
+is not JSON, or has a field that is not one of these gives this error, with the place of the first problem.
+
+Wrong: the field is called `workspace`, not `workspaces`.
+
+    {\"workspace\": []}
+
+Corrected:
+
+    {\"workspaces\": []}
+",
+    },
+    CodeInfo {
+        code: "W0002",
+        title: "a service has no backend",
+        explain: "\
+W0002: the service `niri` has no backend
+
+A built-in service runs against its real backend, or against its fake when one is given (`--fake niri=FILE`). The real
+niri backend reads `$NIRI_SOCKET`; when that variable is not set (the program does not run in a niri session), there is no
+backend: the sources are empty lists and `None`, and the actions do nothing. Nothing is retried. The warning is printed
+once, on the first read or action. The program still runs, and the exit code is not changed.
+
+Wrong: the program reads `niri.workspaces` outside a niri session.
+
+    kachel run main.kl
+
+Corrected: run it in a niri session, or give the fake of the service.
+
+    kachel run --fake niri=workspaces.json main.kl
+",
+    },
+    CodeInfo {
+        code: "W0003",
+        title: "the fake niri ignores an event",
+        explain: "\
+W0003: the fake niri ignores an event it cannot apply
+
+The scripted events of `--fake niri=FILE` are applied to the fake state as niri would apply them. An event that names a
+workspace or a window the fake does not hold (its id is not in the file) is ignored, and so is an event the fake does not
+model (keyboard layouts, screencasts). The warning names the event. The run goes on, and the exit code is not changed.
+
+Wrong: the event switches to workspace 99, which the file does not list.
+
+    {\"after_ms\": 500, \"event\": {\"WorkspaceActivated\": {\"id\": 99, \"focused\": true}}}
+
+Corrected: name a workspace of the file.
+
+    {\"after_ms\": 500, \"event\": {\"WorkspaceActivated\": {\"id\": 2, \"focused\": true}}}
+",
+    },
+    CodeInfo {
+        code: "W0004",
+        title: "niri cannot be reached",
+        explain: "\
+W0004: niri cannot be reached, or its connection ends
+
+The socket backend of `kachel/niri` reads `$NIRI_SOCKET`. When the socket cannot be connected, the event stream does not
+start, or the connection ends, the warning names the cause and the socket, once for each outage. The service keeps the
+state it had, and the connection is retried after 1s, doubling up to 30s; the first connection that works ends the
+outage. The warning is also printed when the outputs cannot be read. The run goes on, and the exit code is not changed.
+
+Wrong: `NIRI_SOCKET` names a socket that no compositor listens on.
+
+    NIRI_SOCKET=/run/user/1000/niri.missing.sock kachel run main.kl
+
+Corrected: start the program in a niri session, where `NIRI_SOCKET` names the socket of the running niri.
+",
+    },
+    CodeInfo {
+        code: "W0005",
+        title: "niri did not take an action",
+        explain: "\
+W0005: niri did not take an action
+
+An action of `kachel/niri` (`focus_workspace`, `focus_window`) is sent to niri on a connection of its own. When niri
+refuses it (for example, the id names no workspace) or the connection fails, the warning names niri's message. An id below
+zero is not sent: the warning says `invalid id N`. The run goes on, and the action is not retried.
+
+Wrong: the program focuses workspace 99 when niri has no such workspace.
+
+    niri.focus_workspace(99)
+
+Corrected: focus an id that niri reports in `niri.workspaces`.
+",
+    },
+    CodeInfo {
+        code: "W0006",
+        title: "niri sent a line the service does not use",
+        explain: "\
+W0006: niri sent a line the service does not use
+
+The event stream of niri is read as JSON, one event per line. A line that is not an event of niri-ipc, or an event the
+service cannot apply (it names a workspace or window it does not hold, or a keyboard layout or cast), is skipped with this
+warning, and the state is kept. The run goes on, and the exit code is not changed. It usually means that niri and its
+`niri-ipc` crate have different versions. The warning is printed as `warning[W0006]: niri sent ...`, then the event or the line.
+
+Wrong: niri sends an event that names a window the service has not seen (the stream was cut before it).
+
+Corrected: nothing to do; the state of the next event that names known ids is applied as usual.
+",
+    },
+    CodeInfo {
+        code: "W0007",
+        title: "shell.bar names an output that does not exist",
+        explain: "\
+W0007: shell.bar names an output that does not exist
+
+`shell.bar` opens a bar on the output it names, and the output must be one that niri lists (`niri.outputs`). When the
+name is not listed, the warning names the output and the outputs that are known, and no bar is opened. The run goes on,
+and the exit code is not changed. Outputs come from niri, so a name that is right on one machine can be wrong on another;
+`shell.each_output` gives a bar for every output that exists.
+
+Wrong: the bar names a monitor that the fake niri file does not list.
+
+    shell.bar({output = \"DP-9\", anchor = Top, height = 30px}, Bar {})
+
+Corrected: name an output of `niri.outputs`, or let `shell.each_output` choose them.
+
+    shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+",
+    },
+    CodeInfo {
+        code: "W0010",
+        title: "hot reload cannot watch a directory",
+        explain: "\
+W0010: hot reload cannot watch a directory
+
+Hot reload watches the `.kl` files of the project directory and its subdirectories (ADR 0034). When inotify cannot watch a
+directory (it cannot be read, or the user's watch limit is reached), the warning names the directory and the cause, once
+for each directory. The run goes on, but a change in that directory is not seen, so it needs a restart. The exit code is
+not changed.
+
+Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
+
+    chmod 000 src/old
+
+Corrected: make the directory readable, or move it out of the project.
+",
+    },
+    CodeInfo {
+        code: "W0009",
+        title: "shell.bar with a height below 1px",
+        explain: "\
+W0009: shell.bar with a height below 1px
+
+A bar is a surface that is `height` logical pixels tall, and a surface needs at least one pixel. When the height of
+`shell.bar` is below 1px (zero or negative), no bar is opened, and the warning names the height. The run goes on, and
+the exit code is not changed; a run without any other surface ends at once.
+
+Wrong: the bar has no height.
+
+    shell.bar({output = \"DP-1\", anchor = Top, height = 0px}, Bar {})
+
+Corrected: give the bar a height of at least 1px, such as `height = 30px`.
 ",
     },
 ];

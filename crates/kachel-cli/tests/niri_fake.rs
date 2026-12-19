@@ -1,0 +1,48 @@
+//! `--fake-log` records the actions of the fake niri service, one JSON line per action (ADR 0027). An action called from a
+//! handler is recorded in the order of the calls.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+const PROGRAM: &str = r#"import "kachel/niri"
+import "std/time"
+
+pub fn main()
+  time.after(10ms, fn()
+    niri.focus_workspace(3)
+    niri.focus_window(2)
+  end)
+end
+"#;
+
+const FAKE: &str = r#"{
+  "outputs": {},
+  "workspaces": [
+    {"id": 3, "idx": 1, "name": null, "output": "DP-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null}
+  ],
+  "windows": [],
+  "events": []
+}"#;
+
+#[test]
+fn an_action_called_from_a_handler_is_recorded_by_the_fake() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("niri_fake_log");
+    fs::create_dir_all(&dir).expect("a directory");
+    fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
+    fs::write(dir.join("fake.json"), FAKE).expect("the fake is written");
+    let log = dir.join("actions.jsonl");
+    // The log is appended to, so each test run starts from an empty one.
+    let _ = fs::remove_file(&log);
+    let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+        .args(["run", "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+        .current_dir(&dir)
+        .output()
+        .expect("kachel runs");
+    assert!(output.status.success(), "the run succeeds: {}", String::from_utf8_lossy(&output.stderr));
+    let recorded = fs::read_to_string(&log).expect("the log exists");
+    assert_eq!(
+        recorded,
+        "{\"FocusWorkspace\":{\"reference\":{\"Id\":3}}}\n{\"FocusWindow\":{\"id\":2}}\n"
+    );
+}

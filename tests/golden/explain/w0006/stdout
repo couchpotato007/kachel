@@ -1,0 +1,10 @@
+W0006: niri sent a line the service does not use
+
+The event stream of niri is read as JSON, one event per line. A line that is not an event of niri-ipc, or an event the
+service cannot apply (it names a workspace or window it does not hold, or a keyboard layout or cast), is skipped with this
+warning, and the state is kept. The run goes on, and the exit code is not changed. It usually means that niri and its
+`niri-ipc` crate have different versions. The warning is printed as `warning[W0006]: niri sent ...`, then the event or the line.
+
+Wrong: niri sends an event that names a window the service has not seen (the stream was cut before it).
+
+Corrected: nothing to do; the state of the next event that names known ids is applied as usual.

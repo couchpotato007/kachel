@@ -1,0 +1,1385 @@
+//! The reactive instance tree of a shell (SPEC 10.1, 10.2, ADR 0022 to ADR 0024). A component body runs once, when its
+//! instance is built. Its element props are bindings of the runtime: the tree keeps the binding of each prop and reads it
+//! when the tree is shown. A changed binding touches only its owner: a prop of a child instance (written into the child's
+//! cell), or a region (`if`, `match` or `for`) that is rebuilt, reconciled by key. A component that panics is replaced by
+//! an error node (ADR 0023); that is the owner of the binding that panicked.
+
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+
+use kachel_diag::Span;
+use kachel_ir::{Component, ElementKind, ElementValue, JsonSchema, NodeId, Panic, Program, Region, Runtime, Session, Value};
+
+use crate::{builtin_kind, Bounds, Kind, Node, Scope as NodeScope};
+
+/// An index of the arena of entries.
+type Idx = usize;
+
+/// The values of named signals (`state` or `derived`), by name.
+use crate::reload::CarriedState;
+
+pub(crate) type NamedValues = Vec<(Rc<str>, Value)>;
+
+/// Where the value of a binding goes when it changes (see `Tree::settle`).
+#[derive(Debug, Clone, Copy)]
+enum Target {
+    /// An element prop: read when the tree is shown; a failure replaces the scope that owns the element.
+    Prop,
+    /// The prop of a child instance: its cell is written with the value of the binding.
+    Sink(NodeId),
+    /// The selector of a region (`if` or `match`).
+    Select(Idx),
+    /// The items of a `for` region.
+    Items(Idx),
+}
+
+/// The scope that owns a binding, and where its changes go.
+#[derive(Debug, Clone, Copy)]
+struct Owner {
+    scope: usize,
+    target: Target,
+}
+
+/// Where the value of a prop of a component instance comes from.
+enum Source {
+    /// The binding of the element that sets the prop, owned by the scope of that element.
+    Binding { id: NodeId, owner: usize },
+    /// A plain value: the props given to the root (`--props`).
+    Value(Value),
+}
+
+/// A `state` or `derived` declaration of a body: its name, its signal, whether it is derived, the schema of a state, and
+/// the type of a state as the checker prints it (ADR 0034).
+type Declaration = (Rc<str>, NodeId, bool, Option<JsonSchema>, Option<String>);
+
+/// One component instance: its props and declarations, the signals it owns, and the root of its tree.
+struct ScopeData {
+    component: String,
+    /// The `for` item this instance was built for: its key, shown in the path as `[key]`.
+    keyed: Option<String>,
+    alive: bool,
+    /// The element the instance returned, or its error node.
+    root: Idx,
+    /// The cells of the props, by label.
+    props: Vec<(Rc<str>, NodeId)>,
+    /// The `state` and `derived` declarations of the body.
+    declared: Vec<Declaration>,
+    /// The signals the instance owns (its cells and memos, and those of its props): released with it.
+    owned: Vec<NodeId>,
+    /// The surface this scope belongs to: the index of the surface's own scope, or `usize::MAX` outside shells (ADR 0030).
+    surface: usize,
+}
+
+/// One item of a `for` region, or the branch of an `if` or `match` (its key is then the index): its children, and the
+/// signals made for it.
+struct Group {
+    key: Value,
+    item: Value,
+    /// The cell that holds the item, when the body reads the item as a signal (ADR 0028).
+    cell: Option<NodeId>,
+    children: Vec<Idx>,
+    owned: Vec<NodeId>,
+}
+
+enum Entry {
+    /// A free slot of the arena.
+    Free,
+    /// A built-in element: its props (their bindings) and its children.
+    Element {
+        kind: ElementKind,
+        props: Vec<(Rc<str>, NodeId)>,
+        children: Vec<Idx>,
+    },
+    /// A component instance; its tree is in its scope.
+    Instance { scope: usize },
+    /// A control-flow region: its groups, and its selector or items binding.
+    Region {
+        scope: usize,
+        region: Rc<Region>,
+        groups: Vec<Group>,
+        ids: Vec<NodeId>,
+    },
+    /// A component that panicked: its error node (ADR 0023).
+    Error {
+        component: String,
+        code: &'static str,
+        message: String,
+        at: String,
+    },
+}
+
+/// A `--state` value that cannot be set: the code of the driver diagnostic and its message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+/// The reactive tree of one shell. It owns the arena and the scopes, and works through a session of the interpreter.
+pub struct Tree<'s, 'a> {
+    runtime: &'s mut Runtime<'a>,
+    program: &'a Program,
+    entries: Vec<Entry>,
+    free: Vec<Idx>,
+    scopes: Vec<ScopeData>,
+    owners: HashMap<NodeId, Owner>,
+    /// The key of the `for` item being built, if any: the instances built for it are keyed by it.
+    key_context: Option<String>,
+    root: Idx,
+    /// The panics that replaced a component by an error node, in the order they happened.
+    pub panics: Vec<Panic>,
+    /// The surfaces with damage since the last `take_damage` (ADR 0030), by surface.
+    dirty: BTreeSet<usize>,
+    /// The states that the previous generation kept (ADR 0034), until an instance of the same place takes them.
+    carried: Vec<CarriedState>,
+}
+
+impl<'s, 'a> Tree<'s, 'a> {
+    pub fn new(runtime: &'s mut Runtime<'a>, program: &'a Program) -> Self {
+        runtime.keep_changes();
+        Tree {
+            runtime,
+            program,
+            entries: Vec::new(),
+            free: Vec::new(),
+            scopes: Vec::new(),
+            owners: HashMap::new(),
+            key_context: None,
+            root: usize::MAX,
+            panics: Vec::new(),
+            dirty: BTreeSet::new(),
+            carried: Vec::new(),
+        }
+    }
+
+    /// The session of the interpreter, through which the tree reads and writes its signals.
+    fn session(&mut self) -> &mut Session<'a> {
+        self.runtime.session()
+    }
+
+    /// The session, for the reads that need no `&mut`.
+    fn session_ref(&self) -> &Session<'a> {
+        self.runtime.session_ref()
+    }
+
+    /// The runtime of the tree, on which a shell runs its loop (`Shell`, ADR 0030).
+    pub fn runtime(&mut self) -> &mut Runtime<'a> {
+        &mut *self.runtime
+    }
+
+    /// Runs the event loop until nothing is pending (a fake clock stops at its end), and settles the tree after each turn.
+    /// Returns the panics of the callbacks that ran (ADR 0025).
+    pub fn run_pending(&mut self) -> Vec<Panic> {
+        self.runtime.run_pending();
+        self.settle();
+        self.runtime.take_panics()
+    }
+
+    /// Builds the tree of the root component, with the props given (`None` for a prop left out, which takes its default).
+    pub fn build_root(&mut self, component: &Component, given: Vec<(Rc<str>, Option<Value>)>) {
+        let sources = given
+            .into_iter()
+            .filter_map(|(name, value)| value.map(|v| (name, Source::Value(v))))
+            .collect();
+        self.root = self.instance(component, sources, usize::MAX);
+        self.settle();
+    }
+
+    // ----- the arena -------------------------------------------------------------------------------------------
+
+    fn alloc(&mut self, entry: Entry) -> Idx {
+        match self.free.pop() {
+            Some(idx) => {
+                self.entries[idx] = entry;
+                idx
+            }
+            None => {
+                self.entries.push(entry);
+                self.entries.len() - 1
+            }
+        }
+    }
+
+    /// Releases signals: the session destroys them, and the tree forgets whom they belong to.
+    fn release(&mut self, ids: &[NodeId]) {
+        for id in ids {
+            self.owners.remove(id);
+        }
+        self.session().release(ids);
+    }
+
+    /// Releases the signals made since `mark`, when a build is abandoned.
+    fn release_since(&mut self, mark: usize) {
+        let ids: Vec<NodeId> = self.session().made_since(mark).into_iter().map(|(id, _)| id).collect();
+        self.release(&ids);
+    }
+
+    /// Destroys the entry at `idx` and everything below it, releasing what it owns.
+    fn destroy(&mut self, idx: Idx) {
+        let entry = std::mem::replace(&mut self.entries[idx], Entry::Free);
+        match entry {
+            Entry::Free => {
+                self.entries[idx] = Entry::Free;
+                return;
+            }
+            Entry::Element { props, children, .. } => {
+                let ids: Vec<NodeId> = props.iter().map(|(_, id)| *id).collect();
+                self.release(&ids);
+                for child in children {
+                    self.destroy(child);
+                }
+            }
+            Entry::Instance { scope } => {
+                let root = self.scopes[scope].root;
+                self.destroy(root);
+                let owned = std::mem::take(&mut self.scopes[scope].owned);
+                self.release(&owned);
+                self.session().release_owner(scope);
+                self.scopes[scope].alive = false;
+            }
+            Entry::Region { groups, ids, .. } => {
+                self.release(&ids);
+                for group in groups {
+                    self.destroy_group(group);
+                }
+            }
+            Entry::Error { .. } => {}
+        }
+        self.free.push(idx);
+    }
+
+    fn destroy_group(&mut self, group: Group) {
+        self.release(&group.owned);
+        for child in group.children {
+            self.destroy(child);
+        }
+    }
+
+    /// The signals of the subtree at `idx`: its bindings, its regions' selectors and items, the signals of the groups and
+    /// of the instances below it. The signals of a scope that are not in here are its own.
+    fn owned_by(&self, idx: Idx, out: &mut Vec<NodeId>) {
+        match &self.entries[idx] {
+            Entry::Free | Entry::Error { .. } => {}
+            Entry::Element { props, children, .. } => {
+                out.extend(props.iter().map(|(_, id)| *id));
+                for child in children {
+                    self.owned_by(*child, out);
+                }
+            }
+            Entry::Instance { scope } => {
+                out.extend(self.scopes[*scope].owned.iter().copied());
+                self.owned_by(self.scopes[*scope].root, out);
+            }
+            Entry::Region { groups, ids, .. } => {
+                out.extend(ids.iter().copied());
+                for group in groups {
+                    out.extend(group.owned.iter().copied());
+                    for child in &group.children {
+                        self.owned_by(*child, out);
+                    }
+                }
+            }
+        }
+    }
+
+    // ----- building ---------------------------------------------------------------------------------------------
+
+    /// The instance of `component` with the props of `sources`. Its body runs here, once. A panic while its props or its
+    /// body are computed replaces the instance with an error node (ADR 0023).
+    fn instance(&mut self, component: &Component, sources: Vec<(Rc<str>, Source)>, surface: usize) -> Idx {
+        let scope = self.scopes.len();
+        self.scopes.push(ScopeData {
+            component: component.name.to_string(),
+            keyed: self.key_context.clone(),
+            alive: true,
+            root: usize::MAX,
+            props: Vec::new(),
+            declared: Vec::new(),
+            owned: Vec::new(),
+            surface,
+        });
+        let mark = self.session().made_mark();
+        match self.body(component, sources, scope) {
+            Ok(root) => {
+                let mut claimed = Vec::new();
+                self.owned_by(root, &mut claimed);
+                let made: Vec<(NodeId, Option<kachel_ir::Declared>)> = self.session().made_since(mark);
+                let data = &mut self.scopes[scope];
+                data.owned = made.iter().map(|(id, _)| *id).filter(|id| !claimed.contains(id)).collect();
+                data.declared = made
+                    .iter()
+                    .filter(|(id, _)| !claimed.contains(id))
+                    .filter_map(|(id, d)| d.as_ref().map(|d| (d.name.clone(), *id, d.derived, d.schema.clone(), d.ty.clone())))
+                    .collect();
+                data.root = root;
+            }
+            Err(panic) => {
+                self.release_since(mark);
+                self.panics.push(panic.clone());
+                let at = format!("{}:{}:{}", panic.file, panic.span.start.line, panic.span.start.col);
+                let error = self.alloc(Entry::Error {
+                    component: component.name.to_string(),
+                    code: panic.code,
+                    message: panic.message.clone(),
+                    at,
+                });
+                let data = &mut self.scopes[scope];
+                data.props.clear();
+                data.declared.clear();
+                data.owned.clear();
+                data.root = error;
+            }
+        }
+        self.alloc(Entry::Instance { scope })
+    }
+
+    /// The body of an instance: its props become cells, then the body runs. Returns the root of its tree.
+    fn body(&mut self, component: &Component, mut sources: Vec<(Rc<str>, Source)>, scope: usize) -> Result<Idx, Panic> {
+        let mut record = Vec::with_capacity(component.props.len());
+        let mut props = Vec::with_capacity(component.props.len());
+        for prop in &component.props {
+            let position = sources.iter().position(|(label, _)| *label == prop.name);
+            let source = position.map(|p| sources.remove(p).1);
+            let binding = match &source {
+                Some(Source::Binding { id, owner }) => Some((*id, *owner)),
+                _ => None,
+            };
+            let value = match source {
+                Some(Source::Value(v)) => v,
+                Some(Source::Binding { id, .. }) => self.session().peek(id)?,
+                None => {
+                    let default = prop.default.expect("an omitted prop has a default");
+                    self.session().call(scope, default, Vec::new())?
+                }
+            };
+            let cell = self.session().new_cell(value);
+            if let Some((id, owner)) = binding {
+                self.owners.insert(
+                    id,
+                    Owner {
+                        scope: owner,
+                        target: Target::Sink(cell),
+                    },
+                );
+            }
+            record.push((prop.name.clone(), Value::Signal(cell)));
+            props.push((prop.name.clone(), cell));
+        }
+        record.sort_by(|a, b| a.0.cmp(&b.0));
+        self.scopes[scope].props = props;
+        let arg = Value::Record(Rc::new(record));
+        let body = self.session().call(scope, component.function, vec![arg])?;
+        self.child(&body, scope)
+    }
+
+    /// A child of an element or of a body: an element, or a region.
+    fn child(&mut self, value: &Value, scope: usize) -> Result<Idx, Panic> {
+        match value {
+            Value::Element(element) => self.element(element, scope),
+            Value::Region(region) => self.region(region, scope),
+            other => unreachable!("a child is an element or a region, found {other:?}"),
+        }
+    }
+
+    fn element(&mut self, element: &Rc<ElementValue>, scope: usize) -> Result<Idx, Panic> {
+        if let ElementKind::Component(function) = element.kind {
+            let program = self.program;
+            let def = program
+                .components
+                .iter()
+                .find(|c| c.function == function)
+                .expect("a component element names a component of the program");
+            let mut sources = Vec::with_capacity(element.props.len());
+            for (label, value) in &element.props {
+                let Value::Signal(id) = value else {
+                    unreachable!("an element prop is a binding")
+                };
+                // A prop that panics belongs to the body that set it.
+                self.session().peek(*id)?;
+                sources.push((label.clone(), Source::Binding { id: *id, owner: scope }));
+            }
+            return Ok(self.instance(def, sources, self.scopes[scope].surface));
+        }
+        let mut props = Vec::with_capacity(element.props.len());
+        for (label, value) in &element.props {
+            let Value::Signal(id) = value else {
+                unreachable!("an element prop is a binding")
+            };
+            self.session().peek(*id)?;
+            self.owners.insert(
+                *id,
+                Owner {
+                    scope,
+                    target: Target::Prop,
+                },
+            );
+            props.push((label.clone(), *id));
+        }
+        let mut children = Vec::with_capacity(element.children.len());
+        for child in &element.children {
+            children.push(self.child(child, scope)?);
+        }
+        Ok(self.alloc(Entry::Element {
+            kind: element.kind,
+            props,
+            children,
+        }))
+    }
+
+    fn region(&mut self, region: &Rc<Region>, scope: usize) -> Result<Idx, Panic> {
+        let (signal, is_select) = match &**region {
+            Region::Select { select, .. } => (*select, true),
+            Region::Each { items, .. } => (*items, false),
+        };
+        let idx = self.alloc(Entry::Region {
+            scope,
+            region: region.clone(),
+            groups: Vec::new(),
+            ids: vec![signal],
+        });
+        let target = if is_select { Target::Select(idx) } else { Target::Items(idx) };
+        self.owners.insert(signal, Owner { scope, target });
+        let built = match &**region {
+            Region::Select {
+                select,
+                branches,
+                span,
+            } => self.select_group(*select, branches, *span, scope).map(|g| vec![g]),
+            Region::Each {
+                items,
+                key,
+                body,
+                key_span,
+                span,
+                in_place,
+            } => self.each_groups(*items, key, body, *key_span, *span, scope, *in_place),
+        };
+        match built {
+            Ok(groups) => {
+                self.set_groups(idx, groups);
+                Ok(idx)
+            }
+            Err(panic) => {
+                self.entries[idx] = Entry::Free;
+                self.free.push(idx);
+                Err(panic)
+            }
+        }
+    }
+
+    /// The branch that a selector gives, built now: its key is the index, its item the value the branch binds.
+    fn select_group(&mut self, select: NodeId, branches: &[Value], span: Span, scope: usize) -> Result<Group, Panic> {
+        let (index, value) = selection(&self.session().peek(select)?);
+        self.group(&branches[index], vec![value.clone()], span, Value::Int(index as i64), value, scope)
+    }
+
+    /// The items of a `for`, each built now. Two items with the same key are E0508.
+    fn each_groups(
+        &mut self,
+        items: NodeId,
+        key: &Value,
+        body: &Value,
+        key_span: Span,
+        span: Span,
+        scope: usize,
+        in_place: bool,
+    ) -> Result<Vec<Group>, Panic> {
+        let source = self.session().peek(items)?;
+        let mut keyed: Vec<(Value, Value)> = Vec::new();
+        for item in self.session().items(&source) {
+            let k = self.session().call_closure(scope, key, vec![item.clone()], key_span)?;
+            if keyed.iter().any(|(other, _)| *other == k) {
+                return Err(self.session().duplicate_key(key, key_span));
+            }
+            keyed.push((k, item));
+        }
+        let mut groups = Vec::with_capacity(keyed.len());
+        for (k, item) in keyed {
+            groups.push(self.item_group(body, item, k, span, scope, in_place)?);
+        }
+        Ok(groups)
+    }
+
+    /// One item of a `for`: built with its key as the context of its instances.
+    fn item_group(
+        &mut self,
+        body: &Value,
+        item: Value,
+        key: Value,
+        span: Span,
+        scope: usize,
+        in_place: bool,
+    ) -> Result<Group, Panic> {
+        let shown = self.session().show(&key);
+        let saved = self.key_context.replace(shown);
+        let built = if in_place {
+            self.signal_group(body, item, key, span, scope)
+        } else {
+            self.group(body, vec![item.clone()], span, key, item, scope)
+        };
+        self.key_context = saved;
+        built
+    }
+
+    /// An item whose body reads it as a signal: its cell is made first, and the group owns it. A failure releases it.
+    fn signal_group(&mut self, body: &Value, item: Value, key: Value, span: Span, scope: usize) -> Result<Group, Panic> {
+        let mark = self.session().made_mark();
+        let cell = self.session().new_cell(item.clone());
+        match self.group(body, vec![Value::Signal(cell)], span, key, item, scope) {
+            Ok(mut group) => {
+                group.owned.push(cell);
+                group.cell = Some(cell);
+                Ok(group)
+            }
+            Err(panic) => {
+                self.release_since(mark);
+                Err(panic)
+            }
+        }
+    }
+
+    /// A group: the children that a closure gives, with the signals made for them. A failure releases what was made.
+    fn group(
+        &mut self,
+        closure: &Value,
+        args: Vec<Value>,
+        span: Span,
+        key: Value,
+        item: Value,
+        scope: usize,
+    ) -> Result<Group, Panic> {
+        let mark = self.session().made_mark();
+        let kids = match self.session().call_closure(scope, closure, args, span) {
+            Ok(kids) => kids,
+            Err(panic) => {
+                self.release_since(mark);
+                return Err(panic);
+            }
+        };
+        let Value::Array(list) = kids else {
+            unreachable!("the children of a branch or item are an array")
+        };
+        let mut children = Vec::with_capacity(list.len());
+        for child in list.iter() {
+            match self.child(child, scope) {
+                Ok(idx) => children.push(idx),
+                Err(panic) => {
+                    // The children built so far are destroyed with what they own; the rest is released below.
+                    for built in children {
+                        self.destroy(built);
+                    }
+                    self.release_since(mark);
+                    return Err(panic);
+                }
+            }
+        }
+        let mut claimed = Vec::new();
+        for child in &children {
+            self.owned_by(*child, &mut claimed);
+        }
+        let owned = self
+            .session_ref()
+            .made_since(mark)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| !claimed.contains(id))
+            .collect();
+        Ok(Group {
+            key,
+            item,
+            cell: None,
+            children,
+            owned,
+        })
+    }
+
+    // ----- settling ---------------------------------------------------------------------------------------------
+
+    /// Brings the tree up to date with the signals that changed: flushes the runtime, and applies each changed binding to
+    /// its owner, until nothing changes. A failure replaces the scope that owns the binding (ADR 0023).
+    pub fn settle(&mut self) {
+        let mut pending = self.runtime.take_changed();
+        loop {
+            let flushed = self.session().flush();
+            pending.extend(flushed);
+            if pending.is_empty() {
+                break;
+            }
+            for id in std::mem::take(&mut pending) {
+                if !self.session().is_live(id) {
+                    continue;
+                }
+                let Some(owner) = self.owners.get(&id).copied() else {
+                    continue;
+                };
+                if !self.scopes[owner.scope].alive {
+                    continue;
+                }
+                // A change in a tree damages the surface of its owner (SPEC 10.4, ADR 0030).
+                let surface = self.scopes[owner.scope].surface;
+                if surface != usize::MAX {
+                    self.dirty.insert(surface);
+                }
+                let outcome = match owner.target {
+                    Target::Prop => self.session().peek(id).map(|_| ()),
+                    Target::Sink(cell) => self.session().peek(id).map(|v| self.session().write(cell, v)),
+                    Target::Select(region) => self.rebuild_select(region),
+                    Target::Items(region) => self.reconcile(region),
+                };
+                if let Err(panic) = outcome {
+                    self.fail(owner.scope, panic);
+                }
+            }
+        }
+    }
+
+    /// The selector of an `if` or `match` changed: the branch is rebuilt if its index or its value changed.
+    fn rebuild_select(&mut self, idx: Idx) -> Result<(), Panic> {
+        let (scope, region) = self.region_of(idx);
+        let Region::Select {
+            select,
+            branches,
+            span,
+        } = &*region
+        else {
+            unreachable!("a selector belongs to a select region")
+        };
+        let (index, value) = selection(&self.session().peek(*select)?);
+        let current = match &self.entries[idx] {
+            Entry::Region { groups, .. } => groups.first().map(|g| (g.key.clone(), g.item.clone())),
+            _ => unreachable!("a region entry"),
+        };
+        if current == Some((Value::Int(index as i64), value.clone())) {
+            return Ok(());
+        }
+        let old = self.take_groups(idx);
+        for group in old {
+            self.destroy_group(group);
+        }
+        let group = self.group(&branches[index], vec![value.clone()], *span, Value::Int(index as i64), value, scope)?;
+        self.set_groups(idx, vec![group]);
+        Ok(())
+    }
+
+    /// The items of a `for` changed: the items keep their instance when their key and value are equal, a new key is built,
+    /// and a key that is gone is destroyed (SPEC 10.2).
+    fn reconcile(&mut self, idx: Idx) -> Result<(), Panic> {
+        let (scope, region) = self.region_of(idx);
+        let Region::Each {
+            items,
+            key,
+            body,
+            key_span,
+            span,
+            in_place,
+        } = &*region
+        else {
+            unreachable!("an items binding belongs to a for region")
+        };
+        let source = self.session().peek(*items)?;
+        let mut keyed: Vec<(Value, Value)> = Vec::new();
+        for item in self.session().items(&source) {
+            let k = self.session().call_closure(scope, key, vec![item.clone()], *key_span)?;
+            if keyed.iter().any(|(other, _)| *other == k) {
+                let panic = self.session().duplicate_key(key, *key_span);
+                return Err(panic);
+            }
+            keyed.push((k, item));
+        }
+        let mut old: Vec<Option<Group>> = self.take_groups(idx).into_iter().map(Some).collect();
+        let mut groups: Vec<Group> = Vec::with_capacity(keyed.len());
+        for (k, item) in keyed {
+            let found = old
+                .iter()
+                .position(|g| g.as_ref().is_some_and(|g| g.key == k));
+            if let Some(p) = found {
+                let mut kept = old[p].take().expect("the group is there");
+                if kept.item == item {
+                    groups.push(kept);
+                    continue;
+                }
+                // The key is kept and the item changed: an item read as a signal is updated, so its instance stays.
+                if let Some(cell) = kept.cell {
+                    self.session().write(cell, item.clone());
+                    kept.item = item;
+                    groups.push(kept);
+                    continue;
+                }
+                self.destroy_group(kept);
+            }
+            match self.item_group(body, item, k, *span, scope, *in_place) {
+                Ok(group) => groups.push(group),
+                Err(panic) => {
+                    // Keep what is built, so that the failing scope releases it with its tree.
+                    let mut rest: Vec<Group> = groups;
+                    rest.extend(old.into_iter().flatten());
+                    self.set_groups(idx, rest);
+                    return Err(panic);
+                }
+            }
+        }
+        for group in old.into_iter().flatten() {
+            self.destroy_group(group);
+        }
+        self.set_groups(idx, groups);
+        Ok(())
+    }
+
+    fn region_of(&self, idx: Idx) -> (usize, Rc<Region>) {
+        match &self.entries[idx] {
+            Entry::Region { scope, region, .. } => (*scope, region.clone()),
+            _ => unreachable!("a region entry"),
+        }
+    }
+
+    fn take_groups(&mut self, idx: Idx) -> Vec<Group> {
+        match &mut self.entries[idx] {
+            Entry::Region { groups, .. } => std::mem::take(groups),
+            _ => unreachable!("a region entry"),
+        }
+    }
+
+    fn set_groups(&mut self, idx: Idx, new: Vec<Group>) {
+        if let Entry::Region { groups, .. } = &mut self.entries[idx] {
+            *groups = new;
+        }
+    }
+
+    /// A component panicked: its tree is replaced by an error node (ADR 0023). The bindings, memos and regions that the
+    /// scope owns go with its tree, so that none of them writes a signal of a destroyed child. Its cells (its props and its
+    /// `state`) stay until it is destroyed.
+    fn fail(&mut self, scope: usize, panic: Panic) {
+        if !self.scopes[scope].alive {
+            return;
+        }
+        self.panics.push(panic.clone());
+        let old = self.scopes[scope].root;
+        self.destroy(old);
+        let data = &mut self.scopes[scope];
+        data.declared.retain(|declared| !declared.2);
+        let mut cells: Vec<NodeId> = data.props.iter().map(|(_, id)| *id).collect();
+        cells.extend(data.declared.iter().map(|declared| declared.1));
+        let owned = std::mem::take(&mut data.owned);
+        let (kept, gone): (Vec<NodeId>, Vec<NodeId>) = owned.into_iter().partition(|id| cells.contains(id));
+        data.owned = kept;
+        self.release(&gone);
+        let at = format!("{}:{}:{}", panic.file, panic.span.start.line, panic.span.start.col);
+        let root = self.alloc(Entry::Error {
+            component: self.scopes[scope].component.clone(),
+            code: panic.code,
+            message: panic.message.clone(),
+            at,
+        });
+        self.scopes[scope].root = root;
+    }
+
+    // ----- paths, scene and state ------------------------------------------------------------------------------
+
+    /// The child instances directly below the tree at `idx`, in order (not the instances below them).
+    fn child_scopes(&self, idx: Idx, out: &mut Vec<usize>) {
+        match &self.entries[idx] {
+            Entry::Free | Entry::Error { .. } => {}
+            Entry::Element { children, .. } => {
+                for child in children {
+                    self.child_scopes(*child, out);
+                }
+            }
+            Entry::Instance { scope } => out.push(*scope),
+            Entry::Region { groups, .. } => {
+                for group in groups {
+                    for child in &group.children {
+                        self.child_scopes(*child, out);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The path of every live instance: the names from the root, with `[key]` for an instance built by a `for`, or
+    /// `[i]` (0-based) when its parent has several instances of its name (SPEC 10.2).
+    /// The scopes at the top of the paths of a tree whose root is `idx`: the instance itself, or the instances directly below
+    /// an element root (a bar whose root is `Row { Bar {} }`, ADR 0030).
+    fn root_scopes(&self, idx: Idx, out: &mut Vec<usize>) {
+        match self.entries.get(idx) {
+            Some(Entry::Instance { scope }) => out.push(*scope),
+            Some(_) => self.child_scopes(idx, out),
+            None => {}
+        }
+    }
+
+    fn paths(&self) -> Vec<String> {
+        let mut paths = vec![String::new(); self.scopes.len()];
+        // The roots: the tree of `build_root`, and the root of each open surface (ADR 0030).
+        let mut roots: Vec<usize> = Vec::new();
+        self.root_scopes(self.root, &mut roots);
+        for (scope, data) in self.scopes.iter().enumerate() {
+            if data.alive && data.surface == scope {
+                self.root_scopes(data.root, &mut roots);
+            }
+        }
+        for scope in roots {
+            self.assign_paths(scope, self.scopes[scope].component.clone(), &mut paths);
+        }
+        paths
+    }
+
+    fn assign_paths(&self, scope: usize, path: String, paths: &mut Vec<String>) {
+        paths[scope] = path.clone();
+        let mut kids = Vec::new();
+        self.child_scopes(self.scopes[scope].root, &mut kids);
+        for &kid in &kids {
+            let name = &self.scopes[kid].component;
+            let same: Vec<usize> = kids
+                .iter()
+                .copied()
+                .filter(|o| self.scopes[*o].component == *name)
+                .collect();
+            let suffix = match &self.scopes[kid].keyed {
+                Some(key) => format!("[{key}]"),
+                None if same.len() > 1 => format!("[{}]", same.iter().position(|o| *o == kid).unwrap_or(0)),
+                None => String::new(),
+            };
+            self.assign_paths(kid, format!("{path}/{name}{suffix}"), paths);
+        }
+    }
+
+    /// The name of each signal the scene shows: `state P.x`, `derived P.x` and `prop P.label`, for the live scopes.
+    fn signal_names(&self, paths: &[String]) -> HashMap<NodeId, String> {
+        let mut names = HashMap::new();
+        for (scope, data) in self.scopes.iter().enumerate() {
+            if !data.alive || paths[scope].is_empty() {
+                continue;
+            }
+            let path = &paths[scope];
+            for (name, id, derived, _, _) in &data.declared {
+                let kind = if *derived { "derived" } else { "state" };
+                names.insert(*id, format!("{kind} {path}.{name}"));
+            }
+            for (label, id) in &data.props {
+                names.insert(*id, format!("prop {path}.{label}"));
+            }
+        }
+        for (id, owner, name) in self.session_ref().sources() {
+            if owner < self.scopes.len() && self.scopes[owner].alive && !paths[owner].is_empty() {
+                names.insert(id, name);
+            }
+        }
+        names
+    }
+
+    /// Adds the surface of a `shell.bar` whose root is `element` (ADR 0030). The root is built in a scope of its own, which
+    /// owns the signals of the element. The surface has damage at once. Returns the surface: the index of its scope.
+    pub fn add_surface(&mut self, element: &Rc<ElementValue>) -> usize {
+        let surface = self.scopes.len();
+        self.scopes.push(ScopeData {
+            component: String::new(),
+            keyed: None,
+            alive: true,
+            root: usize::MAX,
+            props: Vec::new(),
+            declared: Vec::new(),
+            owned: Vec::new(),
+            surface,
+        });
+        let root = match self.element(element, surface) {
+            Ok(root) => root,
+            Err(panic) => {
+                self.panics.push(panic.clone());
+                let component = match element.kind {
+                    ElementKind::Component(function) => self
+                        .program
+                        .components
+                        .iter()
+                        .find(|c| c.function == function)
+                        .map_or_else(|| "Element".to_string(), |c| c.name.clone()),
+                    _ => "Element".to_string(),
+                };
+                let at = format!("{}:{}:{}", panic.file, panic.span.start.line, panic.span.start.col);
+                self.alloc(Entry::Error {
+                    component,
+                    code: panic.code,
+                    message: panic.message.clone(),
+                    at,
+                })
+            }
+        };
+        self.scopes[surface].root = root;
+        self.carry_into(surface);
+        self.dirty.insert(surface);
+        surface
+    }
+
+    /// Sets the states that the previous generation kept: the instances built from now on take the ones of their place
+    /// (ADR 0034).
+    pub fn adopt(&mut self, states: Vec<CarriedState>) {
+        self.carried = states;
+    }
+
+    /// The states of the instances of the tree, in JSON, for the next generation (ADR 0034): the states with a JSON form,
+    /// and those that no instance has taken yet.
+    pub fn carry_out(&self) -> Vec<CarriedState> {
+        let paths = self.paths();
+        let mut out = Vec::new();
+        for (scope, data) in self.scopes.iter().enumerate() {
+            if !data.alive || paths[scope].is_empty() {
+                continue;
+            }
+            for (name, id, derived, schema, ty) in &data.declared {
+                let (false, Some(_), Some(ty)) = (*derived, schema, ty) else {
+                    continue;
+                };
+                let Ok(value) = self.session_ref().peek(*id) else {
+                    continue;
+                };
+                out.push(CarriedState {
+                    path: paths[scope].clone(),
+                    component: data.component.clone(),
+                    name: name.to_string(),
+                    ty: ty.clone(),
+                    value: kachel_ir::to_json_value(self.program, &value),
+                });
+            }
+        }
+        out.extend(self.carried.iter().cloned());
+        out
+    }
+
+    /// Gives the states the previous generation kept to the instances built from `from` on: a state is taken by the
+    /// instance at the same path, of the same component, with the same name and printed type (ADR 0034). Its value is
+    /// decoded with the new schema; a value that does not decode leaves the initializer.
+    fn carry_into(&mut self, from: usize) {
+        if self.carried.is_empty() {
+            return;
+        }
+        let paths = self.paths();
+        for scope in from..self.scopes.len() {
+            if !self.scopes[scope].alive || paths[scope].is_empty() {
+                continue;
+            }
+            let component = self.scopes[scope].component.clone();
+            let declared = self.scopes[scope].declared.clone();
+            for (name, id, derived, schema, ty) in declared {
+                let (false, Some(schema), Some(ty)) = (derived, schema, ty) else {
+                    continue;
+                };
+                let at = self.carried.iter().position(|c| {
+                    c.path == paths[scope] && c.component == component && c.name.as_str() == &*name && c.ty == ty
+                });
+                let Some(at) = at else {
+                    continue;
+                };
+                let kept = self.carried.remove(at);
+                if let Ok(value) = kachel_ir::decode_value(self.program, &schema, &kept.value.to_string()) {
+                    self.session().write(id, value);
+                }
+            }
+        }
+    }
+
+    /// Removes a surface: its tree is destroyed and the signals it owns are released (ADR 0030).
+    pub fn remove_surface(&mut self, surface: usize) {
+        let root = self.scopes[surface].root;
+        if root != usize::MAX {
+            self.destroy(root);
+        }
+        self.session().release_owner(surface);
+        self.scopes[surface].alive = false;
+        self.dirty.remove(&surface);
+    }
+
+    /// The surfaces that have damage since the last call, in order (SPEC 10.4): a binding of their tree changed, or they
+    /// were just added.
+    pub fn take_damage(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.dirty).into_iter().collect()
+    }
+
+    /// Damages the surface `surface` again: its backend could not take the frame yet (ADR 0032).
+    pub fn damage(&mut self, surface: usize) {
+        self.dirty.insert(surface);
+    }
+
+    /// The tree of a surface as the layout and the painter see it (see `snapshot`).
+    pub fn surface_snapshot(&self, surface: usize) -> Node {
+        let paths = self.paths();
+        let names = self.signal_names(&paths);
+        let mut out = Vec::new();
+        self.nodes(self.scopes[surface].root, &paths, &names, &mut out);
+        out.pop().expect("a surface has one root node")
+    }
+
+    /// The tree as the layout and the painter see it: values read now, regions expanded.
+    pub fn snapshot(&self) -> Node {
+        let paths = self.paths();
+        let names = self.signal_names(&paths);
+        let mut out = Vec::new();
+        self.nodes(self.root, &paths, &names, &mut out);
+        out.pop().expect("the root is one node")
+    }
+
+    fn nodes(&self, idx: Idx, paths: &[String], names: &HashMap<NodeId, String>, out: &mut Vec<Node>) {
+        match &self.entries[idx] {
+            Entry::Free => {}
+            Entry::Element {
+                kind, props, children, ..
+            } => {
+                let values: Vec<(Rc<str>, Value)> = props
+                    .iter()
+                    .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or(Value::Unit)))
+                    .collect();
+                let mut kids = Vec::new();
+                for child in children {
+                    self.nodes(*child, paths, names, &mut kids);
+                }
+                out.push(Node {
+                    kind: builtin_kind(*kind, &values),
+                    deps: self.deps_of(props, names),
+                    props: values,
+                    children: kids,
+                    bounds: Bounds::default(),
+                });
+            }
+            Entry::Instance { scope } => {
+                let data = &self.scopes[*scope];
+                let path = paths[*scope].clone();
+                let values: Vec<(Rc<str>, Value)> = data
+                    .props
+                    .iter()
+                    .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or(Value::Unit)))
+                    .collect();
+                let signals = |derived: bool| -> Vec<(Rc<str>, Value)> {
+                    data.declared
+                        .iter()
+                        .filter(|(_, _, d, _, _)| *d == derived)
+                        .filter_map(|(name, id, _, _, _)| self.session_ref().peek(*id).ok().map(|v| (name.clone(), v)))
+                        .collect()
+                };
+                let state = signals(false);
+                let derived = signals(true);
+                let mut kids = Vec::new();
+                self.nodes(data.root, paths, names, &mut kids);
+                out.push(Node {
+                    kind: Kind::Component {
+                        scope: NodeScope {
+                            id: *scope,
+                            component: data.component.clone(),
+                            path,
+                            state,
+                            derived,
+                        },
+                    },
+                    deps: Vec::new(),
+                    props: values,
+                    children: kids,
+                    bounds: Bounds::default(),
+                });
+            }
+            Entry::Region { groups, .. } => {
+                for group in groups {
+                    for child in &group.children {
+                        self.nodes(*child, paths, names, out);
+                    }
+                }
+            }
+            Entry::Error {
+                component,
+                code,
+                message,
+                at,
+            } => {
+                out.push(Node {
+                    kind: Kind::Error {
+                        component: component.clone(),
+                        code,
+                        message: message.clone(),
+                        at: at.clone(),
+                    },
+                    deps: Vec::new(),
+                    props: Vec::new(),
+                    children: Vec::new(),
+                    bounds: Bounds::default(),
+                });
+            }
+        }
+    }
+
+    /// The current dependencies of each bound prop that has one, by the names of the signals they read.
+    fn deps_of(&self, props: &[(Rc<str>, NodeId)], names: &HashMap<NodeId, String>) -> Vec<(Rc<str>, Vec<String>)> {
+        props
+            .iter()
+            .filter_map(|(label, id)| {
+                let deps: Vec<String> = self
+                    .session_ref()
+                    .deps(*id)
+                    .into_iter()
+                    .filter_map(|d| names.get(&d).cloned())
+                    .collect();
+                (!deps.is_empty()).then(|| (label.clone(), deps))
+            })
+            .collect()
+    }
+
+    /// The number of timers the event loop has pending for this tree's sources (SPEC 9.1).
+    pub fn pending_timers(&self) -> usize {
+        self.session_ref().pending_timers()
+    }
+
+    /// The number of open processes of the program (SPEC 9.3).
+    pub fn open_procs(&self) -> usize {
+        self.session_ref().open_procs()
+    }
+
+    /// The scope of the instance at `path` (E0007 if there is none).
+    fn scope_at(&self, path: &str) -> Result<usize, StateError> {
+        let paths = self.paths();
+        paths
+            .iter()
+            .position(|p| p == path && !p.is_empty())
+            .ok_or_else(|| StateError {
+                code: "E0007",
+                message: format!("no component at `{path}`"),
+            })
+    }
+
+    /// The `state` and the `derived` values of the instance at `path`, by name (`state.get`, ADR 0031).
+    pub fn state_of(&self, path: &str) -> Result<(NamedValues, NamedValues), StateError> {
+        let scope = self.scope_at(path)?;
+        let data = &self.scopes[scope];
+        let values = |derived: bool| -> NamedValues {
+            data.declared
+                .iter()
+                .filter(|(_, _, d, _, _)| *d == derived)
+                .filter_map(|(name, id, _, _, _)| self.session_ref().peek(*id).ok().map(|v| (name.clone(), v)))
+                .collect()
+        };
+        Ok((values(false), values(true)))
+    }
+
+    /// Sets the `state` named `name` of the instance at `path` from the JSON text `json` (`--state`, SPEC 10.2), and
+    /// settles the tree.
+    pub fn set_state(&mut self, path: &str, name: &str, json: &str) -> Result<(), StateError> {
+        let scope = self.scope_at(path)?;
+        let declared = self.scopes[scope]
+            .declared
+            .iter()
+            .find(|(n, _, _, _, _)| &**n == name)
+            .cloned();
+        let (id, schema) = match declared {
+            Some((_, id, false, Some(schema), _)) => (id, schema),
+            Some((_, _, false, None, _)) => {
+                return Err(StateError {
+                    code: "E0008",
+                    message: format!("the state `{name}` of `{path}` has no JSON form"),
+                })
+            }
+            _ => {
+                return Err(StateError {
+                    code: "E0008",
+                    message: format!("no state `{name}` in `{path}`"),
+                })
+            }
+        };
+        let value = kachel_ir::decode_value(self.program, &schema, json).map_err(|message| StateError {
+            code: "E0006",
+            message: format!("`{path}.{name}`: {message}"),
+        })?;
+        self.session().write(id, value);
+        self.settle();
+        Ok(())
+    }
+}
+
+/// The index and value of a region's selection: the pair `(index, value)` the selector gives.
+fn selection(pair: &Value) -> (usize, Value) {
+    let Value::Tuple(items) = pair else {
+        unreachable!("a selector gives a pair")
+    };
+    let Value::Int(index) = items[0] else {
+        unreachable!("the index is an int")
+    };
+    (index as usize, items[1].clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kachel_ir::{Clock, Fake, Runtime};
+    use kachel_sema::{analyze, Arg};
+
+    /// A `for` whose items change: the item with a kept key keeps its instance and its signal, and only the bindings that
+    /// read a changed item run again (ADR 0028).
+    const PROGRAM: &str = r#"fn label(v: int): string
+  print("label")
+  show(v)
+end
+
+component Host()
+  state rows = [{id = 1, v = 10}, {id = 2, v = 20}]
+  Column {
+    for row in rows key row.id do
+      Text { text = label(row.v) }
+    end,
+  }
+end
+"#;
+
+    /// The cells of the items of the one `for` region of the tree, in order.
+    fn item_cells(tree: &Tree) -> Vec<Option<NodeId>> {
+        for entry in &tree.entries {
+            if let Entry::Region { groups, .. } = entry {
+                return groups.iter().map(|g| g.cell).collect();
+            }
+        }
+        panic!("the tree has a for region");
+    }
+
+    #[test]
+    fn a_changed_item_with_a_kept_key_keeps_its_instance() {
+        let dir = std::env::temp_dir().join(format!("kachel-for-items-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        std::fs::write(&file, PROGRAM).expect("the program is written");
+        let analysis = analyze(&[Arg {
+            display: "main.kl".into(),
+            path: file,
+        }])
+        .expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = kachel_ir::lower(&analysis);
+        let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
+        let clock = Clock::Fake(Fake {
+            start: 0,
+            until: 60_000,
+            zone: None,
+        });
+        let mut out: Vec<u8> = Vec::new();
+        let (before, after) = {
+            let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
+            let mut tree = Tree::new(&mut runtime, &program);
+            tree.build_root(host, Vec::new());
+            let before = item_cells(&tree);
+            tree.set_state("Host", "rows", r#"[{"id":1,"v":10},{"id":2,"v":99}]"#)
+                .expect("the state is set");
+            (before, item_cells(&tree))
+        };
+        assert_eq!(before.len(), 2);
+        assert_eq!(before, after, "both keys are kept, so both items keep their cells");
+        // Two bindings ran when the tree was built; after the change only the binding of the changed item ran again.
+        assert_eq!(String::from_utf8(out).expect("utf-8"), "label\nlabel\nlabel\n");
+    }
+
+    /// A parent whose `Text` fails when `n` is 2, and whose child takes its prop `v` from `n` through `trace`, which prints.
+    const FAILING_PROGRAM: &str = r#"fn trace(v: int): int
+  print("trace")
+  v
+end
+
+fn bad(v: int): string
+  if v == 2 then panic("two") else show(v) end
+end
+
+component Child({v = 0})
+  Text { text = show(v) }
+end
+
+component Host()
+  state n = 0
+  Column {
+    Child { v = trace(n) },
+    Text { text = bad(n) },
+  }
+end
+"#;
+
+    /// A writer that keeps what the program prints, readable while the runtime holds it.
+    struct Shared(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+    impl std::io::Write for Shared {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failed_scope_releases_the_bindings_of_its_children() {
+        let dir = std::env::temp_dir().join(format!("kachel-failed-scope-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        std::fs::write(&file, FAILING_PROGRAM).expect("the program is written");
+        let analysis = analyze(&[Arg {
+            display: "main.kl".into(),
+            path: file,
+        }])
+        .expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = kachel_ir::lower(&analysis);
+        let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
+        let clock = Clock::Fake(Fake {
+            start: 0,
+            until: 60_000,
+            zone: None,
+        });
+        let printed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut sink = Shared(std::rc::Rc::clone(&printed));
+        let mut runtime = Runtime::new(&program, &mut sink, clock).expect("a runtime");
+        let mut tree = Tree::new(&mut runtime, &program);
+        tree.build_root(host, Vec::new());
+        tree.set_state("Host", "n", "2").expect("the state is set");
+        assert_eq!(tree.panics.len(), 1, "the change makes the bar of Host fail");
+        let before = printed.borrow().len();
+        tree.set_state("Host", "n", "3").expect("the state is set again");
+        assert_eq!(printed.borrow().len(), before, "the binding of the failed scope's child does not run again");
+        assert_eq!(tree.panics.len(), 1, "no further panic");
+    }
+
+    /// A `for` whose group has two children: the first is built, the second fails when its prop is computed.
+    const FAILING_GROUP_PROGRAM: &str = r#"fn boom(v: int): string
+  if v == 2 then panic("boom") else show(v) end
+end
+
+component Good()
+  Text { text = "good" }
+end
+
+component Host()
+  Column {
+    for n in [2] key n do
+      Good {},
+      Text { text = boom(n) },
+    end,
+  }
+end
+"#;
+
+    #[test]
+    fn a_group_whose_later_child_fails_destroys_the_children_it_built() {
+        let dir = std::env::temp_dir().join(format!("kachel-failed-group-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        std::fs::write(&file, FAILING_GROUP_PROGRAM).expect("the program is written");
+        let analysis = analyze(&[Arg {
+            display: "main.kl".into(),
+            path: file,
+        }])
+        .expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = kachel_ir::lower(&analysis);
+        let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
+        let clock = Clock::Fake(Fake {
+            start: 0,
+            until: 60_000,
+            zone: None,
+        });
+        let mut out: Vec<u8> = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
+        let mut tree = Tree::new(&mut runtime, &program);
+        tree.build_root(host, Vec::new());
+        assert_eq!(tree.panics.len(), 1, "the group fails once");
+        let live = tree.scopes.iter().filter(|scope| scope.alive).count();
+        assert_eq!(live, 1, "only Host is alive: the Good built before the failure is destroyed");
+    }
+}

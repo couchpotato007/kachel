@@ -1,0 +1,13 @@
+component Set()
+  Column { spacing = 8px, padding = 10px, align = Center,
+    Text { text = "Text", color = #ebcb8b, size = 20px },
+    Row { spacing = 6px, padding = 4px, align = End,
+      Button { text = "active", active = true, on_click = fn() () end, background = #3b4252, active_background = #88c0d0, padding = 6px, radius = 6px, size = 16px },
+      Button { text = "idle", radius = 0px },
+    },
+    Box { padding = 6px, background = #434c5e, radius = 10px, align = End, width = 160px,
+      Text { text = "boxed" },
+      Text { text = "below" },
+    },
+  }
+end

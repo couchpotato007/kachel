@@ -1,0 +1,1 @@
+main.kl:1:1: error[E0010]: `--size` needs two positive numbers, found 0x30

@@ -1,0 +1,6 @@
+component Bad()
+  state n = 0
+  let bump = fn() n = n + 1 end
+  derived d = bump()
+  Text { text = "{d}" }
+end

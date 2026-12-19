@@ -1,0 +1,82 @@
+{
+  "size": {
+    "w": 200,
+    "h": 40
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Greeting",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 200.0,
+      "h": 40.0
+    },
+    "props": {
+      "name": "world"
+    },
+    "children": [
+      {
+        "type": "Row",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 200.0,
+          "h": 40.0
+        },
+        "props": {
+          "align": "Center",
+          "padding": 0.0,
+          "spacing": 6.0
+        },
+        "children": [
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 11.0,
+              "w": 35.0,
+              "h": 18.0
+            },
+            "props": {
+              "color": "#ffffffff",
+              "size": 14.0,
+              "text": "Hello"
+            },
+            "children": [],
+            "bindings": {}
+          },
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 41.0,
+              "y": 11.0,
+              "w": 39.0,
+              "h": 18.0
+            },
+            "props": {
+              "color": "#ff0000ff",
+              "size": 14.0,
+              "text": "world"
+            },
+            "children": [],
+            "bindings": {
+              "text": [
+                "prop Greeting.name"
+              ]
+            }
+          }
+        ],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Greeting",
+    "state": {},
+    "derived": {}
+  }
+}
