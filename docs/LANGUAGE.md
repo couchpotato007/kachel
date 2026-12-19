@@ -1204,7 +1204,10 @@ end
 0
 ```
 
-Without a backend the sources are empty and the actions do nothing, with the warning W0002; the real backend is ticket #27.
+Without `--fake niri=FILE` the state comes from the niri socket `$NIRI_SOCKET` (ADR 0029): its event stream, and actions on a
+connection of their own. Without that variable there is no backend (W0002): the sources are empty and the actions do nothing.
+A lost or missing connection is reported once (W0004) and retried after 1s, doubling to 30s. A refused action is W0005; a line
+that cannot be used is skipped with W0006.
 `--fake niri=FILE` (for `run` and `render`) gives the state of a file with niri's JSON shapes: `outputs` (by name),
 `workspaces`, `windows`, and `events` as `{"after_ms": N, "event": ...}`, which arrive on the loop's clock. An event for
 an unknown id is ignored with W0003. Actions are applied as niri applies them and recorded with `--fake-log FILE`, one

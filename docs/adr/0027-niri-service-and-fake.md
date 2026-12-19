@@ -21,10 +21,10 @@ service layer must take the real backend (#27) and later services in the same wa
    by name. Every source is computed from that state: a list of records, sorted (outputs by name, workspaces by output,
    index and id with no output first, windows by id), or an `Option` for the focused window. An event of the stream is
    applied with niri-ipc's own `apply`, so the real backend and the fake share the code that changes the state.
-4. **Backend at startup.** `--fake niri=FILE` gives the fake; without it there is no backend, and the sources are empty
-   lists (and `None`), and the actions do nothing, with the warning W0002 printed once. The real backend (#27) is a second
-   choice here. The work order asked for a backend trait with `snapshot`, `apply_event` and `do_action`; there is only
-   one service and one backend, so the trait is not written yet. #27 extracts it when there are two backends.
+4. **Backend.** `--fake niri=FILE` gives the fake. Without it the socket backend reads `$NIRI_SOCKET` (ADR 0029). Without
+   that variable there is no backend: the sources are empty lists (and `None`), and the actions do nothing, with the
+   warning W0002 printed once. The backend is a trait since #27 (ADR 0029), with the fake and the socket as its two
+   implementations.
 5. **Actions.** `niri.focus_workspace(id)` and `niri.focus_window(id)` are public intrinsics (`fn(int) -> ()`), not in a
    binding (E0510). The service records the action and returns the events niri reports for it: `WorkspaceActivated` for a
    known workspace, `WindowFocusChanged` for a known window. The loop delivers them at delay zero, so a source changes at
@@ -49,7 +49,7 @@ service layer must take the real backend (#27) and later services in the same wa
     the `u64` of niri is `int` without loss below 2^63.
 
 ## Deviations
-- No backend trait yet (see 4).
+- The backend trait came with the socket backend, not with the fake (see 4 and ADR 0029).
 - A scripted event for an unknown id is dropped with a warning, not an error: a run does not stop on an event the fake
   does not model.
 - `--advance` without a `time` fake starts the clock at 0 (the epoch), so that the scene does not depend on the wall clock.

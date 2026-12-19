@@ -200,7 +200,7 @@ fn open(path: &Path, sched: &mut Sched) -> Result<(), String> {
     sched
         .handle
         .insert_source(Generic::new(stream, Interest::READ, Mode::Level), move |_, stream, _| {
-            Ok(read_events(&**stream, &pending, &queue))
+            Ok(read_events(stream, &pending, &queue))
         })
         .map_err(|e| format!("cannot watch the connection to $NIRI_SOCKET ({}): {}", path.display(), e.error))?;
     Ok(())
