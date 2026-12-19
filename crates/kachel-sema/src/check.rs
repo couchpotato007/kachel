@@ -1563,12 +1563,15 @@ impl<'a> Checker<'a> {
             Some((span, desc)) => vec![(span.clone(), format!("{e} expected because of {desc}"))],
             None => vec![],
         };
-        // The origin chain of both sides, nearest first: where the conflicting types came from.
+        // The origin chain of both sides, nearest first, at most four labels: where the conflicting
+        // types came from. The direct labels above are kept as they are.
+        let mut chained = 0;
         for list in [self.chain(expected), self.chain(found), self.chain(a), self.chain(b)] {
             for label in list {
                 let known = labels.iter().any(|l| l.0 == label.0);
-                if !known && labels.len() < 5 {
+                if !known && chained < 4 {
                     labels.push(label);
+                    chained += 1;
                 }
             }
         }
