@@ -708,18 +708,20 @@ impl<'a> Machine<'a> {
         };
         Ok({
                 let source = self.eval(iter, locals)?;
-                let count = match &source {
-                    Value::Array(items) => items.len(),
-                    Value::Range(a, b) => (b - a).max(0) as usize,
-                    Value::Map(entries) => entries.len(),
+                // The length of a range can be 2^64 - 1 (`range(i64::MIN, i64::MAX)`), so it is counted in i128.
+                let count: u64 = match &source {
+                    Value::Array(items) => items.len() as u64,
+                    Value::Range(a, b) => (i128::from(*b) - i128::from(*a)).clamp(0, i128::from(u64::MAX)) as u64,
+                    Value::Map(entries) => entries.len() as u64,
                     other => unreachable!("sema checks that a for loop iterates, found {other:?}"),
                 };
                 for n in 0..count {
                     let item = match &source {
-                        Value::Array(items) => items[n].clone(),
-                        Value::Range(a, _) => Value::Int(a + n as i64),
+                        Value::Array(items) => items[n as usize].clone(),
+                        // `a + n` is below `b`, so it fits i64; wrapping gives it exactly for n above i64::MAX.
+                        Value::Range(a, _) => Value::Int(a.wrapping_add(n as i64)),
                         Value::Map(entries) => {
-                            let (k, v) = entries.get_index(n).expect("n is below the length");
+                            let (k, v) = entries.get_index(n as usize).expect("n is below the length");
                             Value::Tuple(Rc::from(vec![k.0.clone(), v.clone()]))
                         }
                         _ => unreachable!("checked above"),
