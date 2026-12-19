@@ -15,7 +15,10 @@ the effort goes into services, i.e. the connections to niri, D-Bus, PipeWire, CL
   `.scratch/*.md` (names, notes, research) are German.
 - Make design decisions yourself and record them as ADRs with `Status: proposed (decided by Claude, for review)`
   instead of stopping to ask. Decisions the user made are `accepted (decided by the user)`.
-- Subagents run on Haiku only (the user's global CLAUDE.md): give them precise work orders and check their reports.
+- **Only Haiku agents may be used.** Every subagent runs on Haiku (`model: "haiku"` on every Agent call,
+  `claude --model haiku` for Claude instances, the same for agents a skill starts). A skill that forks itself or starts
+  agents that cannot be set to Haiku (e.g. `code-review`): ask the user first and offer to do the work inline or in a
+  Haiku agent. Haiku does the legwork, not the decisions: give it a precise work order and check its report.
 
 ## Development
 - Toolchain only via the flake: `nix develop -c cargo test` (the flake is created in the first M1 ticket).
