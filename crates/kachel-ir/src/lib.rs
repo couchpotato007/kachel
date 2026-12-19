@@ -4,6 +4,7 @@ mod event;
 mod interp;
 mod json;
 mod lower;
+mod natives;
 mod niri;
 mod niri_socket;
 mod proc;

@@ -230,7 +230,7 @@ pub struct Frame {
 }
 
 /// Non-local exits while evaluating: a `return` unwinding to its function, or a panic.
-enum Flow {
+pub(crate) enum Flow {
     Return(Value),
     /// `break` and `continue` unwind to the innermost loop. Sema keeps them inside a loop body.
     Break,
@@ -247,8 +247,8 @@ enum Step {
     Index(i64),
 }
 
-struct Machine<'a> {
-    program: &'a Program,
+pub(crate) struct Machine<'a> {
+    pub(crate) program: &'a Program,
     out: &'a mut dyn Write,
     globals: Vec<Option<Value>>,
     /// The functions being run, innermost last.
@@ -316,6 +316,7 @@ pub struct Session<'a> {
 impl<'a> Session<'a> {
     /// Sets the top-level lets, in initialisation order, on the event loop `sched`.
     pub(crate) fn new(program: &'a Program, out: &'a mut dyn Write, sched: Rc<RefCell<Sched>>) -> Result<Session<'a>, Panic> {
+        crate::rt_conv::install(program);
         let mut machine = Machine {
             signals: Signals::new(),
             made: Vec::new(),
@@ -601,7 +602,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Calls function `id`; `closure` is its environment when it is a lambda.
-    fn invoke(
+    pub(crate) fn invoke(
         &mut self,
         id: FnId,
         args: Vec<Value>,
@@ -667,7 +668,7 @@ impl<'a> Machine<'a> {
     }
 
     /// A panic in the current function, at `span`. Frame 0 of the stack.
-    fn fail(&self, code: &'static str, message: &str, span: Span) -> Flow {
+    pub(crate) fn fail(&self, code: &'static str, message: &str, span: Span) -> Flow {
         let id = *self.stack.last().expect("code runs inside a function");
         let function = &self.program.functions[id];
         Flow::Panic(Box::new(Panic {
@@ -1400,13 +1401,11 @@ impl<'a> Machine<'a> {
 
     /// A built-in call. Sema has checked the arity and the argument type.
     fn builtin(&mut self, b: Builtin, mut args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
+        if let (Some(native), Some((params, ret))) = (kachel_rt::natives::builtin_fn(b), crate::natives::builtin_signature(b)) {
+            let sig = crate::natives::Signature { params: &params, ret: &ret };
+            return crate::natives::call(self, native, sig, args, span);
+        }
         match b {
-            Builtin::Len => {
-                let Value::Array(items) = &args[0] else {
-                    unreachable!("sema checks that len takes an array")
-                };
-                return Ok(Value::Int(items.len() as i64));
-            }
             Builtin::Append => {
                 let item = args.pop().expect("two arguments");
                 let Some(Value::Array(mut items)) = args.pop() else {

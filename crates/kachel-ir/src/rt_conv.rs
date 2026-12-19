@@ -234,8 +234,34 @@ fn write_closure(func: usize, env: &[Value], program: &Program, out: &mut Out) -
     Ok(())
 }
 
-/// The type of a value, from the value alone: used for the parts that have no static type (see the module comment).
+/// The type variable that marks a part of a value's type which the value does not show: the element of an empty array,
+/// for example. It is never a type of a signature.
+pub const HOLE: u32 = u32::MAX;
+
+/// Whether a type has a hole (see `HOLE`) in it.
+pub fn has_hole(ty: &Ty) -> bool {
+    match ty {
+        Ty::Var(v) => *v == HOLE,
+        Ty::Alias { ty, .. } => has_hole(ty),
+        Ty::Array(item) => has_hole(item),
+        Ty::Map(k, v) => has_hole(k) || has_hole(v),
+        Ty::Tuple(items) => items.iter().any(has_hole),
+        Ty::Record(fields, _) => fields.iter().any(|(_, t)| has_hole(t)),
+        Ty::Fn(params, ret) => params.iter().any(has_hole) || has_hole(ret),
+        Ty::Enum { args, .. } => args.iter().any(has_hole),
+        _ => false,
+    }
+}
+
+/// The type of a value, from the value alone, for the parts that have no static type (see the module comment). An
+/// empty array's element is the unit type, which has no words and holds nothing.
 fn infer(value: &Value, program: &Program) -> Result<Ty, Unsupported> {
+    Ok(fill_holes(&infer_holes(value, program)?))
+}
+
+/// The type of a value with holes (`HOLE`) for the parts that the value does not show. Where the items of an array or
+/// the entries of a map differ, the first item whose type has no hole is taken: an item shows more than an empty one.
+pub fn infer_holes(value: &Value, program: &Program) -> Result<Ty, Unsupported> {
     Ok(match value {
         Value::Int(_) => Ty::Int,
         Value::Float(_) => Ty::Float,
@@ -250,11 +276,11 @@ fn infer(value: &Value, program: &Program) -> Result<Ty, Unsupported> {
         Value::Regex(_) => Ty::Regex,
         // The parameters of a function value are not needed for its layout: one pointer word.
         Value::Function(_) | Value::Closure(_) => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
-        Value::Tuple(items) => Ty::Tuple(items.iter().map(|v| infer(v, program)).collect::<Result<_, _>>()?),
+        Value::Tuple(items) => Ty::Tuple(items.iter().map(|v| infer_holes(v, program)).collect::<Result<_, _>>()?),
         Value::Record(fields) => Ty::Record(
             fields
                 .iter()
-                .map(|(label, v)| Ok((label.to_string(), infer(v, program)?)))
+                .map(|(label, v)| Ok((label.to_string(), infer_holes(v, program)?)))
                 .collect::<Result<_, Unsupported>>()?,
             None,
         ),
@@ -262,19 +288,67 @@ fn infer(value: &Value, program: &Program) -> Result<Ty, Unsupported> {
             let def = &program.enums[*enum_id];
             Ty::Enum { id: def.id, name: def.name.clone(), args: Vec::new() }
         }
-        Value::Array(items) => Ty::Array(Box::new(match items.first() {
-            Some(v) => infer(v, program)?,
-            None => Ty::Unit,
-        })),
-        Value::Map(entries) => match entries.iter().next() {
-            Some((key, val)) => Ty::Map(Box::new(infer(&key.0, program)?), Box::new(infer(val, program)?)),
-            None => Ty::Map(Box::new(Ty::Unit), Box::new(Ty::Unit)),
-        },
+        Value::Array(items) => {
+            let item_tys = items.iter().map(|v| infer_holes(v, program)).collect::<Result<Vec<Ty>, _>>()?;
+            Ty::Array(Box::new(best(item_tys)))
+        }
+        Value::Map(entries) => {
+            let mut keys = Vec::with_capacity(entries.len());
+            let mut vals = Vec::with_capacity(entries.len());
+            for (key, val) in entries.iter() {
+                keys.push(infer_holes(&key.0, program)?);
+                vals.push(infer_holes(val, program)?);
+            }
+            Ty::Map(Box::new(best(keys)), Box::new(best(vals)))
+        }
         Value::Builtin(_) => return unsupported("a builtin used as a value"),
         Value::Element(_) => return unsupported("an element"),
         Value::Signal(_) => return unsupported("a signal"),
         Value::Region(_) => return unsupported("a control-flow region"),
     })
+}
+
+/// The type of the items of an array or the entries of a map from the types of each one: the first without a hole, else
+/// the first, else a hole (for an empty array).
+fn best(tys: Vec<Ty>) -> Ty {
+    let first = tys.first().cloned();
+    tys.into_iter().find(|t| !has_hole(t)).or(first).unwrap_or(Ty::Var(HOLE))
+}
+
+/// The type with each hole made the unit type, which has no words (see `infer`).
+pub fn fill_holes(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Var(v) if *v == HOLE => Ty::Unit,
+        Ty::Alias { name, args, ty } => Ty::Alias { name: name.clone(), args: args.iter().map(fill_holes).collect(), ty: Box::new(fill_holes(ty)) },
+        Ty::Array(item) => Ty::Array(Box::new(fill_holes(item))),
+        Ty::Map(k, v) => Ty::Map(Box::new(fill_holes(k)), Box::new(fill_holes(v))),
+        Ty::Tuple(items) => Ty::Tuple(items.iter().map(fill_holes).collect()),
+        Ty::Record(fields, tail) => Ty::Record(fields.iter().map(|(l, t)| (l.clone(), fill_holes(t))).collect(), *tail),
+        Ty::Fn(params, ret) => Ty::Fn(params.iter().map(fill_holes).collect(), Box::new(fill_holes(ret))),
+        Ty::Enum { id, name, args } => Ty::Enum { id: *id, name: name.clone(), args: args.iter().map(fill_holes).collect() },
+        other => other.clone(),
+    }
+}
+
+/// Installs the enums of `program` for the runtime of this thread: the layouts and `show` of `kachel-rt` need them.
+pub fn install(program: &Program) {
+    let enums: Vec<rt::EnumDecl> = program
+        .enums
+        .iter()
+        .map(|e| rt::EnumDecl { id: e.id, variants: e.variants.clone() })
+        .collect();
+    rt::install_enums(&enums);
+}
+
+/// The values whose words are `words`, of the types `tys` in order, read without taking ownership of the objects: the
+/// words stay with the caller.
+pub fn values_of_words(tys: &[&Ty], words: &[u64], program: &Program) -> Result<Vec<Value>, Unsupported> {
+    let mut pos = 0;
+    let mut values = Vec::with_capacity(tys.len());
+    for ty in tys {
+        values.push(read(ty, words, &mut pos, program)?);
+    }
+    Ok(values)
 }
 
 /// The next word of `words`, advancing `pos`.

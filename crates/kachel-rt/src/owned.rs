@@ -24,6 +24,11 @@ impl Owned {
     pub fn layout(&self) -> &Layout {
         &self.layout
     }
+
+    /// Gives up the words without releasing them: the caller now owns the references they hold.
+    pub fn into_words(mut self) -> Vec<u64> {
+        std::mem::take(&mut self.words)
+    }
 }
 
 impl Drop for Owned {

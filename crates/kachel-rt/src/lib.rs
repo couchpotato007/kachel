@@ -7,11 +7,12 @@ mod ctx;
 mod heap;
 mod layout;
 mod owned;
+pub mod natives;
 pub mod time;
 pub mod typeinfo;
 pub mod value_ops;
 
-pub use ctx::{NativeFn, RtCtx, RtPanic, OK, PANIC};
+pub use ctx::{call_closure, CallHook, NativeFn, RtCtx, RtPanic, OK, PANIC};
 pub use heap::{
     array_len, array_new, array_words, boxed_new, boxed_words, closure_env, closure_func, closure_new,
     descriptor_of, kind_of, live_objects, map_entries, map_new, opaque_get, opaque_new, release, retain, str_get,
