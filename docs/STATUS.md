@@ -15,7 +15,7 @@ tested automatically against headless sway (`crates/kachel-cli/tests/wayland_swa
 devshell). A final review fixed 16 defects (released signal cells, cancelled timers, process groups and bounded line
 sources, zero sizes, failed scopes, fractional scale, inspector timeouts and limits, ...). `docs/LANGUAGE.md` covers
 M1 and M2 in 998 lines. Known gaps are listed in the closing comments of #16 and its tickets.
-- ADRs 0018–0034 were proposed by Claude during M2, for review (0033 is a draft for M4: styles as typed utilities).
+- ADRs 0018–0034 were proposed by Claude during M2 and accepted by the user, except 0033 (a draft for M4).
 - ADRs 0035–0038 were decided by the user for M3 and later (see below).
 
 M1 (issue #1, tickets #2–#15):
@@ -29,7 +29,7 @@ are listed in the closing comment of #1. The test suite is `nix develop -c cargo
 at the CLI seam under `tests/golden/`, LANGUAGE.md blocks, annotate round trip, registry coverage). A sample program
 lives in `tests/golden/run/sample_shell/`.
 - `docs/SPEC.md`: normative for M1, M2 and M3, provisional for later milestones.
-- `docs/adr/`: 0001–0010 accepted by the user; 0011–0017 proposed by Claude during M1, for review:
+- `docs/adr/`: 0001–0010 accepted by the user; 0011–0017 proposed by Claude during M1, accepted by the user:
   0011 closures cannot assign to captures, 0012 package loading details, 0013 `(`/`[` at line start never continue
   a call, 0014 enum and match details, 0015 constraint details (float order), 0016 annotations and `annotate`,
   0017 standard library (`sum`/`sum_float`, `option.or_else`).
@@ -71,8 +71,9 @@ amendment to ADR 0003 (the interpreter stays only as the oracle). SPEC sections 
 the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later milestones moved by one.
 
 ## Next
-1. Review by the user: ADRs 0011–0017 (M1) and 0018–0034 (M2), at least 0011, 0014, 0015, 0017, 0024 and 0028 before
-   M3 starts.
+1. ADRs 0011–0032 and 0034 were reviewed and accepted by the user (2026-12-19), with amendments to 0013 (`-` at line
+   start), 0017 (`option.or_else` takes a function), 0028 (destructuring `for` items are signals) and 0034 (state kept
+   by value across a reload). Their follow-up tickets are under #34. ADR 0033 stays a draft until the M4 spec.
 2. M3: start with #51 (tracer bullet), strictly one ticket after another.
 3. Small follow-ups from M2: runnable LANGUAGE.md examples for `std/proc`, `time.after` and `kachel/niri`
    (main-axis alignment and spacers moved into M4).

@@ -1,6 +1,6 @@
 # 0026: std/proc: argv commands, sources and the process runtime
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #25 adds `std/proc` (SPEC 9.3): one-shot runs with stdin, environment and working directory, and a source of

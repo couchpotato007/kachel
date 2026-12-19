@@ -32,8 +32,8 @@ would have to be ported, and because animations (M5) need it.
 9. **No disk cache.** Every start compiles. A cache of machine code on disk may come later if the compile budget is not
    met; it would be a cache, not AOT (ADR 0003).
 10. **Hot reload.** Compiled code is reference counted per compilation unit; old code stays alive while closures,
-   subscriptions or `state` still point to it. State is kept under the rules of ADR 0034 when the memory layout of its
-   type is unchanged, and initialised anew otherwise.
+   subscriptions or `state` still point to it. State is handed over by value under the rules of ADR 0034 (amended):
+   kept when its path, name and printed type are unchanged, and initialised anew otherwise.
 11. **Goals.** fib, n-body and array loops run within 2× of C `-O2`. The sample bar compiles in under 150 ms; a hot
    reload of one changed file in under 100 ms; idle memory is not above the interpreter's (18 MB for the sample bar).
 12. **Targets.** x86_64 and aarch64. Automated tests run on x86_64 only.

@@ -1,6 +1,6 @@
 # 0031: Inspector socket, handler transactions and `kachel inspect`
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 Amended by ADR 0032: the socket is also opened by a run on a Wayland display, and `--inspect-socket` needs no `--headless`.
 
 ## Context

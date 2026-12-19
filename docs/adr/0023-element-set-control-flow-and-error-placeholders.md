@@ -1,6 +1,6 @@
 # 0023: Element set, control-flow children and error placeholders
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #20 completes the static element tree: `if`, `for ... key` and `match` as children, the built-in elements

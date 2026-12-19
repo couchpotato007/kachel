@@ -1,6 +1,6 @@
 # 0019: Units and colors
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #18 adds the literals and types of SPEC 10.3: `Length` (`8px`), `Duration` (`200ms`, `2s`) and `Color`

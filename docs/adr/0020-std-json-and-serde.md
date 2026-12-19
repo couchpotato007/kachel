@@ -1,6 +1,6 @@
 # 0020: std/json and the serde constraint
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #22 adds the `serde` constraint (SPEC 6.5) and `std/json` (SPEC 8): `json.encode(v)` and

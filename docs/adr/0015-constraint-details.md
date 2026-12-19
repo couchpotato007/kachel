@@ -1,6 +1,6 @@
 # 0015: Constraint details
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M1-09 adds the constraints `eq`, `ord` and `hash` next to `num` (SPEC 6.5), their structural rules, the `where`

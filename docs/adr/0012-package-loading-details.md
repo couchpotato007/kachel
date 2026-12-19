@@ -1,6 +1,6 @@
 # 0012: Details of package loading, checking and intrinsics
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 ADR 0007 fixes packages as directories with three visibility levels and qualified imports. Implementing it (M1
@@ -27,7 +27,8 @@ ticket #6) left several questions open. These are the answers the implementation
    serves all files.
 8. **Labels in other files.** `Label` has an optional `file`, set only when the label is in another file than the
    diagnostic. Existing outputs do not change.
-9. **Intrinsics.** A standard package declares an intrinsic by a table entry in `kachel-std`: name, type annotation and
+9. **Intrinsics.** (Superseded in part: the intrinsic table of ADR 0017 and, from M3, the native calling convention
+   of ADR 0036 replace the float-only shape below.) A standard package declares an intrinsic by a table entry in `kachel-std`: name, type annotation and
    a Rust function. The type is parsed with the annotation parser and the item is `pub`. Its parameter count and types
    come from that signature. The only Rust shape for now takes any number of `float` arguments and returns a `float`
    (`fn(float, ...) -> float`); lowering panics on any other signature, since that is a bug in the table.

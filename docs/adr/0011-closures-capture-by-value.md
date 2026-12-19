@@ -1,6 +1,6 @@
 # 0011: Closures capture by value and cannot assign to captures
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 SPEC 4 and 7 say that values are immutable, except `var` locals and `state` cells, and that `var` is never shared

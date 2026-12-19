@@ -1,6 +1,6 @@
 # 0034: Hot reload of a shell
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #31 lets a shell change while it runs (SPEC 10.6): an edit of the project is checked, and a program without errors
@@ -55,3 +55,10 @@ the reload in tests: the clock is held with `--inspect-socket`, and `time.advanc
   state kept and reset, a bar reused, `--no-reload`). `watch.rs` tests the inotify watch.
 - The reload check runs with the loop's own file reads on the same thread as the shell; it blocks the shell for the time
   of the analysis.
+
+## Amendment (2026-12-19, decided by the user)
+With one runtime value layout (ADR 0036), a reload keeps state by handing the value itself to the new generation, not
+through JSON: a state whose name, component path and printed type are unchanged keeps its value, closures and regexes
+included. A closure kept this way holds its old compiled code alive (ADR 0035, point 10). The fake clock and the fakes
+of services keep running across generations instead of starting again. Decision 6 and the first deviation change
+accordingly; done in the hot reload ticket of M3.
