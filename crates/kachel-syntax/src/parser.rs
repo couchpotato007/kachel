@@ -932,7 +932,7 @@ impl<'a> Parser<'a> {
         match self.kind() {
             Kind::Int | Kind::Float | Kind::Str | Kind::StrOpen | Kind::Ident | Kind::Invalid => true,
             Kind::Keyword(k) => {
-                matches!(*k, "true" | "false" | "not" | "if" | "do" | "while" | "for" | "fn" | "match")
+                matches!(*k, "true" | "false" | "not" | "try" | "if" | "do" | "while" | "for" | "fn" | "match")
             }
             Kind::Punct(p) => matches!(*p, "(" | "-" | "{" | "["),
             _ => false,
@@ -1025,6 +1025,20 @@ impl<'a> Parser<'a> {
     }
 
     fn unary(&mut self) -> PResult<Expr> {
+        if self.at_kw("try") {
+            let op_span = self.bump().span;
+            let operand = self.unary()?;
+            let span = op_span.start..operand.span.end;
+            let id = self.id();
+            return Ok(Expr {
+                id,
+                span,
+                kind: ExprKind::Try {
+                    op_span,
+                    operand: Box::new(operand),
+                },
+            });
+        }
         let op = if self.at_punct("-") {
             UnOp::Neg
         } else if self.at_kw("not") {

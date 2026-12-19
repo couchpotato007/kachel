@@ -1308,6 +1308,36 @@ Corrected: index an array.
     end
 ",
     },
+    CodeInfo {
+        code: "E0322",
+        title: "try needs a function that returns Option or Result",
+        explain: "\
+E0322: try needs a function that returns Option or Result
+
+`try e` takes the value out of an `Option` or a `Result`. If the value is `None` or `Err(x)`, the enclosing
+function returns that value at once (SPEC 7). So `try` needs a function (a named function or a lambda) whose
+return type is an `Option` when `e` is an `Option`, or a `Result` with the same error type when `e` is a
+`Result`. A top-level `let` and a `test` block are not functions and cannot use `try`.
+
+Wrong: `plain` returns an `int`, so there is no `None` or `Err` to return.
+
+    fn half(n: int): Option[int]
+      if n % 2 == 0 then Some(n / 2) else None end
+    end
+
+    fn plain(n: int): int
+      let h = try half(n)
+      h
+    end
+
+Corrected: the function returns an `Option`.
+
+    fn quarter(n: int): Option[int]
+      let h = try half(n)
+      Some(h)
+    end
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

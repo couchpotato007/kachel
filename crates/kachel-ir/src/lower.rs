@@ -97,6 +97,8 @@ fn qualified(package: &str, name: &str) -> String {
 struct EnumTable {
     /// The index in `Program::enums` of each enum, by global item id.
     index: HashMap<usize, usize>,
+    /// The variant names of each enum, by index and tag.
+    names: Vec<Vec<String>>,
     /// The function of each variant with a payload, by (index of its enum, tag). A variant without a payload is
     /// a value; it has no function.
     constructors: HashMap<(usize, usize), FnId>,
@@ -107,11 +109,13 @@ struct EnumTable {
 fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
     let mut table = EnumTable {
         index: HashMap::new(),
+        names: Vec::new(),
         constructors: HashMap::new(),
     };
     for pkg in &analysis.packages {
         for e in &pkg.enums {
             table.index.insert(e.global, program.enums.len());
+            table.names.push(e.variants.iter().map(|(n, _)| n.clone()).collect());
             program.enums.push(EnumDef {
                 name: e.name.clone(),
                 variants: e.variants.clone(),
@@ -745,6 +749,21 @@ impl<'a> Lowerer<'a> {
                     args: args.iter().map(|a| self.expr(a)).collect(),
                 },
             },
+            AKind::Try { operand, .. } => {
+                // The success variant of an `Option` is `Some`, of a `Result` `Ok`: sema admits only those two.
+                let Ty::Enum { id, .. } = self.ty(operand.id) else {
+                    unreachable!("sema checks that `try` takes an Option or a Result")
+                };
+                let names = &self.enums.names[self.enums.index[&id]];
+                let ok_tag = names
+                    .iter()
+                    .position(|n| n == "Some" || n == "Ok")
+                    .expect("Option and Result have a success variant");
+                ExprKind::Try {
+                    operand: Box::new(self.expr(operand)),
+                    ok_tag,
+                }
+            }
             AKind::Match { scrutinee, arms } => ExprKind::Match {
                 scrutinee: Box::new(self.expr(scrutinee)),
                 arms: arms.iter().map(|a| self.arm(a)).collect(),

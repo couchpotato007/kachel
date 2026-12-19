@@ -144,6 +144,19 @@ pub enum ExprKind {
         tag: usize,
         args: Vec<Expr>,
     },
+    /// `try operand` (SPEC 7): the payload of the variant of `operand` whose tag is `ok_tag` (`Some` or `Ok`).
+    /// Any other value (`None`, `Err`) is returned from the enclosing function as it is, which is the same value
+    /// in the return type of the same enum.
+    Try {
+        operand: Box<Expr>,
+        ok_tag: usize,
+    },
+    /// `assert(cond)` called directly: panics with E0504 and the message `assertion failed: TEXT` when `cond` is
+    /// false. `text` is the source text of the condition.
+    Assert {
+        cond: Box<Expr>,
+        text: Rc<str>,
+    },
     /// `match`: the first arm whose pattern matches, and whose guard holds, gives the value.
     Match {
         scrutinee: Box<Expr>,

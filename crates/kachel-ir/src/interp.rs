@@ -521,6 +521,17 @@ impl<'a> Machine<'a> {
                     payload: Rc::from(payload),
                 }
             }
+            ExprKind::Try { operand, ok_tag } => match self.eval(operand, locals)? {
+                Value::Variant { tag, payload, .. } if tag == *ok_tag => payload[0].clone(),
+                // `None` or `Err`: the enclosing function returns the value itself (SPEC 7).
+                other => return Err(Flow::Return(other)),
+            },
+            ExprKind::Assert { cond, text } => {
+                if !self.bool(cond, locals)? {
+                    return Err(self.fail("E0504", &format!("assertion failed: {text}"), e.span.clone()));
+                }
+                Value::Unit
+            }
             ExprKind::Match { scrutinee, arms } => {
                 let value = self.eval(scrutinee, locals)?;
                 let mut chosen = None;

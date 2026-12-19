@@ -1,0 +1,9 @@
+fn half(n: int): Option[int]
+  if n % 2 == 0 then Some(n / 2) else None end
+end
+
+let quarter = try half(4)
+
+pub fn main()
+  print(quarter)
+end

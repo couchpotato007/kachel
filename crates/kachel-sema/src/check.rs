@@ -884,6 +884,7 @@ impl RefFinder<'_> {
                 self.block(body);
             }
             ExprKind::Block(b) => self.block(b),
+            ExprKind::Try { operand, .. } => self.expr(operand),
             ExprKind::Array(items) => {
                 for item in items {
                     self.expr(item);
@@ -2084,6 +2085,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Block(b) => self.block(b),
             ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms),
+            ExprKind::Try { op_span, operand } => self.try_expr(op_span, operand),
             ExprKind::Lambda { params, ret, body } => self.lambda(params, ret.as_ref(), body),
             ExprKind::While { cond, body } => {
                 let ct = self.expr(cond);
@@ -2147,6 +2149,134 @@ impl<'a> Checker<'a> {
         self.frame_base = saved_base;
         self.scopes.pop();
         Ty::Fn(ptys, Box::new(rty))
+    }
+
+    /// An enum of the prelude (`Option`, `Result`), by name.
+    fn prelude_enum(&self, name: &str) -> Option<EnumExport> {
+        self.prelude_export()?.enums.iter().find(|e| e.name == name).cloned()
+    }
+
+    /// `try e` (SPEC 7). `e` is an `Option[a]` or a `Result[a, e]`; the value is `a`. The enclosing function returns
+    /// early with `None` or `Err`, so its return type must be an `Option` (`Result`, respectively, with the same error
+    /// type). An operand of unknown type takes the kind of the return type, and otherwise is an `Option`.
+    fn try_expr(&mut self, op_span: &Range<usize>, operand: &Expr) -> Ty {
+        let (Some(option), Some(result)) = (self.prelude_enum("Option"), self.prelude_enum("Result")) else {
+            unreachable!("the prelude declares Option and Result")
+        };
+        let ot = self.expr(operand);
+        let ret = self.ret.clone();
+        let is_kind = |t: &Ty, en: &EnumExport| matches!(t, Ty::Enum { id, .. } if *id == en.global);
+        let operand_shape = self.shallow(&ot);
+        let kind_is_result = if is_kind(&operand_shape, &result) {
+            true
+        } else if is_kind(&operand_shape, &option) {
+            false
+        } else {
+            match &ret {
+                Some((rt, _)) => {
+                    let rs = self.shallow(rt);
+                    is_kind(&rs, &result)
+                }
+                None => false,
+            }
+        };
+        let payload = self.fresh();
+        let err = self.fresh();
+        let (own, want_args) = if kind_is_result {
+            (&result, vec![payload.clone(), err.clone()])
+        } else {
+            (&option, vec![payload.clone()])
+        };
+        let operand_want = Ty::Enum {
+            id: own.global,
+            name: own.name.clone(),
+            args: want_args,
+        };
+        self.unify(
+            &operand_want,
+            &ot,
+            &Reason {
+                span: operand.span.clone(),
+                origin: None,
+                desc: value_desc(operand),
+            },
+        );
+
+        match ret {
+            None => {
+                let labels = vec![(op_span.clone(), "`try` is used here".to_string())];
+                let notes = vec![
+                    "`try` returns early from a function; a top-level `let` and a `test` block are not functions".into(),
+                ];
+                self.push_marks(
+                    "E0322",
+                    "try needs a function that returns Option or Result".into(),
+                    op_span.clone(),
+                    labels
+                        .into_iter()
+                        .map(|(span, msg)| Mark {
+                            loc: Loc::Own(self.cur_file),
+                            span,
+                            msg,
+                        })
+                        .collect(),
+                    notes,
+                    vec![],
+                );
+            }
+            Some((rt, origin)) => {
+                let back_args = if kind_is_result {
+                    vec![self.fresh(), err.clone()]
+                } else {
+                    vec![self.fresh()]
+                };
+                let back = Ty::Enum {
+                    id: own.global,
+                    name: own.name.clone(),
+                    args: back_args,
+                };
+                let rs = self.shallow(&rt);
+                if matches!(rs, Ty::Var(_)) || is_kind(&rs, own) {
+                    self.unify(
+                        &rt,
+                        &back,
+                        &Reason {
+                            span: operand.span.clone(),
+                            origin: origin.clone().map(|o| (o, "this annotation")),
+                            desc: "this `try`",
+                        },
+                    );
+                } else {
+                    let shown = self.show(&rs);
+                    let mut labels = vec![(op_span.clone(), "`try` is used here".to_string())];
+                    match &origin {
+                        Some(o) => labels.push((o.clone(), format!("this annotation gives the return type {shown}"))),
+                        None => labels.extend(self.chain(&rt)),
+                    }
+                    let needed = if kind_is_result {
+                        format!("Result[_, {}]", self.show(&err))
+                    } else {
+                        "Option[_]".to_string()
+                    };
+                    self.push_marks(
+                        "E0322",
+                        "try needs a function that returns Option or Result".into(),
+                        op_span.clone(),
+                        labels
+                            .into_iter()
+                            .map(|(span, msg)| Mark {
+                                loc: Loc::Own(self.cur_file),
+                                span,
+                                msg,
+                            })
+                            .collect(),
+                        vec![format!("the function must return {needed}")],
+                        vec![],
+                    );
+                }
+            }
+        }
+        payload
     }
 
     fn declare_local(&mut self, local: Local) {

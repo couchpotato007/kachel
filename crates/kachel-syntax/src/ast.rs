@@ -337,6 +337,12 @@ pub enum ExprKind {
         callee: Box<Expr>,
         args: Vec<Expr>,
     },
+    /// `try e`: the payload of an `Option` or `Result` value, or an early return of its `None` or `Err` from the
+    /// enclosing function (SPEC 7). The keyword span is `op_span`.
+    Try {
+        op_span: Range<usize>,
+        operand: Box<Expr>,
+    },
     Unary {
         op: UnOp,
         op_span: Range<usize>,
