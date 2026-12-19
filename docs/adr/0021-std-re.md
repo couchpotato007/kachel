@@ -1,6 +1,6 @@
 # 0021: std/re and the Regex type
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #23 adds regular expressions for user services (SPEC 8): compile a pattern, test, find, find all, captures

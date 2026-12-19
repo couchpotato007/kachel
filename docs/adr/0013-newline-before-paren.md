@@ -1,6 +1,6 @@
 # 0013: A parenthesis that starts a line begins a new statement
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 SPEC 4 makes `f(x)` a call through the postfix rule `postfix = primary ( "(" args ")" | ... )*`. Without a line
@@ -13,8 +13,7 @@ worse, since an arm can start with a tuple pattern: `(x, y) => ...` after an arm
    statement, or a new arm of a `match`.
 2. The lexer records on every token whether a newline comes before it (`Token::newline_before`); the parser checks
    the flag in the postfix rule. Comments count as text in the gap, so a line comment does not hide the newline.
-3. The rule covers `(` only. Indexing (`xs[i]`, SPEC 4 assignments) is not parsed yet; when it is, `[` gets the
-   same rule.
+3. The rule covers `(` and `[` (indexing, added with M1-10).
 4. Parentheses that start a line still group or call when they are written on the same line as the callee. `f(` on
    one line keeps working.
 
@@ -24,3 +23,9 @@ worse, since an arm can start with a tuple pattern: `(x, y) => ...` after an arm
   Nobody writes that style in the examples of SPEC 4; a formatter would keep the parenthesis on the callee line.
 - Negative literal patterns are not supported, for a related reason: a line starting with `-` continues the previous
   expression as subtraction. A line rule for `-` is not decided here.
+
+## Amendment (2026-12-19, decided by the user)
+A `-` that is the first token on its line never continues the previous expression as a subtraction either; it starts a
+new statement or a new `match` arm. Negative integer literal patterns (`-1 => ...`) become possible. A multi-line
+subtraction breaks after the operator (`a -` newline `b`). `-` is the only binary operator that is also a prefix, so
+the rule covers no other operator. Ticket under #34.

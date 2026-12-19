@@ -1,6 +1,6 @@
 # 0017: The M1 standard library
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M1 ticket #13 completes the standard packages of SPEC section 8 (`std/str`, `std/math`, `std/array`, `std/map`,
@@ -58,3 +58,8 @@ code is used only where the interpreter must do the work.
 - Intrinsics that call Kachel functions (`sort_by`) run the call with the interpreter's own stack, so a panic inside
   the function shows the native frame's call site.
 - The coordinator decided the `or` rename; the other decisions above are proposals for review.
+
+## Amendment (2026-12-19, decided by the user)
+`option.or_else` takes a function, as in Rust: `or_else(o: Option[a], f: fn() -> Option[a]): Option[a]`, calling `f`
+only for `None`. There is no variant that takes a value (write `fn() x end`); `unwrap_or` keeps its value argument. An
+agent that knows Rust otherwise gets a type error from the most natural call. Ticket under #34.

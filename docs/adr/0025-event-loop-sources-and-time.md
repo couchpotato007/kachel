@@ -1,6 +1,6 @@
 # 0025: Event loop on calloop, sources with owners, the Time type and fake time
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #24 adds the event loop of SPEC 7, asynchrony (SPEC 9.2) and `std/time`. ADR 0008 decides that a slow

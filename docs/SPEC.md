@@ -527,7 +527,12 @@ socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and rep
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5.
 
 ## 14. Open questions
-- Parallelism for program code in the style of BEAM (isolated processes with messages), for later.
+- Parallelism for program code in the style of BEAM (isolated processes with messages), for later. Program code is
+  single-threaded until then (ADR 0004); whether that causes problems in complex shells is checked by the validation
+  shell below.
+- **Validation shell (user):** once the shell domain is complete, a large, complex shell is written in Kachel to check
+  whether the language and its built-ins suffice and what is missing. Points to check there: units and colors
+  (ADR 0019) and single-threaded program code.
 - Rasterizer, text and layout libraries (spike at the start of M2).
 - The exact niri mechanism for output changes (before M6).
 - Styling model for M4: typed utilities with Tailwind's vocabulary, tokens and variants (draft ADR 0033).

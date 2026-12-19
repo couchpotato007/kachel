@@ -1,6 +1,6 @@
 # 0024: State, derived values, bindings and the reactive tree
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #21 makes a shell reactive (SPEC 10.2): a component keeps `state`, shows `derived` values, and its props and

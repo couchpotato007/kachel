@@ -1,6 +1,6 @@
 # 0022: Components, elements and kachel render
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #19 is the first vertical slice of the UI: components, the built-in elements `Text` and `Row`, and the

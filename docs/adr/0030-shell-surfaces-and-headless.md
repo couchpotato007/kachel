@@ -1,6 +1,6 @@
 # 0030: Shell surfaces, the frame model and the headless backend
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 Amended by ADR 0032: the Wayland backend is the surface backend of a run on a display; W0008 is retired (E0016 instead).
 
 ## Context

@@ -1,6 +1,6 @@
 # 0032: The Wayland backend: layer-shell, wl_shm and the test on sway
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #30 presents the bars on a real Wayland compositor, niri first. ADR 0030 fixed the seam (`SurfaceBackend`, the frame

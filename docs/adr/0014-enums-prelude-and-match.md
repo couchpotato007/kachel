@@ -1,6 +1,6 @@
 # 0014: Enums, the prelude and match
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M1-07 adds enums, the built-in `Option` and `Result` types, and `match` with exhaustiveness checking (SPEC 8).
@@ -35,7 +35,7 @@ and how far the exhaustiveness check goes.
 
 ## Consequences
 - The prelude costs one more package in every run; it is parsed and checked each time.
-- `==` on enum values is not available yet (`E0301`), like tuples and records until constraints arrive (M1-09).
+- `==` on enum values came with the constraints of ADR 0015.
 - A top-level `let` that destructures is still rejected by the parser (`E0101`), as before this ticket.
 - Imported-package ambiguity (two enums of an imported package with the same variant name) is reported as `E0213`
   without fixes, because `pkg.Enum.Variant` is not in the grammar.

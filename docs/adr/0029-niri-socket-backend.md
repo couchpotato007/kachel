@@ -1,6 +1,6 @@
 # 0029: The niri socket backend, the backend trait and the connection model
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #27 makes `kachel/niri` (ADR 0027) work against a real niri: the state comes from `$NIRI_SOCKET`, its actions go

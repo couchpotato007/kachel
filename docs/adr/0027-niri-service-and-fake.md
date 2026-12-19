@@ -1,6 +1,6 @@
 # 0027: The niri service, zero-argument sources and the fake backend
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 M2 ticket #26 is the first built-in service (SPEC 9.1, 9.4): `import "kachel/niri"` with sources for outputs, workspaces,

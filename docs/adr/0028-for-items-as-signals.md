@@ -1,6 +1,6 @@
 # 0028: Items of a `for` are signals
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-19)
 
 ## Context
 ADR 0024 keeps an item of a `for` by its key. When the key is kept but the value changed, the item was rebuilt, because
@@ -23,3 +23,8 @@ not run again.
 - An item with a changed value runs its own bindings again, and the other items' bindings do not run (a unit test in
   `kachel-ui` counts the `print` calls of a binding).
 - A `for` item's cell is owned by its group, and is released with it.
+
+## Amendment (2026-12-19, decided by the user)
+Point 3 is replaced: a `for` whose pattern destructures binds each name of the pattern to a derived value of the item's
+cell, so a changed item updates its bindings and keeps its instances and their state, as with a plain name. The two
+forms behave alike; an agent cannot tell them apart by their cost. Ticket under #34, after the JIT runs components.
