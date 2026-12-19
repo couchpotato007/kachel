@@ -1214,6 +1214,33 @@ an unknown id is ignored with W0003. Actions are applied as niri applies them an
 JSON line per action, such as `{"FocusWorkspace":{"reference":{"Id":3}}}`. `kachel render --advance MS` runs the loop
 for MS ms before the snapshot, so scripted events show in the scene.
 
+## Shells: `shell.bar` and `--headless`
+
+`import "kachel/shell"` opens surfaces (SPEC 10.6, ADR 0030). `Anchor` is a prelude enum: `Top` or `Bottom`.
+- `shell.Options = {output: string, anchor: Anchor, height: Length}`.
+- `shell.bar(opts, root: Element): ()`: an action; a bar as wide as the output and `height` tall, its root built in a scope
+  of its own. An output that niri does not list gives W0007 and no bar. Not in a binding (E0510).
+- `shell.each_output(f: fn(niri.Output) -> ()): ()`: calls `f` for each output and again when one appears. The surfaces
+  opened in the call for an output close when it disappears. One bar per output: `each_output` with `bar` in `f`.
+- An open surface keeps the run alive (a finite run needs `--fake time=FILE` with `until`). Without `--headless`,
+  `shell.bar` gives W0008 and no bar.
+- `kachel run --headless [--snapshot DIR]`: the surfaces are rendered offscreen. Without `--fake niri` (and without
+  `$NIRI_SOCKET`) there is one output, `HEADLESS-1`, 1920 by 1080. `--snapshot DIR` writes `bar-OUTPUT.png` and
+  `bar-OUTPUT.json` (the scene as `render` writes it, and `frames`) when the run ends.
+- A surface is rendered only when a binding in its tree changed, or when it opens: an idle shell renders nothing.
+
+```kachel check
+import "kachel/shell"
+
+component Bar({output})
+  Text { text = output }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+```
+
 ## Queries (`kachel query`)
 
 `kachel query` answers questions about a project for tools and agents (ADR 0010). The project is the directory given by
