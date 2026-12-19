@@ -1,0 +1,8 @@
+import "geo/shapes"
+
+pub fn main()
+  print(shapes.Circle(1.0))
+  print(Option.Some(shapes.Dot))
+  print(Option.None)
+  print(shapes.area(shapes.Square(2.0)))
+end

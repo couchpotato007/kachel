@@ -1,0 +1,2 @@
+match_redundant_arm.kl:4:5: warning[W0001]: unreachable match arm
+  label at 4:5: no value reaches this arm

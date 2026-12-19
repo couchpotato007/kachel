@@ -1,0 +1,15 @@
+enum Shape
+  Circle(float)
+  Rect(float, float)
+end
+
+fn radius(o: Option[Shape]): float
+  match o
+    Some(Circle(r)) => r
+    None => 0.0
+  end
+end
+
+pub fn main()
+  print(radius(Some(Circle(1.0))))
+end

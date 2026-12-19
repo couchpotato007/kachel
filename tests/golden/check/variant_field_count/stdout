@@ -1,0 +1,2 @@
+variant_field_count.kl:7:5: error[E0403]: variant `Circle` has 1 field, the pattern has 2
+  label at 7:5: 1 field expected

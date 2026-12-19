@@ -1,0 +1,13 @@
+enum Tree
+  Leaf
+  Node(Tree, Tree)
+end
+
+enum Shape
+  Leaf
+  Dot
+end
+
+pub fn main()
+  print(Leaf)
+end

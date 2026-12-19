@@ -1,0 +1,13 @@
+enum Shape
+  Circle(float)
+end
+
+fn area(s: Shape): float
+  match s
+    Circle(r, extra) => r
+  end
+end
+
+pub fn main()
+  print(area(Circle(1.0)))
+end

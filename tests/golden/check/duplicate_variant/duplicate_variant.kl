@@ -1,0 +1,16 @@
+enum Shape
+  Dot
+  Dot
+end
+
+fn Circle(r: float): float
+  r
+end
+
+enum Round
+  Circle(float)
+end
+
+pub fn main()
+  print(Dot)
+end

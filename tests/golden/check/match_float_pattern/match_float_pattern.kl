@@ -1,0 +1,10 @@
+fn label(x: float): string
+  match x
+    1.0 => "one"
+    _ => "other"
+  end
+end
+
+pub fn main()
+  print(label(1.0))
+end

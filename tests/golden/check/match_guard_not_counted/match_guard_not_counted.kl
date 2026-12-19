@@ -1,0 +1,11 @@
+fn sign(n: int): int
+  match n
+    x if x > 0 => 1
+    x if x < 0 => -1
+    0 => 0
+  end
+end
+
+pub fn main()
+  print(sign(4))
+end

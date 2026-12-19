@@ -1,0 +1,17 @@
+enum Shape
+  Circle(float)
+  Square(float)
+  Dot
+end
+
+fn apply(f, x)
+  f(x)
+end
+
+pub fn main()
+  let make = Circle
+  print(apply(Square, 2.0))
+  print(make(1.0))
+  print(Dot)
+  print(apply(Circle, 3.0))
+end

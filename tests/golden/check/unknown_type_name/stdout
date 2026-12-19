@@ -1,0 +1,2 @@
+unknown_type_name.kl:1:12: error[E0215]: unknown type name `Shape`
+  label at 1:12: no enum of this name

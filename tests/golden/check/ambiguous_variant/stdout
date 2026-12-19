@@ -1,0 +1,5 @@
+ambiguous_variant.kl:12:9: error[E0213]: ambiguous variant `Leaf`
+  label at 2:3: `Leaf` is a variant of `Tree`
+  label at 7:3: `Leaf` is a variant of `Shape`
+  fix: write `Tree.Leaf`
+  fix: write `Shape.Leaf`

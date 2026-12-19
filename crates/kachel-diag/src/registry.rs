@@ -852,6 +852,257 @@ Corrected: check the divisor first.
     end
 ",
     },
+    CodeInfo {
+        code: "E0213",
+        title: "ambiguous variant",
+        explain: "\
+E0213: ambiguous variant `Leaf`
+
+Two enums of the package have a variant with this name, so a bare `Leaf` does not say which one is meant. Write
+the enum in front of the variant. The labels show each candidate; each fix qualifies the name with one of them.
+
+Wrong: `Leaf` is a variant of both `Tree` and `Shape`.
+
+    enum Tree
+      Leaf
+      Node(Tree, Tree)
+    end
+
+    enum Shape
+      Leaf
+      Dot
+    end
+
+    pub fn main()
+      print(Leaf)
+    end
+
+Corrected: write the enum with the variant.
+
+    pub fn main()
+      print(Tree.Leaf)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0214",
+        title: "enum has no variant",
+        explain: "\
+E0214: enum `Option` has no variant `Foo`
+
+A variant named with its enum (`Enum.Variant`) must be a variant of that enum. The variants of `Option` are
+`Some` and `None`. Enums of an imported package are named as `pkg.Variant`, and the error for those is E0210.
+
+Wrong: `Option` has no variant `Foo`.
+
+    pub fn main()
+      print(Option.Foo)
+    end
+
+Corrected: use one of its variants.
+
+    pub fn main()
+      print(Option.None)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0215",
+        title: "unknown type name",
+        explain: "\
+E0215: unknown type name `Shape`
+
+A type in an annotation is a built-in type (`int`, `float`, `bool`, `string`), a type parameter of the enum
+being declared (lower-case, such as `a` in `enum Tree[a]`), or an enum of the package, of the prelude
+(`Option`, `Result`) or of an imported package (`pkg.Name`). Another name is E0215.
+
+Wrong: there is no enum `Shape`.
+
+    fn size(s: Shape): int
+      0
+    end
+
+Corrected: declare the enum, or fix the name.
+
+    enum Shape
+      Dot
+    end
+
+    fn size(s: Shape): int
+      0
+    end
+",
+    },
+    CodeInfo {
+        code: "E0315",
+        title: "wrong number of type arguments",
+        explain: "\
+E0315: wrong number of type arguments for `Option`: expected 1, found 2
+
+An enum with type parameters takes exactly that many arguments in an annotation: `Option[int]` has one,
+`Result[int, string]` has two.
+
+Wrong: `Option` takes one type argument.
+
+    fn first(o: Option[int, int]): int
+      0
+    end
+
+Corrected: give one argument.
+
+    fn first(o: Option[int]): int
+      0
+    end
+",
+    },
+    CodeInfo {
+        code: "E0401",
+        title: "match is not exhaustive",
+        explain: "\
+E0401: match is not exhaustive: missing `Rect(_, _)`
+
+Every value of the matched type must be matched by an arm without a guard. The message gives one value that no arm
+matches; `_` stands for any part of it. If several values are missing, a note lists up to three. A type with
+infinitely many values, such as `int` or `string`, needs an arm with `_` or a name, and its example is `_`.
+
+Wrong: `Rect` is not matched.
+
+    enum Shape
+      Circle(float)
+      Rect(float, float)
+    end
+
+    fn area(s: Shape): float
+      match s
+        Circle(r) => r
+      end
+    end
+
+Corrected: add an arm for the missing variant.
+
+    fn area(s: Shape): float
+      match s
+        Circle(r) => r
+        Rect(w, h) => w * h
+      end
+    end
+",
+    },
+    CodeInfo {
+        code: "E0402",
+        title: "refutable pattern in let",
+        explain: "\
+E0402: refutable pattern in `let`: `None` is not matched
+
+A `let` binds a pattern that must match every value. A variant pattern of an enum with more variants, or a
+literal, can fail to match, so it needs `match`, which says what happens in each case. The example is a value
+the pattern does not match.
+
+Wrong: `Some(x)` does not match `None`.
+
+    pub fn main()
+      let o = Some(1)
+      let Some(x) = o
+      print(x)
+    end
+
+Corrected: match on the value.
+
+    pub fn main()
+      let o = Some(1)
+      match o
+        Some(x) => print(x)
+        None => print(0)
+      end
+    end
+",
+    },
+    CodeInfo {
+        code: "E0403",
+        title: "wrong number of payload patterns",
+        explain: "\
+E0403: variant `Circle` has 1 field, the pattern has 2
+
+A variant pattern gives one sub-pattern for each payload field of the variant, in order. `Circle(float)` has one
+field, so `Circle(r)` is the pattern; `Circle(r, extra)` does not match the declaration.
+
+Wrong: `Circle` has one field.
+
+    enum Shape
+      Circle(float)
+    end
+
+    fn area(s: Shape): float
+      match s
+        Circle(r, extra) => r
+      end
+    end
+
+Corrected: give one sub-pattern.
+
+    fn area(s: Shape): float
+      match s
+        Circle(r) => r
+      end
+    end
+",
+    },
+    CodeInfo {
+        code: "E0404",
+        title: "float literal in a pattern",
+        explain: "\
+E0404: float literals cannot be patterns
+
+Floats are compared with IEEE rules (`NaN` is not equal to itself), so a float literal is not a pattern. Match a
+float with a name and compare it in a guard, or with a comparison.
+
+Wrong: `1.0` is a float literal used as a pattern.
+
+    fn label(x: float): string
+      match x
+        1.0 => \"one\"
+        _ => \"other\"
+      end
+    end
+
+Corrected: compare in a guard.
+
+    fn label(x: float): string
+      match x
+        v if v == 1.0 => \"one\"
+        _ => \"other\"
+      end
+    end
+",
+    },
+    CodeInfo {
+        code: "W0001",
+        title: "unreachable match arm",
+        explain: "\
+W0001: unreachable match arm
+
+An arm can never match, because the arms before it (those without a guard) already match every value it could
+match. A warning: the program is still valid, and `kachel check` still exits with 0. Remove the arm or move it up.
+
+Wrong: `_` matches everything, so the arm `1` is never reached.
+
+    fn f(n: int): int
+      match n
+        _ => 0
+        1 => 1
+      end
+    end
+
+Corrected: put the specific arm first.
+
+    fn f(n: int): int
+      match n
+        1 => 1
+        _ => 0
+      end
+    end
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

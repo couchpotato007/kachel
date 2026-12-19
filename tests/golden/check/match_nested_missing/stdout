@@ -1,0 +1,2 @@
+match_nested_missing.kl:7:9: error[E0401]: match is not exhaustive: missing `Some(Rect(_, _))`
+  label at 7:9: this value is not matched by every arm
