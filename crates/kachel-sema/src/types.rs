@@ -14,6 +14,9 @@ pub enum Ty {
     /// A record, or a row (the fields of a record type, with the rest of the row). The fields are sorted
     /// by label and each label appears once. The tail is a row variable, or `None` for a closed row (SPEC 6.3).
     Record(Vec<(String, Ty)>, Option<u32>),
+    /// A nominal enum type: the global id of its declaration, its name (for messages) and its type
+    /// arguments (SPEC 6.4). Two enum types are equal when the ids and the arguments are.
+    Enum { id: usize, name: String, args: Vec<Ty> },
     Var(u32),
 }
 
@@ -57,6 +60,20 @@ impl fmt::Display for Ty {
                     Some(v) => write!(f, " | r{v}}}"),
                     None => write!(f, "}}"),
                 }
+            }
+            Ty::Enum { name, args, .. } => {
+                write!(f, "{name}")?;
+                if !args.is_empty() {
+                    write!(f, "[")?;
+                    for (i, t) in args.iter().enumerate() {
+                        if i > 0 {
+                            write!(f, ", ")?;
+                        }
+                        write!(f, "{t}")?;
+                    }
+                    write!(f, "]")?;
+                }
+                Ok(())
             }
             Ty::Var(_) => write!(f, "_"),
         }

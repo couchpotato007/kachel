@@ -40,6 +40,35 @@ pub enum Visibility {
 pub enum Item {
     Fn(FnItem),
     Let(LetItem),
+    Enum(EnumItem),
+}
+
+/// `[vis] enum Name[a, b] Variant(T, ...) ... end` (SPEC 4, 6.4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumItem {
+    pub vis: Visibility,
+    /// The span of the `pub` or `local` keyword, if written.
+    pub vis_span: Option<Range<usize>>,
+    pub name: Ident,
+    /// The type parameters, in order. Their scope is the declaration.
+    pub params: Vec<Ident>,
+    pub variants: Vec<Variant>,
+    pub span: Range<usize>,
+}
+
+/// One variant of an enum: its name and its payload fields (none for a variant without payload).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variant {
+    pub name: Ident,
+    pub fields: Vec<VariantField>,
+    pub span: Range<usize>,
+}
+
+/// One payload field of a variant: an optional name (documentation only) and its type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariantField {
+    pub name: Option<Ident>,
+    pub ty: TypeExpr,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +127,15 @@ pub enum TypeKind {
     Tuple(Vec<TypeExpr>),
     /// `{x: T, y: U}`, fields in source order.
     Record(Vec<TypeField>),
+    /// A type parameter of the enclosing enum declaration: a lower-case name.
+    Var(String),
+    /// An enum type, `Option[int]`, `shapes.Shape`: an optional package qualifier, the name and the type
+    /// arguments (none if the enum has no parameters).
+    Named {
+        qual: Option<Ident>,
+        name: Ident,
+        args: Vec<TypeExpr>,
+    },
 }
 
 /// One field of a record type: `name: type`.
@@ -125,6 +163,26 @@ pub enum Pattern {
     Tuple { items: Vec<Pattern>, span: Range<usize> },
     /// `{x, y = p}`: matches any record that has these fields (SPEC 4).
     Record { fields: Vec<FieldPattern>, span: Range<usize> },
+    /// A literal: an integer, string or bool value.
+    Lit { value: LitValue, span: Range<usize> },
+    /// An enum variant, optionally qualified (`Option.Some(x)`, `shapes.Circle(r)`), with positional
+    /// sub-patterns (none for a variant without payload). `id` is the node of the pattern: sema records
+    /// which variant it resolved to there.
+    Variant {
+        qual: Option<Ident>,
+        name: Ident,
+        args: Vec<Pattern>,
+        id: NodeId,
+        span: Range<usize>,
+    },
+}
+
+/// The value of a literal pattern.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LitValue {
+    Int(i64),
+    Str(String),
+    Bool(bool),
 }
 
 /// One field of a record pattern: the label and the pattern its value must match (`{x}` binds `x`).
@@ -138,7 +196,11 @@ impl Pattern {
     /// The source range of the pattern.
     pub fn span(&self) -> Range<usize> {
         match self {
-            Pattern::Wild { span } | Pattern::Tuple { span, .. } | Pattern::Record { span, .. } => span.clone(),
+            Pattern::Wild { span }
+            | Pattern::Tuple { span, .. }
+            | Pattern::Record { span, .. }
+            | Pattern::Lit { span, .. }
+            | Pattern::Variant { span, .. } => span.clone(),
             Pattern::Bind { name, .. } => name.span.clone(),
         }
     }
@@ -270,12 +332,26 @@ pub enum ExprKind {
     },
     /// `do ... end`
     Block(Block),
+    /// `match scrutinee arm+ end` (SPEC 4). Its type is the common type of the arm bodies.
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<Arm>,
+    },
     /// `fn(params) [: type] body end`, a function value. Its body can use the names around it.
     Lambda {
         params: Vec<Param>,
         ret: Option<TypeExpr>,
         body: Block,
     },
+}
+
+/// One arm of a `match`: `pattern [if guard] => body`. The arm's bindings are in scope in the guard and the body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Arm {
+    pub pattern: Pattern,
+    pub guard: Option<Expr>,
+    pub body: Expr,
+    pub span: Range<usize>,
 }
 
 /// One piece of a string literal: text, or an interpolated `{expr}`.

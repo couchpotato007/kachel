@@ -25,11 +25,20 @@ pub struct StdPackage {
     pub files: &'static [(&'static str, &'static str)],
 }
 
-/// The standard packages.
-pub const PACKAGES: &[StdPackage] = &[StdPackage {
-    path: "std/math",
-    files: &[("math.kl", include_str!("../std/math/math.kl"))],
-}];
+/// The import path of the prelude. It is not importable: its names are in every package already.
+pub const PRELUDE_PATH: &str = "std/prelude";
+
+/// The standard packages. The prelude is loaded with every program (see `kachel-sema`).
+pub const PACKAGES: &[StdPackage] = &[
+    StdPackage {
+        path: PRELUDE_PATH,
+        files: &[("prelude.kl", include_str!("../std/prelude/prelude.kl"))],
+    },
+    StdPackage {
+        path: "std/math",
+        files: &[("math.kl", include_str!("../std/math/math.kl"))],
+    },
+];
 
 fn sqrt(args: &[f64]) -> f64 {
     args[0].sqrt()

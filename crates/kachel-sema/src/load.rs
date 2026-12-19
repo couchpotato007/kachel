@@ -55,8 +55,8 @@ pub struct Package {
     pub edges: Vec<Edge>,
 }
 
-/// The packages found from the arguments and their imports, in discovery order. The first packages
-/// are the roots of the arguments; `roots` holds their indices.
+/// The packages found from the arguments and their imports, in discovery order. The prelude is the first
+/// package; the roots of the arguments are the packages `roots` holds the indices of.
 pub struct Loaded {
     pub packages: Vec<Package>,
     pub roots: Vec<usize>,
@@ -218,6 +218,9 @@ impl Loader {
 
     /// Finds the package an import path names, as seen from package `from`.
     fn resolve(&mut self, from: usize, path: &str) -> io::Result<Option<usize>> {
+        if path == kachel_std::PRELUDE_PATH {
+            return Ok(None);
+        }
         if path.starts_with("std/") {
             return Ok(self.add_std(path));
         }
@@ -255,6 +258,8 @@ pub fn load(args: &[Arg]) -> io::Result<Loaded> {
         packages: Vec::new(),
         by_key: HashMap::new(),
     };
+    // The prelude comes first, so that it is checked before every package that uses it (SPEC 8).
+    loader.add_std(kachel_std::PRELUDE_PATH);
     let mut roots = Vec::new();
     for arg in args {
         if arg.path.is_dir() {
@@ -339,6 +344,7 @@ fn item_names(package: &Package) -> Vec<String> {
         for item in &ast.items {
             match item {
                 ast::Item::Fn(f) => names.push(f.name.name.clone()),
+                ast::Item::Enum(_) => {}
                 ast::Item::Let(l) => {
                     if let ast::Pattern::Bind { name, .. } = &l.pattern {
                         names.push(name.name.clone());

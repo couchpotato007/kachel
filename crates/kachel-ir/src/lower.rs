@@ -3,11 +3,11 @@
 //! a local of an enclosing frame that a lambda uses becomes a capture (a slot of the lambda's frame
 //! that is filled from the creating frame when the lambda is created).
 
-use crate::{Expr, ExprKind, FnId, Function, Program, Stmt};
+use crate::{Arm, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, Program, Stmt, Value};
 use std::rc::Rc;
 use kachel_diag::{span_of, Span};
 use kachel_sema::{Analysis, CheckedIntrinsic, CheckedPackage, Model, Res, Ty};
-use kachel_syntax::ast::{AssignOp, Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp, Visibility};
+use kachel_syntax::ast::{AssignOp, Arm as AArm, Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, LitValue, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp, Visibility};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -19,10 +19,12 @@ pub fn lower(analysis: &Analysis) -> Program {
         global_count: 0,
         inits: Vec::new(),
         main: None,
+        enums: Vec::new(),
     };
     for _ in 0..analysis.item_count {
         program.functions.push(placeholder(""));
     }
+    let enums = build_enums(analysis, &mut program);
 
     // Globals: one per top-level let, numbered in package order.
     let mut global_of: Vec<Option<usize>> = vec![None; analysis.item_count];
@@ -40,7 +42,7 @@ pub fn lower(analysis: &Analysis) -> Program {
     }
 
     for (index, pkg) in analysis.packages.iter().enumerate() {
-        lower_package(pkg, &global_of, &mut program);
+        lower_package(pkg, &global_of, &enums, &mut program);
         if Some(index) == analysis.root {
             program.main = find_main(pkg);
         }
@@ -91,21 +93,90 @@ fn qualified(package: &str, name: &str) -> String {
     }
 }
 
-fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], program: &mut Program) {
+/// The enums of the program and the constructor functions of their variants with a payload.
+struct EnumTable {
+    /// The index in `Program::enums` of each enum, by global item id.
+    index: HashMap<usize, usize>,
+    /// The function of each variant with a payload, by (index of its enum, tag). A variant without a payload is
+    /// a value; it has no function.
+    constructors: HashMap<(usize, usize), FnId>,
+}
+
+/// Numbers the enums of all packages (in package order) and makes one constructor function per variant with a
+/// payload. The item functions must be in place already.
+fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
+    let mut table = EnumTable {
+        index: HashMap::new(),
+        constructors: HashMap::new(),
+    };
+    for pkg in &analysis.packages {
+        for e in &pkg.enums {
+            table.index.insert(e.global, program.enums.len());
+            program.enums.push(EnumDef {
+                name: e.name.clone(),
+                variants: e.variants.clone(),
+            });
+        }
+    }
+    for idx in 0..program.enums.len() {
+        let def = program.enums[idx].clone();
+        for (tag, (name, arity)) in def.variants.iter().enumerate() {
+            if *arity == 0 {
+                continue;
+            }
+            let span = placeholder("").body.span;
+            let args = (0..*arity)
+                .map(|slot| Expr {
+                    ty: Ty::Unit,
+                    span: span.clone(),
+                    kind: ExprKind::Local(slot),
+                })
+                .collect();
+            let id = program.functions.len();
+            program.functions.push(Function {
+                name: format!("{}.{name}", def.name),
+                file: String::new(),
+                params: *arity,
+                slots: *arity,
+                captures: Vec::new(),
+                body: Expr {
+                    ty: Ty::Unit,
+                    span,
+                    kind: ExprKind::Variant {
+                        enum_id: idx,
+                        tag,
+                        args,
+                    },
+                },
+            });
+            table.constructors.insert((idx, tag), id);
+        }
+    }
+    table
+}
+
+fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &EnumTable, program: &mut Program) {
     let mut g = pkg.item_base;
     for file in &pkg.files {
         for item in &file.file.items {
+            // An enum has no function of its own: its constructors are made by `build_enums`.
+            if let Item::Enum(_) = item {
+                g += 1;
+                continue;
+            }
             let lowerer = Lowerer {
                 path: &file.path,
                 text: &file.text,
                 model: &pkg.model,
                 global_of,
+                enums,
                 ctxs: vec![FrameCtx::default()],
                 functions: &mut program.functions,
             };
             let mut function = match item {
                 Item::Fn(f) => lowerer.function_item(f),
                 Item::Let(l) => lowerer.initializer(l),
+                Item::Enum(_) => unreachable!("enums are skipped above"),
             };
             function.name = qualified(&pkg.name, &function.name);
             program.functions[g] = function;
@@ -191,6 +262,8 @@ struct Lowerer<'a> {
     model: &'a Model,
     /// The global of each top-level let, by global item id.
     global_of: &'a [Option<usize>],
+    /// The enums of the program and their constructors.
+    enums: &'a EnumTable,
     /// The frames being lowered, the innermost last. The first one is the item's own frame.
     ctxs: Vec<FrameCtx>,
     /// All functions of the program; lambdas are appended here while their items are lowered.
@@ -253,6 +326,29 @@ impl<'a> Lowerer<'a> {
     fn destructure(&mut self, pattern: &Pattern, value: Expr, out: &mut Vec<Stmt>) {
         match pattern {
             Pattern::Wild { .. } => out.push(Stmt::Expr(value)),
+            // A variant pattern in a `let` is irrefutable (sema checks it): a one-variant enum. It is matched once
+            // and its names are bound by that match.
+            Pattern::Lit { .. } | Pattern::Variant { .. } => {
+                let span = self.span(&pattern.span());
+                let pat = self.match_pat(pattern);
+                let unit = Expr {
+                    ty: Ty::Unit,
+                    span: span.clone(),
+                    kind: ExprKind::Unit,
+                };
+                out.push(Stmt::Expr(Expr {
+                    ty: Ty::Unit,
+                    span,
+                    kind: ExprKind::Match {
+                        scrutinee: Box::new(value),
+                        arms: vec![Arm {
+                            pat,
+                            guard: None,
+                            body: unit,
+                        }],
+                    },
+                }));
+            }
             Pattern::Bind { id, .. } => {
                 let slot = self.bind(*id);
                 out.push(Stmt::Let { slot, value });
@@ -506,6 +602,45 @@ impl<'a> Lowerer<'a> {
         ExprKind::Lambda { func, captures }
     }
 
+    /// A pattern at run time. The names it binds get slots of the current frame; a variant pattern takes its
+    /// enum and tag from the resolution sema recorded at the pattern.
+    fn match_pat(&mut self, p: &Pattern) -> MatchPat {
+        match p {
+            Pattern::Wild { .. } => MatchPat::Wild,
+            Pattern::Bind { id, .. } => MatchPat::Bind(self.bind(*id)),
+            Pattern::Lit { value, .. } => MatchPat::Lit(match value {
+                LitValue::Int(n) => Value::Int(*n),
+                LitValue::Str(s) => Value::Str(s.as_str().into()),
+                LitValue::Bool(b) => Value::Bool(*b),
+            }),
+            Pattern::Tuple { items, .. } => MatchPat::Tuple(items.iter().map(|i| self.match_pat(i)).collect()),
+            Pattern::Record { fields, .. } => MatchPat::Record(
+                fields
+                    .iter()
+                    .map(|f| (label(&f.name.name), self.match_pat(&f.pattern)))
+                    .collect(),
+            ),
+            Pattern::Variant { args, id, .. } => {
+                let Some(Res::Variant { enum_id, tag }) = self.model.res[id.0 as usize].clone() else {
+                    unreachable!("sema resolves every variant pattern")
+                };
+                MatchPat::Variant {
+                    enum_id: self.enums.index[&enum_id],
+                    tag,
+                    args: args.iter().map(|a| self.match_pat(a)).collect(),
+                }
+            }
+        }
+    }
+
+    /// One arm of a `match`: its pattern (which binds first), its guard and its body.
+    fn arm(&mut self, a: &AArm) -> Arm {
+        let pat = self.match_pat(&a.pattern);
+        let guard = a.guard.as_ref().map(|g| self.expr(g));
+        let body = self.expr(&a.body);
+        Arm { pat, guard, body }
+    }
+
     fn expr(&mut self, e: &AExpr) -> Expr {
         let ty = self.ty(e.id);
         let span = self.span(&e.span);
@@ -552,12 +687,36 @@ impl<'a> Lowerer<'a> {
                     None => ExprKind::Function(g),
                 },
                 Some(Res::Builtin(b)) => ExprKind::Builtin(b),
+                // A payload-less variant is a value; one with a payload is its constructor function.
+                Some(Res::Variant { enum_id, tag }) => {
+                    let idx = self.enums.index[&enum_id];
+                    match self.enums.constructors.get(&(idx, tag)) {
+                        Some(&f) => ExprKind::Function(f),
+                        None => ExprKind::Variant {
+                            enum_id: idx,
+                            tag,
+                            args: Vec::new(),
+                        },
+                    }
+                }
                 None => unreachable!("sema resolves every name it accepts"),
             },
             AKind::Lambda { params, body, .. } => self.lambda(params, body),
-            AKind::Call { callee, args } => ExprKind::Call {
-                callee: Box::new(self.expr(callee)),
-                args: args.iter().map(|a| self.expr(a)).collect(),
+            AKind::Call { callee, args } => match self.model.res[callee.id.0 as usize].clone() {
+                // A call of a variant builds the value directly.
+                Some(Res::Variant { enum_id, tag }) => ExprKind::Variant {
+                    enum_id: self.enums.index[&enum_id],
+                    tag,
+                    args: args.iter().map(|a| self.expr(a)).collect(),
+                },
+                _ => ExprKind::Call {
+                    callee: Box::new(self.expr(callee)),
+                    args: args.iter().map(|a| self.expr(a)).collect(),
+                },
+            },
+            AKind::Match { scrutinee, arms } => ExprKind::Match {
+                scrutinee: Box::new(self.expr(scrutinee)),
+                arms: arms.iter().map(|a| self.arm(a)).collect(),
             },
             AKind::Unary { op, operand, .. } => {
                 let operand = Box::new(self.expr(operand));

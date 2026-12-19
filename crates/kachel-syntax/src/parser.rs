@@ -9,7 +9,7 @@ use std::ops::Range;
 type PResult<T> = Result<T, SyntaxError>;
 
 /// Keywords that open a block closed by `end` (counted while skipping during recovery).
-const OPENERS: &[&str] = &["fn", "if", "do", "while", "for", "match"];
+const OPENERS: &[&str] = &["fn", "if", "do", "while", "for", "match", "enum"];
 /// Keywords that start an item.
 const ITEM_STARTS: &[&str] = &["fn", "let", "pub", "local", "import", "type", "enum", "test"];
 
@@ -190,8 +190,10 @@ impl<'a> Parser<'a> {
             self.fn_item(vis, vis_span).map(Item::Fn)
         } else if self.at_kw("let") {
             self.let_item(vis, vis_span).map(Item::Let)
+        } else if self.at_kw("enum") {
+            self.enum_item(vis, vis_span).map(Item::Enum)
         } else if had_vis {
-            Err(self.unexpected("`fn` or `let`"))
+            Err(self.unexpected("`fn`, `let` or `enum`"))
         } else {
             Err(self.unexpected("item"))
         }
@@ -218,6 +220,84 @@ impl<'a> Parser<'a> {
             ret,
             body,
             span: start..end.end,
+        })
+    }
+
+    /// `enum Name[a, b] Variant(T, ...) ... end` (SPEC 4). At least one variant is required.
+    fn enum_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<EnumItem> {
+        let start = self.bump().span.start;
+        self.open += 1;
+        if !self.upper_at(0) {
+            return Err(self.unexpected("an enum name starting with an upper-case letter"));
+        }
+        let name = self.ident()?;
+        let mut params = Vec::new();
+        if self.at_punct("[") {
+            self.bump();
+            loop {
+                if self.at_punct("]") {
+                    break;
+                }
+                params.push(self.ident()?);
+                if self.at_punct(",") {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            self.expect_punct("]")?;
+        }
+        let mut variants = Vec::new();
+        while !self.at_kw("end") || variants.is_empty() {
+            variants.push(self.variant()?);
+        }
+        let end = self.expect_kw("end")?;
+        self.open -= 1;
+        Ok(EnumItem {
+            vis,
+            vis_span,
+            name,
+            params,
+            variants,
+            span: start..end.end,
+        })
+    }
+
+    /// `Name` or `Name(field, name: type, ...)`: a variant of an enum.
+    fn variant(&mut self) -> PResult<Variant> {
+        if !self.upper_at(0) {
+            return Err(self.unexpected("a variant name starting with an upper-case letter"));
+        }
+        let name = self.ident()?;
+        let start = name.span.start;
+        let mut fields = Vec::new();
+        if self.at_punct("(") {
+            self.bump();
+            loop {
+                if self.at_punct(")") {
+                    break;
+                }
+                let field_name = if matches!(self.kind(), Kind::Ident) && matches!(self.kind_at(1), Kind::Punct(":")) {
+                    let ident = self.ident()?;
+                    self.bump();
+                    Some(ident)
+                } else {
+                    None
+                };
+                let ty = self.type_expr()?;
+                fields.push(VariantField { name: field_name, ty });
+                if self.at_punct(",") {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            self.expect_punct(")")?;
+        }
+        Ok(Variant {
+            name,
+            fields,
+            span: start..self.prev_end,
         })
     }
 
@@ -248,7 +328,7 @@ impl<'a> Parser<'a> {
     fn let_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<LetItem> {
         let start = self.bump().span.start;
         let pattern = self.pattern()?;
-        if matches!(pattern, Pattern::Tuple { .. } | Pattern::Record { .. }) {
+        if !matches!(pattern, Pattern::Bind { .. } | Pattern::Wild { .. }) {
             return Err(SyntaxError {
                 code: "E0101",
                 message: "a top-level `let` binds one name: destructuring is not supported yet".into(),
@@ -283,11 +363,16 @@ impl<'a> Parser<'a> {
         let tok = self.peek().clone();
         match &tok.kind {
             Kind::Ident => {
-                let kind = match self.text(&tok.span) {
+                let text = self.text(&tok.span);
+                if self.upper_at(0) {
+                    return self.named_type();
+                }
+                let kind = match text {
                     "int" => TypeKind::Int,
                     "float" => TypeKind::Float,
                     "bool" => TypeKind::Bool,
                     "string" => TypeKind::String,
+                    _ if text.starts_with(|c: char| c.is_ascii_lowercase()) => TypeKind::Var(text.to_string()),
                     _ => return Err(self.unexpected("type")),
                 };
                 self.bump();
@@ -385,8 +470,114 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `_`, a name, `(p, q, ...)` or `{x, y = p}` (SPEC 4). `(p)` is not a pattern: a tuple needs a comma.
+    /// `Name[args]` or `pkg.Name[args]`: an enum type in an annotation (SPEC 4).
+    fn named_type(&mut self) -> PResult<TypeExpr> {
+        let start = self.peek().span.start;
+        let first = self.ident()?;
+        let (qual, name) = if self.at_punct(".") && self.upper_at(1) {
+            self.bump();
+            (Some(first), self.ident()?)
+        } else {
+            (None, first)
+        };
+        let mut args = Vec::new();
+        if self.at_punct("[") {
+            self.bump();
+            loop {
+                if self.at_punct("]") {
+                    break;
+                }
+                args.push(self.type_expr()?);
+                if self.at_punct(",") {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            self.expect_punct("]")?;
+        }
+        Ok(TypeExpr {
+            kind: TypeKind::Named { qual, name, args },
+            span: start..self.prev_end,
+        })
+    }
+
+    /// `_`, a name, a literal, `(p, q, ...)`, `{x, y = p}` or a variant (SPEC 4). `(p)` is not a pattern:
+    /// a tuple needs a comma. A float literal is E0404.
     fn pattern(&mut self) -> PResult<Pattern> {
+        if self.upper_at(0) || (matches!(self.kind(), Kind::Ident) && matches!(self.kind_at(1), Kind::Punct("."))) {
+            return self.variant_pattern();
+        }
+        let tok = self.peek().clone();
+        let literal = match &tok.kind {
+            Kind::Int => Some(LitValue::Int(int_value(self.text(&tok.span)).unwrap_or(0))),
+            Kind::Str => Some(LitValue::Str(unescape(self.piece_text(&tok.span)))),
+            Kind::Keyword("true") => Some(LitValue::Bool(true)),
+            Kind::Keyword("false") => Some(LitValue::Bool(false)),
+            Kind::Float => {
+                return Err(SyntaxError {
+                    code: "E0404",
+                    message: "float literals cannot be patterns".into(),
+                    span: tok.span.clone(),
+                })
+            }
+            _ => None,
+        };
+        if let Some(value) = literal {
+            self.bump();
+            return Ok(Pattern::Lit {
+                value,
+                span: tok.span.start..self.prev_end,
+            });
+        }
+        self.pattern_structure()
+    }
+
+    /// `Name`, `Name(p, ...)`, `Enum.Name(...)` or `pkg.Name(...)`: an enum variant pattern.
+    fn variant_pattern(&mut self) -> PResult<Pattern> {
+        let start = self.peek().span.start;
+        let first = self.ident()?;
+        let (qual, name) = if self.at_punct(".") {
+            self.bump();
+            (Some(first), self.ident()?)
+        } else {
+            (None, first)
+        };
+        if !name.name.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return Err(SyntaxError {
+                code: "E0101",
+                message: format!("expected a variant name, found `{}`", name.name),
+                span: name.span,
+            });
+        }
+        let id = self.id();
+        let mut args = Vec::new();
+        if self.at_punct("(") {
+            self.bump();
+            loop {
+                if self.at_punct(")") {
+                    break;
+                }
+                args.push(self.pattern()?);
+                if self.at_punct(",") {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            self.expect_punct(")")?;
+        }
+        Ok(Pattern::Variant {
+            qual,
+            name,
+            args,
+            id,
+            span: start..self.prev_end,
+        })
+    }
+
+    /// The tuple, record or name patterns, which the literal and variant forms do not cover.
+    fn pattern_structure(&mut self) -> PResult<Pattern> {
         if self.at_punct("(") {
             let start = self.bump().span.start;
             let mut items = vec![self.pattern()?];
@@ -638,7 +829,7 @@ impl<'a> Parser<'a> {
     fn can_start_expr(&self) -> bool {
         match self.kind() {
             Kind::Int | Kind::Float | Kind::Str | Kind::StrOpen | Kind::Ident | Kind::Invalid => true,
-            Kind::Keyword(k) => matches!(*k, "true" | "false" | "not" | "if" | "do" | "while" | "fn"),
+            Kind::Keyword(k) => matches!(*k, "true" | "false" | "not" | "if" | "do" | "while" | "fn" | "match"),
             Kind::Punct(p) => matches!(*p, "(" | "-" | "{"),
             _ => false,
         }
@@ -834,6 +1025,7 @@ impl<'a> Parser<'a> {
                 ExprKind::Bool(false)
             }
             Kind::Keyword("if") => return self.if_expr(),
+            Kind::Keyword("match") => return self.match_expr(),
             Kind::Keyword("fn") => self.lambda()?,
             Kind::Keyword("while") => {
                 self.bump();
@@ -1003,6 +1195,43 @@ impl<'a> Parser<'a> {
     }
 
     /// `if c then b {elseif c then b} [else b] end`. Each `elseif` becomes a nested `If`.
+    /// `match scrutinee arm+ end` (SPEC 4). Each arm is `pattern [if guard] => expr`.
+    fn match_expr(&mut self) -> PResult<Expr> {
+        let kw = self.bump().span;
+        self.open += 1;
+        let scrutinee = self.expr()?;
+        let mut arms = Vec::new();
+        while !self.at_kw("end") || arms.is_empty() {
+            let start = self.peek().span.start;
+            let pattern = self.pattern()?;
+            let guard = if self.at_kw("if") {
+                self.bump();
+                Some(self.expr()?)
+            } else {
+                None
+            };
+            self.expect_punct("=>")?;
+            let body = self.expr()?;
+            arms.push(Arm {
+                pattern,
+                guard,
+                body,
+                span: start..self.prev_end,
+            });
+        }
+        let end = self.expect_kw("end")?;
+        self.open -= 1;
+        let id = self.id();
+        Ok(Expr {
+            id,
+            span: kw.start..end.end,
+            kind: ExprKind::Match {
+                scrutinee: Box::new(scrutinee),
+                arms,
+            },
+        })
+    }
+
     fn if_expr(&mut self) -> PResult<Expr> {
         let kw = self.bump().span;
         self.open += 1;
@@ -1078,6 +1307,13 @@ impl<'a> Parser<'a> {
 
     fn kind(&self) -> &Kind {
         &self.toks[self.pos].kind
+    }
+
+    /// Whether the token `offset` places after the current one is a name that starts with an upper-case letter.
+    fn upper_at(&self, offset: usize) -> bool {
+        let index = (self.pos + offset).min(self.toks.len() - 1);
+        let tok = &self.toks[index];
+        matches!(tok.kind, Kind::Ident) && self.text(&tok.span).starts_with(|c: char| c.is_ascii_uppercase())
     }
 
     fn at_eof(&self) -> bool {

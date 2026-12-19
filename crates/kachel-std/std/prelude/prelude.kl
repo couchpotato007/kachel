@@ -1,0 +1,11 @@
+-- The prelude: visible in every package without an import (SPEC 8, ADR 0014).
+
+pub enum Option[a]
+  Some(a)
+  None
+end
+
+pub enum Result[a, e]
+  Ok(a)
+  Err(e)
+end

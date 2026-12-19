@@ -2,6 +2,7 @@
 //! entry point; it returns all diagnostics and the typed model of every package that could be checked.
 
 mod check;
+mod exhaust;
 mod load;
 mod types;
 
@@ -22,6 +23,8 @@ pub enum Res {
     /// A top-level item or an intrinsic, by its global id.
     Item(usize),
     Builtin(Builtin),
+    /// A variant of an enum: the global id of the enum and the tag (the declaration index) of the variant.
+    Variant { enum_id: usize, tag: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +78,14 @@ pub struct CheckedIntrinsic {
     pub native: Native,
 }
 
+/// An enum of a checked package: its global id, its name, and its variants by tag, with the number of payload
+/// fields of each.
+pub struct CheckedEnum {
+    pub global: usize,
+    pub name: String,
+    pub variants: Vec<(String, usize)>,
+}
+
 /// A package after checking. Items of the files come first in global numbering (file order).
 pub struct CheckedPackage {
     /// The import path (`geo/shapes`, `std/math`), or `""` for a root package.
@@ -84,6 +95,8 @@ pub struct CheckedPackage {
     pub item_base: usize,
     pub intrinsics: Vec<CheckedIntrinsic>,
     pub model: Model,
+    /// The enums the package declares, in declaration order.
+    pub enums: Vec<CheckedEnum>,
 }
 
 pub struct Analysis {
@@ -150,6 +163,8 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
 
     // Check the packages without syntax errors in dependency order.
     let mut exports = (0..pkgs.len()).map(|_| None).collect::<Vec<_>>();
+    // The prelude is loaded with every program; its enums are visible in every other package (SPEC 8).
+    let prelude_index = pkgs.iter().position(|p| p.name == kachel_std::PRELUDE_PATH);
     let mut checked = Vec::new();
     let mut checked_index = vec![None; pkgs.len()];
     let mut item_base = 0;
@@ -202,10 +217,21 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
             node_count: package.node_count,
             imports,
             exports: &exports,
+            prelude: prelude_index,
             base: item_base,
             intrinsics: &intrinsics,
         });
         diagnostics.extend(out.diags);
+        let enums = out
+            .export
+            .enums
+            .iter()
+            .map(|e| CheckedEnum {
+                global: e.global,
+                name: e.name.clone(),
+                variants: e.variants.iter().map(|v| (v.name.clone(), v.fields)).collect(),
+            })
+            .collect();
         exports[p] = Some(out.export);
 
         let files = std::mem::take(&mut package.files);
@@ -234,6 +260,7 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
                 })
                 .collect(),
             model: out.model,
+            enums,
         });
         item_base += item_count + intrinsics.len();
     }

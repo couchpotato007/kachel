@@ -26,6 +26,15 @@ pub struct Program {
     pub inits: Vec<(usize, FnId)>,
     /// The `pub fn main()` with no parameters, if the program has one.
     pub main: Option<FnId>,
+    /// The enums of the program. A variant value names its enum by the index here.
+    pub enums: Vec<EnumDef>,
+}
+
+/// An enum of the program: its name and its variants by tag, with the number of payload fields of each.
+#[derive(Debug, Clone)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<(String, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -115,6 +124,42 @@ pub enum ExprKind {
         stmts: Vec<Stmt>,
         tail: Option<Box<Expr>>,
     },
+    /// A variant of enum `enum_id` (an index into `Program::enums`) with its payload, in order.
+    Variant {
+        enum_id: usize,
+        tag: usize,
+        args: Vec<Expr>,
+    },
+    /// `match`: the first arm whose pattern matches, and whose guard holds, gives the value.
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<Arm>,
+    },
+}
+
+/// One arm of a `match`. Its pattern binds slots of the frame the match is in.
+#[derive(Debug, Clone)]
+pub struct Arm {
+    pub pat: MatchPat,
+    pub guard: Option<Expr>,
+    pub body: Expr,
+}
+
+/// A pattern at run time. Bindings store the matched value in a slot of the frame.
+#[derive(Debug, Clone)]
+pub enum MatchPat {
+    Wild,
+    Bind(usize),
+    /// An int, string or bool value that must be equal.
+    Lit(Value),
+    Variant {
+        enum_id: usize,
+        tag: usize,
+        args: Vec<MatchPat>,
+    },
+    Tuple(Vec<MatchPat>),
+    /// The labels the record pattern names, with their patterns.
+    Record(Vec<(Rc<str>, MatchPat)>),
 }
 
 /// A piece of a string value: fixed text, or a value that is shown in place.

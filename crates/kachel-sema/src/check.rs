@@ -3,6 +3,7 @@
 //! generalised after it is inferred (SPEC 6.2: levels, value restriction). Every binding of a type
 //! variable records where it came from, so that a mismatch can point back to its cause.
 
+use crate::exhaust::{self, Pat, Sig, BOOL};
 use crate::load::SourceFile;
 use crate::types::Ty;
 use crate::{Builtin, Model, Res};
@@ -62,6 +63,49 @@ pub(crate) struct IntrinsicIn {
 pub(crate) struct Export {
     pub files: Vec<SourceFile>,
     pub names: HashMap<String, Named>,
+    /// The enums of the package, in declaration order (their types and variants).
+    pub enums: Vec<EnumExport>,
+}
+
+/// An enum as the checker and the importing packages see it (SPEC 6.4).
+#[derive(Clone)]
+pub(crate) struct EnumExport {
+    pub name: String,
+    /// The global item id; the enum's identity in `Ty::Enum` and `Res::Variant`.
+    pub global: usize,
+    pub vis: Visibility,
+    pub file: usize,
+    pub name_span: Range<usize>,
+    pub vis_span: Option<Range<usize>>,
+    /// Where the `enum` keyword starts (where `pub ` is inserted in a fix).
+    pub item_start: usize,
+    /// The number of type parameters.
+    pub arity: usize,
+    /// The variants by tag (the declaration index).
+    pub variants: Vec<VariantExport>,
+}
+
+/// One variant of an enum: its tag, its payload size and its constructor. The scheme quantifies the enum's
+/// type parameters; it is a function from the payload to the enum type, or the enum type for a variant
+/// without payload.
+#[derive(Clone)]
+pub(crate) struct VariantExport {
+    pub name: String,
+    pub tag: usize,
+    pub name_span: Range<usize>,
+    pub fields: usize,
+    pub scheme: Scheme,
+}
+
+impl EnumExport {
+    fn variant(&self, name: &str) -> Option<&VariantExport> {
+        self.variants.iter().find(|v| v.name == name)
+    }
+
+    /// The constructors for the exhaustiveness check: name and payload size, by tag.
+    fn sig(&self) -> Sig {
+        self.variants.iter().map(|v| (v.name.clone(), v.fields)).collect()
+    }
 }
 
 /// One top-level name of a checked package.
@@ -88,6 +132,8 @@ pub(crate) struct PackageIn<'a> {
     pub imports: Vec<Vec<ImportIn>>,
     /// Per package index, its export (`None` for packages that are not checked).
     pub exports: &'a [Option<Export>],
+    /// The index in `exports` of the prelude, whose enums and variants every package sees (SPEC 8).
+    pub prelude: Option<usize>,
     /// The global id of the package's first item.
     pub base: usize,
     pub intrinsics: &'a [IntrinsicIn],
@@ -216,6 +262,7 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
         TypeKind::Fn(params, ret) => Ty::Fn(params.iter().map(ty_of).collect(), Box::new(ty_of(ret))),
         TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(ty_of).collect()),
         TypeKind::Record(fields) => record_of(fields.iter().map(|f| (f.name.name.clone(), ty_of(&f.ty))).collect()),
+        TypeKind::Var(_) | TypeKind::Named { .. } => unreachable!("intrinsic signatures have no enum types"),
     }
 }
 
@@ -227,17 +274,6 @@ fn record_of(mut fields: Vec<(String, Ty)>) -> Ty {
     Ty::Record(fields, None)
 }
 
-/// A syntactic value (SPEC 6.2): the only right-hand sides a `let` is generalised for. Lambdas and
-/// literals, and tuples and records of values.
-fn is_value(e: &Expr) -> bool {
-    match &e.kind {
-        ExprKind::Lambda { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => true,
-        ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
-        ExprKind::Tuple(items) => items.iter().all(is_value),
-        ExprKind::Record(fields) => fields.iter().all(|f| is_value(&f.value)),
-        _ => false,
-    }
-}
 
 /// The description of a value in origin records ("this literal", "this function", ...).
 fn value_desc(e: &Expr) -> &'static str {
@@ -254,6 +290,7 @@ fn name_span(item: &Item) -> Range<usize> {
     match item {
         Item::Fn(f) => f.name.span.clone(),
         Item::Let(l) => l.pattern.span(),
+        Item::Enum(en) => en.name.span.clone(),
     }
 }
 
@@ -332,6 +369,11 @@ fn substitute_exported(t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
             let fields = fields.iter().map(|(l, t)| (l.clone(), substitute_exported(t, map))).collect();
             substitute_row(fields, *tail, map)
         }
+        Ty::Enum { id, name, args } => Ty::Enum {
+            id: *id,
+            name: name.clone(),
+            args: args.iter().map(|a| substitute_exported(a, map)).collect(),
+        },
         other => other.clone(),
     }
 }
@@ -358,6 +400,7 @@ fn vis_of(item: &Item) -> Visibility {
     match item {
         Item::Fn(f) => f.vis,
         Item::Let(l) => l.vis,
+        Item::Enum(en) => en.vis,
     }
 }
 
@@ -401,8 +444,13 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         refs: vec![Vec::new(); n],
         operands: Vec::new(),
         int_lits: Vec::new(),
+        own_enums: Vec::new(),
+        prelude: input.prelude,
+        sigs: HashMap::from([(BOOL, vec![("false".to_string(), 0), ("true".to_string(), 0)])]),
+        type_env: Vec::new(),
     };
     c.collect_items();
+    c.resolve_enums();
     c.refs = c.item_refs();
     for scc in strongly_connected(&c.refs) {
         c.check_scc(&scc);
@@ -528,6 +576,12 @@ impl RefFinder<'_> {
                     self.bind_pattern(&f.pattern);
                 }
             }
+            Pattern::Variant { args, .. } => {
+                for a in args {
+                    self.bind_pattern(a);
+                }
+            }
+            Pattern::Lit { .. } => {}
         }
     }
 
@@ -624,6 +678,18 @@ impl RefFinder<'_> {
                 self.block(body);
                 self.scopes.pop();
             }
+            ExprKind::Match { scrutinee, arms } => {
+                self.expr(scrutinee);
+                for arm in arms {
+                    self.scopes.push(Vec::new());
+                    self.bind_pattern(&arm.pattern);
+                    if let Some(g) = &arm.guard {
+                        self.expr(g);
+                    }
+                    self.expr(&arm.body);
+                    self.scopes.pop();
+                }
+            }
         }
     }
 }
@@ -681,6 +747,14 @@ struct Checker<'a> {
     operands: Vec<(Range<usize>, Ty, Compare)>,
     /// The spans of all integer literals, so that a mismatch can offer `1.0` as a fix.
     int_lits: Vec<Range<usize>>,
+    /// The enums declared by this package, in declaration order.
+    own_enums: Vec<EnumExport>,
+    /// The index in `exports` of the prelude.
+    prelude: Option<usize>,
+    /// The constructors of every enum a pattern has named, by global id (for exhaustiveness).
+    sigs: HashMap<usize, Sig>,
+    /// The type parameters in scope while the payload of an enum is annotated: name and type variable.
+    type_env: Vec<(String, Ty)>,
 }
 
 impl<'a> Checker<'a> {
@@ -700,11 +774,15 @@ impl<'a> Checker<'a> {
                     match &l.pattern {
                         Pattern::Bind { name, .. } => self.declare(i, name),
                         Pattern::Wild { .. } => {}
-                        // The parser rejects a destructuring top-level `let` (E0101).
-                        Pattern::Tuple { .. } | Pattern::Record { .. } => {
+                        // The parser rejects every other top-level `let` pattern (E0101).
+                        Pattern::Tuple { .. } | Pattern::Record { .. } | Pattern::Lit { .. } | Pattern::Variant { .. } => {
                             unreachable!("the parser rejects a destructuring top-level let")
                         }
                     }
+                }
+                Item::Enum(en) => {
+                    self.param_spans.push(Vec::new());
+                    self.declare_enum(i, en);
                 }
             }
         }
@@ -795,6 +873,378 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // ----- enums (SPEC 6.4) ---------------------------------------------------------------------
+
+    /// Declares an enum: its name and arity. Its variants are resolved by `resolve_enums`, once every enum of the
+    /// package is known, because payloads may name any of them.
+    fn declare_enum(&mut self, index: usize, en: &EnumItem) {
+        if let Some(first) = self.own_enums.iter().find(|e| e.name == en.name.name).map(|e| e.name_span.clone()) {
+            self.push_marks(
+                "E0202",
+                format!("`{}` is already defined", en.name.name),
+                en.name.span.clone(),
+                vec![Mark {
+                    loc: Loc::Own(self.cur_file),
+                    span: first,
+                    msg: "first defined here".into(),
+                }],
+                vec![],
+                vec![],
+            );
+        }
+        self.own_enums.push(EnumExport {
+            name: en.name.name.clone(),
+            global: self.base + index,
+            vis: en.vis,
+            file: self.cur_file,
+            name_span: en.name.span.clone(),
+            vis_span: en.vis_span.clone(),
+            item_start: en.span.start,
+            arity: en.params.len(),
+            variants: Vec::new(),
+        });
+    }
+
+    /// Resolves the variants of every enum of the package: the payload types, with the enum's parameters in
+    /// scope, and the constructor of each variant. A variant name twice in one enum, or a name that another item
+    /// of the package has, is E0202.
+    fn resolve_enums(&mut self) {
+        let items = self.items;
+        for k in 0..self.own_enums.len() {
+            let index = self.own_enums[k].global - self.base;
+            let Item::Enum(en) = items[index] else {
+                unreachable!("an own enum is an enum item")
+            };
+            self.cur_file = self.item_file[index];
+            let params: Vec<u32> = en
+                .params
+                .iter()
+                .map(|_| match self.fresh() {
+                    Ty::Var(v) => v,
+                    _ => unreachable!("fresh makes a variable"),
+                })
+                .collect();
+            self.type_env = en
+                .params
+                .iter()
+                .zip(&params)
+                .map(|(p, v)| (p.name.clone(), Ty::Var(*v)))
+                .collect();
+            let global = self.own_enums[k].global;
+            let enum_ty = Ty::Enum {
+                id: global,
+                name: en.name.name.clone(),
+                args: params.iter().map(|v| Ty::Var(*v)).collect(),
+            };
+            let mut variants: Vec<VariantExport> = Vec::new();
+            for (tag, v) in en.variants.iter().enumerate() {
+                let name = v.name.name.clone();
+                if let Some(first) = variants.iter().find(|x| x.name == name).map(|x| x.name_span.clone()) {
+                    self.push_marks(
+                        "E0202",
+                        format!("variant `{name}` is already defined"),
+                        v.name.span.clone(),
+                        vec![Mark {
+                            loc: Loc::Own(self.cur_file),
+                            span: first,
+                            msg: "first defined here".into(),
+                        }],
+                        vec![],
+                        vec![],
+                    );
+                } else if let Some(top) = self.top.get(&name).copied() {
+                    let labels = match top {
+                        Top::Item(j) => vec![Mark {
+                            loc: Loc::Own(self.item_file[j]),
+                            span: name_span(items[j]),
+                            msg: format!("`{name}` is defined here"),
+                        }],
+                        Top::Intrinsic(_) => vec![],
+                    };
+                    self.push_marks(
+                        "E0202",
+                        format!("`{name}` is already defined"),
+                        v.name.span.clone(),
+                        labels,
+                        vec![],
+                        vec![],
+                    );
+                }
+                let fields: Vec<Ty> = v.fields.iter().map(|f| self.ann(&f.ty)).collect();
+                let ty = if fields.is_empty() {
+                    enum_ty.clone()
+                } else {
+                    Ty::Fn(fields.clone(), Box::new(enum_ty.clone()))
+                };
+                variants.push(VariantExport {
+                    name,
+                    tag,
+                    name_span: v.name.span.clone(),
+                    fields: fields.len(),
+                    scheme: Scheme {
+                        vars: params.iter().map(|v| (*v, Vec::new())).collect(),
+                        ty,
+                    },
+                });
+            }
+            self.type_env.clear();
+            self.own_enums[k].variants = variants;
+            let sig = self.own_enums[k].sig();
+            self.sigs.insert(global, sig);
+        }
+    }
+
+    fn prelude_export(&self) -> Option<&Export> {
+        self.prelude.and_then(|p| self.exports[p].as_ref())
+    }
+
+    /// The enum a name refers to in a type or a qualified variant: a package enum, else a prelude enum.
+    fn enum_named(&self, name: &str) -> Option<EnumExport> {
+        self.own_enums
+            .iter()
+            .find(|e| e.name == name)
+            .cloned()
+            .or_else(|| self.prelude_export()?.enums.iter().find(|e| e.name == name).cloned())
+    }
+
+    /// The variants a bare name can refer to: those of the package's enums, or, if the package has none of that
+    /// name, those of the prelude (package items shadow prelude variants, SPEC 6.4).
+    fn variant_candidates(&self, name: &str) -> Vec<(EnumExport, usize)> {
+        let found = |enums: &[EnumExport]| -> Vec<(EnumExport, usize)> {
+            enums
+                .iter()
+                .filter_map(|e| e.variant(name).map(|v| (e.clone(), v.tag)))
+                .collect()
+        };
+        let own = found(&self.own_enums);
+        if !own.is_empty() {
+            return own;
+        }
+        self.prelude_export().map(|p| found(&p.enums)).unwrap_or_default()
+    }
+
+    /// Resolves a variant: `Name`, `Enum.Name` or `pkg.Name` (SPEC 4). `Ok(None)` if a bare name is no
+    /// variant at all, `Err(())` after a diagnostic. The constructor's signature is recorded for exhaustiveness.
+    fn resolve_variant(&mut self, qual: Option<&Ident>, name: &Ident) -> Result<Option<(EnumExport, usize)>, ()> {
+        let found = match qual {
+            None => {
+                let mut cands = self.variant_candidates(&name.name);
+                match cands.len() {
+                    0 => return Ok(None),
+                    1 => cands.remove(0),
+                    _ => {
+                        self.ambiguous_variant(name, &cands, None);
+                        return Err(());
+                    }
+                }
+            }
+            Some(q) => match self.enum_named(&q.name) {
+                Some(en) => match en.variant(&name.name).map(|v| v.tag) {
+                    Some(tag) => (en, tag),
+                    None => {
+                        self.error(
+                            "E0214",
+                            format!("enum `{}` has no variant `{}`", en.name, name.name),
+                            name.span.clone(),
+                            vec![(name.span.clone(), "not a variant of this enum".into())],
+                        );
+                        return Err(());
+                    }
+                },
+                None => return self.package_variant(q, name),
+            },
+        };
+        self.sigs.entry(found.0.global).or_insert_with(|| found.0.sig());
+        Ok(Some(found))
+    }
+
+    /// `pkg.Name` for a variant of an imported package: a pub enum's variant, E0210 if there is none.
+    fn package_variant(&mut self, q: &Ident, name: &Ident) -> Result<Option<(EnumExport, usize)>, ()> {
+        let import = self.imports[self.cur_file].iter().find(|i| i.name == q.name).cloned();
+        let Some(import) = import else {
+            self.error(
+                "E0201",
+                format!("undefined name `{}`", q.name),
+                q.span.clone(),
+                vec![(q.span.clone(), "not defined in this scope".into())],
+            );
+            return Err(());
+        };
+        let Some(target) = import.target else {
+            return Err(());
+        };
+        let cands: Vec<(EnumExport, usize)> = match self.exports[target].as_ref() {
+            Some(export) => export
+                .enums
+                .iter()
+                .filter_map(|e| e.variant(&name.name).map(|v| (e.clone(), v.tag)))
+                .collect(),
+            None => return Err(()),
+        };
+        match cands.len() {
+            0 => {
+                self.error(
+                    "E0210",
+                    format!("package `{}` has no item `{}`", q.name, name.name),
+                    name.span.clone(),
+                    vec![(name.span.clone(), "not defined in this package".into())],
+                );
+                Err(())
+            }
+            1 => {
+                let (en, tag) = cands[0].clone();
+                if en.vis != Visibility::Pub {
+                    self.not_pub_enum(&en, target, name);
+                }
+                self.sigs.entry(en.global).or_insert_with(|| en.sig());
+                Ok(Some((en, tag)))
+            }
+            _ => {
+                self.ambiguous_variant(name, &cands, Some(target));
+                Err(())
+            }
+        }
+    }
+
+    /// E0213 for a variant name that two enums of the same scope have. Each candidate gets a fix that qualifies
+    /// the name with its enum; an imported package has no such spelling, so it gets no fix.
+    fn ambiguous_variant(&mut self, name: &Ident, cands: &[(EnumExport, usize)], target: Option<usize>) {
+        let mut marks = Vec::new();
+        let mut fixes = Vec::new();
+        for (en, tag) in cands {
+            let loc = match target {
+                Some(t) => Loc::Other(t, en.file),
+                None => Loc::Own(en.file),
+            };
+            marks.push(Mark {
+                loc,
+                span: en.variants[*tag].name_span.clone(),
+                msg: format!("`{}` is a variant of `{}`", name.name, en.name),
+            });
+            if target.is_none() {
+                fixes.push(FixEdit {
+                    message: format!("write `{}.{}`", en.name, name.name),
+                    loc: Loc::Own(self.cur_file),
+                    span: name.span.clone(),
+                    text: format!("{}.{}", en.name, name.name),
+                });
+            }
+        }
+        self.push_marks(
+            "E0213",
+            format!("ambiguous variant `{}`", name.name),
+            name.span.clone(),
+            marks,
+            vec![],
+            fixes,
+        );
+    }
+
+    /// E0208 for an enum of an imported package that is not pub; the fix makes it pub.
+    fn not_pub_enum(&mut self, en: &EnumExport, target: usize, name: &Ident) {
+        let fix = match (en.vis, &en.vis_span) {
+            (Visibility::Local, Some(vis)) => FixEdit {
+                message: "replace local with pub".into(),
+                loc: Loc::Other(target, en.file),
+                span: vis.clone(),
+                text: "pub".into(),
+            },
+            _ => FixEdit {
+                message: "write pub before the declaration".into(),
+                loc: Loc::Other(target, en.file),
+                span: en.item_start..en.item_start,
+                text: "pub ".into(),
+            },
+        };
+        let mark = Mark {
+            loc: Loc::Other(target, en.file),
+            span: en.name_span.clone(),
+            msg: format!("`{}` is declared here", en.name),
+        };
+        self.push_marks(
+            "E0208",
+            format!("`{}` is not pub", en.name),
+            name.span.clone(),
+            vec![mark],
+            vec![],
+            vec![fix],
+        );
+    }
+
+    /// The enum a type annotation names: `Name` or `pkg.Name`. E0215 if there is none.
+    fn resolve_type(&mut self, qual: Option<&Ident>, name: &Ident, span: &Range<usize>) -> Option<EnumExport> {
+        let Some(q) = qual else {
+            return match self.enum_named(&name.name) {
+                Some(en) => Some(en),
+                None => {
+                    self.error(
+                        "E0215",
+                        format!("unknown type name `{}`", name.name),
+                        span.clone(),
+                        vec![(span.clone(), "no enum of this name".into())],
+                    );
+                    None
+                }
+            };
+        };
+        let import = self.imports[self.cur_file].iter().find(|i| i.name == q.name).cloned();
+        let Some(import) = import else {
+            self.error(
+                "E0201",
+                format!("undefined name `{}`", q.name),
+                q.span.clone(),
+                vec![(q.span.clone(), "not defined in this scope".into())],
+            );
+            return None;
+        };
+        let target = import.target?;
+        let found = self.exports[target]
+            .as_ref()?
+            .enums
+            .iter()
+            .find(|e| e.name == name.name)
+            .cloned();
+        let Some(en) = found else {
+            self.error(
+                "E0215",
+                format!("unknown type name `{}.{}`", q.name, name.name),
+                span.clone(),
+                vec![(span.clone(), "no enum of this name in the package".into())],
+            );
+            return None;
+        };
+        if en.vis != Visibility::Pub {
+            self.not_pub_enum(&en, target, name);
+        }
+        Some(en)
+    }
+
+    /// Whether `e` is a value in the sense of SPEC 6.2 (the right-hand sides a `let` is generalised for):
+    /// lambdas, literals, tuples and records of values, variant names, and variants applied to values.
+    fn is_value(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Lambda { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => true,
+            ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
+            ExprKind::Tuple(items) => items.iter().all(|i| self.is_value(i)),
+            ExprKind::Record(fields) => fields.iter().all(|f| self.is_value(&f.value)),
+            ExprKind::Name(_) | ExprKind::Member { .. } => {
+                matches!(self.res[e.id.0 as usize], Some(Res::Variant { .. }))
+            }
+            ExprKind::Call { callee, args } => {
+                matches!(self.res[callee.id.0 as usize], Some(Res::Variant { .. }))
+                    && args.iter().all(|a| self.is_value(a))
+            }
+            _ => false,
+        }
+    }
+
+    /// A warning, not an error: the diagnostic is recorded as an error and then marked as a warning.
+    fn warn(&mut self, code: &'static str, message: String, span: Range<usize>, labels: Vec<(Range<usize>, String)>) {
+        let before = self.diags.len();
+        self.error(code, message, span, labels);
+        self.diags[before].severity = Severity::Warning;
+    }
+
     /// The reference graph of the top-level items: for each item, the items its body or value uses.
     fn item_refs(&self) -> Vec<Vec<usize>> {
         self.items
@@ -811,6 +1261,7 @@ impl<'a> Checker<'a> {
                         finder.block(&f.body);
                     }
                     Item::Let(l) => finder.expr(&l.value),
+                    Item::Enum(_) => {}
                 }
                 let mut found = finder.found;
                 found.sort_unstable();
@@ -825,6 +1276,13 @@ impl<'a> Checker<'a> {
     /// monomorphic, because the items have no schemes yet.
     fn check_scc(&mut self, component: &[usize]) {
         let items = self.items;
+        // Enums are declared before inference (`resolve_enums`) and have no type of their own to infer.
+        let component: Vec<usize> = component
+            .iter()
+            .copied()
+            .filter(|&i| !matches!(items[i], Item::Enum(_)))
+            .collect();
+        let component = component.as_slice();
         self.level = 1;
         for &i in component {
             self.item_tys[i] = match &items[i] {
@@ -847,6 +1305,7 @@ impl<'a> Checker<'a> {
                     Some(t) => self.ann(t),
                     None => self.fresh(),
                 },
+                Item::Enum(_) => unreachable!("enums are filtered out of the component"),
             };
         }
         for &i in component {
@@ -860,6 +1319,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Item::Let(l) => self.check_let(i, l),
+                Item::Enum(_) => unreachable!("enums are filtered out of the component"),
             }
         }
         self.level = 0;
@@ -867,7 +1327,8 @@ impl<'a> Checker<'a> {
             let ty = self.item_tys[i].clone();
             let generalise = match &items[i] {
                 Item::Fn(_) => true,
-                Item::Let(l) => is_value(&l.value),
+                Item::Let(l) => self.is_value(&l.value),
+                Item::Enum(_) => false,
             };
             if generalise {
                 self.item_schemes[i] = Some(self.generalize(&ty));
@@ -965,7 +1426,7 @@ impl<'a> Checker<'a> {
                         Pattern::Bind { name, id } => {
                             // A value without variables to generalise keeps its own type, which still
                             // points at where the value was built (origin labels, SPEC 6.2).
-                            let scheme = if is_value(value) {
+                            let scheme = if self.is_value(value) {
                                 let s = self.generalize(&bound);
                                 if s.vars.is_empty() {
                                     self.demote(&bound);
@@ -989,7 +1450,10 @@ impl<'a> Checker<'a> {
                             };
                             self.declare_local(local);
                         }
-                        other => self.bind_pattern(other, bound),
+                        other => {
+                            let pat = self.bind_pattern(other, bound);
+                            self.check_irrefutable(other.span(), pat);
+                        }
                     }
                     Ty::Unit
                 }
@@ -1149,6 +1613,7 @@ impl<'a> Checker<'a> {
                 self.if_expr(kw_span, cond, then, els.as_deref())
             }
             ExprKind::Block(b) => self.block(b),
+            ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms),
             ExprKind::Lambda { params, ret, body } => self.lambda(params, ret.as_ref(), body),
             ExprKind::While { cond, body } => {
                 let ct = self.expr(cond);
@@ -1319,6 +1784,7 @@ impl<'a> Checker<'a> {
                             span: f.name.span.clone(),
                             msg: format!("`{}` is a function", name.name),
                         },
+                        Item::Enum(_) => unreachable!("an enum is not a name that can be assigned"),
                     };
                     self.push_marks(
                         "E0203",
@@ -1430,6 +1896,23 @@ impl<'a> Checker<'a> {
             }
             None => {}
         }
+        // A variant of the package, or of the prelude (SPEC 6.4), comes after the package's own names.
+        let bare = Ident {
+            name: name.to_string(),
+            span: e.span.clone(),
+        };
+        match self.resolve_variant(None, &bare) {
+            Ok(Some((en, tag))) => {
+                self.res[e.id.0 as usize] = Some(Res::Variant {
+                    enum_id: en.global,
+                    tag,
+                });
+                let scheme = en.variants[tag].scheme.clone();
+                return self.instantiate_foreign(&scheme);
+            }
+            Ok(None) => {}
+            Err(()) => return self.fresh(),
+        }
         let builtin = [Builtin::Print, Builtin::Show, Builtin::Int, Builtin::Float]
             .into_iter()
             .find(|b| b.name() == name);
@@ -1484,7 +1967,32 @@ impl<'a> Checker<'a> {
 
     /// `base.name`: a `pub` item of an imported package (ADR 0007), or a field of a record (SPEC 6.3). A
     /// name that is an import, and not shadowed by a local, is a package; anything else is a value.
+    /// `Enum.Name` or `pkg.Name` used as a value: a variant, with its constructor's type.
+    fn variant_value(&mut self, e: &Expr, qual: Option<&Ident>, name: &Ident) -> Ty {
+        match self.resolve_variant(qual, name) {
+            Ok(Some((en, tag))) => {
+                self.res[e.id.0 as usize] = Some(Res::Variant {
+                    enum_id: en.global,
+                    tag,
+                });
+                let scheme = en.variants[tag].scheme.clone();
+                self.instantiate_foreign(&scheme)
+            }
+            _ => self.fresh(),
+        }
+    }
+
     fn member(&mut self, e: &Expr, base: &Expr, name: &Ident) -> Ty {
+        // `Option.Some`: a variant of an enum named by a bare name, unless a local or an item shadows it.
+        if let ExprKind::Name(n) = &base.kind {
+            if self.lookup_local(n).is_none() && !self.top.contains_key(n) && self.enum_named(n).is_some() {
+                let qual = Ident {
+                    name: n.clone(),
+                    span: base.span.clone(),
+                };
+                return self.variant_value(e, Some(&qual), name);
+            }
+        }
         let import = match &base.kind {
             ExprKind::Name(n) if self.lookup_local(n).is_none() => {
                 self.imports[self.cur_file].iter().find(|i| i.name == *n).cloned()
@@ -1504,13 +2012,12 @@ impl<'a> Checker<'a> {
             return self.fresh();
         };
         let Some(named) = export.names.get(&name.name) else {
-            self.error(
-                "E0210",
-                format!("package `{base_name}` has no item `{}`", name.name),
-                name.span.clone(),
-                vec![(name.span.clone(), "not defined in this package".into())],
-            );
-            return self.fresh();
+            // Not an item: a variant of an enum of the package (`pkg.Name`), or E0210.
+            let qual = Ident {
+                name: base_name.clone(),
+                span: base.span.clone(),
+            };
+            return self.variant_value(e, Some(&qual), name);
         };
         if named.vis != Visibility::Pub {
             let fix = match (named.vis, &named.vis_span) {
@@ -1599,6 +2106,47 @@ impl<'a> Checker<'a> {
             TypeKind::Fn(params, ret) => {
                 let ps = params.iter().map(|p| self.ann(p)).collect();
                 Ty::Fn(ps, Box::new(self.ann(ret)))
+            }
+            TypeKind::Var(name) => match self.type_env.iter().rev().find(|(n, _)| n == name).map(|(_, t)| t.clone()) {
+                Some(t) => t,
+                None => {
+                    self.error(
+                        "E0215",
+                        format!("unknown type name `{name}`"),
+                        t.span.clone(),
+                        vec![(t.span.clone(), "a type parameter must be declared by its enum".into())],
+                    );
+                    self.fresh()
+                }
+            },
+            TypeKind::Named { qual, name, args } => {
+                let arg_tys: Vec<Ty> = args.iter().map(|a| self.ann(a)).collect();
+                let Some(en) = self.resolve_type(qual.as_ref(), name, &t.span) else {
+                    return self.fresh();
+                };
+                if arg_tys.len() != en.arity {
+                    let (n, m) = (en.arity, arg_tys.len());
+                    let plural = |k: usize| if k == 1 { "argument" } else { "arguments" };
+                    self.error(
+                        "E0315",
+                        format!(
+                            "wrong number of type arguments for `{}`: expected {n}, found {m}",
+                            en.name
+                        ),
+                        t.span.clone(),
+                        vec![(t.span.clone(), format!("{} {} expected", n, plural(n)))],
+                    );
+                }
+                let mut arg_tys = arg_tys;
+                arg_tys.truncate(en.arity);
+                while arg_tys.len() < en.arity {
+                    arg_tys.push(self.fresh());
+                }
+                Ty::Enum {
+                    id: en.global,
+                    name: en.name.clone(),
+                    args: arg_tys,
+                }
             }
             _ => ty_of(t),
         }
@@ -1792,9 +2340,32 @@ impl<'a> Checker<'a> {
 
     /// Declares the names of a pattern of a `let` whose value has type `t` (SPEC 4). A tuple pattern needs a
     /// tuple of the same length; a record pattern needs a record with at least its fields (SPEC 4).
-    fn bind_pattern(&mut self, p: &Pattern, t: Ty) {
+    /// Checks a pattern against the type `t` of the value it matches, and declares the names it binds. Returns the
+    /// pattern in the form the exhaustiveness check uses (bindings are wildcards there).
+    fn bind_pattern(&mut self, p: &Pattern, t: Ty) -> Pat {
         match p {
-            Pattern::Wild { .. } => self.demote(&t),
+            Pattern::Wild { .. } => {
+                self.demote(&t);
+                Pat::Wild
+            }
+            Pattern::Lit { value, span } => {
+                let (lit_ty, pat) = match value {
+                    LitValue::Int(n) => (Ty::Int, Pat::Lit(n.to_string())),
+                    LitValue::Str(s) => (Ty::Str, Pat::Lit(format!("{s:?}"))),
+                    LitValue::Bool(b) => (Ty::Bool, Pat::Ctor { enum_id: BOOL, tag: usize::from(*b), args: Vec::new() }),
+                };
+                self.unify(
+                    &t,
+                    &lit_ty,
+                    &Reason {
+                        span: span.clone(),
+                        origin: None,
+                        desc: "this pattern",
+                    },
+                );
+                pat
+            }
+            Pattern::Variant { qual, name, args, id, span } => self.variant_pattern(qual.as_ref(), name, args, *id, span, t),
             Pattern::Bind { name, id } => {
                 self.demote(&t);
                 self.declare_local(Local {
@@ -1807,6 +2378,7 @@ impl<'a> Checker<'a> {
                     decl: name.span.clone(),
                     destructured: true,
                 });
+                Pat::Wild
             }
             Pattern::Tuple { items, span } => {
                 if let [only] = items.as_slice() {
@@ -1824,9 +2396,8 @@ impl<'a> Checker<'a> {
                     desc: "this pattern",
                 };
                 self.unify(&Ty::Tuple(shape.clone()), &t, &reason);
-                for (item, v) in items.iter().zip(shape) {
-                    self.bind_pattern(item, v);
-                }
+                let subs = items.iter().zip(shape).map(|(item, v)| self.bind_pattern(item, v)).collect();
+                Pat::Tuple(subs)
             }
             Pattern::Record { fields, span } => {
                 let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
@@ -1851,11 +2422,176 @@ impl<'a> Checker<'a> {
                         desc: "this pattern",
                     },
                 );
-                for (f, v) in fields.iter().zip(vars) {
-                    self.bind_pattern(&f.pattern, v);
-                }
+                let subs = fields
+                    .iter()
+                    .zip(vars)
+                    .map(|(f, v)| (f.name.name.clone(), self.bind_pattern(&f.pattern, v)))
+                    .collect();
+                Pat::Record(subs)
             }
         }
+    }
+
+    /// A variant pattern: its enum type, the payload patterns checked against the payload types (E0403 if the
+    /// number differs), and the resolution recorded at the pattern's node (for the IR).
+    #[allow(clippy::too_many_arguments)]
+    fn variant_pattern(
+        &mut self,
+        qual: Option<&Ident>,
+        name: &Ident,
+        args: &[Pattern],
+        id: NodeId,
+        span: &Range<usize>,
+        t: Ty,
+    ) -> Pat {
+        let resolved = self.resolve_variant(qual, name);
+        let Ok(Some((en, tag))) = resolved else {
+            // Unknown or erroneous: the payload still declares its names, so that later uses are not reported too.
+            if let Ok(None) = resolved {
+                self.error(
+                    "E0201",
+                    format!("undefined name `{}`", name.name),
+                    name.span.clone(),
+                    vec![(name.span.clone(), "not a variant of any enum in scope".into())],
+                );
+            }
+            for a in args {
+                let v = self.fresh();
+                self.bind_pattern(a, v);
+            }
+            return Pat::Wild;
+        };
+        self.res[id.0 as usize] = Some(Res::Variant {
+            enum_id: en.global,
+            tag,
+        });
+        let scheme = en.variants[tag].scheme.clone();
+        let inst = self.instantiate_foreign(&scheme);
+        let (fields, enum_ty) = match inst {
+            Ty::Fn(params, ret) => (params, *ret),
+            other => (Vec::new(), other),
+        };
+        self.unify(
+            &enum_ty,
+            &t,
+            &Reason {
+                span: span.clone(),
+                origin: None,
+                desc: "this pattern",
+            },
+        );
+        if args.len() != fields.len() {
+            let (n, m) = (fields.len(), args.len());
+            let fields_word = if n == 1 { "field" } else { "fields" };
+            self.error(
+                "E0403",
+                format!("variant `{}` has {n} {fields_word}, the pattern has {m}", name.name),
+                span.clone(),
+                vec![(span.clone(), format!("{n} {fields_word} expected"))],
+            );
+        }
+        let mut subs = Vec::new();
+        for (k, a) in args.iter().enumerate() {
+            let ft = fields.get(k).cloned().unwrap_or_else(|| self.fresh());
+            subs.push(self.bind_pattern(a, ft));
+        }
+        subs.resize(fields.len(), Pat::Wild);
+        Pat::Ctor {
+            enum_id: en.global,
+            tag,
+            args: subs,
+        }
+    }
+
+    /// The constructors the exhaustiveness check needs, as a closure over the enums named so far.
+    fn sig_fn(&self) -> impl Fn(usize) -> Sig {
+        let table = self.sigs.clone();
+        move |id| table.get(&id).cloned().unwrap_or_else(|| unreachable!("the enum of a pattern was resolved"))
+    }
+
+    /// E0402 for a refutable pattern in a `let`: the first value it does not match is the example.
+    fn check_irrefutable(&mut self, span: Range<usize>, pat: Pat) {
+        let sigs = self.sig_fn();
+        let missing = exhaust::missing(vec![vec![pat.clone()]], 1, &sigs, 1);
+        if let Some(row) = missing.first() {
+            let shown = exhaust::show(&row[0], &sigs);
+            self.error(
+                "E0402",
+                format!("refutable pattern in `let`: `{shown}` is not matched"),
+                span.clone(),
+                vec![(span, "this pattern does not match every value".into())],
+            );
+            let last = self.diags.last_mut().expect("the error was just pushed");
+            last.notes.push("use `match` to handle every case".into());
+        }
+    }
+
+    /// `match scrutinee arm+ end` (SPEC 4). The arm bodies unify (W0001 for an arm no value reaches, E0401 for
+    /// values no arm matches). Guarded arms do not count toward exhaustiveness.
+    fn match_expr(&mut self, scrutinee: &Expr, arms: &[Arm]) -> Ty {
+        let st = self.expr(scrutinee);
+        let rt = self.fresh();
+        let mut rows: Vec<Vec<Pat>> = Vec::new();
+        let mut first_body: Option<Range<usize>> = None;
+        for arm in arms {
+            self.scopes.push(Vec::new());
+            let pat = self.bind_pattern(&arm.pattern, st.clone());
+            if let Some(g) = &arm.guard {
+                let gt = self.expr(g);
+                self.unify(
+                    &Ty::Bool,
+                    &gt,
+                    &Reason {
+                        span: g.span.clone(),
+                        origin: None,
+                        desc: "this guard",
+                    },
+                );
+            }
+            let bt = self.expr(&arm.body);
+            let origin = first_body.clone().map(|s| (s, "the first arm"));
+            self.unify(
+                &rt,
+                &bt,
+                &Reason {
+                    span: arm.body.span.clone(),
+                    origin,
+                    desc: value_desc(&arm.body),
+                },
+            );
+            first_body.get_or_insert_with(|| arm.body.span.clone());
+            self.scopes.pop();
+
+            let sigs = self.sig_fn();
+            if !exhaust::useful(&rows, std::slice::from_ref(&pat), &sigs) {
+                self.warn(
+                    "W0001",
+                    "unreachable match arm".into(),
+                    arm.pattern.span(),
+                    vec![(arm.pattern.span(), "no value reaches this arm".into())],
+                );
+            }
+            if arm.guard.is_none() {
+                rows.push(vec![pat]);
+            }
+        }
+        let sigs = self.sig_fn();
+        let missing = exhaust::missing(rows, 1, &sigs, 3);
+        if let Some(first) = missing.first() {
+            let shown: Vec<String> = missing.iter().map(|row| format!("`{}`", exhaust::show(&row[0], &sigs))).collect();
+            self.error(
+                "E0401",
+                format!("match is not exhaustive: missing `{}`", exhaust::show(&first[0], &sigs)),
+                scrutinee.span.clone(),
+                vec![(scrutinee.span.clone(), "this value is not matched by every arm".into())],
+            );
+            if shown.len() > 1 {
+                let list = shown.join(", ");
+                let last = self.diags.last_mut().expect("the error was just pushed");
+                last.notes.push(format!("missing examples: {list}"));
+            }
+        }
+        rt
     }
 
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Ty {
@@ -1865,7 +2601,7 @@ impl<'a> Checker<'a> {
             Some(Res::Item(g)) if *g >= self.base && *g - self.base < self.items.len() => {
                 match self.items[*g - self.base] {
                     Item::Fn(_) => Some(self.param_spans[*g - self.base].clone()),
-                    Item::Let(_) => None,
+                    Item::Let(_) | Item::Enum(_) => None,
                 }
             }
             _ => None,
@@ -2276,6 +3012,11 @@ impl<'a> Checker<'a> {
                 Box::new(self.zonk(&ret)),
             ),
             Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.zonk(i)).collect()),
+            Ty::Enum { id, name, args } => Ty::Enum {
+                id,
+                name,
+                args: args.iter().map(|a| self.zonk(a)).collect(),
+            },
             Ty::Record(fields, tail) => {
                 Ty::Record(fields.iter().map(|(l, t)| (l.clone(), self.zonk(t))).collect(), tail)
             }
@@ -2302,6 +3043,11 @@ impl<'a> Checker<'a> {
                     self.free_vars(i, out);
                 }
             }
+            Ty::Enum { args, .. } => {
+                for a in &args {
+                    self.free_vars(a, out);
+                }
+            }
             Ty::Record(fields, tail) => {
                 for (_, t) in &fields {
                     self.free_vars(t, out);
@@ -2321,6 +3067,7 @@ impl<'a> Checker<'a> {
             Ty::Var(w) => w == v,
             Ty::Fn(params, ret) => params.iter().any(|p| self.occurs(v, p)) || self.occurs(v, &ret),
             Ty::Tuple(items) => items.iter().any(|i| self.occurs(v, i)),
+            Ty::Enum { args, .. } => args.iter().any(|a| self.occurs(v, a)),
             Ty::Record(fields, tail) => tail == Some(v) || fields.iter().any(|(_, t)| self.occurs(v, t)),
             _ => false,
         }
@@ -2392,6 +3139,11 @@ impl<'a> Checker<'a> {
                 Box::new(self.substitute(&ret, map)),
             ),
             Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.substitute(i, map)).collect()),
+            Ty::Enum { id, name, args } => Ty::Enum {
+                id,
+                name,
+                args: args.iter().map(|a| self.substitute(a, map)).collect(),
+            },
             Ty::Record(fields, tail) => {
                 let fields = fields.iter().map(|(l, t)| (l.clone(), self.substitute(t, map))).collect();
                 substitute_row(fields, tail, map)
@@ -2425,6 +3177,12 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
             (Ty::Record(..), Ty::Record(..)) => self.unify_records(&sa, &sb, reason),
+            (Ty::Enum { id: a, args: xs, .. }, Ty::Enum { id: b, args: ys, .. }) if a == b && xs.len() == ys.len() => {
+                for (x, y) in xs.iter().zip(ys.iter()) {
+                    self.try_unify(x, y, reason)?;
+                }
+                Ok(())
+            }
             _ => Err(Clash::Mismatch(a.clone(), b.clone())),
         }
     }
@@ -2694,6 +3452,13 @@ impl<'a> Checker<'a> {
                 let ps: Vec<String> = params.iter().map(|p| self.render_ty(p, names)).collect();
                 format!("fn({}) -> {}", ps.join(", "), self.render_ty(ret, names))
             }
+            Ty::Enum { name, args, .. } => {
+                if args.is_empty() {
+                    return name.clone();
+                }
+                let parts: Vec<String> = args.iter().map(|a| self.render_ty(a, names)).collect();
+                format!("{name}[{}]", parts.join(", "))
+            }
             Ty::Tuple(items) => {
                 let parts: Vec<String> = items.iter().map(|i| self.render_ty(i, names)).collect();
                 format!("({})", parts.join(", "))
@@ -2836,6 +3601,8 @@ impl<'a> Checker<'a> {
                     Pattern::Bind { name, .. } => (name.clone(), l.vis, l.vis_span.clone(), l.span.start),
                     _ => continue,
                 },
+                // Enums are exported with their types and variants (`enums`), not as names.
+                Item::Enum(_) => continue,
             };
             if names.contains_key(&name.name) {
                 continue;
@@ -2876,6 +3643,7 @@ impl<'a> Checker<'a> {
         Export {
             files: self.files.to_vec(),
             names,
+            enums: self.own_enums.clone(),
         }
     }
 

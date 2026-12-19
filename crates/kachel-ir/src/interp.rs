@@ -1,7 +1,7 @@
 //! The tree-walking interpreter. Panics carry a stack: frame 0 is the function where the failing
 //! operation is, each following frame is a caller at the call expression, ending with `main`.
 
-use crate::{BinOp, Builtin, Expr, ExprKind, FnId, Native, Program, Stmt, StrPart};
+use crate::{BinOp, Builtin, Expr, ExprKind, FnId, MatchPat, Native, Program, Stmt, StrPart};
 use kachel_diag::Span;
 use serde::Serialize;
 use std::io::Write;
@@ -22,6 +22,12 @@ pub enum Value {
     Tuple(Rc<[Value]>),
     /// A record: its fields sorted by label.
     Record(Rc<[(Rc<str>, Value)]>),
+    /// A variant of an enum: the enum's index in `Program::enums`, the tag, and the payload in order.
+    Variant {
+        enum_id: usize,
+        tag: usize,
+        payload: Rc<[Value]>,
+    },
 }
 
 /// A lambda value: its function and its environment, the values it captured when it was created.
@@ -89,6 +95,41 @@ pub fn run(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), Pa
         .call(entry, Vec::new(), None)
         .map(|_| ())
         .map_err(into_panic)
+}
+
+/// Whether `value` matches `pat`; the bindings it makes are stored in `locals`. Sema has checked the types, so a
+/// pattern and a value of another shape simply do not match.
+fn match_pattern(pat: &MatchPat, value: &Value, locals: &mut [Value]) -> bool {
+    match (pat, value) {
+        (MatchPat::Wild, _) => true,
+        (MatchPat::Bind(slot), v) => {
+            locals[*slot] = v.clone();
+            true
+        }
+        (MatchPat::Lit(lit), v) => lit == v,
+        (
+            MatchPat::Variant { enum_id, tag, args },
+            Value::Variant {
+                enum_id: e,
+                tag: t,
+                payload,
+            },
+        ) => {
+            enum_id == e
+                && tag == t
+                && args.iter().zip(payload.iter()).all(|(p, x)| match_pattern(p, x, locals))
+        }
+        (MatchPat::Tuple(pats), Value::Tuple(items)) => {
+            pats.iter().zip(items.iter()).all(|(p, x)| match_pattern(p, x, locals))
+        }
+        (MatchPat::Record(fields), Value::Record(values)) => fields.iter().all(|(label, p)| {
+            match values.iter().find(|(l, _)| l == label) {
+                Some((_, x)) => match_pattern(p, x, locals),
+                None => false,
+            }
+        }),
+        _ => false,
+    }
 }
 
 fn into_panic(flow: Flow) -> Panic {
@@ -316,6 +357,37 @@ impl<'a> Machine<'a> {
                     self.eval(els, locals)?
                 }
             }
+            ExprKind::Variant { enum_id, tag, args } => {
+                let mut payload = Vec::with_capacity(args.len());
+                for a in args {
+                    payload.push(self.eval(a, locals)?);
+                }
+                Value::Variant {
+                    enum_id: *enum_id,
+                    tag: *tag,
+                    payload: Rc::from(payload),
+                }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let value = self.eval(scrutinee, locals)?;
+                let mut chosen = None;
+                for arm in arms {
+                    if !match_pattern(&arm.pat, &value, locals) {
+                        continue;
+                    }
+                    if let Some(guard) = &arm.guard {
+                        if !self.bool(guard, locals)? {
+                            continue;
+                        }
+                    }
+                    chosen = Some(&arm.body);
+                    break;
+                }
+                match chosen {
+                    Some(body) => self.eval(body, locals)?,
+                    None => unreachable!("sema checks that a match is exhaustive"),
+                }
+            }
             ExprKind::Block { stmts, tail } => {
                 for s in stmts {
                     match s {
@@ -468,6 +540,14 @@ impl<'a> Machine<'a> {
             Value::Tuple(items) => {
                 let parts: Vec<String> = items.iter().map(|x| self.show_nested(x)).collect();
                 format!("({})", parts.join(", "))
+            }
+            Value::Variant { enum_id, tag, payload } => {
+                let name = &self.program.enums[*enum_id].variants[*tag].0;
+                if payload.is_empty() {
+                    return name.clone();
+                }
+                let parts: Vec<String> = payload.iter().map(|x| self.show_nested(x)).collect();
+                format!("{name}({})", parts.join(", "))
             }
             Value::Record(fields) => {
                 let parts: Vec<String> = fields
