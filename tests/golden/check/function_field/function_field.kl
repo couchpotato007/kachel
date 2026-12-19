@@ -1,0 +1,8 @@
+fn inc(x: int): int
+  x + 1
+end
+
+pub fn main()
+  let a = {n = 1, f = inc}
+  print(a == a)
+end

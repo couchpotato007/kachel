@@ -1,0 +1,2 @@
+recursive_fn.kl:7:9: error[E0316]: functions cannot be compared
+  label at 7:14: eq required by this ==

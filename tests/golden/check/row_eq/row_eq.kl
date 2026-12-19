@@ -1,0 +1,8 @@
+fn same_x(r)
+  r == r and r.x == 1
+end
+
+pub fn main()
+  let f: int = same_x
+  print(f)
+end

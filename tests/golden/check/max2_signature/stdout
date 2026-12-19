@@ -1,0 +1,2 @@
+max2.kl:6:16: error[E0301]: expected int, found fn(a, a) -> a where ord a
+  label at 6:10: int expected because of this annotation

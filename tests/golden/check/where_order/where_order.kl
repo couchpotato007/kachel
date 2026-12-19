@@ -1,0 +1,6 @@
+fn f(a, b) a + a > a and b == b end
+
+pub fn main()
+  let g: int = f
+  print(g)
+end

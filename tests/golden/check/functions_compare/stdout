@@ -1,0 +1,4 @@
+functions_compare.kl:6:9: error[E0316]: functions cannot be compared
+  label at 6:13: eq required by this ==
+functions_compare.kl:7:9: error[E0316]: functions cannot be compared
+  label at 7:13: ord required by this <

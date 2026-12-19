@@ -1,0 +1,19 @@
+E0317: cannot infer the type here: a where eq a
+
+Every type in `pub fn main()` has to be known at its end (SPEC 6.5). A variable that still carries a
+constraint, such as `eq` from `==`, and that no other use fixes, is ambiguous. In `None == None` the
+payload of `None` is never given a type, so the comparison has no type to check. The message shows the
+type and its constraints; the note asks for an annotation.
+
+Wrong: nothing gives the payload of `None` a type.
+
+    pub fn main()
+      print(None == None)
+    end
+
+Corrected: an annotation gives the type.
+
+    pub fn main()
+      let none: Option[int] = None
+      print(none == None)
+    end

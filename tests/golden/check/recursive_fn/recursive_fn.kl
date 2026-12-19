@@ -1,0 +1,8 @@
+enum Chain
+  Link(step: fn(int) -> int, next: Chain)
+  Stop
+end
+
+pub fn main()
+  print(Stop == Stop)
+end

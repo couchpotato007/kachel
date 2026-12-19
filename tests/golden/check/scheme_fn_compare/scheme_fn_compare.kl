@@ -1,0 +1,9 @@
+fn same(a, b) a == b end
+
+fn inc(x: int): int
+  x + 1
+end
+
+pub fn main()
+  print(same(inc, inc))
+end

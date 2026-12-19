@@ -1,0 +1,25 @@
+E0316: functions cannot be compared
+
+`==`, `!=`, `<`, `<=`, `>` and `>=` need their operands to be comparable, and a function type is not
+(SPEC 6.5). The labels show the operator and where the function type came from. The same error comes
+from a function value inside a record, tuple or enum that is compared.
+
+Wrong: comparing two functions.
+
+    fn inc(x: int): int
+      x + 1
+    end
+
+    pub fn main()
+      print(inc == inc)
+    end
+
+Corrected: compare the results of the functions.
+
+    fn inc(x: int): int
+      x + 1
+    end
+
+    pub fn main()
+      print(inc(1) == inc(1))
+    end

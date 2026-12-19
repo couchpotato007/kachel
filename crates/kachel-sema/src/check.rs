@@ -175,24 +175,38 @@ struct Local {
     destructured: bool,
 }
 
-/// A constraint on a type variable (SPEC 6.5). The set is closed; only `num` exists so far.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A constraint on a type variable (SPEC 6.5). The set is closed. The order is the order in which the
+/// constraints are printed (`where num a, ord a, eq b`). `show` is satisfied by every type, so it is
+/// never recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Constraint {
     Num,
+    Eq,
+    Ord,
+    /// Nothing asks for `hash` before `Map` (M1 ticket #11) does.
+    #[allow(dead_code)]
+    Hash,
 }
 
 impl Constraint {
-    /// Whether the concrete type `t` satisfies the constraint.
-    fn holds(self, t: &Ty) -> bool {
-        match self {
-            Constraint::Num => matches!(t, Ty::Int | Ty::Float),
-        }
-    }
-
     fn text(self) -> &'static str {
         match self {
             Constraint::Num => "num",
+            Constraint::Eq => "eq",
+            Constraint::Ord => "ord",
+            Constraint::Hash => "hash",
         }
+    }
+}
+
+/// Whether a scalar type (`int`, `float`, `string`, `bool`, `()`) satisfies a constraint. Compound types are
+/// checked by `Checker::constrain`, which needs their parts.
+fn scalar_holds(constraint: Constraint, t: &Ty) -> bool {
+    match constraint {
+        Constraint::Num => matches!(t, Ty::Int | Ty::Float),
+        Constraint::Eq => true,
+        Constraint::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Bool),
+        Constraint::Hash => !matches!(t, Ty::Float),
     }
 }
 
@@ -202,6 +216,8 @@ struct Need {
     constraint: Constraint,
     op: &'static str,
     op_span: Range<usize>,
+    /// The span of the expression that asked for the constraint (for E0317).
+    at: Range<usize>,
     /// Whether the constraint was copied from a scheme at an instantiation (not written at this use).
     from_scheme: bool,
 }
@@ -220,8 +236,10 @@ enum Clash {
     Mismatch(Ty, Ty),
     /// A variable would contain itself.
     Infinite(u32, Ty),
-    /// A constraint of a variable is not satisfied by the concrete type.
+    /// A constraint of a variable is not satisfied by the concrete type (or a part of it).
     Unsatisfied(Need, Ty),
+    /// A function type (or a variable bound to one) has to be compared: E0316. The type is as it was found.
+    Function(Need, Ty),
     /// A closed record lacks a field the other side has: the label, and the record that lacks it.
     Missing(String, Ty),
 }
@@ -232,6 +250,8 @@ enum Clash {
 struct Namer {
     types: Vec<u32>,
     rows: Vec<u32>,
+    /// Every variable in order of first appearance: `(is a row variable, variable)`.
+    order: Vec<(bool, u32)>,
 }
 
 /// The name of the n-th row variable in a message: r, r2, r3, ...
@@ -243,12 +263,8 @@ fn row_name(index: usize) -> String {
     }
 }
 
-/// The check that an operand of a comparison has to pass once all types are known.
-#[derive(Clone, Copy)]
-enum Compare {
-    Eq,
-    Ord,
-}
+/// The depth at which the check of nested enum types stops (see `Checker::constrain`).
+const MAX_CHECK_DEPTH: usize = 64;
 
 /// The type of an annotation, without checks. Records and tuples are checked by `Checker::ann`; the
 /// intrinsic signatures, which have no duplicate fields, use this function directly.
@@ -333,6 +349,19 @@ fn op_text(op: BinOp) -> &'static str {
         BinOp::Div => "/",
         BinOp::Rem => "%",
         _ => unreachable!("only arithmetic operators need a constraint"),
+    }
+}
+
+/// The text of a comparison operator, for messages.
+fn cmp_text(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Eq => "==",
+        BinOp::Ne => "!=",
+        BinOp::Lt => "<",
+        BinOp::Le => "<=",
+        BinOp::Gt => ">",
+        BinOp::Ge => ">=",
+        _ => unreachable!("only comparison operators need a constraint"),
     }
 }
 
@@ -442,7 +471,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         frame_base: 0,
         ret: None,
         refs: vec![Vec::new(); n],
-        operands: Vec::new(),
+        quantified: Vec::new(),
         int_lits: Vec::new(),
         own_enums: Vec::new(),
         prelude: input.prelude,
@@ -455,7 +484,6 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     for scc in strongly_connected(&c.refs) {
         c.check_scc(&scc);
     }
-    c.check_operands();
     let init_order: Vec<usize> = c.order_inits().into_iter().map(|i| input.base + i).collect();
     let types = c
         .types
@@ -743,8 +771,9 @@ struct Checker<'a> {
     ret: Option<(Ty, Option<Range<usize>>)>,
     /// Per top-level item: the top-level items it refers to (by its body or value).
     refs: Vec<Vec<usize>>,
-    /// Operands of comparisons, checked once all types are known.
-    operands: Vec<(Range<usize>, Ty, Compare)>,
+    /// The variables that `generalize` quantified (in any scheme of the package). An unresolved variable
+    /// that is not quantified is ambiguous when it is found in `main` (E0317).
+    quantified: Vec<u32>,
     /// The spans of all integer literals, so that a mismatch can offer `1.0` as a fix.
     int_lits: Vec<Range<usize>>,
     /// The enums declared by this package, in declaration order.
@@ -1316,6 +1345,11 @@ impl<'a> Checker<'a> {
                     self.check_fn(i, f);
                     if is_main(f) {
                         self.default_nums_from(before);
+                        // A failed unification leaves its variables unbound; an ambiguity found after another
+                        // error would be a consequence of it, so it is only reported when there is no other error.
+                        if self.diags.is_empty() {
+                            self.check_ambiguous(before, name_span(items[i]));
+                        }
                     }
                 }
                 Item::Let(l) => self.check_let(i, l),
@@ -1582,6 +1616,7 @@ impl<'a> Checker<'a> {
                             from_scheme: false,
                             op: "-",
                             op_span: op_span.clone(),
+                            at: op_span.start..operand.span.end,
                         });
                         self.unify(
                             &a,
@@ -1841,6 +1876,7 @@ impl<'a> Checker<'a> {
                     from_scheme: false,
                     op: compound_text(bin),
                     op_span: op_span.clone(),
+                    at: name.span.start..value.span.end,
                 };
                 self.numeric(need, name.span.clone(), value.span.clone(), &target_ty, &value_ty);
             }
@@ -2332,6 +2368,7 @@ impl<'a> Checker<'a> {
                     from_scheme: false,
                     op: compound_text(bin),
                     op_span: op_span.clone(),
+                    at: field.span.start..value.span.end,
                 };
                 self.numeric(need, field.span.clone(), value.span.clone(), &ft, &vt);
             }
@@ -2707,6 +2744,7 @@ impl<'a> Checker<'a> {
                     from_scheme: false,
                     op: op_text(op),
                     op_span: op_span.clone(),
+                    at: lhs.span.start..rhs.span.end,
                 };
                 self.numeric(need, lhs.span.clone(), rhs.span.clone(), &lt, &rt)
             }
@@ -2720,12 +2758,21 @@ impl<'a> Checker<'a> {
                         desc: "this operand",
                     },
                 );
-                let kind = if matches!(op, BinOp::Eq | BinOp::Ne) {
-                    Compare::Eq
+                let constraint = if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    Constraint::Eq
                 } else {
-                    Compare::Ord
+                    Constraint::Ord
                 };
-                self.operands.push((lhs.span.clone(), lt, kind));
+                let need = Need {
+                    constraint,
+                    from_scheme: false,
+                    op: cmp_text(op),
+                    op_span: op_span.clone(),
+                    at: lhs.span.start..rhs.span.end,
+                };
+                if let Err(clash) = self.constrain(&need, &lt, &mut Vec::new()) {
+                    self.report_constraint(clash, lhs.span.clone(), true);
+                }
                 Ty::Bool
             }
             BinOp::And | BinOp::Or => {
@@ -2829,24 +2876,6 @@ impl<'a> Checker<'a> {
         for v in start..self.subst.len() {
             if self.subst[v].is_none() && self.cons[v].iter().any(|n| n.constraint == Constraint::Num) {
                 self.subst[v] = Some(Ty::Int);
-            }
-        }
-    }
-
-    fn check_operands(&mut self) {
-        for (span, ty, kind) in std::mem::take(&mut self.operands) {
-            let t = self.zonk(&ty);
-            let ok = match kind {
-                Compare::Eq => matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Var(_)),
-                Compare::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Var(_)),
-            };
-            if !ok {
-                let expected = match kind {
-                    Compare::Eq => "int, float, string, bool or (), found",
-                    Compare::Ord => "int, float or string, found",
-                };
-                let shown = self.show(&t);
-                self.error("E0301", format!("expected {expected} {shown}"), span, vec![]);
             }
         }
     }
@@ -3094,11 +3123,12 @@ impl<'a> Checker<'a> {
         let mut vars = Vec::new();
         self.free_vars(t, &mut vars);
         let level = self.level;
-        let vars = vars
+        let vars: Vec<(u32, Vec<Need>)> = vars
             .into_iter()
             .filter(|&v| self.levels[v as usize] > level)
             .map(|v| (v, self.cons[v as usize].clone()))
             .collect();
+        self.quantified.extend(vars.iter().map(|(v, _)| *v));
         Scheme {
             vars,
             ty: self.zonk(t),
@@ -3269,13 +3299,186 @@ impl<'a> Checker<'a> {
         self.subst[v as usize] = Some(t.clone());
         match t {
             Ty::Var(w) => {
-                self.cons[*w as usize].extend(needs);
+                for need in needs {
+                    self.push_need(*w, need);
+                }
                 Ok(())
             }
-            _ => match needs.into_iter().find(|n| !n.constraint.holds(t)) {
-                Some(need) => Err(Clash::Unsatisfied(need, t.clone())),
-                None => Ok(()),
-            },
+            _ => {
+                let mut active = Vec::new();
+                for need in needs {
+                    self.constrain(&need, &Ty::Var(v), &mut active)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Adds a constraint to the root variable `v`. A kind of constraint is kept once: the first request.
+    fn push_need(&mut self, v: u32, need: Need) {
+        let list = &mut self.cons[v as usize];
+        if !list.iter().any(|n| n.constraint == need.constraint) {
+            list.push(need);
+        }
+    }
+
+    /// Checks that the type `src` satisfies `need` (SPEC 6.5). A variable gets the constraint. A compound type
+    /// passes it on to its parts: tuple elements, record fields and the row variable of a record, and the type
+    /// arguments and payloads of an enum. `active` holds the enum types whose check is under way: an enum type
+    /// that is reached again is assumed to satisfy the constraint (a co-inductive check), so a recursive enum
+    /// is checked once. A depth limit stops enums that grow with each level.
+    fn constrain(&mut self, need: &Need, src: &Ty, active: &mut Vec<(Ty, Constraint)>) -> Result<(), Clash> {
+        let t = self.shallow(src);
+        if let Ty::Var(v) = t {
+            self.push_need(v, need.clone());
+            return Ok(());
+        }
+        if need.constraint == Constraint::Num {
+            return match t {
+                Ty::Int | Ty::Float => Ok(()),
+                other => Err(Clash::Unsatisfied(need.clone(), other)),
+            };
+        }
+        match &t {
+            Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
+            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => {
+                if scalar_holds(need.constraint, &t) {
+                    Ok(())
+                } else {
+                    Err(Clash::Unsatisfied(need.clone(), t))
+                }
+            }
+            Ty::Tuple(items) => {
+                for item in items {
+                    self.constrain(need, item, active)?;
+                }
+                Ok(())
+            }
+            Ty::Record(fields, tail) => {
+                // Records are not `ord` (SPEC 6.5); the other constraints pass to the fields and the row.
+                if need.constraint == Constraint::Ord {
+                    return Err(Clash::Unsatisfied(need.clone(), t));
+                }
+                for (_, field) in fields {
+                    self.constrain(need, field, active)?;
+                }
+                if let Some(v) = tail {
+                    self.push_need(*v, need.clone());
+                }
+                Ok(())
+            }
+            Ty::Enum { id, args, .. } => {
+                let key = (self.zonk(&t), need.constraint);
+                if active.contains(&key) || active.len() > MAX_CHECK_DEPTH {
+                    return Ok(());
+                }
+                let (id, args) = (*id, args.clone());
+                active.push(key);
+                let result = self.constrain_enum(need, id, &args, active);
+                active.pop();
+                result
+            }
+            Ty::Var(_) => unreachable!("a variable is handled above"),
+        }
+    }
+
+    /// The parts of an enum type with the arguments `args`: the arguments, then the payload of every variant
+    /// with the parameters replaced by the arguments.
+    fn constrain_enum(
+        &mut self,
+        need: &Need,
+        id: usize,
+        args: &[Ty],
+        active: &mut Vec<(Ty, Constraint)>,
+    ) -> Result<(), Clash> {
+        for arg in args {
+            self.constrain(need, arg, active)?;
+        }
+        let Some((params, payloads)) = self.enum_payloads(id) else {
+            return Ok(());
+        };
+        let map: HashMap<u32, Ty> = params.into_iter().zip(args.iter().cloned()).collect();
+        for fields in payloads {
+            for field in fields {
+                let ft = substitute_exported(&field, &map);
+                self.constrain(need, &ft, active)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The type parameters of the enum `id` (its global id) and the payload types of its variants, in terms of
+    /// the parameters. The enum is an own enum of the package or one of an imported package.
+    fn enum_payloads(&self, id: usize) -> Option<(Vec<u32>, Vec<Vec<Ty>>)> {
+        let en = self.own_enums.iter().find(|e| e.global == id).or_else(|| {
+            self.exports
+                .iter()
+                .flatten()
+                .flat_map(|x| x.enums.iter())
+                .find(|e| e.global == id)
+        })?;
+        let params = en
+            .variants
+            .first()
+            .map(|v| v.scheme.vars.iter().map(|(p, _)| *p).collect())
+            .unwrap_or_default();
+        let payloads = en
+            .variants
+            .iter()
+            .map(|v| match &v.scheme.ty {
+                Ty::Fn(fields, _) => fields.clone(),
+                _ => Vec::new(),
+            })
+            .collect();
+        Some((params, payloads))
+    }
+
+    /// Reports a clash of `constrain` at `span`. `direct` is a comparison: its operator is labelled too.
+    fn report_constraint(&mut self, clash: Clash, span: Range<usize>, direct: bool) {
+        match clash {
+            Clash::Unsatisfied(need, t) => self.report_unsatisfied(&need, &t, span, direct),
+            Clash::Function(need, src) => self.report_function(&need, &src, span, direct),
+            _ => unreachable!("only constraint clashes come from constrain"),
+        }
+    }
+
+    /// E0316: functions cannot be compared. The labels show the operator and where the function type came from.
+    fn report_function(&mut self, need: &Need, src: &Ty, span: Range<usize>, direct: bool) {
+        let mut labels = Vec::new();
+        if direct || need.from_scheme {
+            labels.push((
+                need.op_span.clone(),
+                format!("{} required by this {}", need.constraint.text(), need.op),
+            ));
+        }
+        labels.extend(self.chain(src));
+        self.push("E0316", "functions cannot be compared".into(), span, labels, vec![], vec![]);
+    }
+
+    /// E0317: after `main` is checked, a variable that still carries a constraint and is not quantified by a
+    /// scheme has no type. `fallback` is where the error points when every constraint comes from a scheme.
+    fn check_ambiguous(&mut self, start: usize, fallback: Range<usize>) {
+        for v in start..self.subst.len() {
+            if self.subst[v].is_some() || self.cons[v].is_empty() || self.quantified.contains(&(v as u32)) {
+                continue;
+            }
+            let needs = self.cons[v].clone();
+            let shown = self.show(&Ty::Var(v as u32));
+            let (span, labels) = match needs.iter().find(|n| !n.from_scheme) {
+                Some(n) => (
+                    n.at.clone(),
+                    vec![(n.at.clone(), "no type is known for this expression".to_string())],
+                ),
+                None => (fallback.clone(), vec![]),
+            };
+            self.push(
+                "E0317",
+                format!("cannot infer the type here: {shown}"),
+                span,
+                labels,
+                vec!["add an annotation".to_string()],
+                vec![],
+            );
         }
     }
 
@@ -3288,7 +3491,7 @@ impl<'a> Checker<'a> {
 
     fn report_clash(&mut self, clash: Clash, expected: &Ty, found: &Ty, reason: &Reason) {
         match clash {
-            Clash::Unsatisfied(need, t) => self.report_unsatisfied(&need, &t, reason.span.clone()),
+            Clash::Unsatisfied(..) | Clash::Function(..) => self.report_constraint(clash, reason.span.clone(), false),
             Clash::Infinite(v, t) => self.report_infinite(v, &t, reason),
             Clash::Mismatch(a, b) => self.report_mismatch(expected, found, &a, &b, reason),
             Clash::Missing(label, record) => self.report_missing(&label, &record, expected, found, reason),
@@ -3316,8 +3519,9 @@ impl<'a> Checker<'a> {
         );
     }
 
-    /// `T does not support OP` (E0310). For `string` with `+` the fix is `..`.
-    fn report_unsatisfied(&mut self, need: &Need, t: &Ty, span: Range<usize>) {
+    /// `T does not support OP` (E0310). For `string` with `+` the fix is `..`. `direct` is a comparison at
+    /// `span`, whose operator is labelled.
+    fn report_unsatisfied(&mut self, need: &Need, t: &Ty, span: Range<usize>, direct: bool) {
         let shown = self.show(t);
         let message = format!("{shown} does not support {}", need.op);
         let (notes, fixes) = match (t, need.op) {
@@ -3331,7 +3535,7 @@ impl<'a> Checker<'a> {
             ),
             _ => (vec![], vec![]),
         };
-        let labels = if need.from_scheme {
+        let labels = if need.from_scheme || direct {
             vec![(need.op_span.clone(), format!("{} required by this {}", need.constraint.text(), need.op))]
         } else {
             vec![]
@@ -3427,10 +3631,21 @@ impl<'a> Checker<'a> {
                 self.render_ty(&z, &mut names)
             })
             .collect();
+        // One clause per kind of constraint, in the order num, eq, ord, hash; nothing is simplified.
         let mut clauses = Vec::new();
-        for (i, v) in names.types.iter().enumerate() {
-            for need in &self.cons[*v as usize] {
-                clauses.push(format!("{} {}", need.constraint.text(), letter_name(i)));
+        for &(is_row, v) in &names.order {
+            let name = if is_row {
+                let index = names.rows.iter().position(|x| *x == v).unwrap_or(0);
+                row_name(index)
+            } else {
+                let index = names.types.iter().position(|x| *x == v).unwrap_or(0);
+                letter_name(index)
+            };
+            let mut kinds: Vec<Constraint> = self.cons[v as usize].iter().map(|n| n.constraint).collect();
+            kinds.sort();
+            kinds.dedup();
+            for kind in kinds {
+                clauses.push(format!("{} {name}", kind.text()));
             }
         }
         let wh = if clauses.is_empty() {
@@ -3474,6 +3689,7 @@ impl<'a> Checker<'a> {
                         Some(i) => i,
                         None => {
                             names.rows.push(*v);
+                            names.order.push((true, *v));
                             names.rows.len() - 1
                         }
                     };
@@ -3487,6 +3703,7 @@ impl<'a> Checker<'a> {
                     Some(i) => i,
                     None => {
                         names.types.push(*v);
+                        names.order.push((false, *v));
                         names.types.len() - 1
                     }
                 };

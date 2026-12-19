@@ -1,0 +1,8 @@
+fn max2(a, b)
+  if a > b then a else b end
+end
+
+pub fn main()
+  let f: int = max2
+  print(f)
+end

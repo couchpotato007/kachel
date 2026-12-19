@@ -605,8 +605,9 @@ Corrected: call a function.
 E0310: T does not support OP
 
 The arithmetic operators `+ - * / %` and unary `-` work on `int` and `float`, and on no other type.
-The message names the type of the operand and the operator. For `string`, `+` does not join strings:
-use `..` for that.
+The comparisons `< <= > >=` need `ord`, and `== !=` need `eq`; a record is not `ord`, so `{x = 1} < {x = 2}`
+is this error too. The message names the type of the operand and the operator. For `string`, `+` does
+not join strings: use `..` for that.
 
 Wrong: `+` on two strings.
 
@@ -952,6 +953,62 @@ Corrected: give one argument.
 
     fn first(o: Option[int]): int
       0
+    end
+",
+    },
+    CodeInfo {
+        code: "E0316",
+        title: "functions cannot be compared",
+        explain: "\
+E0316: functions cannot be compared
+
+`==`, `!=`, `<`, `<=`, `>` and `>=` need their operands to be comparable, and a function type is not
+(SPEC 6.5). The labels show the operator and where the function type came from. The same error comes
+from a function value inside a record, tuple or enum that is compared.
+
+Wrong: comparing two functions.
+
+    fn inc(x: int): int
+      x + 1
+    end
+
+    pub fn main()
+      print(inc == inc)
+    end
+
+Corrected: compare the results of the functions.
+
+    fn inc(x: int): int
+      x + 1
+    end
+
+    pub fn main()
+      print(inc(1) == inc(1))
+    end
+",
+    },
+    CodeInfo {
+        code: "E0317",
+        title: "cannot infer the type",
+        explain: "\
+E0317: cannot infer the type here: a where eq a
+
+Every type in `pub fn main()` has to be known at its end (SPEC 6.5). A variable that still carries a
+constraint, such as `eq` from `==`, and that no other use fixes, is ambiguous. In `None == None` the
+payload of `None` is never given a type, so the comparison has no type to check. The message shows the
+type and its constraints; the note asks for an annotation.
+
+Wrong: nothing gives the payload of `None` a type.
+
+    pub fn main()
+      print(None == None)
+    end
+
+Corrected: an annotation gives the type.
+
+    pub fn main()
+      let none: Option[int] = None
+      print(none == None)
     end
 ",
     },

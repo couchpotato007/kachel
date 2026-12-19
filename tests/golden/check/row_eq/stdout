@@ -1,0 +1,2 @@
+row_eq.kl:6:16: error[E0301]: expected int, found fn({x: int | r}) -> bool where eq r
+  label at 6:10: int expected because of this annotation
