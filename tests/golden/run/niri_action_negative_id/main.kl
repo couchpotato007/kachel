@@ -1,0 +1,6 @@
+import "kachel/niri"
+
+pub fn main()
+  niri.focus_window(-1)
+  niri.focus_workspace(-2)
+end

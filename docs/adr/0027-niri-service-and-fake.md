@@ -47,6 +47,7 @@ service layer must take the real backend (#27) and later services in the same wa
     `id`, `pid` (i32) and `workspace_id` are ids of `int`; `layout` and `focus_timestamp` are not exposed. The work order's
     field list matches niri-ipc except for `Output`, which has no flat logical fields. Ids are `int` (64-bit), so
     the `u64` of niri is `int` without loss below 2^63.
+- An action with an id below zero sends nothing and prints W0005 (`invalid id N`); the id is never converted to a wrapped `u64`.
 
 ## Deviations
 - The backend trait came with the socket backend, not with the fake (see 4 and ADR 0029).

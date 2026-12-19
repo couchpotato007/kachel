@@ -1744,18 +1744,24 @@ impl<'a> Machine<'a> {
         let Value::Int(id) = args[0] else {
             unreachable!("sema checks that the id of a niri action is an int")
         };
-        let (name, action) = match op {
-            NiriOp::FocusWorkspace => (
-                "niri.focus_workspace",
-                NiriAction::FocusWorkspace {
-                    reference: WorkspaceReferenceArg::Id(id as u64),
-                },
-            ),
-            _ => ("niri.focus_window", NiriAction::FocusWindow { id: id as u64 }),
+        let name = match op {
+            NiriOp::FocusWorkspace => "niri.focus_workspace",
+            _ => "niri.focus_window",
         };
         if let Some(flow) = self.action_in_computation(name, span) {
             return Err(flow);
         }
+        // A negative id names nothing: it is not sent, and the warning says so (W0005, ADR 0027).
+        let Ok(id) = u64::try_from(id) else {
+            eprintln!("warning[W0005]: niri: invalid id {id}; the action is not sent");
+            return Ok(Value::Unit);
+        };
+        let action = match op {
+            NiriOp::FocusWorkspace => NiriAction::FocusWorkspace {
+                reference: WorkspaceReferenceArg::Id(id),
+            },
+            _ => NiriAction::FocusWindow { id },
+        };
         let events = self.sched.borrow_mut().niri_act(action);
         for event in events {
             self.sched.borrow_mut().schedule(0, Action::Niri(event));
