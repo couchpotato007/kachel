@@ -62,10 +62,12 @@ pub(crate) struct Surfaces {
     /// The events not taken by the UI yet.
     pub events: Vec<SurfaceEvent>,
     /// The surfaces that are open: their id, and the output whose `each_output` call opened them, if one did.
-    open: Vec<(u64, Option<String>)>,
+    pub open: Vec<(u64, Option<String>)>,
     pub watchers: Vec<Watcher>,
     /// The output whose callback is running: the surfaces it opens belong to that output.
     pub group: Option<String>,
+    /// The outputs come from the backend, not from niri (ADR 0032).
+    pub external_outputs: bool,
 }
 
 impl Surfaces {

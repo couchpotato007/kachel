@@ -3,7 +3,7 @@
 //! then lays out and renders the surfaces with damage and presents them on a backend. A surface without damage is not laid
 //! out or rendered, so an idle shell renders nothing.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use kachel_ir::{Anchor, FnId, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
@@ -31,21 +31,41 @@ pub struct SurfaceDesc {
     pub scale: f32,
 }
 
-/// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; a Wayland backend
-/// presents them as layer-shell surfaces (ticket #30).
+/// What a backend reports between two iterations of the loop, in order (ADR 0032). The shell applies it.
+#[derive(Debug)]
+pub enum BackendEvent {
+    /// The outputs are now these, by name, as niri describes them.
+    Outputs(BTreeMap<String, niri_ipc::Output>),
+    /// The left button was pressed at (x, y), in logical pixels of the surface: the `on_click` there runs (ADR 0031).
+    Click { surface: SurfaceId, x: f32, y: f32 },
+}
+
+/// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
+/// presents them as layer-shell surfaces (ADR 0032).
 pub trait SurfaceBackend {
-    /// Opens a surface and returns its id.
-    fn open(&mut self, desc: &SurfaceDesc) -> SurfaceId;
+    /// Called once before `main`, with the runtime. A backend that waits on the display inserts its source here and gives
+    /// the outputs it knows; the run is then kept alive by it (ADR 0032).
+    fn start(&mut self, _runtime: &mut Runtime<'_>) {}
+    /// Opens a surface and returns its id. An error is shown and the surface is not opened.
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String>;
     /// Closes a surface: it is not presented again.
     fn close(&mut self, id: SurfaceId);
+    /// The logical size of the next frame of the surface, if the backend can take one now. A surface that is not ready
+    /// keeps its damage until it is (a Wayland surface is ready once it is configured and its last frame was shown).
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)>;
     /// Presents a rendered frame of the surface, at the surface's size in pixels (its logical size times the scale).
     fn present(&mut self, id: SurfaceId, frame: &Pixmap);
+    /// What happened in the backend since the last call.
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        Vec::new()
+    }
 }
 
 /// The headless backend: the surfaces are rendered and kept offscreen. It counts the frames it is given per surface.
 #[derive(Default)]
 pub struct Headless {
     next: u64,
+    sizes: HashMap<SurfaceId, (f32, f32)>,
     presented: HashMap<SurfaceId, u64>,
 }
 
@@ -57,13 +77,20 @@ impl Headless {
 }
 
 impl SurfaceBackend for Headless {
-    fn open(&mut self, _desc: &SurfaceDesc) -> SurfaceId {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
         self.next += 1;
-        SurfaceId(self.next)
+        let id = SurfaceId(self.next);
+        self.sizes.insert(id, (desc.width, desc.height));
+        Ok(id)
     }
 
     fn close(&mut self, id: SurfaceId) {
+        self.sizes.remove(&id);
         self.presented.remove(&id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.sizes.get(&id).copied()
     }
 
     fn present(&mut self, id: SurfaceId, _frame: &Pixmap) {
@@ -141,8 +168,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// settled, and the surfaces with damage are rendered, in each iteration (SPEC 10.4). Returns the panics of the callbacks
     /// and of the components, in order. A panic of `main` ends the run.
     pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
+        self.backend.start(self.tree.runtime());
         self.tree.runtime().start_main(main)?;
         loop {
+            self.apply_backend_events();
             self.apply_events();
             self.tree.settle();
             self.frame();
@@ -181,6 +210,25 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         &self.backend
     }
 
+    /// Applies what the backend reported: new outputs (the `each_output` callbacks run) and clicks (ADR 0032). The tree is
+    /// settled and rendered after them, as after an event.
+    fn apply_backend_events(&mut self) {
+        let events = self.backend.take_events();
+        if events.is_empty() {
+            return;
+        }
+        for event in events {
+            match event {
+                BackendEvent::Outputs(outputs) => self.tree.runtime().set_outputs(outputs),
+                BackendEvent::Click { surface, x, y } => {
+                    self.click_surface(surface, x, y);
+                }
+            }
+        }
+        self.tree.settle();
+        self.frame();
+    }
+
     /// Opens and closes the surfaces that the program asked for, in order (SPEC 10.6).
     fn apply_events(&mut self) {
         for event in self.tree.runtime().take_surface_events() {
@@ -192,7 +240,6 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     fn open_surface(&mut self, request: SurfaceRequest) {
-        let scope = self.tree.add_surface(&request.root);
         let desc = SurfaceDesc {
             output: request.output,
             anchor: request.anchor,
@@ -200,7 +247,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             height: request.height as f32,
             scale: request.scale as f32,
         };
-        let id = self.backend.open(&desc);
+        let id = match self.backend.open(&desc) {
+            Ok(id) => id,
+            Err(message) => {
+                eprintln!("error[E0016]: {message}");
+                self.tree.runtime().refuse_surface(request.id);
+                return;
+            }
+        };
+        let scope = self.tree.add_surface(&request.root);
         self.open.push(Open {
             request: request.id,
             scope,
@@ -230,10 +285,18 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// touched.
     pub(crate) fn frame(&mut self) {
         for scope in self.tree.take_damage() {
-            let Some(open) = self.open.iter_mut().find(|open| open.scope == scope) else {
+            let Some(at) = self.open.iter().position(|open| open.scope == scope) else {
                 continue;
             };
-            let (width, height, scale) = (open.desc.width, open.desc.height, open.desc.scale);
+            // A backend that cannot take a frame yet (ADR 0032) keeps the damage for the next iteration.
+            let Some((width, height)) = self.backend.ready(self.open[at].id) else {
+                self.tree.damage(scope);
+                continue;
+            };
+            let open = &mut self.open[at];
+            open.desc.width = width;
+            open.desc.height = height;
+            let scale = open.desc.scale;
             let mut node = self.tree.surface_snapshot(scope);
             layout(&mut node, width, height, &mut self.fonts);
             let mut painter = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)

@@ -8,7 +8,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::io::Write;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -177,6 +177,8 @@ pub(crate) struct Sched {
     keep_niri: bool,
     /// An inspector socket is open (ADR 0031): the run is kept alive while it is open.
     pub(crate) inspector: bool,
+    /// A backend is connected to the display (ADR 0032): the run is kept alive while it is connected.
+    pub(crate) connected: bool,
     /// The fake clock is held (ADR 0031): it moves only with `advance`, not when the loop is idle.
     pub(crate) hold_clock: bool,
     /// The surfaces of a shell and the `each_output` watchers (ADR 0030).
@@ -232,6 +234,7 @@ impl Sched {
             reply,
             keep_niri: false,
             inspector: false,
+            connected: false,
             hold_clock: false,
             surfaces: Surfaces::default(),
             panics: Vec::new(),
@@ -346,6 +349,7 @@ impl Sched {
             && !self.busy()
             && !self.surfaces.has_open()
             && !self.inspector
+            && !self.connected
     }
 
     /// Whether a child is running or a request to niri is unanswered: their events are still to come, so the loop waits
@@ -651,6 +655,36 @@ impl<'a> Runtime<'a> {
         std::mem::take(&mut self.sched.borrow_mut().surfaces.events)
     }
 
+    /// The handle of the event loop. A backend that waits on a file descriptor (the Wayland connection, ADR 0032) inserts
+    /// its source here; the source runs between two iterations, as the inspector's listener does (ADR 0031).
+    pub fn loop_handle(&self) -> LoopHandle<'static, ()> {
+        self.sched.borrow().handle.clone()
+    }
+
+    /// Keeps the run alive while a backend is connected (ADR 0032): the loop waits for its events, as it does for open
+    /// surfaces and an inspector socket.
+    pub fn keep_alive(&mut self) {
+        self.sched.borrow_mut().connected = true;
+    }
+
+    /// Sets the outputs from a backend that knows them itself (the Wayland display, ADR 0032). The answers of niri for the
+    /// outputs are ignored from now on. The `each_output` callbacks run for the outputs that are new, and the surfaces of
+    /// the outputs that are gone are closed.
+    pub fn set_outputs(&mut self, outputs: BTreeMap<String, niri_ipc::Output>) {
+        {
+            let mut sched = self.sched.borrow_mut();
+            sched.niri.set_outputs(outputs);
+            sched.surfaces.external_outputs = true;
+        }
+        self.session.refresh_niri();
+        self.session.check_outputs();
+    }
+
+    /// The UI could not open the surface `request` (ADR 0032): it is not open, so it does not keep the loop running.
+    pub fn refuse_surface(&mut self, request: u64) {
+        self.sched.borrow_mut().surfaces.open.retain(|(id, _)| *id != request);
+    }
+
     /// Waits until an event is ready. False when the loop has nothing left to wait for.
     ///
     /// A fake clock does not move while a child runs: the loop waits for the child's events first, so that the output of
@@ -721,7 +755,7 @@ impl<'a> Runtime<'a> {
             sched.with_backend(|backend, _| backend.warn_ignored(&event));
             return;
         }
-        if matches!(event, niri_ipc::Event::WorkspacesChanged { .. }) {
+        if matches!(event, niri_ipc::Event::WorkspacesChanged { .. }) && !sched.surfaces.external_outputs {
             sched.with_backend(|backend, sched| backend.outputs_changed(sched));
         }
         drop(sched);
@@ -735,6 +769,8 @@ impl<'a> Runtime<'a> {
             sched.niri_inflight = sched.niri_inflight.saturating_sub(1);
         }
         match answer {
+            // The outputs of a backend that knows them (ADR 0032) are not replaced by niri's.
+            Answer::Outputs(Ok(_)) if self.sched.borrow().surfaces.external_outputs => {}
             Answer::Outputs(Ok(outputs)) => {
                 self.sched.borrow_mut().niri.set_outputs(outputs);
                 self.session.refresh_niri();

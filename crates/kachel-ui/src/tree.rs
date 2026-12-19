@@ -896,6 +896,11 @@ impl<'s, 'a> Tree<'s, 'a> {
         std::mem::take(&mut self.dirty).into_iter().collect()
     }
 
+    /// Damages the surface `surface` again: its backend could not take the frame yet (ADR 0032).
+    pub fn damage(&mut self, surface: usize) {
+        self.dirty.insert(surface);
+    }
+
     /// The tree of a surface as the layout and the painter see it (see `snapshot`).
     pub fn surface_snapshot(&self, surface: usize) -> Node {
         let paths = self.paths();

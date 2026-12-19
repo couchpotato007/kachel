@@ -9,6 +9,7 @@ members = [
     "crates/kachel-cli",
     "crates/kachel-render",
     "crates/kachel-ui",
+    "crates/kachel-wayland",
 ]
 
 [workspace.dependencies]

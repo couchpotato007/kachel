@@ -1,0 +1,14 @@
+[package]
+name = "kachel-wayland"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+calloop = "0.14.5"
+kachel-ir = { path = "../kachel-ir" }
+kachel-render = { path = "../kachel-render" }
+kachel-ui = { path = "../kachel-ui" }
+niri-ipc = "26.4.0"
+# Without the default features: keyboard support (xkbcommon) needs a system library, and the backend uses the pointer only.
+smithay-client-toolkit = { version = "0.21.1", default-features = false }
+wayland-client = "0.31"

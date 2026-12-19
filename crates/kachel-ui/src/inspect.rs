@@ -16,7 +16,7 @@ use kachel_ir::{Panic, Program, Runtime, Value, ROOT_OWNER};
 use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
-use crate::shell::{Open, SurfaceBackend};
+use crate::shell::{Open, SurfaceBackend, SurfaceId};
 use crate::{named_values, Node, Shell, StateError};
 
 const PARSE_ERROR: i64 = -32700;
@@ -391,6 +391,22 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .encode_png()
             .map_err(|e| invalid(format!("cannot encode the screenshot: {e}")))?;
         Ok(json!({"png": base64(&png), "w": image.width(), "h": image.height()}))
+    }
+
+    /// A click of the backend at (x, y) of the open surface `id` (ADR 0032): runs the handler of the topmost node there, then
+    /// settles and renders. A point with no handler does nothing; a panic is reported and the run goes on.
+    pub(crate) fn click_surface(&mut self, id: SurfaceId, x: f32, y: f32) {
+        let Some(root) = self.open.iter().find(|open| open.id == id).and_then(|open| open.last.as_ref()).map(|(node, _)| node.clone())
+        else {
+            return;
+        };
+        let mut found = None;
+        hit(&root, "0", x, y, &mut found);
+        if let Some((_, value)) = found {
+            let _ = self.run_handler(&value);
+            self.tree.settle();
+            self.frame();
+        }
     }
 
     /// `click {surface, x, y}` or `{surface, node}`: runs the handler of the topmost node at the point, or of the node
