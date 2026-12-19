@@ -11,9 +11,11 @@ use kachel_render::{font_system, text_size, FontSystem, Painter};
 use serde_json::{json, Map, Value as Json};
 use taffy::prelude::*;
 
+pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use shell::{Headless, Shell, SurfaceBackend, SurfaceDesc, SurfaceId, SurfaceView};
 pub use tree::{StateError, Tree};
 
+mod inspect;
 mod shell;
 mod tree;
 

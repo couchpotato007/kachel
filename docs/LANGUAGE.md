@@ -1241,6 +1241,31 @@ pub fn main()
 end
 ```
 
+## Inspector (`kachel inspect`)
+
+A headless shell answers requests on a socket (SPEC 11.2, ADR 0031). It opens with its first surface, at
+`$XDG_RUNTIME_DIR/kachel/PID.sock` (`/tmp/kachel-UID/` without it) or at the path of `--inspect-socket`.
+
+```sh
+kachel run --headless --inspect-socket s.sock --fake time=clock.json shell.kl &
+kachel inspect --socket s.sock tree
+kachel inspect --socket s.sock click surface=bar-DP-1 node=0/0/2
+kachel inspect --socket s.sock screenshot surface=bar-DP-1 --out bar.png
+kill %1
+```
+
+- `kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]`: without a socket, the only
+  one in the directory is used (E0011 if none, E0012 if several). A value is JSON, else a string. `--json` prints the result.
+- `tree [surface=NAME]`: the scene of each open surface, named `bar-OUTPUT`; the text form is an outline.
+- `state.get path=P` and `state.set path=P name=N value=JSON`: the `state` and `derived` values of the component at `P`
+  (its `path` in the scene), as `--state` writes them.
+- `screenshot surface=NAME [node=P] --out FILE.png`: the frame, or the part a node covers. A node path is `0` (the surface
+  root), then child indices: `0/0/2` is the third child of the root's first child.
+- `click surface=NAME x=X y=Y` or `click surface=NAME node=P`: runs the `on_click` of the topmost node at the point (logical
+  pixels), or of the node. A handler that panics has its state writes undone and is reported; its actions stay.
+- `fake.log service=niri`: the actions the fake niri recorded so far. `time.advance ms=N`: moves a fake clock (E0014 with a
+  real one). With `--inspect-socket` the fake clock moves only this way; such a run ends when killed.
+
 ## Queries (`kachel query`)
 
 `kachel query` answers questions about a project for tools and agents (ADR 0010). The project is the directory given by

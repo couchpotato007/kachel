@@ -28,6 +28,12 @@ const PADDING: f32 = 4.0;
 const FONT_SIZE: f32 = 18.0;
 const LINE_HEIGHT: f32 = 22.0;
 
+/// The part of `frame` at (`x`, `y`) with the size `w` x `h`, in pixels. None if it is empty or not inside the frame.
+pub fn crop(frame: &Pixmap, x: u32, y: u32, w: u32, h: u32) -> Option<Pixmap> {
+    let rect = tiny_skia::IntRect::from_xywh(i32::try_from(x).ok()?, i32::try_from(y).ok()?, w, h)?;
+    frame.clone_rect(rect)
+}
+
 /// A font system whose database holds exactly the bundled face. System fonts are never read.
 pub fn font_system() -> FontSystem {
     let mut db = fontdb::Database::new();

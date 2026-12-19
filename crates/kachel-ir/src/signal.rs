@@ -109,6 +109,8 @@ struct Store<V, E> {
     queue: Vec<NodeId>,
     /// Identifies this runtime in the tracking stack.
     rt: usize,
+    /// While a transaction runs (ADR 0031): the cells written so far, each with the value it had before the write.
+    journal: Option<Vec<(NodeId, V)>>,
 }
 
 impl<V, E> Store<V, E> {
@@ -193,6 +195,7 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
                 free: Vec::new(),
                 queue: Vec::new(),
                 rt,
+                journal: None,
             })),
         }
     }
@@ -419,6 +422,13 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
     /// Stores a new value in a cell. Its dependents are marked stale; they run at the next `flush`.
     pub fn write(&self, id: NodeId, value: V) {
         let mut st = self.inner.borrow_mut();
+        if st.journal.is_some() {
+            let old = match &st.node(id).expect("write to a live cell").outcome {
+                Some(Ok(old)) => old.clone(),
+                _ => unreachable!("a cell holds a value"),
+            };
+            st.journal.as_mut().expect("the journal is on").push((id, old));
+        }
         let dependents = {
             let n = st.node_mut(id).expect("write to a live cell");
             assert!(matches!(n.kind, Kind::Cell), "only cells are written");
@@ -428,6 +438,27 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
         };
         for d in dependents {
             mark(&mut st, d, State::Check);
+        }
+    }
+
+    /// Starts a transaction (ADR 0031): the writes to cells are logged until `commit_journal` or `rollback_journal`.
+    pub fn begin_journal(&self) {
+        self.inner.borrow_mut().journal = Some(Vec::new());
+    }
+
+    /// Ends the transaction; its writes stay.
+    pub fn commit_journal(&self) {
+        self.inner.borrow_mut().journal = None;
+    }
+
+    /// Ends the transaction and undoes its writes, the latest first: each cell gets the value it had before. The
+    /// undoing writes are not logged; the readers of the cells run at the next `flush`, as after any write.
+    pub fn rollback_journal(&self) {
+        let entries = self.inner.borrow_mut().journal.take().unwrap_or_default();
+        for (id, old) in entries.into_iter().rev() {
+            if self.is_live(id) {
+                self.write(id, old);
+            }
         }
     }
 

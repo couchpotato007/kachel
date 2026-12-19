@@ -422,6 +422,21 @@ impl<'a> Session<'a> {
         self.machine.signals.write(id, value)
     }
 
+    /// Starts a transaction of writes (ADR 0031): until `commit_writes` or `rollback_writes`, the writes are logged.
+    pub fn begin_writes(&mut self) {
+        self.machine.signals.begin_journal();
+    }
+
+    /// Ends the transaction: its writes stay.
+    pub fn commit_writes(&mut self) {
+        self.machine.signals.commit_journal();
+    }
+
+    /// Ends the transaction and undoes its writes (a handler that panics changes nothing, ADR 0009).
+    pub fn rollback_writes(&mut self) {
+        self.machine.signals.rollback_journal();
+    }
+
     /// Refreshes the signals that changed, and gives the bindings whose outcome changed, in the order they ran.
     pub fn flush(&mut self) -> Vec<NodeId> {
         let sig = self.machine.signals.clone();

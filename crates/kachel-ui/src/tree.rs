@@ -15,6 +15,9 @@ use crate::{builtin_kind, Bounds, Kind, Node, Scope as NodeScope};
 /// An index of the arena of entries.
 type Idx = usize;
 
+/// The values of named signals (`state` or `derived`), by name.
+pub(crate) type NamedValues = Vec<(Rc<str>, Value)>;
+
 /// Where the value of a binding goes when it changes (see `Tree::settle`).
 #[derive(Debug, Clone, Copy)]
 enum Target {
@@ -1023,16 +1026,36 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.session_ref().open_procs()
     }
 
+    /// The scope of the instance at `path` (E0007 if there is none).
+    fn scope_at(&self, path: &str) -> Result<usize, StateError> {
+        let paths = self.paths();
+        paths
+            .iter()
+            .position(|p| p == path && !p.is_empty())
+            .ok_or_else(|| StateError {
+                code: "E0007",
+                message: format!("no component at `{path}`"),
+            })
+    }
+
+    /// The `state` and the `derived` values of the instance at `path`, by name (`state.get`, ADR 0031).
+    pub fn state_of(&self, path: &str) -> Result<(NamedValues, NamedValues), StateError> {
+        let scope = self.scope_at(path)?;
+        let data = &self.scopes[scope];
+        let values = |derived: bool| -> NamedValues {
+            data.declared
+                .iter()
+                .filter(|(_, _, d, _)| *d == derived)
+                .filter_map(|(name, id, _, _)| self.session_ref().peek(*id).ok().map(|v| (name.clone(), v)))
+                .collect()
+        };
+        Ok((values(false), values(true)))
+    }
+
     /// Sets the `state` named `name` of the instance at `path` from the JSON text `json` (`--state`, SPEC 10.2), and
     /// settles the tree.
     pub fn set_state(&mut self, path: &str, name: &str, json: &str) -> Result<(), StateError> {
-        let paths = self.paths();
-        let Some(scope) = paths.iter().position(|p| p == path && !p.is_empty()) else {
-            return Err(StateError {
-                code: "E0007",
-                message: format!("no component at `{path}`"),
-            });
-        };
+        let scope = self.scope_at(path)?;
         let declared = self.scopes[scope]
             .declared
             .iter()

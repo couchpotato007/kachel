@@ -4,11 +4,13 @@
 //! out or rendered, so an idle shell renders nothing.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use kachel_ir::{Anchor, FnId, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
 use kachel_render::{font_system, FontSystem, Painter, Pixmap};
 use serde_json::{json, Value as Json};
 
+use crate::inspect::Inspector;
 use crate::{layout, paint, scene, Node, Tree};
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
@@ -71,13 +73,14 @@ impl SurfaceBackend for Headless {
 
 /// An open surface of the shell: its id in the runtime and in the backend, its scope in the tree, what it was opened with,
 /// its frames so far, and its last frame.
-struct Open {
-    request: u64,
-    scope: usize,
-    id: SurfaceId,
-    desc: SurfaceDesc,
-    frames: u64,
-    last: Option<(Node, Pixmap)>,
+pub(crate) struct Open {
+    pub(crate) request: u64,
+    pub(crate) scope: usize,
+    pub(crate) id: SurfaceId,
+    pub(crate) desc: SurfaceDesc,
+    pub(crate) frames: u64,
+    /// The laid-out tree and the frame of the last render (set by `frame`).
+    pub(crate) last: Option<(Node, Pixmap)>,
 }
 
 /// One open surface as the snapshot of a run shows it (ADR 0030): its output, the number of frames rendered for it, its scene
@@ -91,12 +94,21 @@ pub struct SurfaceView<'v> {
 
 /// The shell of a run: the tree of its surfaces, the surfaces that are open, and the backend they are presented on.
 pub struct Shell<'s, 'a, B: SurfaceBackend> {
-    tree: Tree<'s, 'a>,
-    program: &'a Program,
+    pub(crate) tree: Tree<'s, 'a>,
+    pub(crate) program: &'a Program,
     backend: B,
     fonts: FontSystem,
-    open: Vec<Open>,
+    pub(crate) open: Vec<Open>,
+    /// The socket the inspector opens at the first surface, until it is open, and whether it holds the fake clock (ADR 0031).
+    pub(crate) inspect_path: Option<(PathBuf, bool)>,
+    /// The inspector, once its socket is open.
+    pub(crate) inspector: Option<Inspector>,
+    /// Gets the panics of the handlers of the inspector as they happen (ADR 0031).
+    pub(crate) reporter: Option<Reporter>,
 }
+
+/// A function that is given the panics of the inspector's requests.
+pub(crate) type Reporter = Box<dyn FnMut(&Panic)>;
 
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// A shell of `program` on `runtime`, presented on `backend`. The runtime takes the surfaces of `shell.bar` from now on.
@@ -108,7 +120,21 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             backend,
             fonts: font_system(),
             open: Vec::new(),
+            inspect_path: None,
+            inspector: None,
+            reporter: None,
         }
+    }
+
+    /// Opens the inspector socket at `path` when the program opens its first surface (ADR 0031). The socket is removed when
+    /// the shell is dropped. With `hold_clock`, a fake clock moves only with `time.advance`.
+    pub fn inspect_at(&mut self, path: PathBuf, hold_clock: bool) {
+        self.inspect_path = Some((path, hold_clock));
+    }
+
+    /// Calls `report` for each panic of an inspector request (a handler), as it happens (ADR 0031).
+    pub fn report_panics(&mut self, report: impl FnMut(&Panic) + 'static) {
+        self.reporter = Some(Box::new(report));
     }
 
     /// Runs `main` and then the loop until nothing is pending (SPEC 7): the events are handled, the trees of the surfaces are
@@ -123,6 +149,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             if !self.tree.runtime().step() {
                 break;
             }
+            self.serve_inspector();
         }
         let mut panics = self.tree.runtime().take_panics();
         panics.splice(0..0, std::mem::take(&mut self.tree.panics));
@@ -182,6 +209,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             frames: 0,
             last: None,
         });
+        if let Some((path, hold_clock)) = self.inspect_path.take() {
+            match Inspector::open(path.clone(), self.tree.runtime(), hold_clock) {
+                Ok(inspector) => self.inspector = Some(inspector),
+                Err(message) => eprintln!("error[E0015]: {message}: {}", path.display()),
+            }
+        }
     }
 
     fn close_surface(&mut self, request: u64) {
@@ -195,7 +228,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Lays out and renders each surface with damage, and presents its frame (SPEC 10.4). A surface without damage is not
     /// touched.
-    fn frame(&mut self) {
+    pub(crate) fn frame(&mut self) {
         for scope in self.tree.take_damage() {
             let Some(open) = self.open.iter_mut().find(|open| open.scope == scope) else {
                 continue;

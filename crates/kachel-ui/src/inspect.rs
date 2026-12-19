@@ -1,0 +1,472 @@
+//! The inspector of a shell (SPEC 11.2, ADR 0031): a Unix socket on which a running shell answers JSON-RPC 2.0 requests, one
+//! request per connection, one JSON object per line. The loop takes the connections between two iterations, and the shell
+//! answers each request after it has settled and rendered, so an answer shows the frame that follows the request.
+
+use std::cell::RefCell;
+use std::fs;
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use kachel_diag::Span;
+use kachel_ir::{Panic, Program, Runtime, Value, ROOT_OWNER};
+use kachel_render::crop;
+use serde_json::{json, Map, Value as Json};
+
+use crate::shell::{Open, SurfaceBackend};
+use crate::{named_values, Node, Shell, StateError};
+
+const PARSE_ERROR: i64 = -32700;
+const INVALID_REQUEST: i64 = -32600;
+const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+/// The code of an error the shell reports with a diagnostic in `data` (the state errors, a panic, E0014).
+const APP_ERROR: i64 = -32000;
+
+/// A request that arrived: the connection to answer on, and the line that was sent.
+pub(crate) struct Request {
+    stream: UnixStream,
+    line: String,
+}
+
+/// The inspector socket of a shell (ADR 0031). It keeps the run alive while it is open. The socket file is removed when the
+/// inspector is dropped.
+pub struct Inspector {
+    path: PathBuf,
+    requests: Rc<RefCell<Vec<Request>>>,
+}
+
+impl Inspector {
+    /// Binds the socket at `path` (a stale file there is replaced) and watches it on the loop of `runtime`. With `hold_clock`
+    /// a fake clock moves only with `time.advance` (ADR 0031).
+    pub(crate) fn open(path: PathBuf, runtime: &mut Runtime<'_>, hold_clock: bool) -> Result<Inspector, String> {
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).map_err(|e| format!("cannot open the inspector socket ({e})"))?;
+        let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+        let queue = Rc::clone(&requests);
+        runtime
+            .watch_listener(listener, hold_clock, move |listener: &UnixListener| {
+                if let Ok((stream, _)) = listener.accept() {
+                    if let Some(line) = read_request(&stream) {
+                        queue.borrow_mut().push(Request { stream, line });
+                    }
+                }
+            })
+            .map_err(|e| format!("cannot watch the inspector socket ({e})"))?;
+        Ok(Inspector { path, requests })
+    }
+
+    /// The requests that arrived since the last call, in order.
+    pub(crate) fn take(&self) -> Vec<Request> {
+        std::mem::take(&mut self.requests.borrow_mut())
+    }
+}
+
+impl Drop for Inspector {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// The first line of a connection. A client writes its request at once, so the read gives up after five seconds.
+fn read_request(stream: &UnixStream) -> Option<String> {
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).ok()?;
+    Some(line)
+}
+
+fn reply(mut stream: UnixStream, answer: &Json) {
+    let _ = writeln!(stream, "{answer}");
+}
+
+/// The directory of the inspector sockets (ADR 0031): `$XDG_RUNTIME_DIR/kachel`, or `/tmp/kachel-UID` without it.
+pub fn socket_dir() -> PathBuf {
+    match std::env::var_os("XDG_RUNTIME_DIR") {
+        Some(dir) => PathBuf::from(dir).join("kachel"),
+        None => PathBuf::from(format!("/tmp/kachel-{}", user_id())),
+    }
+}
+
+/// The user of this process: the owner of `/proc/self`, which is the effective user.
+fn user_id() -> u32 {
+    fs::metadata("/proc/self").map_or(0, |m| m.uid())
+}
+
+/// The socket of the process `pid` in `socket_dir`. The directory is created with mode 0700 if it is missing.
+pub fn default_socket(pid: u32) -> io::Result<PathBuf> {
+    let dir = socket_dir();
+    fs::create_dir_all(&dir)?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    Ok(dir.join(format!("{pid}.sock")))
+}
+
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// The standard base64 text of `bytes`, with padding (the PNG of a `screenshot`).
+pub fn base64(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The bytes of standard base64 `text` (the padding is optional). None if `text` is not base64.
+pub fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut acc: u32 = 0;
+    let mut bits = 0;
+    for c in text.bytes().filter(|c| *c != b'=') {
+        let value = ALPHABET.iter().position(|a| *a == c)? as u32;
+        acc = (acc << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// A failed request: its JSON-RPC code, a message, and the data (a diagnostic has `code` and `message` there).
+struct RpcError {
+    code: i64,
+    message: String,
+    data: Option<Json>,
+}
+
+fn invalid(message: impl Into<String>) -> RpcError {
+    RpcError {
+        code: INVALID_PARAMS,
+        message: message.into(),
+        data: None,
+    }
+}
+
+/// An error that carries a diagnostic code (E0006, E0007, E0008, E0010, E0014).
+fn diagnostic(code: &str, message: String) -> RpcError {
+    RpcError {
+        code: APP_ERROR,
+        data: Some(json!({"code": code, "message": message})),
+        message,
+    }
+}
+
+fn state_error(error: StateError) -> RpcError {
+    diagnostic(error.code, error.message)
+}
+
+/// A panic of a handler: its diagnostic is the data (the fields of a panic, with `code` and `message`).
+fn panic_error(panic: &Panic) -> RpcError {
+    RpcError {
+        code: APP_ERROR,
+        message: format!("panic[{}]: {}", panic.code, panic.message),
+        data: Some(serde_json::to_value(panic).expect("a panic is JSON")),
+    }
+}
+
+fn response(id: Json, outcome: Result<Json, RpcError>) -> Json {
+    match outcome {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err(error) => {
+            let mut object = json!({"code": error.code, "message": error.message});
+            if let Some(data) = error.data {
+                object["data"] = data;
+            }
+            json!({"jsonrpc": "2.0", "id": id, "error": object})
+        }
+    }
+}
+
+fn str_param<'j>(params: &'j Json, key: &str) -> Result<&'j str, RpcError> {
+    params
+        .get(key)
+        .and_then(Json::as_str)
+        .ok_or_else(|| invalid(format!("`{key}` must be a string")))
+}
+
+fn int_param(params: &Json, key: &str) -> Result<i64, RpcError> {
+    params
+        .get(key)
+        .and_then(Json::as_i64)
+        .ok_or_else(|| invalid(format!("`{key}` must be an integer")))
+}
+
+fn num_param(params: &Json, key: &str) -> Result<f64, RpcError> {
+    params
+        .get(key)
+        .and_then(Json::as_f64)
+        .ok_or_else(|| invalid(format!("`{key}` must be a number")))
+}
+
+/// The node at an index path from the surface root: `0` is the root, `0/2/1` the first child of the third child of the
+/// root's child 0 (the indices of the scene JSON, ADR 0031).
+fn node_at<'n>(root: &'n Node, path: &str) -> Result<&'n Node, RpcError> {
+    let mut parts = path.split('/');
+    if parts.next() != Some("0") {
+        return Err(invalid(format!("the node path `{path}` starts with the root `0`")));
+    }
+    let mut node = root;
+    for part in parts {
+        let index: usize = part
+            .parse()
+            .map_err(|_| invalid(format!("`{path}` is not an index path")))?;
+        node = node
+            .children
+            .get(index)
+            .ok_or_else(|| invalid(format!("no node at `{path}`")))?;
+    }
+    Ok(node)
+}
+
+/// The handler of a node: its `on_click`, if the element has one (a closure or a named function).
+fn handler(node: &Node) -> Option<Value> {
+    node.props
+        .iter()
+        .find(|(label, _)| &**label == "on_click")
+        .map(|(_, value)| value.clone())
+        .filter(|value| matches!(value, Value::Closure(_) | Value::Function(_)))
+}
+
+/// The topmost node at (x, y) that has a handler, as its index path. Paint order is the tree's pre-order, so the last match
+/// is the topmost one (ADR 0031).
+fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Value)>) {
+    let b = node.bounds;
+    if let Some(value) = handler(node) {
+        if x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h {
+            *found = Some((path.to_string(), value));
+        }
+    }
+    for (i, child) in node.children.iter().enumerate() {
+        hit(child, &format!("{path}/{i}"), x, y, found);
+    }
+}
+
+/// Where a handler is written in the program, for the stack of a panic.
+fn handler_span(program: &Program, handler: &Value) -> Span {
+    match handler {
+        Value::Closure(closure) => program.functions[closure.func].body.span,
+        Value::Function(func) => program.functions[*func].body.span,
+        _ => unreachable!("a handler is a closure or a function"),
+    }
+}
+
+impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
+    /// Answers the requests that arrived since the last iteration (ADR 0031). Each request runs; then the shell settles and
+    /// renders, as after an event, and only then the answer is sent.
+    pub(crate) fn serve_inspector(&mut self) {
+        let requests = match &self.inspector {
+            Some(inspector) => inspector.take(),
+            None => return,
+        };
+        for Request { stream, line } in requests {
+            let answer = self.answer(&line);
+            self.tree.settle();
+            self.frame();
+            reply(stream, &answer);
+        }
+    }
+
+    /// The answer to one request line: a JSON-RPC response, with the same id as the request.
+    fn answer(&mut self, line: &str) -> Json {
+        let request: Json = match serde_json::from_str(line) {
+            Ok(request) => request,
+            Err(e) => {
+                let error = RpcError {
+                    code: PARSE_ERROR,
+                    message: format!("parse error: {e}"),
+                    data: None,
+                };
+                return response(Json::Null, Err(error));
+            }
+        };
+        let id = request.get("id").cloned().unwrap_or(Json::Null);
+        let Some(method) = request.get("method").and_then(Json::as_str) else {
+            let error = RpcError {
+                code: INVALID_REQUEST,
+                message: "a request needs a `method`".into(),
+                data: None,
+            };
+            return response(id, Err(error));
+        };
+        let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+        let outcome = self.call(method, &params);
+        response(id, outcome)
+    }
+
+    fn call(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
+        match method {
+            "tree" => self.tree_of(params),
+            "state.get" => self.state_get(params),
+            "state.set" => self.state_set(params),
+            "screenshot" => self.screenshot(params),
+            "click" => self.click(params),
+            "time.advance" => self.time_advance(params),
+            "fake.log" => self.fake_log(params),
+            _ => Err(RpcError {
+                code: METHOD_NOT_FOUND,
+                message: format!("no method `{method}`"),
+                data: None,
+            }),
+        }
+    }
+
+    /// The open surface named `name` (`bar-OUTPUT`).
+    fn open_named(&self, name: &str) -> Result<&Open, RpcError> {
+        self.open
+            .iter()
+            .find(|open| format!("bar-{}", open.desc.output) == name)
+            .ok_or_else(|| invalid(format!("no open surface `{name}`")))
+    }
+
+    /// `tree {surface?}`: the scene of each open surface, or of the one named (ADR 0031).
+    fn tree_of(&self, params: &Json) -> Result<Json, RpcError> {
+        let only = params.get("surface").and_then(Json::as_str);
+        let mut surfaces = Map::new();
+        for view in self.surfaces() {
+            let name = format!("bar-{}", view.output);
+            match only {
+                Some(only) if only != name => {}
+                _ => {
+                    surfaces.insert(name, view.scene);
+                }
+            }
+        }
+        if let Some(only) = only {
+            if !surfaces.contains_key(only) {
+                return Err(invalid(format!("no open surface `{only}`")));
+            }
+        }
+        Ok(json!({"surfaces": surfaces}))
+    }
+
+    /// `state.get {path}`: the `state` and `derived` values of the component at `path`.
+    fn state_get(&self, params: &Json) -> Result<Json, RpcError> {
+        let path = str_param(params, "path")?;
+        let (state, derived) = self.tree.state_of(path).map_err(state_error)?;
+        Ok(json!({
+            "state": named_values(self.program, &state),
+            "derived": named_values(self.program, &derived),
+        }))
+    }
+
+    /// `state.set {path, name, value}`: writes the state like `--state` does, and settles the tree.
+    fn state_set(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let path = str_param(params, "path")?;
+        let name = str_param(params, "name")?;
+        let value = params.get("value").ok_or_else(|| invalid("`value` is missing"))?;
+        self.tree.set_state(path, name, &value.to_string()).map_err(state_error)?;
+        Ok(json!({}))
+    }
+
+    /// `screenshot {surface, node?}`: the frame of the surface, or the part of it that the node covers (ADR 0031).
+    fn screenshot(&self, params: &Json) -> Result<Json, RpcError> {
+        let open = self.open_named(str_param(params, "surface")?)?;
+        let (root, frame) = open.last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?;
+        let scale = open.desc.scale;
+        let image = match params.get("node") {
+            None => frame.clone(),
+            Some(path) => {
+                let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
+                let b = node_at(root, path)?.bounds;
+                let pixel = |v: f32| (v * scale).round().max(0.0) as u32;
+                crop(frame, pixel(b.x), pixel(b.y), pixel(b.w), pixel(b.h))
+                    .ok_or_else(|| invalid(format!("the node `{path}` has no area on the surface")))?
+            }
+        };
+        let png = image
+            .encode_png()
+            .map_err(|e| invalid(format!("cannot encode the screenshot: {e}")))?;
+        Ok(json!({"png": base64(&png), "w": image.width(), "h": image.height()}))
+    }
+
+    /// `click {surface, x, y}` or `{surface, node}`: runs the handler of the topmost node at the point, or of the node
+    /// (ADR 0031). The result is the index path of the node whose handler ran, or null.
+    fn click(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let open = self.open_named(str_param(params, "surface")?)?;
+        let root = open.last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
+        let target = match params.get("node") {
+            Some(path) => {
+                let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
+                handler(node_at(&root, path)?).map(|value| (path.to_string(), value))
+            }
+            None => {
+                let (x, y) = (num_param(params, "x")?, num_param(params, "y")?);
+                let mut found = None;
+                hit(&root, "0", x as f32, y as f32, &mut found);
+                found
+            }
+        };
+        let Some((path, value)) = target else {
+            return Ok(json!({"clicked": null}));
+        };
+        self.run_handler(&value)?;
+        Ok(json!({"clicked": path}))
+    }
+
+    /// Runs a handler as a transaction (ADR 0009, ADR 0031): if it panics, its writes to state are undone, the panic is
+    /// reported, and the error goes back to the client. Actions it has already made are not undone.
+    fn run_handler(&mut self, value: &Value) -> Result<(), RpcError> {
+        let span = handler_span(self.program, value);
+        let session = self.tree.runtime().session();
+        session.begin_writes();
+        match session.call_closure(ROOT_OWNER, value, Vec::new(), span) {
+            Ok(_) => {
+                session.commit_writes();
+                Ok(())
+            }
+            Err(panic) => {
+                session.rollback_writes();
+                self.report(&panic);
+                Err(panic_error(&panic))
+            }
+        }
+    }
+
+    fn report(&mut self, panic: &Panic) {
+        if let Some(report) = self.reporter.as_mut() {
+            report(panic);
+        }
+    }
+
+    /// `time.advance {ms}`: moves the fake clock forward by `ms`, running the timers due on the way (ADR 0031).
+    fn time_advance(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let ms = int_param(params, "ms")?;
+        if ms < 0 {
+            return Err(invalid("`ms` must not be negative"));
+        }
+        let runtime = self.tree.runtime();
+        if let Err(message) = runtime.advance(ms) {
+            return Err(diagnostic("E0014", message));
+        }
+        let panics = runtime.take_panics();
+        for panic in &panics {
+            self.report(panic);
+        }
+        Ok(json!({"advanced": ms}))
+    }
+
+    /// `fake.log {service}`: the actions the fake of the service recorded so far, as an array (ADR 0031).
+    fn fake_log(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let service = str_param(params, "service")?;
+        let lines = self
+            .tree
+            .runtime()
+            .fake_log(service)
+            .ok_or_else(|| diagnostic("E0010", format!("there is no fake for the service `{service}`")))?;
+        Ok(Json::Array(lines.iter().filter_map(|line| serde_json::from_str(line).ok()).collect()))
+    }
+}

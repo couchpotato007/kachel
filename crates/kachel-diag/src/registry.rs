@@ -201,6 +201,100 @@ Corrected: give the fake clock.
 ",
     },
     CodeInfo {
+        code: "E0011",
+        title: "no inspector socket",
+        explain: "\
+E0011: no inspector socket found
+
+`kachel inspect` talks to a running shell through its inspector socket (ADR 0031). Without `--socket` or `--pid` it
+takes the only socket in `$XDG_RUNTIME_DIR/kachel/` (or `/tmp/kachel-UID/`). The socket opens when the shell opens its
+first surface, so none is there while no headless shell runs, or while the shell has not opened a bar yet.
+
+Wrong: no shell is running.
+
+    kachel inspect tree
+
+Corrected: start the shell, then inspect it.
+
+    kachel run --headless --fake time=clock.json shell.kl &
+    kachel inspect tree
+",
+    },
+    CodeInfo {
+        code: "E0012",
+        title: "several inspector sockets",
+        explain: "\
+E0012: several inspector sockets
+
+Without `--socket` or `--pid`, `kachel inspect` needs exactly one socket in the socket directory (ADR 0031). Two
+headless shells run at once have one each, named by their process id.
+
+Wrong: two shells run, and the client does not know which one to ask.
+
+    kachel inspect tree
+
+Corrected: name the process of the shell.
+
+    kachel inspect --pid 4242 tree
+",
+    },
+    CodeInfo {
+        code: "E0013",
+        title: "the inspector socket does not answer",
+        explain: "\
+E0013: cannot talk to the inspector socket
+
+The socket named by `--socket` or found by `kachel inspect` is not a running shell: the shell has exited, or the file is
+left over from a killed one (ADR 0031). A shell removes its socket when it exits normally.
+
+Wrong: the socket file names a shell that is gone.
+
+    kachel inspect --socket /run/user/1000/kachel/4242.sock tree
+
+Corrected: ask a shell that runs, or start one.
+
+    kachel run --headless shell.kl &
+    kachel inspect tree
+",
+    },
+    CodeInfo {
+        code: "E0014",
+        title: "time.advance needs a fake clock",
+        explain: "\
+E0014: the clock is not fake
+
+`time.advance` moves the virtual clock of the shell (ADR 0031). A real clock cannot be moved, so the shell must run with a
+fake clock, which does not move on its own while an inspector is open.
+
+Wrong: the shell has no fake clock.
+
+    kachel run --headless --inspect-socket s.sock shell.kl
+
+Corrected: give it the fake time file.
+
+    kachel run --headless --inspect-socket s.sock --fake time=clock.json shell.kl
+",
+    },
+    CodeInfo {
+        code: "E0015",
+        title: "the inspector socket cannot be opened",
+        explain: "\
+E0015: the inspector socket cannot be opened
+
+`--inspect-socket PATH` puts the socket of the inspector at PATH (ADR 0031). Its directory must exist: a socket is not
+created in a missing directory. The default directory `$XDG_RUNTIME_DIR/kachel` is created by the shell itself.
+
+Wrong: the directory of the socket does not exist.
+
+    kachel run --headless --inspect-socket run/s.sock shell.kl
+
+Corrected: create the directory first.
+
+    mkdir run
+    kachel run --headless --inspect-socket run/s.sock shell.kl
+",
+    },
+    CodeInfo {
         code: "E0101",
         title: "unexpected token",
         explain: "\

@@ -175,6 +175,10 @@ pub(crate) struct Sched {
     pub(crate) reply: Sender<Answer>,
     /// Whether a connected niri keeps the loop waiting, as a running child does (`kachel run`, not `render --advance`).
     keep_niri: bool,
+    /// An inspector socket is open (ADR 0031): the run is kept alive while it is open.
+    pub(crate) inspector: bool,
+    /// The fake clock is held (ADR 0031): it moves only with `advance`, not when the loop is idle.
+    pub(crate) hold_clock: bool,
     /// The surfaces of a shell and the `each_output` watchers (ADR 0030).
     pub(crate) surfaces: Surfaces,
     /// The panics of the callbacks of `time.after`, `proc.spawn` and `shell.each_output`: each aborts its callback only
@@ -227,6 +231,8 @@ impl Sched {
             niri_inflight: 0,
             reply,
             keep_niri: false,
+            inspector: false,
+            hold_clock: false,
             surfaces: Surfaces::default(),
             panics: Vec::new(),
         }
@@ -335,7 +341,11 @@ impl Sched {
     /// Whether nothing is pending: no timer, no event waiting to be handled, no child or request running, and no open
     /// surface (ADR 0030).
     fn idle(&self) -> bool {
-        self.pending.is_empty() && self.queue.borrow().is_empty() && !self.busy() && !self.surfaces.has_open()
+        self.pending.is_empty()
+            && self.queue.borrow().is_empty()
+            && !self.busy()
+            && !self.surfaces.has_open()
+            && !self.inspector
     }
 
     /// Whether a child is running or a request to niri is unanswered: their events are still to come, so the loop waits
@@ -431,12 +441,17 @@ impl Sched {
             return false;
         };
         let until = fake.until;
+        self.pop_due(until)
+    }
+
+    /// Fake time: moves the clock to the earliest due timer if it is not after `limit`, and queues it. False otherwise.
+    fn pop_due(&mut self, limit: i64) -> bool {
         while let Some(Reverse((due, id))) = self.heap.peek().copied() {
             if !self.pending.contains_key(&id) {
                 self.heap.pop();
                 continue;
             }
-            if due > until {
+            if due > limit {
                 return false;
             }
             self.heap.pop();
@@ -550,12 +565,75 @@ impl<'a> Runtime<'a> {
         if !self.wait() {
             return false;
         }
+        self.iterate();
+        true
+    }
+
+    /// The part of an iteration after the wait: the ready events are handled, then the signals are flushed.
+    fn iterate(&mut self) {
         self.handle_ready();
         let changed = self.session.flush();
         if self.keep_changed {
             self.changed.extend(changed);
         }
-        true
+    }
+
+    /// Keeps the run alive for an inspector socket (ADR 0031): `on_ready` runs when a connection is waiting on the listener,
+    /// between two iterations of the loop's dispatch. With `hold_clock`, a fake clock then moves only with `advance`.
+    pub fn watch_listener(
+        &mut self,
+        listener: std::os::unix::net::UnixListener,
+        hold_clock: bool,
+        on_ready: impl Fn(&std::os::unix::net::UnixListener) + 'static,
+    ) -> std::io::Result<()> {
+        let source = calloop::generic::Generic::new(listener, calloop::Interest::READ, calloop::Mode::Level);
+        let handle = self.sched.borrow().handle.clone();
+        handle
+            .insert_source(source, move |_, listener, _| {
+                on_ready(listener);
+                Ok(calloop::PostAction::Continue)
+            })
+            .map_err(|e| std::io::Error::other(e.error.to_string()))?;
+        let mut sched = self.sched.borrow_mut();
+        sched.inspector = true;
+        sched.hold_clock = hold_clock;
+        Ok(())
+    }
+
+    /// Fake time (`time.advance`, ADR 0031): moves the virtual clock forward by `ms`. The events that are ready are
+    /// handled, and the timers due on the way run in order, as the loop runs them. Only a fake clock can be advanced.
+    pub fn advance(&mut self, ms: i64) -> Result<(), String> {
+        let target = {
+            let sched = self.sched.borrow();
+            if sched.fake.is_none() {
+                return Err("the clock is not fake: run with `--fake time=FILE`".into());
+            }
+            sched.now.saturating_add(ms)
+        };
+        loop {
+            let ready = !self.sched.borrow().queue.borrow().is_empty();
+            let busy = self.sched.borrow().busy();
+            if ready {
+                self.iterate();
+            } else if busy {
+                self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+            } else if !self.sched.borrow_mut().pop_due(target) {
+                break;
+            }
+        }
+        self.sched.borrow_mut().now = target;
+        self.iterate();
+        Ok(())
+    }
+
+    /// The actions that the fake of `service` recorded so far, as JSON lines (`fake.log`, ADR 0031). None for a service
+    /// that has no fake in this run.
+    pub fn fake_log(&self, service: &str) -> Option<Vec<String>> {
+        if service != "niri" {
+            return None;
+        }
+        let sched = self.sched.borrow();
+        sched.niri_backend.as_ref()?.recorded()
     }
 
     /// The loop until nothing is pending (see `step`).
@@ -581,12 +659,12 @@ impl<'a> Runtime<'a> {
         if !self.sched.borrow().queue.borrow().is_empty() {
             return true;
         }
-        let (fake, busy) = {
+        let (fake, busy, hold) = {
             let sched = self.sched.borrow();
-            (sched.fake.is_some(), sched.busy())
+            (sched.fake.is_some(), sched.busy(), sched.hold_clock)
         };
         if fake {
-            if busy {
+            if busy || hold {
                 self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
                 return true;
             }

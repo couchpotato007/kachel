@@ -1,0 +1,66 @@
+# 0031: Inspector socket, handler transactions and `kachel inspect`
+
+Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+
+## Context
+M2 ticket #29 gives an agent a way to drive a running shell (SPEC 11.2, ADR 0010): read the tree, write state, click, take
+screenshots. The loop (ADR 0025), the fake clock, fake niri (ADR 0027) and the surfaces of the headless backend (ADR 0030)
+exist; this ADR fixes what the socket adds to them.
+
+## Decision
+1. **Socket.** A headless shell (`kachel run --headless`) opens its inspector socket when the program opens its first
+   surface: `$XDG_RUNTIME_DIR/kachel/<pid>.sock`, or `/tmp/kachel-<uid>/<pid>.sock` without `XDG_RUNTIME_DIR`. The
+   directory is created with mode 0700. `--inspect-socket PATH` gives another path; its directory must exist (E0015).
+   Without `--headless` there is no shell and no socket: `--inspect-socket` is then E0010. The file is removed when the
+   shell is dropped; a stale file at the path is replaced.
+2. **Protocol.** JSON-RPC 2.0, one request per connection, one JSON object per line. The loop takes the connection between
+   two iterations (`Runtime::watch_listener` keeps the run alive). The shell first runs the request, then settles and
+   renders (as after an event), then sends the answer, so an answer shows the frame that follows the request. Errors:
+   standard codes (-32700 parse, -32600 request, -32601 unknown method, -32602 params) and -32000 for an error with a
+   diagnostic. A diagnostic error has `data` with `code` and `message`; a panic's `data` is the panic's JSON (its `code`
+   and `message` among its fields).
+3. **Methods.**
+   - `tree {surface?}`: `{"surfaces": {"bar-OUTPUT": <scene>}}` as `kachel render` writes the scene, with `frames`.
+   - `state.get {path}`: `{"state": {...}, "derived": {...}}` of the component at `path` (ADR 0024 paths).
+   - `state.set {path, name, value}`: writes the state as `--state` does; E0006, E0007 and E0008 as there.
+   - `screenshot {surface, node?}`: `{"png": base64, "w", "h"}` of the last frame of the surface, or of the part that
+     `node` covers (logical bounds times the scale).
+   - `click {surface, x, y}` or `{surface, node}`: runs the `on_click` of the topmost node at the point (x, y in logical
+     pixels of the surface), or of the node itself. The result is `{"clicked": path}`, or `null` if no handler was there.
+   - `time.advance {ms}`: moves the fake clock forward by `ms`, running the timers due on the way in order. E0014 for a real
+     clock.
+   - `fake.log {service}`: the actions of the fake of the service so far, as an array of the `--fake-log` lines. E0010 when
+     the service has no fake in the run.
+4. **Node index paths.** The first segment `0` is the surface root itself; each further segment is an index into the
+   `children` array of the node before it, as in the scene JSON. So `0/2/1` is the second child of the third child of the
+   root.
+5. **Handlers are transactions.** A handler runs with the writes to state logged (`Session::begin_writes`). If it panics,
+   every write is undone (`rollback_writes`, the old values, latest first) and the panic is reported on stderr at once
+   (`--json` as JSON) and returned as the error of the request. Actions the handler already made (for example
+   `niri.focus_workspace`) are not undone. A handler that completes keeps its writes.
+6. **Fake time under the inspector.** A shell with an open inspector socket is kept alive by it (the loop waits for
+   connections). With `--inspect-socket`, the fake clock is also held: it does not move on its own when idle, and only
+   `time.advance` moves the virtual time, so an agent drives time deterministically. The run then ends only when the
+   driver ends it (for example by killing the shell). Without `--inspect-socket` (the default socket) the clock behaves as
+   in ADR 0025: a headless run with `--fake time` ends at its timers and `until`, as the snapshot goldens of ADR 0030 need.
+   This deviates from the work order, which held the clock for the default socket too; see Deviations.
+7. **Panics of requests.** A panic of a request's handler, or of a timer that `time.advance` runs, is reported on stderr
+   as it happens and does not change the exit code of the run.
+
+## Deviations
+- The fake clock is held only with `--inspect-socket` (decision 6). Holding it for the default socket as well made every
+  headless run with `--fake time` wait forever, which breaks the finite snapshot runs of ADR 0030 (golden
+  `shell/headless_snapshot`).
+- The request is read on the loop's thread, with a read timeout of five seconds. A client that connects and sends nothing
+  blocks the shell for at most that long.
+- One connection carries one request. A client opens a connection per call.
+- Coordinates of `click` are logical pixels of the surface, not of the output.
+
+## Consequences
+- The diagnostic codes E0011 (no socket), E0012 (several sockets), E0013 (the socket does not answer), E0014 (`time.advance`
+  without a fake clock) and E0015 (the socket cannot be opened) are new. Each has an explain text and a golden case under
+  `tests/golden/inspect/`.
+- The golden harness has a case kind with a `steps` file (`tests/golden/inspect/shell_session`): `cmd` starts the shell in
+  the background with `{socket}` for its socket; each step line is a `kachel` command with `{socket}`; the transcript is
+  compared, and the shell is killed at the end, also on failure.
+- `fake.log` needs the recorded actions in memory, so the fake niri keeps them in addition to `--fake-log`.

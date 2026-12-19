@@ -76,6 +76,10 @@ pub(crate) trait Backend {
     fn retry(&mut self, _sched: &mut Sched) {}
     /// The connection ended.
     fn lost(&mut self, _sched: &mut Sched) {}
+    /// The actions the fake recorded so far, as JSON lines (the lines of `--fake-log`), if this is the fake (ADR 0031).
+    fn recorded(&self) -> Option<Vec<String>> {
+        None
+    }
     /// An event that the service could not apply.
     fn warn_ignored(&self, event: &Event) {
         eprintln!("warning[W0006]: niri sent an event the service cannot apply: {event:?}");
@@ -86,9 +90,15 @@ pub(crate) trait Backend {
 pub(crate) struct FakeBackend {
     /// The log of the actions, one JSON line per action.
     pub log: Option<PathBuf>,
+    /// The same lines, kept for the inspector (`fake.log`, ADR 0031).
+    pub recorded: std::cell::RefCell<Vec<String>>,
 }
 
 impl Backend for FakeBackend {
+    fn recorded(&self) -> Option<Vec<String>> {
+        Some(self.recorded.borrow().clone())
+    }
+
     fn act(&mut self, sched: &mut Sched, action: Action) -> Vec<Event> {
         self.record(&action);
         match action {
@@ -110,10 +120,11 @@ impl Backend for FakeBackend {
 impl FakeBackend {
     /// Appends the action to the log of the fake, one JSON line per action.
     fn record(&self, action: &Action) {
+        let line = serde_json::to_string(action).expect("an action is JSON");
+        self.recorded.borrow_mut().push(line.clone());
         let Some(path) = &self.log else {
             return;
         };
-        let line = serde_json::to_string(action).expect("an action is JSON");
         let written = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -147,7 +158,14 @@ impl Niri {
             outputs: file.outputs,
             state,
         };
-        (niri, std::mem::take(&mut file.events), Box::new(FakeBackend { log }))
+        (
+            niri,
+            std::mem::take(&mut file.events),
+            Box::new(FakeBackend {
+                log,
+                recorded: std::cell::RefCell::new(Vec::new()),
+            }),
+        )
     }
 
     /// A service with no state: the state of a run before its backend is set.

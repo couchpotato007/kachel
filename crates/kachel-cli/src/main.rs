@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--headless [--snapshot DIR]] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel render PATH --component NAME [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
+mod inspect;
+
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--headless [--snapshot DIR] [--inspect-socket PATH]] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -26,6 +28,7 @@ fn main() -> ExitCode {
         Some("annotate") => annotate(&args[1..]),
         Some("explain") => explain(&args[1..]),
         Some("query") => query_command(&args[1..]),
+        Some("inspect") => inspect::inspect_command(&args[1..]),
         _ => usage_error(),
     }
 }
@@ -121,6 +124,7 @@ fn run_command(args: &[String]) -> ExitCode {
     let mut json = false;
     let mut headless = false;
     let mut snapshot = None;
+    let mut inspect_socket = None;
     let mut fakes = Vec::new();
     let mut fake_log = None;
     let mut paths = Vec::new();
@@ -131,6 +135,10 @@ fn run_command(args: &[String]) -> ExitCode {
             "--headless" => headless = true,
             "--snapshot" => match rest.next() {
                 Some(dir) => snapshot = Some(dir.clone()),
+                None => return usage_error(),
+            },
+            "--inspect-socket" => match rest.next() {
+                Some(path) => inspect_socket = Some(path.clone()),
                 None => return usage_error(),
             },
             "--fake" => match rest.next() {
@@ -169,6 +177,14 @@ fn run_command(args: &[String]) -> ExitCode {
         print_report(&report, json);
         return ExitCode::from(1);
     }
+    let inspect = match inspect_socket_of(headless, inspect_socket.as_deref(), path) {
+        Ok(inspect) => inspect,
+        Err(diagnostic) => {
+            report.diagnostics.push(*diagnostic);
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+    };
     let mut fakes = match fake_options(&fakes, fake_log.as_deref(), None) {
         Ok(fakes) => fakes,
         Err(diagnostic) => {
@@ -190,7 +206,14 @@ fn run_command(args: &[String]) -> ExitCode {
         let stdout = std::io::stdout();
         let mut out = BufWriter::new(stdout.lock());
         let end = if headless {
-            run_headless(&program, main, &mut out, fakes.clock, fakes.niri, snapshot.as_deref())
+            let shell = HeadlessRun {
+                clock: fakes.clock,
+                niri: fakes.niri,
+                snapshot: snapshot.as_deref(),
+                inspect,
+                json,
+            };
+            run_headless(&program, main, &mut out, shell)
         } else {
             match run_program(&program, main, &mut out, fakes.clock, fakes.niri) {
                 Ok(panics) => RunEnd::Done(panics),
@@ -235,31 +258,65 @@ enum RunEnd {
     Snapshot(String),
 }
 
-/// `kachel run --headless` (ADR 0030): runs `main` on a shell whose surfaces are rendered offscreen. With `snapshot`, the open
-/// surfaces are written to that directory when the run ends.
-fn run_headless(
-    program: &Program,
-    main: FnId,
-    out: &mut dyn Write,
+/// The options of a headless run: its fakes, the snapshot directory, the socket of its inspector (ADR 0031), and whether
+/// the panics are JSON.
+struct HeadlessRun<'o> {
     clock: Clock,
     niri: Option<FakeNiri>,
-    snapshot: Option<&str>,
-) -> RunEnd {
-    let mut runtime = match Runtime::with_niri(program, out, clock, niri) {
+    snapshot: Option<&'o str>,
+    /// The socket of the inspector, and whether it was asked for with `--inspect-socket` (which holds the fake clock).
+    inspect: Option<(PathBuf, bool)>,
+    json: bool,
+}
+
+/// `kachel run --headless` (ADR 0030): runs `main` on a shell whose surfaces are rendered offscreen. With `snapshot`, the open
+/// surfaces are written to that directory when the run ends. The inspector socket opens with the first surface (ADR 0031);
+/// the panics of its requests are reported as they happen.
+fn run_headless(program: &Program, main: FnId, out: &mut dyn Write, run: HeadlessRun<'_>) -> RunEnd {
+    let mut runtime = match Runtime::with_niri(program, out, run.clock, run.niri) {
         Ok(runtime) => runtime,
         Err(panic) => return RunEnd::Panic(panic),
     };
     let mut shell = Shell::new(&mut runtime, program, Headless::default());
+    if let Some((path, explicit)) = run.inspect {
+        shell.inspect_at(path, explicit);
+    }
+    let json = run.json;
+    shell.report_panics(move |panic| print_panic(panic, json));
     let panics = match shell.run(main) {
         Ok(panics) => panics,
         Err(panic) => return RunEnd::Panic(panic),
     };
-    if let Some(dir) = snapshot {
+    if let Some(dir) = run.snapshot {
         if let Err(message) = write_snapshot(&shell.surfaces(), dir) {
             return RunEnd::Snapshot(message);
         }
     }
     RunEnd::Done(panics)
+}
+
+/// The socket of the inspector of a run (ADR 0031), and whether it was given: `--inspect-socket PATH`, or
+/// `$XDG_RUNTIME_DIR/kachel/PID.sock` by default. It exists only for a headless run (E0010 otherwise). The directory of a
+/// given path must exist (E0015); the default directory is created.
+fn inspect_socket_of(headless: bool, given: Option<&str>, file: &str) -> Result<Option<(PathBuf, bool)>, Box<Diagnostic>> {
+    match (headless, given) {
+        (false, Some(_)) => Err(Box::new(driver_error("E0010", "`--inspect-socket` needs `--headless`".into(), file))),
+        (false, None) => Ok(None),
+        (true, Some(path)) => {
+            let path = PathBuf::from(path);
+            match path.parent() {
+                Some(dir) if dir.as_os_str().is_empty() || dir.is_dir() => Ok(Some((path, true))),
+                _ => Err(Box::new(driver_error(
+                    "E0015",
+                    format!("the directory of the inspector socket {} does not exist", path.display()),
+                    file,
+                ))),
+            }
+        }
+        (true, None) => kachel_ui::default_socket(std::process::id())
+            .map(|path| Some((path, false)))
+            .map_err(|e| Box::new(driver_error("E0015", format!("cannot create the inspector directory: {e}"), file))),
+    }
 }
 
 /// Writes each open surface to `DIR/bar-OUTPUT.png` (the frame) and `DIR/bar-OUTPUT.json` (the scene, with `frames`), pretty
