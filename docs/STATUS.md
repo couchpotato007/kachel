@@ -47,7 +47,8 @@ Status: proposed (decided by Claude, for review).
 
 ## Next
 1. Review of the ADRs 0011–0017 by the user; merge `m1-language` into `main`.
-2. M2 (UI, services, rendering; `docs/SPEC.md` sections 9–10 and 11.2): write its spec issue and tickets.
+2. M2 "First bar": spec issue #16, tickets #17–#32 (milestone `M2`). Frontier: #17 (rendering spike), #18 (units
+   and colors), #22 (`std/json`), #23 (`std/re`).
 
 ## Open questions
 See `docs/SPEC.md` section 14.
