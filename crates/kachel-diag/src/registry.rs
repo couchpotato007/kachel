@@ -1271,6 +1271,34 @@ Corrected: write the state from an event handler, such as the `on_click` of a `B
 ",
     },
     CodeInfo {
+        code: "E0512",
+        title: "`proc.lines` with an empty command",
+        explain: "\
+E0512: `proc.lines` needs a command, but its argv is empty
+
+`proc.lines(argv, opts, keep)` is a source of the stdout lines of a command that keeps running (SPEC 9.3). The argv is
+an array of the program and its arguments, so an empty one has no program to start. The call panics when it is made.
+The panic is reported like any other (exit code 101). `proc.run` and `proc.spawn` do not panic: they give `Err` with
+`proc: empty command`.
+
+Wrong: the argv is empty.
+
+    import \"std/proc\"
+
+    pub fn main()
+      print(proc.lines([], proc.defaults, 1))
+    end
+
+Corrected: the first element is the program.
+
+    import \"std/proc\"
+
+    pub fn main()
+      print(proc.lines([\"echo\", \"hi\"], proc.defaults, 1))
+    end
+",
+    },
+    CodeInfo {
         code: "E0511",
         title: "`time.now` with an interval that is not positive",
         explain: "\

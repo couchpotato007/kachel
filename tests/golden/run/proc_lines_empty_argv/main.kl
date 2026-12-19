@@ -1,0 +1,5 @@
+import "std/proc"
+
+pub fn main()
+  print(proc.lines([], proc.defaults, 1))
+end

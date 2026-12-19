@@ -13,14 +13,22 @@ use std::io::Write;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use calloop::channel::{self, Sender};
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, LoopHandle, RegistrationToken};
 use chrono_tz::Tz;
 use kachel_diag::Span;
 
 use crate::interp::{shorten_overflow, Panic, Session, ROOT_OWNER};
+use crate::proc::{self as process, Event as ProcEvent, Spec};
 use crate::signal::NodeId;
 use crate::{time, FnId, Program, Value};
+
+/// The first delay before a `lines` source starts its process again, and the largest one (SPEC 9.3, ADR 0026).
+const BACKOFF_MIN: i64 = 1_000;
+const BACKOFF_MAX: i64 = 30_000;
+/// A process that ran at least this long (ms) restarts after the first delay again.
+const BACKOFF_RESET_AFTER: i64 = 10_000;
 
 /// The clock of a program: the real time, or a fake one given by `--fake time=FILE` (ADR 0025).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +77,54 @@ pub(crate) enum Action {
     Tick { cell: NodeId, interval: i64 },
     /// The callback of `time.after`: a closure of the program, called at `span` (the call of `time.after`).
     Once { callback: Value, span: Span },
+    /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
+    Restart { proc: u64 },
+    /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
+    Proc { proc: u64, event: ProcEvent },
 }
+
+/// An open process (SPEC 9.3): a one-shot `run` source, an action with a callback, or a `lines` source. `child` is the pid
+/// of the running child; it is None while the process waits for its restart.
+pub(crate) struct ProcEntry {
+    kind: ProcKind,
+    spec: Spec,
+    child: Option<u32>,
+    /// When the current child started (ms, on the loop's clock).
+    started: i64,
+    /// The delay of the next restart of a `lines` source (ms).
+    backoff: i64,
+}
+
+pub(crate) enum ProcKind {
+    /// `proc.run`: the cell holds `Pending`, then `Done(result)`.
+    Run { cell: NodeId },
+    /// `proc.spawn`: the callback is called with the result, at `span` (the call of `proc.spawn`).
+    Spawn { callback: Value, span: Span },
+    /// `proc.lines`: the cell holds the last `keep` lines, which are kept in `lines`.
+    Lines {
+        cell: NodeId,
+        keep: usize,
+        lines: VecDeque<Rc<str>>,
+    },
+}
+
+impl ProcKind {
+    /// The cell of a source, if the process is one.
+    fn cell(&self) -> Option<NodeId> {
+        match self {
+            ProcKind::Run { cell } | ProcKind::Lines { cell, .. } => Some(*cell),
+            ProcKind::Spawn { .. } => None,
+        }
+    }
+}
+
+/// Kills a child (SIGTERM).
+fn kill(pid: u32) {
+    process::terminate(pid);
+}
+
+/// The events that are due, in order (see `Sched::queue`).
+type Queue = VecDeque<(Option<u64>, Action)>;
 
 /// A timer that is scheduled and not yet handled: its action, and its calloop token (real time only).
 struct Pending {
@@ -83,13 +138,18 @@ pub(crate) struct Sched {
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
     now: i64,
     handle: LoopHandle<'static, ()>,
-    /// The timers that are due, in order: their id and action. Filled by the calloop callbacks (real time) and by the
-    /// fake clock.
-    queue: Rc<RefCell<VecDeque<(u64, Action)>>>,
+    /// The events that are due, in order: the id of a timer (None for a process event), and the action. Filled by the
+    /// calloop callbacks (real time), by the fake clock, and by the channel of the processes.
+    queue: Rc<RefCell<Queue>>,
     pending: HashMap<u64, Pending>,
     /// The fake timers by (due, id), earliest first. Stale entries (cancelled timers) are skipped when they reach the top.
     heap: BinaryHeap<Reverse<(i64, u64)>>,
     next_id: u64,
+    /// The open processes by id (SPEC 9.3).
+    procs: HashMap<u64, ProcEntry>,
+    next_proc: u64,
+    /// The channel the worker threads post their events to.
+    tx: Sender<(u64, ProcEvent)>,
 }
 
 impl Sched {
@@ -101,14 +161,27 @@ impl Sched {
                 (Some(fake), now)
             }
         };
+        let queue: Rc<RefCell<Queue>> = Rc::new(RefCell::new(VecDeque::new()));
+        let (tx, rx) = channel::channel::<(u64, ProcEvent)>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(rx, move |event, _, _| {
+                if let channel::Event::Msg((proc, event)) = event {
+                    posted.borrow_mut().push_back((None, Action::Proc { proc, event }));
+                }
+            })
+            .expect("the event loop accepts the channel of the processes");
         Sched {
             fake,
             now,
             handle,
-            queue: Rc::new(RefCell::new(VecDeque::new())),
+            queue,
             pending: HashMap::new(),
             heap: BinaryHeap::new(),
             next_id: 0,
+            procs: HashMap::new(),
+            next_proc: 0,
+            tx,
         }
     }
 
@@ -143,7 +216,7 @@ impl Sched {
             let token = self
                 .handle
                 .insert_source(timer, move |_, _, _| {
-                    queue.borrow_mut().push_back((id, due_action.clone()));
+                    queue.borrow_mut().push_back((Some(id), due_action.clone()));
                     TimeoutAction::Drop
                 })
                 .expect("the event loop accepts a timer");
@@ -178,9 +251,92 @@ impl Sched {
         self.pending.len()
     }
 
-    /// Whether nothing is pending: no timer, and no due timer waiting to be handled.
+    /// Whether nothing is pending: no timer, no event waiting to be handled, and no child running.
     fn idle(&self) -> bool {
-        self.pending.is_empty() && self.queue.borrow().is_empty()
+        self.pending.is_empty() && self.queue.borrow().is_empty() && !self.busy()
+    }
+
+    /// Whether a child is running: its events are still to come, so the loop waits for them.
+    fn busy(&self) -> bool {
+        self.procs.values().any(|p| p.child.is_some())
+    }
+
+    /// Opens a process of `kind` for `spec` and starts it now. Returns its id.
+    pub(crate) fn open_proc(&mut self, kind: ProcKind, spec: Spec) -> u64 {
+        let id = self.next_proc;
+        self.next_proc += 1;
+        let started = self.now_ms();
+        self.procs.insert(
+            id,
+            ProcEntry {
+                kind,
+                spec,
+                child: None,
+                started,
+                backoff: BACKOFF_MIN,
+            },
+        );
+        self.launch(id);
+        id
+    }
+
+    /// Starts the child of process `id`. A start that fails is queued as `Done(Err)`, like an exit.
+    fn launch(&mut self, id: u64) {
+        let now = self.now_ms();
+        let tx = self.tx.clone();
+        let queue = Rc::clone(&self.queue);
+        let Some(entry) = self.procs.get_mut(&id) else {
+            return;
+        };
+        let lines = matches!(entry.kind, ProcKind::Lines { .. });
+        match process::start(&entry.spec, lines) {
+            Ok(child) => {
+                entry.child = Some(child.id());
+                entry.started = now;
+                process::supervise(child, &entry.spec, lines, id, tx);
+            }
+            Err(message) => {
+                queue
+                    .borrow_mut()
+                    .push_back((None, Action::Proc { proc: id, event: ProcEvent::Done(Err(message)) }));
+            }
+        }
+    }
+
+    /// Destroys the sources of `cells` (SPEC 9.1): their timers are cancelled, and their processes killed (SPEC 9.3).
+    pub(crate) fn release_cells(&mut self, cells: &[NodeId]) {
+        let gone: Vec<u64> = self
+            .procs
+            .iter()
+            .filter(|(_, p)| p.kind.cell().is_some_and(|c| cells.contains(&c)))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &gone {
+            if let Some(entry) = self.procs.remove(id) {
+                if let Some(pid) = entry.child {
+                    kill(pid);
+                }
+            }
+        }
+        self.cancel_where(|action| match action {
+            Action::Tick { cell, .. } => cells.contains(cell),
+            Action::Restart { proc } => gone.contains(proc),
+            _ => false,
+        });
+    }
+
+    /// The number of open processes (see `Session::open_procs`).
+    pub(crate) fn open_proc_count(&self) -> usize {
+        self.procs.len()
+    }
+
+    /// Kills every running child (the end of the run, SPEC 9.3).
+    fn kill_all(&self) {
+        for entry in self.procs.values() {
+            if let Some(pid) = entry.child {
+                kill(pid);
+            }
+        }
     }
 
     /// Fake time: moves the clock to the earliest due timer and queues it. False if there is none, or if it is after
@@ -201,7 +357,7 @@ impl Sched {
             self.heap.pop();
             self.now = due;
             let action = self.pending[&id].action.clone();
-            self.queue.borrow_mut().push_back((id, action));
+            self.queue.borrow_mut().push_back((Some(id), action));
             return true;
         }
         false
@@ -211,10 +367,12 @@ impl Sched {
 /// The runtime of a program: its session of the interpreter and its event loop. `kachel run` and `kachel render` both use
 /// one (SPEC 7, ADR 0025).
 pub struct Runtime<'a> {
+    program: &'a Program,
     session: Session<'a>,
     sched: Rc<RefCell<Sched>>,
     events: EventLoop<'static, ()>,
-    /// The panics of the callbacks of `time.after`: each aborts its callback only (ADR 0009), and is reported by the caller.
+    /// The panics of the callbacks of `time.after` and `proc.spawn`: each aborts its callback only (ADR 0009), and is
+    /// reported by the caller.
     panics: Vec<Panic>,
 }
 
@@ -225,6 +383,7 @@ impl<'a> Runtime<'a> {
         let sched = Rc::new(RefCell::new(Sched::new(clock, events.handle())));
         let session = Session::new(program, out, Rc::clone(&sched))?;
         Ok(Runtime {
+            program,
             session,
             sched,
             events,
@@ -254,10 +413,23 @@ impl<'a> Runtime<'a> {
         }
     }
 
-    /// Waits until a timer is ready. False when the loop has nothing left to wait for.
+    /// Waits until an event is ready. False when the loop has nothing left to wait for.
+    ///
+    /// A fake clock does not move while a child runs: the loop waits for the child's events first, so that the output of
+    /// a run does not depend on the speed of the process (ADR 0026).
     fn wait(&mut self) -> bool {
-        let fake = self.sched.borrow().fake.is_some();
+        if !self.sched.borrow().queue.borrow().is_empty() {
+            return true;
+        }
+        let (fake, busy) = {
+            let sched = self.sched.borrow();
+            (sched.fake.is_some(), sched.busy())
+        };
         if fake {
+            if busy {
+                self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+                return true;
+            }
             return self.sched.borrow_mut().advance_fake();
         }
         if self.sched.borrow().idle() {
@@ -267,7 +439,7 @@ impl<'a> Runtime<'a> {
         true
     }
 
-    /// Handles the due timers in order. A handler may schedule more timers; they are handled in the next iteration.
+    /// Handles the due events in order. A handler may schedule more timers; they are handled in the next iteration.
     fn handle_ready(&mut self) {
         loop {
             let next = {
@@ -278,12 +450,70 @@ impl<'a> Runtime<'a> {
             let Some((id, action)) = next else {
                 break;
             };
-            self.sched.borrow_mut().pending.remove(&id);
+            if let Some(id) = id {
+                self.sched.borrow_mut().pending.remove(&id);
+            }
             match action {
                 Action::Tick { cell, interval } => self.tick(cell, interval),
                 Action::Once { callback, span } => {
                     if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, Vec::new(), span) {
                         self.panics.push(panic);
+                    }
+                }
+                Action::Restart { proc } => self.sched.borrow_mut().launch(proc),
+                Action::Proc { proc, event } => self.proc_event(proc, event),
+            }
+        }
+    }
+
+    /// An event of a process (SPEC 9.3). A process that is gone (its source was released) has no entry, and its events are
+    /// dropped. A `lines` source that exited schedules its restart with backoff: 1s, doubling, at most 30s, and back to 1s
+    /// after a run of at least 10s.
+    fn proc_event(&mut self, id: u64, event: ProcEvent) {
+        let now = self.sched.borrow().now_ms();
+        let mut sched = self.sched.borrow_mut();
+        let Some(entry) = sched.procs.get_mut(&id) else {
+            return;
+        };
+        match event {
+            ProcEvent::Line(line) => {
+                let ProcKind::Lines { cell, keep, lines } = &mut entry.kind else {
+                    return;
+                };
+                lines.push_back(line.into());
+                while lines.len() > *keep {
+                    lines.pop_front();
+                }
+                let value = Value::Array(Rc::new(lines.iter().map(|l| Value::Str(l.clone())).collect()));
+                let cell = *cell;
+                drop(sched);
+                self.session.write(cell, value);
+            }
+            ProcEvent::Done(outcome) => {
+                entry.child = None;
+                match &entry.kind {
+                    ProcKind::Run { cell } => {
+                        let cell = *cell;
+                        sched.procs.remove(&id);
+                        drop(sched);
+                        self.session.write(cell, process::done(self.program, outcome));
+                    }
+                    ProcKind::Spawn { callback, span } => {
+                        let (callback, span) = (callback.clone(), *span);
+                        sched.procs.remove(&id);
+                        drop(sched);
+                        let arg = process::result_value(self.program, outcome);
+                        if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![arg], span) {
+                            self.panics.push(panic);
+                        }
+                    }
+                    ProcKind::Lines { .. } => {
+                        if now - entry.started >= BACKOFF_RESET_AFTER {
+                            entry.backoff = BACKOFF_MIN;
+                        }
+                        let delay = entry.backoff;
+                        entry.backoff = (entry.backoff * 2).min(BACKOFF_MAX);
+                        sched.schedule(delay, Action::Restart { proc: id });
                     }
                 }
             }
@@ -303,6 +533,13 @@ impl<'a> Runtime<'a> {
         self.sched
             .borrow_mut()
             .schedule(delay, Action::Tick { cell, interval });
+    }
+}
+
+impl Drop for Runtime<'_> {
+    /// The children still running at the end of the run are killed (SPEC 9.3).
+    fn drop(&mut self) {
+        self.sched.borrow().kill_all();
     }
 }
 

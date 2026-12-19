@@ -861,6 +861,11 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.session.pending_timers()
     }
 
+    /// The number of open processes of the program (SPEC 9.3).
+    pub fn open_procs(&self) -> usize {
+        self.session.open_procs()
+    }
+
     /// Sets the `state` named `name` of the instance at `path` from the JSON text `json` (`--state`, SPEC 10.2), and
     /// settles the tree.
     pub fn set_state(&mut self, path: &str, name: &str, json: &str) -> Result<(), StateError> {

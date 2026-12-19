@@ -4,6 +4,7 @@ mod event;
 mod interp;
 mod json;
 mod lower;
+mod proc;
 mod re;
 pub mod signal;
 mod time;

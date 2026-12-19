@@ -15,6 +15,7 @@ pub enum Native {
     Json(JsonOp),
     Re(ReOp),
     Time(TimeOp),
+    Proc(ProcOp),
 }
 
 /// The operations of `std/time` (M2 ticket #24, ADR 0025). `now` is a source and `after` an action: the interpreter
@@ -27,6 +28,18 @@ pub enum TimeOp {
     Format,
     /// `after(d: Duration, callback: fn() -> ()): ()`: an action that runs `callback` once, after `d`.
     After,
+}
+
+/// The operations of `std/proc` (M2 ticket #25, SPEC 9.3, ADR 0026). The raw functions take the fields of
+/// `proc.Options` and the argv; the Kachel functions of `std/proc` give them their public types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcOp {
+    /// `run_raw(argv, stdin, env, cwd): a`: a source, `Pending` until the process exits, then `Done(result)`.
+    Run,
+    /// `lines_raw(argv, stdin, env, cwd, keep): [string]`: a source of the last `keep` stdout lines of a restarted process.
+    Lines,
+    /// `spawn_raw(argv, stdin, env, cwd, callback)`: an action; the callback runs as a handler when the process exits.
+    Spawn,
 }
 
 /// The operations of `std/re` (M2 ticket #23, ADR 0021). A `Regex` is compiled by `compile`; the others take one.
@@ -200,6 +213,10 @@ pub const PACKAGES: &[StdPackage] = &[
         path: "std/time",
         files: &[("time.kl", include_str!("../std/time/time.kl"))],
     },
+    StdPackage {
+        path: "std/proc",
+        files: &[("proc.kl", include_str!("../std/proc/proc.kl"))],
+    },
 ];
 
 /// The intrinsics of all standard packages.
@@ -227,6 +244,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Time(TimeOp::After),
         public: true,
         doc: "Runs the callback once, after the duration, as an event handler. The program keeps running until it has run. A negative duration is zero. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "std/proc",
+        name: "run_raw",
+        signature: "fn([string], string, [(string, string)], string) -> a",
+        native: Native::Proc(ProcOp::Run),
+        public: false,
+        doc: "The source of `run`: the argv, stdin, extra environment and working directory. It starts the process when it is first read, and is `Pending` until the process exits. Its result is an `Async` of the prelude, which the caller's annotation gives.",
+    },
+    Intrinsic {
+        package: "std/proc",
+        name: "lines_raw",
+        signature: "fn([string], string, [(string, string)], string, int) -> [string]",
+        native: Native::Proc(ProcOp::Lines),
+        public: false,
+        doc: "The source of `lines`: the last `keep` stdout lines of the process, restarted with backoff when it exits. An empty argv panics (E0512).",
+    },
+    Intrinsic {
+        package: "std/proc",
+        name: "spawn_raw",
+        signature: "fn([string], string, [(string, string)], string, fn(a) -> ()) -> ()",
+        native: Native::Proc(ProcOp::Spawn),
+        public: false,
+        doc: "The action of `spawn`: starts the process now and calls the callback with its result when it exits. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "std/json",

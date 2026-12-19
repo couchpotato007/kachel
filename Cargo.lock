@@ -410,6 +410,7 @@ dependencies = [
  "kachel-sema",
  "kachel-std",
  "kachel-syntax",
+ "libc",
  "regex",
  "serde",
  "serde_json",

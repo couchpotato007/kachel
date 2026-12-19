@@ -1,12 +1,12 @@
 //! The tree-walking interpreter. Panics carry a stack: frame 0 is the function where the failing
 //! operation is, each following frame is a caller at the call expression, ending with `main`.
 
-use crate::event::{Action, Sched};
+use crate::event::{Action, ProcKind, Sched};
 use crate::signal::{self, EqFn, Host, NodeId, Signals};
-use crate::{time, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
+use crate::{proc as process, time, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
 use indexmap::IndexMap;
 use kachel_diag::Span;
-use kachel_std::{ArrayOp, MapOp, MathOp, StrOp, TimeOp};
+use kachel_std::{ArrayOp, MapOp, MathOp, ProcOp, StrOp, TimeOp};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -266,11 +266,11 @@ struct Machine<'a> {
 pub const ROOT_OWNER: usize = usize::MAX;
 
 /// An open source (SPEC 9.1): its identity is the owner, the call site and the arguments. Its cell holds its value; its
-/// timer is the one that updates the cell (in `Sched`).
+/// timer or process is the one that updates the cell (in `Sched`).
 struct Source {
     owner: usize,
     site: (FnId, Span),
-    interval: i64,
+    args: Vec<Value>,
     cell: NodeId,
     name: String,
 }
@@ -353,16 +353,19 @@ impl<'a> Session<'a> {
             return;
         }
         self.machine.sources.retain(|s| s.owner != owner);
-        self.machine
-            .sched
-            .borrow_mut()
-            .cancel_where(|action| matches!(action, Action::Tick { cell, .. } if cells.contains(cell)));
+        self.machine.sched.borrow_mut().release_cells(&cells);
         self.machine.signals.release(&cells);
     }
 
     /// The number of timers that are scheduled and not yet handled (the loop waits for them, SPEC 7).
     pub fn pending_timers(&self) -> usize {
         self.machine.sched.borrow().pending_count()
+    }
+
+    /// The number of open processes (SPEC 9.3): one-shot runs and callbacks until they finish, and `lines` sources until
+    /// their owner is released.
+    pub fn open_procs(&self) -> usize {
+        self.machine.sched.borrow().open_proc_count()
     }
 
     /// The open sources: their cell, the owner, and the name the scene shows (`time.now(1s)`, with `source` before it).
@@ -1009,6 +1012,7 @@ impl<'a> Machine<'a> {
                     },
                     Native::Re(op) => crate::re::run(self.program, *op, values),
                     Native::Time(op) => self.time_op(*op, values, e.span)?,
+                    Native::Proc(op) => self.proc_op(*op, values, e.span)?,
                     Native::Math(op) => math_op(*op, &values),
                     Native::Str(op) => self.str_op(*op, values, &e.span)?,
                     Native::Array(op) => self.array_op(*op, values, &e.span)?,
@@ -1576,17 +1580,11 @@ impl<'a> Machine<'a> {
                     return Err(self.fail("E0511", &message, span));
                 }
                 let cell = self.source_cell(interval, span);
-                let sig = self.signals.clone();
-                sig.read(self, cell).map_err(|p| Flow::Panic(Box::new(p)))
+                self.read_source(cell)
             }
             TimeOp::After => {
-                if let Err(forbidden) = signal::forbid_in_computation("time.after", span) {
-                    let at = forbidden.origin.start;
-                    let message = format!(
-                        "`time.after` is called in a binding or derived value, computed at {}:{}",
-                        at.line, at.col
-                    );
-                    return Err(self.fail("E0510", &message, span));
+                if let Some(flow) = self.action_in_computation("time.after", span) {
+                    return Err(flow);
                 }
                 let Value::Duration(delay) = &args[0] else {
                     unreachable!("sema checks that after takes a Duration")
@@ -1603,29 +1601,112 @@ impl<'a> Machine<'a> {
     /// yet. Its identity is the owner, the call site and the interval (SPEC 9.1). It holds the start of the current interval
     /// and its timer keeps it up to date.
     fn source_cell(&mut self, interval: i64, span: Span) -> NodeId {
-        let site = (*self.stack.last().expect("code runs inside a function"), span);
-        let owner = self.owner;
-        if let Some(source) = self
-            .sources
-            .iter()
-            .find(|s| s.owner == owner && s.site == site && s.interval == interval)
-        {
-            return source.cell;
+        let args = [Value::Duration(interval)];
+        if let Some(cell) = self.open_source(&args, span) {
+            return cell;
         }
         let now = self.sched.borrow().now_ms();
         let start = now - now.rem_euclid(interval);
         let cell = self.signals.clone().cell(Value::Time(start));
         let name = format!("source time.now({})", self.show(&Value::Duration(interval)));
-        self.sources.push(Source {
-            owner,
-            site,
-            interval,
-            cell,
-            name,
-        });
+        self.record_source(args.to_vec(), span, name, cell);
         let delay = start.saturating_add(interval).saturating_sub(now);
         self.sched.borrow_mut().schedule(delay, Action::Tick { cell, interval });
         cell
+    }
+
+    /// The cell of the open source that the call at `span` names with `args` (SPEC 9.1), if there is one: the identity is
+    /// the owner, the call site and the arguments.
+    fn open_source(&self, args: &[Value], span: Span) -> Option<NodeId> {
+        let site = (*self.stack.last().expect("code runs inside a function"), span);
+        self.sources
+            .iter()
+            .find(|s| s.owner == self.owner && s.site == site && s.args.as_slice() == args)
+            .map(|s| s.cell)
+    }
+
+    /// Records a source that was just opened by the call at `span`, owned by the current owner.
+    fn record_source(&mut self, args: Vec<Value>, span: Span, name: String, cell: NodeId) {
+        let site = (*self.stack.last().expect("code runs inside a function"), span);
+        let owner = self.owner;
+        self.sources.push(Source {
+            owner,
+            site,
+            args,
+            cell,
+            name,
+        });
+    }
+
+    /// A tracked read of a source's cell: reading it makes the binding depend on the source (SPEC 9.2).
+    fn read_source(&mut self, cell: NodeId) -> Result<Value, Flow> {
+        let sig = self.signals.clone();
+        sig.read(self, cell).map_err(|p| Flow::Panic(Box::new(p)))
+    }
+
+    /// The error of an action that is called in a binding or a `derived` value (E0510), if it is one.
+    fn action_in_computation(&self, name: &str, span: Span) -> Option<Flow> {
+        let forbidden = signal::forbid_in_computation(name, span).err()?;
+        let at = forbidden.origin.start;
+        let message = format!("`{name}` is called in a binding or derived value, computed at {}:{}", at.line, at.col);
+        Some(self.fail("E0510", &message, span))
+    }
+
+    /// The operations of `std/proc` (SPEC 9.3, ADR 0026), called by `eval_native`. `run_raw` and `lines_raw` are sources,
+    /// identified like `time.now`; `spawn_raw` is an action, which starts a process each time it is called.
+    fn proc_op(&mut self, op: ProcOp, mut args: Vec<Value>, span: Span) -> Result<Value, Flow> {
+        match op {
+            ProcOp::Spawn => {
+                if let Some(flow) = self.action_in_computation("proc.spawn", span) {
+                    return Err(flow);
+                }
+                let callback = args.pop().expect("five arguments");
+                let spec = process::spec(&args);
+                self.sched.borrow_mut().open_proc(ProcKind::Spawn { callback, span }, spec);
+                Ok(Value::Unit)
+            }
+            ProcOp::Run => {
+                let name = format!("source proc.run({})", self.show_nested(&args[0]));
+                let cell = match self.open_source(&args, span) {
+                    Some(cell) => cell,
+                    None => {
+                        let cell = self.signals.clone().cell(process::pending(self.program));
+                        self.record_source(args.clone(), span, name, cell);
+                        let spec = process::spec(&args);
+                        self.sched.borrow_mut().open_proc(ProcKind::Run { cell }, spec);
+                        cell
+                    }
+                };
+                self.read_source(cell)
+            }
+            ProcOp::Lines => {
+                let Value::Int(keep) = args[4] else {
+                    unreachable!("sema checks that keep is an int")
+                };
+                let spec = process::spec(&args);
+                if spec.argv.is_empty() {
+                    let message = "`proc.lines` needs a command, but its argv is empty";
+                    return Err(self.fail("E0512", message, span));
+                }
+                let cell = match self.open_source(&args, span) {
+                    Some(cell) => cell,
+                    None => {
+                        let cell = self.signals.clone().cell(Value::Array(Rc::new(Vec::new())));
+                        let name = format!("source proc.lines({})", self.show_nested(&args[0]));
+                        self.record_source(args.clone(), span, name, cell);
+                        let keep = usize::try_from(keep).unwrap_or(0);
+                        let kind = ProcKind::Lines {
+                            cell,
+                            keep,
+                            lines: std::collections::VecDeque::new(),
+                        };
+                        self.sched.borrow_mut().open_proc(kind, spec);
+                        cell
+                    }
+                };
+                self.read_source(cell)
+            }
+        }
     }
 
     fn show(&self, v: &Value) -> String {
