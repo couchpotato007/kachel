@@ -4,7 +4,7 @@
 use crate::{Expr, ExprKind, FnId, Function, Program, Stmt};
 use kachel_diag::{span_of, Span};
 use kachel_sema::{CheckedFile, Res, Ty};
-use kachel_syntax::ast::{Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp};
+use kachel_syntax::ast::{AssignOp, Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -146,6 +146,46 @@ impl<'a> Lowerer<'a> {
                         Pattern::Wild { .. } => stmts.push(Stmt::Expr(v)),
                     }
                 }
+                AStmt::Var { id, value, .. } => {
+                    let v = self.expr(value);
+                    let slot = self.bind(*id);
+                    stmts.push(Stmt::Let { slot, value: v });
+                }
+                AStmt::Assign {
+                    name,
+                    id,
+                    op,
+                    value,
+                    ..
+                } => {
+                    let Some(Res::Local(binding)) = self.file.model.res[id.0 as usize].clone() else {
+                        unreachable!("sema resolves an assignment target to a local")
+                    };
+                    let slot = self.slots[&binding];
+                    let rhs = self.expr(value);
+                    let value = match op {
+                        AssignOp::Set => rhs,
+                        AssignOp::Compound(bin) => {
+                            let target = Expr {
+                                ty: self.ty(*id),
+                                span: self.span(&name.span),
+                                kind: ExprKind::Local(slot),
+                            };
+                            Expr {
+                                ty: target.ty.clone(),
+                                span: self.span(&value.span),
+                                kind: ExprKind::Binary {
+                                    op: *bin,
+                                    lhs: Box::new(target),
+                                    rhs: Box::new(rhs),
+                                },
+                            }
+                        }
+                    };
+                    stmts.push(Stmt::Assign { slot, value });
+                }
+                AStmt::Break { .. } => stmts.push(Stmt::Break),
+                AStmt::Continue { .. } => stmts.push(Stmt::Continue),
                 AStmt::Return { value, span } => {
                     let v = match value {
                         Some(x) => self.expr(x),
@@ -229,6 +269,10 @@ impl<'a> Lowerer<'a> {
                 };
                 ExprKind::If { cond, then, els }
             }
+            AKind::While { cond, body } => ExprKind::While {
+                cond: Box::new(self.expr(cond)),
+                body: Box::new(self.block(body)),
+            },
             AKind::Block(b) => return self.block(b),
         };
         Expr { ty, span, kind }

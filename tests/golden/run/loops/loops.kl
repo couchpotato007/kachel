@@ -1,0 +1,45 @@
+-- while, break, continue, var updates and a do-block as an expression
+pub fn main()
+  var i = 0
+  var sum = 0
+  while i < 10 do
+    i += 1
+    if i % 2 == 0 then
+      continue
+    end
+    if i > 7 then
+      break
+    end
+    sum += i
+  end
+  print(sum)
+  print(i)
+  var n = 0
+  while true do
+    n += 1
+    if n == 3 then
+      break
+    end
+  end
+  print(n)
+  let v = do
+    var k = 0
+    while k < 5 do
+      k += 2
+    end
+    k
+  end
+  print(v)
+  var f = 1.0
+  var steps = 0
+  while f < 100.0 do
+    f *= 3.0
+    steps += 1
+  end
+  print(f)
+  print(steps)
+  while false do
+    print(0)
+  end
+  print("done")
+end

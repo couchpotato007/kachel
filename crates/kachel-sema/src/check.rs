@@ -19,6 +19,18 @@ fn reason(span: Range<usize>) -> Reason {
     Reason { span, origin: None }
 }
 
+/// A local binding: a parameter, a `let` or a `var`.
+#[derive(Debug, Clone)]
+struct Local {
+    name: String,
+    id: NodeId,
+    ty: Ty,
+    /// Only a `var` can be assigned to.
+    mutable: bool,
+    /// The `let` keyword of a `let` binding (for the label and fix of E0203).
+    let_kw: Option<Range<usize>>,
+}
+
 /// A constraint on a type variable (SPEC 6.5). The set is closed; only `num` exists so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Constraint {
@@ -72,6 +84,18 @@ fn name_span(item: &Item) -> Range<usize> {
             Pattern::Bind { name, .. } => name.span.clone(),
             Pattern::Wild { span } => span.clone(),
         },
+    }
+}
+
+/// The text of a compound assignment operator, for messages.
+fn compound_text(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "+=",
+        BinOp::Sub => "-=",
+        BinOp::Mul => "*=",
+        BinOp::Div => "/=",
+        BinOp::Rem => "%=",
+        _ => unreachable!("only arithmetic operators have a compound form"),
     }
 }
 
@@ -144,8 +168,8 @@ struct Checker<'a> {
     item_tys: Vec<Ty>,
     /// Per item: the spans of the parameter names of a function (empty for lets).
     param_spans: Vec<Vec<Range<usize>>>,
-    /// Local scopes, innermost last. Entries are (name, binding node, type).
-    scopes: Vec<Vec<(String, NodeId, Ty)>>,
+    /// Local scopes, innermost last.
+    scopes: Vec<Vec<Local>>,
     /// The return type of the function being checked, with the span of its annotation if any.
     ret: Option<(Ty, Option<Range<usize>>)>,
     /// The index of the top-level `let` being checked, if any.
@@ -220,7 +244,13 @@ impl<'a> Checker<'a> {
             .params
             .iter()
             .zip(params)
-            .map(|(p, t)| (p.name.name.clone(), p.id, t))
+            .map(|(p, t)| Local {
+                name: p.name.name.clone(),
+                id: p.id,
+                ty: t,
+                mutable: false,
+                let_kw: None,
+            })
             .collect();
         self.scopes = vec![bindings];
         let origin = f.ret.as_ref().map(|t| t.span.clone());
@@ -259,7 +289,12 @@ impl<'a> Checker<'a> {
         let mut result = Ty::Unit;
         for s in &b.stmts {
             result = match s {
-                Stmt::Let { pattern, ty, value, .. } => {
+                Stmt::Let {
+                    pattern,
+                    ty,
+                    value,
+                    span,
+                } => {
                     let vt = self.expr(value);
                     let bound = match ty {
                         Some(t) => {
@@ -278,11 +313,59 @@ impl<'a> Checker<'a> {
                         None => vt,
                     };
                     if let Pattern::Bind { name, id } = pattern {
-                        if let Some(scope) = self.scopes.last_mut() {
-                            scope.push((name.name.clone(), *id, bound));
-                        }
+                        let local = Local {
+                            name: name.name.clone(),
+                            id: *id,
+                            ty: bound,
+                            mutable: false,
+                            let_kw: Some(span.start..span.start + "let".len()),
+                        };
+                        self.declare_local(local);
                     }
                     Ty::Unit
+                }
+                Stmt::Var { name, id, ty, value, .. } => {
+                    let vt = self.expr(value);
+                    let bound = match ty {
+                        Some(t) => {
+                            let at = ty_of(t);
+                            let origin = Some((t.span.clone(), "this annotation"));
+                            self.unify(
+                                &at,
+                                &vt,
+                                &Reason {
+                                    span: value.span.clone(),
+                                    origin,
+                                },
+                            );
+                            at
+                        }
+                        None => vt,
+                    };
+                    let local = Local {
+                        name: name.name.clone(),
+                        id: *id,
+                        ty: bound,
+                        mutable: true,
+                        let_kw: None,
+                    };
+                    self.declare_local(local);
+                    Ty::Unit
+                }
+                Stmt::Assign {
+                    name,
+                    id,
+                    op,
+                    op_span,
+                    value,
+                    ..
+                } => {
+                    self.assign(name, *id, *op, op_span, value);
+                    Ty::Unit
+                }
+                Stmt::Break { .. } | Stmt::Continue { .. } => {
+                    // Like `return`: a jump diverges, so the block fits any type.
+                    self.fresh()
                 }
                 Stmt::Return { value, span } => {
                     let vt = match value {
@@ -370,26 +453,120 @@ impl<'a> Checker<'a> {
                 self.if_expr(kw_span, cond, then, els.as_deref())
             }
             ExprKind::Block(b) => self.block(b),
+            ExprKind::While { cond, body } => {
+                let ct = self.expr(cond);
+                self.unify(
+                    &Ty::Bool,
+                    &ct,
+                    &Reason {
+                        span: cond.span.clone(),
+                        origin: None,
+                    },
+                );
+                // The body's value is discarded, so it can have any type.
+                self.block(body);
+                Ty::Unit
+            }
         };
         self.types[e.id.0 as usize] = Some(ty.clone());
         ty
     }
 
-    fn lookup_local(&self, name: &str) -> Option<(NodeId, Ty)> {
+    fn declare_local(&mut self, local: Local) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.push(local);
+        }
+    }
+
+    fn lookup_local(&self, name: &str) -> Option<Local> {
         for scope in self.scopes.iter().rev() {
-            for (n, id, t) in scope.iter().rev() {
-                if n == name {
-                    return Some((*id, t.clone()));
-                }
+            if let Some(local) = scope.iter().rev().find(|l| l.name == name) {
+                return Some(local.clone());
             }
         }
         None
     }
 
+    /// `target = value` or `target op= value`. Only a `var` can be assigned to (E0203).
+    fn assign(&mut self, name: &Ident, id: NodeId, op: AssignOp, op_span: &Range<usize>, value: &Expr) {
+        let target_ty = match self.lookup_local(&name.name) {
+            Some(local) => {
+                self.res[id.0 as usize] = Some(Res::Local(local.id));
+                if !local.mutable {
+                    let mut labels = vec![(name.span.clone(), format!("`{}` is a parameter", name.name))];
+                    let mut fixes = vec![];
+                    if let Some(kw) = &local.let_kw {
+                        labels = vec![(kw.clone(), format!("`{}` is declared with let here", name.name))];
+                        fixes.push(("replace let with var".to_string(), kw.clone(), "var".to_string()));
+                    }
+                    self.push(
+                        "E0203",
+                        format!("cannot assign to `{}`, which is not a var", name.name),
+                        name.span.clone(),
+                        labels,
+                        vec![],
+                        fixes,
+                    );
+                }
+                local.ty
+            }
+            None => match self.top.get(&name.name).copied() {
+                Some(index) => {
+                    // A top-level item is never a var. Its `let` cannot become a `var` (a top-level
+                    // `var` is E0106), so there is no fix.
+                    self.res[id.0 as usize] = Some(Res::Item(index));
+                    let label = match &self.items[index] {
+                        Item::Let(l) => (
+                            l.span.start..l.span.start + "let".len(),
+                            format!("`{}` is declared with let here", name.name),
+                        ),
+                        Item::Fn(f) => (f.name.span.clone(), format!("`{}` is a function", name.name)),
+                    };
+                    self.error(
+                        "E0203",
+                        format!("cannot assign to `{}`, which is not a var", name.name),
+                        name.span.clone(),
+                        vec![label],
+                    );
+                    self.item_tys[index].clone()
+                }
+                None => {
+                    self.error(
+                        "E0201",
+                        format!("undefined name `{}`", name.name),
+                        name.span.clone(),
+                        vec![(name.span.clone(), "not defined in this scope".into())],
+                    );
+                    self.fresh()
+                }
+            },
+        };
+        self.types[id.0 as usize] = Some(target_ty.clone());
+        let value_ty = self.expr(value);
+        match op {
+            AssignOp::Set => self.unify(
+                &target_ty,
+                &value_ty,
+                &Reason {
+                    span: value.span.clone(),
+                    origin: Some((name.span.clone(), "this variable")),
+                },
+            ),
+            AssignOp::Compound(bin) => {
+                let need = Need {
+                    constraint: Constraint::Num,
+                    op: compound_text(bin),
+                    op_span: op_span.clone(),
+                };
+                self.numeric(need, name.span.clone(), value.span.clone(), &target_ty, &value_ty);
+            }
+        }
+    }
+
     fn name(&mut self, e: &Expr, name: &str) -> Ty {
-        if let Some((id, ty)) = self.lookup_local(name) {
-            self.res[e.id.0 as usize] = Some(Res::Local(id));
-            return ty;
+        if let Some(local) = self.lookup_local(name) {
+            self.res[e.id.0 as usize] = Some(Res::Local(local.id));
+            return local.ty;
         }
         if let Some(&index) = self.top.get(name) {
             if let Some(current) = self.current_let {
@@ -409,10 +586,23 @@ impl<'a> Checker<'a> {
             self.res[e.id.0 as usize] = Some(Res::Item(index));
             return self.item_tys[index].clone();
         }
-        if name == "print" {
-            self.res[e.id.0 as usize] = Some(Res::Builtin(Builtin::Print));
-            let v = self.fresh();
-            return Ty::Fn(vec![v], Box::new(Ty::Unit));
+        let builtin = [Builtin::Print, Builtin::Show, Builtin::Int, Builtin::Float]
+            .into_iter()
+            .find(|b| b.name() == name);
+        if let Some(b) = builtin {
+            self.res[e.id.0 as usize] = Some(Res::Builtin(b));
+            return match b {
+                Builtin::Print => {
+                    let v = self.fresh();
+                    Ty::Fn(vec![v], Box::new(Ty::Unit))
+                }
+                Builtin::Show => {
+                    let v = self.fresh();
+                    Ty::Fn(vec![v], Box::new(Ty::Str))
+                }
+                Builtin::Int => Ty::Fn(vec![Ty::Float], Box::new(Ty::Int)),
+                Builtin::Float => Ty::Fn(vec![Ty::Int], Box::new(Ty::Float)),
+            };
         }
         self.error(
             "E0201",
@@ -513,7 +703,7 @@ impl<'a> Checker<'a> {
                     op: op_text(op),
                     op_span: op_span.clone(),
                 };
-                self.numeric(need, lhs, rhs, &lt, &rt)
+                self.numeric(need, lhs.span.clone(), rhs.span.clone(), &lt, &rt)
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
                 self.unify(
@@ -557,7 +747,7 @@ impl<'a> Checker<'a> {
 
     /// An arithmetic operator: both operands and the result have one type that satisfies `num`.
     /// The right operand is not checked if the left one already failed, to avoid a second error.
-    fn numeric(&mut self, need: Need, lhs: &Expr, rhs: &Expr, lt: &Ty, rt: &Ty) -> Ty {
+    fn numeric(&mut self, need: Need, lhs: Range<usize>, rhs: Range<usize>, lt: &Ty, rt: &Ty) -> Ty {
         let op_span = need.op_span.clone();
         let result = self.fresh_need(need);
         let before = self.diags.len();
@@ -565,7 +755,7 @@ impl<'a> Checker<'a> {
             &result,
             lt,
             &Reason {
-                span: lhs.span.clone(),
+                span: lhs.clone(),
                 origin: Some((op_span, "this operator")),
             },
         );
@@ -574,8 +764,8 @@ impl<'a> Checker<'a> {
                 &result,
                 rt,
                 &Reason {
-                    span: rhs.span.clone(),
-                    origin: Some((lhs.span.clone(), "this operand")),
+                    span: rhs,
+                    origin: Some((lhs, "this operand")),
                 },
             );
         }

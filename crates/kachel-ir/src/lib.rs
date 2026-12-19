@@ -72,6 +72,11 @@ pub enum ExprKind {
         then: Box<Expr>,
         els: Box<Expr>,
     },
+    /// Runs `body` while `cond` holds; its value is `()`.
+    While {
+        cond: Box<Expr>,
+        body: Box<Expr>,
+    },
     Block {
         stmts: Vec<Stmt>,
         tail: Option<Box<Expr>>,
@@ -88,6 +93,10 @@ pub enum StrPart {
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let { slot: usize, value: Expr },
+    /// Replaces the value of a `var` slot.
+    Assign { slot: usize, value: Expr },
     Expr(Expr),
     Return(Expr),
+    Break,
+    Continue,
 }

@@ -39,6 +39,9 @@ pub struct Frame {
 /// Non-local exits while evaluating: a `return` unwinding to its function, or a panic.
 enum Flow {
     Return(Value),
+    /// `break` and `continue` unwind to the innermost loop. Sema keeps them inside a loop body.
+    Break,
+    Continue,
     Panic(Panic),
 }
 
@@ -71,7 +74,9 @@ pub fn run(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), Pa
 fn into_panic(flow: Flow) -> Panic {
     match flow {
         Flow::Panic(p) => p,
-        Flow::Return(_) => unreachable!("a return cannot leave its function"),
+        Flow::Return(_) | Flow::Break | Flow::Continue => {
+            unreachable!("a return or a jump cannot leave its function")
+        }
     }
 }
 
@@ -88,6 +93,7 @@ impl<'a> Machine<'a> {
         self.stack.pop();
         match result {
             Ok(v) | Err(Flow::Return(v)) => Ok(v),
+            Err(Flow::Break | Flow::Continue) => unreachable!("sema keeps jumps inside a loop"),
             Err(Flow::Panic(mut panic)) => {
                 if let (Some(&caller), Some(span)) = (self.stack.last(), call_span) {
                     let caller = &program.functions[caller];
@@ -162,11 +168,7 @@ impl<'a> Machine<'a> {
                 }
                 match f {
                     Value::Function(id) => return self.call(id, values, Some(e.span.clone())),
-                    Value::Builtin(Builtin::Print) => {
-                        let text = self.show(&values[0]);
-                        let _ = writeln!(self.out, "{text}");
-                        Value::Unit
-                    }
+                    Value::Builtin(b) => self.builtin(b, values, &e.span)?,
                     other => unreachable!("sema checks that callees are functions, found {other:?}"),
                 }
             }
@@ -194,6 +196,16 @@ impl<'a> Machine<'a> {
                     self.arith(*op, l, r, &e.span)?
                 }
             },
+            ExprKind::While { cond, body } => {
+                while self.bool(cond, locals)? {
+                    match self.eval(body, locals) {
+                        Ok(_) | Err(Flow::Continue) => {}
+                        Err(Flow::Break) => break,
+                        Err(other) => return Err(other),
+                    }
+                }
+                Value::Unit
+            }
             ExprKind::If { cond, then, els } => {
                 if self.bool(cond, locals)? {
                     self.eval(then, locals)?
@@ -215,6 +227,12 @@ impl<'a> Machine<'a> {
                             let v = self.eval(x, locals)?;
                             return Err(Flow::Return(v));
                         }
+                        Stmt::Assign { slot, value } => {
+                            let v = self.eval(value, locals)?;
+                            locals[*slot] = v;
+                        }
+                        Stmt::Break => return Err(Flow::Break),
+                        Stmt::Continue => return Err(Flow::Continue),
                     }
                 }
                 match tail {
@@ -222,6 +240,31 @@ impl<'a> Machine<'a> {
                     None => Value::Unit,
                 }
             }
+        })
+    }
+
+    /// A built-in call. Sema has checked the arity and the argument type.
+    fn builtin(&mut self, b: Builtin, mut args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
+        let arg = args.pop().unwrap_or_else(|| unreachable!("sema checks the arity of built-ins"));
+        Ok(match (b, arg) {
+            (Builtin::Print, v) => {
+                let text = self.show(&v);
+                let _ = writeln!(self.out, "{text}");
+                Value::Unit
+            }
+            (Builtin::Show, v) => Value::Str(self.show(&v).into()),
+            (Builtin::Float, Value::Int(n)) => Value::Float(n as f64),
+            (Builtin::Int, Value::Float(x)) => {
+                if x.is_nan() {
+                    return Err(self.fail("E0507", "cannot convert NaN to int", span.clone()));
+                }
+                // The bounds are the powers of two that i64 cannot reach: values in [-2^63, 2^63) fit.
+                if !(-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&x) {
+                    return Err(self.fail("E0507", "float out of int range", span.clone()));
+                }
+                Value::Int(x as i64)
+            }
+            (b, v) => unreachable!("sema checks the argument of {}, found {v:?}", b.name()),
         })
     }
 
@@ -309,7 +352,7 @@ impl<'a> Machine<'a> {
             Value::Bool(b) => b.to_string(),
             Value::Unit => "()".to_string(),
             Value::Function(id) => format!("<fn {}>", self.program.functions[*id].name),
-            Value::Builtin(Builtin::Print) => "<builtin print>".to_string(),
+            Value::Builtin(b) => format!("<builtin {}>", b.name()),
         }
     }
 }

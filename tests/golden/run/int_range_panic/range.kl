@@ -1,0 +1,7 @@
+fn to_int(x: float): int
+  int(x)
+end
+
+pub fn main()
+  print(to_int(1e19))
+end

@@ -26,6 +26,7 @@ pub(crate) fn parse(src: &str) -> (File, Vec<SyntaxError>, usize) {
         next_id: 0,
         open: 0,
         in_fn: false,
+        loop_depth: 0,
         prev_end: 0,
     };
     let (file, parse_errors) = parser.file();
@@ -42,8 +43,10 @@ struct Parser<'a> {
     next_id: u32,
     /// Blocks opened and not yet closed. Recovery uses it to know how many `end`s to skip.
     open: usize,
-    /// Whether the parser is inside a function body, where `return` is allowed.
+    /// Whether the parser is inside a function body, where `return` and `var` are allowed.
     in_fn: bool,
+    /// The number of `while` loops around the current position, inside the current function.
+    loop_depth: usize,
     /// End offset of the last consumed token.
     prev_end: usize,
 }
@@ -105,6 +108,13 @@ impl<'a> Parser<'a> {
 
     fn item(&mut self) -> PResult<Item> {
         self.in_fn = false;
+        if self.at_kw("var") {
+            return Err(SyntaxError {
+                code: "E0106",
+                message: "`var` outside a function body".into(),
+                span: self.peek().span.clone(),
+            });
+        }
         let had_vis = self.at_kw("pub") || self.at_kw("local");
         let public = self.at_kw("pub");
         if had_vis {
@@ -142,10 +152,11 @@ impl<'a> Parser<'a> {
         }
         self.expect_punct(")")?;
         let ret = self.opt_type()?;
-        let saved = self.in_fn;
+        let saved = (self.in_fn, self.loop_depth);
         self.in_fn = true;
+        self.loop_depth = 0;
         let body = self.block()?;
-        self.in_fn = saved;
+        (self.in_fn, self.loop_depth) = saved;
         let end = self.expect_kw("end")?;
         self.open -= 1;
         Ok(FnItem {
@@ -240,10 +251,19 @@ impl<'a> Parser<'a> {
             }
             let stmt = if self.at_kw("let") {
                 self.let_stmt()?
+            } else if self.at_kw("var") {
+                self.var_stmt()?
             } else if self.at_kw("return") {
                 self.return_stmt()?
+            } else if self.at_kw("break") || self.at_kw("continue") {
+                self.jump_stmt()?
             } else {
-                Stmt::Expr(self.expr()?)
+                let e = self.expr()?;
+                if self.at_assign_op() {
+                    self.assign_stmt(e)?
+                } else {
+                    Stmt::Expr(e)
+                }
             };
             stmts.push(stmt);
         }
@@ -266,6 +286,91 @@ impl<'a> Parser<'a> {
             ty,
             value,
             span: start..self.prev_end,
+        })
+    }
+
+    fn var_stmt(&mut self) -> PResult<Stmt> {
+        let kw = self.peek().span.clone();
+        if !self.in_fn {
+            return Err(SyntaxError {
+                code: "E0106",
+                message: "`var` outside a function body".into(),
+                span: kw,
+            });
+        }
+        let start = self.bump().span.start;
+        let name = self.ident()?;
+        let id = self.id();
+        let ty = self.opt_type()?;
+        self.expect_punct("=")?;
+        let value = self.expr()?;
+        Ok(Stmt::Var {
+            name,
+            id,
+            ty,
+            value,
+            span: start..self.prev_end,
+        })
+    }
+
+    /// `break` and `continue`, which are only allowed inside a `while` loop.
+    fn jump_stmt(&mut self) -> PResult<Stmt> {
+        let kw = self.bump().span;
+        if self.loop_depth == 0 {
+            let word = self.text(&kw);
+            return Err(SyntaxError {
+                code: "E0105",
+                message: format!("`{word}` outside a loop"),
+                span: kw,
+            });
+        }
+        Ok(if self.text(&kw) == "break" {
+            Stmt::Break { span: kw }
+        } else {
+            Stmt::Continue { span: kw }
+        })
+    }
+
+    fn at_assign_op(&self) -> bool {
+        matches!(
+            self.kind(),
+            Kind::Punct("=" | "+=" | "-=" | "*=" | "/=")
+        )
+    }
+
+    /// The rest of an assignment whose target expression `target` has been parsed. Only a name
+    /// can be assigned to.
+    fn assign_stmt(&mut self, target: Expr) -> PResult<Stmt> {
+        let (op, op_span) = {
+            let tok = self.bump();
+            let op = match self.text(&tok.span) {
+                "=" => AssignOp::Set,
+                "+=" => AssignOp::Compound(BinOp::Add),
+                "-=" => AssignOp::Compound(BinOp::Sub),
+                "*=" => AssignOp::Compound(BinOp::Mul),
+                _ => AssignOp::Compound(BinOp::Div),
+            };
+            (op, tok.span)
+        };
+        let Expr { id, span, kind, .. } = target;
+        let ExprKind::Name(name) = kind else {
+            return Err(SyntaxError {
+                code: "E0101",
+                message: "expected a variable before the assignment operator".into(),
+                span,
+            });
+        };
+        let value = self.expr()?;
+        Ok(Stmt::Assign {
+            name: Ident {
+                name,
+                span: span.clone(),
+            },
+            id,
+            op,
+            op_span,
+            value,
+            span: span.start..self.prev_end,
         })
     }
 
@@ -293,7 +398,7 @@ impl<'a> Parser<'a> {
     fn can_start_expr(&self) -> bool {
         match self.kind() {
             Kind::Int | Kind::Float | Kind::Str | Kind::StrOpen | Kind::Ident | Kind::Invalid => true,
-            Kind::Keyword(k) => matches!(*k, "true" | "false" | "not" | "if" | "do"),
+            Kind::Keyword(k) => matches!(*k, "true" | "false" | "not" | "if" | "do" | "while"),
             Kind::Punct(p) => matches!(*p, "(" | "-"),
             _ => false,
         }
@@ -470,6 +575,21 @@ impl<'a> Parser<'a> {
                 ExprKind::Bool(false)
             }
             Kind::Keyword("if") => return self.if_expr(),
+            Kind::Keyword("while") => {
+                self.bump();
+                self.open += 1;
+                let cond = self.expr()?;
+                self.expect_kw("do")?;
+                self.loop_depth += 1;
+                let body = self.block()?;
+                self.loop_depth -= 1;
+                self.expect_kw("end")?;
+                self.open -= 1;
+                ExprKind::While {
+                    cond: Box::new(cond),
+                    body,
+                }
+            }
             Kind::Keyword("do") => {
                 self.bump();
                 self.open += 1;

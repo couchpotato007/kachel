@@ -163,6 +163,56 @@ Corrected: write the character itself, or use one of the escapes.
 ",
     },
     CodeInfo {
+        code: "E0105",
+        title: "break or continue outside a loop",
+        explain: "\
+E0105: `break` outside a loop
+
+`break` leaves the innermost `while` loop, and `continue` starts its next round. Both only make sense
+inside a `while ... do ... end` in the same function.
+
+Wrong: `break` is not inside a loop.
+
+    pub fn main()
+      break
+    end
+
+Corrected: put it inside the loop.
+
+    pub fn main()
+      while true do
+        break
+      end
+    end
+",
+    },
+    CodeInfo {
+        code: "E0106",
+        title: "var outside a function body",
+        explain: "\
+E0106: `var` outside a function body
+
+A `var` is a mutable local. It can only be declared inside a function body; a top-level name is a
+`let` and never changes.
+
+Wrong: a top-level `var`.
+
+    var count = 0
+
+    pub fn main()
+      print(count)
+    end
+
+Corrected: declare the variable inside the function that changes it.
+
+    pub fn main()
+      var count = 0
+      count += 1
+      print(count)
+    end
+",
+    },
+    CodeInfo {
         code: "E0201",
         title: "undefined name",
         explain: "\
@@ -204,6 +254,33 @@ Corrected: give the second one a different name.
 
     fn area() 1 end
     fn perimeter() 2 end
+",
+    },
+    CodeInfo {
+        code: "E0203",
+        title: "assignment to a value that is not a var",
+        explain: "\
+E0203: cannot assign to `x`, which is not a var
+
+Only a `var` can be assigned to with `=` or a compound operator. A `let` binds a value once, and a
+parameter or a top-level name cannot change either. The label shows where the name was declared. For
+a `let` in a function the fix is to declare it with `var` instead.
+
+Wrong: `count` is declared with `let`.
+
+    pub fn main()
+      let count = 1
+      count = 2
+      print(count)
+    end
+
+Corrected: declare it with `var`.
+
+    pub fn main()
+      var count = 1
+      count = 2
+      print(count)
+    end
 ",
     },
     CodeInfo {
@@ -309,6 +386,32 @@ Corrected: `..` concatenates strings.
 
     pub fn main()
       print(\"a\" .. \"b\")
+    end
+",
+    },
+    CodeInfo {
+        code: "E0507",
+        title: "float cannot be converted to int",
+        explain: "\
+E0507: cannot convert NaN to int, or float out of int range
+
+`int(f)` truncates a float toward zero. It panics for NaN, and for values outside the range of an `int`
+(from -9223372036854775808 up to, not including, 9223372036854775808). The panic stops the program with
+exit code 101 and a stack trace.
+
+Wrong: 1e19 is larger than any `int`.
+
+    pub fn main()
+      print(int(1e19))
+    end
+
+Corrected: check the range before converting.
+
+    pub fn main()
+      let x = 1e19
+      if x < 9.0e18 then
+        print(int(x))
+      end
     end
 ",
     },

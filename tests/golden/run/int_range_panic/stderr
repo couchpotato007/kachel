@@ -1,0 +1,3 @@
+panic[E0507]: float out of int range
+  at to_int (range.kl:2:3)
+  at main (range.kl:6:9)

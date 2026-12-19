@@ -1,0 +1,11 @@
+-- conversions are functions; int(f) truncates toward zero; show gives the text of any value
+pub fn main()
+  print(float(3))
+  print(int(2.9))
+  print(int(-2.9))
+  print(float(-7) / 2.0)
+  print(show(1.0) .. "!")
+  print(show(true))
+  print(show(()))
+  print(show(print))
+end

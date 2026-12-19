@@ -85,9 +85,27 @@ pub struct Block {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
+    /// `let pattern [: type] = value`; `span` starts at the `let` keyword.
     Let {
         pattern: Pattern,
         ty: Option<TypeExpr>,
+        value: Expr,
+        span: Range<usize>,
+    },
+    /// `var name [: type] = value`, only in function bodies. `id` is the binding's node.
+    Var {
+        name: Ident,
+        id: NodeId,
+        ty: Option<TypeExpr>,
+        value: Expr,
+        span: Range<usize>,
+    },
+    /// `name = value` or `name op= value`. `id` is the node of the name in the target position.
+    Assign {
+        name: Ident,
+        id: NodeId,
+        op: AssignOp,
+        op_span: Range<usize>,
         value: Expr,
         span: Range<usize>,
     },
@@ -95,7 +113,20 @@ pub enum Stmt {
         value: Option<Expr>,
         span: Range<usize>,
     },
+    Break {
+        span: Range<usize>,
+    },
+    Continue {
+        span: Range<usize>,
+    },
     Expr(Expr),
+}
+
+/// The operator of an assignment: `=`, or a compound operator with the binary operator it applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignOp {
+    Set,
+    Compound(BinOp),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +168,11 @@ pub enum ExprKind {
         cond: Box<Expr>,
         then: Block,
         els: Option<Box<Expr>>,
+    },
+    /// `while cond do body end`; its type is `()`.
+    While {
+        cond: Box<Expr>,
+        body: Block,
     },
     /// `do ... end`
     Block(Block),

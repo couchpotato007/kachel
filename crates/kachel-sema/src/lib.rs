@@ -28,7 +28,26 @@ pub enum Res {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
+    /// `forall a. fn(a) -> ()`
     Print,
+    /// `forall a. fn(a) -> string`
+    Show,
+    /// `fn(float) -> int`, truncating toward zero
+    Int,
+    /// `fn(int) -> float`
+    Float,
+}
+
+impl Builtin {
+    /// The name the built-in is called by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Builtin::Print => "print",
+            Builtin::Show => "show",
+            Builtin::Int => "int",
+            Builtin::Float => "float",
+        }
+    }
 }
 
 /// The result of inference for one file, indexed by `NodeId` (expressions and blocks have a type;

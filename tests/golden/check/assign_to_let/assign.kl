@@ -1,0 +1,5 @@
+pub fn main()
+  let count = 1
+  count = 2
+  print(count)
+end
