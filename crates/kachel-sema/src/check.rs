@@ -74,6 +74,9 @@ pub(crate) struct Named {
     /// Where the item's keyword starts (where `pub ` is inserted in a fix).
     pub item_start: usize,
     pub scheme: Scheme,
+    /// A top-level let that the value restriction kept monomorphic: its variables are not generalised.
+    /// Every importing package shares one instance of them, so one use fixes the type for all.
+    pub shared: bool,
 }
 
 /// The input of the checker for one package.
@@ -281,6 +284,19 @@ fn is_main(f: &FnItem) -> bool {
     f.vis == Visibility::Pub && f.name.name == "main" && f.params.is_empty()
 }
 
+/// Substitutes the variables of an exported (zonked) type by `map`. Unlike `Checker::substitute` it does
+/// not look variables up in the substitution of the checking package.
+fn substitute_exported(t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
+    match t {
+        Ty::Var(v) => map.get(v).cloned().unwrap_or(Ty::Var(*v)),
+        Ty::Fn(params, ret) => Ty::Fn(
+            params.iter().map(|p| substitute_exported(p, map)).collect(),
+            Box::new(substitute_exported(ret, map)),
+        ),
+        other => other.clone(),
+    }
+}
+
 fn vis_of(item: &Item) -> Visibility {
     match item {
         Item::Fn(f) => f.vis,
@@ -317,6 +333,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         top: HashMap::new(),
         imports: input.imports.clone(),
         exports: input.exports,
+        shared: HashMap::new(),
         intrinsics: input.intrinsics,
         item_tys: vec![Ty::Unit; n],
         item_schemes: vec![None; n],
@@ -549,6 +566,8 @@ struct Checker<'a> {
     imports: Vec<Vec<ImportIn>>,
     /// The exports of the packages checked before this one.
     exports: &'a [Option<Export>],
+    /// The instance of each shared (monomorphic) import, by global id.
+    shared: HashMap<usize, Ty>,
     intrinsics: &'a [IntrinsicIn],
     /// Per item: the monomorphic type while its component is inferred (a function type, or the type
     /// of a top-level `let`).
@@ -1415,8 +1434,30 @@ impl<'a> Checker<'a> {
         }
         let scheme = named.scheme.clone();
         let global = named.global;
+        let shared = named.shared;
         self.res[e.id.0 as usize] = Some(Res::Item(global));
-        self.instantiate(&scheme)
+        if !shared {
+            return self.instantiate_foreign(&scheme);
+        }
+        // A monomorphic let of another package: its variables become variables of this package, one
+        // instance per item, so that all uses in this package agree on the type.
+        if let Some(t) = self.shared.get(&global) {
+            return t.clone();
+        }
+        let mut map = HashMap::new();
+        for (v, cons) in &scheme.vars {
+            let t = self.fresh();
+            if let Ty::Var(nv) = t {
+                self.cons[nv as usize] = cons.clone();
+                self.levels[nv as usize] = 0;
+            }
+            map.insert(*v, t);
+        }
+        // The exported type is zonked, and its variables are numbered by the exporting package: it is
+        // substituted structurally, without consulting this package's bindings.
+        let ty = substitute_exported(&scheme.ty, &map);
+        self.shared.insert(global, ty.clone());
+        ty
     }
 
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Ty {
@@ -1874,6 +1915,19 @@ impl<'a> Checker<'a> {
     }
 
     /// A copy of a scheme with fresh variables (and their constraints) at the current level.
+    /// `instantiate` for the scheme of an item of another package, whose variables are numbered there.
+    fn instantiate_foreign(&mut self, s: &Scheme) -> Ty {
+        let mut map = HashMap::new();
+        for (v, needs) in &s.vars {
+            let fresh = self.fresh();
+            if let Ty::Var(w) = fresh {
+                self.cons[w as usize] = needs.iter().map(|n| Need { from_scheme: true, ..n.clone() }).collect();
+            }
+            map.insert(*v, fresh);
+        }
+        substitute_exported(&s.ty, &map)
+    }
+
     fn instantiate(&mut self, s: &Scheme) -> Ty {
         let mut map = HashMap::new();
         for (v, needs) in &s.vars {
@@ -2216,9 +2270,9 @@ impl<'a> Checker<'a> {
             if names.contains_key(&name.name) {
                 continue;
             }
-            let scheme = match self.item_schemes[j].clone() {
-                Some(s) => s,
-                None => self.export_scheme(&self.item_tys[j].clone()),
+            let (scheme, shared) = match self.item_schemes[j].clone() {
+                Some(s) => (s, false),
+                None => (self.export_scheme(&self.item_tys[j].clone()), true),
             };
             names.insert(
                 name.name.clone(),
@@ -2230,6 +2284,7 @@ impl<'a> Checker<'a> {
                     vis_span,
                     item_start,
                     scheme,
+                    shared,
                 },
             );
         }
@@ -2245,6 +2300,7 @@ impl<'a> Checker<'a> {
                     vars: Vec::new(),
                     ty: self.intrinsics[k].ty.clone(),
                 },
+                shared: false,
             });
         }
         Export {

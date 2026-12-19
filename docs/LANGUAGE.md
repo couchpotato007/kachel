@@ -320,7 +320,7 @@ files.
 `import "PATH"` binds the package under the last segment of PATH; `import "PATH" as NAME` binds NAME. Access is
 always qualified: `NAME.item`. An import is allowed at the top level only and is visible in its file only. A
 local variable with the same name shadows the import. A path that starts with `std/` is a standard package
-(`std/math` has `pi` and `sqrt`). Any other path is a directory below the project root, which is the directory
+(`std/math` has `pi`, `sqrt` and `pow`). Any other path is a directory below the project root, which is the directory
 given on the command line or the directory of the file. An unknown path is `E0207`, a cycle of imports is
 `E0205`, and a name imported twice in one file is `E0212`.
 

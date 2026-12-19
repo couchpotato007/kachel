@@ -221,6 +221,13 @@ impl Loader {
         if path.starts_with("std/") {
             return Ok(self.add_std(path));
         }
+        if self.packages[from].std {
+            // A standard package is embedded: a path relative to the working directory would be wrong.
+            panic!(
+                "internal error: std package `{}` imports `{path}`: std packages may only import std/... paths",
+                self.packages[from].name
+            );
+        }
         let rel = normal_path(path);
         if rel.is_empty() {
             return Ok(None);
@@ -283,6 +290,12 @@ pub fn load(args: &[Arg]) -> io::Result<Loaded> {
     let mut next = 0;
     while next < loader.packages.len() {
         parse_package(&mut loader.packages[next]);
+        if loader.packages[next].std {
+            let package = loader.packages[next].name.clone();
+            let items = item_names(&loader.packages[next]);
+            let intrinsics: Vec<&str> = kachel_std::intrinsics_of(&package).map(|i| i.name).collect();
+            check_std_names(&package, &items, &intrinsics);
+        }
         let import_list: Vec<(usize, usize, String)> = loader.packages[next]
             .asts
             .iter()
@@ -317,6 +330,34 @@ pub fn load(args: &[Arg]) -> io::Result<Loaded> {
         packages: loader.packages,
         roots,
     })
+}
+
+/// The top-level names a package's Kachel files declare.
+fn item_names(package: &Package) -> Vec<String> {
+    let mut names = Vec::new();
+    for ast in &package.asts {
+        for item in &ast.items {
+            match item {
+                ast::Item::Fn(f) => names.push(f.name.name.clone()),
+                ast::Item::Let(l) => {
+                    if let ast::Pattern::Bind { name, .. } = &l.pattern {
+                        names.push(name.name.clone());
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Panics if a standard package declares a name both as an intrinsic and as a Kachel item. That is a bug in
+/// the standard library, not in user code, so it is not a diagnostic.
+pub(crate) fn check_std_names(package: &str, items: &[String], intrinsics: &[&str]) {
+    for name in intrinsics {
+        if items.iter().any(|item| item == name) {
+            panic!("internal error: {package} declares `{name}` both as an intrinsic and as a Kachel item");
+        }
+    }
 }
 
 /// Parses the files of a package with one id space, and keeps the syntax errors.
@@ -360,4 +401,53 @@ fn walk(loader: &mut Loader, dir: &Path, rel: &str, root_dir: &Path, root_displa
         walk(loader, &path, &sub_rel, root_dir, root_display)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loader_with_std_package() -> Loader {
+        let mut loader = Loader {
+            packages: Vec::new(),
+            by_key: HashMap::new(),
+        };
+        loader.push(Package {
+            name: "std/math".into(),
+            std: true,
+            root_dir: PathBuf::new(),
+            root_display: String::new(),
+            files: Vec::new(),
+            asts: Vec::new(),
+            node_count: 0,
+            syntax: Vec::new(),
+            edges: Vec::new(),
+        });
+        loader
+    }
+
+    #[test]
+    #[should_panic(expected = "std packages may only import")]
+    fn std_package_importing_outside_std_is_an_internal_error() {
+        let mut loader = loader_with_std_package();
+        let _ = loader.resolve(0, "geo/shapes");
+    }
+
+    #[test]
+    fn std_package_import_of_std_resolves_to_the_embedded_package() {
+        let mut loader = loader_with_std_package();
+        let target = loader.resolve(0, "std/math").expect("no io error");
+        assert!(target.is_some(), "std/math is embedded");
+    }
+
+    #[test]
+    #[should_panic(expected = "both as an intrinsic and as a Kachel item")]
+    fn intrinsic_and_item_with_the_same_name_are_rejected() {
+        check_std_names("std/math", &["sqrt".to_string()], &["sqrt"]);
+    }
+
+    #[test]
+    fn intrinsic_with_a_fresh_name_is_accepted() {
+        check_std_names("std/math", &["pi".to_string()], &["sqrt"]);
+    }
 }

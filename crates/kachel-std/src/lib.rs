@@ -3,11 +3,12 @@
 //! its package; its type is written as an annotation (`signature`) and parsed like any other.
 //! `kachel-sema` declares the items, `kachel-ir` runs the native functions.
 
-/// A Rust function behind an intrinsic. The shapes grow with the standard library tickets; for now
-/// the only shape is a float function of one argument.
+/// A Rust function behind an intrinsic. The shapes grow with the standard library tickets. For now the
+/// only shape takes any number of `float` arguments and returns a `float`; the signature of the intrinsic
+/// must say so, and the lowering checks it.
 #[derive(Debug, Clone, Copy)]
 pub enum Native {
-    FloatFn(fn(f64) -> f64),
+    Float(fn(&[f64]) -> f64),
 }
 
 /// One intrinsic: `package` is the import path of its package, `signature` a type annotation.
@@ -30,13 +31,29 @@ pub const PACKAGES: &[StdPackage] = &[StdPackage {
     files: &[("math.kl", include_str!("../std/math/math.kl"))],
 }];
 
+fn sqrt(args: &[f64]) -> f64 {
+    args[0].sqrt()
+}
+
+fn pow(args: &[f64]) -> f64 {
+    args[0].powf(args[1])
+}
+
 /// The intrinsics of all standard packages.
-pub const INTRINSICS: &[Intrinsic] = &[Intrinsic {
-    package: "std/math",
-    name: "sqrt",
-    signature: "fn(float) -> float",
-    native: Native::FloatFn(f64::sqrt),
-}];
+pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "std/math",
+        name: "sqrt",
+        signature: "fn(float) -> float",
+        native: Native::Float(sqrt),
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "pow",
+        signature: "fn(float, float) -> float",
+        native: Native::Float(pow),
+    },
+];
 
 /// The intrinsics of one package.
 pub fn intrinsics_of(package: &str) -> impl Iterator<Item = &'static Intrinsic> + '_ {

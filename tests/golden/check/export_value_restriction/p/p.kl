@@ -1,0 +1,5 @@
+fn id(x)
+  x
+end
+
+pub let f = id(id)

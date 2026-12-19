@@ -66,10 +66,10 @@ pub enum ExprKind {
         captures: Vec<usize>,
     },
     Builtin(Builtin),
-    /// An intrinsic of the standard library applied to its argument.
+    /// An intrinsic of the standard library applied to its arguments.
     Native {
         native: Native,
-        arg: Box<Expr>,
+        args: Vec<Expr>,
     },
     Call {
         callee: Box<Expr>,

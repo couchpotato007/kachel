@@ -199,11 +199,16 @@ impl<'a> Machine<'a> {
                 }))
             }
             ExprKind::Builtin(b) => Value::Builtin(*b),
-            ExprKind::Native { native, arg } => {
-                let value = self.eval(arg, locals)?;
-                match (native, value) {
-                    (Native::FloatFn(f), Value::Float(x)) => Value::Float(f(x)),
-                    (native, value) => unreachable!("sema checks the argument of {native:?}, found {value:?}"),
+            ExprKind::Native { native, args } => {
+                let mut values = Vec::with_capacity(args.len());
+                for a in args {
+                    match self.eval(a, locals)? {
+                        Value::Float(x) => values.push(x),
+                        other => unreachable!("lowering checks that {native:?} takes floats, found {other:?}"),
+                    }
+                }
+                match native {
+                    Native::Float(f) => Value::Float(f(&values)),
                 }
             }
             ExprKind::Call { callee, args } => {

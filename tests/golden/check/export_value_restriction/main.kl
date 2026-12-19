@@ -1,0 +1,6 @@
+import "p"
+
+pub fn main()
+  print(p.f(1))
+  print(p.f("s"))
+end

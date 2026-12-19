@@ -70,6 +70,8 @@ pub struct CheckedFile {
 pub struct CheckedIntrinsic {
     pub name: String,
     pub global: usize,
+    /// The type from the signature in the intrinsic table.
+    pub ty: Ty,
     pub native: Native,
 }
 
@@ -227,6 +229,7 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
                 .map(|(i, native)| CheckedIntrinsic {
                     name: i.name.clone(),
                     global: i.global,
+                    ty: i.ty.clone(),
                     native,
                 })
                 .collect(),

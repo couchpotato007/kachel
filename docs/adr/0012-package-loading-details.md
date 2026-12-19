@@ -19,17 +19,25 @@ ticket #6) left several questions open. These are the answers the implementation
 5. **Name lookup order in a file:** local variables, then the file's imports, then the package's items, then built-ins.
    A local variable therefore shadows an import. An import wins over an item of the same name only when that item is
    not visible in the file (otherwise the clash is `E0202`).
-6. **Exported non-value lets.** A top-level `let` that is not a syntactic value is not generalised inside its package
-   (value restriction). Its export is generalised over its remaining free variables, so importers can use it.
+6. **Exported non-value lets stay monomorphic.** A top-level `let` that is not a syntactic value is not generalised
+   (value restriction), and it is not generalised on export either. Its free variables are shared: an importing
+   package instantiates them once per item, so all its uses agree on one type. For example `pub let f = id(id)`
+   in package `p` gives `p.f(1)` and `p.f("s")` in an importer the error `E0301`.
 7. **Node ids are package-wide.** The files of a package take consecutive id ranges, so one model per package
    serves all files.
 8. **Labels in other files.** `Label` has an optional `file`, set only when the label is in another file than the
    diagnostic. Existing outputs do not change.
 9. **Intrinsics.** A standard package declares an intrinsic by a table entry in `kachel-std`: name, type annotation and
-   a Rust function. The type is parsed with the annotation parser and the item is `pub`. The only Rust shape for now is
-   `float -> float`; later standard library tickets add shapes.
+   a Rust function. The type is parsed with the annotation parser and the item is `pub`. Its parameter count and types
+   come from that signature. The only Rust shape for now takes any number of `float` arguments and returns a `float`
+   (`fn(float, ...) -> float`); lowering panics on any other signature, since that is a bug in the table.
+   `std/math` has `sqrt` and `pow` as examples.
 10. **Stack frames.** The root package's functions have plain names; others have `import/path.name`, as in
     `geo/shapes.area` or `std/math.sqrt`.
+11. **Standard packages are closed.** A standard package may import only `std/...` paths, which are always embedded
+    (never looked up relative to the working directory); any other import is an internal error and panics. A name that
+    a standard package declares both as an intrinsic and as a Kachel item also panics at load time: it is a bug in the
+    standard library, not a user error.
 
 ## Consequences
 - The checker works per package over all its files, with one set of diagnostics; an importing package sees the

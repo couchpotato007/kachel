@@ -5,7 +5,7 @@
 
 use crate::{Expr, ExprKind, FnId, Function, Program, Stmt};
 use kachel_diag::{span_of, Span};
-use kachel_sema::{Analysis, CheckedPackage, Model, Res, Ty};
+use kachel_sema::{Analysis, CheckedIntrinsic, CheckedPackage, Model, Res, Ty};
 use kachel_syntax::ast::{AssignOp, Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp, Visibility};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -99,25 +99,44 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], program: &mu
         }
     }
     for intrinsic in &pkg.intrinsics {
-        program.functions[intrinsic.global] = Function {
-            name: qualified(&pkg.name, &intrinsic.name),
-            file: String::new(),
-            params: 1,
-            slots: 1,
-            captures: Vec::new(),
-            body: Expr {
-                ty: Ty::Float,
-                span: placeholder("").body.span,
-                kind: ExprKind::Native {
-                    native: intrinsic.native,
-                    arg: Box::new(Expr {
-                        ty: Ty::Float,
-                        span: placeholder("").body.span,
-                        kind: ExprKind::Local(0),
-                    }),
-                },
+        program.functions[intrinsic.global] = intrinsic_function(pkg, intrinsic);
+    }
+}
+
+/// The function of an intrinsic: one parameter per parameter of its signature, each passed on to the
+/// native function. The native shape takes floats and returns a float, so the signature must say
+/// `fn(float, ...) -> float`; another signature is a bug in the standard library table.
+fn intrinsic_function(pkg: &CheckedPackage, intrinsic: &CheckedIntrinsic) -> Function {
+    let name = qualified(&pkg.name, &intrinsic.name);
+    let Ty::Fn(params, ret) = &intrinsic.ty else {
+        panic!("internal error: intrinsic {name} has a signature that is not a function type");
+    };
+    let shape_ok = params.iter().all(|t| *t == Ty::Float) && **ret == Ty::Float;
+    assert!(shape_ok, "internal error: intrinsic {name} must have type fn(float, ...) -> float, found {}", intrinsic.ty);
+    let span = placeholder("").body.span;
+    let args = params
+        .iter()
+        .enumerate()
+        .map(|(slot, ty)| Expr {
+            ty: ty.clone(),
+            span: span.clone(),
+            kind: ExprKind::Local(slot),
+        })
+        .collect();
+    Function {
+        name,
+        file: String::new(),
+        params: params.len(),
+        slots: params.len(),
+        captures: Vec::new(),
+        body: Expr {
+            ty: (**ret).clone(),
+            span,
+            kind: ExprKind::Native {
+                native: intrinsic.native,
+                args,
             },
-        };
+        },
     }
 }
 
