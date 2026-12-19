@@ -173,6 +173,26 @@ impl Niri {
         self.outputs = outputs;
     }
 
+    /// The names of the outputs that are listed (those with a logical size), in order.
+    pub(crate) fn output_names(&self) -> Vec<String> {
+        self.outputs
+            .iter()
+            .filter(|(_, o)| o.logical.is_some())
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// The logical width and height (pixels) and the scale of the output `name`, if it is listed (ADR 0030).
+    pub(crate) fn output_geometry(&self, name: &str) -> Option<(f64, f64, f64)> {
+        let logical = self.outputs.get(name)?.logical?;
+        Some((f64::from(logical.width), f64::from(logical.height), logical.scale))
+    }
+
+    /// The `Output` record of the output `name`, as `kachel/niri` gives it, if it is listed.
+    pub(crate) fn output_record(&self, name: &str) -> Option<Value> {
+        output_value(name, self.outputs.get(name)?)
+    }
+
     /// The value of a source now (SPEC 9.2): the list of records, or the focused window as an `Option`.
     pub fn value(&mut self, program: &Program, op: NiriOp) -> Value {
         match op {

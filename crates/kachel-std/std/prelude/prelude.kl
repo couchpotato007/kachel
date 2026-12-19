@@ -21,3 +21,9 @@ pub enum Async[a]
   Pending
   Done(a)
 end
+
+-- The edge a shell surface is anchored to (SPEC 10.6, ADR 0030). Left and Right come with vertical bars.
+pub enum Anchor
+  Top
+  Bottom
+end

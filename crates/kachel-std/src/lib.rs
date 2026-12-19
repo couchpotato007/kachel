@@ -17,6 +17,7 @@ pub enum Native {
     Time(TimeOp),
     Proc(ProcOp),
     Niri(NiriOp),
+    Shell(ShellOp),
 }
 
 impl Native {
@@ -74,6 +75,16 @@ pub enum ProcOp {
     Lines,
     /// `spawn_raw(argv, stdin, env, cwd, callback)`: an action; the callback runs as a handler when the process exits.
     Spawn,
+}
+
+/// The operations of `kachel/shell` (M2 ticket #28, SPEC 10.6, ADR 0030). Both are actions: the interpreter opens the
+/// surfaces and calls the callbacks of the output watchers (`bar_raw` takes the tag of the anchor, Top 0 and Bottom 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellOp {
+    /// `bar_raw(output, anchor, height, root)`: opens a bar on the output with the root element; `anchor` is its tag.
+    Bar,
+    /// `each_output_raw(callback)`: calls the callback for every output, and again when one appears.
+    EachOutput,
 }
 
 /// The operations of `std/re` (M2 ticket #23, ADR 0021). A `Regex` is compiled by `compile`; the others take one.
@@ -255,6 +266,10 @@ pub const PACKAGES: &[StdPackage] = &[
         path: "kachel/niri",
         files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))],
     },
+    StdPackage {
+        path: "kachel/shell",
+        files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))],
+    },
 ];
 
 /// The intrinsics of all standard packages.
@@ -306,6 +321,22 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Niri(NiriOp::FocusWindow),
         public: true,
         doc: "Focuses the window with the id. The compositor reports the change as an event, so sources change at the next turn of the loop. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/shell",
+        name: "bar_raw",
+        signature: "fn(string, int, Length, Element) -> ()",
+        native: Native::Shell(ShellOp::Bar),
+        public: false,
+        doc: "The action of `bar`: opens a bar on the output named, anchored to the edge, with the height and the root element. A surface of an unknown output is not opened (W0007). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/shell",
+        name: "each_output_raw",
+        signature: "fn(fn(a) -> ()) -> ()",
+        native: Native::Shell(ShellOp::EachOutput),
+        public: false,
+        doc: "The action of `each_output`: calls the callback for every output, and again when an output appears. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "std/time",

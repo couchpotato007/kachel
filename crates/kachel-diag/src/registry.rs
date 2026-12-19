@@ -2093,6 +2093,45 @@ Wrong: niri sends an event that names a window the service has not seen (the str
 Corrected: nothing to do; the state of the next event that names known ids is applied as usual.
 ",
     },
+    CodeInfo {
+        code: "W0007",
+        title: "shell.bar names an output that does not exist",
+        explain: "\
+W0007: shell.bar names an output that does not exist
+
+`shell.bar` opens a bar on the output it names, and the output must be one that niri lists (`niri.outputs`). When the
+name is not listed, the warning names the output and the outputs that are known, and no bar is opened. The run goes on,
+and the exit code is not changed. Outputs come from niri, so a name that is right on one machine can be wrong on another;
+`shell.each_output` gives a bar for every output that exists.
+
+Wrong: the bar names a monitor that the fake niri file does not list.
+
+    shell.bar({output = \"DP-9\", anchor = Top, height = 30px}, Bar {})
+
+Corrected: name an output of `niri.outputs`, or let `shell.each_output` choose them.
+
+    shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+",
+    },
+    CodeInfo {
+        code: "W0008",
+        title: "this run has no surface backend",
+        explain: "\
+W0008: this run has no surface backend
+
+A bar is a surface that a backend presents. `kachel run --headless` renders the surfaces offscreen (ADR 0030), and that is
+the only backend so far. Without `--headless` a `shell.bar` does not open its bar: the warning says so, and the run goes on
+without that surface. Nothing is opened, so a program with no other source ends as it would without the bar.
+
+Wrong: a shell with a bar, run as `kachel run`.
+
+    kachel run ~/.config/kachel
+
+Corrected: run it headless, which renders its bars into a directory.
+
+    kachel run --headless --snapshot out --fake time=time.json ~/.config/kachel
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

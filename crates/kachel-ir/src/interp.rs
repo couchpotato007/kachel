@@ -2,11 +2,12 @@
 //! operation is, each following frame is a caller at the call expression, ending with `main`.
 
 use crate::event::{Action, ProcKind, Sched};
+use crate::shell::{Anchor, Watcher};
 use crate::signal::{self, EqFn, Host, NodeId, Signals};
 use crate::{proc as process, time, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
 use indexmap::IndexMap;
 use kachel_diag::Span;
-use kachel_std::{ArrayOp, MapOp, MathOp, NiriOp, ProcOp, StrOp, TimeOp};
+use kachel_std::{ArrayOp, MapOp, MathOp, NiriOp, ProcOp, ShellOp, StrOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
 use std::cell::RefCell;
@@ -382,6 +383,11 @@ impl<'a> Session<'a> {
             .iter()
             .map(|s| (s.cell, s.owner, s.name.clone()))
             .collect()
+    }
+
+    /// Calls the `each_output` callbacks for the outputs that appeared, and closes the surfaces of those that went (ADR 0030).
+    pub(crate) fn check_outputs(&mut self) {
+        self.machine.check_outputs();
     }
 
     /// Writes the niri sources that are open again, after an event of the service changed its state (ADR 0027).
@@ -1040,6 +1046,7 @@ impl<'a> Machine<'a> {
                     Native::Time(op) => self.time_op(*op, values, e.span)?,
                     Native::Proc(op) => self.proc_op(*op, values, e.span)?,
                     Native::Niri(op) => self.niri_native(*op, values, e.span)?,
+                    Native::Shell(op) => self.shell_op(*op, values, e.span)?,
                     Native::Math(op) => math_op(*op, &values),
                     Native::Str(op) => self.str_op(*op, values, &e.span)?,
                     Native::Array(op) => self.array_op(*op, values, &e.span)?,
@@ -1735,6 +1742,92 @@ impl<'a> Machine<'a> {
             self.sched.borrow_mut().schedule(0, Action::Niri(event));
         }
         Ok(Value::Unit)
+    }
+
+    /// The actions of `kachel/shell` (ADR 0030), called by `eval_native`. Both are errors inside a binding (E0510).
+    fn shell_op(&mut self, op: ShellOp, mut args: Vec<Value>, span: Span) -> Result<Value, Flow> {
+        match op {
+            ShellOp::Bar => {
+                if let Some(flow) = self.action_in_computation("shell.bar", span) {
+                    return Err(flow);
+                }
+                let Value::Element(root) = args.pop().expect("four arguments") else {
+                    unreachable!("sema checks that the root of a bar is an element")
+                };
+                let Value::Length(height) = args.pop().expect("three arguments") else {
+                    unreachable!("sema checks that the height of a bar is a length")
+                };
+                let Value::Int(tag) = args.pop().expect("two arguments") else {
+                    unreachable!("sema checks that the anchor of a bar is an int, its tag")
+                };
+                let output = text(&args.pop().expect("one argument")).to_string();
+                let anchor = Anchor::from_tag(tag as usize);
+                self.sched.borrow_mut().open_surface(&output, anchor, height, root);
+                Ok(Value::Unit)
+            }
+            ShellOp::EachOutput => {
+                if let Some(flow) = self.action_in_computation("shell.each_output", span) {
+                    return Err(flow);
+                }
+                let callback = args.pop().expect("one argument");
+                self.sched.borrow_mut().surfaces.watchers.push(Watcher {
+                    callback,
+                    span,
+                    known: Vec::new(),
+                });
+                self.check_outputs();
+                Ok(Value::Unit)
+            }
+        }
+    }
+
+    /// Calls each `each_output` callback for the outputs it has not seen yet, as a handler, with the surfaces it opens in
+    /// the group of that output. The surfaces of an output that is gone are closed and the output is forgotten, so that it
+    /// is called again if it comes back. A callback that panics is reported and the others still run (ADR 0009, ADR 0030).
+    pub(crate) fn check_outputs(&mut self) {
+        let watchers = self.sched.borrow().surfaces.watchers.len();
+        for index in 0..watchers {
+            let names: Vec<String> = {
+                let mut sched = self.sched.borrow_mut();
+                sched.niri_start();
+                sched.niri.output_names()
+            };
+            let gone: Vec<String> = {
+                let sched = self.sched.borrow();
+                sched.surfaces.watchers[index]
+                    .known
+                    .iter()
+                    .filter(|name| !names.contains(name))
+                    .cloned()
+                    .collect()
+            };
+            for name in gone {
+                let mut sched = self.sched.borrow_mut();
+                sched.surfaces.watchers[index].known.retain(|known| *known != name);
+                sched.close_group(&name);
+            }
+            for name in names {
+                let (callback, span, fresh) = {
+                    let sched = self.sched.borrow();
+                    let watcher = &sched.surfaces.watchers[index];
+                    (watcher.callback.clone(), watcher.span, !watcher.known.contains(&name))
+                };
+                if !fresh {
+                    continue;
+                }
+                let Some(record) = self.sched.borrow().niri.output_record(&name) else {
+                    continue;
+                };
+                // The name is known before the callback runs, so that a call that reenters the check does not call it again.
+                self.sched.borrow_mut().surfaces.watchers[index].known.push(name.clone());
+                let saved = self.sched.borrow_mut().surfaces.group.replace(name.clone());
+                let result = self.call_closure(&callback, vec![record], span);
+                self.sched.borrow_mut().surfaces.group = saved;
+                if let Err(panic) = result {
+                    self.sched.borrow_mut().panics.push(panic);
+                }
+            }
+        }
     }
 
     /// The operations of `std/proc` (SPEC 9.3, ADR 0026), called by `eval_native`. `run_raw` and `lines_raw` are sources,

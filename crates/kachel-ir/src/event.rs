@@ -22,6 +22,7 @@ use kachel_diag::Span;
 use kachel_std::NiriOp;
 
 use crate::interp::{shorten_overflow, Panic, Session, ROOT_OWNER};
+use crate::shell::{SurfaceEvent, Surfaces};
 use crate::niri::{Answer, Backend, FakeNiri, Niri};
 use crate::proc::{self as process, Event as ProcEvent, Spec};
 use crate::signal::NodeId;
@@ -174,6 +175,11 @@ pub(crate) struct Sched {
     pub(crate) reply: Sender<Answer>,
     /// Whether a connected niri keeps the loop waiting, as a running child does (`kachel run`, not `render --advance`).
     keep_niri: bool,
+    /// The surfaces of a shell and the `each_output` watchers (ADR 0030).
+    pub(crate) surfaces: Surfaces,
+    /// The panics of the callbacks of `time.after`, `proc.spawn` and `shell.each_output`: each aborts its callback only
+    /// (ADR 0009), and is reported by the caller.
+    pub(crate) panics: Vec<Panic>,
 }
 
 impl Sched {
@@ -221,6 +227,8 @@ impl Sched {
             niri_inflight: 0,
             reply,
             keep_niri: false,
+            surfaces: Surfaces::default(),
+            panics: Vec::new(),
         }
     }
 
@@ -234,7 +242,7 @@ impl Sched {
     }
 
     /// Starts the niri backend, once, before its first read or action (ADR 0029).
-    fn niri_start(&mut self) {
+    pub(crate) fn niri_start(&mut self) {
         if !self.niri_started {
             self.niri_started = true;
             self.with_backend(|backend, sched| backend.start(sched));
@@ -324,9 +332,10 @@ impl Sched {
         self.pending.len()
     }
 
-    /// Whether nothing is pending: no timer, no event waiting to be handled, and no child or request running.
+    /// Whether nothing is pending: no timer, no event waiting to be handled, no child or request running, and no open
+    /// surface (ADR 0030).
     fn idle(&self) -> bool {
-        self.pending.is_empty() && self.queue.borrow().is_empty() && !self.busy()
+        self.pending.is_empty() && self.queue.borrow().is_empty() && !self.busy() && !self.surfaces.has_open()
     }
 
     /// Whether a child is running or a request to niri is unanswered: their events are still to come, so the loop waits
@@ -447,9 +456,6 @@ pub struct Runtime<'a> {
     session: Session<'a>,
     sched: Rc<RefCell<Sched>>,
     events: EventLoop<'static, ()>,
-    /// The panics of the callbacks of `time.after` and `proc.spawn`: each aborts its callback only (ADR 0009), and is
-    /// reported by the caller.
-    panics: Vec<Panic>,
     /// The signals that changed at a flush and have not been taken yet by the UI (see `take_changed`). They are kept only
     /// once a UI asks for them (`keep_changes`), so that a run without a UI does not collect them.
     changed: Vec<NodeId>,
@@ -486,7 +492,6 @@ impl<'a> Runtime<'a> {
             session,
             sched,
             events,
-            panics: Vec::new(),
             changed: Vec::new(),
             keep_changed: false,
         })
@@ -510,7 +515,7 @@ impl<'a> Runtime<'a> {
 
     /// The panics of the callbacks run since the last call.
     pub fn take_panics(&mut self) -> Vec<Panic> {
-        std::mem::take(&mut self.panics)
+        std::mem::take(&mut self.sched.borrow_mut().panics)
     }
 
     /// The session of the interpreter, which the UI and the runtime use to make and read signals.
@@ -526,23 +531,46 @@ impl<'a> Runtime<'a> {
     /// Calls `main`, then runs the loop until nothing is pending (SPEC 7). A panic of `main` is returned and ends the run.
     /// The panics of the callbacks are returned in order, and the other callbacks still run.
     pub fn run_main(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
-        self.session.call(ROOT_OWNER, main, Vec::new()).map_err(shorten_overflow)?;
-        // A connected niri keeps a run alive, as a shell is kept alive by its sources (ADR 0029).
-        self.sched.borrow_mut().keep_niri = true;
+        self.start_main(main)?;
         self.run_loop();
-        Ok(std::mem::take(&mut self.panics))
+        Ok(self.take_panics())
     }
 
-    /// One loop, until nothing is pending: wait for the next ready timer (or move the fake clock), handle what is ready,
-    /// then flush the signals (SPEC 10.4).
-    fn run_loop(&mut self) {
-        while self.wait() {
-            self.handle_ready();
-            let changed = self.session.flush();
-            if self.keep_changed {
-                self.changed.extend(changed);
-            }
+    /// Calls `main` without running the loop (the first half of `run_main`). A connected niri keeps the run alive, as a
+    /// shell is kept alive by its sources (ADR 0029). The UI runs the loop with `step`, so that it can build the surfaces.
+    pub fn start_main(&mut self, main: FnId) -> Result<(), Panic> {
+        self.session.call(ROOT_OWNER, main, Vec::new()).map_err(shorten_overflow)?;
+        self.sched.borrow_mut().keep_niri = true;
+        Ok(())
+    }
+
+    /// One iteration of the loop (SPEC 10.4): wait for the next event, handle what is ready, then flush the signals. False
+    /// when nothing is left to wait for, so the run is over.
+    pub fn step(&mut self) -> bool {
+        if !self.wait() {
+            return false;
         }
+        self.handle_ready();
+        let changed = self.session.flush();
+        if self.keep_changed {
+            self.changed.extend(changed);
+        }
+        true
+    }
+
+    /// The loop until nothing is pending (see `step`).
+    fn run_loop(&mut self) {
+        while self.step() {}
+    }
+
+    /// A UI takes the surfaces of the shell: `shell.bar` opens one (ADR 0030). Without it a bar gives W0008.
+    pub fn enable_surfaces(&mut self) {
+        self.sched.borrow_mut().surfaces.enabled = true;
+    }
+
+    /// The surface events since the last call, in order: the UI opens and closes its surfaces with them.
+    pub fn take_surface_events(&mut self) -> Vec<SurfaceEvent> {
+        std::mem::take(&mut self.sched.borrow_mut().surfaces.events)
     }
 
     /// Waits until an event is ready. False when the loop has nothing left to wait for.
@@ -589,7 +617,7 @@ impl<'a> Runtime<'a> {
                 Action::Tick { cell, interval } => self.tick(cell, interval),
                 Action::Once { callback, span } => {
                     if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, Vec::new(), span) {
-                        self.panics.push(panic);
+                        self.sched.borrow_mut().panics.push(panic);
                     }
                 }
                 Action::Restart { proc } => self.sched.borrow_mut().launch(proc),
@@ -632,6 +660,7 @@ impl<'a> Runtime<'a> {
             Answer::Outputs(Ok(outputs)) => {
                 self.sched.borrow_mut().niri.set_outputs(outputs);
                 self.session.refresh_niri();
+                self.session.check_outputs();
             }
             Answer::Outputs(Err(message)) => eprintln!("warning[W0004]: niri: {message}"),
             Answer::Action(Ok(())) => {}
@@ -677,7 +706,7 @@ impl<'a> Runtime<'a> {
                         drop(sched);
                         let arg = process::result_value(self.program, outcome);
                         if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![arg], span) {
-                            self.panics.push(panic);
+                            self.sched.borrow_mut().panics.push(panic);
                         }
                     }
                     ProcKind::Lines { .. } => {

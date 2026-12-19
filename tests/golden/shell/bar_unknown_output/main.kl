@@ -1,0 +1,10 @@
+import "kachel/shell"
+
+component Bar({output})
+  Text { text = output }
+end
+
+-- The output DP-9 is not listed by the fake niri file, so no bar is opened (W0007).
+pub fn main()
+  shell.bar({output = "DP-9", anchor = Top, height = 30px}, Bar {output = "DP-9"})
+end

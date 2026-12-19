@@ -9,12 +9,14 @@ mod niri_socket;
 mod proc;
 mod re;
 pub mod signal;
+mod shell;
 mod time;
 
 use std::rc::Rc;
 
 pub use event::{parse_fake_time, run_program, Clock, Fake, Runtime};
 pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Scripted};
+pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
 pub use interp::{run, Declared, ElementValue, Frame, Panic, Region, Session, Value, ROOT_OWNER};
 pub use signal::NodeId;
 pub use json::{decode_props, decode_value, to_json_value};
