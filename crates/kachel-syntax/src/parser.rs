@@ -269,6 +269,7 @@ impl<'a> Parser<'a> {
 
     fn item(&mut self) -> PResult<Item> {
         self.in_fn = false;
+        self.loop_depth = 0;
         if self.at_kw("var") {
             return Err(SyntaxError {
                 code: "E0106",

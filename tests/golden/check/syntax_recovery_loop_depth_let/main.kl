@@ -1,0 +1,11 @@
+fn a()
+  while true do
+    let = 1
+  end
+end
+
+let g = do
+  break
+end
+
+pub fn main() end
