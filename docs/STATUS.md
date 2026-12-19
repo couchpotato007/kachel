@@ -3,13 +3,20 @@
 Last update: 2026-12-19
 
 ## Where we are
-M1 in progress on the integration branch `m1-language`. Done: #2 (workspace, flake, diagnostics, golden harness), #3 (tracer bullet: integer programs run), #4 (floats, strings, var, loops), #5 (lambdas, let-polymorphism; ADR 0011 proposed), #6 (packages; ADR 0012 proposed), #7 (tuples, records, rows), #8 (enums, match; ADRs 0013, 0014 proposed), #9 (constraints; ADR 0015 proposed), #10 (annotations, aliases, annotate; ADR 0016 proposed), #11 (arrays, ranges, maps, for), #12 (try, pipes, panics, kachel test), #13 (standard library; ADR 0017 proposed), #14 (queries).
-Design phase finished; On 2026-12-19 the user reviewed every decision Claude had made; the spec and the ADRs were
-rewritten from that review.
+M1 (the language without UI, issue #1, tickets #2–#15) is done on the integration branch `m1-language`: lexer,
+parser with recovery, HM inference with rows and constraints, packages, enums and exhaustive match, annotations and
+`kachel annotate`, arrays/maps/`for`, `try`/pipes/panics, `kachel test`, the M1 standard library, `kachel query`,
+and `docs/LANGUAGE.md` (950 lines, every block checked). The test suite is `nix develop -c cargo test` (golden tests
+at the CLI seam under `tests/golden/`, LANGUAGE.md blocks, annotate round trip, registry coverage). A sample program
+lives in `tests/golden/run/sample_shell/`.
 - `docs/SPEC.md`: normative for M1 and M2, provisional for later milestones.
-- `docs/adr/`: 0001–0010, all accepted by the user.
+- `docs/adr/`: 0001–0010 accepted by the user; 0011–0017 proposed by Claude during M1, for review:
+  0011 closures cannot assign to captures, 0012 package loading details, 0013 `(`/`[` at line start never continue
+  a call, 0014 enum and match details, 0015 constraint details (float order), 0016 annotations and `annotate`,
+  0017 standard library (`sum`/`sum_float`, `option.or_else`).
 - `GLOSSARY.md`: domain terms (service, source, action, binding, package, ...).
-- Tracker: GitHub Issues in `couchpotato007/kachel` (`docs/agents/issue-tracker.md`).
+- Tracker: GitHub Issues in `couchpotato007/kachel` (`docs/agents/issue-tracker.md`). Known gaps of M1 are listed in
+  the closing comments of #2–#15.
 - `.scratch/` (German): name ideas, discussion notes, research on Noctalia and Dux.
 
 ## Decided by the user
@@ -36,8 +43,8 @@ Status: proposed (decided by Claude, for review).
 - Inspector socket at `$XDG_RUNTIME_DIR/kachel/<pid>.sock`, JSON-RPC 2.0.
 
 ## Next
-1. M1 spec is issue #1 ("M1: Language", milestone `M1`); its tickets are sub-issues #2–#15. Next: #15.
-2. Implement the M1 tickets strictly in order.
+1. Review of the ADRs 0011–0017 by the user; merge `m1-language` into `main`.
+2. M2 (UI, services, rendering; `docs/SPEC.md` sections 9–10 and 11.2): write its spec issue and tickets.
 
 ## Open questions
 See `docs/SPEC.md` section 14.
