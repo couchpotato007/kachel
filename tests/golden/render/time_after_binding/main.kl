@@ -1,0 +1,10 @@
+import "std/time"
+
+fn sneaky(): string
+  time.after(1s, fn() () end)
+  "x"
+end
+
+component Bad()
+  Text { text = sneaky() }
+end

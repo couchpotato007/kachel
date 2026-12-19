@@ -1,0 +1,1 @@
+fake.json:1:1: error[E0010]: there is no fake for the service `niri`

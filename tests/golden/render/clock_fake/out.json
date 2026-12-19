@@ -1,0 +1,50 @@
+{
+  "size": {
+    "w": 200,
+    "h": 60
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Clock",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 200.0,
+      "h": 60.0
+    },
+    "props": {
+      "size": 32.0
+    },
+    "children": [
+      {
+        "type": "Text",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 200.0,
+          "h": 60.0
+        },
+        "props": {
+          "color": "#ebcb8bff",
+          "size": 32.0,
+          "text": "13:34:00"
+        },
+        "children": [],
+        "bindings": {
+          "size": [
+            "prop Clock.size"
+          ],
+          "text": [
+            "source time.now(1s)"
+          ]
+        }
+      }
+    ],
+    "bindings": {},
+    "path": "Clock",
+    "state": {},
+    "derived": {}
+  }
+}

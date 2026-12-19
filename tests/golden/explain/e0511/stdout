@@ -1,0 +1,16 @@
+E0511: `time.now` needs a positive interval, found 0ms
+
+`time.now(interval)` is a source of the current time that changes every `interval` (SPEC 9.1). An interval of zero or
+less never changes, so the call panics when it is made. The panic is reported like any other (exit code 101).
+
+Wrong: the interval is zero.
+
+    pub fn main()
+      print(time.format(time.now(0ms), "%H"))
+    end
+
+Corrected: use an interval of at least a millisecond.
+
+    pub fn main()
+      print(time.format(time.now(1s), "%H"))
+    end

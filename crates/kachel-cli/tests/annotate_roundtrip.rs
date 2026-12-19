@@ -101,7 +101,10 @@ fn round_trip(case: &Path) -> Vec<String> {
         ));
     }
 
-    let run = kachel(&work, &["run", &target]);
+    // The case's own command runs the program, so that its flags (such as `--fake time=FILE`) apply as in the golden run.
+    let run_cmd = fs::read_to_string(case.join("cmd")).expect("a case has a cmd file");
+    let run_words: Vec<&str> = run_cmd.split_whitespace().collect();
+    let run = kachel(&work, &run_words);
     let want_out = expected(case, "stdout", "");
     let want_exit: i32 = expected(case, "exit", "0").trim().parse().expect("a numeric exit file");
     let got_out = String::from_utf8_lossy(&run.stdout).into_owned();
