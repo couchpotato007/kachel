@@ -10,10 +10,20 @@ use std::process::Command;
 
 const GOLDEN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
 
-/// Applied to stdout and stderr before comparing, on both sides. Identity for now; later tickets
-/// use it to mask volatile values such as durations.
+/// Applied to stdout and stderr before comparing, on both sides. It masks the durations of `kachel test --json`:
+/// every `"duration_ms": <number>` becomes `"duration_ms": 0`.
 fn normalize(output: &str) -> String {
-    output.to_string()
+    const KEY: &str = "\"duration_ms\": ";
+    let mut out = String::with_capacity(output.len());
+    let mut rest = output;
+    while let Some(at) = rest.find(KEY) {
+        let (head, tail) = rest.split_at(at + KEY.len());
+        out.push_str(head);
+        out.push('0');
+        rest = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The actual result of one case.

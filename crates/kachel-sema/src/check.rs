@@ -667,6 +667,17 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     for scc in strongly_connected(&c.refs) {
         c.check_scc(&scc);
     }
+    // Test blocks come last: nothing refers to them, and they see the generalised items of the package.
+    let mut test_names: Vec<(&str, usize, Range<usize>)> = Vec::new();
+    for (f, ast) in input.asts.iter().enumerate() {
+        for test in &ast.tests {
+            match test_names.iter().find(|(name, _, _)| *name == test.name.as_str()) {
+                Some((_, first_file, first)) => c.duplicate_test(test, *first_file, first.clone(), f),
+                None => test_names.push((test.name.as_str(), f, test.name_span.clone())),
+            }
+            c.check_test(f, test);
+        }
+    }
     let init_order: Vec<usize> = c.order_inits().into_iter().map(|i| input.base + i).collect();
     let types = c
         .types
@@ -1846,6 +1857,54 @@ impl<'a> Checker<'a> {
                 origin,
                 desc: value_desc(&l.value),
             },
+        );
+    }
+
+    /// A `test` block (SPEC 4) is checked like a function body that returns `()`. Its unresolved `num` variables
+    /// default to `int`, and any other ambiguity is E0317, as in `main` (SPEC 6.5). It has no return type, so `try`
+    /// does not apply to it (E0322).
+    fn check_test(&mut self, file: usize, test: &TestItem) {
+        self.cur_file = file;
+        self.scopes.clear();
+        self.ret = None;
+        self.ann_scope.clear();
+        self.cur_where = None;
+        self.level = 1;
+        let before = self.subst.len();
+        let body = self.block(&test.body);
+        self.unify(
+            &Ty::Unit,
+            &body,
+            &Reason {
+                span: test.body.span.clone(),
+                origin: None,
+                desc: "this body",
+            },
+        );
+        self.level = 0;
+        self.scopes.clear();
+        self.default_nums_from(before);
+        // As for `main`: an ambiguity after another error would be a consequence of it.
+        if self.diags.is_empty() {
+            self.check_ambiguous(before, test.name_span.clone());
+        }
+    }
+
+    /// E0202 for a test whose name is already the name of an earlier test of the package (possibly in another
+    /// file, which the label then names).
+    fn duplicate_test(&mut self, test: &TestItem, first_file: usize, first: Range<usize>, file: usize) {
+        self.cur_file = file;
+        self.push_marks(
+            "E0202",
+            format!("test \"{}\" is already defined", test.name),
+            test.name_span.clone(),
+            vec![Mark {
+                loc: Loc::Own(first_file),
+                span: first,
+                msg: "first defined here".into(),
+            }],
+            vec![],
+            vec![],
         );
     }
 

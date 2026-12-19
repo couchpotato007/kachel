@@ -114,6 +114,7 @@ impl<'a> Parser<'a> {
     fn file(&mut self) -> (File, Vec<SyntaxError>) {
         let mut imports = Vec::new();
         let mut items = Vec::new();
+        let mut tests = Vec::new();
         let mut errors = Vec::new();
         while !self.at_eof() {
             let start = self.pos;
@@ -121,6 +122,16 @@ impl<'a> Parser<'a> {
             if self.at_kw("import") {
                 match self.import() {
                     Ok(import) => imports.push(import),
+                    Err(e) => {
+                        errors.push(e);
+                        self.recover(open0, start);
+                    }
+                }
+                continue;
+            }
+            if self.at_kw("test") {
+                match self.test_item() {
+                    Ok(test) => tests.push(test),
                     Err(e) => {
                         errors.push(e);
                         self.recover(open0, start);
@@ -136,7 +147,30 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        (File { imports, items }, errors)
+        (File { imports, items, tests }, errors)
+    }
+
+    /// `test "name" block end`. The body is not a function: `return` and `var` are not allowed in it.
+    fn test_item(&mut self) -> PResult<TestItem> {
+        let start = self.bump().span.start;
+        let tok = self.peek().clone();
+        if !matches!(tok.kind, Kind::Str) {
+            return Err(self.unexpected("a plain string with the name of the test"));
+        }
+        self.bump();
+        let name = unescape(self.piece_text(&tok.span));
+        self.open += 1;
+        self.in_fn = false;
+        self.loop_depth = 0;
+        let body = self.block()?;
+        let end = self.expect_kw("end")?;
+        self.open -= 1;
+        Ok(TestItem {
+            name,
+            name_span: tok.span,
+            body,
+            span: start..end.end,
+        })
     }
 
     /// `import "path" [as name]`

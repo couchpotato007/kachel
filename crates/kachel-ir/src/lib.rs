@@ -28,6 +28,17 @@ pub struct Program {
     pub main: Option<FnId>,
     /// The enums of the program. A variant value names its enum by the index here.
     pub enums: Vec<EnumDef>,
+    /// The `test` blocks of all packages, in package order, then file, then position (SPEC 11.1).
+    pub tests: Vec<Test>,
+}
+
+/// One `test` block: its name, its location, and the function that runs its body (no parameters).
+#[derive(Debug, Clone)]
+pub struct Test {
+    pub name: String,
+    pub file: String,
+    pub span: Span,
+    pub function: FnId,
 }
 
 /// An enum of the program: its name and its variants by tag, with the number of payload fields of each.

@@ -13,6 +13,21 @@ pub struct File {
     /// The `import` declarations of the file, in source order.
     pub imports: Vec<Import>,
     pub items: Vec<Item>,
+    /// The `test` blocks of the file, in source order (SPEC 4). They are not items: nothing refers to them.
+    pub tests: Vec<TestItem>,
+}
+
+/// `test "name" block end` (SPEC 4): a block that `kachel test` runs. Its body is checked like a function body that
+/// returns `()`, and `return` and `var` are not allowed in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestItem {
+    /// The name with escapes decoded.
+    pub name: String,
+    /// The span of the string literal with the name.
+    pub name_span: Range<usize>,
+    pub body: Block,
+    /// From the `test` keyword to the `end`.
+    pub span: Range<usize>,
 }
 
 /// `import "path" [as name]`. The package is bound under the last segment of `path`, or under `alias`.

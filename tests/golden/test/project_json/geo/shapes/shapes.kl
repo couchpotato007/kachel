@@ -1,0 +1,11 @@
+pub fn area(w: int): int
+  w * 2
+end
+
+test "area"
+  assert(area(2) == 4)
+end
+
+test "fails"
+  assert(area(2) == 5)
+end

@@ -20,6 +20,7 @@ pub fn lower(analysis: &Analysis) -> Program {
         inits: Vec::new(),
         main: None,
         enums: Vec::new(),
+        tests: Vec::new(),
     };
     for _ in 0..analysis.item_count {
         program.functions.push(placeholder(""));
@@ -190,6 +191,30 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
     for intrinsic in &pkg.intrinsics {
         program.functions[intrinsic.global] = intrinsic_function(pkg, intrinsic);
     }
+    for file in &pkg.files {
+        for test in &file.file.tests {
+            let function = program.functions.len();
+            program.functions.push(placeholder(&file.path));
+            let lowerer = Lowerer {
+                path: &file.path,
+                text: &file.text,
+                model: &pkg.model,
+                global_of,
+                enums,
+                ctxs: vec![FrameCtx::default()],
+                functions: &mut program.functions,
+            };
+            let mut body = lowerer.test_body(test);
+            body.name = qualified(&pkg.name, &body.name);
+            program.functions[function] = body;
+            program.tests.push(crate::Test {
+                name: test.name.clone(),
+                file: file.path.clone(),
+                span: span_of(&file.text, test.span.clone()),
+                function,
+            });
+        }
+    }
 }
 
 /// The function of an intrinsic: one parameter per parameter of its signature, each passed on to the
@@ -283,6 +308,20 @@ impl<'a> Lowerer<'a> {
             name: f.name.name.clone(),
             file: self.path.to_string(),
             params: f.params.len(),
+            slots: ctx.next_slot,
+            captures: Vec::new(),
+            body,
+        }
+    }
+
+    /// The function of a `test` block: no parameters, and the body is its value (checked to be `()`).
+    fn test_body(mut self, test: &kachel_syntax::ast::TestItem) -> Function {
+        let body = self.block(&test.body);
+        let ctx = self.ctxs.pop().expect("one frame per test");
+        Function {
+            name: format!("test \"{}\"", test.name),
+            file: self.path.to_string(),
+            params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
             body,

@@ -1,0 +1,9 @@
+import "geo/shapes"
+
+test "root sees shapes"
+  assert(shapes.area(3) == 6)
+end
+
+test "area"
+  assert(shapes.area(1) == 2)
+end
