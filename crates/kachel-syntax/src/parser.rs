@@ -190,7 +190,9 @@ impl<'a> Parser<'a> {
             Kind::Ident => {
                 let kind = match self.text(&tok.span) {
                     "int" => TypeKind::Int,
+                    "float" => TypeKind::Float,
                     "bool" => TypeKind::Bool,
+                    "string" => TypeKind::String,
                     _ => return Err(self.unexpected("type")),
                 };
                 self.bump();
@@ -325,7 +327,7 @@ impl<'a> Parser<'a> {
 
     /// Non-associative: `a < b < c` leaves the second `<` for the caller, which reports it.
     fn cmp_expr(&mut self) -> PResult<Expr> {
-        let lhs = self.add_expr()?;
+        let lhs = self.cat_expr()?;
         let op = match self.kind() {
             Kind::Punct("==") => BinOp::Eq,
             Kind::Punct("!=") => BinOp::Ne,
@@ -336,8 +338,19 @@ impl<'a> Parser<'a> {
             _ => return Ok(lhs),
         };
         let op_span = self.bump().span;
-        let rhs = self.add_expr()?;
+        let rhs = self.cat_expr()?;
         Ok(self.binary(op, op_span, lhs, rhs))
+    }
+
+    /// `..` is string concatenation, right-associative, below the arithmetic operators.
+    fn cat_expr(&mut self) -> PResult<Expr> {
+        let lhs = self.add_expr()?;
+        if self.at_punct("..") {
+            let op_span = self.bump().span;
+            let rhs = self.cat_expr()?;
+            return Ok(self.binary(BinOp::Concat, op_span, lhs, rhs));
+        }
+        Ok(lhs)
     }
 
     fn add_expr(&mut self) -> PResult<Expr> {
@@ -433,6 +446,17 @@ impl<'a> Parser<'a> {
             Kind::Int => {
                 self.bump();
                 ExprKind::Int(int_value(self.text(&tok.span)).unwrap_or(0))
+            }
+            Kind::Float => {
+                self.bump();
+                let text = self.text(&tok.span).replace('_', "");
+                ExprKind::Float(text.parse().unwrap_or(0.0))
+            }
+            Kind::Str => {
+                self.bump();
+                // Escapes and interpolation come with the next string slice.
+                let inner = &self.text(&tok.span)[1..tok.span.len() - 1];
+                ExprKind::Str(inner.to_string())
             }
             Kind::Ident => {
                 self.bump();

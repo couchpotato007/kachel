@@ -267,6 +267,29 @@ Corrected: call a function.
 ",
     },
     CodeInfo {
+        code: "E0310",
+        title: "type does not support operator",
+        explain: "\
+E0310: T does not support OP
+
+The arithmetic operators `+ - * / %` and unary `-` work on `int` and `float`, and on no other type.
+The message names the type of the operand and the operator. For `string`, `+` does not join strings:
+use `..` for that.
+
+Wrong: `+` on two strings.
+
+    pub fn main()
+      print(\"a\" + \"b\")
+    end
+
+Corrected: `..` concatenates strings.
+
+    pub fn main()
+      print(\"a\" .. \"b\")
+    end
+",
+    },
+    CodeInfo {
         code: "E0501",
         title: "integer overflow",
         explain: "\

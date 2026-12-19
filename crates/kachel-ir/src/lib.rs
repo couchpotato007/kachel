@@ -3,6 +3,8 @@
 mod interp;
 mod lower;
 
+use std::rc::Rc;
+
 pub use interp::{run, Frame, Panic, Value};
 pub use kachel_sema::{Builtin, Ty};
 pub use kachel_syntax::ast::BinOp;
@@ -46,6 +48,8 @@ pub struct Expr {
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     Int(i64),
+    Float(f64),
+    Str(Rc<str>),
     Bool(bool),
     Unit,
     Local(usize),

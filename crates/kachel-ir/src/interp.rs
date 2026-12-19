@@ -5,11 +5,14 @@ use crate::{BinOp, Builtin, Expr, ExprKind, FnId, Program, Stmt};
 use kachel_diag::Span;
 use serde::Serialize;
 use std::io::Write;
+use std::rc::Rc;
 
 /// A runtime value. Functions and builtins are referred to by id, so nothing here is heap-allocated yet.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Int(i64),
+    Float(f64),
+    Str(Rc<str>),
     Bool(bool),
     Unit,
     Function(FnId),
@@ -116,13 +119,6 @@ impl<'a> Machine<'a> {
         })
     }
 
-    fn int(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<i64, Flow> {
-        match self.eval(e, locals)? {
-            Value::Int(n) => Ok(n),
-            other => unreachable!("sema checks that an int is expected, found {other:?}"),
-        }
-    }
-
     fn bool(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<bool, Flow> {
         match self.eval(e, locals)? {
             Value::Bool(b) => Ok(b),
@@ -133,6 +129,8 @@ impl<'a> Machine<'a> {
     fn eval(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
         Ok(match &e.kind {
             ExprKind::Int(n) => Value::Int(*n),
+            ExprKind::Float(x) => Value::Float(*x),
+            ExprKind::Str(s) => Value::Str(s.clone()),
             ExprKind::Bool(b) => Value::Bool(*b),
             ExprKind::Unit => Value::Unit,
             ExprKind::Local(slot) => locals[*slot].clone(),
@@ -160,13 +158,14 @@ impl<'a> Machine<'a> {
                     other => unreachable!("sema checks that callees are functions, found {other:?}"),
                 }
             }
-            ExprKind::Neg(x) => {
-                let n = self.int(x, locals)?;
-                match n.checked_neg() {
+            ExprKind::Neg(x) => match self.eval(x, locals)? {
+                Value::Int(n) => match n.checked_neg() {
                     Some(v) => Value::Int(v),
                     None => return Err(self.fail("E0501", "integer overflow", e.span.clone())),
-                }
-            }
+                },
+                Value::Float(f) => Value::Float(-f),
+                other => unreachable!("sema checks that a number is negated, found {other:?}"),
+            },
             ExprKind::Not(x) => Value::Bool(!self.bool(x, locals)?),
             ExprKind::Binary { op, lhs, rhs } => match op {
                 BinOp::And => Value::Bool(self.bool(lhs, locals)? && self.bool(rhs, locals)?),
@@ -178,8 +177,8 @@ impl<'a> Machine<'a> {
                     Value::Bool(if *op == BinOp::Eq { same } else { !same })
                 }
                 _ => {
-                    let l = self.int(lhs, locals)?;
-                    let r = self.int(rhs, locals)?;
+                    let l = self.eval(lhs, locals)?;
+                    let r = self.eval(rhs, locals)?;
                     self.arith(*op, l, r, &e.span)?
                 }
             },
@@ -214,8 +213,51 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// Integer operators other than the comparisons' operands being checked by sema.
-    fn arith(&self, op: BinOp, l: i64, r: i64, span: &Span) -> Result<Value, Flow> {
+    /// A binary operator other than `and` and `or`. Sema has checked the operand types, so the
+    /// values are of one kind: two ints, two floats, or (for `==`) any two values of one type.
+    fn arith(&self, op: BinOp, lv: Value, rv: Value, span: &Span) -> Result<Value, Flow> {
+        match (&lv, &rv) {
+            (Value::Float(l), Value::Float(r)) => {
+                let (l, r) = (*l, *r);
+                return Ok(match op {
+                    BinOp::Add => Value::Float(l + r),
+                    BinOp::Sub => Value::Float(l - r),
+                    BinOp::Mul => Value::Float(l * r),
+                    BinOp::Div => Value::Float(l / r),
+                    BinOp::Rem => Value::Float(l % r),
+                    BinOp::Lt => Value::Bool(l < r),
+                    BinOp::Le => Value::Bool(l <= r),
+                    BinOp::Gt => Value::Bool(l > r),
+                    BinOp::Ge => Value::Bool(l >= r),
+                    BinOp::Eq => Value::Bool(l == r),
+                    BinOp::Ne => Value::Bool(l != r),
+                    _ => unreachable!("sema rejects this operator on float"),
+                });
+            }
+            (Value::Str(l), Value::Str(r)) => {
+                return Ok(match op {
+                    BinOp::Concat => Value::Str(format!("{l}{r}").into()),
+                    BinOp::Lt => Value::Bool(l < r),
+                    BinOp::Le => Value::Bool(l <= r),
+                    BinOp::Gt => Value::Bool(l > r),
+                    BinOp::Ge => Value::Bool(l >= r),
+                    BinOp::Eq => Value::Bool(l == r),
+                    BinOp::Ne => Value::Bool(l != r),
+                    _ => unreachable!("sema rejects this operator on string"),
+                });
+            }
+            (Value::Int(_), Value::Int(_)) => {}
+            _ => {
+                return Ok(match op {
+                    BinOp::Eq => Value::Bool(lv == rv),
+                    BinOp::Ne => Value::Bool(lv != rv),
+                    _ => unreachable!("sema rejects this operator on {lv:?}"),
+                })
+            }
+        }
+        let (Value::Int(l), Value::Int(r)) = (lv, rv) else {
+            unreachable!("both operands are ints here")
+        };
         let checked = |v: Option<i64>| match v {
             Some(n) => Ok(Value::Int(n)),
             None => Err(self.fail("E0501", "integer overflow", span.clone())),
@@ -241,8 +283,8 @@ impl<'a> Machine<'a> {
             BinOp::Le => Ok(Value::Bool(l <= r)),
             BinOp::Gt => Ok(Value::Bool(l > r)),
             BinOp::Ge => Ok(Value::Bool(l >= r)),
-            BinOp::Eq | BinOp::Ne | BinOp::And | BinOp::Or => {
-                unreachable!("handled by the caller")
+            BinOp::Eq | BinOp::Ne | BinOp::And | BinOp::Or | BinOp::Concat => {
+                unreachable!("handled by the caller or not defined on int")
             }
         }
     }
@@ -250,6 +292,8 @@ impl<'a> Machine<'a> {
     fn show(&self, v: &Value) -> String {
         match v {
             Value::Int(n) => n.to_string(),
+            Value::Float(x) => format!("{x:?}"),
+            Value::Str(s) => s.to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Unit => "()".to_string(),
             Value::Function(id) => format!("<fn {}>", self.program.functions[*id].name),

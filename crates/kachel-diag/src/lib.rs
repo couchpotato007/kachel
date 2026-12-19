@@ -163,6 +163,9 @@ pub fn report_to_text(report: &Report) -> String {
         for note in &d.notes {
             out.push_str(&format!("  note: {note}\n"));
         }
+        for fix in &d.fixes {
+            out.push_str(&format!("  fix: {}\n", fix.message));
+        }
     }
     out
 }

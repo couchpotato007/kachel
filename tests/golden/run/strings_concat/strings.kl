@@ -1,0 +1,11 @@
+-- `..` concatenates strings, right-associative; comparisons work on strings
+pub fn main()
+  let name = "kachel"
+  print("hello " .. name)
+  print("a" .. "b" .. "c")
+  print("abc" == "abc")
+  print("abc" != "abd")
+  print("abc" < "abd")
+  print("" .. "")
+  print(1.5 == 1.5)
+end

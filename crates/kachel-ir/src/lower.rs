@@ -179,6 +179,8 @@ impl<'a> Lowerer<'a> {
         let span = self.span(&e.span);
         let kind = match &e.kind {
             AKind::Int(n) => ExprKind::Int(*n),
+            AKind::Float(x) => ExprKind::Float(*x),
+            AKind::Str(s) => ExprKind::Str(s.as_str().into()),
             AKind::Bool(b) => ExprKind::Bool(*b),
             AKind::Unit => ExprKind::Unit,
             AKind::Name(_) => match self.file.model.res[e.id.0 as usize].clone() {

@@ -1,0 +1,13 @@
+-- float arithmetic is IEEE 754; print shows the shortest form with a point
+pub fn main()
+  let x = 1.5
+  print(x * 2.0)
+  print(0.1 + 0.2)
+  print(1e-7)
+  print(7.0 / 2.0)
+  print(-x)
+  print(7.5 % 2.0)
+  print(1.0 / 0.0)
+  print(-1.0 / 0.0)
+  print(0.0 / 0.0)
+end

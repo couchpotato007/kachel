@@ -5,7 +5,9 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ty {
     Int,
+    Float,
     Bool,
+    Str,
     Unit,
     Fn(Vec<Ty>, Box<Ty>),
     Var(u32),
@@ -15,6 +17,8 @@ impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Ty::Int => write!(f, "int"),
+            Ty::Float => write!(f, "float"),
+            Ty::Str => write!(f, "string"),
             Ty::Bool => write!(f, "bool"),
             Ty::Unit => write!(f, "()"),
             Ty::Fn(params, ret) => {

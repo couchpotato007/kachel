@@ -3,7 +3,7 @@
 
 use crate::types::Ty;
 use crate::{diagnostic, Builtin, Model, Res};
-use kachel_diag::Diagnostic;
+use kachel_diag::{span_of, Diagnostic, Edit, Fix};
 use kachel_syntax::ast::*;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -19,10 +19,48 @@ fn reason(span: Range<usize>) -> Reason {
     Reason { span, origin: None }
 }
 
+/// A constraint on a type variable (SPEC 6.5). The set is closed; only `num` exists so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Constraint {
+    Num,
+}
+
+impl Constraint {
+    /// Whether the concrete type `t` satisfies the constraint.
+    fn holds(self, t: &Ty) -> bool {
+        match self {
+            Constraint::Num => matches!(t, Ty::Int | Ty::Float),
+        }
+    }
+}
+
+/// A constraint a type variable carries, with the operator that asked for it (for the message).
+#[derive(Debug, Clone)]
+struct Need {
+    constraint: Constraint,
+    op: &'static str,
+    op_span: Range<usize>,
+}
+
+/// Why a unification failed: the types clash, or a constraint of a variable is not satisfied.
+enum Clash {
+    Mismatch,
+    Unsatisfied(Need, Ty),
+}
+
+/// The check that an operand of a comparison has to pass once all types are known.
+#[derive(Clone, Copy)]
+enum Compare {
+    Eq,
+    Ord,
+}
+
 fn ty_of(t: &TypeExpr) -> Ty {
     match t.kind {
         TypeKind::Int => Ty::Int,
+        TypeKind::Float => Ty::Float,
         TypeKind::Bool => Ty::Bool,
+        TypeKind::String => Ty::Str,
         TypeKind::Unit => Ty::Unit,
     }
 }
@@ -37,6 +75,17 @@ fn name_span(item: &Item) -> Range<usize> {
     }
 }
 
+fn op_text(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Rem => "%",
+        _ => unreachable!("only arithmetic operators need a constraint"),
+    }
+}
+
 pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize) -> (Vec<Diagnostic>, Model) {
     let mut c = Checker {
         path,
@@ -45,6 +94,7 @@ pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize)
         types: vec![None; node_count],
         res: vec![None; node_count],
         subst: Vec::new(),
+        cons: Vec::new(),
         diags: Vec::new(),
         top: HashMap::new(),
         item_tys: Vec::new(),
@@ -52,7 +102,8 @@ pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize)
         scopes: Vec::new(),
         ret: None,
         current_let: None,
-        eq_operands: Vec::new(),
+        operands: Vec::new(),
+        int_lits: Vec::new(),
     };
     c.collect_items();
     for (i, item) in file.items.iter().enumerate() {
@@ -61,7 +112,8 @@ pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize)
             Item::Let(l) => c.check_let(i, l),
         }
     }
-    c.check_eq_operands();
+    c.default_nums();
+    c.check_operands();
     let types = c
         .types
         .iter()
@@ -83,6 +135,8 @@ struct Checker<'a> {
     res: Vec<Option<Res>>,
     /// Union-find style substitution: `subst[v]` is the binding of variable `v`.
     subst: Vec<Option<Ty>>,
+    /// The constraints of each variable. Only roots (unbound variables) carry them.
+    cons: Vec<Vec<Need>>,
     diags: Vec<Diagnostic>,
     /// Top-level names to item index.
     top: HashMap<String, usize>,
@@ -96,8 +150,10 @@ struct Checker<'a> {
     ret: Option<(Ty, Option<Range<usize>>)>,
     /// The index of the top-level `let` being checked, if any.
     current_let: Option<usize>,
-    /// Operands of `==` and `!=`, which must end up `int` or `bool`.
-    eq_operands: Vec<(Range<usize>, Ty)>,
+    /// Operands of comparisons, checked once all types are known.
+    operands: Vec<(Range<usize>, Ty, Compare)>,
+    /// The spans of all integer literals, so that a mismatch can offer `1.0` as a fix.
+    int_lits: Vec<Range<usize>>,
 }
 
 impl<'a> Checker<'a> {
@@ -259,26 +315,47 @@ impl<'a> Checker<'a> {
 
     fn expr(&mut self, e: &Expr) -> Ty {
         let ty = match &e.kind {
-            ExprKind::Int(_) => Ty::Int,
+            ExprKind::Int(_) => {
+                self.int_lits.push(e.span.clone());
+                Ty::Int
+            }
+            ExprKind::Float(_) => Ty::Float,
+            ExprKind::Str(_) => Ty::Str,
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Unit => Ty::Unit,
             ExprKind::Name(name) => self.name(e, name),
             ExprKind::Call { callee, args } => self.call(e, callee, args),
             ExprKind::Unary { op, op_span, operand } => {
                 let t = self.expr(operand);
-                let (want, what) = match op {
-                    UnOp::Neg => (Ty::Int, "this operator"),
-                    UnOp::Not => (Ty::Bool, "this operator"),
-                };
-                self.unify(
-                    &want,
-                    &t,
-                    &Reason {
-                        span: operand.span.clone(),
-                        origin: Some((op_span.clone(), what)),
-                    },
-                );
-                want
+                match op {
+                    UnOp::Neg => {
+                        let a = self.fresh_need(Need {
+                            constraint: Constraint::Num,
+                            op: "-",
+                            op_span: op_span.clone(),
+                        });
+                        self.unify(
+                            &a,
+                            &t,
+                            &Reason {
+                                span: operand.span.clone(),
+                                origin: Some((op_span.clone(), "this operator")),
+                            },
+                        );
+                        a
+                    }
+                    UnOp::Not => {
+                        self.unify(
+                            &Ty::Bool,
+                            &t,
+                            &Reason {
+                                span: operand.span.clone(),
+                                origin: Some((op_span.clone(), "this operator")),
+                            },
+                        );
+                        Ty::Bool
+                    }
+                }
             }
             ExprKind::Binary { op, op_span, lhs, rhs } => self.binary(*op, op_span, lhs, rhs),
             ExprKind::If { kw_span, cond, then, els } => {
@@ -401,17 +478,54 @@ impl<'a> Checker<'a> {
     fn binary(&mut self, op: BinOp, op_span: &Range<usize>, lhs: &Expr, rhs: &Expr) -> Ty {
         let lt = self.expr(lhs);
         let rt = self.expr(rhs);
-        let op_origin = Some((op_span.clone(), "this operator"));
         match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                self.int_operands(&lt, &rt, lhs, rhs, op_origin);
-                Ty::Int
+            BinOp::Concat => {
+                let origin = Some((op_span.clone(), "this operator"));
+                self.unify(
+                    &Ty::Str,
+                    &lt,
+                    &Reason {
+                        span: lhs.span.clone(),
+                        origin: origin.clone(),
+                    },
+                );
+                self.unify(
+                    &Ty::Str,
+                    &rt,
+                    &Reason {
+                        span: rhs.span.clone(),
+                        origin,
+                    },
+                );
+                Ty::Str
             }
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                self.int_operands(&lt, &rt, lhs, rhs, op_origin);
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                let need = Need {
+                    constraint: Constraint::Num,
+                    op: op_text(op),
+                    op_span: op_span.clone(),
+                };
+                self.numeric(need, lhs, rhs, &lt, &rt)
+            }
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
+                self.unify(
+                    &lt,
+                    &rt,
+                    &Reason {
+                        span: rhs.span.clone(),
+                        origin: Some((lhs.span.clone(), "this operand")),
+                    },
+                );
+                let kind = if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    Compare::Eq
+                } else {
+                    Compare::Ord
+                };
+                self.operands.push((lhs.span.clone(), lt, kind));
                 Ty::Bool
             }
             BinOp::And | BinOp::Or => {
+                let op_origin = Some((op_span.clone(), "this operator"));
                 self.unify(
                     &Ty::Bool,
                     &lt,
@@ -430,45 +544,34 @@ impl<'a> Checker<'a> {
                 );
                 Ty::Bool
             }
-            BinOp::Eq | BinOp::Ne => {
-                self.unify(
-                    &lt,
-                    &rt,
-                    &Reason {
-                        span: rhs.span.clone(),
-                        origin: Some((lhs.span.clone(), "this operand")),
-                    },
-                );
-                self.eq_operands.push((lhs.span.clone(), lt));
-                Ty::Bool
-            }
         }
     }
 
-    fn int_operands(
-        &mut self,
-        lt: &Ty,
-        rt: &Ty,
-        lhs: &Expr,
-        rhs: &Expr,
-        origin: Option<(Range<usize>, &'static str)>,
-    ) {
+    /// An arithmetic operator: both operands and the result have one type that satisfies `num`.
+    /// The right operand is not checked if the left one already failed, to avoid a second error.
+    fn numeric(&mut self, need: Need, lhs: &Expr, rhs: &Expr, lt: &Ty, rt: &Ty) -> Ty {
+        let op_span = need.op_span.clone();
+        let result = self.fresh_need(need);
+        let before = self.diags.len();
         self.unify(
-            &Ty::Int,
+            &result,
             lt,
             &Reason {
                 span: lhs.span.clone(),
-                origin: origin.clone(),
+                origin: Some((op_span, "this operator")),
             },
         );
-        self.unify(
-            &Ty::Int,
-            rt,
-            &Reason {
-                span: rhs.span.clone(),
-                origin,
-            },
-        );
+        if self.diags.len() == before {
+            self.unify(
+                &result,
+                rt,
+                &Reason {
+                    span: rhs.span.clone(),
+                    origin: Some((lhs.span.clone(), "this operand")),
+                },
+            );
+        }
+        result
     }
 
     fn if_expr(&mut self, kw: &Range<usize>, cond: &Expr, then: &Block, els: Option<&Expr>) -> Ty {
@@ -509,16 +612,30 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_eq_operands(&mut self) {
-        for (span, ty) in std::mem::take(&mut self.eq_operands) {
-            match self.zonk(&ty) {
-                Ty::Int | Ty::Bool | Ty::Var(_) => {}
-                other => self.error(
-                    "E0301",
-                    format!("expected int or bool, found {other}"),
-                    span,
-                    vec![],
+    /// Gives every still unbound variable that carries `num` the type `int` (SPEC 6.5).
+    fn default_nums(&mut self) {
+        for v in 0..self.subst.len() {
+            if self.subst[v].is_none() && self.cons[v].iter().any(|n| n.constraint == Constraint::Num) {
+                self.subst[v] = Some(Ty::Int);
+            }
+        }
+    }
+
+    fn check_operands(&mut self) {
+        for (span, ty, kind) in std::mem::take(&mut self.operands) {
+            let t = self.zonk(&ty);
+            let (ok, expected) = match kind {
+                Compare::Eq => (
+                    matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Var(_)),
+                    "int, float, string, bool or (), found",
                 ),
+                Compare::Ord => (
+                    matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Var(_)),
+                    "int, float or string, found",
+                ),
+            };
+            if !ok {
+                self.error("E0301", format!("expected {expected} {t}"), span, vec![]);
             }
         }
     }
@@ -527,7 +644,17 @@ impl<'a> Checker<'a> {
 
     fn fresh(&mut self) -> Ty {
         self.subst.push(None);
+        self.cons.push(Vec::new());
         Ty::Var((self.subst.len() - 1) as u32)
+    }
+
+    /// A fresh variable that carries one constraint.
+    fn fresh_need(&mut self, need: Need) -> Ty {
+        let t = self.fresh();
+        if let Ty::Var(v) = t {
+            self.cons[v as usize].push(need);
+        }
+        t
     }
 
     /// Follows variable bindings at the top level only.
@@ -564,49 +691,134 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn try_unify(&mut self, a: &Ty, b: &Ty) -> bool {
+    fn try_unify(&mut self, a: &Ty, b: &Ty) -> Result<(), Clash> {
         let a = self.shallow(a);
         let b = self.shallow(b);
         match (&a, &b) {
-            (Ty::Var(x), Ty::Var(y)) if x == y => true,
+            (Ty::Var(x), Ty::Var(y)) if x == y => Ok(()),
             (Ty::Var(x), _) => self.bind(*x, &b),
             (_, Ty::Var(y)) => self.bind(*y, &a),
-            (Ty::Int, Ty::Int) | (Ty::Bool, Ty::Bool) | (Ty::Unit, Ty::Unit) => true,
+            (Ty::Int, Ty::Int)
+            | (Ty::Float, Ty::Float)
+            | (Ty::Str, Ty::Str)
+            | (Ty::Bool, Ty::Bool)
+            | (Ty::Unit, Ty::Unit) => Ok(()),
             (Ty::Fn(ps, r), Ty::Fn(qs, s)) if ps.len() == qs.len() => {
-                ps.iter().zip(qs.iter()).all(|(p, q)| self.try_unify(p, q)) && self.try_unify(r, s)
+                for (p, q) in ps.iter().zip(qs.iter()) {
+                    self.try_unify(p, q)?;
+                }
+                self.try_unify(r, s)
             }
-            _ => false,
+            _ => Err(Clash::Mismatch),
         }
     }
 
-    fn bind(&mut self, v: u32, t: &Ty) -> bool {
+    /// Binds the root variable `v` to `t` (shallow). Constraints move to a variable, or are checked
+    /// against a concrete type. The binding is made even when a constraint fails, so that one
+    /// mistake is reported once.
+    fn bind(&mut self, v: u32, t: &Ty) -> Result<(), Clash> {
         if self.occurs(v, t) {
-            return false;
+            return Err(Clash::Mismatch);
         }
+        let needs = std::mem::take(&mut self.cons[v as usize]);
         self.subst[v as usize] = Some(t.clone());
-        true
+        match t {
+            Ty::Var(w) => {
+                self.cons[*w as usize].extend(needs);
+                Ok(())
+            }
+            _ => match needs.into_iter().find(|n| !n.constraint.holds(t)) {
+                Some(need) => Err(Clash::Unsatisfied(need, t.clone())),
+                None => Ok(()),
+            },
+        }
     }
 
-    /// Unifies the expected type with the found one, reporting E0301 at the reason's span on failure.
+    /// Unifies the expected type with the found one, reporting the failure at the reason's span.
     fn unify(&mut self, expected: &Ty, found: &Ty, reason: &Reason) {
-        if self.try_unify(expected, found) {
-            return;
+        match self.try_unify(expected, found) {
+            Ok(()) => {}
+            Err(Clash::Unsatisfied(need, t)) => self.report_unsatisfied(&need, &t, reason.span.clone()),
+            Err(Clash::Mismatch) => self.report_mismatch(expected, found, reason),
         }
+    }
+
+    /// `T does not support OP` (E0310). For `string` with `+` the fix is `..`.
+    fn report_unsatisfied(&mut self, need: &Need, t: &Ty, span: Range<usize>) {
+        let message = format!("{t} does not support {}", need.op);
+        let (notes, fixes) = match (t, need.op) {
+            (Ty::Str, "+") => (
+                vec!["use .. to concatenate strings".to_string()],
+                vec![("replace + with ..".to_string(), need.op_span.clone(), "..".to_string())],
+            ),
+            (Ty::Str, "+=") => (
+                vec!["use `x = x .. y` to concatenate strings".to_string()],
+                vec![],
+            ),
+            _ => (vec![], vec![]),
+        };
+        self.push("E0310", message, span, vec![], notes, fixes);
+    }
+
+    fn report_mismatch(&mut self, expected: &Ty, found: &Ty, reason: &Reason) {
         let e = self.zonk(expected);
         let f = self.zonk(found);
         let labels = match &reason.origin {
             Some((span, desc)) => vec![(span.clone(), format!("{e} expected because of {desc}"))],
             None => vec![],
         };
-        self.error(
+        let mut notes = Vec::new();
+        let mut fixes = Vec::new();
+        if matches!((&e, &f), (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)) {
+            notes.push("int and float are never converted implicitly".to_string());
+            // The int side is the expected side when it is `e`, and the found side otherwise.
+            let int_side = if e == Ty::Int {
+                reason.origin.as_ref().map(|(span, _)| span.clone())
+            } else {
+                Some(reason.span.clone())
+            };
+            if let Some(span) = int_side.filter(|s| self.int_lits.contains(s)) {
+                let lit = &self.text[span.clone()];
+                fixes.push((format!("write {lit}.0"), span, format!("{lit}.0")));
+            }
+        }
+        self.push(
             "E0301",
             format!("expected {e}, found {f}"),
             reason.span.clone(),
             labels,
+            notes,
+            fixes,
         );
     }
 
     fn error(&mut self, code: &'static str, message: String, span: Range<usize>, labels: Vec<(Range<usize>, String)>) {
-        self.diags.push(diagnostic(self.path, self.text, code, message, span, labels));
+        self.push(code, message, span, labels, vec![], vec![]);
+    }
+
+    /// Records a diagnostic. A fix is given as (message, span to replace, new text).
+    fn push(
+        &mut self,
+        code: &'static str,
+        message: String,
+        span: Range<usize>,
+        labels: Vec<(Range<usize>, String)>,
+        notes: Vec<String>,
+        fixes: Vec<(String, Range<usize>, String)>,
+    ) {
+        let mut d = diagnostic(self.path, self.text, code, message, span, labels);
+        d.notes = notes;
+        d.fixes = fixes
+            .into_iter()
+            .map(|(message, range, text)| Fix {
+                message,
+                edits: vec![Edit {
+                    file: self.path.to_string(),
+                    span: span_of(self.text, range),
+                    text,
+                }],
+            })
+            .collect();
+        self.diags.push(d);
     }
 }

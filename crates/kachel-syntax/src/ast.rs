@@ -8,24 +8,24 @@ use std::ops::Range;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(pub u32);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct File {
     pub items: Vec<Item>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     Fn(FnItem),
     Let(LetItem),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Ident {
     pub name: String,
     pub span: Range<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FnItem {
     pub public: bool,
     pub name: Ident,
@@ -35,7 +35,7 @@ pub struct FnItem {
     pub span: Range<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LetItem {
     pub public: bool,
     pub pattern: Pattern,
@@ -44,14 +44,14 @@ pub struct LetItem {
     pub span: Range<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Param {
     pub name: Ident,
     pub ty: Option<TypeExpr>,
     pub id: NodeId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TypeExpr {
     pub kind: TypeKind,
     pub span: Range<usize>,
@@ -61,11 +61,13 @@ pub struct TypeExpr {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeKind {
     Int,
+    Float,
     Bool,
+    String,
     Unit,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     /// `_`
     Wild { span: Range<usize> },
@@ -73,7 +75,7 @@ pub enum Pattern {
     Bind { name: Ident, id: NodeId },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Block {
     pub id: NodeId,
     pub stmts: Vec<Stmt>,
@@ -81,7 +83,7 @@ pub struct Block {
     pub span: Range<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
     Let {
         pattern: Pattern,
@@ -96,16 +98,19 @@ pub enum Stmt {
     Expr(Expr),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Expr {
     pub id: NodeId,
     pub span: Range<usize>,
     pub kind: ExprKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     Int(i64),
+    Float(f64),
+    /// A string literal without interpolation, with its escapes decoded.
+    Str(String),
     Bool(bool),
     /// `()`
     Unit,
@@ -145,6 +150,7 @@ pub enum UnOp {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
+    Concat,
     Add,
     Sub,
     Mul,

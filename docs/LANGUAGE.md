@@ -83,7 +83,7 @@ A mismatch between the expected and the found type is `E0301`. Names that do not
 
 ```kachel error=E0201,E0301
 pub fn main()
-  print(missing + true)
+  print(missing and 1)
 end
 ```
 
