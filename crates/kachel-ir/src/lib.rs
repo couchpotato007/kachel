@@ -49,7 +49,7 @@ pub struct Expr {
 pub enum ExprKind {
     Int(i64),
     Float(f64),
-    Str(Rc<str>),
+    Str(Vec<StrPart>),
     Bool(bool),
     Unit,
     Local(usize),
@@ -76,6 +76,13 @@ pub enum ExprKind {
         stmts: Vec<Stmt>,
         tail: Option<Box<Expr>>,
     },
+}
+
+/// A piece of a string value: fixed text, or a value that is shown in place.
+#[derive(Debug, Clone)]
+pub enum StrPart {
+    Text(Rc<str>),
+    Value(Expr),
 }
 
 #[derive(Debug, Clone)]

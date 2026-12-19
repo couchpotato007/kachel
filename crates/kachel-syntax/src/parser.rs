@@ -2,7 +2,7 @@
 //! error the parser skips to the next item start or to the `end` that closes the open blocks.
 
 use crate::ast::*;
-use crate::lexer::{int_value, lex, Kind, Token};
+use crate::lexer::{int_value, lex, unescape, Kind, Token};
 use crate::SyntaxError;
 use std::ops::Range;
 
@@ -292,7 +292,7 @@ impl<'a> Parser<'a> {
 
     fn can_start_expr(&self) -> bool {
         match self.kind() {
-            Kind::Int | Kind::Float | Kind::Str | Kind::Ident | Kind::Invalid => true,
+            Kind::Int | Kind::Float | Kind::Str | Kind::StrOpen | Kind::Ident | Kind::Invalid => true,
             Kind::Keyword(k) => matches!(*k, "true" | "false" | "not" | "if" | "do"),
             Kind::Punct(p) => matches!(*p, "(" | "-"),
             _ => false,
@@ -454,10 +454,9 @@ impl<'a> Parser<'a> {
             }
             Kind::Str => {
                 self.bump();
-                // Escapes and interpolation come with the next string slice.
-                let inner = &self.text(&tok.span)[1..tok.span.len() - 1];
-                ExprKind::Str(inner.to_string())
+                ExprKind::Str(vec![StrPart::Text(unescape(self.piece_text(&tok.span)))])
             }
+            Kind::StrOpen => self.interpolated_string()?,
             Kind::Ident => {
                 self.bump();
                 ExprKind::Name(self.text(&tok.span).to_string())
@@ -502,6 +501,44 @@ impl<'a> Parser<'a> {
             span: tok.span.start..self.prev_end,
             kind,
         })
+    }
+
+    /// A string with interpolations. The tokens are `StrOpen expr StrMid expr ... StrClose`; the
+    /// pieces between them are text, and the `}` that ends each expression is part of the next piece.
+    fn interpolated_string(&mut self) -> PResult<ExprKind> {
+        let mut parts = Vec::new();
+        let mut piece = self.bump();
+        loop {
+            parts.push(StrPart::Text(unescape(self.piece_text(&piece.span))));
+            if piece.kind == Kind::StrClose {
+                break;
+            }
+            let e = self.expr()?;
+            parts.push(StrPart::Expr(e));
+            let next = self.peek().clone();
+            match next.kind {
+                Kind::StrMid | Kind::StrClose => piece = self.bump(),
+                // The lexer already reported the unterminated string.
+                Kind::Invalid => {
+                    self.bump();
+                    break;
+                }
+                _ => return Err(self.unexpected("`}`")),
+            }
+        }
+        Ok(ExprKind::Str(parts))
+    }
+
+    /// The text of a string piece without its delimiters: the leading `"` or `}` and the trailing
+    /// `"` or `{`. A piece the lexer reported as unterminated has no trailing delimiter.
+    fn piece_text(&self, span: &Range<usize>) -> &'a str {
+        let text = self.text(span);
+        let end = if text.len() > 1 && (text.ends_with('"') || text.ends_with('{')) {
+            text.len() - 1
+        } else {
+            text.len()
+        };
+        &text[1..end]
     }
 
     /// `if c then b {elseif c then b} [else b] end`. Each `elseif` becomes a nested `If`.
@@ -620,7 +657,7 @@ impl<'a> Parser<'a> {
             Kind::Ident => format!("identifier `{}`", self.text(&tok.span)),
             Kind::Int => format!("integer `{}`", self.text(&tok.span)),
             Kind::Float => format!("float `{}`", self.text(&tok.span)),
-            Kind::Str => "string".into(),
+            Kind::Str | Kind::StrOpen | Kind::StrMid | Kind::StrClose => "string".into(),
             Kind::Keyword(k) | Kind::Punct(k) => format!("`{k}`"),
             Kind::Invalid => "invalid token".into(),
             Kind::LineComment | Kind::DocComment => "comment".into(),

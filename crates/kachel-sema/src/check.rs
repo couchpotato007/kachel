@@ -320,7 +320,15 @@ impl<'a> Checker<'a> {
                 Ty::Int
             }
             ExprKind::Float(_) => Ty::Float,
-            ExprKind::Str(_) => Ty::Str,
+            ExprKind::Str(parts) => {
+                // An interpolated value can have any type: every type has `show`.
+                for part in parts {
+                    if let StrPart::Expr(x) = part {
+                        self.expr(x);
+                    }
+                }
+                Ty::Str
+            }
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Unit => Ty::Unit,
             ExprKind::Name(name) => self.name(e, name),

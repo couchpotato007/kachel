@@ -9,7 +9,14 @@ pub enum Kind {
     Ident,
     Int,
     Float,
+    /// A string literal without interpolation: `"..."`.
     Str,
+    /// The first piece of an interpolated string, up to and including its `{`: `"a {`.
+    StrOpen,
+    /// A piece between two interpolations: `} b {`. It starts with the `}` that ends the previous one.
+    StrMid,
+    /// The last piece of an interpolated string, from the `}` to the closing quote: `} c"`.
+    StrClose,
     LineComment,
     DocComment,
     Keyword(&'static str),
@@ -59,6 +66,7 @@ pub fn lex(src: &str) -> (Vec<Token>, Vec<SyntaxError>) {
         pos: 0,
         tokens: Vec::new(),
         errors: Vec::new(),
+        braces: Vec::new(),
     };
     lexer.run();
     lexer.tokens.push(Token {
@@ -73,6 +81,9 @@ struct Lexer<'a> {
     pos: usize,
     tokens: Vec<Token>,
     errors: Vec<SyntaxError>,
+    /// One entry per open interpolation `{`: the number of plain `{` opened inside it and not closed.
+    /// A `}` that finds 0 there closes the interpolation and continues the string.
+    braces: Vec<usize>,
 }
 
 impl<'a> Lexer<'a> {
@@ -127,9 +138,17 @@ impl<'a> Lexer<'a> {
             } else if c.is_ascii_digit() {
                 self.number();
             } else if c == '"' {
-                self.string();
+                self.string_piece(true);
+            } else if c == '}' && self.braces.last() == Some(&0) {
+                self.braces.pop();
+                self.string_piece(false);
             } else if let Some(p) = PUNCTS.iter().find(|p| self.rest().starts_with(**p)) {
                 let p: &'static str = *p;
+                match (p, self.braces.last_mut()) {
+                    ("{", Some(depth)) => *depth += 1,
+                    ("}", Some(depth)) => *depth -= 1,
+                    _ => {}
+                }
                 self.emit(Kind::Punct(p), start + p.len());
             } else {
                 let len = c.len_utf8();
@@ -243,38 +262,106 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// A string literal on one line. Escapes are not decoded yet (strings come in a later ticket).
-    fn string(&mut self) {
+    /// One piece of a string literal, starting at the current position: the opening `"` (`first`)
+    /// or the `}` that closes an interpolation. The piece ends with the closing `"`, or with the `{`
+    /// that opens the next interpolation. Strings do not span lines.
+    fn string_piece(&mut self, first: bool) {
         let src = self.src;
         let start = self.pos;
-        let line_end = src[start + 1..]
-            .find('\n')
-            .map_or(src.len(), |i| start + 1 + i);
-        let mut escaped = false;
-        let mut close = None;
-        for (i, c) in src[start + 1..line_end].char_indices() {
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == '"' {
-                close = Some(start + 1 + i + 1);
-                break;
-            }
-        }
-        match close {
-            Some(end) => self.emit(Kind::Str, end),
-            None => {
-                self.error(
-                    "E0104",
-                    "unterminated string: a string must end on the line where it starts".into(),
-                    start..line_end,
-                );
-                self.emit(Kind::Invalid, line_end);
+        let mut i = start + 1;
+        loop {
+            let rest = &src[i..];
+            match rest.chars().next() {
+                None | Some('\n') => {
+                    self.error(
+                        "E0104",
+                        "unterminated string: a string must end on the line where it starts".into(),
+                        start..i,
+                    );
+                    self.emit(Kind::Invalid, i);
+                    return;
+                }
+                Some('"') => {
+                    let kind = if first { Kind::Str } else { Kind::StrClose };
+                    self.emit(kind, i + 1);
+                    return;
+                }
+                Some('{') => {
+                    let kind = if first { Kind::StrOpen } else { Kind::StrMid };
+                    self.emit(kind, i + 1);
+                    self.braces.push(0);
+                    return;
+                }
+                Some('\\') => {
+                    let (len, value) = escape(rest);
+                    if value.is_none() {
+                        let text = &rest[..len];
+                        let message = if text.starts_with("\\u") {
+                            format!("invalid unicode escape `{text}`")
+                        } else {
+                            format!("invalid escape sequence `{text}`")
+                        };
+                        self.error("E0107", message, i..i + len);
+                    }
+                    i += len;
+                }
+                Some(c) => i += c.len_utf8(),
             }
         }
     }
 }
+
+/// Reads the escape sequence at the start of `rest` (which starts with a backslash). Returns its
+/// length in bytes and its value, or `None` if it is not one of SPEC section 3's escapes. An
+/// invalid sequence has the length of what was read; a newline is never part of it.
+fn escape(rest: &str) -> (usize, Option<char>) {
+    let after = &rest[1..];
+    match after.chars().next() {
+        Some('n') => (2, Some('\n')),
+        Some('t') => (2, Some('\t')),
+        Some('\\') => (2, Some('\\')),
+        Some('"') => (2, Some('"')),
+        Some('{') => (2, Some('{')),
+        Some('u') if after[1..].starts_with('{') => {
+            // `\u{` HEX `}` with one to six hex digits; the value must be a Unicode scalar value.
+            let body = &after[2..];
+            let digits = body.bytes().take_while(u8::is_ascii_hexdigit).count();
+            let closed = (1..=6).contains(&digits) && body[digits..].starts_with('}');
+            if closed {
+                let value = u32::from_str_radix(&body[..digits], 16).ok().and_then(char::from_u32);
+                (3 + digits + 1, value)
+            } else {
+                (3 + digits, None)
+            }
+        }
+        Some(c) if c != '\n' => (1 + c.len_utf8(), None),
+        _ => (1, None),
+    }
+}
+
+/// The value of a string piece's text (without its delimiters), with escapes decoded. Only pieces
+/// the lexer accepted are decoded; an invalid escape is kept as written.
+pub fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        if rest.starts_with('\\') {
+            let (len, value) = escape(rest);
+            match value {
+                Some(c) => out.push(c),
+                None => out.push_str(&rest[..len]),
+            }
+            i += len;
+        } else {
+            let c = rest.chars().next().expect("i < len");
+            out.push(c);
+            i += c.len_utf8();
+        }
+    }
+    out
+}
+
 
 #[cfg(test)]
 mod tests {

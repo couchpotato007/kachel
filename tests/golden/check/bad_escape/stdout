@@ -1,0 +1,2 @@
+escape.kl:2:14: error[E0107]: invalid escape sequence `\q`
+escape.kl:3:14: error[E0107]: invalid unicode escape `\u{110000}`

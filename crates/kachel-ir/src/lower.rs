@@ -4,7 +4,7 @@
 use crate::{Expr, ExprKind, FnId, Function, Program, Stmt};
 use kachel_diag::{span_of, Span};
 use kachel_sema::{CheckedFile, Res, Ty};
-use kachel_syntax::ast::{Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, NodeId, Pattern, Stmt as AStmt, UnOp};
+use kachel_syntax::ast::{Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -180,7 +180,15 @@ impl<'a> Lowerer<'a> {
         let kind = match &e.kind {
             AKind::Int(n) => ExprKind::Int(*n),
             AKind::Float(x) => ExprKind::Float(*x),
-            AKind::Str(s) => ExprKind::Str(s.as_str().into()),
+            AKind::Str(parts) => ExprKind::Str(
+                parts
+                    .iter()
+                    .map(|part| match part {
+                        StrPart::Text(text) => crate::StrPart::Text(text.as_str().into()),
+                        StrPart::Expr(x) => crate::StrPart::Value(self.expr(x)),
+                    })
+                    .collect(),
+            ),
             AKind::Bool(b) => ExprKind::Bool(*b),
             AKind::Unit => ExprKind::Unit,
             AKind::Name(_) => match self.file.model.res[e.id.0 as usize].clone() {

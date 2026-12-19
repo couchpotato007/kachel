@@ -109,8 +109,8 @@ pub struct Expr {
 pub enum ExprKind {
     Int(i64),
     Float(f64),
-    /// A string literal without interpolation, with its escapes decoded.
-    Str(String),
+    /// A string literal: its pieces in order, text with escapes decoded, and interpolated expressions.
+    Str(Vec<StrPart>),
     Bool(bool),
     /// `()`
     Unit,
@@ -140,6 +140,13 @@ pub enum ExprKind {
     },
     /// `do ... end`
     Block(Block),
+}
+
+/// One piece of a string literal: text, or an interpolated `{expr}`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StrPart {
+    Text(String),
+    Expr(Expr),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

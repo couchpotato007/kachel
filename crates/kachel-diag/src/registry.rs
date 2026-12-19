@@ -140,6 +140,29 @@ Corrected:
 ",
     },
     CodeInfo {
+        code: "E0107",
+        title: "invalid escape sequence",
+        explain: "\
+E0107: invalid escape sequence
+
+A backslash in a string starts an escape: `\\n` (newline), `\\t` (tab), `\\\\` (backslash), `\\\"` (quote),
+`\\{` (a literal brace) or `\\u{HEX}` (a Unicode character with one to six hex digits, at most 10FFFF).
+Any other sequence is an error.
+
+Wrong: `\\q` is not an escape.
+
+    pub fn main()
+      print(\"bad \\q\")
+    end
+
+Corrected: write the character itself, or use one of the escapes.
+
+    pub fn main()
+      print(\"good \\\\q\")
+    end
+",
+    },
+    CodeInfo {
         code: "E0201",
         title: "undefined name",
         explain: "\

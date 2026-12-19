@@ -1,7 +1,7 @@
 //! The tree-walking interpreter. Panics carry a stack: frame 0 is the function where the failing
 //! operation is, each following frame is a caller at the call expression, ending with `main`.
 
-use crate::{BinOp, Builtin, Expr, ExprKind, FnId, Program, Stmt};
+use crate::{BinOp, Builtin, Expr, ExprKind, FnId, Program, Stmt, StrPart};
 use kachel_diag::Span;
 use serde::Serialize;
 use std::io::Write;
@@ -130,7 +130,19 @@ impl<'a> Machine<'a> {
         Ok(match &e.kind {
             ExprKind::Int(n) => Value::Int(*n),
             ExprKind::Float(x) => Value::Float(*x),
-            ExprKind::Str(s) => Value::Str(s.clone()),
+            ExprKind::Str(parts) => {
+                let mut text = String::new();
+                for part in parts {
+                    match part {
+                        StrPart::Text(t) => text.push_str(t),
+                        StrPart::Value(x) => {
+                            let v = self.eval(x, locals)?;
+                            text.push_str(&self.show(&v));
+                        }
+                    }
+                }
+                Value::Str(text.into())
+            }
             ExprKind::Bool(b) => Value::Bool(*b),
             ExprKind::Unit => Value::Unit,
             ExprKind::Local(slot) => locals[*slot].clone(),
