@@ -159,8 +159,8 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
     let mut g = pkg.item_base;
     for file in &pkg.files {
         for item in &file.file.items {
-            // An enum has no function of its own: its constructors are made by `build_enums`.
-            if let Item::Enum(_) = item {
+            // An enum has no function of its own: its constructors are made by `build_enums`. An alias has no code.
+            if let Item::Enum(_) | Item::Alias(_) = item {
                 g += 1;
                 continue;
             }
@@ -176,7 +176,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
             let mut function = match item {
                 Item::Fn(f) => lowerer.function_item(f),
                 Item::Let(l) => lowerer.initializer(l),
-                Item::Enum(_) => unreachable!("enums are skipped above"),
+                Item::Enum(_) | Item::Alias(_) => unreachable!("enums and aliases are skipped above"),
             };
             function.name = qualified(&pkg.name, &function.name);
             program.functions[g] = function;

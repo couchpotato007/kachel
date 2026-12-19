@@ -192,8 +192,10 @@ impl<'a> Parser<'a> {
             self.let_item(vis, vis_span).map(Item::Let)
         } else if self.at_kw("enum") {
             self.enum_item(vis, vis_span).map(Item::Enum)
+        } else if self.at_kw("type") {
+            self.alias_item(vis, vis_span).map(Item::Alias)
         } else if had_vis {
-            Err(self.unexpected("`fn`, `let` or `enum`"))
+            Err(self.unexpected("`fn`, `let`, `enum` or `type`"))
         } else {
             Err(self.unexpected("item"))
         }
@@ -204,7 +206,10 @@ impl<'a> Parser<'a> {
         self.open += 1;
         let name = self.ident()?;
         let params = self.params()?;
+        let params_end = self.prev_end;
         let ret = self.opt_type()?;
+        let sig_end = self.prev_end;
+        let where_clause = self.where_clause()?;
         let saved = (self.in_fn, self.loop_depth);
         self.in_fn = true;
         self.loop_depth = 0;
@@ -217,9 +222,95 @@ impl<'a> Parser<'a> {
             vis_span,
             name,
             params,
+            params_end,
             ret,
+            where_clause,
+            sig_end,
             body,
             span: start..end.end,
+        })
+    }
+
+    /// `where constraint ("," constraint)*` after the return type of a function (SPEC 4). The class must be a
+    /// constraint of SPEC 6.5 and the variable a lower-case name. Empty if there is no `where`.
+    fn where_clause(&mut self) -> PResult<Vec<WhereConstraint>> {
+        let mut out = Vec::new();
+        if !self.at_kw("where") {
+            return Ok(out);
+        }
+        self.bump();
+        loop {
+            let class = self.ident()?;
+            if !matches!(class.name.as_str(), "num" | "eq" | "ord" | "hash" | "show") {
+                return Err(SyntaxError {
+                    code: "E0101",
+                    message: if class.name == "serde" {
+                        "the `serde` constraint is not supported yet".into()
+                    } else {
+                        format!("expected a constraint (num, eq, ord, hash or show), found `{}`", class.name)
+                    },
+                    span: class.span.clone(),
+                });
+            }
+            let var = self.ident()?;
+            if !var.name.starts_with(|c: char| c.is_ascii_lowercase()) {
+                return Err(SyntaxError {
+                    code: "E0101",
+                    message: "a constraint applies to a lower-case type variable".into(),
+                    span: var.span.clone(),
+                });
+            }
+            let span = class.span.start..var.span.end;
+            out.push(WhereConstraint { class, var, span });
+            if self.at_punct(",") {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// `type Name[a, b] = type` (SPEC 4): a structural alias. The name is upper-case, the parameters lower-case.
+    fn alias_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<AliasItem> {
+        let start = self.bump().span.start;
+        if !self.upper_at(0) {
+            return Err(self.unexpected("a type name starting with an upper-case letter"));
+        }
+        let name = self.ident()?;
+        let mut params = Vec::new();
+        if self.at_punct("[") {
+            self.bump();
+            loop {
+                if self.at_punct("]") {
+                    break;
+                }
+                let param = self.ident()?;
+                if !param.name.starts_with(|c: char| c.is_ascii_lowercase()) {
+                    return Err(SyntaxError {
+                        code: "E0101",
+                        message: "a type parameter is a lower-case name".into(),
+                        span: param.span.clone(),
+                    });
+                }
+                params.push(param);
+                if self.at_punct(",") {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            self.expect_punct("]")?;
+        }
+        self.expect_punct("=")?;
+        let body = self.type_expr()?;
+        Ok(AliasItem {
+            vis,
+            vis_span,
+            name,
+            params,
+            body,
+            span: start..self.prev_end,
         })
     }
 
@@ -364,7 +455,7 @@ impl<'a> Parser<'a> {
         match &tok.kind {
             Kind::Ident => {
                 let text = self.text(&tok.span);
-                if self.upper_at(0) {
+                if self.upper_at(0) || (matches!(self.kind_at(1), Kind::Punct(".")) && self.upper_at(2)) {
                     return self.named_type();
                 }
                 let kind = match text {
@@ -426,18 +517,22 @@ impl<'a> Parser<'a> {
                         break;
                     }
                 }
+                let mut row = None;
                 if self.at_punct("|") {
-                    let bar = self.bump().span;
-                    let row = self.ident()?;
-                    return Err(SyntaxError {
-                        code: "E0101",
-                        message: "row variables in annotations are not supported yet".into(),
-                        span: bar.start..row.span.end,
-                    });
+                    self.bump();
+                    let var = self.ident()?;
+                    if !var.name.starts_with(|c: char| c.is_ascii_lowercase()) {
+                        return Err(SyntaxError {
+                            code: "E0101",
+                            message: "a row variable is a lower-case name".into(),
+                            span: var.span.clone(),
+                        });
+                    }
+                    row = Some(var);
                 }
                 self.expect_punct("}")?;
                 Ok(TypeExpr {
-                    kind: TypeKind::Record(fields),
+                    kind: TypeKind::Record { fields, row },
                     span: tok.span.start..self.prev_end,
                 })
             }

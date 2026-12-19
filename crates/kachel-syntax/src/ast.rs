@@ -41,6 +41,20 @@ pub enum Item {
     Fn(FnItem),
     Let(LetItem),
     Enum(EnumItem),
+    Alias(AliasItem),
+}
+
+/// `[vis] type Name[a, b] = type`: a structural alias for a type (SPEC 4, 6.2). The parameters are lower-case
+/// names, in scope in the body only.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AliasItem {
+    pub vis: Visibility,
+    /// The span of the `pub` or `local` keyword, if written.
+    pub vis_span: Option<Range<usize>>,
+    pub name: Ident,
+    pub params: Vec<Ident>,
+    pub body: TypeExpr,
+    pub span: Range<usize>,
 }
 
 /// `[vis] enum Name[a, b] Variant(T, ...) ... end` (SPEC 4, 6.4).
@@ -84,8 +98,23 @@ pub struct FnItem {
     pub vis_span: Option<Range<usize>>,
     pub name: Ident,
     pub params: Vec<Param>,
+    /// The end of the parameter list, just after `)`.
+    pub params_end: usize,
     pub ret: Option<TypeExpr>,
+    /// The `where` clause after the return type, in source order (SPEC 6.5).
+    pub where_clause: Vec<WhereConstraint>,
+    /// The end of the signature: after the return type if there is one, else after `)`.
+    pub sig_end: usize,
     pub body: Block,
+    pub span: Range<usize>,
+}
+
+/// One constraint of a `where` clause: `ord a` (SPEC 4). `class` is the constraint name, `var` the type
+/// variable it applies to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WhereConstraint {
+    pub class: Ident,
+    pub var: Ident,
     pub span: Range<usize>,
 }
 
@@ -125,8 +154,12 @@ pub enum TypeKind {
     Fn(Vec<TypeExpr>, Box<TypeExpr>),
     /// `(T, U, ...)`. One element is a 1-tuple, which sema reports (E0108).
     Tuple(Vec<TypeExpr>),
-    /// `{x: T, y: U}`, fields in source order.
-    Record(Vec<TypeField>),
+    /// `{x: T, y: U | r}`: fields in source order, and the optional row variable (`| r`), which makes the
+    /// record open: it has at least these fields (SPEC 6.3).
+    Record {
+        fields: Vec<TypeField>,
+        row: Option<Ident>,
+    },
     /// A type parameter of the enclosing enum declaration: a lower-case name.
     Var(String),
     /// An enum type, `Option[int]`, `shapes.Shape`: an optional package qualifier, the name and the type
