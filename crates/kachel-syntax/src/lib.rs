@@ -33,3 +33,9 @@ pub fn parse_from(src: &str, first_id: u32) -> (ast::File, Vec<SyntaxError>, u32
 pub fn parse_type(src: &str) -> Result<ast::TypeExpr, SyntaxError> {
     parser::parse_type(src)
 }
+
+/// Parses the signature of an intrinsic: a function type and an optional `where` clause, such as
+/// `fn(Map[k, v], k) -> bool where hash k` (M1 ticket #11).
+pub fn parse_signature(src: &str) -> Result<(ast::TypeExpr, Vec<ast::WhereConstraint>), SyntaxError> {
+    parser::parse_signature(src)
+}

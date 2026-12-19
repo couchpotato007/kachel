@@ -1,10 +1,13 @@
 //! The tree-walking interpreter. Panics carry a stack: frame 0 is the function where the failing
 //! operation is, each following frame is a caller at the call expression, ending with `main`.
 
-use crate::{BinOp, Builtin, Expr, ExprKind, FnId, MatchPat, Native, Program, Stmt, StrPart};
+use crate::{BinOp, Builtin, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
+use indexmap::IndexMap;
 use kachel_diag::Span;
+use kachel_std::MapOp;
 use serde::Serialize;
 use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::rc::Rc;
 
@@ -22,13 +25,88 @@ pub enum Value {
     /// A tuple: its items in order.
     Tuple(Rc<[Value]>),
     /// A record: its fields sorted by label.
-    Record(Rc<[(Rc<str>, Value)]>),
+    Record(Rc<Vec<(Rc<str>, Value)>>),
     /// A variant of an enum: the enum's index in `Program::enums`, the tag, and the payload in order.
     Variant {
         enum_id: usize,
         tag: usize,
         payload: Rc<[Value]>,
     },
+    /// An array: its elements in order.
+    Array(Rc<Vec<Value>>),
+    /// A range: the integers from the first up to, not including, the second.
+    Range(i64, i64),
+    /// A map: its entries in insertion order. Keys are compared structurally (`Key`).
+    Map(Rc<IndexMap<Key, Value>>),
+}
+
+/// A map key: a value compared and hashed structurally. Sema allows only keys with `hash`, so a float or a
+/// function never gets here; their hashes are arbitrary but consistent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Key(pub Value);
+
+impl Eq for Key {}
+
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        hash_value(&self.0, state);
+    }
+}
+
+fn hash_value<H: Hasher>(v: &Value, state: &mut H) {
+    match v {
+        Value::Int(n) => {
+            0u8.hash(state);
+            n.hash(state);
+        }
+        Value::Str(s) => {
+            1u8.hash(state);
+            s.hash(state);
+        }
+        Value::Bool(b) => {
+            2u8.hash(state);
+            b.hash(state);
+        }
+        Value::Unit => 3u8.hash(state),
+        Value::Float(x) => {
+            4u8.hash(state);
+            x.to_bits().hash(state);
+        }
+        Value::Tuple(items) => {
+            5u8.hash(state);
+            for x in items.iter() {
+                hash_value(x, state);
+            }
+        }
+        Value::Record(fields) => {
+            6u8.hash(state);
+            for (label, x) in fields.iter() {
+                label.hash(state);
+                hash_value(x, state);
+            }
+        }
+        Value::Variant { enum_id, tag, payload } => {
+            7u8.hash(state);
+            enum_id.hash(state);
+            tag.hash(state);
+            for x in payload.iter() {
+                hash_value(x, state);
+            }
+        }
+        Value::Array(items) => {
+            8u8.hash(state);
+            items.len().hash(state);
+            for x in items.iter() {
+                hash_value(x, state);
+            }
+        }
+        Value::Range(a, b) => {
+            9u8.hash(state);
+            a.hash(state);
+            b.hash(state);
+        }
+        Value::Map(_) | Value::Function(_) | Value::Closure(_) | Value::Builtin(_) => 10u8.hash(state),
+    }
 }
 
 /// A lambda value: its function and its environment, the values it captured when it was created.
@@ -70,6 +148,13 @@ enum Flow {
     Break,
     Continue,
     Panic(Panic),
+}
+
+/// A step of an update with its index already read.
+#[derive(Debug)]
+enum Step {
+    Field(Rc<str>),
+    Index(i64),
 }
 
 struct Machine<'a> {
@@ -258,7 +343,7 @@ impl<'a> Machine<'a> {
                     values.push((label.clone(), self.eval(x, locals)?));
                 }
                 values.sort_by(|a, b| a.0.cmp(&b.0));
-                Value::Record(Rc::from(values))
+                Value::Record(Rc::new(values))
             }
             ExprKind::RecordUpdate { base, fields } => {
                 let Value::Record(old) = self.eval(base, locals)? else {
@@ -273,7 +358,7 @@ impl<'a> Machine<'a> {
                         .expect("sema checks that the updated field exists");
                     values[i].1 = v;
                 }
-                Value::Record(Rc::from(values))
+                Value::Record(Rc::new(values))
             }
             ExprKind::Field { base, label } => {
                 let Value::Record(fields) = self.eval(base, locals)? else {
@@ -293,13 +378,20 @@ impl<'a> Machine<'a> {
             ExprKind::Native { native, args } => {
                 let mut values = Vec::with_capacity(args.len());
                 for a in args {
-                    match self.eval(a, locals)? {
-                        Value::Float(x) => values.push(x),
-                        other => unreachable!("lowering checks that {native:?} takes floats, found {other:?}"),
-                    }
+                    values.push(self.eval(a, locals)?);
                 }
                 match native {
-                    Native::Float(f) => Value::Float(f(&values)),
+                    Native::Float(f) => {
+                        let floats: Vec<f64> = values
+                            .iter()
+                            .map(|v| match v {
+                                Value::Float(x) => *x,
+                                other => unreachable!("sema checks that {native:?} takes floats, found {other:?}"),
+                            })
+                            .collect();
+                        Value::Float(f(&floats))
+                    }
+                    Native::Map(op) => self.map_op(*op, values),
                 }
             }
             ExprKind::Call { callee, args } => {
@@ -371,6 +463,53 @@ impl<'a> Machine<'a> {
                     self.eval(els, locals)?
                 }
             }
+            ExprKind::Array(items) => {
+                let mut values = Vec::with_capacity(items.len());
+                for x in items {
+                    values.push(self.eval(x, locals)?);
+                }
+                Value::Array(Rc::new(values))
+            }
+            ExprKind::Index { base, index } => {
+                let items = self.eval(base, locals)?;
+                let i = self.eval(index, locals)?;
+                let Value::Array(items) = items else {
+                    unreachable!("sema checks that only an array is indexed")
+                };
+                let Value::Int(i) = i else {
+                    unreachable!("sema checks that an index is an int")
+                };
+                self.element(&items, i, &e.span)?.clone()
+            }
+            ExprKind::For { pat, iter, body } => {
+                let source = self.eval(iter, locals)?;
+                let count = match &source {
+                    Value::Array(items) => items.len(),
+                    Value::Range(a, b) => (b - a).max(0) as usize,
+                    Value::Map(entries) => entries.len(),
+                    other => unreachable!("sema checks that a for loop iterates, found {other:?}"),
+                };
+                for n in 0..count {
+                    let item = match &source {
+                        Value::Array(items) => items[n].clone(),
+                        Value::Range(a, _) => Value::Int(a + n as i64),
+                        Value::Map(entries) => {
+                            let (k, v) = entries.get_index(n).expect("n is below the length");
+                            Value::Tuple(Rc::from(vec![k.0.clone(), v.clone()]))
+                        }
+                        _ => unreachable!("checked above"),
+                    };
+                    if !match_pattern(pat, &item, locals) {
+                        unreachable!("sema checks that a for pattern is irrefutable")
+                    }
+                    match self.eval(body, locals) {
+                        Ok(_) | Err(Flow::Continue) => {}
+                        Err(Flow::Break) => break,
+                        Err(other) => return Err(other),
+                    }
+                }
+                Value::Unit
+            }
             ExprKind::Variant { enum_id, tag, args } => {
                 let mut payload = Vec::with_capacity(args.len());
                 for a in args {
@@ -417,8 +556,31 @@ impl<'a> Machine<'a> {
                             return Err(Flow::Return(v));
                         }
                         Stmt::Assign { slot, value } => {
+                            // `xs = append(xs, v)` takes the array out of its variable, so that it is
+                            // not shared and grows in place.
+                            if let Some(item) = self.append_to_self(*slot, value, locals)? {
+                                let Value::Array(mut items) = std::mem::replace(&mut locals[*slot], Value::Unit)
+                                else {
+                                    unreachable!("sema checks that append takes an array")
+                                };
+                                Rc::make_mut(&mut items).push(item);
+                                locals[*slot] = Value::Array(items);
+                                continue;
+                            }
                             let v = self.eval(value, locals)?;
                             locals[*slot] = v;
+                        }
+                        Stmt::Update {
+                            slot,
+                            path,
+                            value,
+                            span,
+                        } => {
+                            let v = self.eval(value, locals)?;
+                            let steps = self.resolve_path(path, locals);
+                            let root = std::mem::replace(&mut locals[*slot], Value::Unit);
+                            let updated = self.update(root, &steps, v, span)?;
+                            locals[*slot] = updated;
                         }
                         Stmt::Break => return Err(Flow::Break),
                         Stmt::Continue => return Err(Flow::Continue),
@@ -434,6 +596,29 @@ impl<'a> Machine<'a> {
 
     /// A built-in call. Sema has checked the arity and the argument type.
     fn builtin(&mut self, b: Builtin, mut args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
+        match b {
+            Builtin::Len => {
+                let Value::Array(items) = &args[0] else {
+                    unreachable!("sema checks that len takes an array")
+                };
+                return Ok(Value::Int(items.len() as i64));
+            }
+            Builtin::Append => {
+                let item = args.pop().expect("two arguments");
+                let Some(Value::Array(mut items)) = args.pop() else {
+                    unreachable!("sema checks that append takes an array")
+                };
+                Rc::make_mut(&mut items).push(item);
+                return Ok(Value::Array(items));
+            }
+            Builtin::Range => {
+                let (Some(Value::Int(end)), Some(Value::Int(start))) = (args.pop(), args.pop()) else {
+                    unreachable!("sema checks that range takes two ints")
+                };
+                return Ok(Value::Range(start, end));
+            }
+            _ => {}
+        }
         let arg = args.pop().unwrap_or_else(|| unreachable!("sema checks the arity of built-ins"));
         Ok(match (b, arg) {
             (Builtin::Print, v) => {
@@ -455,6 +640,72 @@ impl<'a> Machine<'a> {
             }
             (b, v) => unreachable!("sema checks the argument of {}, found {v:?}", b.name()),
         })
+    }
+
+    /// The element `i` of an array. An index below zero or at the length or more panics (E0503).
+    fn element<'v>(&self, items: &'v [Value], i: i64, span: &Span) -> Result<&'v Value, Flow> {
+        let len = items.len();
+        match usize::try_from(i).ok().and_then(|i| items.get(i)) {
+            Some(v) => Ok(v),
+            None => Err(self.fail("E0503", &format!("index {i} out of bounds for length {len}"), span.clone())),
+        }
+    }
+
+    /// For `xs = append(xs, v)` on the variable `slot`: the value `v`, evaluated first, if the assignment has
+    /// that form. The array is then taken out of the variable and grown in place.
+    fn append_to_self(&mut self, slot: usize, value: &Expr, locals: &mut Vec<Value>) -> Result<Option<Value>, Flow> {
+        let ExprKind::Call { callee, args } = &value.kind else {
+            return Ok(None);
+        };
+        let is_append = matches!(callee.kind, ExprKind::Builtin(Builtin::Append));
+        let is_self = matches!(args.first().map(|a| &a.kind), Some(ExprKind::Local(s)) if *s == slot);
+        if !(is_append && is_self) {
+            return Ok(None);
+        }
+        Ok(Some(self.eval(&args[1], locals)?))
+    }
+
+    /// The indexes of a path, read from their slots, as the steps of an update.
+    fn resolve_path(&self, path: &[PathStep], locals: &[Value]) -> Vec<Step> {
+        path.iter()
+            .map(|step| match step {
+                PathStep::Field(label) => Step::Field(label.clone()),
+                PathStep::Index(slot) => match locals[*slot] {
+                    Value::Int(i) => Step::Index(i),
+                    ref other => unreachable!("sema checks that an index is an int, found {other:?}"),
+                },
+            })
+            .collect()
+    }
+
+    /// `current` with the part that `steps` names replaced by `value`. Each container is taken apart, so an
+    /// unshared array or record is changed in place.
+    fn update(&mut self, current: Value, steps: &[Step], value: Value, span: &Span) -> Result<Value, Flow> {
+        let Some((step, rest)) = steps.split_first() else {
+            return Ok(value);
+        };
+        match (step, current) {
+            (Step::Field(label), Value::Record(mut fields)) => {
+                let fields_mut = Rc::make_mut(&mut fields);
+                let i = fields_mut
+                    .iter()
+                    .position(|(l, _)| **l == **label)
+                    .expect("sema checks that the field exists");
+                let old = std::mem::replace(&mut fields_mut[i].1, Value::Unit);
+                fields_mut[i].1 = self.update(old, rest, value, span)?;
+                Ok(Value::Record(fields))
+            }
+            (Step::Index(i), Value::Array(mut items)) => {
+                let index = i.to_owned();
+                self.element(&items, index, span)?;
+                let items_mut = Rc::make_mut(&mut items);
+                let at = index as usize;
+                let old = std::mem::replace(&mut items_mut[at], Value::Unit);
+                items_mut[at] = self.update(old, rest, value, span)?;
+                Ok(Value::Array(items))
+            }
+            (step, other) => unreachable!("sema checks that {step:?} is taken from {other:?}"),
+        }
     }
     /// An arithmetic operator or `..`. Sema has checked the operand types, so the values are of one kind:
     /// two ints, two floats, or two strings (for `..`). Comparisons are `order`, equality is `PartialEq`.
@@ -544,6 +795,86 @@ impl<'a> Machine<'a> {
                     .collect();
                 format!("{{{}}}", parts.join(", "))
             }
+            Value::Array(items) => {
+                let parts: Vec<String> = items.iter().map(|x| self.show_nested(x)).collect();
+                format!("[{}]", parts.join(", "))
+            }
+            Value::Range(a, b) => format!("range({a}, {b})"),
+            Value::Map(entries) => {
+                if entries.is_empty() {
+                    return "map{}".to_string();
+                }
+                let parts: Vec<String> = entries
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", self.show_nested(&k.0), self.show_nested(v)))
+                    .collect();
+                format!("map{{{}}}", parts.join(", "))
+            }
+        }
+    }
+
+    /// An operation on a map (SPEC 9, `std/map`). Keys have `hash` (sema), so they are structural values.
+    fn map_op(&self, op: MapOp, mut args: Vec<Value>) -> Value {
+        match op {
+            MapOp::New => Value::Map(Rc::new(IndexMap::new())),
+            MapOp::From => {
+                let Some(Value::Array(pairs)) = args.pop() else {
+                    unreachable!("sema checks that from takes an array of pairs")
+                };
+                let mut map = IndexMap::new();
+                for pair in pairs.iter() {
+                    let Value::Tuple(kv) = pair else {
+                        unreachable!("sema checks that from takes pairs")
+                    };
+                    map.insert(Key(kv[0].clone()), kv[1].clone());
+                }
+                Value::Map(Rc::new(map))
+            }
+            MapOp::Has => {
+                let key = Key(args.pop().expect("two arguments"));
+                let Some(Value::Map(map)) = args.pop() else {
+                    unreachable!("sema checks that has takes a map")
+                };
+                Value::Bool(map.contains_key(&key))
+            }
+            MapOp::Fetch => {
+                let key = Key(args.pop().expect("two arguments"));
+                let Some(Value::Map(map)) = args.pop() else {
+                    unreachable!("sema checks that fetch takes a map")
+                };
+                // `get` checks `has` before it fetches, so the key is present.
+                map.get(&key).cloned().expect("fetch is called for a key that is present")
+            }
+            MapOp::Insert => {
+                let value = args.pop().expect("three arguments");
+                let key = Key(args.pop().expect("three arguments"));
+                let Some(Value::Map(mut map)) = args.pop() else {
+                    unreachable!("sema checks that insert takes a map")
+                };
+                // An existing key keeps its position and gets the new value.
+                Rc::make_mut(&mut map).insert(key, value);
+                Value::Map(map)
+            }
+            MapOp::Remove => {
+                let key = Key(args.pop().expect("two arguments"));
+                let Some(Value::Map(mut map)) = args.pop() else {
+                    unreachable!("sema checks that remove takes a map")
+                };
+                Rc::make_mut(&mut map).shift_remove(&key);
+                Value::Map(map)
+            }
+            MapOp::Len => match args.pop() {
+                Some(Value::Map(map)) => Value::Int(map.len() as i64),
+                _ => unreachable!("sema checks that len takes a map"),
+            },
+            MapOp::Keys => match args.pop() {
+                Some(Value::Map(map)) => Value::Array(Rc::new(map.keys().map(|k| k.0.clone()).collect())),
+                _ => unreachable!("sema checks that keys takes a map"),
+            },
+            MapOp::Values => match args.pop() {
+                Some(Value::Map(map)) => Value::Array(Rc::new(map.values().cloned().collect())),
+                _ => unreachable!("sema checks that values takes a map"),
+            },
         }
     }
 }
@@ -575,6 +906,7 @@ fn order(l: &Value, r: &Value) -> Ordering {
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
         (Value::Tuple(a), Value::Tuple(b)) => lexicographic(a, b),
+        (Value::Array(a), Value::Array(b)) => lexicographic(a, b),
         (Value::Variant { tag: t, payload: p, .. }, Value::Variant { tag: u, payload: q, .. }) => {
             t.cmp(u).then_with(|| lexicographic(p, q))
         }

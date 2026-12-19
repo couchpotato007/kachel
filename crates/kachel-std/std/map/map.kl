@@ -1,0 +1,10 @@
+-- std/map (SPEC 9, M1 ticket #11): the operations of `Map[k, v]` that need a key. The other operations are
+-- native intrinsics; `get` is written here with the prelude's `Option`.
+
+pub fn get(m, k)
+  if has(m, k) then
+    Some(fetch(m, k))
+  else
+    None
+  end
+end

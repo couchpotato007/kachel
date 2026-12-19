@@ -160,6 +160,8 @@ pub enum TypeKind {
         fields: Vec<TypeField>,
         row: Option<Ident>,
     },
+    /// `[T]`: an array of `T` (M1 ticket #11).
+    Array(Box<TypeExpr>),
     /// A type parameter of the enclosing enum declaration: a lower-case name.
     Var(String),
     /// An enum type, `Option[int]`, `shapes.Shape`: an optional package qualifier, the name and the type
@@ -264,21 +266,10 @@ pub enum Stmt {
         value: Expr,
         span: Range<usize>,
     },
-    /// `name = value` or `name op= value`. `id` is the node of the name in the target position.
+    /// `target = value` or `target op= value`. The target is a place (SPEC 4): a name, or a chain of fields
+    /// and indexes below a name. Its root must be a `var` (E0203).
     Assign {
-        name: Ident,
-        id: NodeId,
-        op: AssignOp,
-        op_span: Range<usize>,
-        value: Expr,
-        span: Range<usize>,
-    },
-    /// `base.field = value` or `base.field op= value`: the field of a `var` record (SPEC 4). `base_id`
-    /// is the node of the variable's name in the target position.
-    FieldAssign {
-        base: Ident,
-        base_id: NodeId,
-        field: Ident,
+        target: Expr,
         op: AssignOp,
         op_span: Range<usize>,
         value: Expr,
@@ -330,6 +321,13 @@ pub enum ExprKind {
         fields: Vec<FieldInit>,
     },
     Name(String),
+    /// `[a, b, ...]`: an array literal. `[]` is the empty array.
+    Array(Vec<Expr>),
+    /// `base[index]`: the element of an array at a 0-based index (E0503 when out of bounds).
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+    },
     /// `base.name`: qualified access to an item of an imported package.
     Member {
         base: Box<Expr>,
@@ -361,6 +359,12 @@ pub enum ExprKind {
     /// `while cond do body end`; its type is `()`.
     While {
         cond: Box<Expr>,
+        body: Block,
+    },
+    /// `for pattern in iter do body end`; its type is `()`. The pattern is irrefutable (as for `let`).
+    For {
+        pattern: Pattern,
+        iter: Box<Expr>,
         body: Block,
     },
     /// `do ... end`

@@ -86,6 +86,20 @@ pub enum ExprKind {
     },
     /// A tuple of values, in order.
     Tuple(Vec<Expr>),
+    /// An array literal: its elements in order.
+    Array(Vec<Expr>),
+    /// The element `index` of an array (E0503 when out of bounds).
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+    },
+    /// A `for` loop: `pat` binds each element of `iter` in turn (an array, a range or a map's pairs), and
+    /// `body` runs. Its value is `()`.
+    For {
+        pat: MatchPat,
+        iter: Box<Expr>,
+        body: Box<Expr>,
+    },
     /// A record: its fields in source order (evaluated in that order, stored sorted by label).
     Record(Vec<(Rc<str>, Expr)>),
     /// A copy of `base` with the fields replaced. The fields exist in `base` (sema checks it).
@@ -169,11 +183,27 @@ pub enum StrPart {
     Value(Expr),
 }
 
+/// One step of a place below a variable: a field, or an element whose index is in a slot.
+#[derive(Debug, Clone)]
+pub enum PathStep {
+    Field(Rc<str>),
+    Index(usize),
+}
+
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let { slot: usize, value: Expr },
     /// Replaces the value of a `var` slot.
     Assign { slot: usize, value: Expr },
+    /// Replaces the part of the value of a `var` slot that `path` names by `value`. The variable then holds an
+    /// updated copy, made in place when the copy is not shared (M1 ticket #11). `span` is the assignment, for
+    /// panics.
+    Update {
+        slot: usize,
+        path: Vec<PathStep>,
+        value: Expr,
+        span: Span,
+    },
     Expr(Expr),
     Return(Expr),
     Break,

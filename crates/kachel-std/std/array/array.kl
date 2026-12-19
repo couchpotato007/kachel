@@ -1,0 +1,57 @@
+-- std/array (SPEC 9, M1 ticket #11): functions on arrays. `len`, `append` and `range` are built-ins.
+
+pub fn get(xs, i)
+  if i >= 0 and i < len(xs) then
+    Some(xs[i])
+  else
+    None
+  end
+end
+
+pub fn set(xs, i, v)
+  var ys = xs
+  ys[i] = v
+  ys
+end
+
+pub fn insert(xs, i, v)
+  if i < 0 or i > len(xs) then
+    let _ = xs[i]
+  end
+  var ys = []
+  var j = 0
+  for x in xs do
+    if j == i then
+      ys = append(ys, v)
+    end
+    ys = append(ys, x)
+    j += 1
+  end
+  if i == j then
+    ys = append(ys, v)
+  end
+  ys
+end
+
+pub fn remove(xs, i)
+  let _ = xs[i]
+  var ys = []
+  var j = 0
+  for x in xs do
+    if j != i then
+      ys = append(ys, x)
+    end
+    j += 1
+  end
+  ys
+end
+
+pub fn repeat(v, n)
+  var xs = []
+  var i = 0
+  while i < n do
+    xs = append(xs, v)
+    i += 1
+  end
+  xs
+end

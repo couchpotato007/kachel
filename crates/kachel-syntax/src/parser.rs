@@ -64,6 +64,34 @@ pub(crate) fn parse_type(src: &str) -> Result<TypeExpr, SyntaxError> {
     Ok(ty)
 }
 
+/// Parses the signature of an intrinsic: a function type, then an optional `where` clause (M1 ticket #11).
+pub(crate) fn parse_signature(src: &str) -> Result<(TypeExpr, Vec<WhereConstraint>), SyntaxError> {
+    let (tokens, errors) = lex(src);
+    if let Some(e) = errors.into_iter().next() {
+        return Err(e);
+    }
+    let toks: Vec<Token> = tokens
+        .into_iter()
+        .filter(|t| !matches!(t.kind, Kind::LineComment | Kind::DocComment))
+        .collect();
+    let mut parser = Parser {
+        src,
+        toks,
+        pos: 0,
+        next_id: 0,
+        open: 0,
+        in_fn: false,
+        loop_depth: 0,
+        prev_end: 0,
+    };
+    let ty = parser.type_expr()?;
+    let wheres = parser.where_clause()?;
+    if !parser.at_eof() {
+        return Err(parser.unexpected("end of signature"));
+    }
+    Ok((ty, wheres))
+}
+
 struct Parser<'a> {
     src: &'a str,
     /// The tokens without comments; the last one is `Eof`.
@@ -536,6 +564,15 @@ impl<'a> Parser<'a> {
                     span: tok.span.start..self.prev_end,
                 })
             }
+            Kind::Punct("[") => {
+                self.bump();
+                let item = self.type_expr()?;
+                self.expect_punct("]")?;
+                Ok(TypeExpr {
+                    kind: TypeKind::Array(Box::new(item)),
+                    span: tok.span.start..self.prev_end,
+                })
+            }
             Kind::Keyword("fn") => {
                 self.bump();
                 self.expect_punct("(")?;
@@ -839,8 +876,8 @@ impl<'a> Parser<'a> {
         )
     }
 
-    /// The rest of an assignment whose target expression `target` has been parsed. Only a name
-    /// can be assigned to.
+    /// The rest of an assignment whose target expression `target` has been parsed. The target is a place:
+    /// a name, or fields and indexes below a name (SPEC 4). Sema checks that the root is a `var`.
     fn assign_stmt(&mut self, target: Expr) -> PResult<Stmt> {
         let (op, op_span) = {
             let tok = self.bump();
@@ -853,51 +890,21 @@ impl<'a> Parser<'a> {
             };
             (op, tok.span)
         };
-        let Expr { id, span, kind, .. } = target;
-        match kind {
-            ExprKind::Name(name) => {
-                let value = self.expr()?;
-                Ok(Stmt::Assign {
-                    name: Ident {
-                        name,
-                        span: span.clone(),
-                    },
-                    id,
-                    op,
-                    op_span,
-                    value,
-                    span: span.start..self.prev_end,
-                })
-            }
-            ExprKind::Member { base, name: field } => {
-                let base = *base;
-                let ExprKind::Name(base_name) = base.kind else {
-                    return Err(SyntaxError {
-                        code: "E0101",
-                        message: "assignment to a nested field is not supported yet".into(),
-                        span,
-                    });
-                };
-                let value = self.expr()?;
-                Ok(Stmt::FieldAssign {
-                    base: Ident {
-                        name: base_name,
-                        span: base.span.clone(),
-                    },
-                    base_id: base.id,
-                    field,
-                    op,
-                    op_span,
-                    value,
-                    span: span.start..self.prev_end,
-                })
-            }
-            _ => Err(SyntaxError {
+        if !is_place(&target) {
+            return Err(SyntaxError {
                 code: "E0101",
                 message: "expected a variable before the assignment operator".into(),
-                span,
-            }),
+                span: target.span.clone(),
+            });
         }
+        let value = self.expr()?;
+        Ok(Stmt::Assign {
+            span: target.span.start..self.prev_end,
+            target,
+            op,
+            op_span,
+            value,
+        })
     }
 
     fn return_stmt(&mut self) -> PResult<Stmt> {
@@ -924,8 +931,10 @@ impl<'a> Parser<'a> {
     fn can_start_expr(&self) -> bool {
         match self.kind() {
             Kind::Int | Kind::Float | Kind::Str | Kind::StrOpen | Kind::Ident | Kind::Invalid => true,
-            Kind::Keyword(k) => matches!(*k, "true" | "false" | "not" | "if" | "do" | "while" | "fn" | "match"),
-            Kind::Punct(p) => matches!(*p, "(" | "-" | "{"),
+            Kind::Keyword(k) => {
+                matches!(*k, "true" | "false" | "not" | "if" | "do" | "while" | "for" | "fn" | "match")
+            }
+            Kind::Punct(p) => matches!(*p, "(" | "-" | "{" | "["),
             _ => false,
         }
     }
@@ -1056,7 +1065,23 @@ impl<'a> Parser<'a> {
                 };
                 continue;
             }
-            // A `(` that starts a line begins a new statement or arm (ADR 0013), not a call.
+            // A `[` or `(` that starts a line begins a new statement or arm (ADR 0013), not an index or a call.
+            if self.at_punct("[") && !self.toks[self.pos].newline_before {
+                self.bump();
+                let index = self.expr()?;
+                let close = self.expect_punct("]")?;
+                let span = e.span.start..close.end;
+                let id = self.id();
+                e = Expr {
+                    id,
+                    span,
+                    kind: ExprKind::Index {
+                        base: Box::new(e),
+                        index: Box::new(index),
+                    },
+                };
+                continue;
+            }
             if !self.at_punct("(") || self.toks[self.pos].newline_before {
                 break;
             }
@@ -1169,6 +1194,38 @@ impl<'a> Parser<'a> {
                 }
             }
             Kind::Punct("{") => self.brace_expr()?,
+            Kind::Punct("[") => {
+                self.bump();
+                let mut items = Vec::new();
+                while !self.at_punct("]") {
+                    items.push(self.expr()?);
+                    if self.at_punct(",") {
+                        self.bump();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect_punct("]")?;
+                ExprKind::Array(items)
+            }
+            Kind::Keyword("for") => {
+                self.bump();
+                self.open += 1;
+                let pattern = self.pattern()?;
+                self.expect_kw("in")?;
+                let iter = self.expr()?;
+                self.expect_kw("do")?;
+                self.loop_depth += 1;
+                let body = self.block()?;
+                self.loop_depth -= 1;
+                self.expect_kw("end")?;
+                self.open -= 1;
+                ExprKind::For {
+                    pattern,
+                    iter: Box::new(iter),
+                    body,
+                }
+            }
             Kind::Invalid => {
                 self.bump();
                 ExprKind::Int(0)
@@ -1498,5 +1555,14 @@ impl<'a> Parser<'a> {
         } else {
             Err(self.unexpected("identifier"))
         }
+    }
+}
+
+/// Whether an expression is a place that can be assigned to: a name, or a field or index below a name.
+fn is_place(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Name(_) => true,
+        ExprKind::Member { base, .. } | ExprKind::Index { base, .. } => is_place(base),
+        _ => false,
     }
 }

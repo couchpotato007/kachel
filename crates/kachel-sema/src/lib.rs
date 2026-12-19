@@ -38,9 +38,26 @@ pub enum Builtin {
     Int,
     /// `fn(int) -> float`
     Float,
+    /// `forall a. fn([a]) -> int`: the number of elements of an array.
+    Len,
+    /// `forall a. fn([a], a) -> [a]`: the array with the value added at the end (in place when unshared).
+    Append,
+    /// `fn(int, int) -> Range`: the integers from the first up to, not including, the second.
+    Range,
 }
 
 impl Builtin {
+    /// Every built-in, in the order name lookup tries them.
+    pub const ALL: [Builtin; 7] = [
+        Builtin::Print,
+        Builtin::Show,
+        Builtin::Int,
+        Builtin::Float,
+        Builtin::Len,
+        Builtin::Append,
+        Builtin::Range,
+    ];
+
     /// The name the built-in is called by.
     pub fn name(self) -> &'static str {
         match self {
@@ -48,6 +65,9 @@ impl Builtin {
             Builtin::Show => "show",
             Builtin::Int => "int",
             Builtin::Float => "float",
+            Builtin::Len => "len",
+            Builtin::Append => "append",
+            Builtin::Range => "range",
         }
     }
 }
@@ -192,11 +212,12 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
         let intrinsics: Vec<check::IntrinsicIn> = kachel_std::intrinsics_of(&pkgs[p].name)
             .enumerate()
             .map(|(k, intr)| {
-                let ty_expr = kachel_syntax::parse_type(intr.signature)
+                let (sig, wheres) = kachel_syntax::parse_signature(intr.signature)
                     .unwrap_or_else(|e| panic!("intrinsic {} has a bad signature: {}", intr.name, e.message));
                 check::IntrinsicIn {
                     name: intr.name.to_string(),
-                    ty: check::ty_of(&ty_expr),
+                    sig,
+                    wheres,
                     global: item_base + item_count + k,
                 }
             })
@@ -239,6 +260,7 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
             intrinsics: &intrinsics,
         });
         diagnostics.extend(out.diags);
+        let intrinsic_tys = out.intrinsic_tys;
         let enums = out
             .export
             .enums
@@ -270,10 +292,11 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
             intrinsics: intrinsics
                 .iter()
                 .zip(natives)
-                .map(|(i, native)| CheckedIntrinsic {
+                .zip(intrinsic_tys)
+                .map(|((i, native), ty)| CheckedIntrinsic {
                     name: i.name.clone(),
                     global: i.global,
-                    ty: i.ty.clone(),
+                    ty,
                     native,
                 })
                 .collect(),

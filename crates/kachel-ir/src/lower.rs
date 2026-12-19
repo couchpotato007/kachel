@@ -3,7 +3,7 @@
 //! a local of an enclosing frame that a lambda uses becomes a capture (a slot of the lambda's frame
 //! that is filled from the creating frame when the lambda is created).
 
-use crate::{Arm, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, Program, Stmt, Value};
+use crate::{Arm, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, PathStep, Program, Stmt, Value};
 use std::rc::Rc;
 use kachel_diag::{span_of, Span};
 use kachel_sema::{Analysis, CheckedIntrinsic, CheckedPackage, Model, Res, Ty};
@@ -196,8 +196,6 @@ fn intrinsic_function(pkg: &CheckedPackage, intrinsic: &CheckedIntrinsic) -> Fun
     let Ty::Fn(params, ret) = &intrinsic.ty else {
         panic!("internal error: intrinsic {name} has a signature that is not a function type");
     };
-    let shape_ok = params.iter().all(|t| *t == Ty::Float) && **ret == Ty::Float;
-    assert!(shape_ok, "internal error: intrinsic {name} must have type fn(float, ...) -> float, found {}", intrinsic.ty);
     let span = placeholder("").body.span;
     let args = params
         .iter()
@@ -433,6 +431,110 @@ impl<'a> Lowerer<'a> {
         self.model.types[id.0 as usize].clone()
     }
 
+    /// `target = value` or `target op= value` (SPEC 4). A name is stored directly. A place below a name (a field or
+    /// an element) becomes an update of the variable: the indexes are evaluated first, into slots, then the value.
+    fn assign(
+        &mut self,
+        target: &AExpr,
+        op: AssignOp,
+        value: &AExpr,
+        span: &Range<usize>,
+        stmts: &mut Vec<Stmt>,
+    ) {
+        let (slot, root_ty, steps) = self.place(target, stmts);
+        let rhs = self.expr(value);
+        let new_value = match op {
+            AssignOp::Set => rhs,
+            AssignOp::Compound(bin) => {
+                // The current value of the place, read through the same path.
+                let mut current = Expr {
+                    ty: root_ty,
+                    span: self.span(&target.span),
+                    kind: ExprKind::Local(slot),
+                };
+                for step in &steps {
+                    let kind = match &step.path {
+                        PathStep::Field(label) => ExprKind::Field {
+                            base: Box::new(current),
+                            label: label.clone(),
+                        },
+                        PathStep::Index(temp) => ExprKind::Index {
+                            base: Box::new(current),
+                            index: Box::new(Expr {
+                                ty: Ty::Int,
+                                span: self.span(&target.span),
+                                kind: ExprKind::Local(*temp),
+                            }),
+                        },
+                    };
+                    current = Expr {
+                        ty: step.ty.clone(),
+                        span: self.span(&target.span),
+                        kind,
+                    };
+                }
+                Expr {
+                    ty: current.ty.clone(),
+                    span: self.span(&value.span),
+                    kind: ExprKind::Binary {
+                        op: bin,
+                        lhs: Box::new(current),
+                        rhs: Box::new(rhs),
+                    },
+                }
+            }
+        };
+        if steps.is_empty() {
+            stmts.push(Stmt::Assign {
+                slot,
+                value: new_value,
+            });
+        } else {
+            let path = steps.into_iter().map(|s| s.path).collect();
+            stmts.push(Stmt::Update {
+                slot,
+                path,
+                value: new_value,
+                span: self.span(span),
+            });
+        }
+    }
+
+    /// The root variable of a place and the steps below it, from the outside in order of evaluation (the indexes
+    /// of the outer places are evaluated after the inner ones). Each index is stored in a fresh slot.
+    fn place(&mut self, target: &AExpr, stmts: &mut Vec<Stmt>) -> (usize, Ty, Vec<PlaceStep>) {
+        match &target.kind {
+            AKind::Name(_) => {
+                let Some(Res::Local(binding)) = self.model.res[target.id.0 as usize].clone() else {
+                    unreachable!("sema resolves an assignment target to a local")
+                };
+                let top = self.top();
+                let slot = self.local_slot(binding, top);
+                (slot, self.ty(target.id), Vec::new())
+            }
+            AKind::Member { base, name } => {
+                let (root, root_ty, mut steps) = self.place(base, stmts);
+                steps.push(PlaceStep {
+                    path: PathStep::Field(label(&name.name)),
+                    ty: self.ty(target.id),
+                });
+                (root, root_ty, steps)
+            }
+            AKind::Index { base, index } => {
+                let (root, root_ty, mut steps) = self.place(base, stmts);
+                let value = self.expr(index);
+                let temp = self.temp();
+                stmts.push(Stmt::Let { slot: temp, value });
+                steps.push(PlaceStep {
+                    path: PathStep::Index(temp),
+                    ty: self.ty(target.id),
+                });
+                (root, root_ty, steps)
+            }
+            _ => unreachable!("sema accepts only places as assignment targets"),
+        }
+    }
+
     fn block(&mut self, b: &Block) -> Expr {
         let ty = self.ty(b.id);
         let span = self.span(&b.span);
@@ -451,98 +553,12 @@ impl<'a> Lowerer<'a> {
                     stmts.push(Stmt::Let { slot, value: v });
                 }
                 AStmt::Assign {
-                    name,
-                    id,
-                    op,
-                    value,
-                    ..
-                } => {
-                    let Some(Res::Local(binding)) = self.model.res[id.0 as usize].clone() else {
-                        unreachable!("sema resolves an assignment target to a local")
-                    };
-                    let top = self.top();
-                    let slot = self.local_slot(binding, top);
-                    let rhs = self.expr(value);
-                    let value = match op {
-                        AssignOp::Set => rhs,
-                        AssignOp::Compound(bin) => {
-                            let target = Expr {
-                                ty: self.ty(*id),
-                                span: self.span(&name.span),
-                                kind: ExprKind::Local(slot),
-                            };
-                            Expr {
-                                ty: target.ty.clone(),
-                                span: self.span(&value.span),
-                                kind: ExprKind::Binary {
-                                    op: *bin,
-                                    lhs: Box::new(target),
-                                    rhs: Box::new(rhs),
-                                },
-                            }
-                        }
-                    };
-                    stmts.push(Stmt::Assign { slot, value });
-                }
-                AStmt::FieldAssign {
-                    base,
-                    base_id,
-                    field,
+                    target,
                     op,
                     value,
                     span,
                     ..
-                } => {
-                    // `r.f = v` stores an updated copy of the record in the variable `r`.
-                    let Some(Res::Local(binding)) = self.model.res[base_id.0 as usize].clone() else {
-                        unreachable!("sema resolves an assignment target to a local")
-                    };
-                    let top = self.top();
-                    let slot = self.local_slot(binding, top);
-                    let record_ty = self.ty(*base_id);
-                    let label = label(&field.name);
-                    let rhs = self.expr(value);
-                    let variable = |ty: &Ty, span: Span| Expr {
-                        ty: ty.clone(),
-                        span,
-                        kind: ExprKind::Local(slot),
-                    };
-                    let new_field = match op {
-                        AssignOp::Set => rhs,
-                        AssignOp::Compound(bin) => {
-                            let current = match &record_ty {
-                                Ty::Record(all, _) => field_type(all, &field.name),
-                                _ => unreachable!("sema checks that a field is assigned in a record"),
-                            };
-                            let target = Expr {
-                                ty: current.clone(),
-                                span: self.span(&field.span),
-                                kind: ExprKind::Field {
-                                    base: Box::new(variable(&record_ty, self.span(&base.span))),
-                                    label: label.clone(),
-                                },
-                            };
-                            Expr {
-                                ty: current,
-                                span: self.span(&value.span),
-                                kind: ExprKind::Binary {
-                                    op: *bin,
-                                    lhs: Box::new(target),
-                                    rhs: Box::new(rhs),
-                                },
-                            }
-                        }
-                    };
-                    let update = Expr {
-                        ty: record_ty.clone(),
-                        span: self.span(span),
-                        kind: ExprKind::RecordUpdate {
-                            base: Box::new(variable(&record_ty, self.span(&base.span))),
-                            fields: vec![(label, new_field)],
-                        },
-                    };
-                    stmts.push(Stmt::Assign { slot, value: update });
-                }
+                } => self.assign(target, *op, value, span, &mut stmts),
                 AStmt::Break { .. } => stmts.push(Stmt::Break),
                 AStmt::Continue { .. } => stmts.push(Stmt::Continue),
                 AStmt::Return { value, span } => {
@@ -659,6 +675,21 @@ impl<'a> Lowerer<'a> {
             AKind::Bool(b) => ExprKind::Bool(*b),
             AKind::Unit => ExprKind::Unit,
             AKind::Tuple(items) => ExprKind::Tuple(items.iter().map(|x| self.expr(x)).collect()),
+            AKind::Array(items) => ExprKind::Array(items.iter().map(|x| self.expr(x)).collect()),
+            AKind::Index { base, index } => ExprKind::Index {
+                base: Box::new(self.expr(base)),
+                index: Box::new(self.expr(index)),
+            },
+            AKind::For { pattern, iter, body } => {
+                // The iterable is lowered before the pattern binds, so it cannot see the names of the loop.
+                let iter = Box::new(self.expr(iter));
+                let pat = self.match_pat(pattern);
+                ExprKind::For {
+                    pat,
+                    iter,
+                    body: Box::new(self.block(body)),
+                }
+            }
             AKind::Record(fields) => ExprKind::Record(
                 fields
                     .iter()
@@ -751,4 +782,10 @@ impl<'a> Lowerer<'a> {
         };
         Expr { ty, span, kind }
     }
+}
+
+/// A step of a place being assigned: the path step, and the type of the place after it.
+struct PlaceStep {
+    path: PathStep,
+    ty: Ty,
 }

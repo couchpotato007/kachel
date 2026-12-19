@@ -54,7 +54,9 @@ pub(crate) struct ImportIn {
 /// An intrinsic of a standard package: its name, its type and the global id that calls it.
 pub(crate) struct IntrinsicIn {
     pub name: String,
-    pub ty: Ty,
+    /// The signature as written in the intrinsic table: a function type, and its `where` clause.
+    pub sig: TypeExpr,
+    pub wheres: Vec<WhereConstraint>,
     pub global: usize,
 }
 
@@ -203,6 +205,8 @@ pub(crate) struct PackageOut {
     pub model: Model,
     pub export: Export,
     pub annotations: Vec<Annotation>,
+    /// The type of each intrinsic, in the order of the input (a function type, possibly with variables).
+    pub intrinsic_tys: Vec<Ty>,
 }
 
 /// Where a unification happened: the offending expression, optionally the origin of the expected type
@@ -380,6 +384,7 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
         TypeKind::Unit => Ty::Unit,
         TypeKind::Fn(params, ret) => Ty::Fn(params.iter().map(ty_of).collect(), Box::new(ty_of(ret))),
         TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(ty_of).collect()),
+        TypeKind::Array(item) => Ty::Array(Box::new(ty_of(item))),
         TypeKind::Record { fields, .. } => {
             record_of(fields.iter().map(|f| (f.name.name.clone(), ty_of(&f.ty))).collect())
         }
@@ -422,6 +427,8 @@ pub(crate) fn unalias(t: &Ty) -> Ty {
         Ty::Alias { ty, .. } => unalias(ty),
         Ty::Fn(params, ret) => Ty::Fn(params.iter().map(unalias).collect(), Box::new(unalias(ret))),
         Ty::Tuple(items) => Ty::Tuple(items.iter().map(unalias).collect()),
+        Ty::Array(item) => Ty::Array(Box::new(unalias(item))),
+        Ty::Map(k, v) => Ty::Map(Box::new(unalias(k)), Box::new(unalias(v))),
         Ty::Record(fields, tail) => Ty::Record(fields.iter().map(|(l, t)| (l.clone(), unalias(t))).collect(), *tail),
         Ty::Enum { id, name, args } => Ty::Enum {
             id: *id,
@@ -548,6 +555,8 @@ fn substitute_exported(t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
             Box::new(substitute_exported(ret, map)),
         ),
         Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| substitute_exported(i, map)).collect()),
+        Ty::Array(item) => Ty::Array(Box::new(substitute_exported(item, map))),
+        Ty::Map(k, v) => Ty::Map(Box::new(substitute_exported(k, map)), Box::new(substitute_exported(v, map))),
         Ty::Record(fields, tail) => {
             let fields = fields.iter().map(|(l, t)| (l.clone(), substitute_exported(t, map))).collect();
             substitute_row(fields, *tail, map)
@@ -624,6 +633,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         exports: input.exports,
         shared: HashMap::new(),
         intrinsics: input.intrinsics,
+        intrinsic_schemes: Vec::new(),
         item_tys: vec![Ty::Unit; n],
         item_schemes: vec![None; n],
         param_spans: Vec::new(),
@@ -647,6 +657,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         item_where: vec![None; n],
         fully: vec![false; n],
     };
+    let schemes: Vec<Scheme> = input.intrinsics.iter().map(|i| c.intrinsic_scheme(&i.sig, &i.wheres)).collect();
+    c.intrinsic_schemes = schemes;
     c.collect_items();
     c.resolve_aliases();
     c.resolve_enums();
@@ -662,6 +674,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         .map(|t| t.as_ref().map_or(Ty::Unit, |t| unalias(&c.zonk(t))))
         .collect();
     let annotations = c.annotations();
+    let intrinsic_tys = c.intrinsic_schemes.iter().map(|s| c.zonk(&s.ty)).collect();
     let export = c.export();
     let model = Model {
         types,
@@ -673,6 +686,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         model,
         export,
         annotations: annotations.into_iter().map(|a| Annotation { file: a.file, public: a.public, edits: a.edits }).collect(),
+        intrinsic_tys,
     }
 }
 
@@ -804,12 +818,8 @@ impl RefFinder<'_> {
                 self.expr(value);
                 self.bind(&name.name);
             }
-            Stmt::Assign { name, value, .. } => {
-                self.name(&name.name);
-                self.expr(value);
-            }
-            Stmt::FieldAssign { base, value, .. } => {
-                self.name(&base.name);
+            Stmt::Assign { target, value, .. } => {
+                self.expr(target);
                 self.expr(value);
             }
             Stmt::Return { value, .. } => {
@@ -874,6 +884,22 @@ impl RefFinder<'_> {
                 self.block(body);
             }
             ExprKind::Block(b) => self.block(b),
+            ExprKind::Array(items) => {
+                for item in items {
+                    self.expr(item);
+                }
+            }
+            ExprKind::Index { base, index } => {
+                self.expr(base);
+                self.expr(index);
+            }
+            ExprKind::For { pattern, iter, body } => {
+                self.expr(iter);
+                self.scopes.push(Vec::new());
+                self.bind_pattern(pattern);
+                self.block(body);
+                self.scopes.pop();
+            }
             ExprKind::Lambda { params, body, .. } => {
                 self.scopes.push(params.iter().map(|p| p.name.name.clone()).collect());
                 self.block(body);
@@ -929,6 +955,8 @@ struct Checker<'a> {
     /// The instance of each shared (monomorphic) import, by global id.
     shared: HashMap<usize, Ty>,
     intrinsics: &'a [IntrinsicIn],
+    /// The scheme of each intrinsic, in the order of `intrinsics`.
+    intrinsic_schemes: Vec<Scheme>,
     /// Per item: the monomorphic type while its component is inferred (a function type, or the type
     /// of a top-level `let`).
     item_tys: Vec<Ty>,
@@ -1635,7 +1663,7 @@ impl<'a> Checker<'a> {
         match &e.kind {
             ExprKind::Lambda { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => true,
             ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
-            ExprKind::Tuple(items) => items.iter().all(|i| self.is_value(i)),
+            ExprKind::Tuple(items) | ExprKind::Array(items) => items.iter().all(|i| self.is_value(i)),
             ExprKind::Record(fields) => fields.iter().all(|f| self.is_value(&f.value)),
             ExprKind::Name(_) | ExprKind::Member { .. } => {
                 matches!(self.res[e.id.0 as usize], Some(Res::Variant { .. }))
@@ -1924,26 +1952,13 @@ impl<'a> Checker<'a> {
                     Ty::Unit
                 }
                 Stmt::Assign {
-                    name,
-                    id,
+                    target,
                     op,
                     op_span,
                     value,
                     ..
                 } => {
-                    self.assign(name, *id, *op, op_span, value);
-                    Ty::Unit
-                }
-                Stmt::FieldAssign {
-                    base,
-                    base_id,
-                    field,
-                    op,
-                    op_span,
-                    value,
-                    ..
-                } => {
-                    self.field_assign(base, *base_id, field, *op, op_span, value);
+                    self.assign(target, *op, op_span, value);
                     Ty::Unit
                 }
                 Stmt::Break { .. } | Stmt::Continue { .. } => {
@@ -2000,6 +2015,28 @@ impl<'a> Checker<'a> {
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Unit => Ty::Unit,
             ExprKind::Name(name) => self.name(e, name),
+            ExprKind::Array(items) => {
+                let elem = self.fresh();
+                for item in items {
+                    let item_ty = self.expr(item);
+                    self.unify(
+                        &elem,
+                        &item_ty,
+                        &Reason {
+                            span: item.span.clone(),
+                            origin: None,
+                            desc: value_desc(item),
+                        },
+                    );
+                }
+                Ty::Array(Box::new(elem))
+            }
+            ExprKind::Index { base, index } => {
+                let base_ty = self.expr(base);
+                let index_ty = self.expr(index);
+                self.element_ty(base_ty, base.span.clone(), index, index_ty)
+            }
+            ExprKind::For { pattern, iter, body } => self.for_loop(pattern, iter, body),
             ExprKind::Member { base, name } => self.member(e, base, name),
             ExprKind::Tuple(items) => self.tuple_expr(e, items),
             ExprKind::Record(fields) => self.record_literal(e, fields),
@@ -2237,7 +2274,7 @@ impl<'a> Checker<'a> {
                         name.span.clone(),
                         vec![],
                     );
-                    self.intrinsics[k].ty.clone()
+                    self.fresh()
                 }
                 None => {
                     self.error(
@@ -2254,17 +2291,48 @@ impl<'a> Checker<'a> {
         target_ty
     }
 
+    /// The type of an assignment target, a place (SPEC 4): a name, or a field or an element below one. Every step
+    /// records its type. The root is a name, and it must be a `var` (checked by `assign_target`).
+    fn place(&mut self, target: &Expr) -> Ty {
+        let ty = match &target.kind {
+            ExprKind::Name(name) => {
+                let ident = Ident {
+                    name: name.clone(),
+                    span: target.span.clone(),
+                };
+                self.assign_target(&ident, target.id)
+            }
+            ExprKind::Member { base, name } => {
+                let base_ty = self.place(base);
+                self.field_ty(base_ty, name, base.span.clone())
+            }
+            ExprKind::Index { base, index } => {
+                let base_ty = self.place(base);
+                let index_ty = self.expr(index);
+                self.element_ty(base_ty, base.span.clone(), index, index_ty)
+            }
+            _ => unreachable!("the parser accepts only places as assignment targets"),
+        };
+        self.types[target.id.0 as usize] = Some(ty.clone());
+        ty
+    }
+
     /// `target = value` or `target op= value`: the target is checked first, then the value.
-    fn assign(&mut self, name: &Ident, id: NodeId, op: AssignOp, op_span: &Range<usize>, value: &Expr) {
-        let target_ty = self.assign_target(name, id);
+    fn assign(&mut self, target: &Expr, op: AssignOp, op_span: &Range<usize>, value: &Expr) {
+        let target_ty = self.place(target);
         let value_ty = self.expr(value);
+        let (label_span, label) = match &target.kind {
+            ExprKind::Name(_) => (target.span.clone(), "this variable"),
+            ExprKind::Member { name, .. } => (name.span.clone(), "this field"),
+            _ => (target.span.clone(), "this element"),
+        };
         match op {
             AssignOp::Set => self.unify(
                 &target_ty,
                 &value_ty,
                 &Reason {
                     span: value.span.clone(),
-                    origin: Some((name.span.clone(), "this variable")),
+                    origin: Some((label_span, label)),
                     desc: value_desc(value),
                 },
             ),
@@ -2274,10 +2342,159 @@ impl<'a> Checker<'a> {
                     from_scheme: false,
                     op: compound_text(bin),
                     op_span: op_span.clone(),
-                    at: name.span.start..value.span.end,
+                    at: target.span.start..value.span.end,
                 };
-                self.numeric(need, name.span.clone(), value.span.clone(), &target_ty, &value_ty);
+                self.numeric(need, target.span.clone(), value.span.clone(), &target_ty, &value_ty);
             }
+        }
+    }
+
+    /// The element type of `base` indexed by `index` (SPEC 4, M1 ticket #11): the index is an int, and the base an
+    /// array. A base that is still unknown becomes an array. Anything else is E0321.
+    fn element_ty(&mut self, base: Ty, base_span: Range<usize>, index: &Expr, index_ty: Ty) -> Ty {
+        self.unify(
+            &Ty::Int,
+            &index_ty,
+            &Reason {
+                span: index.span.clone(),
+                origin: None,
+                desc: "this index",
+            },
+        );
+        match self.shallow(&base) {
+            Ty::Array(item) => *item,
+            Ty::Var(_) => {
+                let item = self.fresh();
+                self.unify(
+                    &Ty::Array(Box::new(item.clone())),
+                    &base,
+                    &Reason {
+                        span: base_span,
+                        origin: None,
+                        desc: "this indexed value",
+                    },
+                );
+                item
+            }
+            other => {
+                let shown = self.show(&other);
+                self.error(
+                    "E0321",
+                    format!("only an array can be indexed, found {shown}"),
+                    base_span.clone(),
+                    vec![(base_span, "this value is not an array".into())],
+                );
+                self.fresh()
+            }
+        }
+    }
+
+    /// The type of the elements a `for` loop binds (M1 ticket #11): an array gives its elements, a range ints and a
+    /// map `(key, value)` pairs. A type that is not known yet is taken to be an array. Anything else is E0320.
+    fn iter_elem(&mut self, iter: &Expr, t: &Ty) -> Ty {
+        match self.shallow(t) {
+            Ty::Array(item) => *item,
+            Ty::Range => Ty::Int,
+            Ty::Map(k, v) => Ty::Tuple(vec![*k, *v]),
+            Ty::Var(_) => {
+                let item = self.fresh();
+                self.unify(
+                    &Ty::Array(Box::new(item.clone())),
+                    t,
+                    &Reason {
+                        span: iter.span.clone(),
+                        origin: None,
+                        desc: "this iterable",
+                    },
+                );
+                item
+            }
+            other => {
+                let shown = self.show(&other);
+                self.error(
+                    "E0320",
+                    format!("{shown} cannot be iterated; for works on arrays, ranges and maps"),
+                    iter.span.clone(),
+                    vec![(iter.span.clone(), "not iterable".into())],
+                );
+                self.fresh()
+            }
+        }
+    }
+
+    /// `for pattern in iter do body end` (M1 ticket #11): the pattern is irrefutable and binds each element in turn.
+    fn for_loop(&mut self, pattern: &Pattern, iter: &Expr, body: &Block) -> Ty {
+        let iter_ty = self.expr(iter);
+        let elem = self.iter_elem(iter, &iter_ty);
+        self.scopes.push(Vec::new());
+        let pat = self.bind_pattern(pattern, elem);
+        self.check_irrefutable(pattern.span(), pat);
+        // The body's value is discarded, so it can have any type.
+        self.block(body);
+        self.scopes.pop();
+        Ty::Unit
+    }
+
+    /// The scheme of an intrinsic's signature (M1 ticket #11): its type variables are quantified, and each `where`
+    /// constraint is a need of its variable. The needs have no position in a file, so their labels are left out.
+    fn intrinsic_scheme(&mut self, sig: &TypeExpr, wheres: &[WhereConstraint]) -> Scheme {
+        let mut vars: Vec<(String, u32)> = Vec::new();
+        let ty = self.intrinsic_ty(sig, &mut vars);
+        for w in wheres {
+            let Some(constraint) = constraint_of(&w.class.name) else {
+                unreachable!("internal error: an intrinsic has a constraint that is not a class")
+            };
+            let Some(&(_, v)) = vars.iter().find(|(n, _)| *n == w.var.name) else {
+                unreachable!("internal error: an intrinsic constrains a variable its signature lacks")
+            };
+            self.push_need(
+                v,
+                Need {
+                    constraint,
+                    from_scheme: false,
+                    op: constraint.text(),
+                    op_span: 0..0,
+                    at: 0..0,
+                },
+            );
+        }
+        let mut quantified = Vec::new();
+        for &(_, v) in &vars {
+            self.quantified.push(v);
+            quantified.push((v, self.cons[v as usize].clone()));
+        }
+        Scheme {
+            vars: quantified,
+            ty,
+        }
+    }
+
+    /// The type of an intrinsic signature. Each lower-case name is a variable, made once per signature.
+    fn intrinsic_ty(&mut self, t: &TypeExpr, vars: &mut Vec<(String, u32)>) -> Ty {
+        match &t.kind {
+            TypeKind::Var(name) => {
+                if let Some(&(_, v)) = vars.iter().find(|(n, _)| n == name) {
+                    return Ty::Var(v);
+                }
+                let Ty::Var(v) = self.fresh() else {
+                    unreachable!("fresh makes a variable")
+                };
+                vars.push((name.clone(), v));
+                Ty::Var(v)
+            }
+            TypeKind::Fn(params, ret) => {
+                let ps = params.iter().map(|p| self.intrinsic_ty(p, vars)).collect();
+                Ty::Fn(ps, Box::new(self.intrinsic_ty(ret, vars)))
+            }
+            TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.intrinsic_ty(i, vars)).collect()),
+            TypeKind::Array(item) => Ty::Array(Box::new(self.intrinsic_ty(item, vars))),
+            TypeKind::Named { qual: None, name, args } if name.name == "Map" && args.len() == 2 => {
+                let k = self.intrinsic_ty(&args[0], vars);
+                let v = self.intrinsic_ty(&args[1], vars);
+                Ty::Map(Box::new(k), Box::new(v))
+            }
+            TypeKind::Named { qual: None, name, args } if name.name == "Range" && args.is_empty() => Ty::Range,
+            _ => ty_of(t),
         }
     }
 
@@ -2326,7 +2543,8 @@ impl<'a> Checker<'a> {
             }
             Some(Top::Intrinsic(k)) => {
                 self.res[e.id.0 as usize] = Some(Res::Item(self.intrinsics[k].global));
-                return self.intrinsics[k].ty.clone();
+                let scheme = self.intrinsic_schemes[k].clone();
+                return self.instantiate(&scheme);
             }
             None => {}
         }
@@ -2347,9 +2565,7 @@ impl<'a> Checker<'a> {
             Ok(None) => {}
             Err(()) => return self.fresh(),
         }
-        let builtin = [Builtin::Print, Builtin::Show, Builtin::Int, Builtin::Float]
-            .into_iter()
-            .find(|b| b.name() == name);
+        let builtin = Builtin::ALL.into_iter().find(|b| b.name() == name);
         if let Some(b) = builtin {
             self.res[e.id.0 as usize] = Some(Res::Builtin(b));
             return match b {
@@ -2363,6 +2579,18 @@ impl<'a> Checker<'a> {
                 }
                 Builtin::Int => Ty::Fn(vec![Ty::Float], Box::new(Ty::Int)),
                 Builtin::Float => Ty::Fn(vec![Ty::Int], Box::new(Ty::Float)),
+                Builtin::Len => {
+                    let item = self.fresh();
+                    Ty::Fn(vec![Ty::Array(Box::new(item))], Box::new(Ty::Int))
+                }
+                Builtin::Append => {
+                    let item = self.fresh();
+                    Ty::Fn(
+                        vec![Ty::Array(Box::new(item.clone())), item.clone()],
+                        Box::new(Ty::Array(Box::new(item))),
+                    )
+                }
+                Builtin::Range => Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Range)),
             };
         }
         // A pub item of an imported package with this name gets the fix `m.name`.
@@ -2615,6 +2843,9 @@ impl<'a> Checker<'a> {
                 format!("{shown}[{}]", parts.join(", "))
             }
             Ty::Alias { ty, .. } => self.ann_text(ty, file, namer),
+            Ty::Array(item) => format!("[{}]", self.ann_text(item, file, namer)),
+            Ty::Map(k, v) => format!("Map[{}, {}]", self.ann_text(k, file, namer), self.ann_text(v, file, namer)),
+            Ty::Range => "Range".into(),
             Ty::Var(v) => self.var_name(*v, false, namer),
         }
     }
@@ -2691,6 +2922,7 @@ impl<'a> Checker<'a> {
             }
             TypeKind::Var(name) => self.ann_var(name, &t.span, false),
             TypeKind::Named { qual, name, args } => self.ann_named(qual.as_ref(), name, args, &t.span),
+            TypeKind::Array(item) => Ty::Array(Box::new(self.ann(item))),
             _ => ty_of(t),
         }
     }
@@ -2734,7 +2966,16 @@ impl<'a> Checker<'a> {
     /// `Name[args]` or `pkg.Name[args]`: an enum, or an alias expanded with its arguments (SPEC 6.2). The argument
     /// count must match (E0315); an unknown name is E0215.
     fn ann_named(&mut self, qual: Option<&Ident>, name: &Ident, args: &[TypeExpr], span: &Range<usize>) -> Ty {
-        let arg_tys: Vec<Ty> = args.iter().map(|a| self.ann(a)).collect();
+        let mut arg_tys: Vec<Ty> = args.iter().map(|a| self.ann(a)).collect();
+        // `Map[k, v]` and `Range` are built-in types (M1 ticket #11); an unqualified name refers to them.
+        if qual.is_none() && name.name == "Map" && arg_tys.len() == 2 {
+            let v = arg_tys.pop().expect("two type arguments");
+            let k = arg_tys.pop().expect("two type arguments");
+            return Ty::Map(Box::new(k), Box::new(v));
+        }
+        if qual.is_none() && name.name == "Range" && arg_tys.is_empty() {
+            return Ty::Range;
+        }
         let Some(found) = self.resolve_type_name(qual, name, span) else {
             return self.fresh();
         };
@@ -3046,43 +3287,6 @@ impl<'a> Checker<'a> {
             },
         );
         field
-    }
-
-    /// `base.field = value` or `base.field op= value` (SPEC 4): `base` must be a `var` (E0203). Its field must
-    /// exist and keep its type; the variable then holds an updated copy of the record.
-    fn field_assign(
-        &mut self,
-        base: &Ident,
-        base_id: NodeId,
-        field: &Ident,
-        op: AssignOp,
-        op_span: &Range<usize>,
-        value: &Expr,
-    ) {
-        let base_ty = self.assign_target(base, base_id);
-        let ft = self.field_ty(base_ty, field, base.span.clone());
-        let vt = self.expr(value);
-        match op {
-            AssignOp::Set => self.unify(
-                &ft,
-                &vt,
-                &Reason {
-                    span: value.span.clone(),
-                    origin: Some((field.span.clone(), "this field")),
-                    desc: value_desc(value),
-                },
-            ),
-            AssignOp::Compound(bin) => {
-                let need = Need {
-                    constraint: Constraint::Num,
-                    from_scheme: false,
-                    op: compound_text(bin),
-                    op_span: op_span.clone(),
-                    at: field.span.start..value.span.end,
-                };
-                self.numeric(need, field.span.clone(), value.span.clone(), &ft, &vt);
-            }
-        }
     }
 
     /// Declares the names of a pattern of a `let` whose value has type `t` (SPEC 4). A tuple pattern needs a
@@ -3778,6 +3982,8 @@ impl<'a> Checker<'a> {
                     Box::new(self.zonk(&ret)),
                 ),
                 Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.zonk(i)).collect()),
+                Ty::Array(item) => Ty::Array(Box::new(self.zonk(&item))),
+                Ty::Map(k, v) => Ty::Map(Box::new(self.zonk(&k)), Box::new(self.zonk(&v))),
                 Ty::Enum { id, name, args } => Ty::Enum {
                     id,
                     name,
@@ -3810,6 +4016,11 @@ impl<'a> Checker<'a> {
                     self.free_vars(i, out);
                 }
             }
+            Ty::Array(item) => self.free_vars(&item, out),
+            Ty::Map(k, v) => {
+                self.free_vars(&k, out);
+                self.free_vars(&v, out);
+            }
             Ty::Enum { args, .. } => {
                 for a in &args {
                     self.free_vars(a, out);
@@ -3834,6 +4045,8 @@ impl<'a> Checker<'a> {
             Ty::Var(w) => w == v,
             Ty::Fn(params, ret) => params.iter().any(|p| self.occurs(v, p)) || self.occurs(v, &ret),
             Ty::Tuple(items) => items.iter().any(|i| self.occurs(v, i)),
+            Ty::Array(item) => self.occurs(v, &item),
+            Ty::Map(k, val) => self.occurs(v, &k) || self.occurs(v, &val),
             Ty::Enum { args, .. } => args.iter().any(|a| self.occurs(v, a)),
             Ty::Record(fields, tail) => tail == Some(v) || fields.iter().any(|(_, t)| self.occurs(v, t)),
             _ => false,
@@ -3919,6 +4132,8 @@ impl<'a> Checker<'a> {
                     Box::new(self.substitute(&ret, map)),
                 ),
                 Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.substitute(i, map)).collect()),
+                Ty::Array(item) => Ty::Array(Box::new(self.substitute(&item, map))),
+                Ty::Map(k, v) => Ty::Map(Box::new(self.substitute(&k, map)), Box::new(self.substitute(&v, map))),
                 Ty::Enum { id, name, args } => Ty::Enum {
                     id,
                     name,
@@ -3957,6 +4172,12 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
+            (Ty::Array(x), Ty::Array(y)) => self.try_unify(x, y, reason),
+            (Ty::Map(k1, v1), Ty::Map(k2, v2)) => {
+                self.try_unify(k1, k2, reason)?;
+                self.try_unify(v1, v2, reason)
+            }
+            (Ty::Range, Ty::Range) => Ok(()),
             (Ty::Record(..), Ty::Record(..)) => self.unify_records(&sa, &sb, reason),
             (Ty::Enum { id: a, args: xs, .. }, Ty::Enum { id: b, args: ys, .. }) if a == b && xs.len() == ys.len() => {
                 for (x, y) in xs.iter().zip(ys.iter()) {
@@ -4139,6 +4360,23 @@ impl<'a> Checker<'a> {
                 active.pop();
                 result
             }
+            Ty::Array(item) => {
+                let item = (**item).clone();
+                self.constrain(need, &item, active)
+            }
+            Ty::Map(k, v) => match need.constraint {
+                // A map is neither ordered nor hashable; equality ignores the order of the entries.
+                Constraint::Ord | Constraint::Hash => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+                _ => {
+                    let (k, v) = ((**k).clone(), (**v).clone());
+                    self.constrain(need, &k, active)?;
+                    self.constrain(need, &v, active)
+                }
+            },
+            Ty::Range => match need.constraint {
+                Constraint::Ord => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+                _ => Ok(()),
+            },
             Ty::Var(_) | Ty::Alias { .. } => unreachable!("a variable and an alias are handled above"),
         }
     }
@@ -4207,7 +4445,7 @@ impl<'a> Checker<'a> {
     /// E0316: functions cannot be compared. The labels show the operator and where the function type came from.
     fn report_function(&mut self, need: &Need, src: &Ty, span: Range<usize>, direct: bool) {
         let mut labels = Vec::new();
-        if direct || need.from_scheme {
+        if (direct || need.from_scheme) && !need.op_span.is_empty() {
             labels.push((
                 need.op_span.clone(),
                 format!("{} required by this {}", need.constraint.text(), need.op),
@@ -4304,7 +4542,8 @@ impl<'a> Checker<'a> {
             ),
             _ => (vec![], vec![]),
         };
-        let labels = if need.from_scheme || direct {
+        // A constraint of an intrinsic has no position in a file (its `op_span` is empty): no label for it.
+        let labels = if (need.from_scheme || direct) && !need.op_span.is_empty() {
             vec![(need.op_span.clone(), format!("{} required by this {}", need.constraint.text(), need.op))]
         } else {
             vec![]
@@ -4469,6 +4708,9 @@ impl<'a> Checker<'a> {
                 let parts: Vec<String> = args.iter().map(|a| self.render_ty(a, names)).collect();
                 format!("{name}[{}]", parts.join(", "))
             }
+            Ty::Array(item) => format!("[{}]", self.render_ty(item, names)),
+            Ty::Map(k, v) => format!("Map[{}, {}]", self.render_ty(k, names), self.render_ty(v, names)),
+            Ty::Range => "Range".into(),
             Ty::Tuple(items) => {
                 let parts: Vec<String> = items.iter().map(|i| self.render_ty(i, names)).collect();
                 format!("({})", parts.join(", "))
@@ -4654,10 +4896,7 @@ impl<'a> Checker<'a> {
                 name_span: 0..0,
                 vis_span: None,
                 item_start: 0,
-                scheme: Scheme {
-                    vars: Vec::new(),
-                    ty: self.intrinsics[k].ty.clone(),
-                },
+                scheme: self.intrinsic_schemes[k].clone(),
                 shared: false,
             });
         }

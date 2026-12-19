@@ -8,3 +8,6 @@ members = [
     "crates/kachel-std",
     "crates/kachel-cli",
 ]
+
+[workspace.dependencies]
+indexmap = "2"

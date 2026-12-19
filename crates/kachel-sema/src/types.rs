@@ -20,6 +20,12 @@ pub enum Ty {
     /// A type written with an alias (SPEC 6.2): the alias name, its arguments and the type it stands for.
     /// Transparent to unification (`shallow` removes it); diagnostics print the name.
     Alias { name: String, args: Vec<Ty>, ty: Box<Ty> },
+    /// `[a]`: an array of one element type (M1 ticket #11).
+    Array(Box<Ty>),
+    /// `Map[k, v]`: a map from keys to values (M1 ticket #11). Keys need `hash`.
+    Map(Box<Ty>, Box<Ty>),
+    /// `Range`: the integers from a start up to an exclusive end (M1 ticket #11).
+    Range,
     Var(u32),
 }
 
@@ -92,6 +98,9 @@ impl fmt::Display for Ty {
                 }
                 Ok(())
             }
+            Ty::Array(item) => write!(f, "[{item}]"),
+            Ty::Map(k, v) => write!(f, "Map[{k}, {v}]"),
+            Ty::Range => write!(f, "Range"),
             Ty::Var(_) => write!(f, "_"),
         }
     }
