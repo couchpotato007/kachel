@@ -1057,8 +1057,10 @@ mod tests {
         let mut out = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, fake(0, 10_000)).expect("a runtime");
         let cell = runtime.session().new_cell(Value::Unit);
+        // The marker is unique to this test process, so a process left over from another run is not taken for this one.
+        let marker = format!("sleep 1000.{}", std::process::id());
         let spec = Spec {
-            argv: vec!["sh".into(), "-c".into(), "sleep 4321 & echo hi".into()],
+            argv: vec!["sh".into(), "-c".into(), format!("{marker} & echo hi")],
             stdin: String::new(),
             env: Vec::new(),
             cwd: None,
@@ -1070,9 +1072,9 @@ mod tests {
             credits: process::Credits::new(process::LINE_CAPACITY),
         };
         runtime.sched.borrow_mut().open_proc(kind, spec);
-        assert!(wait_for(|| running("sleep 4321")), "the grandchild starts");
+        assert!(wait_for(|| running(&marker)), "the grandchild starts");
         runtime.sched.borrow_mut().release_cells(&[cell]);
-        assert!(wait_for(|| !running("sleep 4321")), "releasing the source kills the grandchild");
+        assert!(wait_for(|| !running(&marker)), "releasing the source kills the grandchild");
     }
 
     #[test]
