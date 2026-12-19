@@ -1,0 +1,11 @@
+[package]
+name = "kachel-cli"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "kachel"
+path = "src/main.rs"
+
+[dependencies]
+kachel-diag = { path = "../kachel-diag" }

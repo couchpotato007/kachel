@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kachel-diag",
+    "crates/kachel-syntax",
+    "crates/kachel-sema",
+    "crates/kachel-ir",
+    "crates/kachel-std",
+    "crates/kachel-cli",
+]
