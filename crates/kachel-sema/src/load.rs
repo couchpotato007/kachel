@@ -258,7 +258,7 @@ impl Loader {
 
 /// Loads the packages of the arguments and of everything they import, parses their files, and
 /// records the import edges. Syntax errors are kept in `Package::syntax`; checking is not done here.
-pub fn load(args: &[Arg]) -> io::Result<Loaded> {
+pub fn load(args: &[Arg], std_roots: &[&str]) -> io::Result<Loaded> {
     let mut loader = Loader {
         packages: Vec::new(),
         by_key: HashMap::new(),
@@ -266,6 +266,9 @@ pub fn load(args: &[Arg]) -> io::Result<Loaded> {
     // The prelude comes first, so that it is checked before every package that uses it (SPEC 8).
     loader.add_std(kachel_std::PRELUDE_PATH);
     let mut roots = Vec::new();
+    for path in std_roots {
+        roots.extend(loader.add_std(path));
+    }
     for arg in args {
         if arg.path.is_dir() {
             let display = arg.display.trim_end_matches('/').to_string();

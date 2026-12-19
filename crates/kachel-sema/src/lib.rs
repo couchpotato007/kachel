@@ -4,11 +4,14 @@
 mod check;
 mod exhaust;
 mod load;
+mod nodes;
+pub mod query;
 mod types;
 
 use kachel_diag::{span_of, Diagnostic, Label, Severity};
 use kachel_std::Native;
 use kachel_syntax::ast::{File, NodeId};
+use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 
@@ -100,6 +103,29 @@ pub struct Model {
     pub types: Vec<Ty>,
     pub res: Vec<Option<Res>>,
     pub init_order: Vec<usize>,
+    /// The texts the queries show (`kachel query`), computed once by the checker.
+    pub texts: Texts,
+}
+
+/// The type texts of one package for the queries (SPEC 11.1): annotation syntax, aliases by name, and the `where`
+/// clause of constrained variables. A variable has the same name everywhere in one item.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Texts {
+    /// Per node id: the type of an expression, or of a binding or parameter (`None` if it has none).
+    pub nodes: Vec<Option<String>>,
+    /// Per pattern that is not a binding: its type, by (file index, start, end) of its span.
+    pub patterns: HashMap<(usize, usize, usize), String>,
+    /// Per item of the package (package order): its type and, for an enum, its constructor types.
+    pub items: Vec<ItemText>,
+    /// Per intrinsic of the package (table order): its type.
+    pub intrinsics: Vec<String>,
+}
+
+/// The texts of one item (see `Texts::items`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ItemText {
+    pub ty: Option<String>,
+    pub variants: Vec<String>,
 }
 
 /// One source file of a checked package.
@@ -177,7 +203,17 @@ enum State {
 /// Parses, resolves and type-checks the packages of the arguments and everything they import. A
 /// package with syntax errors is not type-checked, and neither is a package that imports one.
 pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
-    let loaded = load::load(args)?;
+    analyze_roots(args, &[])
+}
+
+/// Analyses the embedded standard package `path` (such as `std/str`) and everything it imports. The root of
+/// the result is that package; the queries use it to list a standard package without a project.
+pub fn analyze_std(path: &str) -> io::Result<Analysis> {
+    analyze_roots(&[], &[path])
+}
+
+fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
+    let loaded = load::load(args, std_roots)?;
     let mut pkgs = loaded.packages;
     let mut diagnostics = Vec::new();
     let files_checked = pkgs.iter().filter(|p| !p.std).map(|p| p.files.len()).sum();

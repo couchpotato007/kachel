@@ -5,8 +5,9 @@
 
 use crate::exhaust::{self, Pat, Sig, BOOL};
 use crate::load::SourceFile;
+use crate::nodes::{visit_item, visit_test, Node};
 use crate::types::Ty;
-use crate::{Annotation, Builtin, Model, Res};
+use crate::{Annotation, Builtin, ItemText, Model, Res, Texts};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_syntax::ast::*;
 use std::collections::HashMap;
@@ -322,6 +323,10 @@ struct AnnNamer {
     rows: usize,
     /// The variables that got a name, in order of first appearance.
     order: Vec<u32>,
+    /// Every variable the rendered text mentions, rigid ones included, with its name (for `where` clauses).
+    seen: Vec<(u32, String)>,
+    /// Whether an alias is written by its name (the queries) or expanded (`kachel annotate`).
+    keep_alias: bool,
 }
 
 impl AnnNamer {
@@ -658,6 +663,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         cur_where: None,
         item_where: vec![None; n],
         fully: vec![false; n],
+        pat_tys: HashMap::new(),
     };
     let schemes: Vec<Scheme> = input.intrinsics.iter().map(|i| c.intrinsic_scheme(&i.sig, &i.wheres)).collect();
     c.intrinsic_schemes = schemes;
@@ -689,10 +695,12 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     let annotations = c.annotations();
     let intrinsic_tys = c.intrinsic_schemes.iter().map(|s| c.zonk(&s.ty)).collect();
     let export = c.export();
+    let texts = c.texts(input.asts, &export.enums);
     let model = Model {
         types,
         res: c.res.clone(),
         init_order,
+        texts,
     };
     PackageOut {
         diags: c.diags,
@@ -1020,6 +1028,8 @@ struct Checker<'a> {
     /// Per item: whether every parameter and the return type are annotated (SPEC 6.2): such a function has
     /// its declared scheme before inference and is not inferred.
     fully: Vec<bool>,
+    /// The type of every pattern that is not a binding, by (file, start, end) of its span (for the queries).
+    pat_tys: HashMap<(usize, usize, usize), Ty>,
 }
 
 impl<'a> Checker<'a> {
@@ -2341,6 +2351,8 @@ impl<'a> Checker<'a> {
     }
 
     fn declare_local(&mut self, local: Local) {
+        // The type of the binding, by its node id, for the queries (`type-at`, `defs`).
+        self.types[local.id.0 as usize] = Some(local.ty.clone());
         if let Some(scope) = self.scopes.last_mut() {
             scope.push(local);
         }
@@ -3052,7 +3064,16 @@ impl<'a> Checker<'a> {
                 let parts: Vec<String> = args.iter().map(|a| self.ann_text(a, file, namer)).collect();
                 format!("{shown}[{}]", parts.join(", "))
             }
-            Ty::Alias { ty, .. } => self.ann_text(ty, file, namer),
+            Ty::Alias { name, args, ty } => {
+                if !namer.keep_alias {
+                    return self.ann_text(ty, file, namer);
+                }
+                if args.is_empty() {
+                    return name.clone();
+                }
+                let parts: Vec<String> = args.iter().map(|a| self.ann_text(a, file, namer)).collect();
+                format!("{name}[{}]", parts.join(", "))
+            }
             Ty::Array(item) => format!("[{}]", self.ann_text(item, file, namer)),
             Ty::Map(k, v) => format!("Map[{}, {}]", self.ann_text(k, file, namer), self.ann_text(v, file, namer)),
             Ty::Range => "Range".into(),
@@ -3062,9 +3083,121 @@ impl<'a> Checker<'a> {
 
     /// The name of a variable in an annotation: a rigid variable keeps the name of its annotation.
     fn var_name(&self, v: u32, row: bool, namer: &mut AnnNamer) -> String {
-        match self.rigid.get(&v) {
+        let name = match self.rigid.get(&v) {
             Some(info) => info.name.clone(),
             None => namer.name_for(v, row),
+        };
+        if !namer.seen.iter().any(|(x, _)| *x == v) {
+            namer.seen.push((v, name.clone()));
+        }
+        name
+    }
+
+    /// The type as the queries show it: annotation syntax, aliases by name, and the `where` clause of its variables.
+    fn typed_text(&self, t: &Ty, file: usize, namer: &mut AnnNamer) -> String {
+        let text = self.ann_text(t, file, namer);
+        let mut vars = Vec::new();
+        self.free_vars(t, &mut vars);
+        let mut clauses = Vec::new();
+        for v in vars {
+            let Some((_, name)) = namer.seen.iter().find(|(x, _)| *x == v).cloned() else {
+                continue;
+            };
+            let mut kinds: Vec<Constraint> = self.cons[v as usize].iter().map(|n| n.constraint).collect();
+            kinds.sort();
+            kinds.dedup();
+            for kind in kinds {
+                clauses.push(format!("{} {name}", kind.text()));
+            }
+        }
+        if clauses.is_empty() {
+            text
+        } else {
+            format!("{text} where {}", clauses.join(", "))
+        }
+    }
+
+    /// The query texts of one package: the type of every expression and binding (by node id), of every pattern
+    /// that is not a binding, of every item and intrinsic, and the constructor type of every variant. The names
+    /// of the variables are those of the item's signature, so one item uses one name per variable.
+    fn texts(&self, asts: &[File], enums: &[EnumExport]) -> Texts {
+        let items = self.items;
+        let mut texts = Texts {
+            nodes: vec![None; self.types.len()],
+            patterns: HashMap::new(),
+            items: vec![ItemText::default(); items.len()],
+            intrinsics: Vec::new(),
+        };
+        for (i, item) in items.iter().enumerate() {
+            let file = self.item_file[i];
+            let mut namer = AnnNamer {
+                taken: self.item_scope[i].iter().map(|(n, _)| n.clone()).collect(),
+                keep_alias: true,
+                ..AnnNamer::default()
+            };
+            if let Some(scheme) = self.item_schemes[i].clone() {
+                let ty = self.zonk(&scheme.ty);
+                texts.items[i].ty = Some(self.typed_text(&ty, file, &mut namer));
+            }
+            let mut visit = |v: Node| self.visit_text(&mut texts, v, file, &mut namer);
+            visit_item(item, &mut visit);
+        }
+        for (file, ast) in asts.iter().enumerate() {
+            for test in &ast.tests {
+                let mut namer = AnnNamer {
+                    keep_alias: true,
+                    ..AnnNamer::default()
+                };
+                let mut visit = |v: Node| self.visit_text(&mut texts, v, file, &mut namer);
+                visit_test(test, &mut visit);
+            }
+        }
+        for s in self.intrinsic_schemes.iter() {
+            let mut namer = AnnNamer {
+                keep_alias: true,
+                ..AnnNamer::default()
+            };
+            let ty = self.zonk(&s.ty);
+            texts.intrinsics.push(self.typed_text(&ty, 0, &mut namer));
+        }
+        for en in enums {
+            let index = en.global - self.base;
+            for variant in &en.variants {
+                let mut namer = AnnNamer {
+                    keep_alias: true,
+                    ..AnnNamer::default()
+                };
+                let ty = self.zonk(&variant.scheme.ty);
+                let text = self.typed_text(&ty, 0, &mut namer);
+                texts.items[index].variants.push(text);
+            }
+        }
+        texts
+    }
+
+    /// Adds the query text of one visited node (see `texts`).
+    fn visit_text(&self, texts: &mut Texts, v: Node, file: usize, namer: &mut AnnNamer) {
+        match v {
+            Node::Expr(e) => self.node_text(texts, e.id, file, namer),
+            Node::Param(p) => self.node_text(texts, p.id, file, namer),
+            Node::VarName(_, id) => self.node_text(texts, id, file, namer),
+            Node::Pattern(Pattern::Bind { id, .. }) => self.node_text(texts, *id, file, namer),
+            Node::Pattern(p) => {
+                let span = p.span();
+                if let Some(t) = self.pat_tys.get(&(file, span.start, span.end)).cloned() {
+                    let t = self.zonk(&t);
+                    let text = self.typed_text(&t, file, namer);
+                    texts.patterns.insert((file, span.start, span.end), text);
+                }
+            }
+        }
+    }
+
+    /// The type text of a node with a type in `types` (an expression, a binding or a parameter), by node id.
+    fn node_text(&self, texts: &mut Texts, id: NodeId, file: usize, namer: &mut AnnNamer) {
+        if let Some(t) = self.types[id.0 as usize].clone() {
+            let t = self.zonk(&t);
+            texts.nodes[id.0 as usize] = Some(self.typed_text(&t, file, namer));
         }
     }
 
@@ -3523,6 +3656,10 @@ impl<'a> Checker<'a> {
     /// Checks a pattern against the type `t` of the value it matches, and declares the names it binds. Returns the
     /// pattern in the form the exhaustiveness check uses (bindings are wildcards there).
     fn bind_pattern(&mut self, p: &Pattern, t: Ty) -> Pat {
+        if !matches!(p, Pattern::Bind { .. }) {
+            let span = p.span();
+            self.pat_tys.insert((self.cur_file, span.start, span.end), t.clone());
+        }
         match p {
             Pattern::Wild { .. } => {
                 self.demote(&t);

@@ -68,6 +68,7 @@ dependencies = [
  "kachel-diag",
  "kachel-std",
  "kachel-syntax",
+ "serde",
 ]
 
 [[package]]
