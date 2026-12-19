@@ -808,6 +808,7 @@ impl<'a> Lowerer<'a> {
                                 value: Box::new(v),
                                 name: label(&name.name),
                                 schema: self.model.states.get(id).cloned(),
+                                ty: self.model.state_types.get(id).cloned(),
                             }
                         }
                         ReactiveKind::Derived => {

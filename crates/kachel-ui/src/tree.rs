@@ -16,6 +16,8 @@ use crate::{builtin_kind, Bounds, Kind, Node, Scope as NodeScope};
 type Idx = usize;
 
 /// The values of named signals (`state` or `derived`), by name.
+use crate::reload::CarriedState;
+
 pub(crate) type NamedValues = Vec<(Rc<str>, Value)>;
 
 /// Where the value of a binding goes when it changes (see `Tree::settle`).
@@ -57,7 +59,7 @@ struct ScopeData {
     /// The cells of the props, by label.
     props: Vec<(Rc<str>, NodeId)>,
     /// The `state` and `derived` declarations of the body: name, signal, whether derived, and the schema of a state.
-    declared: Vec<(Rc<str>, NodeId, bool, Option<JsonSchema>)>,
+    declared: Vec<(Rc<str>, NodeId, bool, Option<JsonSchema>, Option<String>)>,
     /// The signals the instance owns (its cells and memos, and those of its props): released with it.
     owned: Vec<NodeId>,
     /// The surface this scope belongs to: the index of the surface's own scope, or `usize::MAX` outside shells (ADR 0030).
@@ -124,6 +126,8 @@ pub struct Tree<'s, 'a> {
     pub panics: Vec<Panic>,
     /// The surfaces with damage since the last `take_damage` (ADR 0030), by surface.
     dirty: BTreeSet<usize>,
+    /// The states that the previous generation kept (ADR 0033), until an instance of the same place takes them.
+    carried: Vec<CarriedState>,
 }
 
 impl<'s, 'a> Tree<'s, 'a> {
@@ -140,6 +144,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             root: usize::MAX,
             panics: Vec::new(),
             dirty: BTreeSet::new(),
+            carried: Vec::new(),
         }
     }
 
@@ -300,7 +305,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 data.declared = made
                     .iter()
                     .filter(|(id, _)| !claimed.contains(id))
-                    .filter_map(|(id, d)| d.as_ref().map(|d| (d.name.clone(), *id, d.derived, d.schema.clone())))
+                    .filter_map(|(id, d)| d.as_ref().map(|d| (d.name.clone(), *id, d.derived, d.schema.clone(), d.ty.clone())))
                     .collect();
                 data.root = root;
             }
@@ -822,7 +827,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 continue;
             }
             let path = &paths[scope];
-            for (name, id, derived, _) in &data.declared {
+            for (name, id, derived, _, _) in &data.declared {
                 let kind = if *derived { "derived" } else { "state" };
                 names.insert(*id, format!("{kind} {path}.{name}"));
             }
@@ -875,8 +880,76 @@ impl<'s, 'a> Tree<'s, 'a> {
             }
         };
         self.scopes[surface].root = root;
+        self.carry_into(surface);
         self.dirty.insert(surface);
         surface
+    }
+
+    /// Sets the states that the previous generation kept: the instances built from now on take the ones of their place
+    /// (ADR 0033).
+    pub fn adopt(&mut self, states: Vec<CarriedState>) {
+        self.carried = states;
+    }
+
+    /// The states of the instances of the tree, in JSON, for the next generation (ADR 0033): the states with a JSON form,
+    /// and those that no instance has taken yet.
+    pub fn carry_out(&self) -> Vec<CarriedState> {
+        let paths = self.paths();
+        let mut out = Vec::new();
+        for (scope, data) in self.scopes.iter().enumerate() {
+            if !data.alive || paths[scope].is_empty() {
+                continue;
+            }
+            for (name, id, derived, schema, ty) in &data.declared {
+                let (false, Some(_), Some(ty)) = (*derived, schema, ty) else {
+                    continue;
+                };
+                let Ok(value) = self.session_ref().peek(*id) else {
+                    continue;
+                };
+                out.push(CarriedState {
+                    path: paths[scope].clone(),
+                    component: data.component.clone(),
+                    name: name.to_string(),
+                    ty: ty.clone(),
+                    value: kachel_ir::to_json_value(self.program, &value),
+                });
+            }
+        }
+        out.extend(self.carried.iter().cloned());
+        out
+    }
+
+    /// Gives the states the previous generation kept to the instances built from `from` on: a state is taken by the
+    /// instance at the same path, of the same component, with the same name and printed type (ADR 0033). Its value is
+    /// decoded with the new schema; a value that does not decode leaves the initializer.
+    fn carry_into(&mut self, from: usize) {
+        if self.carried.is_empty() {
+            return;
+        }
+        let paths = self.paths();
+        for scope in from..self.scopes.len() {
+            if !self.scopes[scope].alive || paths[scope].is_empty() {
+                continue;
+            }
+            let component = self.scopes[scope].component.clone();
+            let declared = self.scopes[scope].declared.clone();
+            for (name, id, derived, schema, ty) in declared {
+                let (false, Some(schema), Some(ty)) = (derived, schema, ty) else {
+                    continue;
+                };
+                let at = self.carried.iter().position(|c| {
+                    c.path == paths[scope] && c.component == component && c.name.as_str() == &*name && c.ty == ty
+                });
+                let Some(at) = at else {
+                    continue;
+                };
+                let kept = self.carried.remove(at);
+                if let Ok(value) = kachel_ir::decode_value(self.program, &schema, &kept.value.to_string()) {
+                    self.session().write(id, value);
+                }
+            }
+        }
     }
 
     /// Removes a surface: its tree is destroyed and the signals it owns are released (ADR 0030).
@@ -952,8 +1025,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                 let signals = |derived: bool| -> Vec<(Rc<str>, Value)> {
                     data.declared
                         .iter()
-                        .filter(|(_, _, d, _)| *d == derived)
-                        .filter_map(|(name, id, _, _)| self.session_ref().peek(*id).ok().map(|v| (name.clone(), v)))
+                        .filter(|(_, _, d, _, _)| *d == derived)
+                        .filter_map(|(name, id, _, _, _)| self.session_ref().peek(*id).ok().map(|v| (name.clone(), v)))
                         .collect()
                 };
                 let state = signals(false);
@@ -1050,8 +1123,8 @@ impl<'s, 'a> Tree<'s, 'a> {
         let values = |derived: bool| -> NamedValues {
             data.declared
                 .iter()
-                .filter(|(_, _, d, _)| *d == derived)
-                .filter_map(|(name, id, _, _)| self.session_ref().peek(*id).ok().map(|v| (name.clone(), v)))
+                .filter(|(_, _, d, _, _)| *d == derived)
+                .filter_map(|(name, id, _, _, _)| self.session_ref().peek(*id).ok().map(|v| (name.clone(), v)))
                 .collect()
         };
         Ok((values(false), values(true)))
@@ -1064,11 +1137,11 @@ impl<'s, 'a> Tree<'s, 'a> {
         let declared = self.scopes[scope]
             .declared
             .iter()
-            .find(|(n, _, _, _)| &**n == name)
+            .find(|(n, _, _, _, _)| &**n == name)
             .cloned();
         let (id, schema) = match declared {
-            Some((_, id, false, Some(schema))) => (id, schema),
-            Some((_, _, false, None)) => {
+            Some((_, id, false, Some(schema), _)) => (id, schema),
+            Some((_, _, false, None, _)) => {
                 return Err(StateError {
                     code: "E0008",
                     message: format!("the state `{name}` of `{path}` has no JSON form"),

@@ -12,7 +12,7 @@ use kachel_render::{font_system, FontSystem, Painter, Pixmap};
 use serde_json::{json, Value as Json};
 
 use crate::inspect::Inspector;
-use crate::reload::{Check, Reload, QUIET_MS};
+use crate::reload::{Carry, Check, Reload, QUIET_MS};
 use crate::{layout, paint, scene, Node, Tree};
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
@@ -194,19 +194,19 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.reload.reloaded.take()
     }
 
-    /// The generation of the program the shell runs: 1 for the first program, one more after each reload (ADR 0033).
-    pub fn generation(&self) -> u64 {
-        self.reload.generation
+    /// Starts the shell as the next generation of a reloaded program: its generation and the states it keeps (ADR 0033).
+    pub fn resume(&mut self, carry: Carry) {
+        self.reload.generation = carry.generation;
+        self.tree.adopt(carry.states);
     }
 
-    /// Sets the generation of a shell that runs the program of a reload (ADR 0033).
-    pub fn set_generation(&mut self, generation: u64) {
-        self.reload.generation = generation;
-    }
-
-    /// The backend of the shell, which the next generation of the program is presented on (ADR 0033).
-    pub fn into_backend(self) -> B {
-        self.backend
+    /// The backend, and what the next generation of the program keeps: the generation and the states (ADR 0033).
+    pub fn into_parts(self) -> (B, Carry) {
+        let carry = Carry {
+            generation: self.reload.generation,
+            states: self.tree.carry_out(),
+        };
+        (self.backend, carry)
     }
 
     /// The number of surfaces the backend refused to open (each was reported as E0016).

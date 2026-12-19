@@ -8,12 +8,31 @@ use std::rc::Rc;
 
 use kachel_diag::{report_to_json, report_to_text, Report};
 use kachel_ir::Program;
+use serde_json::Value as Json;
 
 /// The delay after the last change before the project is checked, on the loop clock (ADR 0033).
 pub const QUIET_MS: i64 = 100;
 
 /// The check of a project: the program if it has no errors, else the report of its diagnostics.
 pub type Check = Box<dyn FnMut() -> Result<Program, Report>>;
+
+/// A `state` that the next generation keeps (ADR 0033): the instance it belongs to (its path and component), the name
+/// and the printed type of the state, and its value in JSON.
+#[derive(Debug, Clone)]
+pub struct CarriedState {
+    pub path: String,
+    pub component: String,
+    pub name: String,
+    pub ty: String,
+    pub value: Json,
+}
+
+/// What a generation hands on to the next one when the project is reloaded (ADR 0033): the generation number and the
+/// states it keeps.
+pub struct Carry {
+    pub generation: u64,
+    pub states: Vec<CarriedState>,
+}
 
 /// The hot reload of a shell: its generation (the number of the program that runs; the first one is 1), the state of the
 /// last reload, and the program a reload gave, which the driver takes (ADR 0033).

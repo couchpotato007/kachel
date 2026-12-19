@@ -128,6 +128,11 @@ impl Shell {
         self.reload()
     }
 
+    /// The value of the `state` `name` of the component at `path`, as JSON (`state.get`).
+    fn state(&self, path: &str, name: &str) -> Json {
+        self.call("state.get", json!({"path": path}))["state"][name].clone()
+    }
+
     fn status(&self) -> Json {
         self.call("reload.status", json!({}))
     }
@@ -180,6 +185,40 @@ fn an_edit_of_a_text_shows_in_the_next_tree() {
     shell.reload();
 
     assert_eq!(shell.texts(), vec!["two".to_string()], "the next tree shows the edit");
+}
+
+/// A bar with a `Counter` (whose state line is `state`) and a text `label` below it.
+fn counter_bar(label: &str, state: &str) -> String {
+    bar(
+        &format!(
+            "component Counter()\n  {state}\n  Text {{ text = \"counter\" }}\nend\n\n\
+             component Bar()\n  Column {{\n    Counter {{}},\n    Text {{ text = \"{label}\" }},\n  }}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+#[test]
+fn a_state_survives_an_edit_elsewhere() {
+    let dir = scratch("state_keeps");
+    let shell = Shell::start(&dir, &counter_bar("one", "state count = 0"));
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+
+    shell.reload_after(&counter_bar("two", "state count = 0"));
+
+    assert_eq!(shell.texts(), vec!["counter".to_string(), "two".to_string()], "the edit is shown");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
+}
+
+#[test]
+fn a_state_is_reset_when_its_type_changes() {
+    let dir = scratch("state_resets");
+    let shell = Shell::start(&dir, &counter_bar("one", "state count = 0"));
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+
+    shell.reload_after(&counter_bar("one", "state count = \"start\""));
+
+    assert_eq!(shell.state("Bar/Counter", "count"), json!("start"), "the new type starts from its initializer");
 }
 
 #[test]

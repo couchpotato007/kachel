@@ -139,6 +139,9 @@ pub struct Model {
     pub components: HashMap<usize, JsonSchema>,
     /// Per `state` declaration (its binding node id): the schema of its type, if it has one (ADR 0024).
     pub states: HashMap<NodeId, JsonSchema>,
+    /// Per `state` declaration: its type as the checker prints it. A hot reload keeps a state only if this is unchanged
+    /// (ADR 0033).
+    pub state_types: HashMap<NodeId, String>,
 }
 
 /// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry

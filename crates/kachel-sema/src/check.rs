@@ -765,6 +765,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     let json = c.json_schemas();
     let components = c.component_schemas();
     let states = c.state_schemas();
+    let state_types = c.state_types();
     // E0317 is reported only when the package has no other error (ADR 0015 point 7). Warnings do not count.
     if !c.diags.iter().any(|d| d.severity == Severity::Error) {
         let ambiguous = std::mem::take(&mut c.ambiguous);
@@ -788,6 +789,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         json,
         components,
         states,
+        state_types,
     };
     PackageOut {
         diags: c.diags,
@@ -5622,6 +5624,16 @@ impl<'a> Checker<'a> {
             let mut memo = Vec::new();
             let root = self.json_shape(&decoded, &mut enums, &mut memo);
             out.insert(call, JsonSchema { root, enums });
+        }
+        out
+    }
+
+    /// The type of each `state`, as the checker prints it (ADR 0033).
+    fn state_types(&mut self) -> HashMap<NodeId, String> {
+        let mut out = HashMap::new();
+        for (id, ty, _) in self.states.clone() {
+            let t = unalias(&self.zonk(&ty));
+            out.insert(id, self.show(&t));
         }
         out
     }

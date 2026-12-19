@@ -4,7 +4,7 @@
 use kachel_diag::registry;
 use kachel_diag::{report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Pos, Report, Severity, Span};
 use kachel_ir::{lower, parse_fake_niri, run, Clock, Fake, FakeNiri, FnId, Panic, Program, Runtime};
-use kachel_ui::{Check, Headless, NoDisplay, Shell, SurfaceBackend, SurfaceView};
+use kachel_ui::{Carry, Check, Headless, NoDisplay, Shell, SurfaceBackend, SurfaceView};
 use kachel_wayland::WaylandBackend;
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::{analyze, analyze_std, Analysis, Arg};
@@ -347,16 +347,16 @@ fn reload_check(path: String) -> Check {
 }
 
 /// Runs the program on a shell whose surfaces are presented on `backend` (SPEC 10.4, ADR 0030, ADR 0032). A reload (ADR 0033)
-/// starts a new generation of the program on the same backend.
+/// starts a new generation of the program on the same backend, with what the last one kept.
 fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &ShellRun, backend: B) -> RunEnd {
     let mut program = program;
     let mut backend = backend;
-    let mut generation = 1;
+    let mut carry = None;
     let mut panics = Vec::new();
     let mut refused = 0;
     loop {
         let main = program.main.expect("a checked program has a main");
-        match run_generation(&program, main, out, run, generation, backend) {
+        match run_generation(&program, main, out, run, carry.take(), backend) {
             Generation::Done(RunEnd::Done(last, count)) => {
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
@@ -365,7 +365,7 @@ fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &She
             Generation::Reloaded {
                 program: next,
                 backend: next_backend,
-                generation: next_generation,
+                carry: next_carry,
                 panics: done,
                 refused: count,
             } => {
@@ -373,20 +373,20 @@ fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &She
                 refused += count;
                 program = next;
                 backend = next_backend;
-                generation = next_generation;
+                carry = Some(next_carry);
             }
         }
     }
 }
 
 /// What a generation of the program ended with: the run is over, or the project was reloaded and the next generation runs
-/// the new program on the same backend.
+/// the new program on the same backend, with what this one kept.
 enum Generation<B> {
     Done(RunEnd),
     Reloaded {
         program: Program,
         backend: B,
-        generation: u64,
+        carry: Carry,
         panics: Vec<Panic>,
         refused: usize,
     },
@@ -399,7 +399,7 @@ fn run_generation<B: SurfaceBackend>(
     main: FnId,
     out: &mut dyn Write,
     run: &ShellRun,
-    generation: u64,
+    carry: Option<Carry>,
     backend: B,
 ) -> Generation<B> {
     let fakes = match fakes_of(run) {
@@ -411,7 +411,9 @@ fn run_generation<B: SurfaceBackend>(
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     let mut shell = Shell::new(&mut runtime, program, backend);
-    shell.set_generation(generation);
+    if let Some(carry) = carry {
+        shell.resume(carry);
+    }
     if let Some((path, explicit)) = run.inspect.clone() {
         shell.inspect_at(path, explicit);
     }
@@ -425,12 +427,14 @@ fn run_generation<B: SurfaceBackend>(
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     if let Some(next) = shell.take_reloaded() {
+        let refused = shell.refused();
+        let (backend, carry) = shell.into_parts();
         return Generation::Reloaded {
             program: next,
-            generation: shell.generation(),
-            refused: shell.refused(),
-            backend: shell.into_backend(),
+            backend,
+            carry,
             panics,
+            refused,
         };
     }
     if let Some(dir) = run.snapshot.as_deref() {

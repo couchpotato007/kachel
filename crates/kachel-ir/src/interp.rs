@@ -90,6 +90,8 @@ pub struct Declared {
     pub name: Rc<str>,
     pub derived: bool,
     pub schema: Option<crate::JsonSchema>,
+    /// The type of a `state`, as the checker prints it (ADR 0033).
+    pub ty: Option<String>,
 }
 
 /// The equality that cuts off a memo or a binding whose new value equals the old one.
@@ -797,7 +799,7 @@ impl<'a> Machine<'a> {
 
     /// Evaluates `ExprKind::NewState`, called by `eval`: a new cell holding the value.
     fn eval_new_state(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
-        let ExprKind::NewState { value, name, schema } = &e.kind else {
+        let ExprKind::NewState { value, name, schema, ty } = &e.kind else {
             unreachable!("`eval_new_state` is called for its kind only")
         };
         let v = self.eval(value, locals)?;
@@ -808,6 +810,7 @@ impl<'a> Machine<'a> {
                 name: name.clone(),
                 derived: false,
                 schema: schema.clone(),
+                ty: ty.clone(),
             }),
         ));
         Ok(Value::Signal(id))
@@ -831,6 +834,7 @@ impl<'a> Machine<'a> {
                 name: name.clone(),
                 derived: true,
                 schema: None,
+                ty: None,
             }),
         ));
         Ok(Value::Signal(id))
