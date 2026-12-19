@@ -12,13 +12,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] PATH\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] PATH\n       kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR] [--json]\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("check") => check(&args[1..]),
         Some("run") => run_command(&args[1..]),
+        Some("render") => render_command(&args[1..]),
         Some("test") => test_command(&args[1..]),
         Some("annotate") => annotate(&args[1..]),
         Some("explain") => explain(&args[1..]),
@@ -157,6 +158,177 @@ fn run_command(args: &[String]) -> ExitCode {
             print_panic(&panic, json);
             ExitCode::from(101)
         }
+    }
+}
+
+/// `kachel render PATH --component Name [--props JSON] --size WxH --out x.png [--scale N] [--background COLOR] [--json]`
+/// (SPEC 11.2, ADR 0022): analyses the project like `run`, renders the component `Name` of its root package headless,
+/// writes the PNG to `x.png` and the scene JSON to `x.json`. `--props` defaults to `{}`, `--background` to `#000000`.
+fn render_command(args: &[String]) -> ExitCode {
+    let mut json = false;
+    let mut paths = Vec::new();
+    let mut component = None;
+    let mut props = "{}".to_string();
+    let mut size = None;
+    let mut out = None;
+    let mut scale = 1.0_f32;
+    let mut background = [0, 0, 0, 0xff];
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let mut value = || rest.next().cloned();
+        match arg.as_str() {
+            "--json" => json = true,
+            "--component" => match value() {
+                Some(name) => component = Some(name),
+                None => return usage_error(),
+            },
+            "--props" => match value() {
+                Some(text) => props = text,
+                None => return usage_error(),
+            },
+            "--size" => match value().as_deref().and_then(parse_size) {
+                Some(wh) => size = Some(wh),
+                None => return usage_error(),
+            },
+            "--out" => match value() {
+                Some(file) => out = Some(file),
+                None => return usage_error(),
+            },
+            "--scale" => match value().and_then(|v| v.parse::<f32>().ok()) {
+                Some(n) if n.is_finite() && n > 0.0 => scale = n,
+                _ => return usage_error(),
+            },
+            "--background" => match value().as_deref().and_then(kachel_syntax::color_rgba) {
+                Some(rgba) => background = rgba,
+                None => return usage_error(),
+            },
+            flag if flag.starts_with("--") => return usage_error(),
+            path => paths.push(path),
+        }
+    }
+    let ([path], Some(component), Some(size), Some(out)) = (paths.as_slice(), component, size, out) else {
+        return usage_error();
+    };
+    let path = path.to_string();
+
+    let mut report = Report {
+        diagnostics: Vec::new(),
+        files_checked: 0,
+    };
+    let mut analysis = match analyse(&[path.as_str()], &mut report) {
+        Ok(analysis) => analysis,
+        Err(code) => return code,
+    };
+    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    report.files_checked = analysis.files_checked;
+    if report.has_errors() {
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
+
+    let target = path.clone();
+    let outcome = on_big_stack(move || {
+        render_outcome(&analysis, &target, &component, &props, size, scale, background)
+    });
+    match outcome {
+        RenderOutcome::Driver(diagnostics) => {
+            report.diagnostics.extend(diagnostics);
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+        RenderOutcome::Panic(panic) => {
+            print_panic(&panic, json);
+            ExitCode::from(101)
+        }
+        RenderOutcome::Rendered(rendered) => {
+            let scene_path = std::path::Path::new(&out).with_extension("json");
+            let scene_text = serde_json::to_string_pretty(&rendered.scene).expect("the scene is JSON") + "\n";
+            let written = std::fs::write(&out, &rendered.png).and_then(|_| std::fs::write(&scene_path, scene_text));
+            match written {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("kachel: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+    }
+}
+
+/// What `render_command` needs from the thread that renders.
+enum RenderOutcome {
+    /// Driver diagnostics: the component is not there, or the props do not fit its type.
+    Driver(Vec<Diagnostic>),
+    Panic(Panic),
+    Rendered(kachel_ui::Rendered),
+}
+
+/// Lowers the program and renders the component (see `render_command`). The program's output goes to stderr.
+fn render_outcome(
+    analysis: &Analysis,
+    path: &str,
+    component: &str,
+    props: &str,
+    size: (u32, u32),
+    scale: f32,
+    background: [u8; 4],
+) -> RenderOutcome {
+    let root = analysis.root.map(|r| &analysis.packages[r]);
+    let function = root.and_then(|pkg| find_component(pkg, component));
+    let program = lower(analysis);
+    let Some(component_def) = function.and_then(|f| program.components.iter().find(|c| c.function == f)) else {
+        return RenderOutcome::Driver(vec![driver_error(
+            "E0007",
+            format!("no component `{component}` in the root package"),
+            path,
+        )]);
+    };
+    let given = match kachel_ir::decode_props(&program, component_def, props) {
+        Ok(given) => given,
+        Err(message) => return RenderOutcome::Driver(vec![driver_error("E0006", message, path)]),
+    };
+    let stderr = std::io::stderr();
+    let mut err = stderr.lock();
+    match kachel_ui::render(&program, component_def, given, size, scale, background, &mut err) {
+        Ok(rendered) => RenderOutcome::Rendered(rendered),
+        Err(panic) => RenderOutcome::Panic(panic),
+    }
+}
+
+/// The global id of the component `name` of a package (`pub` or not), if it has one.
+fn find_component(pkg: &kachel_sema::CheckedPackage, name: &str) -> Option<usize> {
+    let mut g = pkg.item_base;
+    for file in &pkg.files {
+        for item in &file.file.items {
+            if let kachel_syntax::ast::Item::Fn(f) = item {
+                if f.component.is_some() && f.name.name == name {
+                    return Some(g);
+                }
+            }
+            g += 1;
+        }
+    }
+    None
+}
+
+/// `WxH` in logical pixels, both positive.
+fn parse_size(text: &str) -> Option<(u32, u32)> {
+    let (w, h) = text.split_once('x')?;
+    let (w, h) = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+/// A driver diagnostic (E00xx) for the file or argument `file`.
+fn driver_error(code: &str, message: String, file: &str) -> Diagnostic {
+    Diagnostic {
+        code: code.into(),
+        severity: Severity::Error,
+        message,
+        file: file.into(),
+        span: span_of("", 0..0),
+        labels: vec![],
+        notes: vec![],
+        fixes: vec![],
     }
 }
 

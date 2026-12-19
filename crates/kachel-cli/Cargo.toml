@@ -11,7 +11,10 @@ path = "src/main.rs"
 kachel-diag = { path = "../kachel-diag" }
 kachel-sema = { path = "../kachel-sema" }
 kachel-ir = { path = "../kachel-ir" }
+kachel-syntax = { path = "../kachel-syntax" }
+kachel-ui = { path = "../kachel-ui" }
 serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]
 serde_json = "1"

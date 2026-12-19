@@ -1,0 +1,10 @@
+[package]
+name = "kachel-ui"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+kachel-ir = { path = "../kachel-ir" }
+kachel-render = { path = "../kachel-render" }
+serde_json = { version = "1", features = ["preserve_order"] }
+taffy = "0.17"

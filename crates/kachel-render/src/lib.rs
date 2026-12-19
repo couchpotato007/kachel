@@ -1,8 +1,14 @@
 //! Headless rendering for the shell (SPEC section 10.5, ADR 0018): taffy lays out a box, cosmic-text shapes and
 //! rasterizes its text with the bundled font, tiny-skia composes the pixels. Output is premultiplied RGBA8.
 
+pub mod paint;
+
+pub use paint::{line_height, text_size, Painter};
+
+pub use cosmic_text::FontSystem;
+
 use cosmic_text::{
-    Attrs, Buffer, CacheKeyFlags, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Wrap,
+    Attrs, Buffer, CacheKeyFlags, Color, Family, Metrics, Shaping, SwashCache, Wrap,
 };
 use taffy::prelude::*;
 use tiny_skia::{Color as SkColor, Paint, Pixmap, Rect, Transform};

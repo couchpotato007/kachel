@@ -218,6 +218,8 @@ dependencies = [
  "kachel-diag",
  "kachel-ir",
  "kachel-sema",
+ "kachel-syntax",
+ "kachel-ui",
  "serde",
  "serde_json",
 ]
@@ -274,6 +276,16 @@ dependencies = [
 [[package]]
 name = "kachel-syntax"
 version = "0.1.0"
+
+[[package]]
+name = "kachel-ui"
+version = "0.1.0"
+dependencies = [
+ "kachel-ir",
+ "kachel-render",
+ "serde_json",
+ "taffy",
+]
 
 [[package]]
 name = "libc"
