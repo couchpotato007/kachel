@@ -1,0 +1,3 @@
+pub fn area(n: int): int
+  n
+end

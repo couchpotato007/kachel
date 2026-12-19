@@ -1,0 +1,5 @@
+import "nowhere"
+
+pub fn main()
+  print(1)
+end

@@ -1,0 +1,6 @@
+import "geo/shapes"
+
+pub fn main()
+  let shapes = 5
+  print(shapes)
+end

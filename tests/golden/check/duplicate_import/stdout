@@ -1,0 +1,2 @@
+./main.kl:2:24: error[E0212]: `shapes` is already imported in this file
+  label at 1:8: first imported here

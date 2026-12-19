@@ -1,0 +1,2 @@
+./main.kl:1:8: error[E0207]: unknown package `nowhere`
+  note: looked for the package in `./nowhere`

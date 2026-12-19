@@ -1,0 +1,2 @@
+./main.kl:4:16: error[E0210]: package `shapes` has no item `nope`
+  label at 4:16: not defined in this package

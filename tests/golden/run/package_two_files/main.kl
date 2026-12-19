@@ -1,0 +1,3 @@
+pub fn main()
+  print(twice(area(3)))
+end

@@ -1,0 +1,3 @@
+./main.kl:5:9: error[E0211]: `shapes` is a package, not a value
+  label at 5:9: use `shapes.item` to reach an item of the package
+./main.kl:6:9: error[E0211]: `n` is not an imported package

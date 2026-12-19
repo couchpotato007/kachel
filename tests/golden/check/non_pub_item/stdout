@@ -1,0 +1,3 @@
+./main.kl:4:16: error[E0208]: `helper` is not pub
+  label at ./geo/shapes/shapes.kl:5:4: `helper` is declared here
+  fix: write pub before the declaration

@@ -1,0 +1,2 @@
+./b/b.kl:1:8: error[E0205]: import cycle: a -> b -> a
+  label at ./a/a.kl:1:8: `a` imports `b`

@@ -300,3 +300,77 @@ end
 
 The type of `fn add(a, b) a + b end` is printed `fn(a, a) -> a where num a`: the `where` clause is the constraint
 of the variable (`num` allows `+ - * / %`). Each use of `add` checks the constraint on its own argument types.
+
+## Packages
+
+A package is a directory. Its `.kl` files share one namespace: an item of one file is used in the other files
+of the package without an import, in any order. A single file given on the command line is a package of its
+own. `kachel check DIR` checks every package below `DIR`, and `kachel run DIR` runs the `pub fn main()` of the
+package in `DIR`.
+
+A top-level item has one of three visibilities:
+
+- `pub`: other packages that import this one can use it.
+- no modifier: the whole package can use it.
+- `local`: only its own file can use it. Another file gets `E0209`.
+
+Another package's item that is not `pub` is `E0208`. An item name used twice in a package is `E0202`, also across
+files.
+
+`import "PATH"` binds the package under the last segment of PATH; `import "PATH" as NAME` binds NAME. Access is
+always qualified: `NAME.item`. An import is allowed at the top level only and is visible in its file only. A
+local variable with the same name shadows the import. A path that starts with `std/` is a standard package
+(`std/math` has `pi` and `sqrt`). Any other path is a directory below the project root, which is the directory
+given on the command line or the directory of the file. An unknown path is `E0207`, a cycle of imports is
+`E0205`, and a name imported twice in one file is `E0212`.
+
+```kachel run
+import "std/math"
+
+pub fn main()
+  print(math.sqrt(16.0))
+  print(math.pi)
+end
+```
+
+```output
+4.0
+3.141592653589793
+```
+
+Using an imported name without its qualifier is `E0201`; the fix writes the qualifier. A missing item is `E0210`.
+An import name used as a value, or `.` after a local, is `E0211`.
+
+```kachel error=E0201
+import "std/math"
+
+pub fn main()
+  print(sqrt(16.0))
+end
+```
+
+```kachel error=E0210
+import "std/math"
+
+pub fn main()
+  print(math.tau)
+end
+```
+
+```kachel error=E0211
+import "std/math"
+
+pub fn main()
+  print(math)
+end
+```
+
+A project with two packages, as a listing (not checked):
+
+```text
+project/
+  main.kl              import "geo/shapes"   the root package
+  geo/shapes/
+    area.kl            pub fn area(side: int): int   usable as shapes.area
+    helpers.kl         fn scale(...)                 usable in geo/shapes only
+```

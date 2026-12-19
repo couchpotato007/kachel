@@ -1,0 +1,5 @@
+import "std/math"
+
+pub fn main()
+  print(math.sqrt(16.0))
+end

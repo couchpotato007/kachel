@@ -1,0 +1,2 @@
+./b.kl:1:4: error[E0202]: `area` is already defined
+  label at ./a.kl:1:8: first defined here
