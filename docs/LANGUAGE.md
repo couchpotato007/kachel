@@ -834,3 +834,123 @@ end
 3
 3
 ```
+
+## Arrays, ranges, maps and `for`
+
+`[a]` is an array of `a`, written `[1, 2, 3]`, or `[]` for the empty array (its element type comes from its use).
+`xs[i]` is the element at the 0-based index `i`. An index below 0, or `len(xs)` or more, panics with `E0503`. The
+built-ins are `len(xs)`, `append(xs, v)` (a new array with `v` at the end) and `range(a, b)`, the `Range` of the
+ints from `a` up to, not including, `b` (empty when `b <= a`). Arrays compare with `==`, are ordered
+lexicographically with `<` and are hashable when their elements are. They show as `[1, 2]`. A `Range` compares
+with `==` and is hashable, but is not ordered. It shows as `range(0, 3)`.
+
+`Map[k, v]` maps keys to values. Its keys need `hash`: a `float` key is `E0310`. There is no literal syntax; build a
+map with `std/map`. Two maps are equal when they have the same keys with equal values, whatever their order. A
+map is not ordered and not hashable. It shows as `map{1: "a", 2: "b"}`, or `map{}` when empty. The entries keep
+their insertion order: updating a key keeps its place, and removing a key and inserting it again puts it last.
+
+`for pattern in e do ... end` runs the body once for each element. An array gives its elements, a `Range` its
+ints, and a `Map[k, v]` the pairs `(k, v)` in insertion order. `break` and `continue` work as in `while`. The
+pattern is irrefutable, as in a `let`. An iterable whose type is not known yet is taken to be an array. Any other
+type is `E0320`.
+
+A `var` can be assigned through its indexes and fields: `grid[y][x] = 0`, `r.items[0] += 1`. The variable then
+holds an updated copy, made in place when nothing else holds the old value. Assigning to a place below a `let` is
+`E0203`, with the fix to use `var`.
+
+`std/array` (`import "std/array"`) has `get(xs, i): Option[a]`, `set(xs, i, v): [a]` (`E0503` when out of
+bounds), `insert(xs, i, v): [a]` (`i` may equal the length), `remove(xs, i): [a]` (`E0503` when out of bounds)
+and `repeat(v, n): [a]`.
+
+`std/map` (`import "std/map"`) has `new(): Map[k, v]`, `from(pairs: [(k, v)]): Map[k, v]`,
+`get(m, k): Option[v]`, `has(m, k): bool`, `insert(m, k, v): Map[k, v]`, `remove(m, k): Map[k, v]`, `len(m): int`,
+`keys(m): [k]` and `values(m): [v]`. Each one needs `hash k`, and the map is always the first argument.
+
+```kachel run
+pub fn main()
+  let xs = [10, 20, 30]
+  print(xs[1])
+  print(len(append(xs, 40)))
+  for x in range(0, 5) do
+    if x == 1 then continue end
+    if x == 3 then break end
+    print(x)
+  end
+end
+```
+
+```output
+20
+4
+0
+2
+```
+
+```kachel run
+import "std/map"
+
+pub fn main()
+  var m = map.from([("b", 2)])
+  m = map.insert(m, "a", 1)
+  for (k, v) in m do
+    print(k)
+  end
+  print(m)
+end
+```
+
+```output
+b
+a
+map{"b": 2, "a": 1}
+```
+
+```kachel run
+pub fn main()
+  var grid = [[0, 0], [0, 0]]
+  grid[1][0] = 7
+  print(grid)
+end
+```
+
+```output
+[[0, 0], [7, 0]]
+```
+
+```kachel error=E0203
+pub fn main()
+  let xs = [1]
+  xs[0] = 2
+end
+```
+
+```kachel error=E0320
+pub fn main()
+  for x in 3 do
+    print(x)
+  end
+end
+```
+
+```kachel error=E0310
+import "std/map"
+
+pub fn main()
+  let m = map.from([(1.5, "a")])
+  print("done")
+end
+```
+
+```kachel run
+import "std/array"
+
+pub fn main()
+  print(array.insert([1, 3], 1, 2))
+  print(array.get([1], 4))
+end
+```
+
+```output
+[1, 2, 3]
+None
+```
