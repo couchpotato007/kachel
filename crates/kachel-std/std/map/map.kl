@@ -1,10 +1,34 @@
--- std/map (SPEC 9, M1 ticket #11): the operations of `Map[k, v]` that need a key. The other operations are
--- native intrinsics; `get` is written here with the prelude's `Option`.
+-- std/map (SPEC 8, M1 tickets #11 and #13): the operations of `Map[k, v]`. Most are native (see the intrinsic table
+-- in `kachel-std/src/lib.rs`); the ones written here use only those and the prelude's `Option`.
 
-pub fn get(m, k)
-  if has(m, k) then
-    Some(fetch(m, k))
+--- The value of `id` (the key), or None if the map has no such key.
+pub fn get(m: Map[k, v], id: k): Option[v] where hash k
+  if has(m, id) then
+    Some(fetch(m, id))
   else
     None
   end
+end
+
+--- The value of the key `id`, or `default` if the map has no such key.
+pub fn get_or(m: Map[k, v], id: k, default: v): v where hash k
+  if has(m, id) then
+    fetch(m, id)
+  else
+    default
+  end
+end
+
+--- The map with the key `id` set to `f` applied to its current value (None if absent).
+pub fn update(m: Map[k, v], id: k, f: fn(Option[v]) -> v): Map[k, v] where hash k
+  insert(m, id, f(get(m, id)))
+end
+
+--- The (key, value) pairs in insertion order.
+pub fn entries(m: Map[k, v]): [(k, v)] where hash k
+  var out = []
+  for kv in m do
+    out = append(out, kv)
+  end
+  out
 end

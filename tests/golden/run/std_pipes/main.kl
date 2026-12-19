@@ -1,0 +1,22 @@
+import "std/array"
+import "std/math"
+import "std/option"
+import "std/str"
+
+fn by_key(p: (int, string), q: (int, string)): bool
+  let (a, _) = p
+  let (b, _) = q
+  a < b
+end
+
+pub fn main()
+  let parsed = "3,1,x,2" |> str.split(",") |> array.map(str.parse_int)
+  print(parsed)
+  let values = parsed |> array.filter(option.is_some) |> array.map(fn(o: Option[int]) option.unwrap(o) end)
+  print(values |> array.sort_by(fn(a: int, b: int) a > b end))
+  print(values |> array.sum |> math.abs)
+  print(values |> array.map(fn(n: int) str.repeat("*", n) end) |> str.join(" "))
+  print(values |> array.reverse |> array.take(2))
+  "  done  " |> str.trim |> str.upper |> print
+  print(array.sort_by([(2, "a"), (1, "b"), (2, "c"), (1, "d")], by_key))
+end

@@ -1,15 +1,70 @@
-//! The standard library (SPEC section 9, ADR 0007): packages written in Kachel and embedded in the
-//! binary, plus intrinsics, which are functions implemented in Rust. An intrinsic is a `pub` item of
-//! its package; its type is written as a signature (`signature`: a function type and an optional `where`
-//! clause, parsed like an annotation). `kachel-sema` declares the items, `kachel-ir` runs the native functions.
+//! The standard library (SPEC section 8, ADR 0007): packages written in Kachel and embedded in the
+//! binary, plus intrinsics, which are functions implemented in Rust. An intrinsic is an item of its package;
+//! its type is written as a signature (`signature`: a function type and an optional `where` clause, parsed
+//! like an annotation). `kachel-sema` declares the items, `kachel-ir` runs the native functions.
 
-/// The native implementation of an intrinsic. `Float` takes and returns floats and needs no runtime
-/// representation. `Map` is an operation on `Map[k, v]` values, which the interpreter owns, so the
-/// operation is named here and run there.
+/// The native implementation of an intrinsic. `Float` takes and returns floats. The other shapes are operations
+/// on values that the interpreter owns (maps, strings, arrays), so each operation is named here and run there.
 #[derive(Debug, Clone, Copy)]
 pub enum Native {
     Float(fn(&[f64]) -> f64),
+    Math(MathOp),
+    Str(StrOp),
+    Array(ArrayOp),
     Map(MapOp),
+}
+
+/// The operations of `std/math` that are not float to float (M1 ticket #13). Wrapping operations use two's
+/// complement and never panic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MathOp {
+    /// `is_nan(x: float): bool`
+    IsNan,
+    /// `is_finite(x: float): bool`
+    IsFinite,
+    /// `wrapping_add(a: int, b: int): int`
+    WrappingAdd,
+    /// `wrapping_sub(a: int, b: int): int`
+    WrappingSub,
+    /// `wrapping_mul(a: int, b: int): int`
+    WrappingMul,
+}
+
+/// The operations of `std/str` (M1 ticket #13). Indices and lengths count Unicode scalar values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrOp {
+    Len,
+    Contains,
+    StartsWith,
+    EndsWith,
+    /// `find_at(s, sub): int`: the index of the first `sub`, or -1.
+    FindAt,
+    /// `slice(s, start, end): string`, panics (E0503) when out of range or `start > end`.
+    Slice,
+    Split,
+    Lines,
+    Join,
+    Trim,
+    TrimStart,
+    TrimEnd,
+    Upper,
+    Lower,
+    Replace,
+    Repeat,
+    Chars,
+    /// `parse_int_raw(s): (bool, int)`
+    ParseInt,
+    /// `parse_float_raw(s): (bool, float)`
+    ParseFloat,
+}
+
+/// The operations of `std/array` that call for host code (M1 ticket #13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArrayOp {
+    /// `slice(xs, start, end): [a]`, panics (E0503) when out of range or `start > end`.
+    Slice,
+    /// `sort_by(xs, less): [a]`: a stable merge sort that calls `less`.
+    SortBy,
 }
 
 /// The operations of `Map[k, v]` (M1 ticket #11). Keys need `hash`, which the signature states.
@@ -36,12 +91,16 @@ pub enum MapOp {
 }
 
 /// One intrinsic: `package` is the import path of its package, `signature` a function type with an
-/// optional `where` clause (for example `fn(Map[k, v], k) -> bool where hash k`).
+/// optional `where` clause (for example `fn(Map[k, v], k) -> bool where hash k`). A `public` intrinsic is
+/// visible to importers; the others are helpers of their package. `doc` is shown in the package's reference
+/// and must not be empty.
 pub struct Intrinsic {
     pub package: &'static str,
     pub name: &'static str,
     pub signature: &'static str,
     pub native: Native,
+    pub public: bool,
+    pub doc: &'static str,
 }
 
 /// One standard package: its import path and its source files (file name, text).
@@ -71,15 +130,19 @@ pub const PACKAGES: &[StdPackage] = &[
         path: "std/array",
         files: &[("array.kl", include_str!("../std/array/array.kl"))],
     },
+    StdPackage {
+        path: "std/str",
+        files: &[("str.kl", include_str!("../std/str/str.kl"))],
+    },
+    StdPackage {
+        path: "std/option",
+        files: &[("option.kl", include_str!("../std/option/option.kl"))],
+    },
+    StdPackage {
+        path: "std/result",
+        files: &[("result.kl", include_str!("../std/result/result.kl"))],
+    },
 ];
-
-fn sqrt(args: &[f64]) -> f64 {
-    args[0].sqrt()
-}
-
-fn pow(args: &[f64]) -> f64 {
-    args[0].powf(args[1])
-}
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
@@ -87,71 +150,466 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "sqrt",
         signature: "fn(float) -> float",
-        native: Native::Float(sqrt),
+        native: Native::Float(|a| a[0].sqrt()),
+        public: true,
+        doc: "The square root; NaN for a negative argument.",
     },
     Intrinsic {
         package: "std/math",
         name: "pow",
         signature: "fn(float, float) -> float",
-        native: Native::Float(pow),
+        native: Native::Float(|a| a[0].powf(a[1])),
+        public: true,
+        doc: "`x` raised to the power `y`.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "floor",
+        signature: "fn(float) -> float",
+        native: Native::Float(|a| a[0].floor()),
+        public: true,
+        doc: "The largest integer value not above `x`.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "ceil",
+        signature: "fn(float) -> float",
+        native: Native::Float(|a| a[0].ceil()),
+        public: true,
+        doc: "The smallest integer value not below `x`.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "round",
+        signature: "fn(float) -> float",
+        native: Native::Float(|a| a[0].round()),
+        public: true,
+        doc: "The nearest integer value; halfway cases go away from zero.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "trunc",
+        signature: "fn(float) -> float",
+        native: Native::Float(|a| a[0].trunc()),
+        public: true,
+        doc: "The integer part of `x`, toward zero.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "fabs",
+        signature: "fn(float) -> float",
+        native: Native::Float(|a| a[0].abs()),
+        public: true,
+        doc: "The absolute value of a float.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "sin",
+        signature: "fn(float) -> float",
+        native: Native::Float(|a| a[0].sin()),
+        public: true,
+        doc: "The sine of an angle in radians.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "cos",
+        signature: "fn(float) -> float",
+        native: Native::Float(|a| a[0].cos()),
+        public: true,
+        doc: "The cosine of an angle in radians.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "tan",
+        signature: "fn(float) -> float",
+        native: Native::Float(|a| a[0].tan()),
+        public: true,
+        doc: "The tangent of an angle in radians.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "exp",
+        signature: "fn(float) -> float",
+        native: Native::Float(|a| a[0].exp()),
+        public: true,
+        doc: "`e` raised to the power `x`.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "ln",
+        signature: "fn(float) -> float",
+        native: Native::Float(|a| a[0].ln()),
+        public: true,
+        doc: "The natural logarithm of `x`.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "log10",
+        signature: "fn(float) -> float",
+        native: Native::Float(|a| a[0].log10()),
+        public: true,
+        doc: "The base-10 logarithm of `x`.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "atan2",
+        signature: "fn(float, float) -> float",
+        native: Native::Float(|a| a[0].atan2(a[1])),
+        public: true,
+        doc: "The angle of the point (x, y) in radians, from -pi to pi: `atan2(y, x)`.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "is_nan",
+        signature: "fn(float) -> bool",
+        native: Native::Math(MathOp::IsNan),
+        public: true,
+        doc: "Whether `x` is NaN.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "is_finite",
+        signature: "fn(float) -> bool",
+        native: Native::Math(MathOp::IsFinite),
+        public: true,
+        doc: "Whether `x` is neither infinite nor NaN.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "wrapping_add",
+        signature: "fn(int, int) -> int",
+        native: Native::Math(MathOp::WrappingAdd),
+        public: true,
+        doc: "The sum modulo 2 to the power 64 (two's complement); never panics.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "wrapping_sub",
+        signature: "fn(int, int) -> int",
+        native: Native::Math(MathOp::WrappingSub),
+        public: true,
+        doc: "The difference modulo 2 to the power 64 (two's complement); never panics.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "wrapping_mul",
+        signature: "fn(int, int) -> int",
+        native: Native::Math(MathOp::WrappingMul),
+        public: true,
+        doc: "The product modulo 2 to the power 64 (two's complement); never panics.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "len",
+        signature: "fn(string) -> int",
+        native: Native::Str(StrOp::Len),
+        public: true,
+        doc: "The number of Unicode scalar values.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "contains",
+        signature: "fn(string, string) -> bool",
+        native: Native::Str(StrOp::Contains),
+        public: true,
+        doc: "Whether `sub` occurs in `s`.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "starts_with",
+        signature: "fn(string, string) -> bool",
+        native: Native::Str(StrOp::StartsWith),
+        public: true,
+        doc: "Whether `s` begins with `prefix`.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "ends_with",
+        signature: "fn(string, string) -> bool",
+        native: Native::Str(StrOp::EndsWith),
+        public: true,
+        doc: "Whether `s` ends with `suffix`.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "find_at",
+        signature: "fn(string, string) -> int",
+        native: Native::Str(StrOp::FindAt),
+        public: false,
+        doc: "The scalar index of the first occurrence of `sub`, or -1; used by `find`.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "slice",
+        signature: "fn(string, int, int) -> string",
+        native: Native::Str(StrOp::Slice),
+        public: true,
+        doc: "The scalar values from `start` up to, not including, `end`; panics (E0503) if out of range or `start > end`.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "split",
+        signature: "fn(string, string) -> [string]",
+        native: Native::Str(StrOp::Split),
+        public: true,
+        doc: "The parts between occurrences of `sep`; an empty `sep` splits into single scalar values.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "lines",
+        signature: "fn(string) -> [string]",
+        native: Native::Str(StrOp::Lines),
+        public: true,
+        doc: "The lines without their line endings (a trailing line ending gives no empty last line).",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "join",
+        signature: "fn([string], string) -> string",
+        native: Native::Str(StrOp::Join),
+        public: true,
+        doc: "The parts joined with `sep` between them.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "trim",
+        signature: "fn(string) -> string",
+        native: Native::Str(StrOp::Trim),
+        public: true,
+        doc: "The string without leading and trailing Unicode whitespace.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "trim_start",
+        signature: "fn(string) -> string",
+        native: Native::Str(StrOp::TrimStart),
+        public: true,
+        doc: "The string without leading Unicode whitespace.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "trim_end",
+        signature: "fn(string) -> string",
+        native: Native::Str(StrOp::TrimEnd),
+        public: true,
+        doc: "The string without trailing Unicode whitespace.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "upper",
+        signature: "fn(string) -> string",
+        native: Native::Str(StrOp::Upper),
+        public: true,
+        doc: "The string in upper case (Unicode rules).",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "lower",
+        signature: "fn(string) -> string",
+        native: Native::Str(StrOp::Lower),
+        public: true,
+        doc: "The string in lower case (Unicode rules).",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "replace",
+        signature: "fn(string, string, string) -> string",
+        native: Native::Str(StrOp::Replace),
+        public: true,
+        doc: "Every occurrence of `from` replaced by `to`, left to right.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "repeat",
+        signature: "fn(string, int) -> string",
+        native: Native::Str(StrOp::Repeat),
+        public: true,
+        doc: "`n` copies of `s`; the empty string for an `n` below zero.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "chars",
+        signature: "fn(string) -> [string]",
+        native: Native::Str(StrOp::Chars),
+        public: true,
+        doc: "The Unicode scalar values, each as a one-scalar string.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "parse_int_raw",
+        signature: "fn(string) -> (bool, int)",
+        native: Native::Str(StrOp::ParseInt),
+        public: false,
+        doc: "Whether `s` is an int (an optional sign, then digits), and its value (0 if not); used by `parse_int`.",
+    },
+    Intrinsic {
+        package: "std/str",
+        name: "parse_float_raw",
+        signature: "fn(string) -> (bool, float)",
+        native: Native::Str(StrOp::ParseFloat),
+        public: false,
+        doc: "Whether `s` is a float in Rust's syntax, and its value (0.0 if not); used by `parse_float`.",
+    },
+    Intrinsic {
+        package: "std/array",
+        name: "slice",
+        signature: "fn([a], int, int) -> [a]",
+        native: Native::Array(ArrayOp::Slice),
+        public: true,
+        doc: "The elements from `start` up to, not including, `end`; panics (E0503) if out of range or `start > end`.",
+    },
+    Intrinsic {
+        package: "std/array",
+        name: "sort_by",
+        signature: "fn([a], fn(a, a) -> bool) -> [a]",
+        native: Native::Array(ArrayOp::SortBy),
+        public: true,
+        doc: "The elements in ascending order by `less` (a strict less-than); stable, so equal elements keep their order.",
     },
     Intrinsic {
         package: "std/map",
         name: "new",
         signature: "fn() -> Map[k, v] where hash k",
         native: Native::Map(MapOp::New),
+        public: true,
+        doc: "An empty map.",
     },
     Intrinsic {
         package: "std/map",
         name: "from",
         signature: "fn([(k, v)]) -> Map[k, v] where hash k",
         native: Native::Map(MapOp::From),
+        public: true,
+        doc: "A map of the pairs; a later pair replaces an earlier one with the same key.",
     },
     Intrinsic {
         package: "std/map",
         name: "has",
         signature: "fn(Map[k, v], k) -> bool where hash k",
         native: Native::Map(MapOp::Has),
+        public: true,
+        doc: "Whether the key is present.",
     },
     Intrinsic {
         package: "std/map",
         name: "fetch",
         signature: "fn(Map[k, v], k) -> v where hash k",
         native: Native::Map(MapOp::Fetch),
+        public: false,
+        doc: "The value of a key that is present; `get` and `get_or` check with `has` first.",
     },
     Intrinsic {
         package: "std/map",
         name: "insert",
         signature: "fn(Map[k, v], k, v) -> Map[k, v] where hash k",
         native: Native::Map(MapOp::Insert),
+        public: true,
+        doc: "The map with the key set to the value; an existing key keeps its position.",
     },
     Intrinsic {
         package: "std/map",
         name: "remove",
         signature: "fn(Map[k, v], k) -> Map[k, v] where hash k",
         native: Native::Map(MapOp::Remove),
+        public: true,
+        doc: "The map without the key.",
     },
     Intrinsic {
         package: "std/map",
         name: "len",
         signature: "fn(Map[k, v]) -> int where hash k",
         native: Native::Map(MapOp::Len),
+        public: true,
+        doc: "The number of keys.",
     },
     Intrinsic {
         package: "std/map",
         name: "keys",
         signature: "fn(Map[k, v]) -> [k] where hash k",
         native: Native::Map(MapOp::Keys),
+        public: true,
+        doc: "The keys in insertion order.",
     },
     Intrinsic {
         package: "std/map",
         name: "values",
         signature: "fn(Map[k, v]) -> [v] where hash k",
         native: Native::Map(MapOp::Values),
+        public: true,
+        doc: "The values in insertion order.",
     },
 ];
 
 /// The intrinsics of one package.
 pub fn intrinsics_of(package: &str) -> impl Iterator<Item = &'static Intrinsic> + '_ {
     INTRINSICS.iter().filter(move |i| i.package == package)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{INTRINSICS, PACKAGES};
+    use kachel_syntax::ast::{Item, Pattern, Visibility};
+
+    /// Whether the line directly above byte offset `start` of `text` is a doc comment (`---`).
+    fn has_doc_above(text: &str, start: usize) -> bool {
+        let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+        if line_start == 0 {
+            return false;
+        }
+        let above_start = text[..line_start - 1].rfind('\n').map_or(0, |i| i + 1);
+        text[above_start..line_start - 1].trim_start().starts_with("---")
+    }
+
+    /// Every standard source parses, and every `pub fn` and `pub let` is fully annotated and has a doc comment.
+    #[test]
+    fn every_public_item_of_a_standard_source_is_annotated_and_documented() {
+        let mut problems = Vec::new();
+        for package in PACKAGES {
+            for (file, text) in package.files {
+                let (ast, errors, _) = kachel_syntax::parse(text);
+                if let Some(e) = errors.first() {
+                    problems.push(format!("{}/{file}: syntax error {}: {}", package.path, e.code, e.message));
+                    continue;
+                }
+                for item in &ast.items {
+                    let (name, span, annotated) = match item {
+                        Item::Fn(f) if f.vis == Visibility::Pub => (
+                            f.name.name.clone(),
+                            f.span.clone(),
+                            f.params.iter().all(|p| p.ty.is_some()) && f.ret.is_some(),
+                        ),
+                        Item::Let(l) if l.vis == Visibility::Pub => {
+                            let name = match &l.pattern {
+                                Pattern::Bind { name, .. } => name.name.clone(),
+                                _ => "(pattern)".to_string(),
+                            };
+                            (name, l.span.clone(), l.ty.is_some())
+                        }
+                        _ => continue,
+                    };
+                    let location = format!("{}/{file} `{name}`", package.path);
+                    if !annotated {
+                        problems.push(format!("{location}: not fully annotated"));
+                    }
+                    if !has_doc_above(text, span.start) {
+                        problems.push(format!("{location}: no `---` doc comment directly above"));
+                    }
+                }
+            }
+        }
+        assert!(problems.is_empty(), "standard library problems:\n{}", problems.join("\n"));
+    }
+
+    /// Every intrinsic has a signature that parses and a non-empty doc.
+    #[test]
+    fn every_intrinsic_has_a_signature_and_a_doc() {
+        for intrinsic in INTRINSICS {
+            assert!(
+                kachel_syntax::parse_signature(intrinsic.signature).is_ok(),
+                "intrinsic {} has a bad signature",
+                intrinsic.name
+            );
+            assert!(!intrinsic.doc.trim().is_empty(), "intrinsic {} has an empty doc", intrinsic.name);
+        }
+    }
 }

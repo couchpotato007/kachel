@@ -58,6 +58,8 @@ pub(crate) struct IntrinsicIn {
     pub sig: TypeExpr,
     pub wheres: Vec<WhereConstraint>,
     pub global: usize,
+    /// Whether importing packages can use the intrinsic (`pub` in the table).
+    pub public: bool,
 }
 
 /// What an importing package can see of a checked package: its files (for labels in them) and its
@@ -2780,6 +2782,20 @@ impl<'a> Checker<'a> {
                     )
                 }
                 Builtin::Range => Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Range)),
+                Builtin::Sort | Builtin::Min | Builtin::Max => {
+                    // `forall a where ord a`: the constraint is asked for at the name (SPEC 6.5).
+                    let item = self.fresh_need(Need {
+                        constraint: Constraint::Ord,
+                        from_scheme: false,
+                        op: b.name(),
+                        op_span: e.span.clone(),
+                        at: e.span.clone(),
+                    });
+                    match b {
+                        Builtin::Sort => Ty::Fn(vec![Ty::Array(Box::new(item.clone()))], Box::new(Ty::Array(Box::new(item)))),
+                        _ => Ty::Fn(vec![item.clone(), item.clone()], Box::new(item)),
+                    }
+                }
                 Builtin::Assert => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
                 Builtin::Panic => {
                     let v = self.fresh();
@@ -3161,14 +3177,33 @@ impl<'a> Checker<'a> {
     /// count must match (E0315); an unknown name is E0215.
     fn ann_named(&mut self, qual: Option<&Ident>, name: &Ident, args: &[TypeExpr], span: &Range<usize>) -> Ty {
         let mut arg_tys: Vec<Ty> = args.iter().map(|a| self.ann(a)).collect();
-        // `Map[k, v]` and `Range` are built-in types (M1 ticket #11); an unqualified name refers to them.
-        if qual.is_none() && name.name == "Map" && arg_tys.len() == 2 {
+        // `Map[k, v]` and `Range` are built-in types (M1 ticket #11); an unqualified name refers to them. A wrong
+        // number of arguments is E0315, as for enums and aliases.
+        if qual.is_none() && (name.name == "Map" || name.name == "Range") {
+            let arity = if name.name == "Map" { 2 } else { 0 };
+            if arg_tys.len() != arity {
+                let plural = if arity == 1 { "argument" } else { "arguments" };
+                self.error(
+                    "E0315",
+                    format!(
+                        "wrong number of type arguments for `{}`: expected {arity}, found {}",
+                        name.name,
+                        arg_tys.len()
+                    ),
+                    span.clone(),
+                    vec![(span.clone(), format!("{arity} {plural} expected"))],
+                );
+            }
+            arg_tys.truncate(arity);
+            while arg_tys.len() < arity {
+                arg_tys.push(self.fresh());
+            }
+            if arity == 0 {
+                return Ty::Range;
+            }
             let v = arg_tys.pop().expect("two type arguments");
             let k = arg_tys.pop().expect("two type arguments");
             return Ty::Map(Box::new(k), Box::new(v));
-        }
-        if qual.is_none() && name.name == "Range" && arg_tys.is_empty() {
-            return Ty::Range;
         }
         let Some(found) = self.resolve_type_name(qual, name, span) else {
             return self.fresh();
@@ -5082,7 +5117,8 @@ impl<'a> Checker<'a> {
                 },
             );
         }
-        for (k, intrinsic) in self.intrinsics.iter().enumerate() {
+        // Only the public intrinsics are exported; the others are helpers of their own package (M1 ticket #13).
+        for (k, intrinsic) in self.intrinsics.iter().enumerate().filter(|(_, i)| i.public) {
             names.entry(intrinsic.name.clone()).or_insert(Named {
                 global: intrinsic.global,
                 vis: Visibility::Pub,

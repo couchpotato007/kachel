@@ -1,0 +1,32 @@
+import "std/map"
+
+fn bump(o: Option[int]): int
+  match o
+    Some(x) => x + 1
+    None => 100
+  end
+end
+
+pub fn main()
+  let m = map.from([("a", 1), ("b", 2)])
+  print(map.get(m, "a"))
+  print(map.get(m, "z"))
+  print(map.get_or(m, "z", 0))
+  print(map.get_or(m, "b", 0))
+  print(map.has(m, "b"))
+  print(map.len(m))
+  print(map.keys(m))
+  print(map.values(m))
+  print(map.entries(m))
+  let m2 = map.insert(m, "c", 3)
+  print(map.entries(m2))
+  let m3 = map.insert(m2, "a", 10)
+  print(map.entries(m3))
+  let m4 = map.remove(m3, "b")
+  print(map.entries(m4))
+  print(map.entries(map.update(m4, "c", bump)))
+  print(map.entries(map.update(m4, "z", bump)))
+  let e: Map[string, int] = map.new()
+  print(map.len(e))
+  print(map.entries(e))
+end

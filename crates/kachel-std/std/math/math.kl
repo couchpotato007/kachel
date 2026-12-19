@@ -1,1 +1,34 @@
-pub let pi = 3.141592653589793
+-- std/math (SPEC 8, M1 tickets #6 and #13): constants and functions on numbers. Float functions are native (see the
+-- intrinsic table in `kachel-std/src/lib.rs`); `abs` and `clamp` are written here.
+
+--- The circle constant pi.
+pub let pi: float = 3.141592653589793
+
+--- Euler's number.
+pub let e: float = 2.718281828459045
+
+--- Positive infinity.
+pub let inf: float = 1.0 / 0.0
+
+--- Not a number (NaN).
+pub let nan: float = 0.0 / 0.0
+
+--- The absolute value; panics (E0501) for the smallest int, whose negation does not fit.
+pub fn abs(x: int): int
+  if x < 0 then
+    -x
+  else
+    x
+  end
+end
+
+--- `x` limited to the range from `lo` to `hi`: `lo` if `x` is below it, `hi` if above it.
+pub fn clamp(x: a, lo: a, hi: a): a where ord a
+  if x < lo then
+    lo
+  elseif x > hi then
+    hi
+  else
+    x
+  end
+end

@@ -1,0 +1,15 @@
+pub fn main()
+  let empty: [int] = []
+  print(sort([3, 1, 2]))
+  print(sort(["b", "a", "c"]))
+  print(sort([2.5, -1.0]))
+  print(sort([true, false]))
+  print(sort([(2, "a"), (1, "b")]))
+  print(sort(empty))
+  print(min(3, 7))
+  print(max(3, 7))
+  print(min("b", "a"))
+  print(max(1.5, -2.0))
+  print(min((1, "z"), (1, "a")))
+  print(max((1, "z"), (1, "a")))
+end

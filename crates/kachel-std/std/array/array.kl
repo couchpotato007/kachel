@@ -1,6 +1,8 @@
--- std/array (SPEC 9, M1 ticket #11): functions on arrays. `len`, `append` and `range` are built-ins.
+-- std/array (SPEC 8, M1 ticket #13): functions on arrays. `len`, `append` and `range` are built-ins; `slice` and
+-- `sort_by` are native (see the intrinsic table in `kachel-std/src/lib.rs`). Indexes count from 0.
 
-pub fn get(xs, i)
+--- The element at index `i`, or None if `i` is out of range.
+pub fn get(xs: [a], i: int): Option[a]
   if i >= 0 and i < len(xs) then
     Some(xs[i])
   else
@@ -8,13 +10,15 @@ pub fn get(xs, i)
   end
 end
 
-pub fn set(xs, i, v)
+--- The array with the element at index `i` replaced by `v`; panics (E0503) if `i` is out of range.
+pub fn set(xs: [a], i: int, v: a): [a]
   var ys = xs
   ys[i] = v
   ys
 end
 
-pub fn insert(xs, i, v)
+--- The array with `v` inserted before index `i`; `i` may be the length (E0503 otherwise).
+pub fn insert(xs: [a], i: int, v: a): [a]
   if i < 0 or i > len(xs) then
     let _ = xs[i]
   end
@@ -33,7 +37,8 @@ pub fn insert(xs, i, v)
   ys
 end
 
-pub fn remove(xs, i)
+--- The array without the element at index `i`; panics (E0503) if `i` is out of range.
+pub fn remove(xs: [a], i: int): [a]
   let _ = xs[i]
   var ys = []
   var j = 0
@@ -46,7 +51,8 @@ pub fn remove(xs, i)
   ys
 end
 
-pub fn repeat(v, n)
+--- An array of `n` copies of `v`; an `n` below zero gives the empty array.
+pub fn repeat(v: a, n: int): [a]
   var xs = []
   var i = 0
   while i < n do
@@ -54,4 +60,218 @@ pub fn repeat(v, n)
     i += 1
   end
   xs
+end
+
+--- The array of `f` applied to each element, in order.
+pub fn map(xs: [a], f: fn(a) -> b): [b]
+  var ys = []
+  for x in xs do
+    ys = append(ys, f(x))
+  end
+  ys
+end
+
+--- The elements for which `pred` is true, in order.
+pub fn filter(xs: [a], pred: fn(a) -> bool): [a]
+  var ys = []
+  for x in xs do
+    if pred(x) then
+      ys = append(ys, x)
+    end
+  end
+  ys
+end
+
+--- Folds from the left: `f` gets the accumulator (starting with `init`) and each element in turn.
+pub fn fold(xs: [a], init: b, f: fn(b, a) -> b): b
+  var acc = init
+  for x in xs do
+    acc = f(acc, x)
+  end
+  acc
+end
+
+--- The first element for which `pred` is true, or None.
+pub fn find(xs: [a], pred: fn(a) -> bool): Option[a]
+  for x in xs do
+    if pred(x) then
+      return Some(x)
+    end
+  end
+  None
+end
+
+--- Whether `pred` is true for at least one element (false for the empty array).
+pub fn any(xs: [a], pred: fn(a) -> bool): bool
+  for x in xs do
+    if pred(x) then
+      return true
+    end
+  end
+  false
+end
+
+--- Whether `pred` is true for every element (true for the empty array).
+pub fn all(xs: [a], pred: fn(a) -> bool): bool
+  for x in xs do
+    if not pred(x) then
+      return false
+    end
+  end
+  true
+end
+
+--- Whether `x` is an element of `xs`.
+pub fn contains(xs: [a], x: a): bool where eq a
+  for y in xs do
+    if y == x then
+      return true
+    end
+  end
+  false
+end
+
+--- The index of the first element equal to `x`, or None.
+pub fn index_of(xs: [a], x: a): Option[int] where eq a
+  var i = 0
+  for y in xs do
+    if y == x then
+      return Some(i)
+    end
+    i += 1
+  end
+  None
+end
+
+--- The first element, or None for the empty array.
+pub fn first(xs: [a]): Option[a]
+  if len(xs) == 0 then
+    None
+  else
+    Some(xs[0])
+  end
+end
+
+--- The last element, or None for the empty array.
+pub fn last(xs: [a]): Option[a]
+  if len(xs) == 0 then
+    None
+  else
+    Some(xs[len(xs) - 1])
+  end
+end
+
+--- The elements in reverse order.
+pub fn reverse(xs: [a]): [a]
+  var ys = []
+  var i = len(xs)
+  while i > 0 do
+    i -= 1
+    ys = append(ys, xs[i])
+  end
+  ys
+end
+
+--- The elements of `xs` followed by the elements of `ys`.
+pub fn concat(xs: [a], ys: [a]): [a]
+  var out = xs
+  for y in ys do
+    out = append(out, y)
+  end
+  out
+end
+
+--- The first `n` elements (fewer if the array is shorter; the empty array for `n` below zero).
+pub fn take(xs: [a], n: int): [a]
+  var ys = []
+  var i = 0
+  for x in xs do
+    if i < n then
+      ys = append(ys, x)
+    end
+    i += 1
+  end
+  ys
+end
+
+--- The elements after the first `n` (the empty array if there are fewer; all of them for `n` below zero).
+pub fn drop(xs: [a], n: int): [a]
+  var ys = []
+  var i = 0
+  for x in xs do
+    if i >= n then
+      ys = append(ys, x)
+    end
+    i += 1
+  end
+  ys
+end
+
+--- Pairs of each element with its index, from 0.
+pub fn enumerate(xs: [a]): [(int, a)]
+  var ys = []
+  var i = 0
+  for x in xs do
+    ys = append(ys, (i, x))
+    i += 1
+  end
+  ys
+end
+
+--- Pairs of the elements at the same index; the result is as long as the shorter array.
+pub fn zip(xs: [a], ys: [b]): [(a, b)]
+  let n = if len(xs) < len(ys) then len(xs) else len(ys) end
+  var out = []
+  var i = 0
+  while i < n do
+    out = append(out, (xs[i], ys[i]))
+    i += 1
+  end
+  out
+end
+
+--- The smallest element, or None for the empty array; the first one wins a tie.
+pub fn min(xs: [a]): Option[a] where ord a
+  if len(xs) == 0 then
+    return None
+  end
+  var best = xs[0]
+  for x in xs do
+    if x < best then
+      best = x
+    end
+  end
+  Some(best)
+end
+
+--- The largest element, or None for the empty array; the first one wins a tie.
+pub fn max(xs: [a]): Option[a] where ord a
+  if len(xs) == 0 then
+    return None
+  end
+  var best = xs[0]
+  for x in xs do
+    if x > best then
+      best = x
+    end
+  end
+  Some(best)
+end
+
+--- The sum of the elements; 0 for the empty array. Panics (E0501) on overflow.
+pub fn sum(xs: [int]): int
+  var total = 0
+  for x in xs do
+    total += x
+  end
+  total
+end
+
+--- The sum of the elements; 0.0 for the empty array. There is no generic `sum`: see ADR 0017.
+pub fn sum_float(xs: [float]): float
+  var total = 0.0
+  for x in xs do
+    total += x
+  end
+  total
 end

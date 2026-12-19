@@ -4,7 +4,7 @@
 use crate::{BinOp, Builtin, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
 use indexmap::IndexMap;
 use kachel_diag::Span;
-use kachel_std::MapOp;
+use kachel_std::{ArrayOp, MapOp, MathOp, StrOp};
 use serde::Serialize;
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
@@ -297,6 +297,13 @@ impl<'a> Machine<'a> {
             Err(Flow::Panic(mut panic)) => {
                 if let (Some(&caller), Some(span)) = (self.stack.last(), call_span) {
                     let caller = &program.functions[caller];
+                    // An intrinsic has no source location: its own panic is reported at the call, and its frame
+                    // is left out of the stack (M1 ticket #13).
+                    if function.file.is_empty() && panic.stack.len() == 1 {
+                        panic.stack.clear();
+                        panic.file = caller.file.clone();
+                        panic.span = span.clone();
+                    }
                     panic.stack.push(Frame {
                         function: caller.name.clone(),
                         file: caller.file.clone(),
@@ -544,6 +551,9 @@ impl<'a> Machine<'a> {
                         Value::Float(f(&floats))
                     }
                     Native::Map(op) => self.map_op(*op, values),
+                    Native::Math(op) => math_op(*op, &values),
+                    Native::Str(op) => self.str_op(*op, values, &e.span)?,
+                    Native::Array(op) => self.array_op(*op, values, &e.span)?,
                 }
             })
     }
@@ -882,6 +892,24 @@ impl<'a> Machine<'a> {
                 };
                 return Ok(Value::Range(start, end));
             }
+            Builtin::Min | Builtin::Max => {
+                let second = args.pop().expect("two arguments");
+                let first = args.pop().expect("two arguments");
+                // On equal values the first argument is kept.
+                let take_second = match b {
+                    Builtin::Min => order(&second, &first).is_lt(),
+                    _ => order(&first, &second).is_lt(),
+                };
+                return Ok(if take_second { second } else { first });
+            }
+            Builtin::Sort => {
+                let Some(Value::Array(mut items)) = args.pop() else {
+                    unreachable!("sema checks that sort takes an array")
+                };
+                // The sort is stable (`sort_by` keeps equal elements in order).
+                Rc::make_mut(&mut items).sort_by(order);
+                return Ok(Value::Array(items));
+            }
             _ => {}
         }
         let arg = args.pop().unwrap_or_else(|| unreachable!("sema checks the arity of built-ins"));
@@ -1086,6 +1114,124 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// An operation of `std/str` (M1 ticket #13). Indexes count scalar values. Only `slice` can fail (E0503).
+    fn str_op(&self, op: StrOp, args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
+        Ok(match op {
+            StrOp::Len => Value::Int(text(&args[0]).chars().count() as i64),
+            StrOp::Contains => Value::Bool(text(&args[0]).contains(text(&args[1]))),
+            StrOp::StartsWith => Value::Bool(text(&args[0]).starts_with(text(&args[1]))),
+            StrOp::EndsWith => Value::Bool(text(&args[0]).ends_with(text(&args[1]))),
+            StrOp::FindAt => Value::Int(match text(&args[0]).find(text(&args[1])) {
+                Some(offset) => text(&args[0])[..offset].chars().count() as i64,
+                None => -1,
+            }),
+            StrOp::Slice => {
+                let s = text(&args[0]);
+                let (start, end) = (int_arg(&args[1]), int_arg(&args[2]));
+                let len = s.chars().count();
+                if !in_slice_range(start, end, len) {
+                    let message = format!("slice {start}..{end} out of bounds for length {len}");
+                    return Err(self.fail("E0503", &message, span.clone()));
+                }
+                string_value(&s[byte_offset(s, start as usize)..byte_offset(s, end as usize)])
+            }
+            StrOp::Split => {
+                let (s, sep) = (text(&args[0]), text(&args[1]));
+                if sep.is_empty() {
+                    string_array(s.chars().map(String::from))
+                } else {
+                    string_array(s.split(sep).map(String::from))
+                }
+            }
+            StrOp::Lines => string_array(text(&args[0]).lines().map(String::from)),
+            StrOp::Join => {
+                let parts: Vec<String> = texts(&args[0]).iter().map(|p| p.to_string()).collect();
+                string_value(&parts.join(text(&args[1])))
+            }
+            StrOp::Trim => string_value(text(&args[0]).trim()),
+            StrOp::TrimStart => string_value(text(&args[0]).trim_start()),
+            StrOp::TrimEnd => string_value(text(&args[0]).trim_end()),
+            StrOp::Upper => string_value(&text(&args[0]).to_uppercase()),
+            StrOp::Lower => string_value(&text(&args[0]).to_lowercase()),
+            StrOp::Replace => string_value(&text(&args[0]).replace(text(&args[1]), text(&args[2]))),
+            StrOp::Repeat => {
+                let n = int_arg(&args[1]).max(0) as usize;
+                string_value(&text(&args[0]).repeat(n))
+            }
+            StrOp::Chars => string_array(text(&args[0]).chars().map(String::from)),
+            StrOp::ParseInt => parsed(text(&args[0]).parse::<i64>().ok().map(Value::Int), Value::Int(0)),
+            StrOp::ParseFloat => parsed(text(&args[0]).parse::<f64>().ok().map(Value::Float), Value::Float(0.0)),
+        })
+    }
+
+    /// An operation of `std/array` that calls for host code (M1 ticket #13). Only `slice` can fail (E0503).
+    fn array_op(&mut self, op: ArrayOp, args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
+        let Value::Array(items) = &args[0] else {
+            unreachable!("sema checks that an array is passed")
+        };
+        match op {
+            ArrayOp::Slice => {
+                let (start, end) = (int_arg(&args[1]), int_arg(&args[2]));
+                let len = items.len();
+                if !in_slice_range(start, end, len) {
+                    let message = format!("slice {start}..{end} out of bounds for length {len}");
+                    return Err(self.fail("E0503", &message, span.clone()));
+                }
+                Ok(Value::Array(Rc::new(items[start as usize..end as usize].to_vec())))
+            }
+            ArrayOp::SortBy => {
+                let sorted = self.merge_sort(items.to_vec(), &args[1], span)?;
+                Ok(Value::Array(Rc::new(sorted)))
+            }
+        }
+    }
+
+    /// A stable bottom-up merge sort ordered by the Kachel function `less` (a strict less-than). A panic in `less`
+    /// stops the sort.
+    fn merge_sort(&mut self, mut src: Vec<Value>, less: &Value, span: &Span) -> Result<Vec<Value>, Flow> {
+        let n = src.len();
+        let mut width = 1;
+        while width < n {
+            let mut dst = Vec::with_capacity(n);
+            let mut lo = 0;
+            while lo < n {
+                let mid = (lo + width).min(n);
+                let hi = (lo + 2 * width).min(n);
+                let (mut a, mut b) = (lo, mid);
+                while a < mid && b < hi {
+                    // The right element goes first only when it is strictly less: equal elements keep their order.
+                    if self.less_than(less, &src[b], &src[a], span)? {
+                        dst.push(src[b].clone());
+                        b += 1;
+                    } else {
+                        dst.push(src[a].clone());
+                        a += 1;
+                    }
+                }
+                dst.extend_from_slice(&src[a..mid]);
+                dst.extend_from_slice(&src[b..hi]);
+                lo = hi;
+            }
+            src = dst;
+            width *= 2;
+        }
+        Ok(src)
+    }
+
+    /// Calls the Kachel function `less` on two elements and returns its boolean result.
+    fn less_than(&mut self, less: &Value, a: &Value, b: &Value, span: &Span) -> Result<bool, Flow> {
+        let args = vec![a.clone(), b.clone()];
+        let result = match less {
+            Value::Function(id) => self.invoke(*id, args, None, Some(span.clone()))?,
+            Value::Closure(c) => self.invoke(c.func, args, Some(&**c), Some(span.clone()))?,
+            other => unreachable!("sema checks that a function is passed, found {other:?}"),
+        };
+        match result {
+            Value::Bool(b) => Ok(b),
+            other => unreachable!("sema checks that the comparison returns a bool, found {other:?}"),
+        }
+    }
+
     /// An operation on a map (SPEC 9, `std/map`). Keys have `hash` (sema), so they are structural values.
     fn map_op(&self, op: MapOp, mut args: Vec<Value>) -> Value {
         match op {
@@ -1150,6 +1296,78 @@ impl<'a> Machine<'a> {
             },
         }
     }
+}
+
+/// An operation of `std/math` that is not float to float (M1 ticket #13).
+fn math_op(op: MathOp, args: &[Value]) -> Value {
+    let int = |i: usize| match args[i] {
+        Value::Int(n) => n,
+        ref other => unreachable!("sema checks that {op:?} takes ints, found {other:?}"),
+    };
+    let float = |i: usize| match args[i] {
+        Value::Float(x) => x,
+        ref other => unreachable!("sema checks that {op:?} takes floats, found {other:?}"),
+    };
+    match op {
+        MathOp::IsNan => Value::Bool(float(0).is_nan()),
+        MathOp::IsFinite => Value::Bool(float(0).is_finite()),
+        MathOp::WrappingAdd => Value::Int(int(0).wrapping_add(int(1))),
+        MathOp::WrappingSub => Value::Int(int(0).wrapping_sub(int(1))),
+        MathOp::WrappingMul => Value::Int(int(0).wrapping_mul(int(1))),
+    }
+}
+
+/// The byte offset of the scalar value at index `i` of `s`, or the length of `s` when `i` is that length or more.
+fn byte_offset(s: &str, i: usize) -> usize {
+    s.char_indices().nth(i).map_or(s.len(), |(offset, _)| offset)
+}
+
+/// The result of a parse as `std/str` returns it: whether it succeeded, and the value (`zero` if not).
+fn parsed(value: Option<Value>, zero: Value) -> Value {
+    let ok = value.is_some();
+    Value::Tuple(Rc::from([Value::Bool(ok), value.unwrap_or(zero)]))
+}
+
+/// A string argument of a native operation. Sema has checked the type.
+fn text(v: &Value) -> &str {
+    match v {
+        Value::Str(s) => s,
+        other => unreachable!("sema checks that a string is passed, found {other:?}"),
+    }
+}
+
+/// The strings of an array argument, for `join`.
+fn texts(v: &Value) -> Vec<Rc<str>> {
+    match v {
+        Value::Array(items) => items
+            .iter()
+            .map(|x| match x {
+                Value::Str(s) => s.clone(),
+                other => unreachable!("sema checks that an array of strings is passed, found {other:?}"),
+            })
+            .collect(),
+        other => unreachable!("sema checks that an array is passed, found {other:?}"),
+    }
+}
+
+fn int_arg(v: &Value) -> i64 {
+    match v {
+        Value::Int(n) => *n,
+        other => unreachable!("sema checks that an int is passed, found {other:?}"),
+    }
+}
+
+fn string_value(s: &str) -> Value {
+    Value::Str(s.into())
+}
+
+fn string_array(parts: impl Iterator<Item = String>) -> Value {
+    Value::Array(Rc::new(parts.map(|p| Value::Str(p.into())).collect()))
+}
+
+/// Whether `start..end` is a range of scalar indexes of a sequence of `len` elements (`slice`, E0503 otherwise).
+fn in_slice_range(start: i64, end: i64, len: usize) -> bool {
+    start >= 0 && start <= end && (end as u64) <= len as u64
 }
 
 /// A string shown inside a compound value: in double quotes, with `\n`, `\t`, `\\` and `\"` escaped.

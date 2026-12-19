@@ -44,6 +44,12 @@ pub enum Builtin {
     Append,
     /// `fn(int, int) -> Range`: the integers from the first up to, not including, the second.
     Range,
+    /// `forall a where ord a. fn([a]) -> [a]`: the elements in ascending order; stable (SPEC 6.5).
+    Sort,
+    /// `forall a where ord a. fn(a, a) -> a`: the smaller of two values (the first one if equal).
+    Min,
+    /// `forall a where ord a. fn(a, a) -> a`: the greater of two values (the first one if equal).
+    Max,
     /// `fn(bool) -> ()`: panics (E0504) when the condition is false (SPEC 7).
     Assert,
     /// `forall a. fn(string) -> a`: panics (E0505) with the message (SPEC 7).
@@ -52,7 +58,7 @@ pub enum Builtin {
 
 impl Builtin {
     /// Every built-in, in the order name lookup tries them.
-    pub const ALL: [Builtin; 9] = [
+    pub const ALL: [Builtin; 12] = [
         Builtin::Print,
         Builtin::Show,
         Builtin::Int,
@@ -62,6 +68,9 @@ impl Builtin {
         Builtin::Range,
         Builtin::Assert,
         Builtin::Panic,
+        Builtin::Sort,
+        Builtin::Min,
+        Builtin::Max,
     ];
 
     /// The name the built-in is called by.
@@ -76,6 +85,9 @@ impl Builtin {
             Builtin::Range => "range",
             Builtin::Assert => "assert",
             Builtin::Panic => "panic",
+            Builtin::Sort => "sort",
+            Builtin::Min => "min",
+            Builtin::Max => "max",
         }
     }
 }
@@ -227,6 +239,7 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
                     sig,
                     wheres,
                     global: item_base + item_count + k,
+                    public: intr.public,
                 }
             })
             .collect();

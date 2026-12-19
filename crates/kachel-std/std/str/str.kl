@@ -1,0 +1,37 @@
+-- std/str (SPEC 8, M1 ticket #13): strings. A string is a sequence of Unicode scalar values, and every index counts
+-- scalar values (not bytes). Most functions are native (see the intrinsic table in `kachel-std/src/lib.rs`).
+
+--- Whether the string has no scalar values.
+pub fn is_empty(s: string): bool
+  len(s) == 0
+end
+
+--- The scalar index of the first occurrence of `sub`, or None. The empty `sub` is found at 0.
+pub fn find(s: string, sub: string): Option[int]
+  let i = find_at(s, sub)
+  if i < 0 then
+    None
+  else
+    Some(i)
+  end
+end
+
+--- The integer that `s` spells (an optional sign, then decimal digits), or None.
+pub fn parse_int(s: string): Option[int]
+  let (ok, n) = parse_int_raw(s)
+  if ok then
+    Some(n)
+  else
+    None
+  end
+end
+
+--- The float that `s` spells (Rust's float syntax, such as `1.5`, `1e3` or `inf`), or None.
+pub fn parse_float(s: string): Option[float]
+  let (ok, x) = parse_float_raw(s)
+  if ok then
+    Some(x)
+  else
+    None
+  end
+end

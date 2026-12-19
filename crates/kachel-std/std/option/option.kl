@@ -1,0 +1,65 @@
+-- std/option (SPEC 8, M1 ticket #13): functions on the prelude's `Option`. Subject first, so they fit pipes.
+
+--- Whether the option holds a value.
+pub fn is_some(o: Option[a]): bool
+  match o
+    Some(_) => true
+    None => false
+  end
+end
+
+--- Whether the option is None.
+pub fn is_none(o: Option[a]): bool
+  match o
+    Some(_) => false
+    None => true
+  end
+end
+
+--- The value, or a panic (E0505, `unwrap on None`) for None.
+pub fn unwrap(o: Option[a]): a
+  match o
+    Some(x) => x
+    None => panic("unwrap on None")
+  end
+end
+
+--- The value, or `default` for None.
+pub fn unwrap_or(o: Option[a], default: a): a
+  match o
+    Some(x) => x
+    None => default
+  end
+end
+
+--- The option of `f` applied to the value; None stays None.
+pub fn map(o: Option[a], f: fn(a) -> b): Option[b]
+  match o
+    Some(x) => Some(f(x))
+    None => None
+  end
+end
+
+--- The result of `f` applied to the value (`f` returns an option); None stays None.
+pub fn and_then(o: Option[a], f: fn(a) -> Option[b]): Option[b]
+  match o
+    Some(x) => f(x)
+    None => None
+  end
+end
+
+--- `o` if it holds a value, else `other`. (Named `or_else`: `or` is a keyword; see ADR 0017.)
+pub fn or_else(o: Option[a], other: Option[a]): Option[a]
+  match o
+    Some(x) => Some(x)
+    None => other
+  end
+end
+
+--- `Ok` of the value, or `Err(err)` for None.
+pub fn to_result(o: Option[a], err: e): Result[a, e]
+  match o
+    Some(x) => Ok(x)
+    None => Err(err)
+  end
+end

@@ -1,0 +1,6 @@
+import "std/str"
+
+pub fn main()
+  print(str.slice("héllo", 1, 3))
+  print(str.slice("héllo", 2, 9))
+end
