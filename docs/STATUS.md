@@ -45,21 +45,9 @@ constraints and optional annotations; Lua look with `|>`; packages are directori
 services in Rust plus primitives for user services and CLI wrappers, no FFI, no async; signals and components, no
 effect system; agent tools in every milestone.
 
-## Details fixed by Claude while writing the spec (for review)
-Status: proposed (decided by Claude, for review).
-- `|>` has the lowest precedence; `x |> e` with a non-call `e` means `e(x)`.
-- Strings cannot be indexed; `std/str` works on them. Strings do not span lines.
-- `for` over a `Map` yields `(k, v)` in insertion order; there is no map literal.
-- `int(f)` panics for NaN or out-of-range values; `/` on `int` truncates toward zero; `%` has the sign of the dividend.
-- `ord` on `float` is `total_cmp` with every NaN equal and above +inf (ADR 0015); enum variants are ordered by declaration.
-- An unresolved `num` variable in `main` or a test defaults to `int`.
-- Diagnostic code ranges: `E00xx` driver, `E01xx` syntax, `E02xx` names and packages, `E03xx` types, `E04xx`
-  patterns, `E05xx` runtime panics (`E0501` overflow … `E0510` write in a binding), `W0xxx` warnings.
-- `kachel run` panics: JSON on stderr with `--json`, exit code 101. `kachel annotate` applies inferred signatures.
-- No project manifest: the project root is the directory given to `kachel`; a single file is its own package.
-- `Length` and `Duration` are `num` (so `2px * 3px` is allowed); scaling via `px(f)` and `float(l)`.
-- Hot reload keeps a component's state if position, name, and the state's name and type are unchanged.
-- Inspector socket at `$XDG_RUNTIME_DIR/kachel/<pid>.sock`, JSON-RPC 2.0.
+## Details fixed by Claude while writing the spec
+Reviewed and accepted by the user (2026-12-19). They are recorded in `docs/SPEC.md` and the ADRs. Arithmetic with
+units and single-line strings are on the list of the validation shell (SPEC 14).
 
 ## M3 specified
 M3 "Speed" was settled with the user in a grilling session (2026-12-19): spec issue #34, tickets #51–#74 (milestone
