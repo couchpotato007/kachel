@@ -1,0 +1,8 @@
+pub fn main()
+  let short = #fff
+  let long = #ggggggg
+  let odd = #12345
+  print(short)
+  print(long)
+  print(odd)
+end

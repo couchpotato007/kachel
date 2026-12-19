@@ -1,0 +1,6 @@
+mismatch.kl:2:15: error[E0301]: expected Length, found Duration
+  label at 2:9: Length expected because of this operand
+mismatch.kl:3:15: error[E0301]: expected Length, found int
+  label at 3:9: Length expected because of this operand
+mismatch.kl:4:21: error[E0301]: expected Duration, found Length
+  label at 4:10: Duration expected because of this annotation

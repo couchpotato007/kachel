@@ -114,6 +114,36 @@ end
 `float(i)` and `int(f)` convert between the numeric types; `int(f)` panics (`E0507`) for NaN or a value outside
 `int`. `show(x)` gives the text of any value; interpolation uses it.
 
+## Units and colors
+
+`8px` is a `Length` (pixels, a float), `200ms` and `2s` a `Duration` (whole milliseconds, an int), and `#rrggbb`
+or `#rrggbbaa` a `Color`. A unit follows its number with no space (`3em` is `E0109`); `1.5ms` is `E0110` and `#fff`
+is `E0111`. `Length` and `Duration` are `num` (`2px * 3px` is fine), but units never mix with other types.
+`px(f)` and `ms(i)` make them; `float` takes an int, a `Length` or a `Duration`; `show` prints `2s` or `1500ms`.
+
+```kachel run
+pub fn main()
+  let gap: Length = 8px
+  print(show(gap - 1.5px))
+  print(show(1.5s + 200ms))
+  print(show(px(2.5) * 2px))
+  print(show(float(gap)))
+end
+```
+
+```output
+6.5px
+1700ms
+5px
+8.0
+```
+
+```kachel error=E0301
+pub fn main()
+  print(8px + 200ms)
+end
+```
+
 ## Variables and loops
 
 `var x [: TYPE] = e` declares a mutable local in a function body. `x = e` replaces its value, and `x += e`, `-=`,

@@ -1,0 +1,40 @@
+-- Literals, arithmetic, comparisons, conversions and `show` for the M2 types (SPEC 10.3).
+
+pub fn main()
+  let gap: Length = 8px
+  let thin = 1.5px
+  let margin = -2px
+  let fast: Duration = 200ms
+  let slow = 2s
+  let half = 1.5s
+  let none = 0ms
+  let accent: Color = #ff8800
+  let overlay = #ff880080
+  print(show(gap))
+  print(show(thin))
+  print(show(margin))
+  print(show(1e2px))
+  print(show(fast))
+  print(show(slow))
+  print(show(half))
+  print(show(none))
+  print(show(accent))
+  print(show(overlay))
+  print(show(#FF8800))
+  print(show(2px * 3px))
+  print(show(gap - thin))
+  print(show(fast + 300ms))
+  print(show(slow - half))
+  print(show(ms(42) * ms(2)))
+  print(show(px(2.5)))
+  print(show(ms(-1500)))
+  print(show(float(gap)))
+  print(show(float(fast)))
+  print(show(float(7)))
+  print(show(8px < 9px))
+  print(show(200ms == 0.2s))
+  print(show(2s > 1500ms))
+  print(show(min(3px, 2px)))
+  print(show(accent == #ff8800ff))
+  print(show(overlay == accent))
+end

@@ -1,0 +1,3 @@
+durations.kl:2:11: error[E0110]: duration `1.5ms` is not a whole number of milliseconds
+durations.kl:3:11: error[E0110]: duration `0.0005s` is not a whole number of milliseconds
+durations.kl:4:11: error[E0110]: duration `99999999999999999s` is out of range
