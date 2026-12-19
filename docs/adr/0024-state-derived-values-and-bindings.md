@@ -25,6 +25,8 @@ to date, the rules a program must follow, and the JSON that `kachel render` show
    the index or the value changes. `for` is one items binding; the children are kept by key. An item whose key and value
    are unchanged keeps its instances; a new key is built; a key that is gone is destroyed. A duplicate key is E0508, as
    before. The signals a branch or item makes are released with it.
+   A released cell is a tombstone: it keeps its last value, reads return it untracked, writes to it are ignored, and it
+   is not live. A timer or a prop binding may still reach it.
 6. **Failures.** A failing binding replaces the component that owns it by an error node (ADR 0023). Its signals stay
    until the component is destroyed.
 7. **JSON schema of a state.** A `state` whose type has no variable and satisfies `serde` has the JSON shape of its

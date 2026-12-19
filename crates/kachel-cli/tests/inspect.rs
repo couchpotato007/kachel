@@ -26,6 +26,11 @@ struct Shell {
 
 impl Shell {
     fn start(dir: &Path, program: &str) -> Shell {
+        Shell::start_with(dir, program, &[])
+    }
+
+    /// As `start`, with extra arguments for `kachel run` (before the program).
+    fn start_with(dir: &Path, program: &str, extra: &[&str]) -> Shell {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         let socket = dir.join("s.sock");
         let err = dir.join("shell.err");
@@ -33,6 +38,7 @@ impl Shell {
             .current_dir(dir)
             .args(["run", "--headless", "--inspect-socket"])
             .arg(&socket)
+            .args(extra)
             .arg("main.kl")
             .stdout(Stdio::null())
             .stderr(fs::File::create(&err).expect("the stderr file"))
@@ -151,4 +157,49 @@ fn a_click_at_a_point_runs_the_handler_under_it() {
 
     let state = stdout(&shell.inspect(&["state.get", "path=Counter"]));
     assert!(state.contains("state count = 1"), "one click counted: {state}");
+}
+
+/// A button in a component whose handler schedules a timer that writes the state of that component. The component is
+/// removed before the timer fires, so the timer writes a released cell (ADR 0024): the shell must go on.
+const TIMER_AFTER_REMOVAL: &str = r#"import "kachel/shell"
+import "std/time"
+
+component Counter()
+  state n = 0
+  Button {
+    text = "go",
+    on_click = fn() time.after(500ms, fn() n = n + 1 end) end,
+  }
+end
+
+component Host()
+  state show = true
+  Column {
+    if show then Counter {} else Text { text = "gone" } end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Host {})
+end
+"#;
+
+#[test]
+fn a_timer_that_writes_the_state_of_a_removed_component_does_not_crash() {
+    let dir = scratch("timer");
+    fs::write(dir.join("clock.json"), r#"{"start": "2026-12-19T12:34:00Z", "tz": "Europe/Berlin"}"#)
+        .expect("the clock is written");
+    let shell = Shell::start_with(&dir, TIMER_AFTER_REMOVAL, &["--fake", "time=clock.json"]);
+
+    let clicked = shell.inspect(&["click", "surface=bar-HEADLESS-1", "x=1", "y=1"]);
+    assert!(clicked.status.success(), "{}", stderr_of(&clicked));
+    let hidden = shell.inspect(&["state.set", "path=Host", "name=show", "value=false"]);
+    assert!(hidden.status.success(), "{}", stderr_of(&hidden));
+    let advanced = shell.inspect(&["time.advance", "ms=1000"]);
+    assert!(advanced.status.success(), "{}", stderr_of(&advanced));
+
+    let tree = shell.inspect(&["tree"]);
+    assert!(tree.status.success(), "the shell still answers: {}", stderr_of(&tree));
+    assert!(stdout(&tree).contains("gone"), "the component is removed: {}", stdout(&tree));
+    assert!(!shell.stderr().contains("panic"), "no panic: {}", shell.stderr());
 }

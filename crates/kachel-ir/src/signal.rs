@@ -93,6 +93,8 @@ struct Node<V, E> {
     /// The dependencies read by the last run, with the version each had then.
     deps: Vec<(NodeId, u64)>,
     dependents: Vec<NodeId>,
+    /// A released cell is a tombstone (ADR 0024): it keeps its last value, its slot is not reused, and it is not live.
+    released: bool,
     kind: Kind<V, E>,
 }
 
@@ -213,6 +215,7 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
             height: 0,
             deps: Vec::new(),
             dependents: Vec::new(),
+            released: false,
             kind,
         };
         if let Some(index) = st.free.pop() {
@@ -382,7 +385,14 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
         changed
     }
 
+    fn is_released(&self, id: NodeId) -> bool {
+        self.inner.borrow().node(id).is_some_and(|n| n.released)
+    }
+
     fn track(&self, id: NodeId, version: u64) {
+        if self.is_released(id) {
+            return;
+        }
         let rt = self.rt_id();
         FRAMES.with(|f| {
             if let Some(top) = f.borrow_mut().last_mut() {
@@ -420,8 +430,12 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
     }
 
     /// Stores a new value in a cell. Its dependents are marked stale; they run at the next `flush`.
+    /// A write to a released cell is ignored (ADR 0024).
     pub fn write(&self, id: NodeId, value: V) {
         let mut st = self.inner.borrow_mut();
+        if st.node(id).is_some_and(|n| n.released) {
+            return;
+        }
         if st.journal.is_some() {
             let old = match &st.node(id).expect("write to a live cell").outcome {
                 Some(Ok(old)) => old.clone(),
@@ -500,30 +514,33 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
         changed
     }
 
-    /// Destroys nodes, e.g. the nodes of a scope that is gone. A released id is no longer live.
+    /// Destroys nodes, e.g. the nodes of a scope that is gone. A released id is no longer live. A released cell becomes
+    /// a tombstone that keeps its last value, so that a late reader (a timer that writes it) does not crash (ADR 0024).
     pub fn release(&self, ids: &[NodeId]) {
         let mut st = self.inner.borrow_mut();
         for &id in ids {
-            let node = {
-                let Some(slot) = st.slots.get_mut(id.index as usize) else {
-                    continue;
-                };
-                if slot.generation != id.generation {
-                    continue;
-                }
-                let Some(node) = slot.node.take() else {
-                    continue;
-                };
-                slot.generation += 1;
-                node
+            let Some(node) = st.node_mut(id) else {
+                continue;
             };
-            st.free.push(id.index);
-            for (dep, _) in node.deps {
+            if node.released {
+                continue;
+            }
+            let (deps, dependents) = if matches!(node.kind, Kind::Cell) {
+                node.released = true;
+                (std::mem::take(&mut node.deps), std::mem::take(&mut node.dependents))
+            } else {
+                let slot = &mut st.slots[id.index as usize];
+                let node = slot.node.take().expect("the node was found above");
+                slot.generation += 1;
+                st.free.push(id.index);
+                (node.deps, node.dependents)
+            };
+            for (dep, _) in deps {
                 if let Some(d) = st.node_mut(dep) {
                     d.dependents.retain(|x| *x != id);
                 }
             }
-            for d in node.dependents {
+            for d in dependents {
                 if let Some(n) = st.node_mut(d) {
                     n.deps.retain(|(x, _)| *x != id);
                 }
@@ -531,14 +548,19 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
         }
     }
 
-    /// The number of live nodes.
+    /// The number of live nodes (released cells are not counted).
     pub fn live_count(&self) -> usize {
-        self.inner.borrow().slots.iter().filter(|s| s.node.is_some()).count()
+        self.inner
+            .borrow()
+            .slots
+            .iter()
+            .filter(|s| s.node.as_ref().is_some_and(|n| !n.released))
+            .count()
     }
 
     /// Whether a node is still alive.
     pub fn is_live(&self, id: NodeId) -> bool {
-        self.inner.borrow().node(id).is_some()
+        self.inner.borrow().node(id).is_some_and(|n| !n.released)
     }
 
     /// The dependencies a computed node read on its last run, in the order it read them.
@@ -731,6 +753,21 @@ mod tests {
         assert_eq!(s.live_count(), 1);
         assert!(!s.is_live(sum));
         assert!(s.is_live(outer));
+    }
+
+    #[test]
+    fn a_released_cell_keeps_its_last_value_and_ignores_writes() {
+        let s: Sig = Signals::new();
+        let cx = &mut ();
+        let cell = s.cell(5);
+        s.release(&[cell]);
+        assert!(!s.is_live(cell));
+        assert_eq!(s.live_count(), 0);
+        s.write(cell, 9);
+        assert_eq!(s.read(cx, cell), Ok(5));
+        assert_eq!(s.peek(cell), Ok(5));
+        assert!(s.flush(cx).is_empty());
+        assert_eq!(s.live_count(), 0);
     }
 
     #[test]
