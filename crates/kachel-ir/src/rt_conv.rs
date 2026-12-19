@@ -1,0 +1,405 @@
+//! Conversions between the interpreter's `Value` and the runtime layout of `kachel-rt` (ADR 0036, "Layout details
+//! (M3-04)"). Nothing calls them yet: the interpreter and the natives move to the layout in later tickets.
+//!
+//! A variant payload and a closure environment carry no static type in the program, so their parts are typed from
+//! the values: `infer` gives the type of a value. An empty array or map has no element to infer from, so it gets the
+//! unit type, which has no words and holds nothing. The types of the parts are stored in the object's descriptor, so
+//! `from_rt` reads them back.
+
+use std::rc::Rc;
+
+use indexmap::IndexMap;
+use kachel_rt::{self as rt, Decls, Layout, Owned, Part};
+use kachel_sema::Ty;
+
+use crate::interp::{Closure, Key, Value};
+use crate::re::Compiled;
+use crate::{EnumDef, Program};
+
+/// A value that the layout of `kachel-rt` does not cover yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsupported(pub String);
+
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "not yet supported in kachel-rt: {}", self.0)
+    }
+}
+
+/// The words of a value of type `ty`, owned.
+pub fn to_rt(value: &Value, ty: &Ty, program: &Program) -> Result<Owned, Unsupported> {
+    let mut out = Out::default();
+    write(value, ty, program, &mut out)?;
+    let (words, ptrs) = out.take();
+    debug_assert_eq!(
+        Layout::of(ty, &ProgramDecls(program)).ptrs(),
+        ptrs.as_slice(),
+        "the words of a value follow the layout of its type"
+    );
+    Ok(Owned::new(words, Layout::from_ptrs(ptrs)))
+}
+
+/// The value whose words are `owned`, of type `ty`.
+pub fn from_rt(owned: &Owned, ty: &Ty, program: &Program) -> Result<Value, Unsupported> {
+    let mut pos = 0;
+    let value = read(ty, owned.words(), &mut pos, program)?;
+    debug_assert_eq!(pos, owned.words().len(), "every word of a value is read");
+    Ok(value)
+}
+
+/// The enums of the program, for the layout: an enum has payload when one of its variants does.
+struct ProgramDecls<'a>(&'a Program);
+
+impl Decls for ProgramDecls<'_> {
+    fn has_payload(&self, enum_id: usize) -> bool {
+        enum_def(self.0, enum_id).is_some_and(has_payload)
+    }
+}
+
+fn enum_def(program: &Program, id: usize) -> Option<&EnumDef> {
+    program.enums.iter().find(|e| e.id == id)
+}
+
+fn has_payload(def: &EnumDef) -> bool {
+    def.variants.iter().any(|(_, arity)| *arity > 0)
+}
+
+/// Words being written, with the pointer mask of each. Dropping an `Out` releases its pointer words, so an error part
+/// way leaves no object behind.
+#[derive(Default)]
+struct Out {
+    words: Vec<u64>,
+    ptrs: Vec<bool>,
+}
+
+impl Out {
+    fn word(&mut self, word: u64) {
+        self.words.push(word);
+        self.ptrs.push(false);
+    }
+
+    fn ptr(&mut self, ptr: u64) {
+        self.words.push(ptr);
+        self.ptrs.push(true);
+    }
+
+    fn append(&mut self, words: &[u64], ptrs: &[bool]) {
+        self.words.extend_from_slice(words);
+        self.ptrs.extend_from_slice(ptrs);
+    }
+
+    fn take(&mut self) -> (Vec<u64>, Vec<bool>) {
+        (std::mem::take(&mut self.words), std::mem::take(&mut self.ptrs))
+    }
+}
+
+impl Drop for Out {
+    fn drop(&mut self) {
+        let (words, ptrs) = self.take();
+        drop(Owned::new(words, Layout::from_ptrs(ptrs)));
+    }
+}
+
+fn resolve(ty: &Ty) -> &Ty {
+    match ty {
+        Ty::Alias { ty, .. } => resolve(ty),
+        _ => ty,
+    }
+}
+
+fn unsupported<T>(what: impl Into<String>) -> Result<T, Unsupported> {
+    Err(Unsupported(what.into()))
+}
+
+fn mismatch<T>(value: &Value, ty: &Ty) -> Result<T, Unsupported> {
+    unsupported(format!("the value {value:?} at type {ty}"))
+}
+
+fn write(value: &Value, ty: &Ty, program: &Program, out: &mut Out) -> Result<(), Unsupported> {
+    let ty = resolve(ty);
+    match value {
+        Value::Int(n) | Value::Duration(n) | Value::Time(n) => out.word(*n as u64),
+        Value::Float(f) | Value::Length(f) => out.word(f.to_bits()),
+        Value::Bool(b) => out.word(u64::from(*b)),
+        Value::Color([r, g, b, a]) => out.word(u64::from(u32::from_le_bytes([*r, *g, *b, *a]))),
+        Value::Unit => {}
+        Value::Range(start, end) => {
+            out.word(*start as u64);
+            out.word(*end as u64);
+        }
+        Value::Str(s) => out.ptr(rt::str_new(s)),
+        Value::Regex(re) => out.ptr(rt::opaque_new(Box::new(Rc::clone(re)))),
+        Value::Tuple(items) => {
+            let Ty::Tuple(tys) = ty else { return mismatch(value, ty) };
+            if tys.len() != items.len() {
+                return mismatch(value, ty);
+            }
+            let pairs: Vec<(&Value, &Ty)> = items.iter().zip(tys.iter()).collect();
+            write_aggregate(&pairs, ty, program, out)?;
+        }
+        Value::Record(fields) => {
+            let Ty::Record(tys, None) = ty else { return mismatch(value, ty) };
+            if tys.len() != fields.len() || fields.iter().zip(tys).any(|((l, _), (tl, _))| &**l != tl.as_str()) {
+                return mismatch(value, ty);
+            }
+            let pairs: Vec<(&Value, &Ty)> = fields.iter().zip(tys.iter()).map(|((_, v), (_, t))| (v, t)).collect();
+            write_aggregate(&pairs, ty, program, out)?;
+        }
+        Value::Variant { enum_id, tag, payload } => {
+            let def = &program.enums[*enum_id];
+            if has_payload(def) {
+                let tys = payload.iter().map(|v| infer(v, program)).collect::<Result<Vec<Ty>, _>>()?;
+                let pairs: Vec<(&Value, &Ty)> = payload.iter().zip(tys.iter()).collect();
+                let mut body = Out::default();
+                let parts = write_parts(&pairs, program, &mut body)?;
+                let (words, _) = body.take();
+                out.ptr(rt::variant_new(parts, *tag as u64, &words));
+            } else {
+                out.word(*tag as u64);
+            }
+        }
+        Value::Array(items) => {
+            let Ty::Array(elem) = ty else { return mismatch(value, ty) };
+            let mask = Layout::of(elem, &ProgramDecls(program)).ptrs().to_vec();
+            let mut words = Vec::new();
+            for item in items.iter() {
+                words.extend(words_of(item, elem, program)?);
+            }
+            out.ptr(rt::array_new((**elem).clone(), mask, items.len(), words));
+        }
+        Value::Map(entries) => {
+            let Ty::Map(key_ty, value_ty) = ty else { return mismatch(value, ty) };
+            let key_mask = Layout::of(key_ty, &ProgramDecls(program)).ptrs().to_vec();
+            let value_mask = Layout::of(value_ty, &ProgramDecls(program)).ptrs().to_vec();
+            let mut words = Vec::with_capacity(entries.len());
+            for (key, val) in entries.iter() {
+                words.push((words_of(&key.0, key_ty, program)?, words_of(val, value_ty, program)?));
+            }
+            out.ptr(rt::map_new(((**key_ty).clone(), key_mask), ((**value_ty).clone(), value_mask), words));
+        }
+        Value::Closure(closure) => write_closure(closure.func, &closure.env, program, out)?,
+        Value::Function(id) => write_closure(*id, &[], program, out)?,
+        Value::Builtin(_) => return unsupported("a builtin used as a value"),
+        Value::Element(_) => return unsupported("an element"),
+        Value::Signal(_) => return unsupported("a signal"),
+        Value::Region(_) => return unsupported("a control-flow region"),
+    }
+    Ok(())
+}
+
+/// Writes a tuple or record: its items unboxed in order when they fit, else one boxed object holding them.
+fn write_aggregate(items: &[(&Value, &Ty)], ty: &Ty, program: &Program, out: &mut Out) -> Result<(), Unsupported> {
+    if Layout::is_boxed_aggregate(ty, &ProgramDecls(program)) {
+        let mut body = Out::default();
+        let parts = write_parts(items, program, &mut body)?;
+        let (words, _) = body.take();
+        out.ptr(rt::boxed_new(parts, &words));
+    } else {
+        write_parts(items, program, out)?;
+    }
+    Ok(())
+}
+
+/// Writes each part in order into `out` and returns the parts with their pointer masks.
+fn write_parts(items: &[(&Value, &Ty)], program: &Program, out: &mut Out) -> Result<Vec<Part>, Unsupported> {
+    let mut parts = Vec::with_capacity(items.len());
+    for (value, ty) in items {
+        let mut sub = Out::default();
+        write(value, ty, program, &mut sub)?;
+        let (words, ptrs) = sub.take();
+        out.append(&words, &ptrs);
+        parts.push(((**ty).clone(), ptrs));
+    }
+    Ok(parts)
+}
+
+/// The words of one value of type `ty`, owned by the caller.
+fn words_of(value: &Value, ty: &Ty, program: &Program) -> Result<Vec<u64>, Unsupported> {
+    let mut sub = Out::default();
+    write(value, ty, program, &mut sub)?;
+    let (words, _) = sub.take();
+    Ok(words)
+}
+
+fn write_closure(func: usize, env: &[Value], program: &Program, out: &mut Out) -> Result<(), Unsupported> {
+    let tys = env.iter().map(|v| infer(v, program)).collect::<Result<Vec<Ty>, _>>()?;
+    let pairs: Vec<(&Value, &Ty)> = env.iter().zip(tys.iter()).collect();
+    let mut body = Out::default();
+    let parts = write_parts(&pairs, program, &mut body)?;
+    let (words, _) = body.take();
+    out.ptr(rt::closure_new(func as u64, parts, &words));
+    Ok(())
+}
+
+/// The type of a value, from the value alone: used for the parts that have no static type (see the module comment).
+fn infer(value: &Value, program: &Program) -> Result<Ty, Unsupported> {
+    Ok(match value {
+        Value::Int(_) => Ty::Int,
+        Value::Float(_) => Ty::Float,
+        Value::Length(_) => Ty::Length,
+        Value::Duration(_) => Ty::Duration,
+        Value::Time(_) => Ty::Time,
+        Value::Color(_) => Ty::Color,
+        Value::Str(_) => Ty::Str,
+        Value::Bool(_) => Ty::Bool,
+        Value::Unit => Ty::Unit,
+        Value::Range(..) => Ty::Range,
+        Value::Regex(_) => Ty::Regex,
+        // The parameters of a function value are not needed for its layout: one pointer word.
+        Value::Function(_) | Value::Closure(_) => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
+        Value::Tuple(items) => Ty::Tuple(items.iter().map(|v| infer(v, program)).collect::<Result<_, _>>()?),
+        Value::Record(fields) => Ty::Record(
+            fields
+                .iter()
+                .map(|(label, v)| Ok((label.to_string(), infer(v, program)?)))
+                .collect::<Result<_, Unsupported>>()?,
+            None,
+        ),
+        Value::Variant { enum_id, .. } => {
+            let def = &program.enums[*enum_id];
+            Ty::Enum { id: def.id, name: def.name.clone(), args: Vec::new() }
+        }
+        Value::Array(items) => Ty::Array(Box::new(match items.first() {
+            Some(v) => infer(v, program)?,
+            None => Ty::Unit,
+        })),
+        Value::Map(entries) => match entries.iter().next() {
+            Some((key, val)) => Ty::Map(Box::new(infer(&key.0, program)?), Box::new(infer(val, program)?)),
+            None => Ty::Map(Box::new(Ty::Unit), Box::new(Ty::Unit)),
+        },
+        Value::Builtin(_) => return unsupported("a builtin used as a value"),
+        Value::Element(_) => return unsupported("an element"),
+        Value::Signal(_) => return unsupported("a signal"),
+        Value::Region(_) => return unsupported("a control-flow region"),
+    })
+}
+
+/// The next word of `words`, advancing `pos`.
+fn next(words: &[u64], pos: &mut usize) -> u64 {
+    let word = words[*pos];
+    *pos += 1;
+    word
+}
+
+/// Reads the values of `tys` in order from `words`, starting at `pos`.
+fn read_seq(tys: &[Ty], words: &[u64], pos: &mut usize, program: &Program) -> Result<Vec<Value>, Unsupported> {
+    let mut values = Vec::with_capacity(tys.len());
+    for ty in tys {
+        values.push(read(ty, words, pos, program)?);
+    }
+    Ok(values)
+}
+
+/// Reads one value of type `ty` from `words`, starting at `pos` and advancing it.
+fn read(ty: &Ty, words: &[u64], pos: &mut usize, program: &Program) -> Result<Value, Unsupported> {
+    let ty = resolve(ty);
+    let decls = ProgramDecls(program);
+    Ok(match ty {
+        Ty::Int => Value::Int(next(words, pos) as i64),
+        Ty::Duration => Value::Duration(next(words, pos) as i64),
+        Ty::Time => Value::Time(next(words, pos) as i64),
+        Ty::Float => Value::Float(f64::from_bits(next(words, pos))),
+        Ty::Length => Value::Length(f64::from_bits(next(words, pos))),
+        Ty::Bool => Value::Bool(next(words, pos) != 0),
+        Ty::Color => Value::Color((next(words, pos) as u32).to_le_bytes()),
+        Ty::Unit => Value::Unit,
+        Ty::Range => {
+            let start = next(words, pos) as i64;
+            let end = next(words, pos) as i64;
+            Value::Range(start, end)
+        }
+        Ty::Str => {
+            let p = next(words, pos);
+            // SAFETY: a pointer word of a value we read holds a live string object (`from_rt` reads owned words only).
+            Value::Str(Rc::from(unsafe { rt::str_get(p) }))
+        }
+        Ty::Regex => {
+            let p = next(words, pos);
+            // SAFETY: as for `Str`: the opaque object is live while the owned value is.
+            let any = unsafe { rt::opaque_get(p) };
+            match any.downcast_ref::<Rc<Compiled>>() {
+                Some(re) => Value::Regex(Rc::clone(re)),
+                None => return unsupported("an opaque object that is not a regular expression"),
+            }
+        }
+        Ty::Fn(..) => {
+            let p = next(words, pos);
+            // SAFETY: as for `Str`: the closure object is live while the owned value is.
+            let (func, env_words, parts) = unsafe { (rt::closure_func(p), rt::closure_env(p), rt::descriptor_of(p).parts()) };
+            let env = read_seq(parts, env_words, &mut 0, program)?;
+            Value::Closure(Rc::new(Closure { func: func as usize, env }))
+        }
+        Ty::Array(elem) => {
+            let p = next(words, pos);
+            // SAFETY: as for `Str`: the array object and its element buffer are live while the owned value is.
+            let (len, buf) = unsafe { (rt::array_len(p), rt::array_words(p)) };
+            let mut items = Vec::with_capacity(len);
+            let mut q = 0;
+            for _ in 0..len {
+                items.push(read(elem, buf, &mut q, program)?);
+            }
+            Value::Array(Rc::new(items))
+        }
+        Ty::Map(key_ty, value_ty) => {
+            let p = next(words, pos);
+            // SAFETY: as for `Str`: the map object and its entries are live while the owned value is.
+            let entries = unsafe { rt::map_entries(p) };
+            let mut map = IndexMap::new();
+            for (key_words, value_words) in entries {
+                let key = read(key_ty, key_words, &mut 0, program)?;
+                let value = read(value_ty, value_words, &mut 0, program)?;
+                map.insert(Key(key), value);
+            }
+            Value::Map(Rc::new(map))
+        }
+        Ty::Tuple(items) => {
+            let values = if Layout::is_boxed_aggregate(ty, &decls) {
+                let p = next(words, pos);
+                // SAFETY: as for `Str`: the boxed object is live while the owned value is.
+                let body = unsafe { rt::boxed_words(p) };
+                read_seq(items, body, &mut 0, program)?
+            } else {
+                read_seq(items, words, pos, program)?
+            };
+            Value::Tuple(Rc::from(values))
+        }
+        Ty::Record(fields, None) => {
+            let values = if Layout::is_boxed_aggregate(ty, &decls) {
+                let p = next(words, pos);
+                // SAFETY: as for `Str`: the boxed object is live while the owned value is.
+                let body = unsafe { rt::boxed_words(p) };
+                let tys: Vec<Ty> = fields.iter().map(|(_, t)| t.clone()).collect();
+                read_seq(&tys, body, &mut 0, program)?
+            } else {
+                let tys: Vec<Ty> = fields.iter().map(|(_, t)| t.clone()).collect();
+                read_seq(&tys, words, pos, program)?
+            };
+            let labelled = fields.iter().zip(values).map(|((label, _), v)| (Rc::from(label.as_str()), v)).collect();
+            Value::Record(Rc::new(labelled))
+        }
+        Ty::Enum { id, .. } => {
+            let Some(index) = program.enums.iter().position(|e| e.id == *id) else {
+                return unsupported(format!("an enum that is not in the program ({ty})"));
+            };
+            if has_payload(&program.enums[index]) {
+                let p = next(words, pos);
+                // SAFETY: as for `Str`: the variant object is live while the owned value is.
+                let (tag, payload_words, parts) =
+                    unsafe { (rt::variant_tag(p), rt::variant_payload(p), rt::descriptor_of(p).parts()) };
+                let payload = read_seq(parts, payload_words, &mut 0, program)?;
+                Value::Variant { enum_id: index, tag: tag as usize, payload: Rc::from(payload) }
+            } else {
+                let tag = next(words, pos) as usize;
+                Value::Variant { enum_id: index, tag, payload: Rc::from(Vec::new()) }
+            }
+        }
+        Ty::Var(_) => return unsupported("a type variable"),
+        Ty::Element => return unsupported("an element"),
+        Ty::Record(_, Some(_)) => return unsupported("a record with an open row"),
+        Ty::Alias { .. } => unreachable!("resolve removes aliases"),
+    })
+}
+
+#[cfg(test)]
+#[path = "rt_conv_tests.rs"]
+mod tests;

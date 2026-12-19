@@ -655,6 +655,7 @@ dependencies = [
  "chrono-tz",
  "indexmap",
  "kachel-diag",
+ "kachel-rt",
  "kachel-sema",
  "kachel-std",
  "kachel-syntax",
