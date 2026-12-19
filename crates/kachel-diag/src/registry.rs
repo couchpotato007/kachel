@@ -9,10 +9,11 @@ pub struct CodeInfo {
 }
 
 /// All codes defined so far. Codes are stable once released; a ticket adds the codes it introduces.
-pub const CODES: &[CodeInfo] = &[CodeInfo {
-    code: "E0001",
-    title: "file not found",
-    explain: "\
+pub const CODES: &[CodeInfo] = &[
+    CodeInfo {
+        code: "E0001",
+        title: "file not found",
+        explain: "\
 E0001: file not found
 
 kachel reads each path given on the command line. A path that does not exist gives this error,
@@ -26,7 +27,294 @@ Corrected:
 
     kachel check empty.kl
 ",
-}];
+    },
+    CodeInfo {
+        code: "E0002",
+        title: "no pub fn main()",
+        explain: "\
+E0002: no `pub fn main()` in the program
+
+`kachel run` starts the program at `pub fn main()` with no parameters. Without it there is nothing to
+run. `kachel check` does not need a `main`.
+
+Wrong: `main` is not `pub`, so it is not the entry point.
+
+    fn main()
+      print(1)
+    end
+
+Corrected:
+
+    pub fn main()
+      print(1)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0101",
+        title: "unexpected token",
+        explain: "\
+E0101: expected X, found Y
+
+The parser met a token that cannot come at this point. The message says what it expected and what
+it found.
+
+Wrong: the `=` of the `let` is missing.
+
+    pub fn main()
+      let x 1
+      print(x)
+    end
+
+Corrected:
+
+    pub fn main()
+      let x = 1
+      print(x)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0102",
+        title: "invalid number literal",
+        explain: "\
+E0102: invalid number literal
+
+An integer literal (`42`, `1_000`, `0xff`, `0b1010`) must fit in 64 bits. A float literal (`1.5`,
+`1e-3`) needs a digit after its dot. `1.` is not a float.
+
+Wrong: `1.` has no digit after the dot.
+
+    pub fn main()
+      let ratio = 1.
+    end
+
+Corrected:
+
+    pub fn main()
+      let ratio = 1.0
+    end
+",
+    },
+    CodeInfo {
+        code: "E0103",
+        title: "unexpected character",
+        explain: "\
+E0103: unexpected character
+
+The character is not part of Kachel's syntax. The lexer skips it and goes on.
+
+Wrong: `$` is not an operator.
+
+    pub fn main()
+      print(1 $ 2)
+    end
+
+Corrected: use the operator that is meant.
+
+    pub fn main()
+      print(1 + 2)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0104",
+        title: "unterminated string",
+        explain: "\
+E0104: unterminated string
+
+A string starts with `\"` and ends with `\"` on the same line. Strings do not span lines; write `\\n`
+inside the string for a newline.
+
+Wrong: the closing quote is missing.
+
+    pub fn main()
+      let s = \"hello
+    end
+
+Corrected:
+
+    pub fn main()
+      let s = \"hello\"
+    end
+",
+    },
+    CodeInfo {
+        code: "E0201",
+        title: "undefined name",
+        explain: "\
+E0201: undefined name
+
+A name is used where no parameter, local, top-level item or built-in has that name. Check the
+spelling, or define the name. A top-level `let` is set in file order, so it cannot be used by an
+earlier `let`.
+
+Wrong: `total` is misspelled as `totl`.
+
+    pub fn main()
+      let total = 3
+      print(totl)
+    end
+
+Corrected:
+
+    pub fn main()
+      let total = 3
+      print(total)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0202",
+        title: "name is already defined",
+        explain: "\
+E0202: name is already defined
+
+Two top-level items of one file have the same name. Each top-level name must be unique in its file.
+
+Wrong: `area` is defined twice.
+
+    fn area() 1 end
+    fn area() 2 end
+
+Corrected: give the second one a different name.
+
+    fn area() 1 end
+    fn perimeter() 2 end
+",
+    },
+    CodeInfo {
+        code: "E0301",
+        title: "type mismatch",
+        explain: "\
+E0301: type mismatch
+
+An expression has a different type from the one its place expects. The message names both types.
+The label points at where the expected type comes from: an annotation, an operator, an `if`, a
+parameter or a return type.
+
+Wrong: the condition of `if` must be a `bool`, but `1` is an `int`.
+
+    pub fn main()
+      if 1 then
+        print(2)
+      end
+    end
+
+Corrected: compare the number with something to get a `bool`.
+
+    pub fn main()
+      if 1 == 1 then
+        print(2)
+      end
+    end
+",
+    },
+    CodeInfo {
+        code: "E0302",
+        title: "wrong number of arguments",
+        explain: "\
+E0302: wrong number of arguments
+
+A call passes more or fewer arguments than the function has parameters.
+
+Wrong: `add` takes two arguments, but the call passes one.
+
+    fn add(a: int, b: int): int
+      a + b
+    end
+
+    pub fn main()
+      print(add(1))
+    end
+
+Corrected:
+
+    fn add(a: int, b: int): int
+      a + b
+    end
+
+    pub fn main()
+      print(add(1, 2))
+    end
+",
+    },
+    CodeInfo {
+        code: "E0303",
+        title: "called value is not a function",
+        explain: "\
+E0303: called value is not a function
+
+Only functions can be called with parentheses. The value in front of the parentheses has another
+type, here `int`.
+
+Wrong: `n` is a number, not a function.
+
+    pub fn main()
+      let n = 3
+      print(n(1))
+    end
+
+Corrected: call a function.
+
+    fn double(n: int): int
+      n * 2
+    end
+
+    pub fn main()
+      print(double(3))
+    end
+",
+    },
+    CodeInfo {
+        code: "E0501",
+        title: "integer overflow",
+        explain: "\
+E0501: integer overflow
+
+An `int` is a signed 64-bit integer. `+`, `-`, `*` and unary `-` panic when the result does not fit.
+So does `i64::MIN / -1`. The panic stops the program with exit code 101 and a stack trace.
+
+Wrong: the largest `int` plus one does not fit.
+
+    pub fn main()
+      print(9223372036854775807 + 1)
+    end
+
+Corrected: keep the result in range.
+
+    pub fn main()
+      print(9223372036854775807 - 1)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0502",
+        title: "division by zero",
+        explain: "\
+E0502: division by zero
+
+`/` and `%` panic when the divisor is 0. The panic stops the program with exit code 101 and a stack
+trace.
+
+Wrong: `d` is 0 when the division runs.
+
+    pub fn main()
+      let d = 0
+      print(10 / d)
+    end
+
+Corrected: check the divisor first.
+
+    pub fn main()
+      let d = 0
+      if d != 0 then
+        print(10 / d)
+      end
+    end
+",
+    },
+];
 
 /// The registry entry for `code`, if the code is defined.
 pub fn lookup(code: &str) -> Option<&'static CodeInfo> {
@@ -61,6 +349,14 @@ mod tests {
         assert_eq!(info.title, "file not found");
         assert!(info.explain.contains("Wrong:"), "explain needs a wrong example");
         assert!(info.explain.contains("Corrected:"), "explain needs a corrected example");
+    }
+
+    #[test]
+    fn every_explain_has_a_wrong_and_a_corrected_example() {
+        for info in CODES {
+            assert!(info.explain.contains("Wrong:"), "{} lacks a wrong example", info.code);
+            assert!(info.explain.contains("Corrected:"), "{} lacks a corrected example", info.code);
+        }
     }
 
     #[test]

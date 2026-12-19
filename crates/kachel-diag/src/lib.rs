@@ -95,9 +95,14 @@ impl Report {
 
 /// Renders a report as one line of JSON with `": "` and `", "` separators (no trailing newline).
 pub fn report_to_json(report: &Report) -> String {
+    to_json_line(report)
+}
+
+/// Renders any serializable value as one line of JSON in the same style as `report_to_json`.
+pub fn to_json_line<T: Serialize>(value: &T) -> String {
     let mut buf = Vec::new();
     let mut serializer = serde_json::Serializer::with_formatter(&mut buf, SpacedFormatter);
-    report
+    value
         .serialize(&mut serializer)
         .expect("serializing to a Vec cannot fail");
     String::from_utf8(buf).expect("serde_json output is UTF-8")
