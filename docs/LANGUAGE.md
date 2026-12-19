@@ -594,3 +594,114 @@ pub fn main()
   print(x)
 end
 ```
+
+## Constraints, comparisons and show
+
+There are no user-defined type classes. A type variable can carry one of the constraints `num`, `eq`, `ord` and
+`hash`; the compiler derives them from the operators. `num` is `+ - * / %` and unary `-`, `eq` is `==` and `!=`,
+`ord` is `< <= > >=`, and `hash` is for the keys of a `Map`. Every type has `show`, so `print`, `show` and
+interpolation take any value. A function's type shows its constraints after `where`:
+
+```kachel error=E0301
+fn larger(a, b)
+  if a > b then a else b end
+end
+
+pub fn main()
+  let f: int = larger
+  print(f)
+end
+```
+
+The message shows `fn(a, a) -> a where ord a`: `larger` works for any type with `ord`.
+
+```kachel run
+fn larger(a, b)
+  if a > b then a else b end
+end
+
+pub fn main()
+  print(larger(3, 7))
+  print(larger("pear", "apple"))
+  print(larger(false, true))
+end
+```
+
+```output
+7
+pear
+true
+```
+
+`eq` and `ord` follow the structure of a value. A tuple compares its items in order. An enum compares its
+variants in declaration order, and two values of one variant compare their payloads in order. A record has
+`==` but no `<`, and `()` has `==` but no `<`. Comparing two functions is an error (`E0316`), also inside a
+record or an enum:
+
+```kachel run
+enum Tree
+  Leaf
+  Node(left: Tree, value: string, right: Tree)
+end
+
+pub fn main()
+  print((1, "a") < (1, "b"))
+  print({x = 1, y = 2} == {y = 2, x = 1})
+  print(Leaf < Node(Leaf, "a", Leaf))
+  print(Node(Leaf, "a\"b\n", Leaf))
+end
+```
+
+```output
+true
+true
+true
+Node(Leaf, "a\"b\n", Leaf)
+```
+
+```kachel error=E0310
+pub fn main()
+  print({x = 1} < {x = 2})
+end
+```
+
+```kachel error=E0316
+fn inc(x: int): int
+  x + 1
+end
+
+pub fn main()
+  print(inc == inc)
+end
+```
+
+A comparison of two values whose type is not known is ambiguous (`E0317`). Give one of them a type:
+
+```kachel error=E0317
+pub fn main()
+  print(None == None)
+end
+```
+
+Floats follow IEEE 754 for `==`: `NaN` is not equal to itself, also inside a tuple, record or variant, and
+`0.0 == -0.0`. For `<` and the other orders, floats use the IEEE total order, so `-0.0 < 0.0` is true.
+
+```kachel run
+pub fn main()
+  let nan = 0.0 / 0.0
+  print(nan == nan)
+  print(0.0 == -0.0)
+end
+```
+
+```output
+false
+true
+```
+
+`show` writes a value as follows:
+- an `int` in decimal, a `float` as `print` shows it, a `bool` as `true` or `false`, and `()`;
+- a `string` as it is at the top level, and in double quotes with `\n`, `\t`, `\\` and `\"` escaped inside a
+  tuple, record or variant;
+- a tuple as `(1, "a")`, a record as `{x = 1.0, y = 2.0}` with its fields in label order, a variant as `Some(1)` or
+  `None`, and a function as `<fn>`.
