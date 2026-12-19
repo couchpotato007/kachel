@@ -1,0 +1,4 @@
+import "std/str"
+pub fn main()
+  print(str.len(str.repeat("ab", 9223372036854775807)))
+end

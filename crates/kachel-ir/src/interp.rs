@@ -1158,7 +1158,12 @@ impl<'a> Machine<'a> {
             StrOp::Replace => string_value(&text(&args[0]).replace(text(&args[1]), text(&args[2]))),
             StrOp::Repeat => {
                 let n = int_arg(&args[1]).max(0) as usize;
-                string_value(&text(&args[0]).repeat(n))
+                let s = text(&args[0]);
+                // The result must be a valid allocation: its byte length must not overflow or exceed isize::MAX.
+                match s.len().checked_mul(n) {
+                    Some(len) if len <= isize::MAX as usize => string_value(&s.repeat(n)),
+                    _ => return Err(self.fail("E0501", "str.repeat: result too large", span.clone())),
+                }
             }
             StrOp::Chars => string_array(text(&args[0]).chars().map(String::from)),
             StrOp::ParseInt => parsed(text(&args[0]).parse::<i64>().ok().map(Value::Int), Value::Int(0)),
