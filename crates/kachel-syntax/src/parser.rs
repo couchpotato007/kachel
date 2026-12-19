@@ -8,8 +8,10 @@ use std::ops::Range;
 
 type PResult<T> = Result<T, SyntaxError>;
 
-/// Keywords that open a block closed by `end` (counted while skipping during recovery).
-const OPENERS: &[&str] = &["fn", "if", "do", "while", "for", "match", "enum"];
+/// Keywords that open a block closed by `end` (counted while skipping during recovery). `while` and
+/// `for` are not listed: their block is opened by `do`. `fn` is listed, except for function types (see
+/// `is_fn_type_at`).
+const OPENERS: &[&str] = &["fn", "if", "do", "match", "enum"];
 /// Keywords that start an item.
 const ITEM_STARTS: &[&str] = &["fn", "let", "pub", "local", "import", "type", "enum", "test"];
 
@@ -211,9 +213,14 @@ impl<'a> Parser<'a> {
             {
                 break;
             }
+            let opens = match &kind {
+                Kind::Keyword("fn") => !self.is_fn_type_at(self.pos),
+                Kind::Keyword(k) => OPENERS.contains(k),
+                _ => false,
+            };
             self.bump();
             match kind {
-                Kind::Keyword(k) if OPENERS.contains(&k) => depth += 1,
+                _ if opens => depth += 1,
                 Kind::Keyword("end") => {
                     if depth > 0 {
                         depth -= 1;
@@ -229,6 +236,35 @@ impl<'a> Parser<'a> {
                 _ => {}
             }
         }
+    }
+
+    /// Whether the `fn` token at index `at` starts a function type (`fn(T, ...) -> R`). Such a type has no
+    /// `end`, so recovery must not count it as an opener. A lambda is `fn(...)` followed by its return
+    /// annotation (`:`) or its body, never by `->`.
+    fn is_fn_type_at(&self, at: usize) -> bool {
+        if !matches!(self.toks[at].kind, Kind::Keyword("fn")) {
+            return false;
+        }
+        let mut i = at + 1;
+        if !matches!(self.toks.get(i).map(|t| &t.kind), Some(Kind::Punct("("))) {
+            return false;
+        }
+        let mut depth = 0usize;
+        loop {
+            match self.toks.get(i).map(|t| &t.kind) {
+                None | Some(Kind::Eof) => return false,
+                Some(Kind::Punct("(")) => depth += 1,
+                Some(Kind::Punct(")")) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Some(_) => {}
+            }
+            i += 1;
+        }
+        matches!(self.toks.get(i + 1).map(|t| &t.kind), Some(Kind::Punct("->")))
     }
 
     fn item(&mut self) -> PResult<Item> {

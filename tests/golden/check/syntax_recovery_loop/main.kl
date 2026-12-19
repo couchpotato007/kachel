@@ -1,0 +1,10 @@
+fn a()
+  let x 1
+  while true do
+    break
+  end
+end
+fn b()
+  let y 2
+end
+pub fn main() end
