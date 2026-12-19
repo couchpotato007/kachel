@@ -1,6 +1,5 @@
 # Golden cases the JIT does not pass yet (M3-01). One case path relative to tests/golden/ per line.
 # A listed case that starts to match fails the golden test until its line is removed.
-inspect/socket_without_bar
 run/alias_qualified_pkg
 run/alias_structural
 run/annotated_generic_functions
@@ -15,14 +14,11 @@ run/builtins_sort_min_max
 run/closure_capture
 run/compare_structural
 run/conversions
-run/deep_recursion
-run/div_zero_text
 run/enum_first_class
 run/enum_generic_tree
 run/enum_qualified_pkg
 run/enum_shape
 run/export_polymorphic
-run/fib
 run/field_assign
 run/float_equality
 run/floats
@@ -30,10 +26,8 @@ run/for_full_range
 run/for_loops
 run/for_map_order
 run/for_unannotated_param
-run/global_order
 run/hash_keys
 run/higher_order
-run/import_rename
 run/index_panic_json
 run/index_panic_negative
 run/int_nan_panic
@@ -42,17 +36,12 @@ run/json_decode_errors
 run/json_round_trip
 run/lambda_local_var
 run/lambda_panic
-run/literals
-run/local_items_per_file
 run/local_polymorphism
-run/local_shadows_import
 run/loops
 run/map_ops
 run/match_guards
 run/match_literals
 run/match_redundant_arm
-run/mutual_recursion_even_first
-run/mutual_recursion_odd_first
 run/newline_before_paren
 run/niri_action_missing
 run/niri_action_negative_id
@@ -60,9 +49,6 @@ run/niri_focus_window
 run/niri_no_backend
 run/niri_socket_missing
 run/num_default
-run/overflow_json
-run/package_panic_frame
-run/package_two_files
 run/panic_json
 run/pipe_arrays
 run/pipe_parenthesised_call
@@ -117,7 +103,6 @@ shell/bar_zero_height
 shell/each_output_no_backend
 shell/headless_snapshot
 shell/text_size_zero
-test/filter_none
 test/filter_one
 test/json_mixed
 test/project_json

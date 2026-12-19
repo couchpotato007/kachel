@@ -3,6 +3,11 @@
 //! as working directory. The expected `stdout`, `stderr` and `exit` files next to it are compared
 //! with the actual output. A missing expected file means empty output (`stdout`, `stderr`) or exit
 //! code 0 (`exit`). With `UPDATE_GOLDEN=1` the expected files are rewritten instead.
+//!
+//! The differential pass (M3-01): a `run` or `test` case without a `steps` file and without a `--backend` flag runs a
+//! second time with `--backend=jit` after the subcommand, against the same expected files. The cases the JIT does not
+//! pass yet are listed in `jit_unsupported.txt`: such a case must differ on the JIT, and an unlisted case must match.
+//! The JIT pass only compares; blessing never writes its output.
 
 use std::fs;
 use std::path::{Path, PathBuf};

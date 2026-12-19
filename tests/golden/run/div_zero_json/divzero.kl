@@ -1,0 +1,7 @@
+fn half(n: int): int
+  100 / n
+end
+
+pub fn main()
+  print(half(0))
+end

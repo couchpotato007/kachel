@@ -1,1 +1,1 @@
-:1:1: error[E0017]: every construct (the JIT has no lowering yet) is not yet supported by the JIT; `--backend=interp` runs the program
+hello.kl:2:3: error[E0017]: `print` of a value of type string is not yet supported by the JIT; `--backend=interp` runs the program
