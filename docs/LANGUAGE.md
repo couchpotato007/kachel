@@ -462,3 +462,135 @@ pub fn main()
   p.x = 2.0
 end
 ```
+
+## Enums and match
+
+An enum lists its variants, each with an optional payload of positional fields. Its type parameters are
+lower-case names in brackets: `enum Tree[a]`. A variant without a payload is a value; a variant with one is a
+function that builds it. An enum is nominal: two enums with the same shape are different types.
+
+```kachel run
+enum Shape
+  Circle(float)
+  Rect(float, float)
+  Dot
+end
+
+pub fn main()
+  print(Circle(1.0))
+  print(Dot)
+  print(Rect(2.0, 3.0))
+end
+```
+
+```output
+Circle(1.0)
+Dot
+Rect(2.0, 3.0)
+```
+
+A type with parameters is written `Tree[int]` in an annotation; the number of arguments must match (`E0315`), and
+an unknown type name is `E0215`. Enum types can be recursive. A variant written bare must be unique among the enums
+of its package: otherwise it is `E0213`, and the fix writes the enum in front, as in `Tree.Leaf`. `Enum.Variant`
+names a variant of that enum (`E0214` when it has none), and `pkg.Variant` names a variant of an imported package.
+
+`Option[a]` (`Some(a)`, `None`) and `Result[a, e]` (`Ok(a)`, `Err(e)`) are in the prelude, which every package sees
+without an import. A variant of your own package shadows a prelude variant of the same name.
+
+```kachel run
+enum Tree[a]
+  Leaf
+  Node(Tree[a], a, Tree[a])
+end
+
+fn size(t)
+  match t
+    Leaf => 0
+    Node(l, _, r) => size(l) + 1 + size(r)
+  end
+end
+
+pub fn main()
+  let t = Node(Leaf, 1, Node(Leaf, 2, Leaf))
+  print(size(t))
+  print(Option.Some(Leaf))
+end
+```
+
+```output
+2
+Some(Leaf)
+```
+
+`match` tries its arms in order and gives the value of the first one that matches. An arm is a pattern, an optional
+`if` guard and `=>` with one expression. A pattern is `_`, a name (which binds the value), an int, string or bool
+literal, a tuple, a record, or a variant with a pattern for each payload field. A guard can use the names the pattern
+binds; the arm matches only when the guard is true. A float literal is not a pattern (`E0404`).
+
+```kachel run
+fn classify(n: int): string
+  match n
+    x if x > 0 => "positive"
+    _ if n < 0 => "negative"
+    _ => "zero"
+  end
+end
+
+pub fn main()
+  print(classify(5))
+  print(classify(-1))
+  print(classify(0))
+end
+```
+
+```output
+positive
+negative
+zero
+```
+
+Every arm must give the same type. A `match` must cover every value of its scrutinee: an arm without a guard must
+cover what it matches, and the program is rejected with `E0401` otherwise. The message gives a missing value, such as
+`Rect(_, _)`, where `_` stands for any part; when several values are missing, a note lists up to three. A type with
+infinitely many values, such as `int` or `string`, needs an arm that is `_` or a name. A guarded arm does not count
+towards coverage.
+
+```kachel error=E0401
+enum Shape
+  Circle(float)
+  Rect(float, float)
+end
+
+fn area(s: Shape): float
+  match s
+    Circle(r) => r
+  end
+end
+
+pub fn main()
+  print(area(Circle(1.0)))
+end
+```
+
+An arm that no value can reach is a warning, `W0001`. It does not stop the program: `kachel check` exits with 0.
+
+```kachel error=W0001
+pub fn main()
+  let n = 1
+  match n
+    _ => print(0)
+    1 => print(1)
+  end
+end
+```
+
+A `let` binds a pattern that must match every value. A pattern that can fail, such as `Some(x)`, needs `match` (`E0402`).
+A variant pattern gives one sub-pattern per payload field (`E0403`).
+
+```kachel error=E0402
+pub fn main()
+  let o = Some(1)
+  let Some(x) = o
+  print(x)
+end
+```
