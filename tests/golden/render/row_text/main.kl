@@ -1,0 +1,6 @@
+component Greeting({name = "world"})
+  Row { spacing = 6px,
+    Text { text = "Hello" },
+    Text { text = name, color = #ff0000 },
+  }
+end

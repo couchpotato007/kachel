@@ -1,0 +1,40 @@
+{
+  "size": {
+    "w": 160,
+    "h": 30
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Label",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 70.0,
+      "h": 25.0
+    },
+    "props": {
+      "color": "#00ff00ff",
+      "size": 20.0,
+      "text": "default"
+    },
+    "children": [
+      {
+        "type": "Text",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 70.0,
+          "h": 25.0
+        },
+        "props": {
+          "color": "#00ff00ff",
+          "size": 20.0,
+          "text": "default"
+        },
+        "children": []
+      }
+    ]
+  }
+}

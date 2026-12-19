@@ -95,6 +95,21 @@ fn compare(problems: &mut Vec<String>, channel: &str, expected: &str, actual: &s
     }
 }
 
+/// The files a case compares byte for byte: the names in its `artifacts` file (one per line, such as `out.png`), with
+/// the contents they have before the command runs. A missing file has `None`. With `UPDATE_GOLDEN=1` the command
+/// writes them, which blesses them.
+fn read_artifacts(dir: &Path) -> Vec<(String, Option<Vec<u8>>)> {
+    let Ok(names) = fs::read_to_string(dir.join("artifacts")) else {
+        return Vec::new();
+    };
+    names
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| (name.to_string(), fs::read(dir.join(name)).ok()))
+        .collect()
+}
+
 fn write_expected(dir: &Path, actual: &Actual) {
     if !actual.stdout.is_empty() || dir.join("stdout").exists() {
         fs::write(dir.join("stdout"), &actual.stdout).expect("write stdout");
@@ -115,6 +130,8 @@ fn golden_cases() {
     let mut failures = Vec::new();
 
     for case in &cases {
+        // The expected artifacts are read before the command, which overwrites them.
+        let artifacts = read_artifacts(case);
         let actual = run_case(case);
         if update {
             write_expected(case, &actual);
@@ -122,6 +139,12 @@ fn golden_cases() {
         }
         let name = case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string();
         let mut problems = Vec::new();
+        for (file, expected) in &artifacts {
+            let produced = fs::read(case.join(file)).ok();
+            if produced != *expected {
+                problems.push(format!("  artifact {file} differs (byte for byte)"));
+            }
+        }
         compare(
             &mut problems,
             "stdout",

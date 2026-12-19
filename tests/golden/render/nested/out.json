@@ -1,0 +1,134 @@
+{
+  "size": {
+    "w": 200,
+    "h": 40
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Main",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 28.0,
+      "h": 29.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Row",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 28.0,
+          "h": 29.0
+        },
+        "props": {
+          "padding": 2.0,
+          "spacing": 0.0
+        },
+        "children": [
+          {
+            "type": "Pair",
+            "component": true,
+            "bounds": {
+              "x": 2.0,
+              "y": 2.0,
+              "w": 24.0,
+              "h": 25.0
+            },
+            "props": {
+              "left": "a",
+              "right": "r"
+            },
+            "children": [
+              {
+                "type": "Row",
+                "component": false,
+                "bounds": {
+                  "x": 2.0,
+                  "y": 2.0,
+                  "w": 24.0,
+                  "h": 25.0
+                },
+                "props": {
+                  "padding": 0.0,
+                  "spacing": 4.0
+                },
+                "children": [
+                  {
+                    "type": "Label",
+                    "component": true,
+                    "bounds": {
+                      "x": 2.0,
+                      "y": 2.0,
+                      "w": 12.0,
+                      "h": 25.0
+                    },
+                    "props": {
+                      "color": "#00ff00ff",
+                      "size": 20.0,
+                      "text": "a"
+                    },
+                    "children": [
+                      {
+                        "type": "Text",
+                        "component": false,
+                        "bounds": {
+                          "x": 2.0,
+                          "y": 2.0,
+                          "w": 12.0,
+                          "h": 25.0
+                        },
+                        "props": {
+                          "color": "#00ff00ff",
+                          "size": 20.0,
+                          "text": "a"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "type": "Label",
+                    "component": true,
+                    "bounds": {
+                      "x": 18.0,
+                      "y": 2.0,
+                      "w": 8.0,
+                      "h": 25.0
+                    },
+                    "props": {
+                      "color": "#ff8800ff",
+                      "size": 20.0,
+                      "text": "r"
+                    },
+                    "children": [
+                      {
+                        "type": "Text",
+                        "component": false,
+                        "bounds": {
+                          "x": 18.0,
+                          "y": 2.0,
+                          "w": 8.0,
+                          "h": 25.0
+                        },
+                        "props": {
+                          "color": "#ff8800ff",
+                          "size": 20.0,
+                          "text": "r"
+                        },
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

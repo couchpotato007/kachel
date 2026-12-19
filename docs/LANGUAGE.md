@@ -1038,6 +1038,33 @@ end
 Some(map{"active": "yes", "ssid": "Home WiFi", "signal": "78"})
 ```
 
+## Components, elements and kachel render
+
+A `component` is a function from a closed props record to an `Element` (ADR 0022). `Name { ... }` is an element:
+`Text` and `Row` are built in, and a component of the package is one too. A named entry sets a prop (`name = value`,
+or `name` alone for `name = name`). Any other entry is a child, and only `Row` takes children. `Element` has no `==`
+and no ordering.
+
+```kachel check
+component Label({text = "default", color = #00ff00, size = 20px})
+  Text { text, color, size }
+end
+
+component Greeting({name = "world"})
+  Row { spacing = 6px,
+    Text { text = "Hello" },
+    Label { text = name },
+  }
+end
+```
+
+- `Text { text: string (required), color: Color = #ffffff, size: Length = 14px }`, no children.
+- `Row { spacing: Length = 0px, padding: Length = 0px, children... }`: a flex row, children centred vertically.
+
+`kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]`
+draws one component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in
+the std/json mapping (ADR 0020); omitted props take their defaults. `--json` prints diagnostics as JSON.
+
 ## Queries (`kachel query`)
 
 `kachel query` answers questions about a project for tools and agents (ADR 0010). The project is the directory given by

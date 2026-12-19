@@ -1,0 +1,3 @@
+component Label({text = "default"})
+  Text { text }
+end

@@ -105,6 +105,43 @@ Corrected: save the file as UTF-8, which is the default of most editors.
 ",
     },
     CodeInfo {
+        code: "E0006",
+        title: "props do not fit the props type",
+        explain: "\
+E0006: `--props` does not fit the props of the component
+
+`kachel render --props JSON` decodes the props of the component with the mapping of std/json (ADR 0020): the
+JSON must be an object, each prop that is given must hold a value of its type, and a prop without a default must be
+given. The message gives the JSON path of the first mismatch (`$` is the object). Invalid JSON is E0006 too.
+
+Wrong: `name` is a string, but the JSON gives a number.
+
+    kachel render main.kl --component Greeting --props '{\"name\":3}' --size 200x40 --out x.png
+
+Corrected: give a string.
+
+    kachel render main.kl --component Greeting --props '{\"name\":\"world\"}' --size 200x40 --out x.png
+",
+    },
+    CodeInfo {
+        code: "E0007",
+        title: "no such component in the root package",
+        explain: "\
+E0007: no component `Nope` in the root package
+
+`kachel render` renders one component of the root package, whether it is `pub` or not. The name must be declared
+with `component` in that package; a function or a component of an imported package is not found.
+
+Wrong: the program declares `Greeting`, not `Nope`.
+
+    kachel render main.kl --component Nope --size 200x40 --out x.png
+
+Corrected: name the component.
+
+    kachel render main.kl --component Greeting --size 200x40 --out x.png
+",
+    },
+    CodeInfo {
         code: "E0101",
         title: "unexpected token",
         explain: "\
@@ -649,6 +686,94 @@ Corrected: call a function.
 
     pub fn main()
       print(double(3))
+    end
+",
+    },
+    CodeInfo {
+        code: "E0217",
+        title: "not an element",
+        explain: "\
+E0217: `Foo` is not an element
+
+An element `Name { ... }` names a built-in element (`Text` or `Row`) or a component declared in the same package
+(SPEC 10.1). Any other name is not an element.
+
+Wrong: `Foo` is neither a built-in element nor a component of the package.
+
+    component Bad()
+      Foo {}
+    end
+
+Corrected: use `Text` or a component.
+
+    component Good()
+      Text { text = \"hi\" }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0305",
+        title: "missing required prop",
+        explain: "\
+E0305: missing required prop `text` of `Text`
+
+A prop without a default must be set when the element is written. A prop written as `name = expr` is set, and
+`name` alone is `name = name`. The label names the prop.
+
+Wrong: `text` has no default, and this `Text` does not set it.
+
+    component Bad()
+      Text {}
+    end
+
+Corrected: set the prop.
+
+    component Good()
+      Text { text = \"hi\" }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0306",
+        title: "no such prop",
+        explain: "\
+E0306: `Text` has no prop `bogus`
+
+An element sets only the props its element or component declares, and each prop once. The label points at the
+name of the prop.
+
+Wrong: `Text` has no prop `bogus`, and `text` is set twice.
+
+    component Bad()
+      Text { text = \"a\", bogus = 1, text = \"b\" }
+    end
+
+Corrected: remove the prop that does not exist and set each prop once.
+
+    component Good()
+      Text { text = \"a\" }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0307",
+        title: "element takes no children",
+        explain: "\
+E0307: `Text` takes no children
+
+Only `Row` takes children: the unnamed entries of its element, each an `Element`. `Text` and components take their
+content through props. A component's props are set with `name = value`.
+
+Wrong: `Text` takes no children, so `Text { text = \"b\" }` cannot be inside `Text`.
+
+    component Bad()
+      Text { text = \"a\", Text { text = \"b\" } }
+    end
+
+Corrected: put the two texts in a `Row`.
+
+    component Good()
+      Row { Text { text = \"a\" }, Text { text = \"b\" } }
     end
 ",
     },
