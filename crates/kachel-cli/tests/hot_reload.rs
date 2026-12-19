@@ -122,6 +122,12 @@ impl Shell {
         self.status()
     }
 
+    /// Writes `program`, then reloads (see `reload`).
+    fn reload_after(&self, program: &str) -> Json {
+        self.edit(program);
+        self.reload()
+    }
+
     fn status(&self) -> Json {
         self.call("reload.status", json!({}))
     }
@@ -174,4 +180,31 @@ fn an_edit_of_a_text_shows_in_the_next_tree() {
     shell.reload();
 
     assert_eq!(shell.texts(), vec!["two".to_string()], "the next tree shows the edit");
+}
+
+#[test]
+fn an_edit_with_a_type_error_keeps_the_old_tree_and_reports_the_diagnostic() {
+    let dir = scratch("type_error");
+    let shell = Shell::start(&dir, &text_bar("one"));
+
+    // A text is a string: the number is a type error, so nothing is replaced.
+    shell.edit(&bar("component Bar()\n  Text { text = 1 }\nend\n", "Bar {}"));
+    shell.wait_for(|| shell.status()["pending"] == true, "the edit is seen");
+    shell.call("time.advance", json!({"ms": 100}));
+    shell.wait_for(|| shell.status()["ok"] == false, "the check reports the error");
+
+    let status = shell.status();
+    assert_eq!(status["generation"], 1, "the running version stays: {status}");
+    assert_eq!(status["pending"], false, "the check ran: {status}");
+    let diagnostics = status["diagnostics"].as_array().expect("the diagnostics are a list");
+    assert!(!diagnostics.is_empty(), "the error is reported: {status}");
+    assert_eq!(diagnostics[0]["severity"], "error", "{status}");
+    assert_eq!(shell.texts(), vec!["one".to_string()], "the old tree is still shown");
+
+    // A fixed edit reloads, and the diagnostics of the failed check are gone.
+    shell.reload_after(&text_bar("two"));
+    let status = shell.status();
+    assert_eq!(status["ok"], true, "{status}");
+    assert_eq!(status["generation"], 2, "{status}");
+    assert_eq!(shell.texts(), vec!["two".to_string()]);
 }
