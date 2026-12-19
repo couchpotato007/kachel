@@ -29,15 +29,21 @@ clause in messages, defaulting and the runtime semantics. SPEC 6.5 fixes the rul
    that a `let` generalised is not ambiguous. E0317 is reported only when the package has no other error, because a
    failed unification leaves its variables unbound and would otherwise cause a second, misleading error.
 8. Runtime: `==` and `!=` use structural equality with IEEE semantics for floats (`NaN != NaN`, `0.0 == -0.0`).
-   `<`, `<=`, `>`, `>=` use one total order: ints numerically, floats by `f64::total_cmp`, `false < true`, strings
+   `<`, `<=`, `>`, `>=` use one total order: ints numerically, floats by `float_order`, `false < true`, strings
    by Unicode scalar values, tuples lexicographically, and enum variants by declaration order and then by payload.
+   `float_order` refines the IEEE total order of SPEC 6.5 for NaN: every NaN equals every other NaN and is greater
+   than every other float, `+inf` included, whatever its sign bit; other floats use `f64::total_cmp`, so `-0.0 < 0.0`.
+   This is the order of Java's `Double.compare`.
 9. `show` format: an int in decimal, a float as `print` shows it (`1.0`, `1e-7`, `inf`, `NaN`), a bool, `()`, a
    string raw at the top level and quoted inside a compound value (escapes `\n \t \\ \"`), tuples `(1, "a")`,
    records `{x = 1.0, y = 2.0}` with fields in label order, variants `Some(1)` and `None`, functions `<fn>`.
 
 ## Consequences
-- `-0.0 < 0.0` is true while `-0.0 == 0.0` is true. The total order is required by SPEC 6.5; `==` keeps IEEE
-  equality. The two disagree on signed zero and only there.
+- `-0.0 < 0.0` is true while `-0.0 == 0.0` is true. The order is SPEC 6.5's total order (signed zeros apart);
+  `==` keeps IEEE equality. The two disagree on signed zero and only there.
+- NaN is the one place where `float_order` departs from the IEEE total order of SPEC 6.5: the IEEE order puts a
+  NaN below `-inf` when its sign bit is set, and `0.0 / 0.0` has that sign on x86. Making the order independent of
+  the sign bit keeps `(0.0 / 0.0) < 1.0` false on every platform.
 - `hash` has no caller until `Map` (M1-11). The variant is marked as not constructed until then.
 - A top-level `let` that stays monomorphic (not a value) and has an unresolved constrained variable is not reported;
   E0317 covers `main` only, as SPEC 6.5 says.

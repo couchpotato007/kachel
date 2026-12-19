@@ -684,18 +684,26 @@ end
 ```
 
 Floats follow IEEE 754 for `==`: `NaN` is not equal to itself, also inside a tuple, record or variant, and
-`0.0 == -0.0`. For `<` and the other orders, floats use the IEEE total order, so `-0.0 < 0.0` is true.
+`0.0 == -0.0`. For `<` and the other orders, floats are ordered by value: `-0.0` is below `0.0`, and every NaN
+is above every other float, `+inf` included, and equal to every other NaN (the sign of a NaN does not matter).
+This refines the IEEE total order of SPEC 6.5 for NaN; see ADR 0015.
 
 ```kachel run
 pub fn main()
   let nan = 0.0 / 0.0
   print(nan == nan)
   print(0.0 == -0.0)
+  print(nan < 1.0)
+  print(1.0 < nan)
+  print(-0.0 < 0.0)
 end
 ```
 
 ```output
 false
+true
+false
+true
 true
 ```
 
