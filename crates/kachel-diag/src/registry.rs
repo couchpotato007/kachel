@@ -185,14 +185,15 @@ Corrected: write the time as RFC 3339, with a zone.
         code: "E0010",
         title: "no fake for the service, or a malformed --fake",
         explain: "\
-E0010: there is no fake for the service `niri`
+E0010: there is no fake for the service `dbus`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
-(ADR 0025). Only `time` has a fake so far. The option must have the form SERVICE=FILE.
+(ADR 0025, ADR 0027). The fakes are `time` and `niri`. The option must have the form SERVICE=FILE, and
+`--fake-log` needs `--fake niri=FILE`.
 
-Wrong: `niri` has no fake yet.
+Wrong: `dbus` has no fake.
 
-    kachel run --fake niri=workspaces.json main.kl
+    kachel run --fake dbus=state.json main.kl
 
 Corrected: give the fake clock.
 
@@ -1981,6 +1982,64 @@ Corrected: call it where the type is known.
       let r: Result[int, string] = json.decode(\"1\")
       print(r)
     end
+",
+    },
+    CodeInfo {
+        code: "E0513",
+        title: "the fake niri file cannot be read or parsed",
+        explain: "\
+E0513: the fake niri file is not valid
+
+`--fake niri=FILE` runs the niri service from a JSON file (ADR 0027): `outputs` (by name), `workspaces`, `windows`, and
+`events`, a list of `{\"after_ms\": N, \"event\": ...}`. The shapes are niri's own IPC types. A file that cannot be read,
+is not JSON, or has a field that is not one of these gives this error, with the place of the first problem.
+
+Wrong: the field is called `workspace`, not `workspaces`.
+
+    {\"workspace\": []}
+
+Corrected:
+
+    {\"workspaces\": []}
+",
+    },
+    CodeInfo {
+        code: "W0002",
+        title: "a service has no backend",
+        explain: "\
+W0002: the service `niri` has no backend
+
+A built-in service runs against its real backend, or against its fake when one is given (`--fake niri=FILE`). Until the
+real niri backend exists (ticket #27), a run without the fake has no windows, workspaces or outputs: its sources are
+empty lists and `None`, and its actions do nothing. The warning is printed once, on the first read or action. The
+program still runs, and the exit code is not changed.
+
+Wrong: the program reads `niri.workspaces` without `--fake niri=FILE`.
+
+    kachel run main.kl
+
+Corrected: give the fake of the service.
+
+    kachel run --fake niri=workspaces.json main.kl
+",
+    },
+    CodeInfo {
+        code: "W0003",
+        title: "the fake niri ignores an event",
+        explain: "\
+W0003: the fake niri ignores an event it cannot apply
+
+The scripted events of `--fake niri=FILE` are applied to the fake state as niri would apply them. An event that names a
+workspace or a window the fake does not hold (its id is not in the file) is ignored, and so is an event the fake does not
+model (keyboard layouts, screencasts). The warning names the event. The run goes on, and the exit code is not changed.
+
+Wrong: the event switches to workspace 99, which the file does not list.
+
+    {\"after_ms\": 500, \"event\": {\"WorkspaceActivated\": {\"id\": 99, \"focused\": true}}}
+
+Corrected: name a workspace of the file.
+
+    {\"after_ms\": 500, \"event\": {\"WorkspaceActivated\": {\"id\": 2, \"focused\": true}}}
 ",
     },
 ];

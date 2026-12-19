@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+niri-ipc = "26.4"
 kachel-diag = { path = "../kachel-diag" }
 kachel-syntax = { path = "../kachel-syntax" }
 kachel-sema = { path = "../kachel-sema" }

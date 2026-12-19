@@ -1,0 +1,90 @@
+{
+  "size": {
+    "w": 200,
+    "h": 40
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Workspaces",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 200.0,
+      "h": 40.0
+    },
+    "props": {
+      "output": "DP-1"
+    },
+    "children": [
+      {
+        "type": "Row",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 200.0,
+          "h": 40.0
+        },
+        "props": {
+          "align": "Center",
+          "padding": 0.0,
+          "spacing": 6.0
+        },
+        "children": [
+          {
+            "type": "Button",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 7.0,
+              "w": 17.0,
+              "h": 26.0
+            },
+            "props": {
+              "active": true,
+              "active_background": "#5e81acff",
+              "background": "#333333ff",
+              "color": "#ffffffff",
+              "on_click": true,
+              "padding": 4.0,
+              "radius": 4.0,
+              "size": 14.0,
+              "text": "1"
+            },
+            "children": [],
+            "bindings": {}
+          },
+          {
+            "type": "Button",
+            "component": false,
+            "bounds": {
+              "x": 23.0,
+              "y": 7.0,
+              "w": 17.0,
+              "h": 26.0
+            },
+            "props": {
+              "active": false,
+              "active_background": "#5e81acff",
+              "background": "#333333ff",
+              "color": "#ffffffff",
+              "on_click": true,
+              "padding": 4.0,
+              "radius": 4.0,
+              "size": 14.0,
+              "text": "2"
+            },
+            "children": [],
+            "bindings": {}
+          }
+        ],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Workspaces",
+    "state": {},
+    "derived": {}
+  }
+}

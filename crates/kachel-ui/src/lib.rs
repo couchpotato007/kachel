@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::rc::Rc;
 
-use kachel_ir::{to_json_value, Clock, Component, ElementKind, Panic, Program, Runtime, Value};
+use kachel_ir::{to_json_value, Clock, Component, ElementKind, FakeNiri, Panic, Program, Runtime, Value};
 use kachel_render::{font_system, text_size, FontSystem, Painter};
 use serde_json::{json, Map, Value as Json};
 use taffy::prelude::*;
@@ -490,11 +490,14 @@ pub enum RenderError {
     State(StateError),
 }
 
-/// How a render looks and runs: the scale and background of the surface, and the clock of the program (ADR 0025).
+/// How a render looks and runs: the scale and background of the surface, the clock of the program (ADR 0025), the fake
+/// niri service (ADR 0027), and whether the event loop runs until nothing is pending before the snapshot (`--advance`).
 pub struct Options {
     pub scale: f32,
     pub background: [u8; 4],
     pub clock: Clock,
+    pub niri: Option<FakeNiri>,
+    pub run: bool,
 }
 
 /// Renders `component` with the props given (`None` for a prop left out, which takes its default) and the `states` set
@@ -513,15 +516,21 @@ pub fn render(
         scale,
         background,
         clock,
+        niri,
+        run,
     } = options;
-    let mut runtime = Runtime::new(program, out, clock).map_err(RenderError::Panic)?;
-    let mut tree = Tree::new(runtime.session(), program);
+    let mut runtime = Runtime::with_niri(program, out, clock, niri).map_err(RenderError::Panic)?;
+    let mut tree = Tree::new(&mut runtime, program);
     tree.build_root(component, given);
     for input in states {
         tree.set_state(&input.path, &input.name, &input.json).map_err(RenderError::State)?;
     }
+    let mut panics = Vec::new();
+    if run {
+        panics.extend(tree.run_pending());
+    }
     let mut root = tree.snapshot();
-    let panics = std::mem::take(&mut tree.panics);
+    panics.splice(0..0, std::mem::take(&mut tree.panics));
     let mut fs = font_system();
     layout(&mut root, width as f32, height as f32, &mut fs);
     let mut painter = Painter::new(&mut fs, width, height, scale, background).expect("a non-empty surface");

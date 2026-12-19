@@ -1,1 +1,1 @@
-run --fake niri=fake.json main.kl
+run --fake dbus=fake.json main.kl

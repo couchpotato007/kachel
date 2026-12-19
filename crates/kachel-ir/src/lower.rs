@@ -3,7 +3,7 @@
 //! a local of an enclosing frame that a lambda uses becomes a capture (a slot of the lambda's frame
 //! that is filled from the creating frame when the lambda is created).
 
-use crate::{Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, PathStep, Program, Prop, Stmt, Value};
+use crate::{Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, Native, PathStep, Program, Prop, Stmt, Value};
 use std::rc::Rc;
 use kachel_diag::{span_of, Span};
 use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
@@ -36,6 +36,7 @@ pub fn lower(analysis: &Analysis) -> Program {
         enums: Vec::new(),
         tests: Vec::new(),
         components: Vec::new(),
+        sources: Vec::new(),
     };
     for _ in 0..analysis.item_count {
         program.functions.push(placeholder(""));
@@ -105,7 +106,30 @@ pub fn lower(analysis: &Analysis) -> Program {
             program.inits.push((global_of[g].expect("the init order holds lets only"), g));
         }
     }
+    // A top-level let whose initializer reads a zero-argument source is a source itself (ADR 0027).
+    for &(global, init) in &program.inits {
+        if let Some(native) = source_initializer(&program.functions, init) {
+            program.sources.push((global, native));
+        }
+    }
     program
+}
+
+/// The source that an initializer reads, if its body is a call of a zero-argument intrinsic that is a source.
+fn source_initializer(functions: &[Function], init: FnId) -> Option<Native> {
+    let ExprKind::Call { callee, args } = &functions[init].body.kind else {
+        return None;
+    };
+    let ExprKind::Function(intrinsic) = &callee.kind else {
+        return None;
+    };
+    if !args.is_empty() {
+        return None;
+    }
+    match &functions[*intrinsic].body.kind {
+        ExprKind::Native { native, args } if args.is_empty() && native.is_source() => Some(*native),
+        _ => None,
+    }
 }
 
 /// The global id of the `pub fn main()` of a package, if it has one.

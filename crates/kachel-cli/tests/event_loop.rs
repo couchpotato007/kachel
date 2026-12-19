@@ -50,7 +50,7 @@ fn a_destroyed_component_takes_its_source_and_timer_with_it() {
     });
     let mut out = Vec::new();
     let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
-    let mut tree = Tree::new(runtime.session(), &program);
+    let mut tree = Tree::new(&mut runtime, &program);
     tree.build_root(host, Vec::new());
     assert_eq!(tree.pending_timers(), 1, "the source of Ticker has its timer");
 
@@ -102,7 +102,7 @@ fn a_destroyed_component_kills_the_process_of_its_lines_source() {
     });
     let mut out = Vec::new();
     let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
-    let mut tree = Tree::new(runtime.session(), &program);
+    let mut tree = Tree::new(&mut runtime, &program);
     tree.build_root(host, Vec::new());
     assert_eq!(tree.open_procs(), 1, "the source of Watcher has its process");
 

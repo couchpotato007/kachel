@@ -4,6 +4,7 @@ mod event;
 mod interp;
 mod json;
 mod lower;
+mod niri;
 mod proc;
 mod re;
 pub mod signal;
@@ -12,6 +13,7 @@ mod time;
 use std::rc::Rc;
 
 pub use event::{parse_fake_time, run_program, Clock, Fake, Runtime};
+pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Scripted};
 pub use interp::{run, Declared, ElementValue, Frame, Panic, Region, Session, Value, ROOT_OWNER};
 pub use signal::NodeId;
 pub use json::{decode_props, decode_value, to_json_value};
@@ -41,6 +43,16 @@ pub struct Program {
     pub tests: Vec<Test>,
     /// The components of all packages, in global item order (SPEC 10.1). Their `function` is the global item id.
     pub components: Vec<Component>,
+    /// The top-level lets that are sources: a global whose initializer is the native read of a zero-argument source
+    /// (ADR 0027). Each read of the global is a read of the source, and its initializer never runs.
+    pub sources: Vec<(usize, Native)>,
+}
+
+impl Program {
+    /// The native read of the source that global `global` is, if it is one.
+    pub fn source_of(&self, global: usize) -> Option<Native> {
+        self.sources.iter().find(|(g, _)| *g == global).map(|(_, native)| *native)
+    }
 }
 
 /// A component (SPEC 10.1): its function takes the props record and returns the `Element` it builds.

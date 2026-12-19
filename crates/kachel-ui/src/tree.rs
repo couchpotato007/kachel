@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use kachel_diag::Span;
-use kachel_ir::{Component, ElementKind, ElementValue, JsonSchema, NodeId, Panic, Program, Region, Session, Value};
+use kachel_ir::{Component, ElementKind, ElementValue, JsonSchema, NodeId, Panic, Program, Region, Runtime, Session, Value};
 
 use crate::{builtin_kind, Bounds, Kind, Node, Scope as NodeScope};
 
@@ -106,7 +106,7 @@ pub struct StateError {
 
 /// The reactive tree of one shell. It owns the arena and the scopes, and works through a session of the interpreter.
 pub struct Tree<'s, 'a> {
-    session: &'s mut Session<'a>,
+    runtime: &'s mut Runtime<'a>,
     program: &'a Program,
     entries: Vec<Entry>,
     free: Vec<Idx>,
@@ -120,9 +120,9 @@ pub struct Tree<'s, 'a> {
 }
 
 impl<'s, 'a> Tree<'s, 'a> {
-    pub fn new(session: &'s mut Session<'a>, program: &'a Program) -> Self {
+    pub fn new(runtime: &'s mut Runtime<'a>, program: &'a Program) -> Self {
         Tree {
-            session,
+            runtime,
             program,
             entries: Vec::new(),
             free: Vec::new(),
@@ -132,6 +132,24 @@ impl<'s, 'a> Tree<'s, 'a> {
             root: 0,
             panics: Vec::new(),
         }
+    }
+
+    /// The session of the interpreter, through which the tree reads and writes its signals.
+    fn session(&mut self) -> &mut Session<'a> {
+        self.runtime.session()
+    }
+
+    /// The session, for the reads that need no `&mut`.
+    fn session_ref(&self) -> &Session<'a> {
+        self.runtime.session_ref()
+    }
+
+    /// Runs the event loop until nothing is pending (a fake clock stops at its end), and settles the tree after each turn.
+    /// Returns the panics of the callbacks that ran (ADR 0025).
+    pub fn run_pending(&mut self) -> Vec<Panic> {
+        self.runtime.run_pending();
+        self.settle();
+        self.runtime.take_panics()
     }
 
     /// Builds the tree of the root component, with the props given (`None` for a prop left out, which takes its default).
@@ -164,12 +182,12 @@ impl<'s, 'a> Tree<'s, 'a> {
         for id in ids {
             self.owners.remove(id);
         }
-        self.session.release(ids);
+        self.session().release(ids);
     }
 
     /// Releases the signals made since `mark`, when a build is abandoned.
     fn release_since(&mut self, mark: usize) {
-        let ids: Vec<NodeId> = self.session.made_since(mark).into_iter().map(|(id, _)| id).collect();
+        let ids: Vec<NodeId> = self.session().made_since(mark).into_iter().map(|(id, _)| id).collect();
         self.release(&ids);
     }
 
@@ -193,7 +211,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 self.destroy(root);
                 let owned = std::mem::take(&mut self.scopes[scope].owned);
                 self.release(&owned);
-                self.session.release_owner(scope);
+                self.session().release_owner(scope);
                 self.scopes[scope].alive = false;
             }
             Entry::Region { groups, ids, .. } => {
@@ -256,12 +274,12 @@ impl<'s, 'a> Tree<'s, 'a> {
             declared: Vec::new(),
             owned: Vec::new(),
         });
-        let mark = self.session.made_mark();
+        let mark = self.session().made_mark();
         match self.body(component, sources, scope) {
             Ok(root) => {
                 let mut claimed = Vec::new();
                 self.owned_by(root, &mut claimed);
-                let made: Vec<(NodeId, Option<kachel_ir::Declared>)> = self.session.made_since(mark);
+                let made: Vec<(NodeId, Option<kachel_ir::Declared>)> = self.session().made_since(mark);
                 let data = &mut self.scopes[scope];
                 data.owned = made.iter().map(|(id, _)| *id).filter(|id| !claimed.contains(id)).collect();
                 data.declared = made
@@ -304,13 +322,13 @@ impl<'s, 'a> Tree<'s, 'a> {
             };
             let value = match source {
                 Some(Source::Value(v)) => v,
-                Some(Source::Binding { id, .. }) => self.session.peek(id)?,
+                Some(Source::Binding { id, .. }) => self.session().peek(id)?,
                 None => {
                     let default = prop.default.expect("an omitted prop has a default");
-                    self.session.call(scope, default, Vec::new())?
+                    self.session().call(scope, default, Vec::new())?
                 }
             };
-            let cell = self.session.new_cell(value);
+            let cell = self.session().new_cell(value);
             if let Some((id, owner)) = binding {
                 self.owners.insert(
                     id,
@@ -326,7 +344,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         record.sort_by(|a, b| a.0.cmp(&b.0));
         self.scopes[scope].props = props;
         let arg = Value::Record(Rc::new(record));
-        let body = self.session.call(scope, component.function, vec![arg])?;
+        let body = self.session().call(scope, component.function, vec![arg])?;
         self.child(&body, scope)
     }
 
@@ -353,7 +371,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     unreachable!("an element prop is a binding")
                 };
                 // A prop that panics belongs to the body that set it.
-                self.session.peek(*id)?;
+                self.session().peek(*id)?;
                 sources.push((label.clone(), Source::Binding { id: *id, owner: scope }));
             }
             return Ok(self.instance(def, sources));
@@ -363,7 +381,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             let Value::Signal(id) = value else {
                 unreachable!("an element prop is a binding")
             };
-            self.session.peek(*id)?;
+            self.session().peek(*id)?;
             self.owners.insert(
                 *id,
                 Owner {
@@ -427,7 +445,7 @@ impl<'s, 'a> Tree<'s, 'a> {
 
     /// The branch that a selector gives, built now: its key is the index, its item the value the branch binds.
     fn select_group(&mut self, select: NodeId, branches: &[Value], span: Span, scope: usize) -> Result<Group, Panic> {
-        let (index, value) = selection(&self.session.peek(select)?);
+        let (index, value) = selection(&self.session().peek(select)?);
         self.group(&branches[index], vec![value.clone()], span, Value::Int(index as i64), value, scope)
     }
 
@@ -442,12 +460,12 @@ impl<'s, 'a> Tree<'s, 'a> {
         scope: usize,
         in_place: bool,
     ) -> Result<Vec<Group>, Panic> {
-        let source = self.session.peek(items)?;
+        let source = self.session().peek(items)?;
         let mut keyed: Vec<(Value, Value)> = Vec::new();
-        for item in self.session.items(&source) {
-            let k = self.session.call_closure(scope, key, vec![item.clone()], key_span)?;
+        for item in self.session().items(&source) {
+            let k = self.session().call_closure(scope, key, vec![item.clone()], key_span)?;
             if keyed.iter().any(|(other, _)| *other == k) {
-                return Err(self.session.duplicate_key(key, key_span));
+                return Err(self.session().duplicate_key(key, key_span));
             }
             keyed.push((k, item));
         }
@@ -468,7 +486,8 @@ impl<'s, 'a> Tree<'s, 'a> {
         scope: usize,
         in_place: bool,
     ) -> Result<Group, Panic> {
-        let saved = self.key_context.replace(self.session.show(&key));
+        let shown = self.session().show(&key);
+        let saved = self.key_context.replace(shown);
         let built = if in_place {
             self.signal_group(body, item, key, span, scope)
         } else {
@@ -480,8 +499,8 @@ impl<'s, 'a> Tree<'s, 'a> {
 
     /// An item whose body reads it as a signal: its cell is made first, and the group owns it. A failure releases it.
     fn signal_group(&mut self, body: &Value, item: Value, key: Value, span: Span, scope: usize) -> Result<Group, Panic> {
-        let mark = self.session.made_mark();
-        let cell = self.session.new_cell(item.clone());
+        let mark = self.session().made_mark();
+        let cell = self.session().new_cell(item.clone());
         match self.group(body, vec![Value::Signal(cell)], span, key, item, scope) {
             Ok(mut group) => {
                 group.owned.push(cell);
@@ -505,8 +524,8 @@ impl<'s, 'a> Tree<'s, 'a> {
         item: Value,
         scope: usize,
     ) -> Result<Group, Panic> {
-        let mark = self.session.made_mark();
-        let kids = match self.session.call_closure(scope, closure, args, span) {
+        let mark = self.session().made_mark();
+        let kids = match self.session().call_closure(scope, closure, args, span) {
             Ok(kids) => kids,
             Err(panic) => {
                 self.release_since(mark);
@@ -531,7 +550,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             self.owned_by(*child, &mut claimed);
         }
         let owned = self
-            .session
+            .session_ref()
             .made_since(mark)
             .into_iter()
             .map(|(id, _)| id)
@@ -551,13 +570,15 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// Brings the tree up to date with the signals that changed: flushes the runtime, and applies each changed binding to
     /// its owner, until nothing changes. A failure replaces the scope that owns the binding (ADR 0023).
     pub fn settle(&mut self) {
+        let mut pending = self.runtime.take_changed();
         loop {
-            let changed = self.session.flush();
-            if changed.is_empty() {
+            let flushed = self.session().flush();
+            pending.extend(flushed);
+            if pending.is_empty() {
                 break;
             }
-            for id in changed {
-                if !self.session.is_live(id) {
+            for id in std::mem::take(&mut pending) {
+                if !self.session().is_live(id) {
                     continue;
                 }
                 let Some(owner) = self.owners.get(&id).copied() else {
@@ -567,8 +588,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                     continue;
                 }
                 let outcome = match owner.target {
-                    Target::Prop => self.session.peek(id).map(|_| ()),
-                    Target::Sink(cell) => self.session.peek(id).map(|v| self.session.write(cell, v)),
+                    Target::Prop => self.session().peek(id).map(|_| ()),
+                    Target::Sink(cell) => self.session().peek(id).map(|v| self.session().write(cell, v)),
                     Target::Select(region) => self.rebuild_select(region),
                     Target::Items(region) => self.reconcile(region),
                 };
@@ -590,7 +611,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         else {
             unreachable!("a selector belongs to a select region")
         };
-        let (index, value) = selection(&self.session.peek(*select)?);
+        let (index, value) = selection(&self.session().peek(*select)?);
         let current = match &self.entries[idx] {
             Entry::Region { groups, .. } => groups.first().map(|g| (g.key.clone(), g.item.clone())),
             _ => unreachable!("a region entry"),
@@ -622,12 +643,12 @@ impl<'s, 'a> Tree<'s, 'a> {
         else {
             unreachable!("an items binding belongs to a for region")
         };
-        let source = self.session.peek(*items)?;
+        let source = self.session().peek(*items)?;
         let mut keyed: Vec<(Value, Value)> = Vec::new();
-        for item in self.session.items(&source) {
-            let k = self.session.call_closure(scope, key, vec![item.clone()], *key_span)?;
+        for item in self.session().items(&source) {
+            let k = self.session().call_closure(scope, key, vec![item.clone()], *key_span)?;
             if keyed.iter().any(|(other, _)| *other == k) {
-                let panic = self.session.duplicate_key(key, *key_span);
+                let panic = self.session().duplicate_key(key, *key_span);
                 return Err(panic);
             }
             keyed.push((k, item));
@@ -646,7 +667,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 }
                 // The key is kept and the item changed: an item read as a signal is updated, so its instance stays.
                 if let Some(cell) = kept.cell {
-                    self.session.write(cell, item.clone());
+                    self.session().write(cell, item.clone());
                     kept.item = item;
                     groups.push(kept);
                     continue;
@@ -779,7 +800,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 names.insert(*id, format!("prop {path}.{label}"));
             }
         }
-        for (id, owner, name) in self.session.sources() {
+        for (id, owner, name) in self.session_ref().sources() {
             if owner < self.scopes.len() && self.scopes[owner].alive && !paths[owner].is_empty() {
                 names.insert(id, name);
             }
@@ -804,7 +825,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             } => {
                 let values: Vec<(Rc<str>, Value)> = props
                     .iter()
-                    .map(|(label, id)| (label.clone(), self.session.peek(*id).unwrap_or(Value::Unit)))
+                    .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or(Value::Unit)))
                     .collect();
                 let mut kids = Vec::new();
                 for child in children {
@@ -824,13 +845,13 @@ impl<'s, 'a> Tree<'s, 'a> {
                 let values: Vec<(Rc<str>, Value)> = data
                     .props
                     .iter()
-                    .map(|(label, id)| (label.clone(), self.session.peek(*id).unwrap_or(Value::Unit)))
+                    .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or(Value::Unit)))
                     .collect();
                 let signals = |derived: bool| -> Vec<(Rc<str>, Value)> {
                     data.declared
                         .iter()
                         .filter(|(_, _, d, _)| *d == derived)
-                        .filter_map(|(name, id, _, _)| self.session.peek(*id).ok().map(|v| (name.clone(), v)))
+                        .filter_map(|(name, id, _, _)| self.session_ref().peek(*id).ok().map(|v| (name.clone(), v)))
                         .collect()
                 };
                 let state = signals(false);
@@ -888,7 +909,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             .iter()
             .filter_map(|(label, id)| {
                 let deps: Vec<String> = self
-                    .session
+                    .session_ref()
                     .deps(*id)
                     .into_iter()
                     .filter_map(|d| names.get(&d).cloned())
@@ -900,12 +921,12 @@ impl<'s, 'a> Tree<'s, 'a> {
 
     /// The number of timers the event loop has pending for this tree's sources (SPEC 9.1).
     pub fn pending_timers(&self) -> usize {
-        self.session.pending_timers()
+        self.session_ref().pending_timers()
     }
 
     /// The number of open processes of the program (SPEC 9.3).
     pub fn open_procs(&self) -> usize {
-        self.session.open_procs()
+        self.session_ref().open_procs()
     }
 
     /// Sets the `state` named `name` of the instance at `path` from the JSON text `json` (`--state`, SPEC 10.2), and
@@ -942,7 +963,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             code: "E0006",
             message: format!("`{path}.{name}`: {message}"),
         })?;
-        self.session.write(id, value);
+        self.session().write(id, value);
         self.settle();
         Ok(())
     }
@@ -1014,7 +1035,7 @@ end
         let mut out: Vec<u8> = Vec::new();
         let (before, after) = {
             let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
-            let mut tree = Tree::new(runtime.session(), &program);
+            let mut tree = Tree::new(&mut runtime, &program);
             tree.build_root(host, Vec::new());
             let before = item_cells(&tree);
             tree.set_state("Host", "rows", r#"[{"id":1,"v":10},{"id":2,"v":99}]"#)

@@ -1,0 +1,7 @@
+import "kachel/niri"
+
+pub fn main()
+  print(show(len(niri.workspaces)))
+  print(show(len(niri.outputs)))
+  niri.focus_workspace(1)
+end

@@ -1,0 +1,14 @@
+import "kachel/niri"
+import "std/array"
+
+component Workspaces({output})
+  Row { spacing = 6px,
+    for ws in niri.workspaces |> array.filter(fn(w) w.output == output end) key ws.id do
+      Button {
+        text = "{ws.idx}",
+        active = ws.is_focused,
+        on_click = fn() niri.focus_workspace(ws.id) end,
+      }
+    end,
+  }
+end

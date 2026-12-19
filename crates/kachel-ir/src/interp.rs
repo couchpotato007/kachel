@@ -6,7 +6,8 @@ use crate::signal::{self, EqFn, Host, NodeId, Signals};
 use crate::{proc as process, time, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
 use indexmap::IndexMap;
 use kachel_diag::Span;
-use kachel_std::{ArrayOp, MapOp, MathOp, ProcOp, StrOp, TimeOp};
+use kachel_std::{ArrayOp, MapOp, MathOp, NiriOp, ProcOp, StrOp, TimeOp};
+use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -266,14 +267,15 @@ struct Machine<'a> {
 /// The owner of the signals of `main` and of the handlers: the program itself, which lives until the run ends.
 pub const ROOT_OWNER: usize = usize::MAX;
 
-/// An open source (SPEC 9.1): its identity is the owner, the call site and the arguments. Its cell holds its value; its
-/// timer or process is the one that updates the cell (in `Sched`).
+/// An open source (SPEC 9.1): its identity is the owner, the call site and the arguments, or for a niri source (ADR 0027)
+/// the owner and the operation. Its cell holds its value; its timer or process, or the niri service, updates the cell.
 struct Source {
     owner: usize,
-    site: (FnId, Span),
+    site: Option<(FnId, Span)>,
     args: Vec<Value>,
     cell: NodeId,
     name: String,
+    niri: Option<NiriOp>,
 }
 
 impl<'a> Host<Value, Panic> for Machine<'a> {
@@ -323,6 +325,10 @@ impl<'a> Session<'a> {
             sources: Vec::new(),
         };
         for &(global, init) in &program.inits {
+            // A source is read at each use, not set once (ADR 0027).
+            if program.source_of(global).is_some() {
+                continue;
+            }
             let value = machine.call(init, Vec::new(), None).map_err(into_panic)?;
             machine.globals[global] = Some(value);
         }
@@ -376,6 +382,20 @@ impl<'a> Session<'a> {
             .iter()
             .map(|s| (s.cell, s.owner, s.name.clone()))
             .collect()
+    }
+
+    /// Writes the niri sources that are open again, after an event of the service changed its state (ADR 0027).
+    pub(crate) fn refresh_niri(&mut self) {
+        let cells: Vec<(NodeId, NiriOp)> = self
+            .machine
+            .sources
+            .iter()
+            .filter_map(|s| s.niri.map(|op| (s.cell, op)))
+            .collect();
+        for (cell, op) in cells {
+            let value = self.machine.niri_value(op);
+            self.machine.signals.write(cell, value);
+        }
     }
 
     /// The outcome a signal holds now, without refreshing it: its value, or the panic of its computation.
@@ -867,6 +887,9 @@ impl<'a> Machine<'a> {
         let ExprKind::Global(g) = &e.kind else {
             unreachable!("`eval_global` is called for its kind only")
         };
+        if let Some(Native::Niri(op)) = self.program.source_of(*g) {
+            return self.niri_source(op);
+        }
         Ok(match &self.globals[*g] {
                 Some(v) => v.clone(),
                 // Sema rejects direct uses of a later top-level `let`; a use through a function
@@ -1016,6 +1039,7 @@ impl<'a> Machine<'a> {
                     Native::Re(op) => crate::re::run(self.program, *op, values),
                     Native::Time(op) => self.time_op(*op, values, e.span)?,
                     Native::Proc(op) => self.proc_op(*op, values, e.span)?,
+                    Native::Niri(op) => self.niri_native(*op, values, e.span)?,
                     Native::Math(op) => math_op(*op, &values),
                     Native::Str(op) => self.str_op(*op, values, &e.span)?,
                     Native::Array(op) => self.array_op(*op, values, &e.span)?,
@@ -1624,7 +1648,7 @@ impl<'a> Machine<'a> {
         let site = (*self.stack.last().expect("code runs inside a function"), span);
         self.sources
             .iter()
-            .find(|s| s.owner == self.owner && s.site == site && s.args.as_slice() == args)
+            .find(|s| s.owner == self.owner && s.site == Some(site) && s.args.as_slice() == args)
             .map(|s| s.cell)
     }
 
@@ -1634,10 +1658,11 @@ impl<'a> Machine<'a> {
         let owner = self.owner;
         self.sources.push(Source {
             owner,
-            site,
+            site: Some(site),
             args,
             cell,
             name,
+            niri: None,
         });
     }
 
@@ -1653,6 +1678,63 @@ impl<'a> Machine<'a> {
         let at = forbidden.origin.start;
         let message = format!("`{name}` is called in a binding or derived value, computed at {}:{}", at.line, at.col);
         Some(self.fail("E0510", &message, span))
+    }
+
+    /// The value of a niri source now, from the service (ADR 0027).
+    fn niri_value(&mut self, op: NiriOp) -> Value {
+        let program = self.program;
+        self.sched.borrow_mut().niri.value(program, op)
+    }
+
+    /// A read of a niri source (ADR 0027): the cell of the source that the owner opened, which is opened now if it is not
+    /// open yet. Its identity is the owner and the operation, and the service writes it when its state changes.
+    fn niri_source(&mut self, op: NiriOp) -> Result<Value, Flow> {
+        let cell = match self.sources.iter().find(|s| s.owner == self.owner && s.niri == Some(op)) {
+            Some(source) => source.cell,
+            None => {
+                let value = self.niri_value(op);
+                let cell = self.signals.clone().cell(value);
+                let name = format!("source niri.{}", niri_source_name(op));
+                self.sources.push(Source {
+                    owner: self.owner,
+                    site: None,
+                    args: Vec::new(),
+                    cell,
+                    name,
+                    niri: Some(op),
+                });
+                cell
+            }
+        };
+        self.read_source(cell)
+    }
+
+    /// The actions of `kachel/niri` (ADR 0027), called by `eval_native`. A source operation is read as a source. An action
+    /// is an error inside a binding (E0510); otherwise the service applies it, and the events it reports run on the loop.
+    fn niri_native(&mut self, op: NiriOp, args: Vec<Value>, span: Span) -> Result<Value, Flow> {
+        if op.is_source() {
+            return self.niri_source(op);
+        }
+        let Value::Int(id) = args[0] else {
+            unreachable!("sema checks that the id of a niri action is an int")
+        };
+        let (name, action) = match op {
+            NiriOp::FocusWorkspace => (
+                "niri.focus_workspace",
+                NiriAction::FocusWorkspace {
+                    reference: WorkspaceReferenceArg::Id(id as u64),
+                },
+            ),
+            _ => ("niri.focus_window", NiriAction::FocusWindow { id: id as u64 }),
+        };
+        if let Some(flow) = self.action_in_computation(name, span) {
+            return Err(flow);
+        }
+        let events = self.sched.borrow_mut().niri.act(action);
+        for event in events {
+            self.sched.borrow_mut().schedule(0, Action::Niri(event));
+        }
+        Ok(Value::Unit)
     }
 
     /// The operations of `std/proc` (SPEC 9.3, ADR 0026), called by `eval_native`. `run_raw` and `lines_raw` are sources,
@@ -2105,4 +2187,15 @@ fn lexicographic(a: &[Value], b: &[Value]) -> Ordering {
         }
     }
     a.len().cmp(&b.len())
+}
+
+/// The name of a niri source in the scene (`source niri.NAME`).
+fn niri_source_name(op: NiriOp) -> &'static str {
+    match op {
+        NiriOp::Outputs => "outputs",
+        NiriOp::Workspaces => "workspaces",
+        NiriOp::Windows => "windows",
+        NiriOp::FocusedWindow => "focused_window",
+        NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
+    }
 }

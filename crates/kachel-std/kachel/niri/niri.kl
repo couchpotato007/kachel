@@ -1,0 +1,24 @@
+-- kachel/niri (SPEC 9.4, ADR 0027): the niri compositor. A source is a `pub let` whose value is the source's native read: each
+-- read is a tracked read of the source (SPEC 9.2). The `*_raw` functions are native (see the intrinsic table in
+-- `kachel-std/src/lib.rs`); the fields of the types follow niri's IPC types, mapped in ADR 0027.
+
+--- An output (monitor) in logical coordinates. Outputs that are disabled are not listed; the list is by name.
+pub type Output = {name: string, make: string, model: string, x: int, y: int, width: int, height: int, scale: float}
+
+--- A workspace. `output` is None when no output is connected; `idx` is the position on its output.
+pub type Workspace = {id: int, idx: int, name: Option[string], output: Option[string], is_active: bool, is_focused: bool, is_urgent: bool, active_window_id: Option[int]}
+
+--- A window. `workspace_id` is None for a window that is not on a workspace.
+pub type Window = {id: int, title: Option[string], app_id: Option[string], pid: Option[int], workspace_id: Option[int], is_focused: bool, is_floating: bool, is_urgent: bool}
+
+--- The outputs, by name.
+pub let outputs: [Output] = outputs_raw()
+
+--- The workspaces, by output and then by index.
+pub let workspaces: [Workspace] = workspaces_raw()
+
+--- The windows, by id.
+pub let windows: [Window] = windows_raw()
+
+--- The focused window, if a window has the focus.
+pub let focused_window: Option[Window] = focused_window_raw()

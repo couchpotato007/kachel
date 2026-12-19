@@ -1,0 +1,12 @@
+import "kachel/niri"
+import "std/time"
+
+pub fn main()
+  niri.focus_window(2)
+  time.after(10ms, fn()
+    match niri.focused_window
+      Some(w) => print(show(w.id))
+      None => print("none")
+    end
+  end)
+end

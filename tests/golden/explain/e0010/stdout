@@ -1,11 +1,12 @@
-E0010: there is no fake for the service `niri`
+E0010: there is no fake for the service `dbus`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
-(ADR 0025). Only `time` has a fake so far. The option must have the form SERVICE=FILE.
+(ADR 0025, ADR 0027). The fakes are `time` and `niri`. The option must have the form SERVICE=FILE, and
+`--fake-log` needs `--fake niri=FILE`.
 
-Wrong: `niri` has no fake yet.
+Wrong: `dbus` has no fake.
 
-    kachel run --fake niri=workspaces.json main.kl
+    kachel run --fake dbus=state.json main.kl
 
 Corrected: give the fake clock.
 

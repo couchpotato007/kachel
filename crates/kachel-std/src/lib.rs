@@ -16,6 +16,40 @@ pub enum Native {
     Re(ReOp),
     Time(TimeOp),
     Proc(ProcOp),
+    Niri(NiriOp),
+}
+
+impl Native {
+    /// Whether the intrinsic is the native read of a zero-argument source (ADR 0027): a `pub let` whose initializer calls
+    /// it is a source, read at each use, and not a value set once.
+    pub fn is_source(&self) -> bool {
+        matches!(self, Native::Niri(op) if op.is_source())
+    }
+}
+
+/// The operations of `kachel/niri` (M2 ticket #26, SPEC 9.4, ADR 0027). The four sources are read by `*_raw` functions
+/// that the package's lets call; the two actions are public.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriOp {
+    /// `outputs_raw(): a`: the enabled outputs, by name.
+    Outputs,
+    /// `workspaces_raw(): a`: the workspaces, by output and then by index.
+    Workspaces,
+    /// `windows_raw(): a`: the windows, by id.
+    Windows,
+    /// `focused_window_raw(): a`: the focused window, if any.
+    FocusedWindow,
+    /// `focus_workspace(id: int)`: an action that focuses the workspace with the id.
+    FocusWorkspace,
+    /// `focus_window(id: int)`: an action that focuses the window with the id.
+    FocusWindow,
+}
+
+impl NiriOp {
+    /// Whether the operation is a source (the others are actions).
+    pub fn is_source(self) -> bool {
+        matches!(self, NiriOp::Outputs | NiriOp::Workspaces | NiriOp::Windows | NiriOp::FocusedWindow)
+    }
 }
 
 /// The operations of `std/time` (M2 ticket #24, ADR 0025). `now` is a source and `after` an action: the interpreter
@@ -217,10 +251,62 @@ pub const PACKAGES: &[StdPackage] = &[
         path: "std/proc",
         files: &[("proc.kl", include_str!("../std/proc/proc.kl"))],
     },
+    StdPackage {
+        path: "kachel/niri",
+        files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))],
+    },
 ];
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "kachel/niri",
+        name: "outputs_raw",
+        signature: "fn() -> a",
+        native: Native::Niri(NiriOp::Outputs),
+        public: false,
+        doc: "The source of `outputs`: the enabled outputs of the compositor, by name. Its value is the list of the `Output` records.",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "workspaces_raw",
+        signature: "fn() -> a",
+        native: Native::Niri(NiriOp::Workspaces),
+        public: false,
+        doc: "The source of `workspaces`: all workspaces, by output and then by index.",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "windows_raw",
+        signature: "fn() -> a",
+        native: Native::Niri(NiriOp::Windows),
+        public: false,
+        doc: "The source of `windows`: all windows, by id.",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "focused_window_raw",
+        signature: "fn() -> a",
+        native: Native::Niri(NiriOp::FocusedWindow),
+        public: false,
+        doc: "The source of `focused_window`: the window that has the focus, or None.",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "focus_workspace",
+        signature: "fn(int) -> ()",
+        native: Native::Niri(NiriOp::FocusWorkspace),
+        public: true,
+        doc: "Focuses the workspace with the id. The compositor reports the change as an event, so sources change at the next turn of the loop. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "focus_window",
+        signature: "fn(int) -> ()",
+        native: Native::Niri(NiriOp::FocusWindow),
+        public: true,
+        doc: "Focuses the window with the id. The compositor reports the change as an event, so sources change at the next turn of the loop. Not allowed in a binding or `derived` value (E0510).",
+    },
     Intrinsic {
         package: "std/time",
         name: "now",

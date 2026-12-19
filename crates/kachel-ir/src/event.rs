@@ -20,6 +20,7 @@ use chrono_tz::Tz;
 use kachel_diag::Span;
 
 use crate::interp::{shorten_overflow, Panic, Session, ROOT_OWNER};
+use crate::niri::{FakeNiri, Niri};
 use crate::proc::{self as process, Event as ProcEvent, Spec};
 use crate::signal::NodeId;
 use crate::{time, FnId, Program, Value};
@@ -81,6 +82,8 @@ pub(crate) enum Action {
     Restart { proc: u64 },
     /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
     Proc { proc: u64, event: ProcEvent },
+    /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027).
+    Niri(niri_ipc::Event),
 }
 
 /// An open process (SPEC 9.3): a one-shot `run` source, an action with a callback, or a `lines` source. `child` is the pid
@@ -150,6 +153,8 @@ pub(crate) struct Sched {
     next_proc: u64,
     /// The channel the worker threads post their events to.
     tx: Sender<(u64, ProcEvent)>,
+    /// The niri service of the run (ADR 0027).
+    pub(crate) niri: Niri,
 }
 
 impl Sched {
@@ -182,6 +187,7 @@ impl Sched {
             procs: HashMap::new(),
             next_proc: 0,
             tx,
+            niri: Niri::new(None).0,
         }
     }
 
@@ -374,13 +380,33 @@ pub struct Runtime<'a> {
     /// The panics of the callbacks of `time.after` and `proc.spawn`: each aborts its callback only (ADR 0009), and is
     /// reported by the caller.
     panics: Vec<Panic>,
+    /// The signals that changed at a flush and have not been taken yet by the UI (see `take_changed`).
+    changed: Vec<NodeId>,
 }
 
 impl<'a> Runtime<'a> {
-    /// A runtime of `program` with `clock`. The top-level lets of the program are set (their panics are returned).
+    /// A runtime of `program` with `clock`, and no service backend. The top-level lets of the program are set (their panics
+    /// are returned).
     pub fn new(program: &'a Program, out: &'a mut dyn Write, clock: Clock) -> Result<Self, Panic> {
+        Self::with_niri(program, out, clock, None)
+    }
+
+    /// A runtime with the fake niri `fake` (`--fake niri=FILE`), or the real backend, which is not there yet (ADR 0027). The
+    /// scripted events of the fake are scheduled on the loop's clock.
+    pub fn with_niri(
+        program: &'a Program,
+        out: &'a mut dyn Write,
+        clock: Clock,
+        fake: Option<FakeNiri>,
+    ) -> Result<Self, Panic> {
         let events = EventLoop::try_new().expect("the event loop starts");
-        let sched = Rc::new(RefCell::new(Sched::new(clock, events.handle())));
+        let mut sched = Sched::new(clock, events.handle());
+        let (niri, scripted) = Niri::new(fake);
+        sched.niri = niri;
+        for event in scripted {
+            sched.schedule(event.after_ms, Action::Niri(event.event));
+        }
+        let sched = Rc::new(RefCell::new(sched));
         let session = Session::new(program, out, Rc::clone(&sched))?;
         Ok(Runtime {
             program,
@@ -388,12 +414,34 @@ impl<'a> Runtime<'a> {
             sched,
             events,
             panics: Vec::new(),
+            changed: Vec::new(),
         })
+    }
+
+    /// The signals that changed since the last call, in the order of the flushes (SPEC 10.4). The UI settles its tree from
+    /// them; `Tree::settle` takes them before it flushes.
+    pub fn take_changed(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Runs the loop until nothing is pending, as `run_main` does after `main` (the UI calls it to show scripted events).
+    pub fn run_pending(&mut self) {
+        self.run_loop();
+    }
+
+    /// The panics of the callbacks run since the last call.
+    pub fn take_panics(&mut self) -> Vec<Panic> {
+        std::mem::take(&mut self.panics)
     }
 
     /// The session of the interpreter, which the UI and the runtime use to make and read signals.
     pub fn session(&mut self) -> &mut Session<'a> {
         &mut self.session
+    }
+
+    /// The session, for the reads that need no `&mut`.
+    pub fn session_ref(&self) -> &Session<'a> {
+        &self.session
     }
 
     /// Calls `main`, then runs the loop until nothing is pending (SPEC 7). A panic of `main` is returned and ends the run.
@@ -409,7 +457,8 @@ impl<'a> Runtime<'a> {
     fn run_loop(&mut self) {
         while self.wait() {
             self.handle_ready();
-            self.session.flush();
+            let changed = self.session.flush();
+            self.changed.extend(changed);
         }
     }
 
@@ -462,7 +511,16 @@ impl<'a> Runtime<'a> {
                 }
                 Action::Restart { proc } => self.sched.borrow_mut().launch(proc),
                 Action::Proc { proc, event } => self.proc_event(proc, event),
+                Action::Niri(event) => self.niri_event(event),
             }
+        }
+    }
+
+    /// An event of the niri service (ADR 0027): applied to its state, and the sources that read it are written again.
+    fn niri_event(&mut self, event: niri_ipc::Event) {
+        let applied = self.sched.borrow_mut().niri.apply(event);
+        if applied {
+            self.session.refresh_niri();
         }
     }
 
@@ -545,8 +603,14 @@ impl Drop for Runtime<'_> {
 
 /// Runs `main` of `program` on a runtime with `clock`, and writes the program's output to `out` (`kachel run`). Returns the
 /// panics of the callbacks; a panic of `main` is the error.
-pub fn run_program(program: &Program, main: FnId, out: &mut dyn Write, clock: Clock) -> Result<Vec<Panic>, Panic> {
-    let mut runtime = Runtime::new(program, out, clock)?;
+pub fn run_program(
+    program: &Program,
+    main: FnId,
+    out: &mut dyn Write,
+    clock: Clock,
+    fake: Option<FakeNiri>,
+) -> Result<Vec<Panic>, Panic> {
+    let mut runtime = Runtime::with_niri(program, out, clock, fake)?;
     runtime.run_main(main)
 }
 
@@ -564,6 +628,7 @@ mod tests {
             enums: Vec::new(),
             tests: Vec::new(),
             components: Vec::new(),
+            sources: Vec::new(),
         }
     }
 
