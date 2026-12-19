@@ -741,7 +741,9 @@ impl<'s, 'a> Tree<'s, 'a> {
         }
     }
 
-    /// A component panicked: its tree is replaced by an error node (ADR 0023). Its own signals stay until it is destroyed.
+    /// A component panicked: its tree is replaced by an error node (ADR 0023). The bindings, memos and regions that the
+    /// scope owns go with its tree, so that none of them writes a signal of a destroyed child. Its cells (its props and its
+    /// `state`) stay until it is destroyed.
     fn fail(&mut self, scope: usize, panic: Panic) {
         if !self.scopes[scope].alive {
             return;
@@ -749,6 +751,14 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.panics.push(panic.clone());
         let old = self.scopes[scope].root;
         self.destroy(old);
+        let data = &mut self.scopes[scope];
+        data.declared.retain(|declared| !declared.2);
+        let mut cells: Vec<NodeId> = data.props.iter().map(|(_, id)| *id).collect();
+        cells.extend(data.declared.iter().map(|declared| declared.1));
+        let owned = std::mem::take(&mut data.owned);
+        let (kept, gone): (Vec<NodeId>, Vec<NodeId>) = owned.into_iter().partition(|id| cells.contains(id));
+        data.owned = kept;
+        self.release(&gone);
         let at = format!("{}:{}:{}", panic.file, panic.span.start.line, panic.span.start.col);
         let root = self.alloc(Entry::Error {
             component: self.scopes[scope].component.clone(),
@@ -1245,5 +1255,74 @@ end
         assert_eq!(before, after, "both keys are kept, so both items keep their cells");
         // Two bindings ran when the tree was built; after the change only the binding of the changed item ran again.
         assert_eq!(String::from_utf8(out).expect("utf-8"), "label\nlabel\nlabel\n");
+    }
+
+    /// A parent whose `Text` fails when `n` is 2, and whose child takes its prop `v` from `n` through `trace`, which prints.
+    const FAILING_PROGRAM: &str = r#"fn trace(v: int): int
+  print("trace")
+  v
+end
+
+fn bad(v: int): string
+  if v == 2 then panic("two") else show(v) end
+end
+
+component Child({v = 0})
+  Text { text = show(v) }
+end
+
+component Host()
+  state n = 0
+  Column {
+    Child { v = trace(n) },
+    Text { text = bad(n) },
+  }
+end
+"#;
+
+    /// A writer that keeps what the program prints, readable while the runtime holds it.
+    struct Shared(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+    impl std::io::Write for Shared {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failed_scope_releases_the_bindings_of_its_children() {
+        let dir = std::env::temp_dir().join(format!("kachel-failed-scope-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        std::fs::write(&file, FAILING_PROGRAM).expect("the program is written");
+        let analysis = analyze(&[Arg {
+            display: "main.kl".into(),
+            path: file,
+        }])
+        .expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = kachel_ir::lower(&analysis);
+        let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
+        let clock = Clock::Fake(Fake {
+            start: 0,
+            until: 60_000,
+            zone: None,
+        });
+        let printed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut sink = Shared(std::rc::Rc::clone(&printed));
+        let mut runtime = Runtime::new(&program, &mut sink, clock).expect("a runtime");
+        let mut tree = Tree::new(&mut runtime, &program);
+        tree.build_root(host, Vec::new());
+        tree.set_state("Host", "n", "2").expect("the state is set");
+        assert_eq!(tree.panics.len(), 1, "the change makes the bar of Host fail");
+        let before = printed.borrow().len();
+        tree.set_state("Host", "n", "3").expect("the state is set again");
+        assert_eq!(printed.borrow().len(), before, "the binding of the failed scope's child does not run again");
+        assert_eq!(tree.panics.len(), 1, "no further panic");
     }
 }

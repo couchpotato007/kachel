@@ -45,6 +45,9 @@ records the details it left open. Tickets #21 (reactive props and children) and 
    imported package: `E0201` for an unknown package name, `E0217` for a name that is not a component of it, `E0208` for
    one that is not `pub`. The export lists each component's props with whether each has a default.
 - Text sizes below 1px are laid out and painted at 1px: the text layout needs a line height above zero.
+- A failing scope releases the bindings, memos and regions it owns with its tree; its props and `state` cells stay until it
+  is destroyed.
+
 ## Consequences
 - New codes: `E0112`, `E0113` (parser), `E0508` (run time). Each has a registry entry and a golden test.
 - `E0307`'s explain text now says `Row`, `Column` and `Box` take children.

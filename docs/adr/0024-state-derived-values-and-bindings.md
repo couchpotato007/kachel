@@ -27,8 +27,8 @@ to date, the rules a program must follow, and the JSON that `kachel render` show
    before. The signals a branch or item makes are released with it.
    A released cell is a tombstone: it keeps its last value, reads return it untracked, writes to it are ignored, and it
    is not live. A timer or a prop binding may still reach it.
-6. **Failures.** A failing binding replaces the component that owns it by an error node (ADR 0023). Its signals stay
-   until the component is destroyed.
+6. **Failures.** A failing binding replaces the component that owns it by an error node (ADR 0023). Its cells stay
+   until the component is destroyed; its bindings, memos and regions are released with its tree (ADR 0023).
 7. **JSON schema of a state.** A `state` whose type has no variable and satisfies `serde` has the JSON shape of its
    type (the mapping of ADR 0020). `kachel render --state PATH.NAME=JSON` decodes the value with it (E0006), sets the
    state of the instance at PATH (E0007 when there is none, the root being named by its component), and then the tree
