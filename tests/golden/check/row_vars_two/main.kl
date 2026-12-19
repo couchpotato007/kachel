@@ -1,0 +1,8 @@
+fn sum2(a, b)
+  a.x + b.y
+end
+
+pub fn main()
+  let f: int = sum2
+  print(f)
+end

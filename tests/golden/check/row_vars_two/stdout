@@ -1,0 +1,2 @@
+main.kl:6:16: error[E0301]: expected int, found fn({x: a | r}, {y: a | r2}) -> a where num a
+  label at 6:10: int expected because of this annotation
