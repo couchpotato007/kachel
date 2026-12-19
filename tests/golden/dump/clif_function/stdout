@@ -1,0 +1,88 @@
+; function fib
+function u0:5(i64, i64) -> i64 tail {
+    sig0 = (i64, i32) system_v
+    sig1 = (i64, i64) -> i64 tail
+    sig2 = (i64, i32) system_v
+    sig3 = (i64, i32) system_v
+    sig4 = (i64, i64) -> i64 tail
+    sig5 = (i64, i32) system_v
+    sig6 = (i64, i32) system_v
+    fn0 = u0:0 sig0
+    fn1 = colocated u0:5 sig1
+    fn2 = u0:1 sig2
+    fn3 = u0:0 sig3
+    fn4 = colocated u0:5 sig4
+    fn5 = u0:1 sig5
+    fn6 = u0:0 sig6
+
+block0(v0: i64, v1: i64):
+    v4 -> v1
+    v5 -> v1
+    v15 -> v1
+    v2 = iconst.i64 2
+    v3 = icmp slt v1, v2  ; v2 = 2
+    brif v3, block1, block2
+
+block1:
+    return v4
+
+block2:
+    jump block3
+
+block3:
+    v6 = iconst.i64 1
+    v7, v8 = ssub_overflow.i64 v5, v6  ; v6 = 1
+    brif v8, block4, block5
+
+block4 cold:
+    v9 = iconst.i32 0
+    call fn0(v0, v9)  ; v9 = 0
+    v10 = iconst.i64 0
+    return v10  ; v10 = 0
+
+block5:
+    v11 = call fn1(v0, v7)
+    v12 = load.i8 notrap aligned v0
+    brif v12, block6, block7
+
+block6 cold:
+    v13 = iconst.i32 4
+    call fn2(v0, v13)  ; v13 = 4
+    v14 = iconst.i64 0
+    return v14  ; v14 = 0
+
+block7:
+    v16 = iconst.i64 2
+    v17, v18 = ssub_overflow.i64 v15, v16  ; v16 = 2
+    brif v18, block8, block9
+
+block8 cold:
+    v19 = iconst.i32 1
+    call fn3(v0, v19)  ; v19 = 1
+    v20 = iconst.i64 0
+    return v20  ; v20 = 0
+
+block9:
+    v21 = call fn4(v0, v17)
+    v22 = load.i8 notrap aligned v0
+    brif v22, block10, block11
+
+block10 cold:
+    v23 = iconst.i32 5
+    call fn5(v0, v23)  ; v23 = 5
+    v24 = iconst.i64 0
+    return v24  ; v24 = 0
+
+block11:
+    v25, v26 = sadd_overflow.i64 v11, v21
+    brif v26, block12, block13
+
+block12 cold:
+    v27 = iconst.i32 2
+    call fn6(v0, v27)  ; v27 = 2
+    v28 = iconst.i64 0
+    return v28  ; v28 = 0
+
+block13:
+    return v25
+}

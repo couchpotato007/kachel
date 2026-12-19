@@ -17,7 +17,7 @@ use std::time::Instant;
 
 mod inspect;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,6 +27,7 @@ fn main() -> ExitCode {
         Some("render") => render_command(&args[1..]),
         Some("test") => test_command(&args[1..]),
         Some("annotate") => annotate(&args[1..]),
+        Some("dump") => dump_command(&args[1..]),
         Some("explain") => explain(&args[1..]),
         Some("query") => query_command(&args[1..]),
         Some("inspect") => inspect::inspect_command(&args[1..]),
@@ -1732,6 +1733,127 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
             })
             .collect()
     })
+}
+
+/// The stages `kachel dump --stage=STAGE` knows; `mono` and `low` come with M3-12 and M3-17 (E0019 until then).
+const DUMP_STAGES: &str = "clif";
+
+/// `kachel dump --stage=STAGE [--function NAME] [--json] PATH` (SPEC 11.3, ADR 0041): the IR of the program at one stage.
+/// `clif` is the Cranelift IR of each function the JIT compiles from `main`, in compile order. The text is per function, a
+/// line `; function NAME` and then the IR, a blank line between functions; the JSON is one line with a `functions` array.
+fn dump_command(args: &[String]) -> ExitCode {
+    let mut json = false;
+    let mut stage = None;
+    let mut function = None;
+    let mut paths = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--json" => json = true,
+            "--function" => match rest.next() {
+                Some(name) => function = Some(name.clone()),
+                None => return usage_error(),
+            },
+            flag if flag.starts_with("--stage=") => stage = Some(flag["--stage=".len()..].to_string()),
+            flag if flag.starts_with("--") => return usage_error(),
+            path => paths.push(path),
+        }
+    }
+    let [path] = paths.as_slice() else {
+        return usage_error();
+    };
+    let path = *path;
+
+    let mut report = Report {
+        diagnostics: Vec::new(),
+        files_checked: 0,
+    };
+    match stage.as_deref() {
+        Some("clif") => {}
+        Some(name @ ("mono" | "low")) => {
+            let message = format!("stage `{name}` is not available yet; the stages are: {DUMP_STAGES}");
+            report.diagnostics.push(driver_error("E0019", message, path));
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+        Some(name) => {
+            let message = format!("unknown stage `{name}`; the stages are: {DUMP_STAGES}");
+            report.diagnostics.push(driver_error("E0019", message, path));
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+        None => {
+            let message = format!("missing `--stage`; the stages are: {DUMP_STAGES}");
+            report.diagnostics.push(driver_error("E0019", message, path));
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+    }
+
+    let mut analysis = match analyse(&[path], &mut report) {
+        Ok(analysis) => analysis,
+        Err(code) => return code,
+    };
+    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    report.files_checked = analysis.files_checked;
+    if report.has_errors() {
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
+    // The JIT compiles the program on a thread with a large stack, as `run` does.
+    let compiled = on_big_stack(move || {
+        let program = lower(&analysis);
+        program.main?;
+        Some(kachel_jit::dump_clif(&program))
+    });
+    let functions = match compiled {
+        None => {
+            report.diagnostics.push(missing_main(path));
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+        Some(Ok(functions)) => functions,
+        Some(Err(unsupported)) => {
+            report.diagnostics.push(jit_unsupported(unsupported));
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+    };
+    let functions = match function {
+        None => functions,
+        Some(name) => {
+            let kept: Vec<_> = functions.iter().filter(|f| f.name == name).cloned().collect();
+            if kept.is_empty() {
+                let mut names: Vec<&str> = Vec::new();
+                for f in &functions {
+                    if !names.contains(&f.name.as_str()) {
+                        names.push(&f.name);
+                    }
+                }
+                let message = format!(
+                    "no compiled function named `{name}`; the compiled functions are: {}",
+                    names.join(", ")
+                );
+                report.diagnostics.push(driver_error("E0020", message, path));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+            kept
+        }
+    };
+
+    if json {
+        let entries: Vec<serde_json::Value> = functions
+            .iter()
+            .map(|f| serde_json::json!({"name": f.name, "clif": f.clif}))
+            .collect();
+        let value = serde_json::json!({"stage": "clif", "functions": entries});
+        println!("{}", serde_json::to_string(&value).expect("the dump is JSON"));
+    } else {
+        let text: Vec<String> = functions.iter().map(|f| format!("; function {}\n{}", f.name, f.clif)).collect();
+        print!("{}", text.join("\n"));
+    }
+    ExitCode::SUCCESS
 }
 
 fn explain(args: &[String]) -> ExitCode {
