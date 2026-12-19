@@ -635,6 +635,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         cons: Vec::new(),
         level: 0,
         diags: Vec::new(),
+        ambiguous: Vec::new(),
         top: HashMap::new(),
         imports: input.imports.clone(),
         exports: input.exports,
@@ -685,6 +686,11 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
             }
             c.check_test(f, test);
         }
+    }
+    // E0317 is reported only when the package has no other error (ADR 0015 point 7). Warnings do not count.
+    if !c.diags.iter().any(|d| d.severity == Severity::Error) {
+        let ambiguous = std::mem::take(&mut c.ambiguous);
+        c.diags.extend(ambiguous);
     }
     let init_order: Vec<usize> = c.order_inits().into_iter().map(|i| input.base + i).collect();
     let types = c
@@ -968,6 +974,8 @@ struct Checker<'a> {
     /// The current level.
     level: u32,
     diags: Vec<Diagnostic>,
+    /// The E0317 diagnostics found so far. They are reported only if the package has no error (ADR 0015).
+    ambiguous: Vec<Diagnostic>,
     /// Top-level names of the package (one namespace over all files).
     top: HashMap<String, Top>,
     /// The imports of each file, in source order.
@@ -1790,11 +1798,7 @@ impl<'a> Checker<'a> {
                     self.check_fn(i, f);
                     if is_main(f) {
                         self.default_nums_from(before);
-                        // A failed unification leaves its variables unbound; an ambiguity found after another
-                        // error would be a consequence of it, so it is only reported when there is no other error.
-                        if self.diags.is_empty() {
-                            self.check_ambiguous(before, name_span(items[i]));
-                        }
+                        self.check_ambiguous(before, name_span(items[i]));
                     }
                 }
                 Item::Let(l) => self.check_let(i, l),
@@ -1896,10 +1900,7 @@ impl<'a> Checker<'a> {
         self.level = 0;
         self.scopes.clear();
         self.default_nums_from(before);
-        // As for `main`: an ambiguity after another error would be a consequence of it.
-        if self.diags.is_empty() {
-            self.check_ambiguous(before, test.name_span.clone());
-        }
+        self.check_ambiguous(before, test.name_span.clone());
     }
 
     /// E0202 for a test whose name is already the name of an earlier test of the package (possibly in another
@@ -4824,6 +4825,13 @@ impl<'a> Checker<'a> {
     /// E0317: after `main` is checked, a variable that still carries a constraint and is not quantified by a
     /// scheme has no type. `fallback` is where the error points when every constraint comes from a scheme.
     fn check_ambiguous(&mut self, start: usize, fallback: Range<usize>) {
+        let before = self.diags.len();
+        self.report_ambiguous(start, fallback);
+        let found = self.diags.split_off(before);
+        self.ambiguous.extend(found);
+    }
+
+    fn report_ambiguous(&mut self, start: usize, fallback: Range<usize>) {
         for v in start..self.subst.len() {
             if self.subst[v].is_some()
                 || self.cons[v].is_empty()

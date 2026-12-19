@@ -1,0 +1,5 @@
+main.kl:5:5: warning[W0001]: unreachable match arm
+  label at 5:5: no value reaches this arm
+main.kl:10:9: error[E0317]: cannot infer the type here: a where eq a
+  label at 10:9: no type is known for this expression
+  note: add an annotation

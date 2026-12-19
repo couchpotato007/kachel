@@ -1,0 +1,11 @@
+fn helper()
+  let a = 1
+  match a
+    _ => 1
+    1 => 2
+  end
+end
+
+pub fn main()
+  print(None == None)
+end

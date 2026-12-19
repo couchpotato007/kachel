@@ -1,0 +1,6 @@
+pub fn main()
+  print(None == None)
+end
+fn helper(): int
+  "x"
+end
