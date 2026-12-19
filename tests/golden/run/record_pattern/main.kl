@@ -1,0 +1,9 @@
+pub fn main()
+  let p = {x = 1.0, y = 2.0, name = "pt"}
+  let {x, y = yy} = p
+  print(x + yy)
+  let {name} = p
+  print(name)
+  let {name = n, x = _} = p
+  print(n)
+end

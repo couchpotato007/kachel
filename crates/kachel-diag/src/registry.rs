@@ -670,6 +670,81 @@ Corrected: write the value itself, or give the tuple a second item.
 ",
     },
     CodeInfo {
+        code: "E0312",
+        title: "record has no field",
+        explain: "\
+E0312: `{y: float} has no field `x``
+
+A record has the fields it was built with. Reading `p.x` or updating `{p with x = v}` needs the field
+`x`, and a record type without it cannot get it. The message names the record type. The labels show
+where the record was built.
+
+Wrong: the record is built with `y` only, so `p.x` has no field to read.
+
+    pub fn main()
+      let p = {y = 1.0}
+      print(p.x)
+    end
+
+Corrected: build the record with the field.
+
+    pub fn main()
+      let p = {x = 1.0, y = 2.0}
+      print(p.x)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0313",
+        title: "duplicate field",
+        explain: "\
+E0313: duplicate field `x` in a record literal
+
+A label appears at most once in a record literal, a record type, a record update or a record pattern.
+The label of the first occurrence is shown.
+
+Wrong: `x` is given twice.
+
+    pub fn main()
+      let p = {x = 1, x = 2}
+      print(p)
+    end
+
+Corrected: give each field once.
+
+    pub fn main()
+      let p = {x = 2}
+      print(p)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0314",
+        title: "update changes a field type",
+        explain: "\
+E0314: update changes the type of `x` from float to string
+
+A record update keeps the type of the record, so each updated field keeps its type. The new value must
+have the type of the field it replaces. The labels show where the field got its type.
+
+Wrong: `x` is a float, and the update gives it a string.
+
+    pub fn main()
+      let p = {x = 1.0, y = 2.0}
+      let q = {p with x = \"s\"}
+      print(q)
+    end
+
+Corrected: give the field a float.
+
+    pub fn main()
+      let p = {x = 1.0, y = 2.0}
+      let q = {p with x = 2.0}
+      print(q)
+    end
+",
+    },
+    CodeInfo {
         code: "E0206",
         title: "cannot assign to a captured variable",
         explain: "\

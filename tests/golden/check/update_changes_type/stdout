@@ -1,0 +1,2 @@
+main.kl:3:23: error[E0314]: update changes the type of `x` from float to string
+  label at 2:12: float because of this field

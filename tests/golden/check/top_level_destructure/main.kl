@@ -1,0 +1,5 @@
+let (a, b) = (1, 2)
+
+pub fn main()
+  print(a)
+end

@@ -1,0 +1,18 @@
+import "std/math"
+
+fn norm(p)
+  math.sqrt(p.x * p.x + p.y * p.y)
+end
+
+fn make(x: float): {x: float, y: float}
+  {x = x, y = 0.0}
+end
+
+pub fn main()
+  print(norm({x = 3.0, y = 4.0, label = "p"}))
+  print(norm({y = 4.0, x = 3.0}))
+  let p = make(2.0)
+  print(p.x + p.y)
+  print({x = 1.0, y = 2.0, name = "q"})
+  print(make(5.0))
+end

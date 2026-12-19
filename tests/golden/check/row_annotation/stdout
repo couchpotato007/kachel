@@ -1,0 +1,1 @@
+main.kl:1:22: error[E0101]: row variables in annotations are not supported yet

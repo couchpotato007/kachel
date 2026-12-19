@@ -700,12 +700,10 @@ impl<'a> Checker<'a> {
                     match &l.pattern {
                         Pattern::Bind { name, .. } => self.declare(i, name),
                         Pattern::Wild { .. } => {}
-                        other => self.error(
-                            "E0101",
-                            "a top-level `let` binds one name: destructuring is not supported yet".into(),
-                            other.span(),
-                            vec![],
-                        ),
+                        // The parser rejects a destructuring top-level `let` (E0101).
+                        Pattern::Tuple { .. } | Pattern::Record { .. } => {
+                            unreachable!("the parser rejects a destructuring top-level let")
+                        }
                     }
                 }
             }
@@ -965,8 +963,16 @@ impl<'a> Checker<'a> {
                     };
                     match pattern {
                         Pattern::Bind { name, id } => {
+                            // A value without variables to generalise keeps its own type, which still
+                            // points at where the value was built (origin labels, SPEC 6.2).
                             let scheme = if is_value(value) {
-                                Some(self.generalize(&bound))
+                                let s = self.generalize(&bound);
+                                if s.vars.is_empty() {
+                                    self.demote(&bound);
+                                    None
+                                } else {
+                                    Some(s)
+                                }
                             } else {
                                 self.demote(&bound);
                                 None

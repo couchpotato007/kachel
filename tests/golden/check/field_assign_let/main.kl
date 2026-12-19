@@ -1,0 +1,5 @@
+pub fn main()
+  let p = {x = 1.0}
+  p.x = 2.0
+  print(p)
+end

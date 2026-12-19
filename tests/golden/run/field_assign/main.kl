@@ -1,0 +1,10 @@
+pub fn main()
+  var p = {x = 1.0, y = 2.0}
+  p.x = 5.0
+  p.y += 0.5
+  print(p)
+  let q = p
+  p.x -= 1.0
+  print(q)
+  print(p)
+end

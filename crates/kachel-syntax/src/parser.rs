@@ -248,6 +248,13 @@ impl<'a> Parser<'a> {
     fn let_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<LetItem> {
         let start = self.bump().span.start;
         let pattern = self.pattern()?;
+        if matches!(pattern, Pattern::Tuple { .. } | Pattern::Record { .. }) {
+            return Err(SyntaxError {
+                code: "E0101",
+                message: "a top-level `let` binds one name: destructuring is not supported yet".into(),
+                span: pattern.span(),
+            });
+        }
         let ty = self.opt_type()?;
         self.expect_punct("=")?;
         let value = self.expr()?;

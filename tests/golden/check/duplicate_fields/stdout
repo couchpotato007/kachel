@@ -1,0 +1,6 @@
+main.kl:1:18: error[E0313]: duplicate field `x` in a record type
+  label at 1:10: first given here
+main.kl:6:19: error[E0313]: duplicate field `x` in a record literal
+  label at 6:12: first given here
+main.kl:7:11: error[E0313]: duplicate field `y` in a record pattern
+  label at 7:8: first given here

@@ -1,0 +1,1 @@
+main.kl:1:5: error[E0101]: a top-level `let` binds one name: destructuring is not supported yet

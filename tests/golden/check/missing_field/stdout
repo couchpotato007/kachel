@@ -1,0 +1,2 @@
+main.kl:7:14: error[E0312]: {y: float} has no field `x`
+  label at 6:11: {y: float} because of this record
