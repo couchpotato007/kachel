@@ -2,7 +2,7 @@
 //! schema the checker recorded for the call, and reports the JSON path of the first mismatch.
 
 use crate::interp::{Key, Value};
-use crate::{JsonSchema, JsonShape, Program};
+use crate::{Component, JsonSchema, JsonShape, Program};
 use indexmap::IndexMap;
 use serde_json::{Map, Number, Value as Json};
 use std::rc::Rc;
@@ -69,7 +69,13 @@ fn to_json(program: &Program, v: &Value) -> Json {
         Value::Function(_) | Value::Closure(_) | Value::Builtin(_) | Value::Range(..) | Value::Regex(_) => {
             unreachable!("sema rejects functions, ranges and regexes for serde")
         }
+        Value::Element(_) => unreachable!("sema rejects elements for serde"),
     }
+}
+
+/// The JSON value of a value of a `serde` type, as `encode` prints it (used by the scene JSON of `kachel render`).
+pub fn to_json_value(program: &Program, v: &Value) -> Json {
+    to_json(program, v)
 }
 
 fn tagged(name: String, payload: Json) -> Json {
@@ -105,6 +111,42 @@ pub fn decode(program: &Program, schema: &JsonSchema, text: &str) -> Value {
         tag,
         payload: Rc::from(vec![payload]),
     }
+}
+
+/// The props of a component decoded from the JSON text of `kachel render --props` (SPEC 10.1, ADR 0020): one entry
+/// per prop, in declaration order. A prop that is left out has `None` if it has a default (the caller computes it);
+/// any other missing prop, invalid JSON, or a value of the wrong shape is an error, with the JSON path (E0006).
+pub fn decode_props(program: &Program, component: &Component, text: &str) -> Result<Vec<(Rc<str>, Option<Value>)>, String> {
+    let Some(schema) = &component.schema else {
+        return Err(format!("the props of `{}` cannot be decoded from JSON", component.name));
+    };
+    let json: Json = serde_json::from_str(text).map_err(|e| {
+        let full = e.to_string();
+        let reason = full.rsplit_once(" at line").map_or(full.as_str(), |(reason, _)| reason);
+        format!("$: invalid JSON at line {} column {}: {reason}", e.line(), e.column())
+    })?;
+    let Json::Object(object) = &json else {
+        return Err(mismatch("$", "object", &json));
+    };
+    let JsonShape::Record(fields) = &schema.root else {
+        unreachable!("the schema of a component's props is a record");
+    };
+    let decoder = Decoder::new(program, schema);
+    let mut out = Vec::with_capacity(component.props.len());
+    for prop in &component.props {
+        let shape = fields
+            .iter()
+            .find(|(label, _)| label.as_str() == &*prop.name)
+            .map(|(_, shape)| shape)
+            .expect("the schema has every prop of the component");
+        let value = match object.get(&*prop.name) {
+            Some(x) => Some(decoder.value(shape, x, &format!("$.{}", prop.name))?),
+            None if prop.default.is_some() => None,
+            None => return Err(format!("$: missing field {}", prop.name)),
+        };
+        out.push((prop.name.clone(), value));
+    }
+    Ok(out)
 }
 
 /// The enum index and the tag of a variant of a prelude enum.

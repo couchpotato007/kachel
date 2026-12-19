@@ -11,9 +11,9 @@ type PResult<T> = Result<T, SyntaxError>;
 /// Keywords that open a block closed by `end` (counted while skipping during recovery). `while` and
 /// `for` are not listed: their block is opened by `do`. `fn` is listed, except for function types (see
 /// `is_fn_type_at`).
-const OPENERS: &[&str] = &["fn", "if", "do", "match", "enum"];
+const OPENERS: &[&str] = &["fn", "if", "do", "match", "enum", "component"];
 /// Keywords that start an item.
-const ITEM_STARTS: &[&str] = &["fn", "let", "pub", "local", "import", "type", "enum", "test"];
+const ITEM_STARTS: &[&str] = &["fn", "component", "let", "pub", "local", "import", "type", "enum", "test"];
 
 /// Parses one file whose node ids start at `first_id`. Returns the next free id.
 pub(crate) fn parse(src: &str, first_id: u32) -> (File, Vec<SyntaxError>, u32) {
@@ -287,6 +287,8 @@ impl<'a> Parser<'a> {
         };
         if self.at_kw("fn") {
             self.fn_item(vis, vis_span).map(Item::Fn)
+        } else if self.at_kw("component") {
+            self.component_item(vis, vis_span).map(Item::Fn)
         } else if self.at_kw("let") {
             self.let_item(vis, vis_span).map(Item::Let)
         } else if self.at_kw("enum") {
@@ -327,6 +329,101 @@ impl<'a> Parser<'a> {
             sig_end,
             body,
             span: start..end.end,
+            component: None,
+        })
+    }
+
+    /// `component Name({props}: type) block end` (SPEC 4, 10.1). The props become one parameter, `<props>`, and the
+    /// body starts with a `let` that binds each prop by name. The result is an `Element`.
+    fn component_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<FnItem> {
+        let start = self.bump().span.start;
+        self.open += 1;
+        let name = self.ident()?;
+        self.expect_punct("(")?;
+        let mut props = Vec::new();
+        let mut props_ty = None;
+        if self.at_punct("{") {
+            self.bump();
+            while !self.at_punct("}") {
+                let prop = self.ident()?;
+                let default = if self.at_punct("=") {
+                    self.bump();
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                props.push(PropDecl { name: prop, default });
+                if self.at_punct(",") {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            self.expect_punct("}")?;
+            props_ty = self.opt_type()?;
+        }
+        self.expect_punct(")")?;
+        let params_end = self.prev_end;
+        let head = start..params_end;
+        let saved = (self.in_fn, self.loop_depth);
+        self.in_fn = true;
+        self.loop_depth = 0;
+        let mut body = self.block()?;
+        (self.in_fn, self.loop_depth) = saved;
+        if !props.is_empty() {
+            let fields = props
+                .iter()
+                .map(|p| FieldPattern {
+                    name: p.name.clone(),
+                    pattern: Pattern::Bind {
+                        name: p.name.clone(),
+                        id: self.id(),
+                    },
+                })
+                .collect();
+            let value = Expr {
+                id: self.id(),
+                span: head.clone(),
+                kind: ExprKind::Name(COMPONENT_PARAM.to_string()),
+            };
+            body.stmts.insert(
+                0,
+                Stmt::Let {
+                    pattern: Pattern::Record {
+                        fields,
+                        span: head.clone(),
+                    },
+                    ty: None,
+                    value,
+                    span: head.clone(),
+                },
+            );
+        }
+        let end = self.expect_kw("end")?;
+        self.open -= 1;
+        let param = Param {
+            name: Ident {
+                name: COMPONENT_PARAM.to_string(),
+                span: head.clone(),
+            },
+            ty: props_ty,
+            id: self.id(),
+        };
+        Ok(FnItem {
+            vis,
+            vis_span,
+            name,
+            params: vec![param],
+            params_end,
+            ret: Some(TypeExpr {
+                kind: TypeKind::Element,
+                span: head.clone(),
+            }),
+            where_clause: Vec::new(),
+            sig_end: params_end,
+            body,
+            span: start..end.end,
+            component: Some(ComponentSpec { props }),
         })
     }
 
@@ -556,6 +653,7 @@ impl<'a> Parser<'a> {
                     "Duration" => Some(TypeKind::Duration),
                     "Color" => Some(TypeKind::Color),
                     "Regex" => Some(TypeKind::Regex),
+                    "Element" => Some(TypeKind::Element),
                     _ => None,
                 };
                 if let (Some(kind), false) = (unit_type, matches!(self.kind_at(1), Kind::Punct("."))) {
@@ -1320,6 +1418,12 @@ impl<'a> Parser<'a> {
                 ExprKind::Str(vec![StrPart::Text(unescape(self.piece_text(&tok.span)))])
             }
             Kind::StrOpen => self.interpolated_string()?,
+            Kind::Ident if self.upper_at(0) && matches!(self.kind_at(1), Kind::Punct("{")) => {
+                let name = self.ident()?;
+                self.bump();
+                let entries = self.element_entries()?;
+                ExprKind::Element { name, entries }
+            }
             Kind::Ident => {
                 self.bump();
                 ExprKind::Name(self.text(&tok.span).to_string())
@@ -1446,6 +1550,38 @@ impl<'a> Parser<'a> {
             base: Box::new(base),
             fields,
         })
+    }
+
+    /// The entries of an element, up to and including the closing `}` (SPEC 10.1). A property is `name = value`; any
+    /// other entry is a child. `if`, `for` and `match` entries are not parsed yet (M2 ticket #20).
+    fn element_entries(&mut self) -> PResult<Vec<ElementEntry>> {
+        let mut entries = Vec::new();
+        while !self.at_punct("}") {
+            if matches!(self.kind(), Kind::Ident) && matches!(self.kind_at(1), Kind::Punct("=")) {
+                let name = self.ident()?;
+                self.bump();
+                let value = self.expr()?;
+                entries.push(ElementEntry::Prop(FieldInit { name, value }));
+            } else if matches!(self.kind(), Kind::Ident) && matches!(self.kind_at(1), Kind::Punct("," | "}")) {
+                let name = self.ident()?;
+                let id = self.id();
+                let expr = Expr {
+                    id,
+                    span: name.span.clone(),
+                    kind: ExprKind::Name(name.name.clone()),
+                };
+                entries.push(ElementEntry::Bare(expr));
+            } else {
+                entries.push(ElementEntry::Child(self.expr()?));
+            }
+            if self.at_punct(",") {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        self.expect_punct("}")?;
+        Ok(entries)
     }
 
     /// The fields of a record, up to and including the closing `}`. A field is `name = value` or

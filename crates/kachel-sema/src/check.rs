@@ -7,7 +7,7 @@ use crate::exhaust::{self, Pat, Sig, BOOL};
 use crate::load::SourceFile;
 use crate::nodes::{visit_item, visit_test, Node};
 use crate::types::Ty;
-use crate::{Annotation, Builtin, ItemText, JsonEnum, JsonSchema, JsonShape, Model, Res, Texts};
+use crate::{Annotation, Builtin, ElementRef, ItemText, JsonEnum, JsonSchema, JsonShape, Model, Res, Texts};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_syntax::ast::*;
 use std::collections::HashMap;
@@ -281,10 +281,10 @@ impl Constraint {
 fn scalar_holds(constraint: Constraint, t: &Ty) -> bool {
     match constraint {
         Constraint::Num => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration),
-        Constraint::Eq => true,
+        Constraint::Eq => !matches!(t, Ty::Element),
         Constraint::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Str | Ty::Bool),
-        Constraint::Hash => !matches!(t, Ty::Float | Ty::Length),
-        Constraint::Serde => true,
+        Constraint::Hash => !matches!(t, Ty::Float | Ty::Length | Ty::Element),
+        Constraint::Serde => !matches!(t, Ty::Element),
         Constraint::Conv => matches!(t, Ty::Int | Ty::Length | Ty::Duration),
     }
 }
@@ -404,6 +404,7 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
         TypeKind::Duration => Ty::Duration,
         TypeKind::Color => Ty::Color,
         TypeKind::Regex => Ty::Regex,
+        TypeKind::Element => Ty::Element,
         TypeKind::Bool => Ty::Bool,
         TypeKind::String => Ty::Str,
         TypeKind::Unit => Ty::Unit,
@@ -463,7 +464,7 @@ fn has_var(t: &Ty) -> bool {
         Ty::Alias { args, ty, .. } => args.iter().any(has_var) || has_var(ty),
         Ty::Array(item) => has_var(item),
         Ty::Map(k, v) => has_var(k) || has_var(v),
-        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Regex | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range => {
+        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Regex | Ty::Element | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range => {
             false
         }
     }
@@ -734,6 +735,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         }
     }
     let json = c.json_schemas();
+    let components = c.component_schemas();
     // E0317 is reported only when the package has no other error (ADR 0015 point 7). Warnings do not count.
     if !c.diags.iter().any(|d| d.severity == Severity::Error) {
         let ambiguous = std::mem::take(&mut c.ambiguous);
@@ -755,6 +757,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         init_order,
         texts,
         json,
+        components,
     };
     PackageOut {
         diags: c.diags,
@@ -1007,6 +1010,15 @@ impl RefFinder<'_> {
                     }
                     self.expr(&arm.body);
                     self.scopes.pop();
+                }
+            }
+            ExprKind::Element { name, entries } => {
+                self.name(&name.name);
+                for entry in entries {
+                    match entry {
+                        ElementEntry::Prop(field) => self.expr(&field.value),
+                        ElementEntry::Bare(expr) | ElementEntry::Child(expr) => self.expr(expr),
+                    }
                 }
             }
         }
@@ -1841,6 +1853,11 @@ impl<'a> Checker<'a> {
                     Item::Fn(f) => {
                         finder.scopes.push(f.params.iter().map(|p| p.name.name.clone()).collect());
                         finder.block(&f.body);
+                        for prop in f.component.iter().flat_map(|c| &c.props) {
+                            if let Some(default) = &prop.default {
+                                finder.expr(default);
+                            }
+                        }
                     }
                     Item::Let(l) => finder.expr(&l.value),
                     Item::Enum(_) | Item::Alias(_) => {}
@@ -1946,7 +1963,7 @@ impl<'a> Checker<'a> {
         let bindings = f
             .params
             .iter()
-            .zip(params)
+            .zip(params.clone())
             .map(|(p, t)| Local {
                 name: p.name.name.clone(),
                 id: p.id,
@@ -1968,6 +1985,9 @@ impl<'a> Checker<'a> {
             desc: "this body",
         };
         self.unify(&ret, &body, &body_reason);
+        if let Some(spec) = &f.component {
+            self.component_props(&params[0], spec, f.name.span.clone());
+        }
         self.scopes.clear();
         self.ret = None;
     }
@@ -2274,6 +2294,7 @@ impl<'a> Checker<'a> {
             ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms),
             ExprKind::Try { op_span, operand } => self.try_expr(op_span, operand),
             ExprKind::Lambda { params, ret, body } => self.lambda(params, ret.as_ref(), body),
+            ExprKind::Element { name, entries } => self.element(e, name, entries),
             ExprKind::While { cond, body } => {
                 let ct = self.expr(cond);
                 self.unify(
@@ -2292,6 +2313,228 @@ impl<'a> Checker<'a> {
         };
         self.types[e.id.0 as usize] = Some(ty.clone());
         ty
+    }
+
+    /// An element `Name { entries }` (SPEC 10.1). The name is `Text`, `Row` or a component of the package; a name
+    /// that is none of them is E0217 and its entries are only checked for their own types. Each property is checked
+    /// against the prop of the target (E0306 if there is none, or it is set twice); a required prop that is not set is
+    /// E0305; a child must be an `Element` (E0307 if the target takes no children). The value is an `Element`.
+    fn element(&mut self, e: &Expr, name: &Ident, entries: &[ElementEntry]) -> Ty {
+        let target = match self.top_in(self.cur_file, &name.name) {
+            Some(Top::Item(i)) => match &self.items[i] {
+                Item::Fn(f) if f.component.is_some() => Some(ElementRef::Component(self.base + i)),
+                _ => None,
+            },
+            Some(Top::Intrinsic(_)) => None,
+            None => match name.name.as_str() {
+                "Text" => Some(ElementRef::Text),
+                "Row" => Some(ElementRef::Row),
+                _ => None,
+            },
+        };
+        // The props of the target: name, type, and whether a default fills it in. A component's props are the
+        // fields of its props record; if that is not known yet (its component is inferred), it is unified later.
+        let mut open_props = None;
+        let mut expected: Vec<(String, Ty, bool)> = Vec::new();
+        let children_ok = match target {
+            Some(ElementRef::Text) => {
+                expected.push(("text".into(), Ty::Str, false));
+                expected.push(("color".into(), Ty::Color, true));
+                expected.push(("size".into(), Ty::Length, true));
+                false
+            }
+            Some(ElementRef::Row) => {
+                expected.push(("spacing".into(), Ty::Length, true));
+                expected.push(("padding".into(), Ty::Length, true));
+                true
+            }
+            Some(ElementRef::Component(global)) => {
+                let i = global - self.base;
+                let Ty::Fn(params, _) = self.item_use(i) else {
+                    unreachable!("a component has a function type");
+                };
+                let props_ty = params[0].clone();
+                let fields = match self.zonk(&props_ty) {
+                    Ty::Record(fields, _) => Some(fields),
+                    _ => None,
+                };
+                if fields.is_none() {
+                    open_props = Some(props_ty);
+                }
+                let spec = match &self.items[i] {
+                    Item::Fn(f) => f.component.clone().expect("a component has props"),
+                    _ => unreachable!("a component is a function item"),
+                };
+                for prop in &spec.props {
+                    let ty = match fields.as_ref().and_then(|fs| fs.iter().find(|(l, _)| *l == prop.name.name)) {
+                        Some((_, t)) => t.clone(),
+                        None => self.fresh(),
+                    };
+                    expected.push((prop.name.name.clone(), ty, prop.default.is_some()));
+                }
+                false
+            }
+            None => {
+                self.error(
+                    "E0217",
+                    format!("`{}` is not an element", name.name),
+                    name.span.clone(),
+                    vec![(name.span.clone(), "no built-in element or component of this name".into())],
+                );
+                false
+            }
+        };
+        let elem_name = name.name.clone();
+        let mut set = vec![false; expected.len()];
+        for entry in entries {
+            // A property: `name = value`, or a bare name that is a prop of the element (SPEC 10.1).
+            let prop = match entry {
+                ElementEntry::Prop(field) => Some((field.name.name.clone(), field.name.span.clone(), &field.value)),
+                ElementEntry::Bare(expr) => match &expr.kind {
+                    ExprKind::Name(n) if expected.iter().any(|(p, _, _)| p == n) => {
+                        Some((n.clone(), expr.span.clone(), expr))
+                    }
+                    _ => None,
+                },
+                ElementEntry::Child(_) => None,
+            };
+            if let Some((prop_name, prop_span, value)) = prop {
+                let found = expected.iter().position(|(n, _, _)| *n == prop_name);
+                match found {
+                    Some(k) if !set[k] && target.is_some() => {
+                        set[k] = true;
+                        let t = self.expr(value);
+                        let ty = expected[k].1.clone();
+                        self.unify(
+                            &ty,
+                            &t,
+                            &Reason {
+                                span: value.span.clone(),
+                                origin: None,
+                                desc: value_desc(value),
+                            },
+                        );
+                    }
+                    _ => {
+                        self.expr(value);
+                        if target.is_some() {
+                            let message = if found.is_some() {
+                                format!("prop `{prop_name}` is set twice")
+                            } else {
+                                format!("`{elem_name}` has no prop `{prop_name}`")
+                            };
+                            self.error(
+                                "E0306",
+                                message,
+                                prop_span.clone(),
+                                vec![(prop_span, "not a prop of this element".into())],
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
+            // A child: any other expression, or a bare name that is not a prop.
+            let child = match entry {
+                ElementEntry::Bare(child) | ElementEntry::Child(child) => child,
+                ElementEntry::Prop(_) => unreachable!("a property was handled above"),
+            };
+            let t = self.expr(child);
+            if target.is_none() {
+                continue;
+            }
+            if children_ok {
+                self.unify(
+                    &Ty::Element,
+                    &t,
+                    &Reason {
+                        span: child.span.clone(),
+                        origin: None,
+                        desc: value_desc(child),
+                    },
+                );
+            } else {
+                self.error(
+                    "E0307",
+                    format!("`{elem_name}` takes no children"),
+                    child.span.clone(),
+                    vec![(child.span.clone(), "a child is not allowed here".into())],
+                );
+            }
+        }
+        if target.is_some() {
+            for (k, (prop, _, has_default)) in expected.iter().enumerate() {
+                if !set[k] && !has_default {
+                    self.error(
+                        "E0305",
+                        format!("missing required prop `{prop}` of `{elem_name}`"),
+                        name.span.clone(),
+                        vec![(name.span.clone(), format!("`{prop}` has no default and is not set"))],
+                    );
+                }
+            }
+        }
+        if let Some(props_ty) = open_props {
+            // The component's props record is not known yet: it is the record of the props this element sets.
+            let fields = expected
+                .iter()
+                .zip(&set)
+                .filter(|(_, s)| **s)
+                .map(|((n, t, _), _)| (n.clone(), t.clone()))
+                .collect();
+            let closed = record_of(fields);
+            self.unify(
+                &props_ty,
+                &closed,
+                &Reason {
+                    span: e.span.clone(),
+                    origin: None,
+                    desc: "this element",
+                },
+            );
+        }
+        if let Some(target) = target {
+            self.res[e.id.0 as usize] = Some(Res::Element(target));
+        }
+        Ty::Element
+    }
+
+    /// The props of a component are the closed record its bindings describe (SPEC 10.1). Called after the body is
+    /// checked: the record is closed, and each default has the type of its prop. A default sees no local name.
+    fn component_props(&mut self, props_ty: &Ty, spec: &ComponentSpec, name_span: Range<usize>) {
+        let fields = match self.zonk(props_ty) {
+            Ty::Record(fields, _) => fields,
+            _ => Vec::new(),
+        };
+        self.unify(
+            props_ty,
+            &Ty::Record(fields.clone(), None),
+            &Reason {
+                span: name_span,
+                origin: None,
+                desc: "this component",
+            },
+        );
+        for prop in &spec.props {
+            let Some(default) = &prop.default else {
+                continue;
+            };
+            let saved = std::mem::take(&mut self.scopes);
+            let found = self.expr(default);
+            self.scopes = saved;
+            if let Some((_, ty)) = fields.iter().find(|(l, _)| *l == prop.name.name) {
+                let ty = ty.clone();
+                self.unify(
+                    &ty,
+                    &found,
+                    &Reason {
+                        span: default.span.clone(),
+                        origin: None,
+                        desc: value_desc(default),
+                    },
+                );
+            }
+        }
     }
 
     /// `fn(params) [: type] body end`: the parameters are fresh (or annotated) and the body sees the
@@ -3215,6 +3458,7 @@ impl<'a> Checker<'a> {
             Ty::Duration => "Duration".into(),
             Ty::Color => "Color".into(),
             Ty::Regex => "Regex".into(),
+            Ty::Element => "Element".into(),
             Ty::Str => "string".into(),
             Ty::Bool => "bool".into(),
             Ty::Unit => "()".into(),
@@ -4726,6 +4970,7 @@ impl<'a> Checker<'a> {
             | (Ty::Duration, Ty::Duration)
             | (Ty::Color, Ty::Color)
             | (Ty::Regex, Ty::Regex)
+            | (Ty::Element, Ty::Element)
             | (Ty::Str, Ty::Str)
             | (Ty::Bool, Ty::Bool)
             | (Ty::Unit, Ty::Unit) => Ok(()),
@@ -4901,7 +5146,7 @@ impl<'a> Checker<'a> {
             Ty::Fn(..) if need.constraint == Constraint::Serde => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
             // A regex has no constraint at all (ADR 0021): it is neither equal, ordered, hashed, numeric nor data.
-            Ty::Regex => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+            Ty::Regex | Ty::Element => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Str | Ty::Bool | Ty::Unit => {
                 if scalar_holds(need.constraint, &t) {
                     Ok(())
@@ -5043,6 +5288,43 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// The JSON schema of the props record of each component of the package, by global id (ADR 0020 mapping, used by
+    /// `kachel render --props`). A component with a prop that does not satisfy `serde` has none.
+    fn component_schemas(&mut self) -> HashMap<usize, JsonSchema> {
+        let mut out = HashMap::new();
+        let items = self.items;
+        for (i, item) in items.iter().enumerate() {
+            let Item::Fn(f) = item else {
+                continue;
+            };
+            if f.component.is_none() {
+                continue;
+            }
+            let Ty::Fn(params, _) = self.item_tys[i].clone() else {
+                continue;
+            };
+            let props = unalias(&self.zonk(&params[0]));
+            if has_var(&props) || !matches!(props, Ty::Record(_, None)) {
+                continue;
+            }
+            let need = Need {
+                constraint: Constraint::Serde,
+                from_scheme: false,
+                op: "component",
+                op_span: f.name.span.clone(),
+                at: f.name.span.clone(),
+            };
+            if self.constrain(&need, &props, &mut Vec::new()).is_err() {
+                continue;
+            }
+            let mut enums = Vec::new();
+            let mut memo = Vec::new();
+            let root = self.json_shape(&props, &mut enums, &mut memo);
+            out.insert(self.base + i, JsonSchema { root, enums });
+        }
+        out
+    }
+
     /// The JSON shape of a type that has no variable and satisfies `serde`. An enum is entered once per
     /// instance (`memo`), so a recursive enum refers to itself by index.
     fn json_shape(&mut self, t: &Ty, enums: &mut Vec<JsonEnum>, memo: &mut Vec<(usize, Vec<Ty>, usize)>) -> JsonShape {
@@ -5104,8 +5386,8 @@ impl<'a> Checker<'a> {
                 enums[index].variants = variants;
                 JsonShape::Enum(index)
             }
-            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Var(_) => {
-                unreachable!("serde rejects functions, ranges, regexes and variables")
+            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Element | Ty::Var(_) => {
+                unreachable!("serde rejects functions, ranges, regexes, elements and variables")
             }
         }
     }
@@ -5404,6 +5686,7 @@ impl<'a> Checker<'a> {
             Ty::Duration => "Duration".into(),
             Ty::Color => "Color".into(),
             Ty::Regex => "Regex".into(),
+            Ty::Element => "Element".into(),
             Ty::Str => "string".into(),
             Ty::Bool => "bool".into(),
             Ty::Unit => "()".into(),

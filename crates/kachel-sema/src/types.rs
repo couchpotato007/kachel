@@ -14,6 +14,8 @@ pub enum Ty {
     Color,
     /// `Regex`: a compiled regular expression (M2 ticket #23, ADR 0021). No constraint holds for it.
     Regex,
+    /// `Element`: the value of an element expression (SPEC 10.1). It is opaque: no constraint holds for it.
+    Element,
     Bool,
     Str,
     Unit,
@@ -46,6 +48,7 @@ impl fmt::Display for Ty {
             Ty::Duration => write!(f, "Duration"),
             Ty::Color => write!(f, "Color"),
             Ty::Regex => write!(f, "Regex"),
+            Ty::Element => write!(f, "Element"),
             Ty::Str => write!(f, "string"),
             Ty::Bool => write!(f, "bool"),
             Ty::Unit => write!(f, "()"),

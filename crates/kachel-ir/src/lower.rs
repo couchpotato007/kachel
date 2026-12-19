@@ -3,13 +3,22 @@
 //! a local of an enclosing frame that a lambda uses becomes a capture (a slot of the lambda's frame
 //! that is filled from the creating frame when the lambda is created).
 
-use crate::{Arm, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, PathStep, Program, Stmt, Value};
+use crate::{Arm, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, PathStep, Program, Prop, Stmt, Value};
 use std::rc::Rc;
 use kachel_diag::{span_of, Span};
-use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, Model, Res, Ty};
-use kachel_syntax::ast::{AssignOp, Arm as AArm, Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, LitValue, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp, Visibility};
+use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
+use kachel_syntax::ast::{AssignOp, Arm as AArm, Block, Expr as AExpr, ElementEntry, ExprKind as AKind, FnItem, Item, LetItem, LitValue, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp, Visibility};
 use std::collections::HashMap;
 use std::ops::Range;
+
+/// The props of each component by global item id, in declaration order: the label, and the function and type of the
+/// default if the prop has one (SPEC 10.1).
+type PropTable = HashMap<usize, Vec<(Rc<str>, Option<(FnId, Ty)>)>>;
+
+/// The defaults of the built-in props that are left out (SPEC 10.1, ADR 0022): `Text`'s color and size, `Row`'s
+/// spacing and padding.
+const TEXT_COLOR: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+const TEXT_SIZE: f64 = 14.0;
 
 /// Lowers the checked packages into one program. Functions are numbered by global item id: the items
 /// of the packages in order, then one function per intrinsic. Lambdas follow.
@@ -21,6 +30,7 @@ pub fn lower(analysis: &Analysis) -> Program {
         main: None,
         enums: Vec::new(),
         tests: Vec::new(),
+        components: Vec::new(),
     };
     for _ in 0..analysis.item_count {
         program.functions.push(placeholder(""));
@@ -42,8 +52,46 @@ pub fn lower(analysis: &Analysis) -> Program {
         }
     }
 
+    // Components (SPEC 10.1): each default is a function of its own. The functions are reserved here, so that an
+    // element can call the default whatever the order in which the packages are lowered.
+    let mut props: PropTable = HashMap::new();
+    for pkg in &analysis.packages {
+        let mut g = pkg.item_base;
+        for file in &pkg.files {
+            for item in &file.file.items {
+                if let Item::Fn(f) = item {
+                    if let Some(spec) = &f.component {
+                        let mut table = Vec::new();
+                        for prop in &spec.props {
+                            let default = prop.default.as_ref().map(|d| {
+                                let function = program.functions.len();
+                                program.functions.push(placeholder(&file.path));
+                                (function, pkg.model.types[d.id.0 as usize].clone())
+                            });
+                            table.push((label(&prop.name.name), default));
+                        }
+                        program.components.push(Component {
+                            name: f.name.name.clone(),
+                            function: g,
+                            props: table
+                                .iter()
+                                .map(|(name, default)| Prop {
+                                    name: name.clone(),
+                                    default: default.as_ref().map(|(function, _)| *function),
+                                })
+                                .collect(),
+                            schema: pkg.model.components.get(&g).cloned(),
+                        });
+                        props.insert(g, table);
+                    }
+                }
+                g += 1;
+            }
+        }
+    }
+
     for (index, pkg) in analysis.packages.iter().enumerate() {
-        lower_package(pkg, &global_of, &enums, &mut program);
+        lower_package(pkg, &global_of, &enums, &props, &mut program);
         if Some(index) == analysis.root {
             program.main = find_main(pkg);
         }
@@ -162,7 +210,7 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
     table
 }
 
-fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &EnumTable, program: &mut Program) {
+fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &EnumTable, props: &PropTable, program: &mut Program) {
     let mut g = pkg.item_base;
     for file in &pkg.files {
         for item in &file.file.items {
@@ -177,6 +225,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                 model: &pkg.model,
                 global_of,
                 enums,
+                props,
                 ctxs: vec![FrameCtx::default()],
                 functions: &mut program.functions,
             };
@@ -187,6 +236,28 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
             };
             function.name = qualified(&pkg.name, &function.name);
             program.functions[g] = function;
+            if let Item::Fn(f) = item {
+                if let Some(spec) = &f.component {
+                    for (prop, (_, default)) in spec.props.iter().zip(&props[&g]) {
+                        let (Some(value), Some((function, _))) = (&prop.default, default) else {
+                            continue;
+                        };
+                        let lowerer = Lowerer {
+                            path: &file.path,
+                            text: &file.text,
+                            model: &pkg.model,
+                            global_of,
+                            enums,
+                            props,
+                            ctxs: vec![FrameCtx::default()],
+                            functions: &mut program.functions,
+                        };
+                        let mut default_fn = lowerer.default_item(value);
+                        default_fn.name = qualified(&pkg.name, &format!("{}.{}", f.name.name, prop.name.name));
+                        program.functions[*function] = default_fn;
+                    }
+                }
+            }
             g += 1;
         }
     }
@@ -203,6 +274,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                 model: &pkg.model,
                 global_of,
                 enums,
+                props,
                 ctxs: vec![FrameCtx::default()],
                 functions: &mut program.functions,
             };
@@ -283,6 +355,8 @@ struct FrameCtx {
 }
 
 struct Lowerer<'a> {
+    /// The props of every component (SPEC 10.1).
+    props: &'a PropTable,
     /// The path of the file the item is in (reported in panics).
     path: &'a str,
     /// The text of that file, for spans.
@@ -322,6 +396,20 @@ impl<'a> Lowerer<'a> {
         let ctx = self.ctxs.pop().expect("one frame per test");
         Function {
             name: format!("test \"{}\"", test.name),
+            file: self.path.to_string(),
+            params: 0,
+            slots: ctx.next_slot,
+            captures: Vec::new(),
+            body,
+        }
+    }
+
+    /// The function of the default of a component prop: no parameters, and the value of the expression.
+    fn default_item(mut self, value: &AExpr) -> Function {
+        let body = self.expr(value);
+        let ctx = self.ctxs.pop().expect("one frame per default");
+        Function {
+            name: String::new(),
             file: self.path.to_string(),
             params: 0,
             slots: ctx.next_slot,
@@ -702,6 +790,76 @@ impl<'a> Lowerer<'a> {
         Arm { pat, guard, body }
     }
 
+    /// An element (SPEC 10.1). Each prop is the value given, else the built-in default, else a call of the default of a
+    /// component prop. The props are in label order, the order of a component's props record.
+    fn element(&mut self, e: &AExpr, entries: &[ElementEntry]) -> ExprKind {
+        let span = self.span(&e.span);
+        let target = self.model.res[e.id.0 as usize].clone();
+        // The names of the props of the target: a bare name is one of them, or else a child (sema decides the same).
+        let prop_names: Vec<String> = match &target {
+            Some(Res::Element(ElementRef::Text)) => ["text", "color", "size"].map(String::from).to_vec(),
+            Some(Res::Element(ElementRef::Row)) => ["spacing", "padding"].map(String::from).to_vec(),
+            Some(Res::Element(ElementRef::Component(global))) => {
+                self.props[global].iter().map(|(name, _)| name.to_string()).collect()
+            }
+            _ => Vec::new(),
+        };
+        let mut given: Vec<(Rc<str>, Expr)> = Vec::new();
+        let mut children = Vec::new();
+        for entry in entries {
+            match entry {
+                ElementEntry::Prop(field) => given.push((label(&field.name.name), self.expr(&field.value))),
+                ElementEntry::Bare(expr) => match &expr.kind {
+                    AKind::Name(name) if prop_names.contains(name) => given.push((label(name), self.expr(expr))),
+                    _ => children.push(self.expr(expr)),
+                },
+                ElementEntry::Child(child) => children.push(self.expr(child)),
+            }
+        }
+        let literal = |ty: Ty, kind: ExprKind| Expr {
+            ty,
+            span: span.clone(),
+            kind,
+        };
+        let (kind, mut props) = match target {
+            Some(Res::Element(ElementRef::Text)) => {
+                let defaults = [
+                    (label("text"), Ty::Str, None),
+                    (label("color"), Ty::Color, Some(ExprKind::Color(TEXT_COLOR))),
+                    (label("size"), Ty::Length, Some(ExprKind::Length(TEXT_SIZE))),
+                ];
+                (ElementKind::Text, builtin_props(&mut given, &defaults, &literal))
+            }
+            Some(Res::Element(ElementRef::Row)) => {
+                let defaults = [
+                    (label("spacing"), Ty::Length, Some(ExprKind::Length(0.0))),
+                    (label("padding"), Ty::Length, Some(ExprKind::Length(0.0))),
+                ];
+                (ElementKind::Row, builtin_props(&mut given, &defaults, &literal))
+            }
+            Some(Res::Element(ElementRef::Component(global))) => {
+                let table = self.props;
+                let mut props = Vec::new();
+                for (name, default) in &table[&global] {
+                    let value = match take_prop(&mut given, name) {
+                        Some(value) => value,
+                        None => {
+                            // Sema reports a required prop that is not set (E0305), so an unset prop has a default.
+                            let (function, ty) = default.clone().expect("an unset prop has a default");
+                            let callee = literal(Ty::Fn(Vec::new(), Box::new(ty.clone())), ExprKind::Function(function));
+                            literal(ty, ExprKind::Call { callee: Box::new(callee), args: Vec::new() })
+                        }
+                    };
+                    props.push((name.clone(), value));
+                }
+                (ElementKind::Component(global), props)
+            }
+            _ => unreachable!("sema resolves every element of a checked package"),
+        };
+        props.sort_by(|a, b| a.0.cmp(&b.0));
+        ExprKind::Element { kind, props, children }
+    }
+
     fn expr(&mut self, e: &AExpr) -> Expr {
         let ty = self.ty(e.id);
         let span = self.span(&e.span);
@@ -738,6 +896,7 @@ impl<'a> Lowerer<'a> {
                     body: Box::new(self.block(body)),
                 }
             }
+            AKind::Element { entries, .. } => self.element(e, entries),
             AKind::Record(fields) => ExprKind::Record(
                 fields
                     .iter()
@@ -766,6 +925,7 @@ impl<'a> Lowerer<'a> {
                     None => ExprKind::Function(g),
                 },
                 Some(Res::Builtin(b)) => ExprKind::Builtin(b),
+                Some(Res::Element(_)) => unreachable!("an element is not a name"),
                 // A payload-less variant is a value; one with a payload is its constructor function.
                 Some(Res::Variant { enum_id, tag }) => {
                     let idx = self.enums.index[&enum_id];
@@ -864,4 +1024,28 @@ impl<'a> Lowerer<'a> {
 struct PlaceStep {
     path: PathStep,
     ty: Ty,
+}
+
+/// Takes the value of the prop `name` out of the props that are given, if it is given.
+fn take_prop(given: &mut Vec<(Rc<str>, Expr)>, name: &str) -> Option<Expr> {
+    let at = given.iter().position(|(label, _)| &**label == name)?;
+    Some(given.remove(at).1)
+}
+
+/// The props of a built-in element: each prop is the value given, else its default literal. A prop without a default
+/// must be given; sema reports it otherwise.
+fn builtin_props(
+    given: &mut Vec<(Rc<str>, Expr)>,
+    defaults: &[(Rc<str>, Ty, Option<ExprKind>)],
+    literal: &dyn Fn(Ty, ExprKind) -> Expr,
+) -> Vec<(Rc<str>, Expr)> {
+    let mut props = Vec::new();
+    for (name, ty, default) in defaults {
+        let value = match take_prop(given, name) {
+            Some(value) => value,
+            None => literal(ty.clone(), default.clone().expect("sema reports a missing required prop (E0305)")),
+        };
+        props.push((name.clone(), value));
+    }
+    props
 }

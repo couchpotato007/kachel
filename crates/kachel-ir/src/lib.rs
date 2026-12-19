@@ -7,7 +7,8 @@ mod re;
 
 use std::rc::Rc;
 
-pub use interp::{run, Frame, Panic, Value};
+pub use interp::{run, ElementValue, Frame, Panic, Session, Value};
+pub use json::{decode_props, to_json_value};
 pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
@@ -32,6 +33,35 @@ pub struct Program {
     pub enums: Vec<EnumDef>,
     /// The `test` blocks of all packages, in package order, then file, then position (SPEC 11.1).
     pub tests: Vec<Test>,
+    /// The components of all packages, in global item order (SPEC 10.1). Their `function` is the global item id.
+    pub components: Vec<Component>,
+}
+
+/// A component (SPEC 10.1): its function takes the props record and returns the `Element` it builds.
+#[derive(Debug, Clone)]
+pub struct Component {
+    pub name: String,
+    /// The function of the component (its global item id).
+    pub function: FnId,
+    /// The props in declaration order.
+    pub props: Vec<Prop>,
+    /// The JSON schema of the props record (ADR 0020), if every prop satisfies `serde`.
+    pub schema: Option<JsonSchema>,
+}
+
+/// One prop of a component: its name and, if it is optional, the function that computes its default (no parameters).
+#[derive(Debug, Clone)]
+pub struct Prop {
+    pub name: Rc<str>,
+    pub default: Option<FnId>,
+}
+
+/// What an element builds (SPEC 10.1): a built-in, or a component by its function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementKind {
+    Text,
+    Row,
+    Component(FnId),
 }
 
 /// One `test` block: its name, its location, and the function that runs its body (no parameters).
@@ -189,6 +219,13 @@ pub enum ExprKind {
     Match {
         scrutinee: Box<Expr>,
         arms: Vec<Arm>,
+    },
+    /// An element (SPEC 10.1): its props, evaluated in order, and its children. A component's props are all its
+    /// props, sorted by label (the fields of its props record), with the defaults filled in by calls.
+    Element {
+        kind: ElementKind,
+        props: Vec<(Rc<str>, Expr)>,
+        children: Vec<Expr>,
     },
 }
 

@@ -29,6 +29,19 @@ pub enum Res {
     Builtin(Builtin),
     /// A variant of an enum: the global id of the enum and the tag (the declaration index) of the variant.
     Variant { enum_id: usize, tag: usize },
+    /// The element an element expression builds (SPEC 10.1).
+    Element(ElementRef),
+}
+
+/// The element of an element expression: a built-in, or a component by its global item id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementRef {
+    /// `Text` (SPEC 10.1, built-in).
+    Text,
+    /// `Row` (SPEC 10.1, built-in).
+    Row,
+    /// A component of the package, by global item id.
+    Component(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +128,9 @@ pub struct Model {
     pub texts: Texts,
     /// Per `json.decode` call (its node id): the schema of the type the call expects (ADR 0020).
     pub json: HashMap<NodeId, JsonSchema>,
+    /// Per component of the package (its global item id): the schema of its props record, if every prop satisfies
+    /// `serde` (SPEC 10.1, ADR 0020).
+    pub components: HashMap<usize, JsonSchema>,
 }
 
 /// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry

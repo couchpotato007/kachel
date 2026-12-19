@@ -1,7 +1,7 @@
 //! The tree-walking interpreter. Panics carry a stack: frame 0 is the function where the failing
 //! operation is, each following frame is a caller at the call expression, ending with `main`.
 
-use crate::{BinOp, Builtin, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
+use crate::{BinOp, Builtin, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
 use indexmap::IndexMap;
 use kachel_diag::Span;
 use kachel_std::{ArrayOp, MapOp, MathOp, StrOp};
@@ -46,6 +46,16 @@ pub enum Value {
     Map(Rc<IndexMap<Key, Value>>),
     /// A compiled regular expression (M2 ticket #23, ADR 0021). It has no constraint, so it is never a key.
     Regex(Rc<crate::re::Compiled>),
+    /// An element description (SPEC 10.1): evaluating an element does not run component bodies.
+    Element(Rc<ElementValue>),
+}
+
+/// An element description: what it builds, its props (by label) and its children, in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ElementValue {
+    pub kind: ElementKind,
+    pub props: Vec<(Rc<str>, Value)>,
+    pub children: Vec<Value>,
 }
 
 /// A map key: a value compared and hashed structurally. Sema allows only keys with `hash`, so a float or a
@@ -63,6 +73,7 @@ impl Hash for Key {
 
 fn hash_value<H: Hasher>(v: &Value, state: &mut H) {
     match v {
+        Value::Element(_) => unreachable!("sema rejects elements as keys"),
         Value::Int(n) => {
             0u8.hash(state);
             n.hash(state);
@@ -205,6 +216,34 @@ pub fn run(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), Pa
         stack: Vec::new(),
     };
     start(&mut machine, entry).map_err(shorten_overflow)
+}
+
+/// A program whose top-level lets are set, which the caller can call function by function (the runtime of
+/// `kachel render`, which runs component bodies to build a tree). Program output goes to `out`.
+pub struct Session<'a> {
+    machine: Machine<'a>,
+}
+
+impl<'a> Session<'a> {
+    /// Sets the top-level lets, in initialisation order.
+    pub fn new(program: &'a Program, out: &'a mut dyn Write) -> Result<Session<'a>, Panic> {
+        let mut machine = Machine {
+            program,
+            out,
+            globals: vec![None; program.global_count],
+            stack: Vec::new(),
+        };
+        for &(global, init) in &program.inits {
+            let value = machine.call(init, Vec::new(), None).map_err(into_panic)?;
+            machine.globals[global] = Some(value);
+        }
+        Ok(Session { machine })
+    }
+
+    /// Calls function `func` with `args`.
+    pub fn call(&mut self, func: FnId, args: Vec<Value>) -> Result<Value, Panic> {
+        self.machine.call(func, args, None).map_err(into_panic)
+    }
 }
 
 fn start(machine: &mut Machine, entry: FnId) -> Result<(), Panic> {
@@ -417,7 +456,28 @@ impl<'a> Machine<'a> {
             ExprKind::Match { .. } => self.eval_match(e, locals),
             ExprKind::JsonDecode { .. } => self.eval_json_decode(e, locals),
             ExprKind::Block { .. } => self.eval_block(e, locals),
+            ExprKind::Element { .. } => self.eval_element(e, locals),
         }
+    }
+
+    /// Evaluates `ExprKind::Element` into a description, called by `eval`. No component body runs here.
+    fn eval_element(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Element { kind, props, children } = &e.kind else {
+            unreachable!("`eval_element` is called for its kind only")
+        };
+        let mut values = Vec::with_capacity(props.len());
+        for (label, x) in props {
+            values.push((label.clone(), self.eval(x, locals)?));
+        }
+        let mut kids = Vec::with_capacity(children.len());
+        for x in children {
+            kids.push(self.eval(x, locals)?);
+        }
+        Ok(Value::Element(Rc::new(ElementValue {
+            kind: *kind,
+            props: values,
+            children: kids,
+        })))
     }
 
     /// Evaluates `ExprKind::Str`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1145,6 +1205,14 @@ impl<'a> Machine<'a> {
     /// quoted with `\n`, `\t`, `\\` and `\"` escaped; a record shows its fields in label order.
     fn show_nested(&self, v: &Value) -> String {
         match v {
+            Value::Element(element) => match element.kind {
+                ElementKind::Text => "<Element Text>".to_string(),
+                ElementKind::Row => "<Element Row>".to_string(),
+                ElementKind::Component(function) => {
+                    let name = self.program.components.iter().find(|c| c.function == function);
+                    format!("<Element {}>", name.map_or("?", |c| c.name.as_str()))
+                }
+            },
             Value::Int(n) => n.to_string(),
             Value::Float(x) => format!("{x:?}"),
             // Like a float, without the `.0` of a whole number of pixels.

@@ -122,6 +122,29 @@ pub struct FnItem {
     pub sig_end: usize,
     pub body: Block,
     pub span: Range<usize>,
+    /// Set for a `component` (SPEC 10.1). Its `body` then starts with a `let` that binds the props, and its
+    /// `params` is the one parameter `<props>` (see `COMPONENT_PARAM`), annotated with the props type if one is
+    /// written; `ret` is `Element`.
+    pub component: Option<ComponentSpec>,
+}
+
+/// The name of the one parameter of a component: the record of its props. It is not a valid identifier, so
+/// no written name can refer to it.
+pub const COMPONENT_PARAM: &str = "<props>";
+
+/// The props of a component (SPEC 10.1): `component Name({a, b = expr}: type)`. The props are fields of the record
+/// the component is called with; a prop with a default is optional.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComponentSpec {
+    /// The props in declaration order.
+    pub props: Vec<PropDecl>,
+}
+
+/// One prop of a component: its name and, if it is optional, its default expression.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PropDecl {
+    pub name: Ident,
+    pub default: Option<Expr>,
 }
 
 /// One constraint of a `where` clause: `ord a` (SPEC 4). `class` is the constraint name, `var` the type
@@ -170,6 +193,8 @@ pub enum TypeKind {
     Color,
     /// `Regex`: a compiled regular expression, from `std/re` (M2 ticket #23).
     Regex,
+    /// `Element`: the value of an element expression (SPEC 10.1).
+    Element,
     Bool,
     String,
     Unit,
@@ -415,6 +440,22 @@ pub enum ExprKind {
         ret: Option<TypeExpr>,
         body: Block,
     },
+    /// `Name { entries }`: an element (SPEC 10.1), of type `Element`. The name is a built-in element or a component of
+    /// the package.
+    Element {
+        name: Ident,
+        entries: Vec<ElementEntry>,
+    },
+}
+
+/// One entry of an element (SPEC 10.1). `name = value` is a property. A bare name is a property `name = name` if the
+/// element has a prop of that name, else a child: the name is an expression of type `Element` (sema decides). Any
+/// other expression is a child.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ElementEntry {
+    Prop(FieldInit),
+    Bare(Expr),
+    Child(Expr),
 }
 
 /// One arm of a `match`: `pattern [if guard] => body`. The arm's bindings are in scope in the guard and the body.

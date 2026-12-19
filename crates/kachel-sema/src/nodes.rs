@@ -2,7 +2,7 @@
 //! every `var` name, parents before children. Top-level `let` patterns are not visited: the item names are
 //! handled by the callers, since they are items and not local bindings.
 
-use kachel_syntax::ast::{Arm, Block, Expr, ExprKind, Item, Param, Pattern, Stmt, StrPart, TestItem};
+use kachel_syntax::ast::{Arm, Block, ElementEntry, Expr, ExprKind, Item, Param, Pattern, Stmt, StrPart, TestItem};
 use kachel_syntax::ast::{Ident, NodeId};
 
 /// One node of a walk.
@@ -24,6 +24,11 @@ pub(crate) fn visit_item<'a>(item: &'a Item, f: &mut NodeVisitor<'_, 'a>) {
                 visit_param(p, f);
             }
             visit_block(&func.body, f);
+            for prop in func.component.iter().flat_map(|c| &c.props) {
+                if let Some(default) = &prop.default {
+                    visit_expr(default, f);
+                }
+            }
         }
         Item::Let(l) => visit_expr(&l.value, f),
         Item::Enum(_) | Item::Alias(_) => {}
@@ -177,6 +182,14 @@ fn visit_expr<'a>(e: &'a Expr, f: &mut NodeVisitor<'_, 'a>) {
                 visit_param(p, f);
             }
             visit_block(body, f);
+        }
+        ExprKind::Element { entries, .. } => {
+            for entry in entries {
+                match entry {
+                    ElementEntry::Prop(field) => visit_expr(&field.value, f),
+                    ElementEntry::Bare(expr) | ElementEntry::Child(expr) => visit_expr(expr, f),
+                }
+            }
         }
     }
 }
