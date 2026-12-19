@@ -6,6 +6,9 @@ use tiny_skia::{Color as SkColor, FillRule, Paint, PathBuilder, Pixmap, Rect, Tr
 
 use crate::FONT_FAMILY;
 
+/// The smallest font size that is laid out and painted, in logical pixels: a text of size 0 has no line (ADR 0023).
+pub const MIN_TEXT_SIZE: f32 = 1.0;
+
 /// The height of a line of text, for a font size, in logical pixels (ADR 0022).
 pub fn line_height(size: f32) -> f32 {
     size * 1.25
@@ -13,6 +16,7 @@ pub fn line_height(size: f32) -> f32 {
 
 /// The width and height of one line of `text` at `size`, in logical pixels. Text is never wrapped.
 pub fn text_size(fs: &mut FontSystem, text: &str, size: f32) -> (f32, f32) {
+    let size = size.max(MIN_TEXT_SIZE);
     let mut buffer = Buffer::new(fs, Metrics::new(size, line_height(size)));
     let mut buffer = buffer.borrow_with(fs);
     buffer.set_size(None, None);
@@ -54,6 +58,7 @@ impl<'a> Painter<'a> {
 
     /// Draws one line of `text` with its top left corner at (`x`, `y`), in logical pixels, in `color` (straight RGBA).
     pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, color: [u8; 4]) {
+        let size = size.max(MIN_TEXT_SIZE);
         let scale = self.scale;
         let Painter {
             fs, cache, pixmap, ..

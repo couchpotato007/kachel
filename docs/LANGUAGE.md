@@ -848,7 +848,7 @@ end
 
 | Element | Props (default) | Children |
 |---|---|---|
-| `Text` | `text: string` (required), `color = #ffffff`, `size = 14px` | none |
+| `Text` | `text: string` (required), `color = #ffffff`, `size = 14px` (≥ 1px) | none |
 | `Row` | `spacing = 0px`, `padding = 0px`, `align = Center` | any |
 | `Column` | `spacing = 0px`, `padding = 0px`, `align = Start` | any |
 | `Box` | `padding = 0px`, `background = #00000000`, `radius = 0px`, `align = Start` | any, stacked, no spacing |
@@ -943,7 +943,7 @@ recorded with `--fake-log FILE`, one JSON line each, such as `{"FocusWorkspace":
 `import "kachel/shell"` opens surfaces (SPEC 10.6, ADR 0030). `Anchor` is a prelude enum: `Top` or `Bottom`.
 - `shell.Options = {output: string, anchor: Anchor, height: Length}`.
 - `shell.bar(opts, root: Element): ()`: an action; a bar as wide as the output and `height` tall, its root built in a
-  scope of its own. An output that niri does not list gives `W0007` and no bar. Not in a binding (`E0510`).
+  scope of its own. An output that niri does not list gives `W0007`, a height below 1px `W0009`; neither opens a bar. Not in a binding (`E0510`).
 - `shell.each_output(f: fn(niri.Output) -> ()): ()`: calls `f` for each output and again when one appears; the surfaces
   opened for an output close when it disappears.
 - An open surface keeps the run alive; a finite run needs `--fake time=FILE` with `until`. Without a Wayland display

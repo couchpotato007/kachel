@@ -2245,6 +2245,23 @@ Wrong: a subdirectory of the project cannot be read by the user who runs `kachel
 Corrected: make the directory readable, or move it out of the project.
 ",
     },
+    CodeInfo {
+        code: "W0009",
+        title: "shell.bar with a height below 1px",
+        explain: "\
+W0009: shell.bar with a height below 1px
+
+A bar is a surface that is `height` logical pixels tall, and a surface needs at least one pixel. When the height of
+`shell.bar` is below 1px (zero or negative), no bar is opened, and the warning names the height. The run goes on, and
+the exit code is not changed; a run without any other surface ends at once.
+
+Wrong: the bar has no height.
+
+    shell.bar({output = \"DP-1\", anchor = Top, height = 0px}, Bar {})
+
+Corrected: give the bar a height of at least 1px, such as `height = 30px`.
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

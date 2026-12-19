@@ -670,6 +670,12 @@ fn render_command(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    if size.0 == 0 || size.1 == 0 {
+        let message = format!("`--size` needs two positive numbers, found {}x{}", size.0, size.1);
+        report.diagnostics.push(driver_error("E0010", message, &path));
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
     let run = advance.is_some();
     let target = path.clone();
     let outcome = on_big_stack(move || {
@@ -784,11 +790,10 @@ fn find_component(pkg: &kachel_sema::CheckedPackage, name: &str) -> Option<usize
     None
 }
 
-/// `WxH` in logical pixels, both positive.
+/// `WxH` in logical pixels. Zero is parsed here and refused by `render_command` (E0010).
 fn parse_size(text: &str) -> Option<(u32, u32)> {
     let (w, h) = text.split_once('x')?;
-    let (w, h) = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
-    (w > 0 && h > 0).then_some((w, h))
+    Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
 }
 
 /// A driver diagnostic (E00xx) for the file or argument `file`.

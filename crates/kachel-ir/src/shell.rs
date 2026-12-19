@@ -78,10 +78,14 @@ impl Surfaces {
 }
 
 impl Sched {
-    /// `shell.bar`: asks for a surface on `output`, `height` logical pixels tall and anchored to `anchor`. An output that niri
-    /// does not list gives W0007 and no surface; without a UI to take surfaces it gives E0016 (W0008 before ADR 0032). Returns
-    /// whether it was queued.
+    /// `shell.bar`: asks for a surface on `output`, `height` logical pixels tall and anchored to `anchor`. A height below
+    /// 1px gives W0009 and no surface, and so does an output that niri does not list (W0007). Without a UI to take surfaces
+    /// it gives E0016 (W0008 before ADR 0032). Returns whether it was queued.
     pub(crate) fn open_surface(&mut self, output: &str, anchor: Anchor, height: f64, root: Rc<ElementValue>) -> bool {
+        if height < 1.0 {
+            eprintln!("warning[W0009]: shell.bar: height {height}px is less than 1px; the bar is not opened");
+            return false;
+        }
         self.niri_start();
         let Some((width, _height, scale)) = self.niri.output_geometry(output) else {
             let known = self.niri.output_names().join(", ");
