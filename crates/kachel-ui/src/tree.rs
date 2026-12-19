@@ -564,6 +564,10 @@ impl<'s, 'a> Tree<'s, 'a> {
             match self.child(child, scope) {
                 Ok(idx) => children.push(idx),
                 Err(panic) => {
+                    // The children built so far are destroyed with what they own; the rest is released below.
+                    for built in children {
+                        self.destroy(built);
+                    }
                     self.release_since(mark);
                     return Err(panic);
                 }
@@ -1330,5 +1334,52 @@ end
         tree.set_state("Host", "n", "3").expect("the state is set again");
         assert_eq!(printed.borrow().len(), before, "the binding of the failed scope's child does not run again");
         assert_eq!(tree.panics.len(), 1, "no further panic");
+    }
+
+    /// A `for` whose group has two children: the first is built, the second fails when its prop is computed.
+    const FAILING_GROUP_PROGRAM: &str = r#"fn boom(v: int): string
+  if v == 2 then panic("boom") else show(v) end
+end
+
+component Good()
+  Text { text = "good" }
+end
+
+component Host()
+  Column {
+    for n in [2] key n do
+      Good {},
+      Text { text = boom(n) },
+    end,
+  }
+end
+"#;
+
+    #[test]
+    fn a_group_whose_later_child_fails_destroys_the_children_it_built() {
+        let dir = std::env::temp_dir().join(format!("kachel-failed-group-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        std::fs::write(&file, FAILING_GROUP_PROGRAM).expect("the program is written");
+        let analysis = analyze(&[Arg {
+            display: "main.kl".into(),
+            path: file,
+        }])
+        .expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = kachel_ir::lower(&analysis);
+        let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
+        let clock = Clock::Fake(Fake {
+            start: 0,
+            until: 60_000,
+            zone: None,
+        });
+        let mut out: Vec<u8> = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
+        let mut tree = Tree::new(&mut runtime, &program);
+        tree.build_root(host, Vec::new());
+        assert_eq!(tree.panics.len(), 1, "the group fails once");
+        let live = tree.scopes.iter().filter(|scope| scope.alive).count();
+        assert_eq!(live, 1, "only Host is alive: the Good built before the failure is destroyed");
     }
 }

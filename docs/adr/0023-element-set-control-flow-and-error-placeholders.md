@@ -47,6 +47,7 @@ records the details it left open. Tickets #21 (reactive props and children) and 
 - Text sizes below 1px are laid out and painted at 1px: the text layout needs a line height above zero.
 - A failing scope releases the bindings, memos and regions it owns with its tree; its props and `state` cells stay until it
   is destroyed.
+- A group whose later child fails destroys the children it built before that child.
 
 ## Consequences
 - New codes: `E0112`, `E0113` (parser), `E0508` (run time). Each has a registry entry and a golden test.
