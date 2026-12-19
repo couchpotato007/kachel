@@ -1,0 +1,4 @@
+main.kl:3:16: error[E0206]: cannot assign to `x`: closures capture by value
+  label at 3:16: assigned inside a closure
+  label at 2:7: `x` is declared with let here
+  note: a closure gets a copy of `x`; return the new value instead

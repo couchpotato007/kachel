@@ -2395,14 +2395,17 @@ impl<'a> Checker<'a> {
         let target_ty = match self.lookup_local(&name.name) {
             Some(local) => {
                 self.res[id.0 as usize] = Some(Res::Local(local.id));
-                if self.is_captured(&name.name) && local.mutable {
+                // A captured `let` gets the same E0206 as a captured `var` (ADR 0011): replacing the `let`
+                // with a `var` would only lead to this error.
+                if self.is_captured(&name.name) && (local.mutable || local.let_kw.is_some()) {
+                    let keyword = if local.mutable { "var" } else { "let" };
                     self.push(
                         "E0206",
                         format!("cannot assign to `{}`: closures capture by value", name.name),
                         name.span.clone(),
                         vec![
                             (name.span.clone(), "assigned inside a closure".into()),
-                            (local.decl.clone(), format!("`{}` is declared with var here", name.name)),
+                            (local.decl.clone(), format!("`{}` is declared with {keyword} here", name.name)),
                         ],
                         vec![format!("a closure gets a copy of `{}`; return the new value instead", name.name)],
                         vec![],
