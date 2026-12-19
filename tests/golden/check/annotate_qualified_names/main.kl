@@ -1,0 +1,7 @@
+import "geo"
+
+fn wrap(p) geo.Dot(p) end
+
+pub fn main()
+  print(wrap(1.0))
+end

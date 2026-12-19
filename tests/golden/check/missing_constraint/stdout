@@ -1,0 +1,4 @@
+main.kl:2:6: error[E0319]: a needs `ord` here
+  label at 2:8: ord required by this >
+  label at 1:12: `a` is declared here without `ord`
+  fix: add `where ord a`

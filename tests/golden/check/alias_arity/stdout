@@ -1,0 +1,2 @@
+main.kl:3:13: error[E0315]: wrong number of type arguments for `Pair`: expected 1, found 0
+  label at 3:13: 1 argument expected

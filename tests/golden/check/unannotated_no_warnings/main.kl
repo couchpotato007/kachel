@@ -1,0 +1,11 @@
+-- No annotations at all: nothing is reported, and no warning either (SPEC 6.2).
+fn add(a, b) a + b end
+
+fn pick(xs, first)
+  if first then xs else xs end
+end
+
+pub fn main()
+  print(add(1, 2))
+  print(pick("a", true))
+end

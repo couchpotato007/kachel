@@ -1,0 +1,19 @@
+type Point = {x: float, y: float}
+
+fn add(a, b) a + b end
+
+fn norm(p) p.x * p.x + p.y * p.y end
+
+pub fn pick(a, b) if a > b then a else b end end
+
+fn pair(x, y: int) (x, y) end
+
+fn with_ann(p: Point, q) p.x + q end
+
+pub fn main()
+  print(add(1, 2))
+  print(norm({x = 1.0, y = 2.0}))
+  print(pick(1, 2))
+  print(pair("a", 1))
+  print(with_ann({x = 1.0, y = 2.0}, 0.5))
+end

@@ -1,0 +1,11 @@
+import "geo"
+
+type P = geo.Hidden
+
+fn size(p: P): int
+  1
+end
+
+pub fn main()
+  print(size(1))
+end

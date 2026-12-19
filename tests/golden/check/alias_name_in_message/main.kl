@@ -1,0 +1,12 @@
+type Point = {x: float, y: float}
+type Wrap[a] = Option[a]
+
+fn norm(p: Point): float
+  p.x
+end
+
+pub fn main()
+  print(norm(1))
+  let w: Wrap[int] = Some("s")
+  print(w)
+end

@@ -1,0 +1,7 @@
+fn max2(a: a, b: a): a where eq a
+  if a > b then a else b end
+end
+
+pub fn main()
+  print(max2(1, 2))
+end

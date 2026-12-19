@@ -1,0 +1,4 @@
+main.kl:3:10: insert ": float"
+main.kl:3:11: insert ": geo.Shape"
+main.kl:5:14: insert ": ()"
+would annotate 2 functions in 1 files

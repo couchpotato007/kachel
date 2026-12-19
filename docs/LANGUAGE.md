@@ -713,3 +713,124 @@ true
   tuple, record or variant;
 - a tuple as `(1, "a")`, a record as `{x = 1.0, y = 2.0}` with its fields in label order, a variant as `Some(1)` or
   `None`, and a function as `<fn>`.
+
+## Annotations, aliases and `kachel annotate`
+
+Every name that is introduced can carry a type: parameters, return types, `let`, `var` and lambda parameters.
+An annotation is checked when it is present and never required. A missing annotation is never a warning.
+`pub` functions should be annotated: the annotation is the contract that other packages read, and
+`kachel annotate --pub` writes the inferred one for you (see below).
+
+Types in annotations: `int`, `float`, `bool`, `string`, `()`, tuples `(int, string)`, records `{x: float, y: float}`,
+open records `{x: float | r}` (at least field `x`), functions `fn(int) -> int`, enums `Option[int]` and
+`shapes.Shape`, aliases, and lower-case type variables such as `a`.
+
+A function can constrain its type variables after the return type with `where`, using the constraints of
+the previous section:
+
+```kachel run
+type Point = {x: float, y: float}
+type Pair[a] = (a, a)
+
+fn norm2(p: Point): float
+  p.x * p.x + p.y * p.y
+end
+
+fn larger(a: a, b: a): a where ord a
+  if a > b then a else b end
+end
+
+fn x_of(p: {x: float | r}): float
+  p.x
+end
+
+fn wrap(n: int, x: a): string
+  if n == 0 then show(x) else wrap(n - 1, (x, n)) end
+end
+
+pub fn main()
+  let p: Point = {x = 3.0, y = 4.0}
+  print(norm2(p))
+  let pair: Pair[int] = (1, 2)
+  print(larger(3, 7))
+  print(x_of({x = 1.0, y = 2.0}))
+  print(wrap(1, "s"))
+end
+```
+
+```output
+25.0
+7
+1.0
+("s", 1)
+```
+
+A lower-case type variable in an annotation belongs to the top-level item that contains it. Inside that item it is
+rigid: it stands for any type, so the body may not use it as a particular type. The item is generalised over it.
+A function whose parameters and return type are all annotated has its declared type before inference, so it can
+call itself at another type (`wrap` above). Without the annotations `wrap` would be an infinite type.
+
+```kachel error=E0318
+fn first(x: a): a
+  1
+end
+```
+
+A rigid variable is not compared or added unless its `where` clause says so (`E0319`). The fix adds the
+constraint:
+
+```kachel error=E0319
+fn max2(a: a, b: a): a
+  if a > b then a else b end
+end
+```
+
+A local `let` with a lower-case variable in its annotation shares the variable with the item: the annotation
+`let f: fn(a) -> a` makes `f` rigid in its function. Annotate the function instead.
+
+**Aliases.** `type Name[params] = type` names a type. An alias is structural: `Point` and the record it stands for
+are the same type, and `pub type` makes it visible to other packages as `pkg.Point`. Messages print the alias name
+when the annotation wrote it, and the expanded type otherwise:
+
+```kachel error=E0301
+type Point = {x: float, y: float}
+
+fn norm(p: Point): float
+  p.x
+end
+
+pub fn main()
+  print(norm(1))
+end
+```
+
+An alias cannot refer to itself, directly or through other aliases (`E0216`). Recursive data is an enum:
+
+```kachel error=E0216
+type Chain = {value: int, next: Chain}
+```
+
+**`kachel annotate PATH [--pub] [--dry-run] [--json]`** inserts the inferred signature of every function that lacks
+a parameter or return annotation. Existing annotations stay as they are. Type variables are named `a`, `b`, ...,
+row variables `r`, `r2`, ..., and the new `where` clause follows the return type. A package with errors is not
+changed; `--pub` only annotates `pub` functions, and `--dry-run --json` lists the edits as JSON without writing:
+
+```sh
+kachel annotate --pub --dry-run --json shapes/
+```
+
+```kachel run
+fn add(a, b) a + b end
+
+pub fn twice(f, x) f(f(x)) end
+
+pub fn main()
+  print(add(1, 2))
+  print(twice(fn(n) n + 1 end, 1))
+end
+```
+
+```output
+3
+3
+```

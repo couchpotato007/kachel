@@ -1,0 +1,4 @@
+main.kl:2:5: error[E0318]: the annotation says `r` can be any set of fields, but this requires {y: a | r2}
+  label at 1:24: `r` is declared here
+main.kl:6:3: error[E0318]: the annotation says `r` can be any set of fields, but this requires {x: float}
+  label at 5:29: `r` is declared here

@@ -1,0 +1,3 @@
+main.kl:3:14: error[E0208]: `Hidden` is not pub
+  label at geo/geo.kl:2:6: `Hidden` is declared here
+  fix: write pub before the declaration
