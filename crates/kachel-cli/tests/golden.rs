@@ -6,7 +6,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 const GOLDEN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
 
@@ -50,14 +51,12 @@ fn collect_cases(dir: &Path, cases: &mut Vec<PathBuf>) {
     }
 }
 
-fn run_case(dir: &Path) -> Actual {
-    let cmd = fs::read_to_string(dir.join("cmd"))
-        .unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
-    let args: Vec<&str> = cmd.split_whitespace().collect();
+/// A `kachel` command for a case: its arguments, run in the case directory with the variables of its `env` file.
+fn case_command(dir: &Path, args: &[String]) -> Command {
     // A case never reaches the niri of the developer's session: without a socket the niri service has no backend (W0002).
     // A case may name its own variables in an `env` file, one `NAME=VALUE` per line (for example a socket that does not exist).
     let mut command = Command::new(env!("CARGO_BIN_EXE_kachel"));
-    command.args(&args).env_remove("NIRI_SOCKET").current_dir(dir);
+    command.args(args).env_remove("NIRI_SOCKET").current_dir(dir);
     if let Ok(env) = fs::read_to_string(dir.join("env")) {
         for line in env.lines().filter(|line| !line.trim().is_empty()) {
             let (name, value) = line
@@ -66,9 +65,80 @@ fn run_case(dir: &Path) -> Actual {
             command.env(name, value);
         }
     }
-    let output = command
-        .output()
-        .expect("kachel runs");
+    command
+}
+
+/// Kills the shell of an `inspect` case when it goes out of scope, also when the case fails (ADR 0031).
+struct Shell(Child);
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The socket of the shell of an `inspect` case: a short path in the temporary directory (Unix socket paths are short).
+fn case_socket() -> PathBuf {
+    std::env::temp_dir().join(format!("kachel-golden-{}", std::process::id())).join("s.sock")
+}
+
+/// An `inspect` case (`steps` file, ADR 0031). `cmd` starts a shell with `{socket}` for its socket, in the background. The
+/// steps (one `kachel` argument line each, `{socket}` replaced) run in order; their transcript is the stdout. The stderr of
+/// the shell is the stderr. The shell is killed at the end, also on failure.
+fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
+    let socket = case_socket();
+    let scratch = socket.parent().expect("the socket has a directory").to_path_buf();
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).expect("a scratch directory for the socket");
+    let substitute = |line: &str| line.replace("{socket}", &socket.display().to_string());
+    let shell_args: Vec<String> = substitute(cmd).split_whitespace().map(str::to_string).collect();
+    let shell_err = fs::File::create(scratch.join("shell.err")).expect("a file for the stderr of the shell");
+    let child = case_command(dir, &shell_args)
+        .stdout(Stdio::null())
+        .stderr(shell_err)
+        .spawn()
+        .expect("the shell starts");
+    let mut shell = Shell(child);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !socket.exists() {
+        if let Ok(Some(status)) = shell.0.try_wait() {
+            panic!("the shell exited before it opened its socket ({status})");
+        }
+        assert!(Instant::now() < deadline, "the shell did not open {} within 30 s", socket.display());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut transcript = String::new();
+    for line in steps.lines().filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#')) {
+        let args: Vec<String> = substitute(line).split_whitespace().map(str::to_string).collect();
+        let output = case_command(dir, &args).output().expect("kachel runs");
+        transcript.push_str(&format!("$ {}\n", line.trim()));
+        transcript.push_str(&String::from_utf8_lossy(&output.stdout));
+        transcript.push_str(&String::from_utf8_lossy(&output.stderr));
+        if !output.status.success() {
+            transcript.push_str(&format!("exit {}\n", output.status.code().unwrap_or(-1)));
+        }
+    }
+    shell.0.kill().expect("the shell is killed");
+    shell.0.wait().expect("the shell is reaped");
+    let stderr = fs::read_to_string(scratch.join("shell.err")).unwrap_or_default();
+    let _ = fs::remove_dir_all(&scratch);
+    drop(shell);
+    Actual {
+        stdout: normalize(&transcript),
+        stderr: normalize(&stderr),
+        exit: "0".to_string(),
+    }
+}
+
+fn run_case(dir: &Path) -> Actual {
+    let cmd = fs::read_to_string(dir.join("cmd"))
+        .unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
+    if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
+        return run_steps(dir, &cmd, &steps);
+    }
+    let args: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
+    let output = case_command(dir, &args).output().expect("kachel runs");
     Actual {
         stdout: normalize(&String::from_utf8_lossy(&output.stdout)),
         stderr: normalize(&String::from_utf8_lossy(&output.stderr)),
