@@ -963,6 +963,16 @@ std/result
 std/json
   encode(v: a): string where serde a
   decode(s: string): Result[a, string] where serde a
+
+std/re
+  compile(pattern: string): Result[Regex, string]
+  is_match(r: Regex, s: string): bool
+  find(r: Regex, s: string): Option[string]
+  find_all(r: Regex, s: string): [string]
+  captures(r: Regex, s: string): Option[[Option[string]]]
+  named(r: Regex, s: string): Option[Map[string, string]]
+  replace(r: Regex, s: string, with: string): string
+  split(r: Regex, s: string): [string]
 ```
 
 Panics: `slice` of `std/str` and `std/array` (E0503) for a range out of bounds or `start > end`; `unwrap` of an `Option`
@@ -1005,6 +1015,27 @@ end
 pub fn main()
   print(json.encode(twice))
 end
+```
+
+## std/re
+
+`std/re` has regular expressions in the dialect of the Rust `regex` crate (ADR 0021). `Regex` is a built-in type with
+no constraint: `==` on it is `E0310`. In a Kachel string write `\\d` for `\d` and `\{` for `{`. A bad pattern gives
+`Err` with the parser's message on one line. `captures` has `None` for a group that did not take part; `named` lists
+only the named groups that did.
+
+```kachel run
+import "std/re"
+import "std/result"
+
+pub fn main()
+  let wifi = result.unwrap(re.compile("^(?P<active>[^:]*):(?P<ssid>[^:]*):(?P<signal>\\d+)"))
+  print(re.named(wifi, "yes:Home WiFi:78:WPA2"))
+end
+```
+
+```output
+Some(map{"active": "yes", "ssid": "Home WiFi", "signal": "78"})
 ```
 
 ## Queries (`kachel query`)
