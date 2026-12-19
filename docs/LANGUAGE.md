@@ -207,8 +207,9 @@ end
 A lambda is a function value, written `fn(PARAMS) [: TYPE] ... end`. Its parameters and result take the same
 optional annotations as a named function. A function type is written `fn(int, string) -> bool`. A lambda can use
 the names around it (a closure). It captures their values when it is created: a captured `var` keeps the value it
-had at that moment, and later changes on either side do not affect the other. Changes made by the lambda itself
-are kept between its calls. A function value prints as `<fn>`.
+had at that moment, and later changes on either side do not affect the other. A lambda cannot assign to a
+captured variable (`E0206`): it would change only its own copy. It can assign to a `var` it declares itself, and it
+can return a new value for the caller to keep. A function value prints as `<fn>`.
 
 ```kachel run
 fn adder(n: int): fn(int) -> int
@@ -219,23 +220,30 @@ end
 
 pub fn main()
   let add3 = adder(3)
-  var count = 0
-  let next = fn()
-    count += 1
-    count
-  end
+  var total = 10
+  let show_total = fn() total end
+  total = 20
   print(add3(1))
-  print(next())
-  print(next())
-  print(count)
+  print(show_total())
+  print(total)
 end
 ```
 
 ```output
 4
-1
-2
-0
+10
+20
+```
+
+```kachel error=E0206
+pub fn main()
+  var count = 0
+  let next = fn()
+    count += 1
+    count
+  end
+  print(next())
+end
 ```
 
 Functions and `let`s whose value is a lambda or a literal are polymorphic: each use gets its own copy of the type, so

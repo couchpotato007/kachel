@@ -1,3 +1,4 @@
 constraint_copy.kl:5:13: error[E0310]: string does not support +
+  label at 1:16: num required by this +
   note: use .. to concatenate strings
   fix: replace + with ..

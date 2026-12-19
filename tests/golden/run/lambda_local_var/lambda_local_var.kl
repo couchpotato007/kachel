@@ -1,0 +1,8 @@
+pub fn main()
+  let f = fn(n: int): int
+    var total = 0
+    total += n
+    total
+  end
+  print(f(4))
+end

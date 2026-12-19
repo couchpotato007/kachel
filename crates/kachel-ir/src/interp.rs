@@ -4,7 +4,6 @@
 use crate::{BinOp, Builtin, Expr, ExprKind, FnId, Program, Stmt, StrPart};
 use kachel_diag::Span;
 use serde::Serialize;
-use std::cell::RefCell;
 use std::io::Write;
 use std::rc::Rc;
 
@@ -21,13 +20,12 @@ pub enum Value {
     Builtin(Builtin),
 }
 
-/// A lambda value: its function and its environment, the values it captured by value. A call runs
-/// with a copy of the environment, and the copy is written back afterwards, so a captured `var`
-/// keeps its value from one call to the next (and the creating frame does not see the changes).
+/// A lambda value: its function and its environment, the values it captured when it was created.
+/// Captures are copies and cannot be assigned (sema E0206), so a call starts from the same values.
 #[derive(Debug)]
 pub struct Closure {
     pub func: FnId,
-    pub env: RefCell<Vec<Value>>,
+    pub env: Vec<Value>,
 }
 
 impl PartialEq for Closure {
@@ -118,19 +116,13 @@ impl<'a> Machine<'a> {
         let mut locals = args;
         locals.resize(function.slots, Value::Unit);
         if let Some(c) = closure {
-            for (value, &slot) in c.env.borrow().iter().zip(&function.captures) {
+            for (value, &slot) in c.env.iter().zip(&function.captures) {
                 locals[slot] = value.clone();
             }
         }
         self.stack.push(id);
         let result = self.eval(&function.body, &mut locals);
         self.stack.pop();
-        if let Some(c) = closure {
-            let mut env = c.env.borrow_mut();
-            for (value, &slot) in env.iter_mut().zip(&function.captures) {
-                *value = locals[slot].clone();
-            }
-        }
         match result {
             Ok(v) | Err(Flow::Return(v)) => Ok(v),
             Err(Flow::Break | Flow::Continue) => unreachable!("sema keeps jumps inside a loop"),
@@ -203,7 +195,7 @@ impl<'a> Machine<'a> {
                 let env = captures.iter().map(|&slot| locals[slot].clone()).collect();
                 Value::Closure(Rc::new(Closure {
                     func: *func,
-                    env: RefCell::new(env),
+                    env,
                 }))
             }
             ExprKind::Builtin(b) => Value::Builtin(*b),

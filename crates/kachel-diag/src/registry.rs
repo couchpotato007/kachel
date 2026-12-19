@@ -442,6 +442,40 @@ function of a known type.
 ",
     },
     CodeInfo {
+        code: "E0206",
+        title: "cannot assign to a captured variable",
+        explain: "\
+E0206: cannot assign to `count`: closures capture by value
+
+A lambda gets a copy of each variable it uses, taken when the lambda is created. An assignment inside the
+lambda would change only that copy, which the rest of the program never sees, so it is an error. A `var`
+declared inside the lambda body can be assigned as usual. Return the new value instead, and let the caller
+keep it.
+
+Wrong: the closure counts, but the `count` of `main` never changes.
+
+    pub fn main()
+      var count = 0
+      let next = fn()
+        count += 1
+        count
+      end
+      print(next())
+    end
+
+Corrected: the closure returns the new value, and the caller keeps it.
+
+    pub fn main()
+      var count = 0
+      let next = fn(n: int): int
+        n + 1
+      end
+      count = next(count)
+      print(count)
+    end
+",
+    },
+    CodeInfo {
         code: "E0507",
         title: "float cannot be converted to int",
         explain: "\

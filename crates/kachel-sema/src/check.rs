@@ -32,6 +32,8 @@ struct Local {
     mutable: bool,
     /// The `let` keyword of a `let` binding (for the label and fix of E0203).
     let_kw: Option<Range<usize>>,
+    /// The name where the binding is declared (for labels).
+    decl: Range<usize>,
 }
 
 /// A constraint on a type variable (SPEC 6.5). The set is closed; only `num` exists so far.
@@ -61,6 +63,8 @@ struct Need {
     constraint: Constraint,
     op: &'static str,
     op_span: Range<usize>,
+    /// Whether the constraint was copied from a scheme at an instantiation (not written at this use).
+    from_scheme: bool,
 }
 
 /// A type scheme: the quantified variables with their constraints, and the type that mentions them.
@@ -207,6 +211,7 @@ pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize)
         item_schemes: vec![None; file.items.len()],
         param_spans: Vec::new(),
         scopes: Vec::new(),
+        frame_base: 0,
         ret: None,
         refs: vec![Vec::new(); file.items.len()],
         operands: Vec::new(),
@@ -425,6 +430,8 @@ struct Checker<'a> {
     param_spans: Vec<Vec<Range<usize>>>,
     /// Local scopes, innermost last.
     scopes: Vec<Vec<Local>>,
+    /// The index of the first scope of the current function or lambda. Locals in earlier scopes are captures.
+    frame_base: usize,
     /// The return type of the function being checked, with the span of its annotation if any.
     ret: Option<(Ty, Option<Range<usize>>)>,
     /// Per top-level item: the top-level items it refers to (by its body or value).
@@ -567,6 +574,7 @@ impl<'a> Checker<'a> {
                 scheme: None,
                 mutable: false,
                 let_kw: None,
+                decl: p.name.span.clone(),
             })
             .collect();
         self.scopes = vec![bindings];
@@ -648,6 +656,7 @@ impl<'a> Checker<'a> {
                                 scheme,
                                 mutable: false,
                                 let_kw: Some(span.start..span.start + "let".len()),
+                                decl: name.span.clone(),
                             };
                             self.declare_local(local);
                         }
@@ -683,6 +692,7 @@ impl<'a> Checker<'a> {
                         scheme: None,
                         mutable: true,
                         let_kw: None,
+                        decl: name.span.clone(),
                     };
                     self.declare_local(local);
                     Ty::Unit
@@ -759,6 +769,7 @@ impl<'a> Checker<'a> {
                     UnOp::Neg => {
                         let a = self.fresh_need(Need {
                             constraint: Constraint::Num,
+                            from_scheme: false,
                             op: "-",
                             op_span: op_span.clone(),
                         });
@@ -837,8 +848,10 @@ impl<'a> Checker<'a> {
                 scheme: None,
                 mutable: false,
                 let_kw: None,
+                decl: p.name.span.clone(),
             })
             .collect();
+        let saved_base = std::mem::replace(&mut self.frame_base, self.scopes.len());
         self.scopes.push(locals);
         let saved = self.ret.replace((rty.clone(), ret.map(|t| t.span.clone())));
         let bt = self.block(body);
@@ -849,6 +862,7 @@ impl<'a> Checker<'a> {
         };
         self.unify(&rty, &bt, &body_reason);
         self.ret = saved;
+        self.frame_base = saved_base;
         self.scopes.pop();
         Ty::Fn(ptys, Box::new(rty))
     }
@@ -857,6 +871,16 @@ impl<'a> Checker<'a> {
         if let Some(scope) = self.scopes.last_mut() {
             scope.push(local);
         }
+    }
+
+    /// Whether the innermost binding of `name` lies outside the current function or lambda.
+    fn is_captured(&self, name: &str) -> bool {
+        for (i, scope) in self.scopes.iter().enumerate().rev() {
+            if scope.iter().any(|l| l.name == name) {
+                return i < self.frame_base;
+            }
+        }
+        false
     }
 
     fn lookup_local(&self, name: &str) -> Option<Local> {
@@ -884,7 +908,19 @@ impl<'a> Checker<'a> {
         let target_ty = match self.lookup_local(&name.name) {
             Some(local) => {
                 self.res[id.0 as usize] = Some(Res::Local(local.id));
-                if !local.mutable {
+                if self.is_captured(&name.name) && local.mutable {
+                    self.push(
+                        "E0206",
+                        format!("cannot assign to `{}`: closures capture by value", name.name),
+                        name.span.clone(),
+                        vec![
+                            (name.span.clone(), "assigned inside a closure".into()),
+                            (local.decl.clone(), format!("`{}` is declared with var here", name.name)),
+                        ],
+                        vec![format!("a closure gets a copy of `{}`; return the new value instead", name.name)],
+                        vec![],
+                    );
+                } else if !local.mutable {
                     let mut labels = vec![(name.span.clone(), format!("`{}` is a parameter", name.name))];
                     let mut fixes = vec![];
                     if let Some(kw) = &local.let_kw {
@@ -948,6 +984,7 @@ impl<'a> Checker<'a> {
             AssignOp::Compound(bin) => {
                 let need = Need {
                     constraint: Constraint::Num,
+                    from_scheme: false,
                     op: compound_text(bin),
                     op_span: op_span.clone(),
                 };
@@ -1108,6 +1145,7 @@ impl<'a> Checker<'a> {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 let need = Need {
                     constraint: Constraint::Num,
+                    from_scheme: false,
                     op: op_text(op),
                     op_span: op_span.clone(),
                 };
@@ -1451,7 +1489,7 @@ impl<'a> Checker<'a> {
         for (v, needs) in &s.vars {
             let fresh = self.fresh();
             if let Ty::Var(w) = fresh {
-                self.cons[w as usize] = needs.clone();
+                self.cons[w as usize] = needs.iter().map(|n| Need { from_scheme: true, ..n.clone() }).collect();
             }
             map.insert(*v, fresh);
         }
@@ -1544,7 +1582,12 @@ impl<'a> Checker<'a> {
             ),
             _ => (vec![], vec![]),
         };
-        self.push("E0310", message, span, vec![], notes, fixes);
+        let labels = if need.from_scheme {
+            vec![(need.op_span.clone(), format!("{} required by this {}", need.constraint.text(), need.op))]
+        } else {
+            vec![]
+        };
+        self.push("E0310", message, span, labels, notes, fixes);
     }
 
     /// E0311: a variable would have to contain itself. The message names the variable and its type.

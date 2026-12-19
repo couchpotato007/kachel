@@ -4,12 +4,4 @@ pub fn main()
   n = 2
   print(show_n())
   print(n)
-  var count = 0
-  let next = fn()
-    count += 1
-    count
-  end
-  print(next())
-  print(next())
-  print(count)
 end
