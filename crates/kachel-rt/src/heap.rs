@@ -239,7 +239,9 @@ unsafe fn free_object(p: u64) {
             for i in 0..len {
                 release_words(&elems[i * w..(i + 1) * w], elem);
             }
-            drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(buf, len * w)));
+            // The buffer was allocated for `cap` elements, so it is freed with that size.
+            let cap = word(p, ARRAY_CAP) as usize;
+            drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(buf, cap * w)));
         }
         ObjKind::Map => {
             let entries = Box::from_raw(word(p, MAP_DATA) as *mut Vec<MapEntry>);
