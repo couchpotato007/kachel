@@ -1,0 +1,8 @@
+component Counter()
+  state count = 0
+  derived twice = count * 2
+  let bump = fn()
+    count += 1
+  end
+  Text { text = "x" }
+end

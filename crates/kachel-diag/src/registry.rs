@@ -778,6 +778,58 @@ Corrected: put the two texts in a `Row`.
 ",
     },
     CodeInfo {
+        code: "E0325",
+        title: "state or derived outside a component body",
+        explain: "\
+E0325: `state` outside a component body
+
+`state` and `derived` declare reactive values (SPEC 10.2). They belong to a component: the body of a `component`
+declares them, directly and not inside an `if` or a nested block. A function, a `pub fn main()` or a top-level `let`
+cannot declare them. The label marks the keyword.
+
+Wrong: `state` in a function.
+
+    pub fn main()
+      state count = 0
+      print(count)
+    end
+
+Corrected: declare it in the body of a component.
+
+    component Counter()
+      state count = 0
+      Text { text = \"{count}\" }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0326",
+        title: "state written in the body of its component",
+        explain: "\
+E0326: cannot write `x` in the body of its component
+
+A `state` is written by a closure of its component, such as an event handler: `x = e` or `x += e` inside a `fn`.
+Written directly in the body, the write would run when the component is built, and the body runs once (ADR 0009).
+A `derived` value cannot be written at all (E0203). The label shows where the state is declared.
+
+Wrong: `count` is written in the body.
+
+    component Counter()
+      state count = 0
+      count = 1
+      Text { text = \"{count}\" }
+    end
+
+Corrected: the write is in a closure, which runs when it is called.
+
+    component Counter()
+      state count = 0
+      let bump = fn() count += 1 end
+      Text { text = \"{count}\" }
+    end
+",
+    },
+    CodeInfo {
         code: "E0310",
         title: "type does not support operator",
         explain: "\

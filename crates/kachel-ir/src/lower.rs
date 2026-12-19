@@ -720,6 +720,7 @@ impl<'a> Lowerer<'a> {
                     span,
                     ..
                 } => self.assign(target, *op, value, span, &mut stmts),
+                AStmt::Reactive { .. } => unimplemented!("state and derived are lowered in M2 #21, step 3"),
                 AStmt::Break { .. } => stmts.push(Stmt::Break),
                 AStmt::Continue { .. } => stmts.push(Stmt::Continue),
                 AStmt::Return { value, span } => {

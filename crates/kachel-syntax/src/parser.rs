@@ -978,6 +978,8 @@ impl<'a> Parser<'a> {
                 self.let_stmt()?
             } else if self.at_kw("var") {
                 self.var_stmt()?
+            } else if self.at_kw("state") || self.at_kw("derived") {
+                self.reactive_stmt()?
             } else if self.at_kw("return") {
                 self.return_stmt()?
             } else if self.at_kw("break") || self.at_kw("continue") {
@@ -1008,6 +1010,30 @@ impl<'a> Parser<'a> {
         let value = self.expr()?;
         Ok(Stmt::Let {
             pattern,
+            ty,
+            value,
+            span: start..self.prev_end,
+        })
+    }
+
+    /// `state name [: type] = value` or `derived name [: type] = value`. Where it may appear is sema's business.
+    fn reactive_stmt(&mut self) -> PResult<Stmt> {
+        let kw = self.bump();
+        let start = kw.span.start;
+        let kind = if self.text(&kw.span) == "state" {
+            ReactiveKind::State
+        } else {
+            ReactiveKind::Derived
+        };
+        let name = self.ident()?;
+        let id = self.id();
+        let ty = self.opt_type()?;
+        self.expect_punct("=")?;
+        let value = self.expr()?;
+        Ok(Stmt::Reactive {
+            kind,
+            name,
+            id,
             ty,
             value,
             span: start..self.prev_end,

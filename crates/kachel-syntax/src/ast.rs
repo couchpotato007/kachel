@@ -306,6 +306,16 @@ pub enum Stmt {
         value: Expr,
         span: Range<usize>,
     },
+    /// `state name [: type] = value` or `derived name [: type] = value`, directly in a component body (SPEC 10.2).
+    /// `id` is the binding's node; sema reports the other places (E0325).
+    Reactive {
+        kind: ReactiveKind,
+        name: Ident,
+        id: NodeId,
+        ty: Option<TypeExpr>,
+        value: Expr,
+        span: Range<usize>,
+    },
     /// `var name [: type] = value`, only in function bodies. `id` is the binding's node.
     Var {
         name: Ident,
@@ -334,6 +344,13 @@ pub enum Stmt {
         span: Range<usize>,
     },
     Expr(Expr),
+}
+
+/// The keyword of a reactive declaration: `state` is a cell written by handlers, `derived` a memo (SPEC 10.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReactiveKind {
+    State,
+    Derived,
 }
 
 /// The operator of an assignment: `=`, or a compound operator with the binary operator it applies.

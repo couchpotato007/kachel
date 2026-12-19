@@ -56,7 +56,7 @@ fn visit_stmt<'a>(s: &'a Stmt, f: &mut NodeVisitor<'_, 'a>) {
             visit_pattern(pattern, f);
             visit_expr(value, f);
         }
-        Stmt::Var { name, id, value, .. } => {
+        Stmt::Var { name, id, value, .. } | Stmt::Reactive { name, id, value, .. } => {
             f(Node::VarName(name, *id));
             visit_expr(value, f);
         }

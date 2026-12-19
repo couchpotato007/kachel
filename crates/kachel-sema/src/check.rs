@@ -716,6 +716,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         param_spans: Vec::new(),
         scopes: Vec::new(),
         frame_base: 0,
+        reactive: HashMap::new(),
+        component_body: None,
         ret: None,
         refs: vec![Vec::new(); n],
         quantified: Vec::new(),
@@ -926,7 +928,7 @@ impl RefFinder<'_> {
                 self.expr(value);
                 self.bind_pattern(pattern);
             }
-            Stmt::Var { name, value, .. } => {
+            Stmt::Var { name, value, .. } | Stmt::Reactive { name, value, .. } => {
                 self.expr(value);
                 self.bind(&name.name);
             }
@@ -1144,6 +1146,10 @@ struct Checker<'a> {
     scopes: Vec<Vec<Local>>,
     /// The index of the first scope of the current function or lambda. Locals in earlier scopes are captures.
     frame_base: usize,
+    /// The binding of each `state` and `derived` declaration (SPEC 10.2), by its node id.
+    reactive: HashMap<NodeId, ReactiveKind>,
+    /// The body block of the component being checked: only its direct statements may declare `state` or `derived`.
+    component_body: Option<NodeId>,
     /// The return type of the function being checked, with the span of its annotation if any.
     ret: Option<(Ty, Option<Range<usize>>)>,
     /// Per top-level item: the top-level items it refers to (by its body or value).
@@ -2042,7 +2048,12 @@ impl<'a> Checker<'a> {
         self.scopes = vec![bindings];
         let origin = f.ret.as_ref().map(|t| t.span.clone());
         self.ret = Some((ret.clone(), origin.clone()));
+        let saved_body = std::mem::replace(
+            &mut self.component_body,
+            f.component.as_ref().map(|_| f.body.id),
+        );
         let body = self.block(&f.body);
+        self.component_body = saved_body;
         let body_reason = Reason {
             span: f.body.span.clone(),
             origin: origin.map(|o| (o, "this annotation")),
@@ -2184,6 +2195,59 @@ impl<'a> Checker<'a> {
                             self.check_irrefutable(other.span(), pat);
                         }
                     }
+                    Ty::Unit
+                }
+                Stmt::Reactive {
+                    kind,
+                    name,
+                    id,
+                    ty,
+                    value,
+                    span,
+                } => {
+                    let keyword = match kind {
+                        ReactiveKind::State => "state",
+                        ReactiveKind::Derived => "derived",
+                    };
+                    if self.component_body != Some(b.id) {
+                        let at = span.start..span.start + keyword.len();
+                        self.error(
+                            "E0325",
+                            format!("`{keyword}` outside a component body"),
+                            at.clone(),
+                            vec![(at, "only the body of a component declares state and derived values".into())],
+                        );
+                    }
+                    let vt = self.expr(value);
+                    let bound = match ty {
+                        Some(t) => {
+                            let at = self.ann(t);
+                            let origin = Some((t.span.clone(), "this annotation"));
+                            self.unify(
+                                &at,
+                                &vt,
+                                &Reason {
+                                    span: value.span.clone(),
+                                    origin,
+                                    desc: value_desc(value),
+                                },
+                            );
+                            at
+                        }
+                        None => vt,
+                    };
+                    self.demote(&bound);
+                    self.reactive.insert(*id, *kind);
+                    self.declare_local(Local {
+                        name: name.name.clone(),
+                        id: *id,
+                        ty: bound,
+                        scheme: None,
+                        mutable: false,
+                        let_kw: None,
+                        decl: name.span.clone(),
+                        destructured: false,
+                    });
                     Ty::Unit
                 }
                 Stmt::Var { name, id, ty, value, .. } => {
@@ -2990,7 +3054,33 @@ impl<'a> Checker<'a> {
                 self.res[id.0 as usize] = Some(Res::Local(local.id));
                 // A captured `let` gets the same E0206 as a captured `var` (ADR 0011): replacing the `let`
                 // with a `var` would only lead to this error.
-                if self.is_captured(&name.name) && (local.mutable || local.let_kw.is_some()) {
+                if let Some(kind) = self.reactive.get(&local.id).copied() {
+                    // A state is written by a closure of the component body, which captures the cell (SPEC 10.2).
+                    // Writing it directly in the body is E0326; a derived value is not a var (E0203).
+                    match kind {
+                        ReactiveKind::State if self.is_captured(&name.name) => {}
+                        ReactiveKind::State => self.error(
+                            "E0326",
+                            format!("cannot write `{}` in the body of its component", name.name),
+                            name.span.clone(),
+                            vec![
+                                (name.span.clone(), "written directly in the body".into()),
+                                (local.decl.clone(), format!("`{}` is declared with state here", name.name)),
+                            ],
+                        ),
+                        ReactiveKind::Derived => self.push(
+                            "E0203",
+                            format!("cannot assign to `{}`, which is not a var", name.name),
+                            name.span.clone(),
+                            vec![
+                                (name.span.clone(), "assigned here".into()),
+                                (local.decl.clone(), format!("`{}` is declared with derived here", name.name)),
+                            ],
+                            vec![],
+                            vec![],
+                        ),
+                    }
+                } else if self.is_captured(&name.name) && (local.mutable || local.let_kw.is_some()) {
                     let keyword = if local.mutable { "var" } else { "let" };
                     self.push(
                         "E0206",
