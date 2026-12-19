@@ -356,6 +356,46 @@ Corrected: run the program with the interpreter, and file the program with the o
 ",
     },
     CodeInfo {
+        code: "E0019",
+        title: "unknown stage",
+        explain: "\
+E0019: unknown stage
+
+`kachel dump PATH --stage=STAGE` prints the IR of the program at one stage (ADR 0041). `--stage` is required. The stage
+`clif` exists: the Cranelift IR that the JIT makes of each function. This error means that `--stage` is missing or names
+no stage, or that it names a stage that is not available yet: `mono` and `low` come later, with the tickets M3-12 and
+M3-17. The message lists the stages that exist.
+
+Wrong: a stage that does not exist.
+
+    kachel dump --stage=ast hello.kl
+
+Corrected: name a stage from the list.
+
+    kachel dump --stage=clif hello.kl
+",
+    },
+    CodeInfo {
+        code: "E0020",
+        title: "no compiled function with that name",
+        explain: "\
+E0020: no compiled function with that name
+
+`kachel dump --stage=clif --function NAME` keeps only the functions with that name. The dump shows the functions the JIT
+compiles from `pub fn main()`: the initializers of the top-level lets and the functions they reach, under the names that
+panic stack frames show. A function that `main` never reaches is not compiled, so it has no CLIF. The message lists the
+compiled functions.
+
+Wrong: a function that `main` does not call.
+
+    kachel dump --stage=clif --function helper hello.kl
+
+Corrected: name one of the listed functions.
+
+    kachel dump --stage=clif --function main hello.kl
+",
+    },
+    CodeInfo {
         code: "E0101",
         title: "unexpected token",
         explain: "\

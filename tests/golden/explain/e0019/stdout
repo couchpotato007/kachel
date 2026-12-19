@@ -1,0 +1,14 @@
+E0019: unknown stage
+
+`kachel dump PATH --stage=STAGE` prints the IR of the program at one stage (ADR 0041). `--stage` is required. The stage
+`clif` exists: the Cranelift IR that the JIT makes of each function. This error means that `--stage` is missing or names
+no stage, or that it names a stage that is not available yet: `mono` and `low` come later, with the tickets M3-12 and
+M3-17. The message lists the stages that exist.
+
+Wrong: a stage that does not exist.
+
+    kachel dump --stage=ast hello.kl
+
+Corrected: name a stage from the list.
+
+    kachel dump --stage=clif hello.kl
