@@ -37,9 +37,9 @@ end
 true
 ```
 
-Numbers are `int` (64-bit signed): `42`, `1_000`, `0xff`, `0b1010`. Operators are `+ - * / %` and unary
-`-` on `int`; `/` truncates toward zero and `%` has the sign of the dividend. Comparisons `== != < <= > >=`
-compare two `int` values, or two `bool` values for `==` and `!=`. `and`, `or` and `not` work on `bool`
+Integers are `int` (64-bit signed): `42`, `1_000`, `0xff`, `0b1010`. Operators are `+ - * / %` and unary
+`-` on `int` and `float`; `/` on `int` truncates toward zero and `%` has the sign of the dividend.
+Comparisons `== != < <= > >=` compare two values of one type. `and`, `or` and `not` work on `bool`
 and short-circuit. `print` writes a value and a newline. A function is called with its arguments in
 parentheses, and the number of arguments must match.
 
@@ -95,4 +95,109 @@ exit code is 101. With `--json` the panic is one line of JSON on stderr.
 panic[E0502]: division by zero
   at half (divzero.kl:2:3)
   at main (divzero.kl:6:9)
+```
+
+## Floats and strings
+
+A `float` is an IEEE 754 double: `1.0`, `1e-3`, `2.5e10`. A float literal has a digit after its dot or an
+exponent, so `1.` is an error. Float arithmetic never panics: division by zero gives `inf` or `NaN`. `print`
+shows a float with a point (`1.0`) or an exponent (`1e-7`), and `inf`, `-inf`, `NaN`. `int` and `float` are
+never converted implicitly, so this is an error with the fix `1.0`:
+
+```kachel error=E0301
+pub fn main()
+  print(1 + 1.0)
+end
+```
+
+A `string` is written `"..."` on one line. Its escapes are `\n`, `\t`, `\\`, `\"`, `\{` (a literal brace)
+and `\u{HEX}` (a Unicode character). `{expr}` inside a string is replaced by the value of `expr`. `..`
+joins two strings; `+` does not (`E0310`).
+
+```kachel run
+pub fn main()
+  let n = 3
+  print("{n} items: \"ok\" \u{2713} \{n}")
+  print("a" .. "b" .. "{n}")
+end
+```
+
+```output
+3 items: "ok" ✓ {n}
+ab3
+```
+
+```kachel error=E0310
+pub fn main()
+  print("a" + "b")
+end
+```
+
+`float(i)` and `int(f)` convert between the two numeric types. `int` truncates toward zero and panics
+(`E0507`) for NaN or a value outside `int`. `show(x)` gives the text of any value; interpolation uses it.
+
+```kachel run
+pub fn main()
+  print(float(3) / 2.0)
+  print(int(-2.9))
+  print(show(true) .. "!")
+end
+```
+
+```output
+1.5
+-2
+true!
+```
+
+## Variables and loops
+
+`var x [: TYPE] = e` declares a mutable local inside a function body. `x = e` replaces its value, and
+`x += e`, `-=`, `*=`, `/=` apply the operator first. Only a `var` can be assigned (`E0203`), and a `var`
+outside a function is `E0106`. A block sees the `var`s of the blocks around it.
+
+```kachel error=E0203
+pub fn main()
+  let x = 1
+  x = 2
+end
+```
+
+`while cond do ... end` runs its body while `cond` is true and has type `()`. `break` leaves the innermost
+loop, `continue` starts its next round. Outside a loop they are `E0105`.
+
+```kachel run
+pub fn main()
+  var i = 0
+  var sum = 0
+  while i < 10 do
+    i += 1
+    if i % 2 == 0 then
+      continue
+    end
+    if i > 5 then
+      break
+    end
+    sum += i
+  end
+  print(sum)
+end
+```
+
+```output
+9
+```
+
+## Top-level lets
+
+A top-level `let` is set before `main` runs, after the lets its value needs (also through the body of a
+function it calls). Items may appear in any order. A cycle is `E0204`.
+
+```kachel error=E0204
+let a = b
+let b = a
+
+pub fn main()
+  print(a)
+end
 ```
