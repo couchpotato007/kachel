@@ -132,13 +132,17 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     }
 }
 
-fn run_case(dir: &Path) -> Actual {
+/// Runs a case. `backend` is a flag inserted right after the subcommand (the JIT pass passes `--backend=jit`).
+fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
     let cmd = fs::read_to_string(dir.join("cmd"))
         .unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
     if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
         return run_steps(dir, &cmd, &steps);
     }
-    let args: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
+    let mut args: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
+    if let Some(flag) = backend {
+        args.insert(1, flag.to_string());
+    }
     let output = case_command(dir, &args).output().expect("kachel runs");
     Actual {
         stdout: normalize(&String::from_utf8_lossy(&output.stdout)),
@@ -201,6 +205,40 @@ fn write_expected(dir: &Path, actual: &Actual) {
     fs::write(dir.join("exit"), format!("{}\n", actual.exit)).expect("write exit");
 }
 
+/// The cases the JIT does not pass yet (`tests/golden/jit_unsupported.txt`): one case path relative to `tests/golden/`
+/// per line; `#` starts a comment.
+fn unsupported_list() -> Vec<String> {
+    let text = fs::read_to_string(Path::new(GOLDEN_ROOT).join("jit_unsupported.txt")).unwrap_or_default();
+    text.lines()
+        .map(|line| line.split('#').next().unwrap_or("").trim())
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether a case takes part in the JIT pass: it runs `run` or `test`, it has no `steps` file, and it names no backend
+/// itself (the cases that test the JIT's own diagnostics).
+fn has_jit_pass(dir: &Path) -> bool {
+    let Ok(cmd) = fs::read_to_string(dir.join("cmd")) else {
+        return false;
+    };
+    matches!(cmd.split_whitespace().next(), Some("run" | "test"))
+        && !dir.join("steps").exists()
+        && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
+}
+
+/// The differences of a result from the expected stdout, stderr and exit code of a case (artifacts are not compared).
+fn differences(case: &Path, actual: &Actual) -> Vec<String> {
+    let mut problems = Vec::new();
+    compare(&mut problems, "stdout", &read_expected(case, "stdout", ""), &normalize(&actual.stdout));
+    compare(&mut problems, "stderr", &read_expected(case, "stderr", ""), &normalize(&actual.stderr));
+    let expected_exit = read_expected(case, "exit", "0");
+    if expected_exit.trim() != actual.exit {
+        problems.push(format!("  exit: expected {}, got {}", expected_exit.trim(), actual.exit));
+    }
+    problems
+}
+
 #[test]
 fn golden_cases() {
     let mut cases = Vec::new();
@@ -208,45 +246,53 @@ fn golden_cases() {
     assert!(!cases.is_empty(), "no golden cases found under {GOLDEN_ROOT}");
 
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+    let unsupported = unsupported_list();
+    let names: Vec<String> = cases
+        .iter()
+        .map(|case| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string())
+        .collect();
     let mut failures = Vec::new();
-
-    for case in &cases {
-        // The expected artifacts are read before the command, which overwrites them.
-        let artifacts = read_artifacts(case);
-        let actual = run_case(case);
-        if update {
-            write_expected(case, &actual);
-            continue;
-        }
-        let name = case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string();
-        let mut problems = Vec::new();
-        for (file, expected) in &artifacts {
-            let produced = fs::read(case.join(file)).ok();
-            if produced != *expected {
-                problems.push(format!("  artifact {file} differs (byte for byte)"));
-            }
-        }
-        compare(
-            &mut problems,
-            "stdout",
-            &read_expected(case, "stdout", ""),
-            &normalize(&actual.stdout),
-        );
-        compare(
-            &mut problems,
-            "stderr",
-            &read_expected(case, "stderr", ""),
-            &normalize(&actual.stderr),
-        );
-        let expected_exit = read_expected(case, "exit", "0");
-        if expected_exit.trim() != actual.exit {
-            problems.push(format!("  exit: expected {}, got {}", expected_exit.trim(), actual.exit));
-        }
-        if !problems.is_empty() {
-            failures.push(format!("case {name}\n{}", problems.join("\n")));
+    for entry in &unsupported {
+        if !names.contains(entry) {
+            failures.push(format!("jit_unsupported.txt lists {entry}, which is not a golden case"));
         }
     }
 
+    for (case, name) in cases.iter().zip(&names) {
+        // The expected artifacts are read before the command, which overwrites them.
+        let artifacts = read_artifacts(case);
+        let actual = run_case(case, None);
+        if update {
+            // Blessing takes only the interpreter's output; the JIT pass below never writes.
+            write_expected(case, &actual);
+        } else {
+            let mut problems = Vec::new();
+            for (file, expected) in &artifacts {
+                let produced = fs::read(case.join(file)).ok();
+                if produced != *expected {
+                    problems.push(format!("  artifact {file} differs (byte for byte)"));
+                }
+            }
+            problems.extend(differences(case, &actual));
+            if !problems.is_empty() {
+                failures.push(format!("case {name}\n{}", problems.join("\n")));
+            }
+        }
+
+        if has_jit_pass(case) {
+            let jit = run_case(case, Some("--backend=jit"));
+            let problems = differences(case, &jit);
+            let listed = unsupported.contains(name);
+            if listed && problems.is_empty() {
+                failures.push(format!("case {name} matches on the JIT: remove {name} from jit_unsupported.txt"));
+            } else if !listed && !problems.is_empty() {
+                failures.push(format!(
+                    "case {name} differs on the JIT (add it to jit_unsupported.txt only if the JIT lacks the construct):\n{}",
+                    problems.join("\n")
+                ));
+            }
+        }
+    }
     assert!(
         failures.is_empty(),
         "{} golden case(s) differ (run with UPDATE_GOLDEN=1 to accept):\n\n{}",

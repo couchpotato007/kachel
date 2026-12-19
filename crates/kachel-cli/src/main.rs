@@ -17,7 +17,7 @@ use std::time::Instant;
 
 mod inspect;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -123,6 +123,7 @@ fn check(args: &[String]) -> ExitCode {
 /// surfaces of the shell offscreen (ADR 0030); `--snapshot DIR` writes them when the run ends.
 fn run_command(args: &[String]) -> ExitCode {
     let mut json = false;
+    let mut backend = Backend::Interp;
     let mut headless = false;
     let mut snapshot = None;
     let mut inspect_socket = None;
@@ -134,6 +135,8 @@ fn run_command(args: &[String]) -> ExitCode {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" => json = true,
+            "--backend=interp" => backend = Backend::Interp,
+            "--backend=jit" => backend = Backend::Jit,
             "--headless" => headless = true,
             "--no-reload" => reload = false,
             "--snapshot" => match rest.next() {
@@ -212,6 +215,9 @@ fn run_command(args: &[String]) -> ExitCode {
     let outcome = on_big_stack(move || {
         let program = lower(&analysis);
         program.main?;
+        if backend == Backend::Jit {
+            return Some(run_main_jit(&program));
+        }
         let stdout = std::io::stdout();
         let mut out = BufWriter::new(stdout.lock());
         let end = if headless {
@@ -277,6 +283,44 @@ fn run_command(args: &[String]) -> ExitCode {
         code
     } else {
         ExitCode::from(101)
+    }
+}
+
+/// The execution backend of `kachel run` and `kachel test` (ADR 0035): the interpreter, the default until M3-24, or the JIT.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    Interp,
+    Jit,
+}
+
+/// Runs `main` with the JIT, without the event loop: the program has no shell (its components are refused by the JIT).
+/// A construct the JIT does not compile is reported as E0017 before any output.
+fn run_main_jit(program: &Program) -> RunEnd {
+    let stdout = std::io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    let result = kachel_jit::run(program, &mut out);
+    let _ = out.flush();
+    match result {
+        Ok(()) => RunEnd::Done(Vec::new(), 0),
+        Err(kachel_jit::JitError::Panic(panic)) => RunEnd::Panic(panic),
+        Err(unsupported) => RunEnd::Driver(Box::new(jit_unsupported(unsupported))),
+    }
+}
+
+/// The diagnostic E0017 for a construct the JIT does not compile yet (the location is the construct).
+fn jit_unsupported(error: kachel_jit::JitError) -> Diagnostic {
+    let kachel_jit::JitError::Unsupported { what, file, span } = error else {
+        unreachable!("only an unsupported construct is reported as E0017")
+    };
+    Diagnostic {
+        code: "E0017".into(),
+        severity: Severity::Error,
+        message: format!("{what} is not yet supported by the JIT; `--backend=interp` runs the program"),
+        file,
+        span,
+        labels: vec![],
+        notes: vec![],
+        fixes: vec![],
     }
 }
 
@@ -835,12 +879,15 @@ struct TestRun {
 /// in a fresh run with its output captured. It exits 1 when a test panics.
 fn test_command(args: &[String]) -> ExitCode {
     let mut json = false;
+    let mut backend = Backend::Interp;
     let mut filter = String::new();
     let mut paths = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" => json = true,
+            "--backend=interp" => backend = Backend::Interp,
+            "--backend=jit" => backend = Backend::Jit,
             "--filter" => match rest.next() {
                 Some(text) => filter = text.clone(),
                 None => return usage_error(),
@@ -870,18 +917,38 @@ fn test_command(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    let runs = on_big_stack(move || run_tests(&analysis, &filter));
-    print_test_runs(&runs, json)
+    match on_big_stack(move || run_tests(&analysis, &filter, backend)) {
+        Ok(runs) => print_test_runs(&runs, json),
+        Err(diagnostic) => {
+            report.diagnostics.push(*diagnostic);
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+    }
 }
 
-/// Runs the tests of the program whose names contain `filter`. Lowering and running happen on the big stack.
-fn run_tests(analysis: &Analysis, filter: &str) -> Vec<TestRun> {
+/// Runs the tests of the program whose names contain `filter`. Lowering and running happen on the big stack. With the
+/// JIT the selected tests are compiled first: an unsupported construct is E0017 before any test runs.
+fn run_tests(analysis: &Analysis, filter: &str, backend: Backend) -> Result<Vec<TestRun>, Box<Diagnostic>> {
     let program = lower(analysis);
+    let selected: Vec<&kachel_ir::Test> = program.tests.iter().filter(|t| t.name.contains(filter)).collect();
+    let compiled = if backend == Backend::Jit {
+        let entries: Vec<FnId> = selected.iter().map(|t| t.function).collect();
+        match kachel_jit::Compiled::compile(&program, &entries) {
+            Ok(compiled) => Some(compiled),
+            Err(unsupported) => return Err(Box::new(jit_unsupported(unsupported))),
+        }
+    } else {
+        None
+    };
     let mut runs = Vec::new();
-    for test in program.tests.iter().filter(|t| t.name.contains(filter)) {
+    for test in selected {
         let mut out = Vec::new();
         let start = Instant::now();
-        let result = run(&program, test.function, &mut out);
+        let result = match &compiled {
+            Some(compiled) => compiled.run(test.function, &mut out),
+            None => run(&program, test.function, &mut out),
+        };
         runs.push(TestRun {
             name: test.name.clone(),
             file: test.file.clone(),
@@ -891,7 +958,7 @@ fn run_tests(analysis: &Analysis, filter: &str) -> Vec<TestRun> {
             output: String::from_utf8_lossy(&out).into_owned(),
         });
     }
-    runs
+    Ok(runs)
 }
 
 /// One test in the JSON of `kachel test` (SPEC 11.1), with the program output it wrote.

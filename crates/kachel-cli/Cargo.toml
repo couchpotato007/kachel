@@ -11,6 +11,7 @@ path = "src/main.rs"
 kachel-diag = { path = "../kachel-diag" }
 kachel-sema = { path = "../kachel-sema" }
 kachel-ir = { path = "../kachel-ir" }
+kachel-jit = { path = "../kachel-jit" }
 kachel-syntax = { path = "../kachel-syntax" }
 kachel-ui = { path = "../kachel-ui" }
 kachel-wayland = { path = "../kachel-wayland" }

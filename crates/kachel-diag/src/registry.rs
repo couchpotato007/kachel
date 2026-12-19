@@ -315,6 +315,26 @@ Corrected: render the bars offscreen, or run in a Wayland session.
 ",
     },
     CodeInfo {
+        code: "E0017",
+        title: "not yet supported by the JIT",
+        explain: "\
+E0017: not yet supported by the JIT
+
+`kachel run --backend=jit` and `kachel test --backend=jit` compile the program before they run it. A construct the JIT
+does not compile yet stops the run before any output, with this error at the construct. The error is temporary: the JIT
+gets the whole language in M3 (ticket M3-24), and then the JIT is the default backend and this error goes away.
+Until then `--backend=interp` (the default) runs the program with the interpreter, which supports every construct.
+
+Wrong: a string literal under the JIT, which does not compile strings yet.
+
+    kachel run --backend=jit hello.kl
+
+Corrected: run the program with the interpreter.
+
+    kachel run hello.kl
+",
+    },
+    CodeInfo {
         code: "E0101",
         title: "unexpected token",
         explain: "\
