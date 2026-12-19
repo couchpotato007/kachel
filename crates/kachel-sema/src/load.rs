@@ -62,11 +62,34 @@ pub struct Package {
 pub struct Loaded {
     pub packages: Vec<Package>,
     pub roots: Vec<usize>,
+    /// E0005 for the files given on the command line that could not be read.
+    pub unreadable: Vec<Diagnostic>,
 }
 
 struct Loader {
     packages: Vec<Package>,
     by_key: HashMap<String, usize>,
+    unreadable: Vec<Diagnostic>,
+}
+
+/// E0005 for a source file that could not be read: `reason` is "not valid UTF-8" or the I/O error.
+fn unreadable_diag(file: &str, reason: &str) -> Diagnostic {
+    Diagnostic {
+        code: "E0005".into(),
+        severity: Severity::Error,
+        message: format!("cannot read source file: {reason}"),
+        file: file.into(),
+        span: span_of("", 0..0),
+        labels: vec![],
+        notes: vec![],
+        fixes: vec![],
+    }
+}
+
+/// Reads a source file, which must be UTF-8. The error is the reason for E0005.
+fn read_source(path: &Path) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    String::from_utf8(bytes).map_err(|_| "not valid UTF-8".to_string())
 }
 
 /// Joins display path pieces with `/`, skipping empty pieces.
@@ -80,7 +103,7 @@ fn join_display(parts: &[&str]) -> String {
 }
 
 /// The `.kl` files directly in `dir`, sorted by name, with their text.
-fn kl_files(dir: &Path) -> io::Result<Vec<(String, String)>> {
+fn kl_files(dir: &Path) -> io::Result<Vec<(String, Result<String, String>)>> {
     let mut names: Vec<String> = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -90,13 +113,13 @@ fn kl_files(dir: &Path) -> io::Result<Vec<(String, String)>> {
         }
     }
     names.sort();
-    names
+    Ok(names
         .into_iter()
         .map(|n| {
-            let text = fs::read_to_string(dir.join(&n))?;
-            Ok((n, text))
+            let text = read_source(&dir.join(&n));
+            (n, text)
         })
-        .collect()
+        .collect())
 }
 
 /// Normalises an import path to a relative path with `/` separators, without `.` pieces.
@@ -132,14 +155,21 @@ impl Loader {
             return Ok(None);
         }
         let display_dir = join_display(&[root_display, name]);
-        let files = texts
-            .into_iter()
-            .map(|(n, text)| SourceFile {
-                display: join_display(&[&display_dir, &n]),
-                path: dir.join(&n),
-                text,
-            })
-            .collect();
+        // A file that cannot be read is left out, and its package gets E0005 as a syntax error, so that the
+        // package is not type-checked against a file it lacks.
+        let mut files = Vec::new();
+        let mut unreadable = Vec::new();
+        for (n, text) in texts {
+            let display = join_display(&[&display_dir, &n]);
+            match text {
+                Ok(text) => files.push(SourceFile {
+                    display,
+                    path: dir.join(&n),
+                    text,
+                }),
+                Err(reason) => unreadable.push(unreadable_diag(&display, &reason)),
+            }
+        }
         let index = self.push(Package {
             name: name.to_string(),
             std: false,
@@ -148,7 +178,7 @@ impl Loader {
             files,
             asts: Vec::new(),
             node_count: 0,
-            syntax: Vec::new(),
+            syntax: unreadable,
             edges: Vec::new(),
         });
         self.by_key.insert(key, index);
@@ -262,6 +292,7 @@ pub fn load(args: &[Arg], std_roots: &[&str]) -> io::Result<Loaded> {
     let mut loader = Loader {
         packages: Vec::new(),
         by_key: HashMap::new(),
+        unreadable: Vec::new(),
     };
     // The prelude comes first, so that it is checked before every package that uses it (SPEC 8).
     loader.add_std(kachel_std::PRELUDE_PATH);
@@ -292,9 +323,13 @@ pub fn load(args: &[Arg], std_roots: &[&str]) -> io::Result<Loaded> {
             // Every directory below the root with `.kl` files is a package too.
             walk(&mut loader, &arg.path, "", &arg.path, &display)?;
         } else {
-            let text = fs::read_to_string(&arg.path)?;
-            let index = loader.add_file(&arg.path, &arg.display, text)?;
-            roots.push(index);
+            match read_source(&arg.path) {
+                Ok(text) => {
+                    let index = loader.add_file(&arg.path, &arg.display, text)?;
+                    roots.push(index);
+                }
+                Err(reason) => loader.unreadable.push(unreadable_diag(&arg.display, &reason)),
+            }
         }
     }
 
@@ -342,6 +377,7 @@ pub fn load(args: &[Arg], std_roots: &[&str]) -> io::Result<Loaded> {
     Ok(Loaded {
         packages: loader.packages,
         roots,
+        unreadable: loader.unreadable,
     })
 }
 
@@ -425,6 +461,7 @@ mod tests {
         let mut loader = Loader {
             packages: Vec::new(),
             by_key: HashMap::new(),
+            unreadable: Vec::new(),
         };
         loader.push(Package {
             name: "std/math".into(),

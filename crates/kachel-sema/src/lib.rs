@@ -215,7 +215,7 @@ pub fn analyze_std(path: &str) -> io::Result<Analysis> {
 fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     let loaded = load::load(args, std_roots)?;
     let mut pkgs = loaded.packages;
-    let mut diagnostics = Vec::new();
+    let mut diagnostics = loaded.unreadable;
     let files_checked = pkgs.iter().filter(|p| !p.std).map(|p| p.files.len()).sum();
 
     for p in &pkgs {

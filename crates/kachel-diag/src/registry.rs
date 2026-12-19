@@ -90,6 +90,21 @@ Corrected:
 ",
     },
     CodeInfo {
+        code: "E0005",
+        title: "cannot read source file",
+        explain: "\
+E0005: cannot read source file
+
+kachel reads every `.kl` file as UTF-8 text. A file whose bytes are not valid UTF-8, or that the system cannot
+read, gives this error at 1:1 of the file. The other files are still loaded. The package of the file is not
+type-checked, because the file is missing from it.
+
+Wrong: the file is saved in Latin-1, where the `ü` of a string is the single byte 0xFC, which is not valid UTF-8.
+
+Corrected: save the file as UTF-8, which is the default of most editors.
+",
+    },
+    CodeInfo {
         code: "E0101",
         title: "unexpected token",
         explain: "\

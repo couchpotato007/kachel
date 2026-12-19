@@ -1,0 +1,1 @@
+{"diagnostics": [{"code": "E0005", "severity": "error", "message": "cannot read source file: not valid UTF-8", "file": "./main.kl", "span": {"start": {"line": 1, "col": 1}, "end": {"line": 1, "col": 1}}, "labels": [], "notes": [], "fixes": []}], "files_checked": 1}
