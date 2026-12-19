@@ -1,0 +1,2 @@
+re_eq.kl:6:9: error[E0310]: Regex does not support ==
+  label at 6:11: eq required by this ==

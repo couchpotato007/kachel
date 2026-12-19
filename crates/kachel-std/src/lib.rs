@@ -13,6 +13,28 @@ pub enum Native {
     Array(ArrayOp),
     Map(MapOp),
     Json(JsonOp),
+    Re(ReOp),
+}
+
+/// The operations of `std/re` (M2 ticket #23, ADR 0021). A `Regex` is compiled by `compile`; the others take one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReOp {
+    /// `compile(pattern: string): Result[Regex, string]`
+    Compile,
+    /// `is_match(r: Regex, s: string): bool`
+    IsMatch,
+    /// `find(r: Regex, s: string): Option[string]`
+    Find,
+    /// `find_all(r: Regex, s: string): [string]`
+    FindAll,
+    /// `captures(r: Regex, s: string): Option[[Option[string]]]`
+    Captures,
+    /// `named(r: Regex, s: string): Option[Map[string, string]]`
+    Named,
+    /// `replace(r: Regex, s: string, with: string): string`
+    Replace,
+    /// `split(r: Regex, s: string): [string]`
+    Split,
 }
 
 /// The operations of `std/json` (M2 ticket #22). `decode` is never run as a function: the checker records the
@@ -157,6 +179,10 @@ pub const PACKAGES: &[StdPackage] = &[
         path: "std/json",
         files: &[("json.kl", include_str!("../std/json/json.kl"))],
     },
+    StdPackage {
+        path: "std/re",
+        files: &[("re.kl", include_str!("../std/re/re.kl"))],
+    },
 ];
 
 /// The intrinsics of all standard packages.
@@ -176,6 +202,70 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Json(JsonOp::Decode),
         public: true,
         doc: "The value of the type the call expects, or `Err` with the JSON path of the first mismatch.",
+    },
+    Intrinsic {
+        package: "std/re",
+        name: "compile",
+        signature: "fn(string) -> Result[Regex, string]",
+        native: Native::Re(ReOp::Compile),
+        public: true,
+        doc: "The compiled pattern, or `Err` with the message of the regex parser on one line. The dialect is in ADR 0021.",
+    },
+    Intrinsic {
+        package: "std/re",
+        name: "is_match",
+        signature: "fn(Regex, string) -> bool",
+        native: Native::Re(ReOp::IsMatch),
+        public: true,
+        doc: "Whether the pattern matches somewhere in `s`.",
+    },
+    Intrinsic {
+        package: "std/re",
+        name: "find",
+        signature: "fn(Regex, string) -> Option[string]",
+        native: Native::Re(ReOp::Find),
+        public: true,
+        doc: "The text of the first match, or None.",
+    },
+    Intrinsic {
+        package: "std/re",
+        name: "find_all",
+        signature: "fn(Regex, string) -> [string]",
+        native: Native::Re(ReOp::FindAll),
+        public: true,
+        doc: "The texts of all matches that do not overlap, from left to right.",
+    },
+    Intrinsic {
+        package: "std/re",
+        name: "captures",
+        signature: "fn(Regex, string) -> Option[[Option[string]]]",
+        native: Native::Re(ReOp::Captures),
+        public: true,
+        doc: "The groups of the first match: index 0 is the whole match, and a group that did not take part is None. None if nothing matches.",
+    },
+    Intrinsic {
+        package: "std/re",
+        name: "named",
+        signature: "fn(Regex, string) -> Option[Map[string, string]]",
+        native: Native::Re(ReOp::Named),
+        public: true,
+        doc: "The named groups of the first match that took part, in pattern order. None if nothing matches.",
+    },
+    Intrinsic {
+        package: "std/re",
+        name: "replace",
+        signature: "fn(Regex, string, string) -> string",
+        native: Native::Re(ReOp::Replace),
+        public: true,
+        doc: "Every match replaced by `with`; `$1` and `${name}` in `with` expand to the groups.",
+    },
+    Intrinsic {
+        package: "std/re",
+        name: "split",
+        signature: "fn(Regex, string) -> [string]",
+        native: Native::Re(ReOp::Split),
+        public: true,
+        doc: "The parts of `s` between the matches.",
     },
     Intrinsic {
         package: "std/math",

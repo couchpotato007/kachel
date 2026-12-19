@@ -66,8 +66,8 @@ fn to_json(program: &Program, v: &Value) -> Json {
                 _ => tagged(name, Json::Array(payload.iter().map(|p| to_json(program, p)).collect())),
             }
         }
-        Value::Function(_) | Value::Closure(_) | Value::Builtin(_) | Value::Range(..) => {
-            unreachable!("sema rejects functions and ranges for serde")
+        Value::Function(_) | Value::Closure(_) | Value::Builtin(_) | Value::Range(..) | Value::Regex(_) => {
+            unreachable!("sema rejects functions, ranges and regexes for serde")
         }
     }
 }
@@ -108,7 +108,7 @@ pub fn decode(program: &Program, schema: &JsonSchema, text: &str) -> Value {
 }
 
 /// The enum index and the tag of a variant of a prelude enum.
-fn prelude_variant(program: &Program, enum_name: &str, variant: &str) -> (usize, usize) {
+pub(crate) fn prelude_variant(program: &Program, enum_name: &str, variant: &str) -> (usize, usize) {
     let id = program
         .enums
         .iter()

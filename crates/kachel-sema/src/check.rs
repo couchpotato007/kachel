@@ -403,6 +403,7 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
         TypeKind::Length => Ty::Length,
         TypeKind::Duration => Ty::Duration,
         TypeKind::Color => Ty::Color,
+        TypeKind::Regex => Ty::Regex,
         TypeKind::Bool => Ty::Bool,
         TypeKind::String => Ty::Str,
         TypeKind::Unit => Ty::Unit,
@@ -462,7 +463,7 @@ fn has_var(t: &Ty) -> bool {
         Ty::Alias { args, ty, .. } => args.iter().any(has_var) || has_var(ty),
         Ty::Array(item) => has_var(item),
         Ty::Map(k, v) => has_var(k) || has_var(v),
-        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range => {
+        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Regex | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range => {
             false
         }
     }
@@ -2841,6 +2842,18 @@ impl<'a> Checker<'a> {
                     args,
                 }
             }
+            // `Option[a]` in a signature of the standard library (`std/re`): the prelude's enum.
+            TypeKind::Named { qual: None, name, args } if name.name == "Option" && args.len() == 1 => {
+                let Some(option) = self.prelude_enum("Option") else {
+                    unreachable!("the prelude declares Option")
+                };
+                let args = args.iter().map(|a| self.intrinsic_ty(a, vars)).collect();
+                Ty::Enum {
+                    id: option.global,
+                    name: option.name.clone(),
+                    args,
+                }
+            }
             _ => ty_of(t),
         }
     }
@@ -3201,6 +3214,7 @@ impl<'a> Checker<'a> {
             Ty::Length => "Length".into(),
             Ty::Duration => "Duration".into(),
             Ty::Color => "Color".into(),
+            Ty::Regex => "Regex".into(),
             Ty::Str => "string".into(),
             Ty::Bool => "bool".into(),
             Ty::Unit => "()".into(),
@@ -4711,6 +4725,7 @@ impl<'a> Checker<'a> {
             | (Ty::Length, Ty::Length)
             | (Ty::Duration, Ty::Duration)
             | (Ty::Color, Ty::Color)
+            | (Ty::Regex, Ty::Regex)
             | (Ty::Str, Ty::Str)
             | (Ty::Bool, Ty::Bool)
             | (Ty::Unit, Ty::Unit) => Ok(()),
@@ -4885,6 +4900,8 @@ impl<'a> Checker<'a> {
             // A function is not data: `serde` reports it as an unsatisfied constraint, not as a comparison (ADR 0020).
             Ty::Fn(..) if need.constraint == Constraint::Serde => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
+            // A regex has no constraint at all (ADR 0021): it is neither equal, ordered, hashed, numeric nor data.
+            Ty::Regex => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Str | Ty::Bool | Ty::Unit => {
                 if scalar_holds(need.constraint, &t) {
                     Ok(())
@@ -5087,7 +5104,9 @@ impl<'a> Checker<'a> {
                 enums[index].variants = variants;
                 JsonShape::Enum(index)
             }
-            Ty::Fn(..) | Ty::Range | Ty::Var(_) => unreachable!("serde rejects functions, ranges and variables"),
+            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Var(_) => {
+                unreachable!("serde rejects functions, ranges, regexes and variables")
+            }
         }
     }
 
@@ -5231,7 +5250,7 @@ impl<'a> Checker<'a> {
                 vec![],
             ),
             _ if need.constraint == Constraint::Serde => (
-                vec!["a JSON value cannot hold a function, a range or a map whose keys are not strings".to_string()],
+                vec!["a JSON value cannot hold a function, a range, a regex or a map whose keys are not strings".to_string()],
                 vec![],
             ),
             _ => (vec![], vec![]),
@@ -5384,6 +5403,7 @@ impl<'a> Checker<'a> {
             Ty::Length => "Length".into(),
             Ty::Duration => "Duration".into(),
             Ty::Color => "Color".into(),
+            Ty::Regex => "Regex".into(),
             Ty::Str => "string".into(),
             Ty::Bool => "bool".into(),
             Ty::Unit => "()".into(),

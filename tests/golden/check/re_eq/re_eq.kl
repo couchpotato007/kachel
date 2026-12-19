@@ -1,0 +1,7 @@
+import "std/re"
+import "std/result"
+
+pub fn main()
+  let a: Result[Regex, string] = re.compile("a")
+  print(a == re.compile("a"))
+end

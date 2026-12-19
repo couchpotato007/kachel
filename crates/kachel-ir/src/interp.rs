@@ -44,6 +44,8 @@ pub enum Value {
     Range(i64, i64),
     /// A map: its entries in insertion order. Keys are compared structurally (`Key`).
     Map(Rc<IndexMap<Key, Value>>),
+    /// A compiled regular expression (M2 ticket #23, ADR 0021). It has no constraint, so it is never a key.
+    Regex(Rc<crate::re::Compiled>),
 }
 
 /// A map key: a value compared and hashed structurally. Sema allows only keys with `hash`, so a float or a
@@ -124,7 +126,9 @@ fn hash_value<H: Hasher>(v: &Value, state: &mut H) {
             a.hash(state);
             b.hash(state);
         }
-        Value::Map(_) | Value::Function(_) | Value::Closure(_) | Value::Builtin(_) => 10u8.hash(state),
+        Value::Map(_) | Value::Function(_) | Value::Closure(_) | Value::Builtin(_) | Value::Regex(_) => {
+            10u8.hash(state)
+        }
     }
 }
 
@@ -589,6 +593,7 @@ impl<'a> Machine<'a> {
                         kachel_std::JsonOp::Encode => Value::Str(crate::json::encode(self.program, &values[0]).into()),
                         kachel_std::JsonOp::Decode => unreachable!("json.decode is lowered with the type its call expects"),
                     },
+                    Native::Re(op) => crate::re::run(self.program, *op, values),
                     Native::Math(op) => math_op(*op, &values),
                     Native::Str(op) => self.str_op(*op, values, &e.span)?,
                     Native::Array(op) => self.array_op(*op, values, &e.span)?,
@@ -1177,6 +1182,7 @@ impl<'a> Machine<'a> {
                 format!("[{}]", parts.join(", "))
             }
             Value::Range(a, b) => format!("range({a}, {b})"),
+            Value::Regex(re) => format!("re({})", quote(&re.pattern)),
             Value::Map(entries) => {
                 if entries.is_empty() {
                     return "map{}".to_string();

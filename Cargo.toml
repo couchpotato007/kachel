@@ -12,3 +12,4 @@ members = [
 
 [workspace.dependencies]
 indexmap = "2"
+regex = "1"

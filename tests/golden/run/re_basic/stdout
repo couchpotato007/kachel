@@ -1,0 +1,10 @@
+re("\\d{2}")
+true
+false
+Some("34")
+None
+["22", "33"]
+1=a 2=b
+["a", "b", "c"]
+Err("regex parse error: ( ^ error: unclosed group")
+Err("regex parse error: a{1, ^^^ error: unclosed counted repetition")

@@ -555,6 +555,7 @@ impl<'a> Parser<'a> {
                     "Length" => Some(TypeKind::Length),
                     "Duration" => Some(TypeKind::Duration),
                     "Color" => Some(TypeKind::Color),
+                    "Regex" => Some(TypeKind::Regex),
                     _ => None,
                 };
                 if let (Some(kind), false) = (unit_type, matches!(self.kind_at(1), Kind::Punct("."))) {

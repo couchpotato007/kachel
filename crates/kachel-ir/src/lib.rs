@@ -3,6 +3,7 @@
 mod interp;
 mod json;
 mod lower;
+mod re;
 
 use std::rc::Rc;
 

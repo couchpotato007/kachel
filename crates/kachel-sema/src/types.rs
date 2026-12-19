@@ -12,6 +12,8 @@ pub enum Ty {
     Duration,
     /// `Color`: RGBA bytes (M2).
     Color,
+    /// `Regex`: a compiled regular expression (M2 ticket #23, ADR 0021). No constraint holds for it.
+    Regex,
     Bool,
     Str,
     Unit,
@@ -43,6 +45,7 @@ impl fmt::Display for Ty {
             Ty::Length => write!(f, "Length"),
             Ty::Duration => write!(f, "Duration"),
             Ty::Color => write!(f, "Color"),
+            Ty::Regex => write!(f, "Regex"),
             Ty::Str => write!(f, "string"),
             Ty::Bool => write!(f, "bool"),
             Ty::Unit => write!(f, "()"),

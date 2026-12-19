@@ -168,6 +168,8 @@ pub enum TypeKind {
     Duration,
     /// `Color`: RGBA (M2).
     Color,
+    /// `Regex`: a compiled regular expression, from `std/re` (M2 ticket #23).
+    Regex,
     Bool,
     String,
     Unit,

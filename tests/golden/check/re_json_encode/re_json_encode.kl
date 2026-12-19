@@ -1,0 +1,6 @@
+import "std/re"
+import "std/json"
+
+pub fn main()
+  print(json.encode(re.compile("a")))
+end
