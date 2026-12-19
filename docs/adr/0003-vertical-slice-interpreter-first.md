@@ -18,3 +18,9 @@ months. It would show late whether the language feels right and whether the shel
 ## Consequences
 - Early feedback on the language and the shell model; optimization waits until the semantics are settled.
 - Two execution paths from M3 on; differential tests keep them in agreement.
+
+## Amendment (2026-12-19, decided by the user)
+The JIT is the only backend of the product from M3 on. The interpreter stays in the repository as the oracle for
+differential tests, reachable with `--backend=interp` but not documented as a user feature. It cannot be replaced by the
+JIT itself: an oracle has to be an independent, simple implementation, without monomorphization, RC insertion or
+reuse, where the typical JIT errors live. See ADR 0035.

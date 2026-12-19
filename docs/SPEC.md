@@ -3,7 +3,7 @@
 Language **Kachel**, source files `.kl`, one binary `kachel`.
 
 Status: draft, 2026-12-19, rewritten after a review of every decision with the user. Sections marked **normative for
-M1** or **normative for M2** are precise enough to implement. Sections marked **provisional** record the direction and
+M1**, **normative for M2** or **normative for M3** are precise enough to implement. Sections marked **provisional** record the direction and
 the decisions made so far; they are reviewed with the user before their milestone starts. Small details that Claude
 fixed while writing this text are listed in `docs/STATUS.md` for review.
 
@@ -22,7 +22,7 @@ Guiding principles:
 2. **Agent-first.** Most code is written by agents. Compiler, renderer and running shell can be inspected, queried and
    driven by an agent: JSON output, stable diagnostic codes with explanations, headless rendering, live inspection,
    fake services (ADR 0010).
-3. **Fast.** Native code via Cranelift (later), unboxed values, monomorphization. A shell idles at 0 % CPU and a few MB
+3. **Fast.** Native code via Cranelift (M3), unboxed values, monomorphization. A shell idles at 0 % CPU and a few MB
    of memory and redraws only what changed.
 4. **One language** for shell, widgets, configuration, plugins and user-written services. Only the built-in services
    and the runtime are written in Rust.
@@ -33,13 +33,14 @@ other than Linux and Wayland, a package ecosystem, calling C.
 ## 2. Plan and pipeline
 
 The project is built as a **vertical slice** (ADR 0003): every milestone runs end to end, and later milestones widen
-and deepen it. Execution starts with an interpreter; the Cranelift JIT replaces it as the production backend once the
-semantics and the first bar are stable. There is no AOT compilation.
+and deepen it. Execution started with an interpreter; from M3 on the Cranelift JIT is the only backend of the product
+(ADR 0035), and the interpreter stays as the oracle of differential tests (ADR 0003, amended). There is no AOT
+compilation. Both backends share one runtime value layout (`kachel-rt`, ADR 0036).
 
 ```
 source ──lex/parse──▶ AST (spans) ──resolve──▶ resolved AST ──infer──▶ typed AST ──lower──▶ typed IR
-       ──▶ interpreter                                   (M1: the only backend; later: test oracle)
-       ──▶ monomorphize ──▶ mono IR ──closure convert, insert RC──▶ low IR ──▶ Cranelift JIT   (later)
+       ──▶ interpreter                                   (M1, M2: the only backend; from M3: test oracle)
+       ──▶ monomorphize ──▶ mono IR ──closure convert, insert RC──▶ low IR ──▶ Cranelift JIT   (M3)
 ```
 
 The front end (parse, resolve, infer) is a library with a query API (section 11). Every stage reports errors as
@@ -294,9 +295,17 @@ There are no user-defined type classes, traits, instances or overloads. A type v
   truncates toward zero; `%` has the sign of the dividend. Wrapping arithmetic is explicit (`math.wrapping_add`).
   `float` follows IEEE 754.
 - **Panics:** overflow, division by zero, an index out of bounds (`E0503`), a failed `assert` (`E0504`), `panic(msg)`
-  (`E0505`) and stack overflow (`E0506`). A panic in `kachel run` or a test stops it with code, message, source
+  (`E0505`) and stack overflow (`E0506`, more than 20 000 frames of calls that are not tail calls). A panic in `kachel run` or a test stops it with code, message, source
   location and stack trace. In the running shell, a panic in an event handler aborts the handler and discards its
   state writes; a panic while building a component replaces that component with an error placeholder (section 10).
+- **Tail calls (M3, normative):** a call in tail position does not grow the stack, in every backend: self-recursion,
+  mutual recursion and calls of closures (ADR 0035). A call is in tail position if it is the body of a function, the
+  tail expression of a block in tail position, a branch of an `if` or an arm of a `match` in tail position, the
+  operand of `return`, or a pipe `x |> f(...)` in one of these places. Calls inside loops, operands of operators and
+  the operand of `try` are not in tail position. A frame left by a tail call does not appear in a stack trace.
+- **Backends (M3, normative):** the JIT and the interpreter produce the same output, the same panics (code, message,
+  location, stack trace) and the same exit codes for every program. `int` overflow checks are on in every backend;
+  there is no mode without them.
 - **`try e`** returns early from the enclosing function with the `None` / `Err(x)` of `e`; the function's return type
   must be an `Option` resp. a `Result` with the same error type.
 - **Threads:** program code runs on one thread. The runtime owns worker threads (process I/O, image decoding) and
@@ -413,7 +422,9 @@ render are forbidden. Only surfaces with damage are rendered; an idle shell rend
 ### 10.5 Rendering (M2)
 M2 renders on the CPU into `wl_shm` buffers, with the same rasterizer that `kachel render` uses headless, and with
 bundled fonts so that headless output is identical on every machine. A spike at the start of M2 picks the rasterizer
-(tiny-skia or vello_cpu), text (parley or cosmic-text) and layout (taffy). GPU rendering comes when animations need it.
+(tiny-skia or vello_cpu), text (parley or cosmic-text) and layout (taffy). From M4 on, wgpu is the only renderer;
+headless it draws offscreen on Mesa's lavapipe, pinned in the flake (ADR 0037). Everything stays usable headless
+without a compositor or host access (ADR 0038).
 
 ### 10.6 The shell as a project
 A shell is an ordinary Kachel project whose `pub fn main()` opens surfaces, e.g.
@@ -465,7 +476,19 @@ and a golden test.
   `state` (read and write), `screenshot` (surface or node) and `click`; `kachel inspect METHOD [args]` is its CLI
   client.
 
-### 11.3 Later (provisional)
+### 11.3 M3 (normative)
+- `--backend=jit|interp|both` on `run`, `test`, `render` and headless runs; `jit` is the default. `interp` is the
+  oracle for differential tests and not documented as a user feature in `docs/LANGUAGE.md`. `both` runs the program
+  on both and reports the first difference (output, panic or exit code) as a diagnostic with a stable code and an
+  `explain` text, showing both sides.
+- `kachel dump PATH --stage=mono|low|clif [--function NAME]`: the program after that stage, as text or with `--json`,
+  so that an agent can see what the JIT made of its code.
+- `kachel bench PATH [--runs n] [--backend b]`: runs `main` of every program in PATH (a file or a directory of
+  benchmark programs; no new syntax) n times and reports, with `--json`,
+  `{"benches": [{"name", "backend", "runs", "compile_ms", "run_ms": {"min", "median"}}]}`. The repo keeps C references
+  of the benchmarks, compiled with `-O2` in the devshell, for the 2× comparison.
+
+### 11.4 Later (provisional)
 `kachel serve` (JSON-RPC over stdio with cached results) and an LSP adapter over it; an MCP server over the inspector
 socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and replaying source event streams;
 `kachel snapshot` for image comparisons.
@@ -485,7 +508,8 @@ socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and rep
   terminals and editors.
 - Plugins: Kachel packages loaded at runtime, registering entries of kinds `widget`, `panel`, `launcher_provider`,
   `service`, `shortcut`, `desktop_widget`.
-- Animation: `spring`, `tween`, transitions on `if` and `for`; GPU rendering.
+- Styling: typed utilities with Tailwind's vocabulary, tokens and variants (draft ADR 0033).
+- Animation: `spring`, `tween`, transitions on `if` and `for`; GPU rendering with wgpu (ADR 0037).
 
 ## 13. Milestones
 
@@ -493,17 +517,18 @@ socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and rep
 |---|---|---|
 | M1 | Language | The language of sections 3–8 (without M2 parts) runs: `check`, `query`, `annotate`, `explain`, `run` and `test` via the interpreter; every diagnostic code has a golden test and an explain text; `docs/LANGUAGE.md` exists and its examples are tested |
 | M2 | First bar | A layer-shell bar per output on niri with workspaces and a clock, CPU rendering, hot reload, `std/proc`, `std/json`, `std/re`, `kachel render`, the inspector socket, fake niri |
-| M3 | Speed | Cranelift JIT with RC and reuse; the interpreter becomes the differential-test oracle; benchmarks (fib, n-body, array loops) within 2× of C `-O2` |
-| M4 | Motion and panels | GPU rendering, animations, popups and panels, theming from the wallpaper, `serve` and LSP, MCP |
-| M5 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
-| M6 | Daily shell | notifications, launcher, OSD, audio and media, tray, clipboard, D-Bus generation |
-| M7 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
+| M3 | Speed | Cranelift JIT for the whole language with RC, borrowing and reuse, guaranteed tail calls, one runtime value layout for both backends (ADR 0035, 0036); the interpreter is the differential-test oracle; fib, n-body and array loops within 2× of C `-O2`; the sample bar compiles in under 150 ms, a hot reload of one file in under 100 ms |
+| M4 | Styles and GPU | typed style utilities (ADR 0033), main-axis alignment and spacers, the wgpu renderer with headless lavapipe replacing tiny-skia (ADR 0037), all goldens migrated once |
+| M5 | Motion and panels | animations, popups and panels, theming from the wallpaper, `serve` and LSP, MCP |
+| M6 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
+| M7 | Daily shell | notifications, launcher, OSD, audio and media, tray, clipboard, D-Bus generation |
+| M8 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
-The order after M2 is provisional and reviewed after M2.
+The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5.
 
 ## 14. Open questions
 - Parallelism for program code in the style of BEAM (isolated processes with messages), for later.
 - Rasterizer, text and layout libraries (spike at the start of M2).
-- The exact niri mechanism for output changes (before M5).
+- The exact niri mechanism for output changes (before M6).
 - Styling model for M4: typed utilities with Tailwind's vocabulary, tokens and variants (draft ADR 0033).
 - Exact APIs of built-in services and elements (M2 tickets).

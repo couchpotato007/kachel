@@ -7,6 +7,12 @@
 - **Constraint**: one of the built-in, closed set `num eq ord hash show serde` on a type variable. Not user-extensible.
 - **Derived value**: a named value computed from state and sources, recomputed when they change.
 - **Element**: a node of a UI tree, `Name { props, children }`.
+- **Execution backend**: what runs a checked program: the JIT (the product) or the interpreter (the oracle). Say
+  "execution backend" where "backend" alone could also mean a service backend (real or fake) or a surface backend
+  (Wayland or headless).
+- **Headless**: running or rendering a shell without a compositor, a GPU or the host's services, with fake services
+  and offscreen surfaces; everything an agent needs works this way.
+- **Oracle**: the interpreter in its role as the reference that the JIT's results are compared against.
 - **Package**: a directory of source files sharing one namespace; the unit of import.
 - **Project root**: the directory a project is run or checked from; non-standard import paths are relative to it.
 - **Props**: the record of inputs a component receives; props with a default are optional.
