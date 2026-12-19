@@ -1,0 +1,21 @@
+import "std/json"
+
+type Workspace = {id: int, name: string}
+type Config = {workspaces: [Workspace], label: Option[string]}
+
+pub fn main()
+  let bad: Result[Config, string] = json.decode("\{\"workspaces\": [\{\"id\": 1, \"name\": \"a\"}, \{\"id\": 2, \"name\": \"b\"}, \{\"id\": \"x\", \"name\": \"c\"}]}")
+  print(bad)
+  let missing: Result[Config, string] = json.decode("\{\"workspaces\": [\{\"id\": 1, \"name\": \"a\"}]}")
+  print(missing)
+  let wrong_label: Result[Config, string] = json.decode("\{\"workspaces\": [], \"label\": 1}")
+  print(wrong_label)
+  let syntax: Result[int, string] = json.decode("[1,")
+  print(syntax)
+  let fraction: Result[int, string] = json.decode("1.5")
+  print(fraction)
+  let null_float: Result[float, string] = json.decode("null")
+  print(null_float)
+  let unit_ok: Result[(), string] = json.decode("null")
+  print(unit_ok)
+end

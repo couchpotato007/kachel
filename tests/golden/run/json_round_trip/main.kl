@@ -1,0 +1,32 @@
+import "std/json"
+import "std/map"
+
+enum Shape
+  Dot
+  Circle(float)
+  Rect(float, float)
+end
+
+type Scene = {name: string, shapes: [Shape], tags: Map[string, int], pos: (int, int), hint: Option[string], color: Color, width: Length, wait: Duration, done: (), nothing: Option[int]}
+
+pub fn main()
+  let scene: Scene = {name = "main", shapes = [Dot, Circle(1.5), Rect(2.0, 3.0)], tags = map.from([("b", 2), ("a", 1)]), pos = (3, -4), hint = Some("h"), color = #ff8000, width = 8px, wait = 200ms, done = (), nothing = None}
+  let text = json.encode(scene)
+  print(text)
+  let back: Result[Scene, string] = json.decode(text)
+  print(back == Ok(scene))
+  print(back)
+  let shapes: Result[[Shape], string] = json.decode("[\"Dot\", \{\"Circle\": 2.0}, \{\"Rect\": [1.0, 4.0]}]")
+  print(json.encode(shapes))
+  let alpha: Result[Color, string] = json.decode("\"#11223344\"")
+  print(alpha)
+  let short: Result[Color, string] = json.decode("\"#AABBCC\"")
+  print(short)
+  let some: Option[int] = Some(3)
+  let none: Option[int] = None
+  print(json.encode(some))
+  print(json.encode(none))
+  let outcome: Result[int, string] = Err("bad")
+  print(json.encode(outcome))
+  print(json.encode({a = 1, b = [1.5, 2.0], c = ()}))
+end

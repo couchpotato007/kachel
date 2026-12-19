@@ -503,7 +503,7 @@ A variant pattern gives one sub-pattern per payload field (`E0403`).
 
 ## Constraints, comparisons and show
 
-There are no user-defined type classes. A type variable carries one of the constraints `num`, `eq`, `ord` and `hash`;
+There are no user-defined type classes. A type variable carries one of the constraints `num`, `eq`, `ord`, `hash` and `serde`;
 the compiler derives them from the operators. `num` is `+ - * / %` and unary `-`, `eq` is `==` and `!=`, `ord` is
 `< <= > >=`, and `hash` is for the keys of a `Map`. Every type has `show`, so `print`, `show` and interpolation take
 any value. A function's type shows its constraints after `where`.
@@ -959,10 +959,53 @@ std/result
   and_then(r: Result[a, e], f: fn(a) -> Result[b, e]): Result[b, e]
   ok(r: Result[a, e]): Option[a]
   err(r: Result[a, e]): Option[e]
+
+std/json
+  encode(v: a): string where serde a
+  decode(s: string): Result[a, string] where serde a
 ```
 
 Panics: `slice` of `std/str` and `std/array` (E0503) for a range out of bounds or `start > end`; `unwrap` of an `Option`
 or `Result` (E0505); `abs` of the smallest int (E0501). Wrapping functions never panic. `or_else` is named so because `or` is a keyword.
+
+## std/json and serde
+
+`serde` holds for numbers, `bool`, `string`, `()`, `Length`, `Duration`, `Color`, tuples, records, arrays, maps with
+string keys and enums. Functions, ranges and other map keys do not hold it (`E0310`). `json.encode(v)` is compact JSON.
+`json.decode(s)` returns `Result[a, string]` for the type its call expects, which must be known there (`E0323`) and
+be called (`E0324`). Records are objects in label order; a `None` field is left out, and a missing `Option` field is
+`None`. `None` is `null`, `Some(x)` is `x`. Enums are tagged by name: `"Dot"`, `{"Circle": 1.5}`. A wrong shape is
+`Err` with the JSON path. ADR 0020 has the mapping.
+
+```kachel run
+import "std/json"
+
+type Item = {id: int, hint: Option[string]}
+
+pub fn main()
+  let item: Item = {id = 1, hint = None}
+  print(json.encode(item))
+  let back: Result[Item, string] = json.decode("\{\"id\": 2}")
+  print(back)
+end
+```
+
+```output
+{"id":1}
+Ok({hint = None, id = 2})
+```
+
+```kachel error=E0310
+import "std/json"
+
+fn twice(n: int): int
+  n * 2
+end
+
+pub fn main()
+  print(json.encode(twice))
+end
+```
 
 ## Queries (`kachel query`)
 

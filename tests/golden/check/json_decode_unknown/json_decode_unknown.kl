@@ -1,0 +1,9 @@
+import "std/json"
+
+fn parse(s: string)
+  json.decode(s)
+end
+
+pub fn main()
+  print(parse("1"))
+end
