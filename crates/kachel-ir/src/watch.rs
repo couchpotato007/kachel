@@ -22,7 +22,7 @@ const EVENTS: u32 = libc::IN_MODIFY
 pub struct FileWatch {
     fd: OwnedFd,
     root: PathBuf,
-    /// The directories whose watch failed, which were reported (W0008) once each.
+    /// The directories whose watch failed, which were reported (W0010) once each.
     reported: HashSet<PathBuf>,
 }
 
@@ -51,7 +51,7 @@ impl FileWatch {
     }
 
     /// Adds a watch to `dir` and to its subdirectories that are not hidden. A directory that cannot be watched is reported
-    /// once (W0008) and the scan goes on; a directory that cannot be read is skipped.
+    /// once (W0010) and the scan goes on; a directory that cannot be read is skipped.
     fn add_tree(&mut self, dir: &Path) {
         let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else {
             return;
@@ -61,7 +61,7 @@ impl FileWatch {
         if added < 0 {
             let err = io::Error::last_os_error();
             if self.reported.insert(dir.to_path_buf()) {
-                eprintln!("warning[W0008]: hot reload cannot watch {}: {err}", dir.display());
+                eprintln!("warning[W0010]: hot reload cannot watch {}: {err}", dir.display());
             }
         }
         let Ok(entries) = fs::read_dir(dir) else {

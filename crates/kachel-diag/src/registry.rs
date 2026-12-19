@@ -2228,10 +2228,10 @@ Corrected: name an output of `niri.outputs`, or let `shell.each_output` choose t
 ",
     },
     CodeInfo {
-        code: "W0008",
+        code: "W0010",
         title: "hot reload cannot watch a directory",
         explain: "\
-W0008: hot reload cannot watch a directory
+W0010: hot reload cannot watch a directory
 
 Hot reload watches the `.kl` files of the project directory and its subdirectories (ADR 0034). When inotify cannot watch a
 directory (it cannot be read, or the user's watch limit is reached), the warning names the directory and the cause, once
