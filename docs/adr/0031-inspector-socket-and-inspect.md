@@ -47,6 +47,8 @@ exist; this ADR fixes what the socket adds to them.
    This deviates from the work order, which held the clock for the default socket too; see Deviations.
 7. **Panics of requests.** A panic of a request's handler, or of a timer that `time.advance` runs, is reported on stderr
    as it happens and does not change the exit code of the run.
+- A request line is read up to 1 MiB; a longer one is answered with a JSON-RPC parse error and the client is dropped. An answer
+  is written with a 5 s timeout, so a client that does not read is dropped and does not hold the loop.
 
 ## Deviations
 - The fake clock is held only with `--inspect-socket` (decision 6). Holding it for the default socket as well made every

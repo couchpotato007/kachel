@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -50,8 +50,17 @@ impl Inspector {
         runtime
             .watch_listener(listener, hold_clock, move |listener: &UnixListener| {
                 if let Ok((stream, _)) = listener.accept() {
-                    if let Some(line) = read_request(&stream) {
-                        queue.borrow_mut().push(Request { stream, line });
+                    match read_request(&stream) {
+                        Some(Line::Text(line)) => queue.borrow_mut().push(Request { stream, line }),
+                        Some(Line::TooLong) => {
+                            let error = RpcError {
+                                code: PARSE_ERROR,
+                                message: format!("the request is longer than {MAX_REQUEST} bytes"),
+                                data: None,
+                            };
+                            reply(stream, &response(Json::Null, Err(error)));
+                        }
+                        None => {}
                     }
                 }
             })
@@ -71,15 +80,30 @@ impl Drop for Inspector {
     }
 }
 
+/// The longest request line the inspector reads (U6): a longer one is refused with a parse error.
+const MAX_REQUEST: u64 = 1 << 20;
+
 /// The first line of a connection. A client writes its request at once, so the read gives up after five seconds.
-fn read_request(stream: &UnixStream) -> Option<String> {
+fn read_request(stream: &UnixStream) -> Option<Line> {
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).ok()?;
-    Some(line)
+    BufReader::new(Read::take(stream, MAX_REQUEST)).read_line(&mut line).ok()?;
+    if !line.ends_with('\n') && line.len() as u64 >= MAX_REQUEST {
+        return Some(Line::TooLong);
+    }
+    Some(Line::Text(line))
 }
 
+/// What a connection sent first: its request line, or a line longer than `MAX_REQUEST`.
+enum Line {
+    Text(String),
+    TooLong,
+}
+
+/// Writes the answer and drops the client. A client that does not read gives up after five seconds (U5), so that the loop
+/// is not held for longer.
 fn reply(mut stream: UnixStream, answer: &Json) {
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let _ = writeln!(stream, "{answer}");
 }
 
@@ -505,5 +529,52 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .fake_log(service)
             .ok_or_else(|| diagnostic("E0010", format!("there is no fake for the service `{service}`")))?;
         Ok(Json::Array(lines.iter().filter_map(|line| serde_json::from_str(line).ok()).collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::thread;
+
+    #[test]
+    fn a_request_longer_than_a_mebibyte_is_too_long() {
+        let (reader, mut writer) = UnixStream::pair().expect("a socket pair");
+        // The writer may block once the reader has given up, so its error is not an error of the test.
+        thread::spawn(move || {
+            let mut line = vec![b'a'; (1 << 20) + 10];
+            line.push(b'\n');
+            let _ = writer.write_all(&line);
+        });
+        assert!(matches!(read_request(&reader), Some(Line::TooLong)), "the line is too long");
+    }
+
+    #[test]
+    fn a_short_request_is_read_as_it_is() {
+        let (reader, mut writer) = UnixStream::pair().expect("a socket pair");
+        writer.write_all(b"{\"method\": \"tree\"}\n").expect("the request is written");
+        match read_request(&reader) {
+            Some(Line::Text(line)) => assert_eq!(line, "{\"method\": \"tree\"}\n"),
+            _ => panic!("a short request is text"),
+        }
+    }
+
+    #[test]
+    fn a_client_that_does_not_read_is_dropped_after_five_seconds() {
+        let (writer, reader) = UnixStream::pair().expect("a socket pair");
+        let (done, finished) = mpsc::channel();
+        // The reader never reads, so the answer does not fit in the socket buffer, and the write gives up.
+        thread::spawn(move || {
+            let big = json!({"result": "x".repeat(8 << 20)});
+            reply(writer, &big);
+            let _ = done.send(());
+        });
+        let started = std::time::Instant::now();
+        finished
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the reply gives up on a client that does not read");
+        assert!(started.elapsed() >= Duration::from_secs(4), "the write waits for the client first");
+        drop(reader);
     }
 }
