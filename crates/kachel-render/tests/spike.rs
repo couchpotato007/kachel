@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use kachel_render::{font_system, render_spike_png, FONT_FAMILY};
+use kachel_render::{font_system, render_spike_png, render_text_box, FONT_FAMILY, SPIKE_TEXT};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/spike.png");
 
@@ -49,5 +49,37 @@ fn font_database_holds_only_the_bundled_face() {
             .any(|(name, _)| name == FONT_FAMILY),
         "bundled face is not {FONT_FAMILY}: {:?}",
         faces[0].families
+    );
+}
+
+#[test]
+fn text_is_laid_out_on_one_line() {
+    let mut fs = font_system();
+    let text_box = render_text_box(&mut fs, SPIKE_TEXT);
+    assert_eq!(text_box.line_count, 1, "text must not wrap");
+
+    // Bounding box of the dark (ink) pixels: one line is wide and no taller than the line height.
+    let pixmap = &text_box.pixmap;
+    let width = pixmap.width() as usize;
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (usize::MAX, 0, usize::MAX, 0);
+    for (i, px) in pixmap.data().as_chunks::<4>().0.iter().enumerate() {
+        if px[0] < 128 {
+            let (x, y) = (i % width, i / width);
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+    }
+    assert!(max_x > min_x, "no ink rendered");
+    let ink_width = max_x - min_x;
+    let ink_height = max_y - min_y;
+    assert!(
+        ink_width > 60,
+        "ink is {ink_width}px wide; the text is clipped or wrapped"
+    );
+    assert!(
+        ink_height <= 22,
+        "ink is {ink_height}px tall; the text spans several lines"
     );
 }

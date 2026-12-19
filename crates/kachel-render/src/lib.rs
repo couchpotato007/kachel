@@ -2,7 +2,7 @@
 //! rasterizes its text with the bundled font, tiny-skia composes the pixels. Output is premultiplied RGBA8.
 
 use cosmic_text::{
-    Attrs, Buffer, CacheKeyFlags, Color, Family, FontSystem, Metrics, Shaping, SwashCache,
+    Attrs, Buffer, CacheKeyFlags, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Wrap,
 };
 use taffy::prelude::*;
 use tiny_skia::{Color as SkColor, Paint, Pixmap, Rect, Transform};
@@ -28,8 +28,15 @@ pub fn font_system() -> FontSystem {
     FontSystem::new_with_locale_and_db("en-US".into(), db)
 }
 
+/// A rendered box and the number of text lines that layout produced for it.
+pub struct TextBox {
+    pub pixmap: Pixmap,
+    pub line_count: usize,
+}
+
 /// Lays out a fixed box with one line of text and rasterizes it: white background, black text, hinting off.
-pub fn render_text_box(fs: &mut FontSystem, text: &str) -> Pixmap {
+/// The text node fills the box: a leaf without a size would have zero width and wrap every glyph.
+pub fn render_text_box(fs: &mut FontSystem, text: &str) -> TextBox {
     let mut tree: TaffyTree<()> = TaffyTree::new();
     let padding = taffy::Rect {
         left: length(PADDING),
@@ -40,6 +47,10 @@ pub fn render_text_box(fs: &mut FontSystem, text: &str) -> Pixmap {
     let text_node = tree
         .new_leaf(Style {
             padding,
+            size: Size {
+                width: percent(1.0),
+                height: percent(1.0),
+            },
             ..Default::default()
         })
         .expect("taffy leaf");
@@ -75,11 +86,13 @@ pub fn render_text_box(fs: &mut FontSystem, text: &str) -> Pixmap {
     let mut buffer = Buffer::new(fs, Metrics::new(FONT_SIZE, LINE_HEIGHT));
     let mut buffer = buffer.borrow_with(fs);
     buffer.set_size(Some(content_width), Some(content_height));
+    buffer.set_wrap(Wrap::None);
     let attrs = Attrs::new()
         .family(Family::Name(FONT_FAMILY))
         .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
     buffer.set_text(text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(false);
+    let line_count = buffer.layout_runs().count();
 
     let mut pixmap = Pixmap::new(BOX_WIDTH, BOX_HEIGHT).expect("pixmap size");
     pixmap.fill(SkColor::WHITE);
@@ -92,13 +105,13 @@ pub fn render_text_box(fs: &mut FontSystem, text: &str) -> Pixmap {
             pixmap.fill_rect(rect, &paint, Transform::identity(), None);
         }
     });
-    pixmap
+    TextBox { pixmap, line_count }
 }
 
 /// Renders the spike box with `SPIKE_TEXT` and encodes it as PNG.
 pub fn render_spike_png() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut fs = font_system();
-    let pixmap = render_text_box(&mut fs, SPIKE_TEXT);
+    let TextBox { pixmap, .. } = render_text_box(&mut fs, SPIKE_TEXT);
     Ok(pixmap.encode_png()?)
 }
 
