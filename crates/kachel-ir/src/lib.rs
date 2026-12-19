@@ -1,1 +1,82 @@
-// Placeholder for the M1 milestone; filled by later tickets.
+//! The typed IR: lowering from the checked model (`lower`) and a tree-walking interpreter (`run`).
+
+mod interp;
+mod lower;
+
+pub use interp::{run, Frame, Panic, Value};
+pub use kachel_sema::{Builtin, Ty};
+pub use kachel_syntax::ast::BinOp;
+pub use lower::lower;
+
+use kachel_diag::Span;
+
+/// Index of a function in `Program::functions`.
+pub type FnId = usize;
+
+/// A whole program. Functions are never removed, so ids stay valid.
+#[derive(Debug, Clone)]
+pub struct Program {
+    pub functions: Vec<Function>,
+    /// The number of top-level `let` globals.
+    pub global_count: usize,
+    /// One initializer per global, in declaration order: (global index, function that computes it).
+    pub inits: Vec<(usize, FnId)>,
+    /// The `pub fn main()` with no parameters, if the program has one.
+    pub main: Option<FnId>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Function {
+    pub name: String,
+    pub file: String,
+    /// Parameters occupy slots `0..params`.
+    pub params: usize,
+    /// The number of local slots, parameters included.
+    pub slots: usize,
+    pub body: Expr,
+}
+
+#[derive(Debug, Clone)]
+pub struct Expr {
+    pub ty: Ty,
+    pub span: Span,
+    pub kind: ExprKind,
+}
+
+#[derive(Debug, Clone)]
+pub enum ExprKind {
+    Int(i64),
+    Bool(bool),
+    Unit,
+    Local(usize),
+    Global(usize),
+    Function(FnId),
+    Builtin(Builtin),
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+    },
+    Neg(Box<Expr>),
+    Not(Box<Expr>),
+    Binary {
+        op: BinOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+    If {
+        cond: Box<Expr>,
+        then: Box<Expr>,
+        els: Box<Expr>,
+    },
+    Block {
+        stmts: Vec<Stmt>,
+        tail: Option<Box<Expr>>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum Stmt {
+    Let { slot: usize, value: Expr },
+    Expr(Expr),
+    Return(Expr),
+}
