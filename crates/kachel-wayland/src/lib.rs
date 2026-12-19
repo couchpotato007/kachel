@@ -129,7 +129,17 @@ impl WaylandBackend {
     }
 }
 
+/// The buffer scale of a surface for the scale of its output: the next whole number, at least 1. A fractional output is
+/// rendered at that scale, and the compositor scales the buffer down (ADR 0032).
+pub fn buffer_scale(scale: f32) -> i32 {
+    scale.ceil().max(1.0) as i32
+}
+
 impl SurfaceBackend for WaylandBackend {
+    fn render_scale(&self, scale: f32) -> f32 {
+        buffer_scale(scale) as f32
+    }
+
     fn start(&mut self, runtime: &mut Runtime<'_>) {
         let handle = runtime.loop_handle();
         let client = Rc::clone(&self.client);
@@ -152,7 +162,7 @@ impl SurfaceBackend for WaylandBackend {
         };
         let qh = client.queue.handle();
         let surface = client.app.compositor.create_surface(&qh);
-        surface.set_buffer_scale(desc.scale.round().max(1.0) as i32);
+        surface.set_buffer_scale(buffer_scale(desc.scale));
         let layer = client.app.layer_shell.create_layer_surface(&qh, surface, Layer::Top, Some(NAMESPACE), Some(&output));
         let edge = match desc.anchor {
             Anchor::Top => EdgeAnchor::TOP,
@@ -226,5 +236,19 @@ impl SurfaceBackend for WaylandBackend {
 
     fn take_events(&mut self) -> Vec<BackendEvent> {
         std::mem::take(&mut self.client.borrow_mut().app.events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::buffer_scale;
+
+    #[test]
+    fn a_fractional_scale_is_rendered_at_the_next_whole_number() {
+        assert_eq!(buffer_scale(1.0), 1);
+        assert_eq!(buffer_scale(1.25), 2);
+        assert_eq!(buffer_scale(1.5), 2);
+        assert_eq!(buffer_scale(2.0), 2);
+        assert_eq!(buffer_scale(0.5), 1);
     }
 }

@@ -50,6 +50,8 @@ none).
     not on PATH; the devshell has sway and grim.
 12. **niri in the container.** niri 26.04 from nixpkgs has no headless backend. Run nested in the headless sway it does not start
     (winit reports that there is no compositor), so it is not used in the test and is not in the flake.
+- On Wayland a surface is rendered at `ceil(scale)` and its buffer scale is the same integer (`SurfaceBackend::render_scale`);
+  the compositor scales a fractional output down. Headless keeps the scale of the output.
 
 ## Deviations
 - A lost display while running ends the process with E0016 (exit code 1): no bar can be kept on it.

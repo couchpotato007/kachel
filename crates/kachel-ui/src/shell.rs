@@ -50,6 +50,11 @@ pub trait SurfaceBackend {
     fn start(&mut self, _runtime: &mut Runtime<'_>) {}
     /// Opens a surface and returns its id. An error is shown and the surface is not opened.
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String>;
+    /// The scale a surface is rendered at, for the scale its output asks for. The default is the scale itself; a display
+    /// whose buffers have whole-number scales renders at the next whole number (ADR 0032).
+    fn render_scale(&self, scale: f32) -> f32 {
+        scale
+    }
     /// Closes a surface: it is not presented again.
     fn close(&mut self, id: SurfaceId);
     /// The logical size of the next frame of the surface, if the backend can take one now. A surface that is not ready
@@ -322,7 +327,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             anchor: request.anchor,
             width: request.width as f32,
             height: request.height as f32,
-            scale: request.scale as f32,
+            scale: self.backend.render_scale(request.scale as f32),
         };
         // A surface of the last generation on the same output and anchor is reused (ADR 0034): it is shown on the same
         // backend surface, and its frames go on counting.
