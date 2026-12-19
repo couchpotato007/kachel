@@ -133,15 +133,7 @@ fn resolve_socket(socket: Option<PathBuf>, pid: Option<u32>) -> Result<PathBuf, 
             Err(fail("E0011", format!("no inspector socket {}", path.display())))
         };
     }
-    let mut found: Vec<PathBuf> = fs::read_dir(&dir)
-        .map(|entries| {
-            entries
-                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-                .filter(|path| path.extension().is_some_and(|ext| ext == "sock"))
-                .collect()
-        })
-        .unwrap_or_default();
-    found.sort();
+    let mut found = live_sockets(&dir);
     match found.len() {
         0 => Err(fail(
             "E0011",
@@ -156,6 +148,27 @@ fn resolve_socket(socket: Option<PathBuf>, pid: Option<u32>) -> Result<PathBuf, 
             ))
         }
     }
+}
+
+/// The sockets of the directory `dir` whose shell is still running (ADR 0032). A shell that was killed leaves its socket
+/// behind; such a socket is named by a pid that no process has, and it is skipped, so that it does not make the choice
+/// ambiguous (E0012). Sorted by name.
+fn live_sockets(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| path.extension().is_some_and(|ext| ext == "sock"))
+                .filter(|path| {
+                    let pid = path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<u32>().ok());
+                    // A socket whose name is not a pid is kept: only a known dead process makes a socket stale.
+                    pid.is_none_or(|pid| Path::new(&format!("/proc/{pid}")).exists())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found
 }
 
 /// Sends the request on the socket and reads the answer line (within 30 s). A socket that does not answer is E0013.
@@ -231,5 +244,22 @@ fn outline(node: &Json, depth: usize, out: &mut String) {
     out.push('\n');
     for child in node["children"].as_array().into_iter().flatten() {
         outline(child, depth + 1, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_socket_of_a_dead_process_is_skipped() {
+        let own = format!("{}.sock", std::process::id());
+        let dir = std::env::temp_dir().join(format!("kachel-live-sockets-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a test directory");
+        fs::write(dir.join("4000000000.sock"), "").expect("a stale socket");
+        fs::write(dir.join(&own), "").expect("a live socket");
+        let found = live_sockets(&dir);
+        fs::remove_dir_all(&dir).expect("the test directory is removed");
+        assert_eq!(found, vec![dir.join(&own)]);
     }
 }

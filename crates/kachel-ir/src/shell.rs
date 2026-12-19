@@ -79,7 +79,8 @@ impl Surfaces {
 
 impl Sched {
     /// `shell.bar`: asks for a surface on `output`, `height` logical pixels tall and anchored to `anchor`. An output that niri
-    /// does not list gives W0007 and no surface; without a UI to take surfaces it gives W0008. Returns whether it was queued.
+    /// does not list gives W0007 and no surface; without a UI to take surfaces it gives E0016 (W0008 before ADR 0032). Returns
+    /// whether it was queued.
     pub(crate) fn open_surface(&mut self, output: &str, anchor: Anchor, height: f64, root: Rc<ElementValue>) -> bool {
         self.niri_start();
         let Some((width, _height, scale)) = self.niri.output_geometry(output) else {
@@ -88,7 +89,7 @@ impl Sched {
             return false;
         };
         if !self.surfaces.enabled {
-            eprintln!("warning[W0008]: shell.bar: this run has no surface backend (use --headless); the bar is not opened");
+            eprintln!("error[E0016]: shell.bar: this run has no surface backend (use --headless); the bar is not opened");
             return false;
         }
         self.surfaces.next += 1;

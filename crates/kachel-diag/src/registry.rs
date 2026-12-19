@@ -295,6 +295,26 @@ Corrected: create the directory first.
 ",
     },
     CodeInfo {
+        code: "E0016",
+        title: "no Wayland display for the bars",
+        explain: "\
+E0016: no Wayland display for the bars
+
+`kachel run` shows its bars on the Wayland display named by `$WAYLAND_DISPLAY` (ADR 0032). When the variable is not set,
+a `shell.bar` the program asks for is refused with this error: the run goes on without the bar and exits with code 1.
+When the variable names a display that cannot be reached, the run stops with this error. `--headless` renders the bars
+offscreen instead, and needs no display.
+
+Wrong: a bar in a session without a Wayland display.
+
+    kachel run shell.kl
+
+Corrected: render the bars offscreen, or run in a Wayland session.
+
+    kachel run --headless shell.kl
+",
+    },
+    CodeInfo {
         code: "E0101",
         title: "unexpected token",
         explain: "\
@@ -2205,25 +2225,6 @@ Wrong: the bar names a monitor that the fake niri file does not list.
 Corrected: name an output of `niri.outputs`, or let `shell.each_output` choose them.
 
     shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
-",
-    },
-    CodeInfo {
-        code: "W0008",
-        title: "this run has no surface backend",
-        explain: "\
-W0008: this run has no surface backend
-
-A bar is a surface that a backend presents. `kachel run --headless` renders the surfaces offscreen (ADR 0030), and that is
-the only backend so far. Without `--headless` a `shell.bar` does not open its bar: the warning says so, and the run goes on
-without that surface. Nothing is opened, so a program with no other source ends as it would without the bar.
-
-Wrong: a shell with a bar, run as `kachel run`.
-
-    kachel run ~/.config/kachel
-
-Corrected: run it headless, which renders its bars into a directory.
-
-    kachel run --headless --snapshot out --fake time=time.json ~/.config/kachel
 ",
     },
 ];

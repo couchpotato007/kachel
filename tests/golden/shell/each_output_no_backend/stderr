@@ -1,3 +1,3 @@
-warning[W0008]: shell.bar: this run has no surface backend (use --headless); the bar is not opened
-warning[W0008]: shell.bar: this run has no surface backend (use --headless); the bar is not opened
 warning[W0007]: shell.bar: there is no output `NOPE` (outputs: DP-1, HDMI-A-1); the bar is not opened
+error[E0016]: there is no Wayland display (WAYLAND_DISPLAY is not set): the bar is not opened; `kachel run` shows bars on $WAYLAND_DISPLAY, `--headless` renders them offscreen
+error[E0016]: there is no Wayland display (WAYLAND_DISPLAY is not set): the bar is not opened; `kachel run` shows bars on $WAYLAND_DISPLAY, `--headless` renders them offscreen

@@ -1,1 +1,0 @@
-main.kl:1:1: error[E0010]: `--inspect-socket` needs `--headless`

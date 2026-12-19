@@ -4,7 +4,7 @@ component Bar({output})
   Row { Text { text = output } }
 end
 
--- Without `--headless` there is no surface backend (W0008), so the bars are not opened. The callback runs once per output,
+-- Without a Wayland display there is no surface backend, so the bars are refused (E0016). The callback runs once per output,
 -- and an unknown output gives W0007.
 pub fn main()
   shell.each_output(fn(o) print(o.name) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)

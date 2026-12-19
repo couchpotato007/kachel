@@ -61,6 +61,26 @@ pub trait SurfaceBackend {
     }
 }
 
+/// The backend of a run without a display (`kachel run` with no `$WAYLAND_DISPLAY`, ADR 0032): no bar can be shown. Each
+/// `shell.bar` is refused with E0016, and the run goes on without the bar.
+pub struct NoDisplay;
+
+impl SurfaceBackend for NoDisplay {
+    fn open(&mut self, _desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        Err("there is no Wayland display (WAYLAND_DISPLAY is not set): the bar is not opened; \
+             `kachel run` shows bars on $WAYLAND_DISPLAY, `--headless` renders them offscreen"
+            .into())
+    }
+
+    fn close(&mut self, _id: SurfaceId) {}
+
+    fn ready(&self, _id: SurfaceId) -> Option<(f32, f32)> {
+        None
+    }
+
+    fn present(&mut self, _id: SurfaceId, _frame: &Pixmap) {}
+}
+
 /// The headless backend: the surfaces are rendered and kept offscreen. It counts the frames it is given per surface.
 #[derive(Default)]
 pub struct Headless {
@@ -132,6 +152,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) inspector: Option<Inspector>,
     /// Gets the panics of the handlers of the inspector as they happen (ADR 0031).
     pub(crate) reporter: Option<Reporter>,
+    /// The surfaces the backend refused to open (E0016).
+    refused: usize,
 }
 
 /// A function that is given the panics of the inspector's requests.
@@ -150,7 +172,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             inspect_path: None,
             inspector: None,
             reporter: None,
+            refused: 0,
         }
+    }
+
+    /// The number of surfaces the backend refused to open (each was reported as E0016).
+    pub fn refused(&self) -> usize {
+        self.refused
     }
 
     /// Opens the inspector socket at `path` when the program opens its first surface (ADR 0031). The socket is removed when
@@ -251,6 +279,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             Ok(id) => id,
             Err(message) => {
                 eprintln!("error[E0016]: {message}");
+                self.refused += 1;
                 self.tree.runtime().refuse_surface(request.id);
                 return;
             }
