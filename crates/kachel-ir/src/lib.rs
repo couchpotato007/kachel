@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 pub use interp::{run, Frame, Panic, Value};
 pub use kachel_sema::{Builtin, Ty};
+pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
 
@@ -65,6 +66,11 @@ pub enum ExprKind {
         captures: Vec<usize>,
     },
     Builtin(Builtin),
+    /// An intrinsic of the standard library applied to its argument.
+    Native {
+        native: Native,
+        arg: Box<Expr>,
+    },
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,

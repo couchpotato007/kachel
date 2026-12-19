@@ -13,8 +13,36 @@ const OPENERS: &[&str] = &["fn", "if", "do", "while", "for", "match"];
 /// Keywords that start an item.
 const ITEM_STARTS: &[&str] = &["fn", "let", "pub", "local", "import", "type", "enum", "test"];
 
-pub(crate) fn parse(src: &str) -> (File, Vec<SyntaxError>, usize) {
+/// Parses one file whose node ids start at `first_id`. Returns the next free id.
+pub(crate) fn parse(src: &str, first_id: u32) -> (File, Vec<SyntaxError>, u32) {
     let (tokens, mut errors) = lex(src);
+    let toks: Vec<Token> = tokens
+        .into_iter()
+        .filter(|t| !matches!(t.kind, Kind::LineComment | Kind::DocComment))
+        .collect();
+    let mut parser = Parser {
+        src,
+        toks,
+        pos: 0,
+        next_id: first_id,
+        open: 0,
+        in_fn: false,
+        loop_depth: 0,
+        prev_end: 0,
+    };
+    let (file, parse_errors) = parser.file();
+    errors.extend(parse_errors);
+    errors.sort_by_key(|e| e.span.start);
+    (file, errors, parser.next_id)
+}
+
+/// Parses a type annotation on its own, as used for the signatures of intrinsics. The whole input
+/// must be one type.
+pub(crate) fn parse_type(src: &str) -> Result<TypeExpr, SyntaxError> {
+    let (tokens, errors) = lex(src);
+    if let Some(e) = errors.into_iter().next() {
+        return Err(e);
+    }
     let toks: Vec<Token> = tokens
         .into_iter()
         .filter(|t| !matches!(t.kind, Kind::LineComment | Kind::DocComment))
@@ -29,10 +57,11 @@ pub(crate) fn parse(src: &str) -> (File, Vec<SyntaxError>, usize) {
         loop_depth: 0,
         prev_end: 0,
     };
-    let (file, parse_errors) = parser.file();
-    errors.extend(parse_errors);
-    errors.sort_by_key(|e| e.span.start);
-    (file, errors, parser.next_id as usize)
+    let ty = parser.type_expr()?;
+    if !parser.at_eof() {
+        return Err(parser.unexpected("end of type"));
+    }
+    Ok(ty)
 }
 
 struct Parser<'a> {
@@ -55,11 +84,22 @@ impl<'a> Parser<'a> {
     // ----- items and recovery -------------------------------------------------------------------
 
     fn file(&mut self) -> (File, Vec<SyntaxError>) {
+        let mut imports = Vec::new();
         let mut items = Vec::new();
         let mut errors = Vec::new();
         while !self.at_eof() {
             let start = self.pos;
             let open0 = self.open;
+            if self.at_kw("import") {
+                match self.import() {
+                    Ok(import) => imports.push(import),
+                    Err(e) => {
+                        errors.push(e);
+                        self.recover(open0, start);
+                    }
+                }
+                continue;
+            }
             match self.item() {
                 Ok(item) => items.push(item),
                 Err(e) => {
@@ -68,7 +108,30 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        (File { items }, errors)
+        (File { imports, items }, errors)
+    }
+
+    /// `import "path" [as name]`
+    fn import(&mut self) -> PResult<Import> {
+        let start = self.bump().span.start;
+        let tok = self.peek().clone();
+        if !matches!(tok.kind, Kind::Str) {
+            return Err(self.unexpected("a plain string with the path of the package"));
+        }
+        self.bump();
+        let path = unescape(self.piece_text(&tok.span));
+        let alias = if self.at_kw("as") {
+            self.bump();
+            Some(self.ident()?)
+        } else {
+            None
+        };
+        Ok(Import {
+            path,
+            path_span: tok.span,
+            alias,
+            span: start..self.prev_end,
+        })
     }
 
     /// Skips to the next item start, or past the `end`s that close the blocks open at the error.
@@ -116,14 +179,17 @@ impl<'a> Parser<'a> {
             });
         }
         let had_vis = self.at_kw("pub") || self.at_kw("local");
-        let public = self.at_kw("pub");
-        if had_vis {
-            self.bump();
-        }
+        let (vis, vis_span) = if self.at_kw("pub") {
+            (Visibility::Pub, Some(self.bump().span))
+        } else if self.at_kw("local") {
+            (Visibility::Local, Some(self.bump().span))
+        } else {
+            (Visibility::Package, None)
+        };
         if self.at_kw("fn") {
-            self.fn_item(public).map(Item::Fn)
+            self.fn_item(vis, vis_span).map(Item::Fn)
         } else if self.at_kw("let") {
-            self.let_item(public).map(Item::Let)
+            self.let_item(vis, vis_span).map(Item::Let)
         } else if had_vis {
             Err(self.unexpected("`fn` or `let`"))
         } else {
@@ -131,7 +197,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn fn_item(&mut self, public: bool) -> PResult<FnItem> {
+    fn fn_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<FnItem> {
         let start = self.bump().span.start;
         self.open += 1;
         let name = self.ident()?;
@@ -145,7 +211,8 @@ impl<'a> Parser<'a> {
         let end = self.expect_kw("end")?;
         self.open -= 1;
         Ok(FnItem {
-            public,
+            vis,
+            vis_span,
             name,
             params,
             ret,
@@ -178,14 +245,15 @@ impl<'a> Parser<'a> {
         Ok(params)
     }
 
-    fn let_item(&mut self, public: bool) -> PResult<LetItem> {
+    fn let_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<LetItem> {
         let start = self.bump().span.start;
         let pattern = self.pattern()?;
         let ty = self.opt_type()?;
         self.expect_punct("=")?;
         let value = self.expr()?;
         Ok(LetItem {
-            public,
+            vis,
+            vis_span,
             pattern,
             ty,
             value,
@@ -548,7 +616,25 @@ impl<'a> Parser<'a> {
 
     fn postfix(&mut self) -> PResult<Expr> {
         let mut e = self.primary()?;
-        while self.at_punct("(") {
+        loop {
+            if self.at_punct(".") {
+                self.bump();
+                let name = self.ident()?;
+                let span = e.span.start..name.span.end;
+                let id = self.id();
+                e = Expr {
+                    id,
+                    span,
+                    kind: ExprKind::Member {
+                        base: Box::new(e),
+                        name,
+                    },
+                };
+                continue;
+            }
+            if !self.at_punct("(") {
+                break;
+            }
             self.bump();
             let mut args = Vec::new();
             if !self.at_punct(")") {

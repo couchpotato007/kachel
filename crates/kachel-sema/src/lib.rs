@@ -1,27 +1,25 @@
-//! Semantic analysis: name resolution and Hindley-Milner inference. `analyze` is the one entry point;
-//! it returns all diagnostics and, for every file without errors, the file's typed model.
+//! Semantic analysis: package loading, name resolution and Hindley-Milner inference. `analyze` is the one
+//! entry point; it returns all diagnostics and the typed model of every package that could be checked.
 
 mod check;
+mod load;
 mod types;
 
 use kachel_diag::{span_of, Diagnostic, Label, Severity};
+use kachel_std::Native;
 use kachel_syntax::ast::{File, NodeId};
-use std::ops::Range;
+use std::io;
 
+pub use load::Arg;
 pub use types::Ty;
 
-/// A source file to analyse. Each file is its own package for now.
-pub struct Input {
-    pub path: String,
-    pub text: String,
-}
-
-/// What a name refers to.
+/// What a name refers to. Item ids are global: the items of all checked packages, in package order,
+/// then the intrinsics of each package.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Res {
     /// A parameter or a `let` binding, by the id of its binding node.
     Local(NodeId),
-    /// A top-level item of the file, by its index in `File::items`.
+    /// A top-level item or an intrinsic, by its global id.
     Item(usize),
     Builtin(Builtin),
 }
@@ -50,85 +48,282 @@ impl Builtin {
     }
 }
 
-/// The result of inference for one file, indexed by `NodeId` (expressions and blocks have a type;
-/// `res` is set for names). Entries for nodes that have no type are `Ty::Unit`.
+/// The result of inference for one package. `types` and `res` are indexed by the package-wide node
+/// ids (expressions and blocks have a type; `res` is set for names). Entries for nodes that have no
+/// type are `Ty::Unit`. `init_order` holds the global ids of the top-level lets in initialisation order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
     pub types: Vec<Ty>,
     pub res: Vec<Option<Res>>,
-    /// The item indices of the top-level lets in the order they are initialised.
     pub init_order: Vec<usize>,
 }
 
-/// One analysed file without errors, ready for lowering.
+/// One source file of a checked package.
 pub struct CheckedFile {
+    /// The path the file is reported under.
     pub path: String,
     pub text: String,
     pub file: File,
+}
+
+/// An intrinsic of a checked package.
+pub struct CheckedIntrinsic {
+    pub name: String,
+    pub global: usize,
+    pub native: Native,
+}
+
+/// A package after checking. Items of the files come first in global numbering (file order).
+pub struct CheckedPackage {
+    /// The import path (`geo/shapes`, `std/math`), or `""` for a root package.
+    pub name: String,
+    pub files: Vec<CheckedFile>,
+    /// The global id of the first item; the items of the files follow in order.
+    pub item_base: usize,
+    pub intrinsics: Vec<CheckedIntrinsic>,
     pub model: Model,
 }
 
 pub struct Analysis {
     pub diagnostics: Vec<Diagnostic>,
-    pub files: Vec<CheckedFile>,
+    /// The packages that were checked, dependencies before the packages that import them.
+    pub packages: Vec<CheckedPackage>,
+    /// The index in `packages` of the package of the first argument, if it was checked.
+    pub root: Option<usize>,
+    /// The number of user files (std files excluded) that were loaded.
+    pub files_checked: usize,
+    /// The number of global item ids.
+    pub item_count: usize,
 }
 
-/// Parses, resolves and type-checks every input. A file with syntax errors is not type-checked.
-pub fn analyze(inputs: &[Input]) -> Analysis {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    New,
+    Open,
+    Done,
+}
+
+/// Parses, resolves and type-checks the packages of the arguments and everything they import. A
+/// package with syntax errors is not type-checked, and neither is a package that imports one.
+pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
+    let loaded = load::load(args)?;
+    let mut pkgs = loaded.packages;
     let mut diagnostics = Vec::new();
-    let mut files = Vec::new();
-    for input in inputs {
-        let (file, syntax_errors, node_count) = kachel_syntax::parse(&input.text);
-        if !syntax_errors.is_empty() {
-            for e in &syntax_errors {
-                diagnostics.push(diagnostic(
-                    &input.path,
-                    &input.text,
-                    e.code,
-                    e.message.clone(),
-                    e.span.clone(),
-                    vec![],
-                ));
-            }
-            continue;
-        }
-        let (diags, model) = check::check_file(&input.path, &input.text, &file, node_count);
-        let clean = diags.is_empty();
-        diagnostics.extend(diags);
-        if clean {
-            files.push(CheckedFile {
-                path: input.path.clone(),
-                text: input.text.clone(),
-                file,
-                model,
+    let files_checked = pkgs.iter().filter(|p| !p.std).map(|p| p.files.len()).sum();
+
+    for p in &pkgs {
+        diagnostics.extend(p.syntax.iter().cloned());
+    }
+    for p in &pkgs {
+        for edge in p.edges.iter().filter(|e| e.unknown) {
+            let file = &p.files[edge.file];
+            let imp = &p.asts[edge.file].imports[edge.decl];
+            diagnostics.push(Diagnostic {
+                code: "E0207".into(),
+                severity: Severity::Error,
+                message: format!("unknown package `{}`", imp.path),
+                file: file.display.clone(),
+                span: span_of(&file.text, imp.path_span.clone()),
+                labels: vec![],
+                notes: vec![format!("looked for the package in `{}`", edge.dir_display)],
+                fixes: vec![],
             });
         }
     }
-    Analysis { diagnostics, files }
+
+    // Import cycles (E0205): a depth-first walk over the packages; an import that reaches a package
+    // still on the walk closes a cycle and is not followed.
+    let mut state = vec![State::New; pkgs.len()];
+    let mut order = Vec::new();
+    let mut cycles = Vec::new();
+    let mut stack = Vec::new();
+    for p in 0..pkgs.len() {
+        if state[p] == State::New {
+            visit(&mut pkgs, p, &mut state, &mut stack, &mut order, &mut cycles);
+        }
+    }
+    for cycle in &cycles {
+        diagnostics.push(cycle_diagnostic(&pkgs, cycle));
+    }
+
+    // Check the packages without syntax errors in dependency order.
+    let mut exports = (0..pkgs.len()).map(|_| None).collect::<Vec<_>>();
+    let mut checked = Vec::new();
+    let mut checked_index = vec![None; pkgs.len()];
+    let mut item_base = 0;
+    for &p in &order {
+        if !pkgs[p].syntax.is_empty() {
+            continue;
+        }
+        let item_count: usize = pkgs[p].asts.iter().map(|a| a.items.len()).sum();
+        let intrinsics: Vec<check::IntrinsicIn> = kachel_std::intrinsics_of(&pkgs[p].name)
+            .enumerate()
+            .map(|(k, intr)| {
+                let ty_expr = kachel_syntax::parse_type(intr.signature)
+                    .unwrap_or_else(|e| panic!("intrinsic {} has a bad signature: {}", intr.name, e.message));
+                check::IntrinsicIn {
+                    name: intr.name.to_string(),
+                    ty: check::ty_of(&ty_expr),
+                    global: item_base + item_count + k,
+                }
+            })
+            .collect();
+        let imports = pkgs[p]
+            .asts
+            .iter()
+            .enumerate()
+            .map(|(f, ast)| {
+                ast.imports
+                    .iter()
+                    .enumerate()
+                    .map(|(d, imp)| {
+                        let target = pkgs[p]
+                            .edges
+                            .iter()
+                            .find(|e| e.file == f && e.decl == d)
+                            .and_then(|e| e.target)
+                            .filter(|t| exports[*t].is_some());
+                        let (name, span) = match &imp.alias {
+                            Some(alias) => (alias.name.clone(), alias.span.clone()),
+                            None => (last_segment(&imp.path).to_string(), imp.path_span.clone()),
+                        };
+                        check::ImportIn { name, span, target }
+                    })
+                    .collect()
+            })
+            .collect();
+        let natives: Vec<Native> = kachel_std::intrinsics_of(&pkgs[p].name).map(|i| i.native).collect();
+        let package = &mut pkgs[p];
+        let out = check::check_package(&check::PackageIn {
+            files: &package.files,
+            asts: &package.asts,
+            node_count: package.node_count,
+            imports,
+            exports: &exports,
+            base: item_base,
+            intrinsics: &intrinsics,
+        });
+        diagnostics.extend(out.diags);
+        exports[p] = Some(out.export);
+
+        let files = std::mem::take(&mut package.files);
+        let asts = std::mem::take(&mut package.asts);
+        checked_index[p] = Some(checked.len());
+        checked.push(CheckedPackage {
+            name: package.name.clone(),
+            files: files
+                .into_iter()
+                .zip(asts)
+                .map(|(f, ast)| CheckedFile {
+                    path: f.display,
+                    text: f.text,
+                    file: ast,
+                })
+                .collect(),
+            item_base,
+            intrinsics: intrinsics
+                .iter()
+                .zip(natives)
+                .map(|(i, native)| CheckedIntrinsic {
+                    name: i.name.clone(),
+                    global: i.global,
+                    native,
+                })
+                .collect(),
+            model: out.model,
+        });
+        item_base += item_count + intrinsics.len();
+    }
+
+    let root = loaded.roots.first().and_then(|&r| checked_index[r]);
+    Ok(Analysis {
+        diagnostics,
+        packages: checked,
+        root,
+        files_checked,
+        item_count: item_base,
+    })
 }
 
-/// Builds an error diagnostic from byte ranges in `text`.
-pub(crate) fn diagnostic(
-    path: &str,
-    text: &str,
-    code: &'static str,
-    message: String,
-    span: Range<usize>,
-    labels: Vec<(Range<usize>, String)>,
-) -> Diagnostic {
+/// The last segment of an import path: the name a package is bound under.
+fn last_segment(path: &str) -> &str {
+    path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(path)
+}
+
+/// Depth-first walk over the import edges. `order` receives the packages after their imports.
+fn visit(
+    pkgs: &mut [load::Package],
+    p: usize,
+    state: &mut [State],
+    stack: &mut Vec<(usize, usize)>,
+    order: &mut Vec<usize>,
+    cycles: &mut Vec<Vec<(usize, usize)>>,
+) {
+    state[p] = State::Open;
+    for e in 0..pkgs[p].edges.len() {
+        let Some(t) = pkgs[p].edges[e].target else {
+            continue;
+        };
+        match state[t] {
+            State::New => {
+                stack.push((p, e));
+                visit(pkgs, t, state, stack, order, cycles);
+                stack.pop();
+            }
+            State::Open => {
+                // The cycle: the edges from `t` along the walk, then this edge back to `t`.
+                let start = stack.iter().position(|&(q, _)| q == t).unwrap_or(stack.len());
+                let mut cycle: Vec<(usize, usize)> = stack[start..].to_vec();
+                cycle.push((p, e));
+                pkgs[p].edges[e].target = None;
+                pkgs[p].edges[e].cyclic = true;
+                cycles.push(cycle);
+            }
+            State::Done => {}
+        }
+    }
+    state[p] = State::Done;
+    order.push(p);
+}
+
+/// The name of a package in messages: `.` for a root package.
+fn package_name(pkgs: &[load::Package], p: usize) -> String {
+    let name = &pkgs[p].name;
+    if name.is_empty() {
+        ".".to_string()
+    } else {
+        name.clone()
+    }
+}
+
+/// E0205 for one import cycle, given as its edges (package, edge index). The message lists the
+/// packages; the last edge is the one that closes the cycle and is the primary span.
+fn cycle_diagnostic(pkgs: &[load::Package], cycle: &[(usize, usize)]) -> Diagnostic {
+    let mut names: Vec<String> = cycle.iter().map(|&(q, _)| package_name(pkgs, q)).collect();
+    names.push(names[0].clone());
+    let edge_span = |&(q, e): &(usize, usize)| {
+        let edge = &pkgs[q].edges[e];
+        let file = &pkgs[q].files[edge.file];
+        let span = pkgs[q].asts[edge.file].imports[edge.decl].path_span.clone();
+        (file, span)
+    };
+    let (closing, closing_span) = edge_span(cycle.last().expect("a cycle has an edge"));
+    let mut labels = Vec::new();
+    for (k, entry) in cycle[..cycle.len() - 1].iter().enumerate() {
+        let (file, span) = edge_span(entry);
+        labels.push(Label {
+            file: (file.display != closing.display).then(|| file.display.clone()),
+            span: span_of(&file.text, span),
+            message: format!("`{}` imports `{}`", names[k], names[k + 1]),
+        });
+    }
     Diagnostic {
-        code: code.to_string(),
+        code: "E0205".into(),
         severity: Severity::Error,
-        message,
-        file: path.to_string(),
-        span: span_of(text, span),
-        labels: labels
-            .into_iter()
-            .map(|(r, message)| Label {
-                span: span_of(text, r),
-                message,
-            })
-            .collect(),
+        message: format!("import cycle: {}", names.join(" -> ")),
+        file: closing.display.clone(),
+        span: span_of(&closing.text, closing_span),
+        labels,
         notes: vec![],
         fixes: vec![],
     }

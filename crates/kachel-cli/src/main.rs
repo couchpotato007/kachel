@@ -4,10 +4,10 @@
 use kachel_diag::registry;
 use kachel_diag::{report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Report, Severity};
 use kachel_ir::{lower, run, Panic};
-use kachel_sema::{analyze, Input};
+use kachel_sema::{analyze, Analysis, Arg};
 use serde::Serialize;
-use std::fs;
-use std::io::{BufWriter, ErrorKind, Write};
+use std::io::{BufWriter, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] PATH\n       kachel explain CODE\n";
@@ -41,22 +41,30 @@ fn split_flags(args: &[String]) -> Option<(bool, Vec<&str>)> {
     Some((json, paths))
 }
 
-/// Reads one file into `inputs`. A missing file yields E0001 in `report` and is not an input.
-fn load(path: &str, report: &mut Report, inputs: &mut Vec<Input>) -> Result<(), ExitCode> {
-    match fs::read_to_string(path) {
-        Ok(text) => {
-            inputs.push(Input {
-                path: path.to_string(),
-                text,
+/// Turns the command-line paths into analysis arguments. A missing path yields E0001 in `report` and
+/// is not an argument.
+fn arguments(paths: &[&str], report: &mut Report) -> Vec<Arg> {
+    let mut args = Vec::new();
+    for path in paths {
+        if std::path::Path::new(path).exists() {
+            args.push(Arg {
+                display: path.to_string(),
+                path: PathBuf::from(path),
             });
-            Ok(())
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => {
+        } else {
             report.diagnostics.push(file_not_found(path));
-            Ok(())
         }
+    }
+    args
+}
+
+/// Analyses the paths. An I/O error ends the command with exit code 1.
+fn analyse(paths: &[&str], report: &mut Report) -> Result<Analysis, ExitCode> {
+    let args = arguments(paths, report);
+    match analyze(&args) {
+        Ok(analysis) => Ok(analysis),
         Err(e) => {
-            eprintln!("kachel: cannot read {path}: {e}");
+            eprintln!("kachel: {e}");
             Err(ExitCode::from(1))
         }
     }
@@ -82,15 +90,12 @@ fn check(args: &[String]) -> ExitCode {
         diagnostics: Vec::new(),
         files_checked: 0,
     };
-    let mut inputs = Vec::new();
-    for path in paths {
-        if let Err(code) = load(path, &mut report, &mut inputs) {
-            return code;
-        }
-    }
-    let analysis = analyze(&inputs);
-    report.diagnostics.extend(analysis.diagnostics);
-    report.files_checked = inputs.len();
+    let mut analysis = match analyse(&paths, &mut report) {
+        Ok(analysis) => analysis,
+        Err(code) => return code,
+    };
+    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    report.files_checked = analysis.files_checked;
 
     print_report(&report, json);
     if report.has_errors() {
@@ -100,7 +105,7 @@ fn check(args: &[String]) -> ExitCode {
     }
 }
 
-/// `kachel run PATH`: analyse, then execute `pub fn main()`.
+/// `kachel run PATH`: analyse, then execute `pub fn main()` of the package at PATH.
 fn run_command(args: &[String]) -> ExitCode {
     let Some((json, paths)) = split_flags(args) else {
         return usage_error();
@@ -114,19 +119,18 @@ fn run_command(args: &[String]) -> ExitCode {
         diagnostics: Vec::new(),
         files_checked: 0,
     };
-    let mut inputs = Vec::new();
-    if let Err(code) = load(path, &mut report, &mut inputs) {
-        return code;
-    }
-    let analysis = analyze(&inputs);
-    report.diagnostics.extend(analysis.diagnostics);
-    report.files_checked = inputs.len();
+    let mut analysis = match analyse(&[path], &mut report) {
+        Ok(analysis) => analysis,
+        Err(code) => return code,
+    };
+    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    report.files_checked = analysis.files_checked;
     if report.has_errors() {
         print_report(&report, json);
         return ExitCode::from(1);
     }
 
-    let program = lower(&analysis.files);
+    let program = lower(&analysis);
     let Some(main) = program.main else {
         report.diagnostics.push(missing_main(path));
         print_report(&report, json);

@@ -1,14 +1,102 @@
-//! The checker: resolves names and infers types for one file. Top-level items are inferred per
+//! The checker: resolves names and infers types for one package (all its files together). Top-level items are inferred per
 //! strongly connected component of their reference graph, in dependency order, and each component is
 //! generalised after it is inferred (SPEC 6.2: levels, value restriction). Every binding of a type
 //! variable records where it came from, so that a mismatch can point back to its cause.
 
+use crate::load::SourceFile;
 use crate::types::Ty;
-use crate::{diagnostic, Builtin, Model, Res};
-use kachel_diag::{span_of, Diagnostic, Edit, Fix};
+use crate::{Builtin, Model, Res};
+use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_syntax::ast::*;
 use std::collections::HashMap;
 use std::ops::Range;
+
+/// Where a label or a fix edit is: a file of the package being checked, or a file of an imported
+/// package (`Other(package index, file index)`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Loc {
+    Own(usize),
+    Other(usize, usize),
+}
+
+/// A label of a diagnostic, in any file.
+struct Mark {
+    loc: Loc,
+    span: Range<usize>,
+    msg: String,
+}
+
+/// A fix that replaces `span` of the file at `loc` with `text`.
+struct FixEdit {
+    message: String,
+    loc: Loc,
+    span: Range<usize>,
+    text: String,
+}
+
+/// What a top-level name refers to in the package: an item of the package's files, or an intrinsic.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Top {
+    Item(usize),
+    Intrinsic(usize),
+}
+
+/// An `import` as the checker sees it: the name it binds, its span, and the package it resolved to
+/// (`None` if it did not resolve; uses of it are then not reported).
+#[derive(Clone)]
+pub(crate) struct ImportIn {
+    pub name: String,
+    pub span: Range<usize>,
+    pub target: Option<usize>,
+}
+
+/// An intrinsic of a standard package: its name, its type and the global id that calls it.
+pub(crate) struct IntrinsicIn {
+    pub name: String,
+    pub ty: Ty,
+    pub global: usize,
+}
+
+/// What an importing package can see of a checked package: its files (for labels in them) and its
+/// top-level names.
+pub(crate) struct Export {
+    pub files: Vec<SourceFile>,
+    pub names: HashMap<String, Named>,
+}
+
+/// One top-level name of a checked package.
+pub(crate) struct Named {
+    pub global: usize,
+    pub vis: Visibility,
+    pub file: usize,
+    pub name_span: Range<usize>,
+    pub vis_span: Option<Range<usize>>,
+    /// Where the item's keyword starts (where `pub ` is inserted in a fix).
+    pub item_start: usize,
+    pub scheme: Scheme,
+}
+
+/// The input of the checker for one package.
+pub(crate) struct PackageIn<'a> {
+    pub files: &'a [SourceFile],
+    pub asts: &'a [File],
+    pub node_count: usize,
+    /// Per file, its imports in source order.
+    pub imports: Vec<Vec<ImportIn>>,
+    /// Per package index, its export (`None` for packages that are not checked).
+    pub exports: &'a [Option<Export>],
+    /// The global id of the package's first item.
+    pub base: usize,
+    pub intrinsics: &'a [IntrinsicIn],
+}
+
+/// The output of the checker for one package.
+pub(crate) struct PackageOut {
+    pub diags: Vec<Diagnostic>,
+    /// `init_order` holds the global ids of the package's lets in initialisation order.
+    pub model: Model,
+    pub export: Export,
+}
 
 /// Where a unification happened: the offending expression, optionally the origin of the expected type
 /// with a short description (a label, e.g. "this annotation"), and what the found side is.
@@ -70,7 +158,7 @@ struct Need {
 /// A type scheme: the quantified variables with their constraints, and the type that mentions them.
 /// Instantiation copies the variables (and their constraints) at each use.
 #[derive(Debug, Clone)]
-struct Scheme {
+pub(crate) struct Scheme {
     vars: Vec<(u32, Vec<Need>)>,
     ty: Ty,
 }
@@ -92,7 +180,7 @@ enum Compare {
     Ord,
 }
 
-fn ty_of(t: &TypeExpr) -> Ty {
+pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
     match &t.kind {
         TypeKind::Int => Ty::Int,
         TypeKind::Float => Ty::Float,
@@ -190,16 +278,36 @@ fn letter_name(index: usize) -> String {
 
 /// Whether a function item is the entry point: `pub fn main()` with no parameters.
 fn is_main(f: &FnItem) -> bool {
-    f.public && f.name.name == "main" && f.params.is_empty()
+    f.vis == Visibility::Pub && f.name.name == "main" && f.params.is_empty()
 }
 
-pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize) -> (Vec<Diagnostic>, Model) {
+fn vis_of(item: &Item) -> Visibility {
+    match item {
+        Item::Fn(f) => f.vis,
+        Item::Let(l) => l.vis,
+    }
+}
+
+/// Checks one package: all its files together. Returns the diagnostics, the model (indexed by the
+/// package-wide node ids and holding global item ids) and the export for the importing packages.
+pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
+    let mut items: Vec<&Item> = Vec::new();
+    let mut item_file = Vec::new();
+    for (f, ast) in input.asts.iter().enumerate() {
+        for item in &ast.items {
+            items.push(item);
+            item_file.push(f);
+        }
+    }
+    let n = items.len();
     let mut c = Checker {
-        path,
-        text,
-        items: &file.items,
-        types: vec![None; node_count],
-        res: vec![None; node_count],
+        files: input.files,
+        items: &items,
+        item_file,
+        cur_file: 0,
+        base: input.base,
+        types: vec![None; input.node_count],
+        res: vec![None; input.node_count],
         subst: Vec::new(),
         levels: Vec::new(),
         origin: Vec::new(),
@@ -207,13 +315,16 @@ pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize)
         level: 0,
         diags: Vec::new(),
         top: HashMap::new(),
-        item_tys: vec![Ty::Unit; file.items.len()],
-        item_schemes: vec![None; file.items.len()],
+        imports: input.imports.clone(),
+        exports: input.exports,
+        intrinsics: input.intrinsics,
+        item_tys: vec![Ty::Unit; n],
+        item_schemes: vec![None; n],
         param_spans: Vec::new(),
         scopes: Vec::new(),
         frame_base: 0,
         ret: None,
-        refs: vec![Vec::new(); file.items.len()],
+        refs: vec![Vec::new(); n],
         operands: Vec::new(),
         int_lits: Vec::new(),
     };
@@ -223,18 +334,23 @@ pub(crate) fn check_file(path: &str, text: &str, file: &File, node_count: usize)
         c.check_scc(&scc);
     }
     c.check_operands();
-    let init_order = c.order_inits();
+    let init_order: Vec<usize> = c.order_inits().into_iter().map(|i| input.base + i).collect();
     let types = c
         .types
         .iter()
         .map(|t| t.as_ref().map_or(Ty::Unit, |t| c.zonk(t)))
         .collect();
+    let export = c.export();
     let model = Model {
         types,
         res: c.res.clone(),
         init_order,
     };
-    (c.diags, model)
+    PackageOut {
+        diags: c.diags,
+        model,
+        export,
+    }
 }
 
 /// Tarjan's algorithm. The components come out with every component before the ones that use it,
@@ -299,7 +415,7 @@ fn strongly_connected(graph: &[Vec<usize>]) -> Vec<Vec<usize>> {
 
 /// Finds the top-level items a body refers to, skipping names that a local binding shadows.
 struct RefFinder<'a> {
-    top: &'a HashMap<String, usize>,
+    top: &'a HashMap<String, Top>,
     scopes: Vec<Vec<String>>,
     found: Vec<usize>,
 }
@@ -311,8 +427,8 @@ impl RefFinder<'_> {
 
     fn name(&mut self, name: &str) {
         if !self.is_local(name) {
-            if let Some(&i) = self.top.get(name) {
-                self.found.push(i);
+            if let Some(Top::Item(i)) = self.top.get(name) {
+                self.found.push(*i);
             }
         }
     }
@@ -368,6 +484,8 @@ impl RefFinder<'_> {
                 }
             }
             ExprKind::Name(n) => self.name(n),
+            // The base of a qualified access names a package, never an item of this package.
+            ExprKind::Member { .. } => {}
             ExprKind::Call { callee, args } => {
                 self.expr(callee);
                 for a in args {
@@ -401,9 +519,15 @@ impl RefFinder<'_> {
 }
 
 struct Checker<'a> {
-    path: &'a str,
-    text: &'a str,
-    items: &'a [Item],
+    files: &'a [SourceFile],
+    /// The top-level items of all files of the package, in file order.
+    items: &'a [&'a Item],
+    /// The file (index into `files`) of each item.
+    item_file: Vec<usize>,
+    /// The file being checked. Diagnostics report in it unless a label or fix says otherwise.
+    cur_file: usize,
+    /// The global id of the first item of the package (items first, then intrinsics).
+    base: usize,
     /// Type of each expression or block, by node id (before zonking).
     types: Vec<Option<Ty>>,
     res: Vec<Option<Res>>,
@@ -419,8 +543,13 @@ struct Checker<'a> {
     /// The current level.
     level: u32,
     diags: Vec<Diagnostic>,
-    /// Top-level names to item index.
-    top: HashMap<String, usize>,
+    /// Top-level names of the package (one namespace over all files).
+    top: HashMap<String, Top>,
+    /// The imports of each file, in source order.
+    imports: Vec<Vec<ImportIn>>,
+    /// The exports of the packages checked before this one.
+    exports: &'a [Option<Export>],
+    intrinsics: &'a [IntrinsicIn],
     /// Per item: the monomorphic type while its component is inferred (a function type, or the type
     /// of a top-level `let`).
     item_tys: Vec<Ty>,
@@ -448,6 +577,7 @@ impl<'a> Checker<'a> {
     fn collect_items(&mut self) {
         let items = self.items;
         for (i, item) in items.iter().enumerate() {
+            self.cur_file = self.item_file[i];
             match item {
                 Item::Fn(f) => {
                     self.param_spans.push(f.params.iter().map(|p| p.name.span.clone()).collect());
@@ -461,19 +591,90 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        for (k, intrinsic) in self.intrinsics.iter().enumerate() {
+            self.top.entry(intrinsic.name.clone()).or_insert(Top::Intrinsic(k));
+        }
+        for file in 0..self.imports.len() {
+            self.cur_file = file;
+            self.check_imports(file);
+        }
+    }
+
+    /// Whether the item `j` can be used in file `file`: `local` items only in their own file.
+    fn visible(&self, j: usize, file: usize) -> bool {
+        vis_of(self.items[j]) != Visibility::Local || self.item_file[j] == file
+    }
+
+    /// E0212 for an import name used twice in one file, E0202 for an import name that is also a
+    /// visible item of the package.
+    fn check_imports(&mut self, file: usize) {
+        let imports = self.imports[file].clone();
+        for (k, imp) in imports.iter().enumerate() {
+            if imports[..k].iter().any(|first| first.name == imp.name) {
+                let first = imports[..k].iter().find(|first| first.name == imp.name).expect("found above");
+                self.push_marks(
+                    "E0212",
+                    format!("`{}` is already imported in this file", imp.name),
+                    imp.span.clone(),
+                    vec![Mark {
+                        loc: Loc::Own(file),
+                        span: first.span.clone(),
+                        msg: "first imported here".into(),
+                    }],
+                    vec![],
+                    vec![],
+                );
+                continue;
+            }
+            match self.top.get(&imp.name).copied() {
+                Some(Top::Item(j)) if self.visible(j, file) => {
+                    let label = Mark {
+                        loc: Loc::Own(self.item_file[j]),
+                        span: name_span(self.items[j]),
+                        msg: format!("`{}` is defined here", imp.name),
+                    };
+                    self.push_marks(
+                        "E0202",
+                        format!("`{}` is already defined", imp.name),
+                        imp.span.clone(),
+                        vec![label],
+                        vec![],
+                        vec![],
+                    );
+                }
+                Some(Top::Intrinsic(_)) => self.push_marks(
+                    "E0202",
+                    format!("`{}` is already defined", imp.name),
+                    imp.span.clone(),
+                    vec![],
+                    vec![],
+                    vec![],
+                ),
+                _ => {}
+            }
+        }
     }
 
     fn declare(&mut self, index: usize, name: &Ident) {
         if let Some(&first) = self.top.get(&name.name) {
-            let first_span = name_span(&self.items[first]);
-            self.error(
+            let label = match first {
+                Top::Item(first) => vec![Mark {
+                    loc: Loc::Own(self.item_file[first]),
+                    span: name_span(self.items[first]),
+                    msg: "first defined here".into(),
+                }],
+                Top::Intrinsic(_) => vec![],
+            };
+            self.push_marks(
                 "E0202",
                 format!("`{}` is already defined", name.name),
                 name.span.clone(),
-                vec![(first_span, "first defined here".into())],
+                label,
+                vec![],
+                vec![],
             );
         } else {
-            self.top.insert(name.name.clone(), index);
+            self.top.insert(name.name.clone(), Top::Item(index));
         }
     }
 
@@ -532,6 +733,7 @@ impl<'a> Checker<'a> {
             };
         }
         for &i in component {
+            self.cur_file = self.item_file[i];
             match &items[i] {
                 Item::Fn(f) => {
                     let before = self.subst.len();
@@ -762,6 +964,7 @@ impl<'a> Checker<'a> {
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Unit => Ty::Unit,
             ExprKind::Name(name) => self.name(e, name),
+            ExprKind::Member { base, name } => self.member(e, base, name),
             ExprKind::Call { callee, args } => self.call(e, callee, args),
             ExprKind::Unary { op, op_span, operand } => {
                 let t = self.expr(operand);
@@ -939,24 +1142,56 @@ impl<'a> Checker<'a> {
                 self.local_ty(&local)
             }
             None => match self.top.get(&name.name).copied() {
-                Some(index) => {
+                Some(Top::Item(index)) if !self.visible(index, self.cur_file) => {
+                    self.push_marks(
+                        "E0209",
+                        format!("`{}` is local to another file", name.name),
+                        name.span.clone(),
+                        vec![Mark {
+                            loc: Loc::Own(self.item_file[index]),
+                            span: name_span(self.items[index]),
+                            msg: format!("`{}` is declared local here", name.name),
+                        }],
+                        vec![],
+                        vec![],
+                    );
+                    self.fresh()
+                }
+                Some(Top::Item(index)) => {
                     // A top-level item is never a var. Its `let` cannot become a `var` (a top-level
                     // `var` is E0106), so there is no fix.
-                    self.res[id.0 as usize] = Some(Res::Item(index));
-                    let label = match &self.items[index] {
-                        Item::Let(l) => (
-                            l.span.start..l.span.start + "let".len(),
-                            format!("`{}` is declared with let here", name.name),
-                        ),
-                        Item::Fn(f) => (f.name.span.clone(), format!("`{}` is a function", name.name)),
+                    self.res[id.0 as usize] = Some(Res::Item(self.base + index));
+                    let mark = match self.items[index] {
+                        Item::Let(l) => Mark {
+                            loc: Loc::Own(self.item_file[index]),
+                            span: l.span.start..l.span.start + "let".len(),
+                            msg: format!("`{}` is declared with let here", name.name),
+                        },
+                        Item::Fn(f) => Mark {
+                            loc: Loc::Own(self.item_file[index]),
+                            span: f.name.span.clone(),
+                            msg: format!("`{}` is a function", name.name),
+                        },
                     };
+                    self.push_marks(
+                        "E0203",
+                        format!("cannot assign to `{}`, which is not a var", name.name),
+                        name.span.clone(),
+                        vec![mark],
+                        vec![],
+                        vec![],
+                    );
+                    self.item_use(index)
+                }
+                Some(Top::Intrinsic(k)) => {
+                    self.res[id.0 as usize] = Some(Res::Item(self.intrinsics[k].global));
                     self.error(
                         "E0203",
                         format!("cannot assign to `{}`, which is not a var", name.name),
                         name.span.clone(),
-                        vec![label],
+                        vec![],
                     );
-                    self.item_use(index)
+                    self.intrinsics[k].ty.clone()
                 }
                 None => {
                     self.error(
@@ -1007,9 +1242,40 @@ impl<'a> Checker<'a> {
             self.res[e.id.0 as usize] = Some(Res::Local(local.id));
             return self.local_ty(&local);
         }
-        if let Some(&index) = self.top.get(name) {
-            self.res[e.id.0 as usize] = Some(Res::Item(index));
-            return self.item_use(index);
+        if self.imports[self.cur_file].iter().any(|i| i.name == name) {
+            self.error(
+                "E0211",
+                format!("`{name}` is a package, not a value"),
+                e.span.clone(),
+                vec![(e.span.clone(), format!("use `{name}.item` to reach an item of the package"))],
+            );
+            return self.fresh();
+        }
+        match self.top.get(name).copied() {
+            Some(Top::Item(index)) => {
+                if !self.visible(index, self.cur_file) {
+                    self.push_marks(
+                        "E0209",
+                        format!("`{name}` is local to another file"),
+                        e.span.clone(),
+                        vec![Mark {
+                            loc: Loc::Own(self.item_file[index]),
+                            span: name_span(self.items[index]),
+                            msg: format!("`{name}` is declared local here"),
+                        }],
+                        vec![],
+                        vec![],
+                    );
+                    return self.fresh();
+                }
+                self.res[e.id.0 as usize] = Some(Res::Item(self.base + index));
+                return self.item_use(index);
+            }
+            Some(Top::Intrinsic(k)) => {
+                self.res[e.id.0 as usize] = Some(Res::Item(self.intrinsics[k].global));
+                return self.intrinsics[k].ty.clone();
+            }
+            None => {}
         }
         let builtin = [Builtin::Print, Builtin::Show, Builtin::Int, Builtin::Float]
             .into_iter()
@@ -1029,21 +1295,139 @@ impl<'a> Checker<'a> {
                 Builtin::Float => Ty::Fn(vec![Ty::Int], Box::new(Ty::Float)),
             };
         }
-        self.error(
+        // A pub item of an imported package with this name gets the fix `m.name`.
+        let fixes = match self.pub_import_of(name) {
+            Some(m) => vec![FixEdit {
+                message: format!("write `{m}.{name}`"),
+                loc: Loc::Own(self.cur_file),
+                span: e.span.start..e.span.start,
+                text: format!("{m}."),
+            }],
+            None => vec![],
+        };
+        self.push_marks(
             "E0201",
             format!("undefined name `{name}`"),
             e.span.clone(),
-            vec![(e.span.clone(), "not defined in this scope".into())],
+            vec![Mark {
+                loc: Loc::Own(self.cur_file),
+                span: e.span.clone(),
+                msg: "not defined in this scope".into(),
+            }],
+            vec![],
+            fixes,
         );
         self.fresh()
+    }
+
+    /// The name of an import of the current file whose package has a `pub` item called `name`.
+    fn pub_import_of(&self, name: &str) -> Option<String> {
+        self.imports[self.cur_file].iter().find_map(|imp| {
+            let export = self.exports.get(imp.target?)?.as_ref()?;
+            let named = export.names.get(name)?;
+            (named.vis == Visibility::Pub).then(|| imp.name.clone())
+        })
+    }
+
+    /// `base.name`: a `pub` item of an imported package (ADR 0007). Anything else on the left is E0211.
+    fn member(&mut self, e: &Expr, base: &Expr, name: &Ident) -> Ty {
+        let base_name = match &base.kind {
+            ExprKind::Name(n) => n.clone(),
+            _ => {
+                self.expr(base);
+                self.error(
+                    "E0211",
+                    "`.` needs an imported package on its left".into(),
+                    base.span.clone(),
+                    vec![],
+                );
+                return self.fresh();
+            }
+        };
+        if self.lookup_local(&base_name).is_some() {
+            // A local variable shadows an import of the same name: the access is on a value.
+            self.expr(base);
+            self.error(
+                "E0211",
+                format!("`{base_name}` is not an imported package"),
+                base.span.clone(),
+                vec![],
+            );
+            return self.fresh();
+        }
+        let Some(import) = self.imports[self.cur_file].iter().find(|i| i.name == base_name).cloned() else {
+            // Not an import: a value (E0211) or an undefined name (E0201, reported by `expr`).
+            self.expr(base);
+            if self.res[base.id.0 as usize].is_some() {
+                self.error(
+                    "E0211",
+                    format!("`{base_name}` is not an imported package"),
+                    base.span.clone(),
+                    vec![],
+                );
+            }
+            return self.fresh();
+        };
+        let Some(target) = import.target else {
+            // The import did not resolve; that error is reported where the import is.
+            return self.fresh();
+        };
+        let Some(export) = self.exports[target].as_ref() else {
+            return self.fresh();
+        };
+        let Some(named) = export.names.get(&name.name) else {
+            self.error(
+                "E0210",
+                format!("package `{base_name}` has no item `{}`", name.name),
+                name.span.clone(),
+                vec![(name.span.clone(), "not defined in this package".into())],
+            );
+            return self.fresh();
+        };
+        if named.vis != Visibility::Pub {
+            let fix = match (named.vis, &named.vis_span) {
+                (Visibility::Local, Some(vis)) => FixEdit {
+                    message: "replace local with pub".into(),
+                    loc: Loc::Other(target, named.file),
+                    span: vis.clone(),
+                    text: "pub".into(),
+                },
+                _ => FixEdit {
+                    message: "write pub before the declaration".into(),
+                    loc: Loc::Other(target, named.file),
+                    span: named.item_start..named.item_start,
+                    text: "pub ".into(),
+                },
+            };
+            let mark = Mark {
+                loc: Loc::Other(target, named.file),
+                span: named.name_span.clone(),
+                msg: format!("`{}` is declared here", name.name),
+            };
+            self.push_marks(
+                "E0208",
+                format!("`{}` is not pub", name.name),
+                name.span.clone(),
+                vec![mark],
+                vec![],
+                vec![fix],
+            );
+        }
+        let scheme = named.scheme.clone();
+        let global = named.global;
+        self.res[e.id.0 as usize] = Some(Res::Item(global));
+        self.instantiate(&scheme)
     }
 
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Ty {
         let callee_ty = self.expr(callee);
         let arg_tys: Vec<Ty> = args.iter().map(|a| self.expr(a)).collect();
         let origins: Option<Vec<Range<usize>>> = match &self.res[callee.id.0 as usize] {
-            Some(Res::Item(i)) if matches!(self.items[*i], Item::Fn(_)) => {
-                Some(self.param_spans[*i].clone())
+            Some(Res::Item(g)) if *g >= self.base && *g - self.base < self.items.len() => {
+                match self.items[*g - self.base] {
+                    Item::Fn(_) => Some(self.param_spans[*g - self.base].clone()),
+                    Item::Let(_) => None,
+                }
             }
             _ => None,
         };
@@ -1365,19 +1749,25 @@ impl<'a> Checker<'a> {
             .enumerate()
             .map(|(k, &i)| {
                 let next = cycle[(k + 1) % cycle.len()];
-                (
-                    name_span(&self.items[i]),
-                    format!("`{}` needs `{}`", let_name(&self.items[i]), let_name(&self.items[next])),
-                )
+                Mark {
+                    loc: Loc::Own(self.item_file[i]),
+                    span: name_span(self.items[i]),
+                    msg: format!("`{}` needs `{}`", let_name(self.items[i]), let_name(self.items[next])),
+                }
             })
             .collect();
-        let primary = name_span(&self.items[cycle[0]]);
-        self.error(
+        let first = cycle[0];
+        let primary = name_span(self.items[first]);
+        let saved = std::mem::replace(&mut self.cur_file, self.item_file[first]);
+        self.push_marks(
             "E0204",
             "cyclic initialization of top-level let".into(),
             primary,
             labels,
+            vec![],
+            vec![],
         );
+        self.cur_file = saved;
     }
 
     // ----- type variables -----------------------------------------------------------------------
@@ -1630,7 +2020,7 @@ impl<'a> Checker<'a> {
                 Some(reason.span.clone())
             };
             if let Some(span) = int_side.filter(|s| self.int_lits.contains(s)) {
-                let lit = &self.text[span.clone()];
+                let lit = &self.files[self.cur_file].text[span.clone()];
                 fixes.push((format!("write {lit}.0"), span, format!("{lit}.0")));
             }
         }
@@ -1726,7 +2116,8 @@ impl<'a> Checker<'a> {
         self.push(code, message, span, labels, vec![], vec![]);
     }
 
-    /// Records a diagnostic. A fix is given as (message, span to replace, new text).
+    /// Records a diagnostic whose labels are in the current file. A fix is given as (message, span to
+    /// replace, new text).
     fn push(
         &mut self,
         code: &'static str,
@@ -1736,19 +2127,139 @@ impl<'a> Checker<'a> {
         notes: Vec<String>,
         fixes: Vec<(String, Range<usize>, String)>,
     ) {
-        let mut d = diagnostic(self.path, self.text, code, message, span, labels);
-        d.notes = notes;
-        d.fixes = fixes
+        let loc = Loc::Own(self.cur_file);
+        let marks = labels
             .into_iter()
-            .map(|(message, range, text)| Fix {
+            .map(|(span, msg)| Mark { loc, span, msg })
+            .collect();
+        let fixes = fixes
+            .into_iter()
+            .map(|(message, span, text)| FixEdit {
                 message,
-                edits: vec![Edit {
-                    file: self.path.to_string(),
-                    span: span_of(self.text, range),
-                    text,
-                }],
+                loc,
+                span,
+                text,
             })
             .collect();
+        self.push_marks(code, message, span, marks, notes, fixes);
+    }
+
+    /// The display path and the text of a file of the package or of an imported package.
+    fn source(&self, loc: Loc) -> (&'a str, &'a str) {
+        let files: &'a [SourceFile] = self.files;
+        match loc {
+            Loc::Own(f) => (&files[f].display, &files[f].text),
+            Loc::Other(p, f) => {
+                let export: &'a Export = self.exports[p].as_ref().expect("an imported package is exported");
+                (&export.files[f].display, &export.files[f].text)
+            }
+        }
+    }
+
+    /// Records a diagnostic with labels and fixes anywhere in the package or its imports. The primary
+    /// span is in the current file.
+    fn push_marks(
+        &mut self,
+        code: &'static str,
+        message: String,
+        span: Range<usize>,
+        marks: Vec<Mark>,
+        notes: Vec<String>,
+        fixes: Vec<FixEdit>,
+    ) {
+        let (file, text) = self.source(Loc::Own(self.cur_file));
+        let mut d = Diagnostic {
+            code: code.to_string(),
+            severity: Severity::Error,
+            message,
+            file: file.to_string(),
+            span: span_of(text, span),
+            labels: Vec::new(),
+            notes,
+            fixes: Vec::new(),
+        };
+        for mark in marks {
+            let (display, text) = self.source(mark.loc);
+            d.labels.push(Label {
+                file: (mark.loc != Loc::Own(self.cur_file)).then(|| display.to_string()),
+                span: span_of(text, mark.span),
+                message: mark.msg,
+            });
+        }
+        for fix in fixes {
+            let (display, text) = self.source(fix.loc);
+            d.fixes.push(Fix {
+                message: fix.message,
+                edits: vec![Edit {
+                    file: display.to_string(),
+                    span: span_of(text, fix.span),
+                    text: fix.text,
+                }],
+            });
+        }
         self.diags.push(d);
+    }
+
+    /// The export of the package: its top-level names with their schemes. Items whose type was not
+    /// generalised (top-level lets that are not values) get a scheme over their free variables.
+    fn export(&mut self) -> Export {
+        let items = self.items;
+        let mut names = HashMap::new();
+        for (j, item) in items.iter().enumerate() {
+            let (name, vis, vis_span, item_start) = match item {
+                Item::Fn(f) => (f.name.clone(), f.vis, f.vis_span.clone(), f.span.start),
+                Item::Let(l) => match &l.pattern {
+                    Pattern::Bind { name, .. } => (name.clone(), l.vis, l.vis_span.clone(), l.span.start),
+                    Pattern::Wild { .. } => continue,
+                },
+            };
+            if names.contains_key(&name.name) {
+                continue;
+            }
+            let scheme = match self.item_schemes[j].clone() {
+                Some(s) => s,
+                None => self.export_scheme(&self.item_tys[j].clone()),
+            };
+            names.insert(
+                name.name.clone(),
+                Named {
+                    global: self.base + j,
+                    vis,
+                    file: self.item_file[j],
+                    name_span: name.span.clone(),
+                    vis_span,
+                    item_start,
+                    scheme,
+                },
+            );
+        }
+        for (k, intrinsic) in self.intrinsics.iter().enumerate() {
+            names.entry(intrinsic.name.clone()).or_insert(Named {
+                global: intrinsic.global,
+                vis: Visibility::Pub,
+                file: 0,
+                name_span: 0..0,
+                vis_span: None,
+                item_start: 0,
+                scheme: Scheme {
+                    vars: Vec::new(),
+                    ty: self.intrinsics[k].ty.clone(),
+                },
+            });
+        }
+        Export {
+            files: self.files.to_vec(),
+            names,
+        }
+    }
+
+    fn export_scheme(&self, t: &Ty) -> Scheme {
+        let ty = self.zonk(t);
+        let mut vars = Vec::new();
+        self.free_vars(&ty, &mut vars);
+        Scheme {
+            vars: vars.into_iter().map(|v| (v, self.cons[v as usize].clone())).collect(),
+            ty,
+        }
     }
 }

@@ -44,9 +44,12 @@ pub enum Severity {
     Warning,
 }
 
-/// A secondary span with a message, shown next to the primary span.
+/// A secondary span with a message, shown next to the primary span. `file` is set only when the label
+/// is in another file than the diagnostic (a label in the same file leaves it out).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Label {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     pub span: Span,
     pub message: String,
 }
@@ -155,8 +158,9 @@ pub fn report_to_text(report: &Report) -> String {
             d.file, d.span.start.line, d.span.start.col, severity, d.code, d.message
         ));
         for label in &d.labels {
+            let file = label.file.as_ref().map_or(String::new(), |f| format!("{f}:"));
             out.push_str(&format!(
-                "  label at {}:{}: {}\n",
+                "  label at {file}{}:{}: {}\n",
                 label.span.start.line, label.span.start.col, label.message
             ));
         }
@@ -187,6 +191,7 @@ mod text_tests {
                     end: Pos { line: 1, col: 1 },
                 },
                 labels: vec![Label {
+                    file: None,
                     span: Span {
                         start: Pos { line: 2, col: 5 },
                         end: Pos { line: 2, col: 9 },
@@ -247,6 +252,7 @@ mod json_tests {
                 file: "bar.kl".into(),
                 span: span(3, 14, 3, 15),
                 labels: vec![Label {
+                    file: None,
                     span: span(3, 14, 3, 15),
                     message: "float expected because of this annotation".into(),
                 }],

@@ -1,0 +1,363 @@
+//! Loading packages (ADR 0007): which files a command line names, which directories are packages,
+//! and which packages the imports reach. A package is a directory whose `.kl` files share one namespace.
+//! A single file given on the command line is a package of its own.
+
+use kachel_diag::{span_of, Diagnostic, Severity};
+use kachel_std::PACKAGES as STD;
+use kachel_syntax::ast;
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+/// One source file: the path it is reported under, and its text.
+#[derive(Debug, Clone)]
+pub struct SourceFile {
+    pub display: String,
+    pub text: String,
+}
+
+/// A command-line argument: the path as the user wrote it (for diagnostics) and the path on disk.
+pub struct Arg {
+    pub display: String,
+    pub path: PathBuf,
+}
+
+/// An `import` of a file, resolved to a package index. `target` is `None` when the import did not
+/// resolve (`unknown`, or `cyclic` for an import that closes an import cycle).
+#[derive(Debug, Clone)]
+pub struct Edge {
+    pub file: usize,
+    pub decl: usize,
+    pub target: Option<usize>,
+    pub unknown: bool,
+    pub cyclic: bool,
+    /// For an unknown import: the directory it was looked for in, as the user would write it.
+    pub dir_display: String,
+}
+
+/// A package before checking.
+#[derive(Debug)]
+pub struct Package {
+    /// The import path relative to the project root (`""` for a root, `std/math` for a std package).
+    pub name: String,
+    pub std: bool,
+    /// The directory that `import` paths are relative to.
+    pub root_dir: PathBuf,
+    /// The display path of the project root, as the user wrote it.
+    pub root_display: String,
+    pub files: Vec<SourceFile>,
+    pub asts: Vec<ast::File>,
+    /// The number of node ids of the package; they are dense over all its files.
+    pub node_count: usize,
+    /// Syntax errors of all files.
+    pub syntax: Vec<Diagnostic>,
+    pub edges: Vec<Edge>,
+}
+
+/// The packages found from the arguments and their imports, in discovery order. The first packages
+/// are the roots of the arguments; `roots` holds their indices.
+pub struct Loaded {
+    pub packages: Vec<Package>,
+    pub roots: Vec<usize>,
+}
+
+struct Loader {
+    packages: Vec<Package>,
+    by_key: HashMap<String, usize>,
+}
+
+/// Joins display path pieces with `/`, skipping empty pieces.
+fn join_display(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .filter(|p| !p.is_empty())
+        .map(|p| p.trim_end_matches('/'))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The `.kl` files directly in `dir`, sorted by name, with their text.
+fn kl_files(dir: &Path) -> io::Result<Vec<(String, String)>> {
+    let mut names: Vec<String> = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".kl") && entry.file_type()?.is_file() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names
+        .into_iter()
+        .map(|n| {
+            let text = fs::read_to_string(dir.join(&n))?;
+            Ok((n, text))
+        })
+        .collect()
+}
+
+/// Normalises an import path to a relative path with `/` separators, without `.` pieces.
+fn normal_path(path: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for c in Path::new(path).components() {
+        match c {
+            Component::Normal(p) => parts.push(p.to_string_lossy().into_owned()),
+            Component::ParentDir => parts.push("..".into()),
+            _ => {}
+        }
+    }
+    parts.join("/")
+}
+
+impl Loader {
+    /// Adds a package for the directory `dir` (which has `.kl` files) unless it is already there.
+    /// Returns its index, or `None` if the directory has no `.kl` files.
+    fn add_dir(
+        &mut self,
+        dir: &Path,
+        name: &str,
+        root_dir: &Path,
+        root_display: &str,
+    ) -> io::Result<Option<usize>> {
+        let canonical = fs::canonicalize(dir)?;
+        let key = canonical.to_string_lossy().into_owned();
+        if let Some(&i) = self.by_key.get(&key) {
+            return Ok(Some(i));
+        }
+        let texts = kl_files(dir)?;
+        if texts.is_empty() {
+            return Ok(None);
+        }
+        let display_dir = join_display(&[root_display, name]);
+        let files = texts
+            .into_iter()
+            .map(|(n, text)| SourceFile {
+                display: join_display(&[&display_dir, &n]),
+                text,
+            })
+            .collect();
+        let index = self.push(Package {
+            name: name.to_string(),
+            std: false,
+            root_dir: root_dir.to_path_buf(),
+            root_display: root_display.to_string(),
+            files,
+            asts: Vec::new(),
+            node_count: 0,
+            syntax: Vec::new(),
+            edges: Vec::new(),
+        });
+        self.by_key.insert(key, index);
+        Ok(Some(index))
+    }
+
+    /// Adds a package for a single file, which is a package of its own.
+    fn add_file(&mut self, path: &Path, display: &str, text: String) -> io::Result<usize> {
+        let key = fs::canonicalize(path)?.to_string_lossy().into_owned();
+        let root_dir = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        let root_display = match Path::new(display).parent() {
+            Some(p) => p.to_string_lossy().into_owned(),
+            None => String::new(),
+        };
+        let index = self.push(Package {
+            name: String::new(),
+            std: false,
+            root_dir,
+            root_display,
+            files: vec![SourceFile {
+                display: display.to_string(),
+                text,
+            }],
+            asts: Vec::new(),
+            node_count: 0,
+            syntax: Vec::new(),
+            edges: Vec::new(),
+        });
+        self.by_key.insert(key, index);
+        Ok(index)
+    }
+
+    /// Adds the embedded standard package `path`, if there is one.
+    fn add_std(&mut self, path: &str) -> Option<usize> {
+        let key = format!("std:{path}");
+        if let Some(&i) = self.by_key.get(&key) {
+            return Some(i);
+        }
+        let std = STD.iter().find(|p| p.path == path)?;
+        let files = std
+            .files
+            .iter()
+            .map(|(name, text)| SourceFile {
+                display: format!("{path}/{name}"),
+                text: text.to_string(),
+            })
+            .collect();
+        let index = self.push(Package {
+            name: path.to_string(),
+            std: true,
+            root_dir: PathBuf::new(),
+            root_display: String::new(),
+            files,
+            asts: Vec::new(),
+            node_count: 0,
+            syntax: Vec::new(),
+            edges: Vec::new(),
+        });
+        self.by_key.insert(key, index);
+        Some(index)
+    }
+
+    fn push(&mut self, package: Package) -> usize {
+        self.packages.push(package);
+        self.packages.len() - 1
+    }
+
+    /// Finds the package an import path names, as seen from package `from`.
+    fn resolve(&mut self, from: usize, path: &str) -> io::Result<Option<usize>> {
+        if path.starts_with("std/") {
+            return Ok(self.add_std(path));
+        }
+        let rel = normal_path(path);
+        if rel.is_empty() {
+            return Ok(None);
+        }
+        let root_dir = self.packages[from].root_dir.clone();
+        let root_display = self.packages[from].root_display.clone();
+        let dir = root_dir.join(&rel);
+        if !dir.is_dir() {
+            return Ok(None);
+        }
+        self.add_dir(&dir, &rel, &root_dir, &root_display)
+    }
+
+    /// The display path of the directory an import path names, for the note of E0207.
+    fn import_display(&self, from: usize, path: &str) -> String {
+        let package = &self.packages[from];
+        join_display(&[&package.root_display, &normal_path(path)])
+    }
+}
+
+/// Loads the packages of the arguments and of everything they import, parses their files, and
+/// records the import edges. Syntax errors are kept in `Package::syntax`; checking is not done here.
+pub fn load(args: &[Arg]) -> io::Result<Loaded> {
+    let mut loader = Loader {
+        packages: Vec::new(),
+        by_key: HashMap::new(),
+    };
+    let mut roots = Vec::new();
+    for arg in args {
+        if arg.path.is_dir() {
+            let display = arg.display.trim_end_matches('/').to_string();
+            let root = loader
+                .add_dir(&arg.path, "", &arg.path, &display)?
+                .unwrap_or_else(|| {
+                    // A directory without `.kl` files is still a (empty) root.
+                    loader.push(Package {
+                        name: String::new(),
+                        std: false,
+                        root_dir: arg.path.clone(),
+                        root_display: display.clone(),
+                        files: Vec::new(),
+                        asts: Vec::new(),
+                        node_count: 0,
+                        syntax: Vec::new(),
+                        edges: Vec::new(),
+                    })
+                });
+            roots.push(root);
+            // Every directory below the root with `.kl` files is a package too.
+            walk(&mut loader, &arg.path, "", &arg.path, &display)?;
+        } else {
+            let text = fs::read_to_string(&arg.path)?;
+            let index = loader.add_file(&arg.path, &arg.display, text)?;
+            roots.push(index);
+        }
+    }
+
+    // Parse every package and resolve its imports. Packages found by an import are appended and
+    // processed in turn.
+    let mut next = 0;
+    while next < loader.packages.len() {
+        parse_package(&mut loader.packages[next]);
+        let import_list: Vec<(usize, usize, String)> = loader.packages[next]
+            .asts
+            .iter()
+            .enumerate()
+            .flat_map(|(f, ast)| {
+                ast.imports
+                    .iter()
+                    .enumerate()
+                    .map(move |(d, imp)| (f, d, imp.path.clone()))
+            })
+            .collect();
+        for (file, decl, path) in import_list {
+            let target = loader.resolve(next, &path)?;
+            let unknown = target.is_none();
+            let dir_display = if unknown {
+                loader.import_display(next, &path)
+            } else {
+                String::new()
+            };
+            loader.packages[next].edges.push(Edge {
+                file,
+                decl,
+                target,
+                unknown,
+                cyclic: false,
+                dir_display,
+            });
+        }
+        next += 1;
+    }
+    Ok(Loaded {
+        packages: loader.packages,
+        roots,
+    })
+}
+
+/// Parses the files of a package with one id space, and keeps the syntax errors.
+fn parse_package(package: &mut Package) {
+    let mut next_id = 0u32;
+    for file in &package.files {
+        let (ast, errors, after) = kachel_syntax::parse_from(&file.text, next_id);
+        next_id = after;
+        for e in errors {
+            package.syntax.push(Diagnostic {
+                code: e.code.to_string(),
+                severity: Severity::Error,
+                message: e.message.clone(),
+                file: file.display.clone(),
+                span: span_of(&file.text, e.span.clone()),
+                labels: vec![],
+                notes: vec![],
+                fixes: vec![],
+            });
+        }
+        package.asts.push(ast);
+    }
+    package.node_count = next_id as usize;
+}
+
+/// Adds the packages in the subdirectories of `dir` (recursively, sorted, hidden ones skipped).
+fn walk(loader: &mut Loader, dir: &Path, rel: &str, root_dir: &Path, root_display: &str) -> io::Result<()> {
+    let mut subdirs: Vec<String> = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type()?.is_dir() && !name.starts_with('.') {
+            subdirs.push(name);
+        }
+    }
+    subdirs.sort();
+    for sub in subdirs {
+        let path = dir.join(&sub);
+        let sub_rel = if rel.is_empty() { sub.clone() } else { format!("{rel}/{sub}") };
+        loader.add_dir(&path, &sub_rel, root_dir, root_display)?;
+        walk(loader, &path, &sub_rel, root_dir, root_display)?;
+    }
+    Ok(())
+}

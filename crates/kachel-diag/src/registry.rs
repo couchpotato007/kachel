@@ -219,7 +219,11 @@ Corrected: declare the variable inside the function that changes it.
 E0201: undefined name
 
 A name is used where no parameter, local, top-level item or built-in has that name. Check the
-spelling, or define the name. Top-level items can refer to each other in any order.
+spelling, or define the name. Top-level items can refer to each other in any order, also across the
+files of one package.
+
+If the name is a `pub` item of a package that the file imports, the fix writes the qualifier: `shapes.area`
+instead of `area`. Items of other packages are always reached with the qualifier.
 
 Wrong: `total` is misspelled as `totl`.
 
@@ -234,6 +238,22 @@ Corrected:
       let total = 3
       print(total)
     end
+
+Wrong: `area` is a `pub` item of the imported package `geo/shapes`, so it needs its qualifier.
+
+    import \"geo/shapes\"
+
+    pub fn main()
+      print(area(3))
+    end
+
+Corrected: the name of the package (the last segment of its path) comes first.
+
+    import \"geo/shapes\"
+
+    pub fn main()
+      print(shapes.area(3))
+    end
 ",
     },
     CodeInfo {
@@ -242,17 +262,201 @@ Corrected:
         explain: "\
 E0202: name is already defined
 
-Two top-level items of one file have the same name. Each top-level name must be unique in its file.
+Each top-level name is unique in its package, across all its files: two items of a package cannot
+share a name, whatever their visibility. An import name also counts: `import \"geo/shapes\"` binds
+`shapes` in its file, so no item of the package may be called `shapes` where that file can see it.
+The label points to the other definition.
 
-Wrong: `area` is defined twice.
+Wrong: `area` is defined in two files of one package.
 
-    fn area() 1 end
-    fn area() 2 end
+    pub fn area(): int
+      1
+    end
 
-Corrected: give the second one a different name.
+Corrected: one of them gets a different name (in the other file).
 
-    fn area() 1 end
-    fn perimeter() 2 end
+    pub fn area(): int
+      1
+    end
+
+    pub fn perimeter(): int
+      2
+    end
+
+Wrong: an item and an import of the same name in one file.
+
+    import \"geo/shapes\"
+
+    let shapes = 1
+
+Corrected: rename the item.
+
+    import \"geo/shapes\"
+
+    let scale = 1
+",
+    },
+    CodeInfo {
+        code: "E0205",
+        title: "import cycle",
+        explain: "\
+E0205: import cycle: a -> b -> a
+
+Packages may not import each other in a cycle. Each `import` in the cycle has a label; the primary
+span is the import that closes the cycle. Break the cycle by moving the shared items into a third
+package that both import.
+
+Wrong: `a` imports `b`, and `b` imports `a`.
+
+    a/a.kl:  import \"b\"
+    b/b.kl:  import \"a\"
+
+Corrected: `b` does not import `a`; the shared item moves to a package `c` that both use.
+
+    a/a.kl:  import \"c\"
+    b/b.kl:  import \"c\"
+",
+    },
+    CodeInfo {
+        code: "E0207",
+        title: "unknown package",
+        explain: "\
+E0207: unknown package `geo/shapes`
+
+An `import` names a package that does not exist. A path that starts with `std/` names a standard
+package; any other path names a directory below the project root, and that directory must contain
+`.kl` files. The note gives the place that was searched.
+
+Wrong: there is no `nowhere` directory next to the file.
+
+    import \"nowhere\"
+
+Corrected: import a package that exists, or create its directory with its `.kl` files.
+
+    import \"std/math\"
+",
+    },
+    CodeInfo {
+        code: "E0208",
+        title: "item is not pub",
+        explain: "\
+E0208: `helper` is not pub
+
+Only `pub` items can be used from another package. An item without a modifier is visible in its own
+package, and a `local` item only in its own file. The fix makes the item `pub` in its declaration.
+
+Wrong: `helper` is declared without `pub` in package `geo/shapes`.
+
+    import \"geo/shapes\"
+
+    pub fn main()
+      print(shapes.helper())
+    end
+
+Corrected: `helper` is `pub`.
+
+    pub fn helper(): int
+      2
+    end
+",
+    },
+    CodeInfo {
+        code: "E0209",
+        title: "local item used from another file",
+        explain: "\
+E0209: `secret` is local to another file
+
+A `local` item is visible only in the file that declares it, not in the other files of its package. The
+label points to the declaration. Either remove `local` (the item is then visible in the package) or
+move the use into the file that declares the item.
+
+Wrong: `secret` is declared `local` in `a.kl` and used in `b.kl`.
+
+    local fn secret(): int
+      1
+    end
+
+Corrected: without `local` it is visible in the whole package.
+
+    fn secret(): int
+      1
+    end
+",
+    },
+    CodeInfo {
+        code: "E0210",
+        title: "package has no item",
+        explain: "\
+E0210: package `shapes` has no item `nope`
+
+A qualified name `m.name` must name an item of the package that `m` imports. The package has no
+top-level item of that name.
+
+Wrong: `nope` is not defined in `geo/shapes`.
+
+    import \"geo/shapes\"
+
+    pub fn main()
+      print(shapes.nope)
+    end
+
+Corrected: use a name the package defines.
+
+    import \"geo/shapes\"
+
+    pub fn main()
+      print(shapes.area(3))
+    end
+",
+    },
+    CodeInfo {
+        code: "E0211",
+        title: "not an imported package",
+        explain: "\
+E0211: `shapes` is a package, not a value
+
+Only an imported package has items, and it is reached as `name.item`. An import name used alone is not a
+value, and `.` after a value (a local or a parameter) is not a field access: M1 has no records. The
+label says what to write instead.
+
+Wrong: `shapes` is used as a value, and `n` as a package.
+
+    import \"geo/shapes\"
+
+    pub fn main()
+      let n = 1
+      print(shapes)
+      print(n.x)
+    end
+
+Corrected: name an item of the package; do not use `.` on a value.
+
+    import \"geo/shapes\"
+
+    pub fn main()
+      let n = 1
+      print(shapes.area(n))
+    end
+",
+    },
+    CodeInfo {
+        code: "E0212",
+        title: "import name is already used",
+        explain: "\
+E0212: `shapes` is already imported in this file
+
+Two `import` declarations of one file bind the same name. The name is the last segment of the path,
+or the name after `as`. Rename one of them with `as`.
+
+Wrong: `geo/shapes` is imported twice under the name `shapes`.
+
+    import \"geo/shapes\"
+    import \"geo/shapes\" as shapes
+
+Corrected: import the package once, or give the second one another name.
+
+    import \"geo/shapes\"
+    import \"geo/shapes\" as other
 ",
     },
     CodeInfo {

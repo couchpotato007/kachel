@@ -33,6 +33,7 @@ version = "0.1.0"
 dependencies = [
  "kachel-diag",
  "kachel-sema",
+ "kachel-std",
  "kachel-syntax",
  "serde",
 ]
@@ -42,6 +43,7 @@ name = "kachel-sema"
 version = "0.1.0"
 dependencies = [
  "kachel-diag",
+ "kachel-std",
  "kachel-syntax",
 ]
 

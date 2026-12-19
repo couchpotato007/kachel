@@ -1,16 +1,39 @@
 //! The abstract syntax tree of one source file. Spans are byte ranges. Every expression, block and
-//! binding has a `NodeId`; the ids of one file are dense (`0..node_count`), so later passes can keep
+//! binding has a `NodeId`; the ids of one package are dense (`0..node_count`, the files of the package take consecutive ranges), so later passes can keep
 //! their per-node data in vectors.
 
 use std::ops::Range;
 
-/// Identifies an expression, block or binding within one file.
+/// Identifies an expression, block or binding within one package.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(pub u32);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct File {
+    /// The `import` declarations of the file, in source order.
+    pub imports: Vec<Import>,
     pub items: Vec<Item>,
+}
+
+/// `import "path" [as name]`. The package is bound under the last segment of `path`, or under `alias`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Import {
+    /// The path as written, with escapes decoded.
+    pub path: String,
+    pub path_span: Range<usize>,
+    pub alias: Option<Ident>,
+    pub span: Range<usize>,
+}
+
+/// The visibility of a top-level item (ADR 0007).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    /// `pub`: visible to importing packages.
+    Pub,
+    /// No modifier: visible in the whole package.
+    Package,
+    /// `local`: visible only in its file.
+    Local,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,7 +50,9 @@ pub struct Ident {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnItem {
-    pub public: bool,
+    pub vis: Visibility,
+    /// The span of the `pub` or `local` keyword, if written.
+    pub vis_span: Option<Range<usize>>,
     pub name: Ident,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
@@ -37,7 +62,9 @@ pub struct FnItem {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LetItem {
-    pub public: bool,
+    pub vis: Visibility,
+    /// The span of the `pub` or `local` keyword, if written.
+    pub vis_span: Option<Range<usize>>,
     pub pattern: Pattern,
     pub ty: Option<TypeExpr>,
     pub value: Expr,
@@ -148,6 +175,11 @@ pub enum ExprKind {
     /// `()`
     Unit,
     Name(String),
+    /// `base.name`: qualified access to an item of an imported package.
+    Member {
+        base: Box<Expr>,
+        name: Ident,
+    },
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,

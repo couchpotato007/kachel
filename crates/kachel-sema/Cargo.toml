@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 kachel-diag = { path = "../kachel-diag" }
 kachel-syntax = { path = "../kachel-syntax" }
+kachel-std = { path = "../kachel-std" }

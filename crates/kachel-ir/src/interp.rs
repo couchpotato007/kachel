@@ -1,7 +1,7 @@
 //! The tree-walking interpreter. Panics carry a stack: frame 0 is the function where the failing
 //! operation is, each following frame is a caller at the call expression, ending with `main`.
 
-use crate::{BinOp, Builtin, Expr, ExprKind, FnId, Program, Stmt, StrPart};
+use crate::{BinOp, Builtin, Expr, ExprKind, FnId, Native, Program, Stmt, StrPart};
 use kachel_diag::Span;
 use serde::Serialize;
 use std::io::Write;
@@ -199,6 +199,13 @@ impl<'a> Machine<'a> {
                 }))
             }
             ExprKind::Builtin(b) => Value::Builtin(*b),
+            ExprKind::Native { native, arg } => {
+                let value = self.eval(arg, locals)?;
+                match (native, value) {
+                    (Native::FloatFn(f), Value::Float(x)) => Value::Float(f(x)),
+                    (native, value) => unreachable!("sema checks the argument of {native:?}, found {value:?}"),
+                }
+            }
             ExprKind::Call { callee, args } => {
                 let f = self.eval(callee, locals)?;
                 let mut values = Vec::with_capacity(args.len());

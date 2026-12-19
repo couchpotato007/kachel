@@ -5,64 +5,119 @@
 
 use crate::{Expr, ExprKind, FnId, Function, Program, Stmt};
 use kachel_diag::{span_of, Span};
-use kachel_sema::{CheckedFile, Res, Ty};
-use kachel_syntax::ast::{AssignOp, Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp};
+use kachel_sema::{Analysis, CheckedPackage, Model, Res, Ty};
+use kachel_syntax::ast::{AssignOp, Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp, Visibility};
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// Lowers all checked files into one program.
-pub fn lower(files: &[CheckedFile]) -> Program {
+/// Lowers the checked packages into one program. Functions are numbered by global item id: the items
+/// of the packages in order, then one function per intrinsic. Lambdas follow.
+pub fn lower(analysis: &Analysis) -> Program {
     let mut program = Program {
         functions: Vec::new(),
         global_count: 0,
         inits: Vec::new(),
         main: None,
     };
-    for file in files {
-        lower_file(file, &mut program);
-    }
-    program
-}
-
-fn lower_file(file: &CheckedFile, program: &mut Program) {
-    let base = program.functions.len();
-    let items = &file.file.items;
-    for _ in items {
-        program.functions.push(placeholder(&file.path));
+    for _ in 0..analysis.item_count {
+        program.functions.push(placeholder(""));
     }
 
-    let mut global_of: Vec<Option<usize>> = vec![None; items.len()];
-    for (i, item) in items.iter().enumerate() {
-        if let Item::Let(_) = item {
-            global_of[i] = Some(program.global_count);
-            program.global_count += 1;
-        }
-        if let Item::Fn(f) = item {
-            if f.public && f.name.name == "main" && f.params.is_empty() && program.main.is_none() {
-                program.main = Some(base + i);
+    // Globals: one per top-level let, numbered in package order.
+    let mut global_of: Vec<Option<usize>> = vec![None; analysis.item_count];
+    for pkg in &analysis.packages {
+        let mut g = pkg.item_base;
+        for file in &pkg.files {
+            for item in &file.file.items {
+                if let Item::Let(_) = item {
+                    global_of[g] = Some(program.global_count);
+                    program.global_count += 1;
+                }
+                g += 1;
             }
         }
     }
 
-    // Initialisers run in the order sema computed, so that every global is set before it is read.
-    for &i in &file.model.init_order {
-        let global = global_of[i].expect("the init order holds lets only");
-        program.inits.push((global, base + i));
+    for (index, pkg) in analysis.packages.iter().enumerate() {
+        lower_package(pkg, &global_of, &mut program);
+        if Some(index) == analysis.root {
+            program.main = find_main(pkg);
+        }
+        // Initialisers run in the order sema computed, so that every global is set before it is read.
+        for &g in &pkg.model.init_order {
+            program.inits.push((global_of[g].expect("the init order holds lets only"), g));
+        }
     }
+    program
+}
 
-    for (i, item) in items.iter().enumerate() {
-        let lowerer = Lowerer {
-            file,
-            base,
-            global_of: &global_of,
-            ctxs: vec![FrameCtx::default()],
-            functions: &mut program.functions,
+/// The global id of the `pub fn main()` of a package, if it has one.
+fn find_main(pkg: &CheckedPackage) -> Option<FnId> {
+    let mut g = pkg.item_base;
+    for file in &pkg.files {
+        for item in &file.file.items {
+            if let Item::Fn(f) = item {
+                if f.vis == Visibility::Pub && f.name.name == "main" && f.params.is_empty() {
+                    return Some(g);
+                }
+            }
+            g += 1;
+        }
+    }
+    None
+}
+
+/// The name a function of a package is reported under: the plain name for the root package, the import
+/// path and the name otherwise (`geo/shapes.area`, `std/math.sqrt`).
+fn qualified(package: &str, name: &str) -> String {
+    if package.is_empty() {
+        name.to_string()
+    } else {
+        format!("{package}.{name}")
+    }
+}
+
+fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], program: &mut Program) {
+    let mut g = pkg.item_base;
+    for file in &pkg.files {
+        for item in &file.file.items {
+            let lowerer = Lowerer {
+                path: &file.path,
+                text: &file.text,
+                model: &pkg.model,
+                global_of,
+                ctxs: vec![FrameCtx::default()],
+                functions: &mut program.functions,
+            };
+            let mut function = match item {
+                Item::Fn(f) => lowerer.function_item(f),
+                Item::Let(l) => lowerer.initializer(l),
+            };
+            function.name = qualified(&pkg.name, &function.name);
+            program.functions[g] = function;
+            g += 1;
+        }
+    }
+    for intrinsic in &pkg.intrinsics {
+        program.functions[intrinsic.global] = Function {
+            name: qualified(&pkg.name, &intrinsic.name),
+            file: String::new(),
+            params: 1,
+            slots: 1,
+            captures: Vec::new(),
+            body: Expr {
+                ty: Ty::Float,
+                span: placeholder("").body.span,
+                kind: ExprKind::Native {
+                    native: intrinsic.native,
+                    arg: Box::new(Expr {
+                        ty: Ty::Float,
+                        span: placeholder("").body.span,
+                        kind: ExprKind::Local(0),
+                    }),
+                },
+            },
         };
-        let function = match item {
-            Item::Fn(f) => lowerer.function_item(f),
-            Item::Let(l) => lowerer.initializer(l),
-        };
-        program.functions[base + i] = function;
     }
 }
 
@@ -95,9 +150,13 @@ struct FrameCtx {
 }
 
 struct Lowerer<'a> {
-    file: &'a CheckedFile,
-    /// The function id of item 0; item `i` is function `base + i`.
-    base: FnId,
+    /// The path of the file the item is in (reported in panics).
+    path: &'a str,
+    /// The text of that file, for spans.
+    text: &'a str,
+    /// The checked model of the item's package: types and resolutions by package-wide node id.
+    model: &'a Model,
+    /// The global of each top-level let, by global item id.
     global_of: &'a [Option<usize>],
     /// The frames being lowered, the innermost last. The first one is the item's own frame.
     ctxs: Vec<FrameCtx>,
@@ -114,7 +173,7 @@ impl<'a> Lowerer<'a> {
         let ctx = self.ctxs.pop().expect("one frame per item");
         Function {
             name: f.name.name.clone(),
-            file: self.file.path.clone(),
+            file: self.path.to_string(),
             params: f.params.len(),
             slots: ctx.next_slot,
             captures: Vec::new(),
@@ -131,7 +190,7 @@ impl<'a> Lowerer<'a> {
         let ctx = self.ctxs.pop().expect("one frame per item");
         Function {
             name,
-            file: self.file.path.clone(),
+            file: self.path.to_string(),
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
@@ -169,11 +228,11 @@ impl<'a> Lowerer<'a> {
     }
 
     fn span(&self, range: &Range<usize>) -> Span {
-        span_of(&self.file.text, range.clone())
+        span_of(self.text, range.clone())
     }
 
     fn ty(&self, id: NodeId) -> Ty {
-        self.file.model.types[id.0 as usize].clone()
+        self.model.types[id.0 as usize].clone()
     }
 
     fn block(&mut self, b: &Block) -> Expr {
@@ -206,7 +265,7 @@ impl<'a> Lowerer<'a> {
                     value,
                     ..
                 } => {
-                    let Some(Res::Local(binding)) = self.file.model.res[id.0 as usize].clone() else {
+                    let Some(Res::Local(binding)) = self.model.res[id.0 as usize].clone() else {
                         unreachable!("sema resolves an assignment target to a local")
                     };
                     let top = self.top();
@@ -266,7 +325,7 @@ impl<'a> Lowerer<'a> {
     /// Lowers a lambda to a function of its own, and returns the expression that creates the closure.
     fn lambda(&mut self, params: &[kachel_syntax::ast::Param], body: &Block) -> ExprKind {
         let func = self.functions.len();
-        self.functions.push(placeholder(&self.file.path));
+        self.functions.push(placeholder(&self.path));
         self.ctxs.push(FrameCtx::default());
         for p in params {
             self.bind(p.id);
@@ -283,7 +342,7 @@ impl<'a> Lowerer<'a> {
         }
         self.functions[func] = Function {
             name: "<lambda>".to_string(),
-            file: self.file.path.clone(),
+            file: self.path.to_string(),
             params: params.len(),
             slots: ctx.next_slot,
             captures: inner,
@@ -309,14 +368,14 @@ impl<'a> Lowerer<'a> {
             ),
             AKind::Bool(b) => ExprKind::Bool(*b),
             AKind::Unit => ExprKind::Unit,
-            AKind::Name(_) => match self.file.model.res[e.id.0 as usize].clone() {
+            AKind::Name(_) | AKind::Member { .. } => match self.model.res[e.id.0 as usize].clone() {
                 Some(Res::Local(id)) => {
                     let top = self.top();
                     ExprKind::Local(self.local_slot(id, top))
                 }
-                Some(Res::Item(i)) => match self.global_of[i] {
-                    Some(g) => ExprKind::Global(g),
-                    None => ExprKind::Function(self.base + i),
+                Some(Res::Item(g)) => match self.global_of[g] {
+                    Some(global) => ExprKind::Global(global),
+                    None => ExprKind::Function(g),
                 },
                 Some(Res::Builtin(b)) => ExprKind::Builtin(b),
                 None => unreachable!("sema resolves every name it accepts"),
