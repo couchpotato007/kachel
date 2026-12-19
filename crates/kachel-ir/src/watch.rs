@@ -41,6 +41,11 @@ impl FileWatch {
         Ok(watch)
     }
 
+    /// A duplicate of the descriptor, which is readable when events wait (the event loop waits on it).
+    pub fn try_clone_fd(&self) -> io::Result<OwnedFd> {
+        self.fd.try_clone()
+    }
+
     /// Adds a watch to `dir` and to its subdirectories that are not hidden. A directory that cannot be read is skipped.
     fn add_tree(&mut self, dir: &Path) {
         let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else {

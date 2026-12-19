@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::io::Write;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -26,6 +27,7 @@ use crate::shell::{SurfaceEvent, Surfaces};
 use crate::niri::{Answer, Backend, FakeNiri, Niri};
 use crate::proc::{self as process, Event as ProcEvent, Spec};
 use crate::signal::NodeId;
+use crate::watch::FileWatch;
 use crate::{time, FnId, Program, Value};
 
 /// The first delay before a `lines` source starts its process again, and the largest one (SPEC 9.3, ADR 0026).
@@ -94,6 +96,9 @@ pub(crate) enum Action {
     NiriLost,
     /// The answer of a request to niri, posted by its worker thread (ADR 0029).
     NiriAnswer(Answer),
+    /// A callback of the shell itself, such as the reload that waits for the edits to settle (ADR 0033). The name
+    /// identifies the timer for `debounce`.
+    Host { name: &'static str, callback: Rc<dyn Fn()> },
 }
 
 /// An open process (SPEC 9.3): a one-shot `run` source, an action with a callback, or a `lines` source. `child` is the pid
@@ -317,6 +322,13 @@ impl Sched {
         };
         self.pending.insert(id, Pending { action, token });
         id
+    }
+
+    /// Calls `callback` `delay` ms after the last call with `name` (a debounce, ADR 0033): an earlier call that is still
+    /// waiting is cancelled.
+    pub(crate) fn debounce(&mut self, name: &'static str, delay: i64, callback: Rc<dyn Fn()>) {
+        self.cancel_where(|action| matches!(action, Action::Host { name: n, .. } if *n == name));
+        self.schedule(delay, Action::Host { name, callback });
     }
 
     /// Cancels the timers whose action `matches`. A cancelled timer is never handled.
@@ -645,6 +657,36 @@ impl<'a> Runtime<'a> {
         while self.step() {}
     }
 
+    /// Watches the `.kl` files under `root` (ADR 0033). `on_change` runs for each batch of changes seen; `on_quiet` runs
+    /// `quiet_ms` after the last one, so that a save made of several writes is checked once.
+    pub fn watch_files(
+        &mut self,
+        root: &Path,
+        quiet_ms: i64,
+        on_change: Rc<dyn Fn()>,
+        on_quiet: Rc<dyn Fn()>,
+    ) -> std::io::Result<()> {
+        let watch = FileWatch::new(root)?;
+        // The source waits on a duplicate of the descriptor; the events are read through the watch itself.
+        let ready = watch.try_clone_fd()?;
+        let watch = Rc::new(RefCell::new(watch));
+        let sched = Rc::clone(&self.sched);
+        let handle = self.sched.borrow().handle.clone();
+        handle
+            .insert_source(
+                calloop::generic::Generic::new(ready, calloop::Interest::READ, calloop::Mode::Level),
+                move |_, _, _| {
+                    if watch.borrow_mut().read_changes() {
+                        on_change();
+                        sched.borrow_mut().debounce("watch.quiet", quiet_ms, Rc::clone(&on_quiet));
+                    }
+                    Ok(calloop::PostAction::Continue)
+                },
+            )
+            .map_err(|e| std::io::Error::other(e.error.to_string()))?;
+        Ok(())
+    }
+
     /// A UI takes the surfaces of the shell: `shell.bar` opens one (ADR 0030). Without it a bar gives W0008.
     pub fn enable_surfaces(&mut self) {
         self.sched.borrow_mut().surfaces.enabled = true;
@@ -743,6 +785,7 @@ impl<'a> Runtime<'a> {
                     self.sched.borrow_mut().with_backend(|backend, sched| backend.lost(sched));
                 }
                 Action::NiriAnswer(answer) => self.niri_answer(answer),
+                Action::Host { callback, .. } => callback(),
             }
         }
     }
@@ -922,6 +965,26 @@ mod tests {
         assert_eq!(runtime.session().peek(cell).expect("a value"), Value::Time(2_000));
         assert_eq!(runtime.sched.borrow().now, 2_000);
         assert_eq!(runtime.sched.borrow().pending.len(), 1);
+    }
+
+    #[test]
+    fn a_debounced_timer_restarts_on_each_call_and_fires_once() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, fake(0, 10_000)).expect("a runtime");
+        let fired = Rc::new(std::cell::Cell::new(0));
+        let counter = Rc::clone(&fired);
+        let callback: Rc<dyn Fn()> = Rc::new(move || counter.set(counter.get() + 1));
+        runtime.sched.borrow_mut().debounce("reload", 100, Rc::clone(&callback));
+        runtime.advance(50).expect("a fake clock");
+        // The second call at 50 ms moves the due time to 150 ms: the first one never runs.
+        runtime.sched.borrow_mut().debounce("reload", 100, Rc::clone(&callback));
+        runtime.advance(99).expect("a fake clock");
+        assert_eq!(fired.get(), 0, "not yet at 149 ms");
+        runtime.advance(1).expect("a fake clock");
+        assert_eq!(fired.get(), 1, "due at 150 ms");
+        runtime.advance(1_000).expect("a fake clock");
+        assert_eq!(fired.get(), 1, "a debounced timer fires once");
     }
 
     #[test]
