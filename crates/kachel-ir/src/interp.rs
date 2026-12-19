@@ -564,14 +564,14 @@ fn quote(s: &str) -> String {
     out
 }
 
-/// The order of two values of one ordered type (SPEC 6.5): ints numerically, floats by the IEEE total order
-/// (`f64::total_cmp`), `false < true`, strings by their Unicode scalar values, tuples and arrays
+/// The order of two values of one ordered type (SPEC 6.5): ints numerically, floats by `float_order`,
+/// `false < true`, strings by their Unicode scalar values, tuples and arrays
 /// lexicographically, and enum variants by declaration order and then their payload. Sema has checked that
 /// the type is `ord`.
 fn order(l: &Value, r: &Value) -> Ordering {
     match (l, r) {
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
-        (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
+        (Value::Float(a), Value::Float(b)) => float_order(*a, *b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
         (Value::Tuple(a), Value::Tuple(b)) => lexicographic(a, b),
@@ -579,6 +579,17 @@ fn order(l: &Value, r: &Value) -> Ordering {
             t.cmp(u).then_with(|| lexicographic(p, q))
         }
         _ => unreachable!("sema checks that only ordered types are compared"),
+    }
+}
+
+/// The order of two floats (SPEC 6.5, refined in ADR 0015): every NaN is equal to every other NaN and greater
+/// than every other float, `+inf` included, whatever its sign bit; other floats follow `f64::total_cmp`, so
+/// `-0.0 < 0.0`.
+fn float_order(a: f64, b: f64) -> Ordering {
+    if a.is_nan() || b.is_nan() {
+        a.is_nan().cmp(&b.is_nan())
+    } else {
+        a.total_cmp(&b)
     }
 }
 
