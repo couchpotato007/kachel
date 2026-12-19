@@ -1,0 +1,15 @@
+import "std/map"
+
+pub fn main()
+  var m = map.new()
+  m = map.insert(m, 1, "a")
+  m = map.insert(m, 2, "b")
+  m = map.insert(m, 3, "c")
+  m = map.insert(m, 1, "z")
+  m = map.remove(m, 2)
+  m = map.insert(m, 2, "B")
+  for (k, v) in m do
+    print((k, v))
+  end
+  print(m)
+end

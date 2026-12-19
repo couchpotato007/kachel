@@ -1,0 +1,15 @@
+import "std/array"
+
+pub fn main()
+  let xs = [1, 2, 3]
+  print(array.get(xs, 1))
+  print(array.get(xs, 3))
+  print(array.get(xs, -1))
+  print(array.set(xs, 0, 9))
+  print(array.insert(xs, 0, 7))
+  print(array.insert(xs, 1, 7))
+  print(array.insert(xs, 3, 7))
+  print(array.remove(xs, 1))
+  print(array.repeat("ab", 3))
+  print(xs)
+end

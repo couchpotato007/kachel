@@ -1,0 +1,1 @@
+main.kl:4:33: error[E0310]: float does not support hash

@@ -1,0 +1,2 @@
+main.kl:3:9: error[E0321]: only an array can be indexed, found int
+  label at 3:9: this value is not an array

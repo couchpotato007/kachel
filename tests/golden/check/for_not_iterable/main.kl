@@ -1,0 +1,5 @@
+pub fn main()
+  for x in 3 do
+    print(x)
+  end
+end

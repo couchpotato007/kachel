@@ -1,0 +1,14 @@
+map{"one": 1, "two": 2}
+Some(2)
+None
+true
+2
+["one", "two"]
+[1, 2]
+map{"two": 2, "three": 3}
+2
+true
+false
+map{}
+None
+true

@@ -1,0 +1,4 @@
+pub fn main()
+  let n = 5
+  print(n[0])
+end

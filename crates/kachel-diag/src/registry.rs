@@ -854,6 +854,34 @@ Corrected: check the divisor first.
 ",
     },
     CodeInfo {
+        code: "E0503",
+        title: "index out of bounds",
+        explain: "\
+E0503: index out of bounds
+
+An array index is 0-based: it must be at least 0 and below the length of the array. An index outside
+that range panics, and the program stops with exit code 101 and a stack trace. The message gives the
+index and the length. `std/array` functions `set`, `insert` and `remove` panic the same way.
+
+Wrong: the array has 3 elements, so index 3 is out of bounds.
+
+    pub fn main()
+      let xs = [1, 2, 3]
+      print(xs[3])
+    end
+
+Corrected: check the index against `len` first.
+
+    pub fn main()
+      let xs = [1, 2, 3]
+      if 3 < len(xs) then
+        print(xs[3])
+      end
+      print(xs[2])
+    end
+",
+    },
+    CodeInfo {
         code: "E0213",
         title: "ambiguous variant",
         explain: "\
@@ -1226,6 +1254,57 @@ Corrected: put the specific arm first.
         1 => 1
         _ => 0
       end
+    end
+",
+    },
+    CodeInfo {
+        code: "E0320",
+        title: "not iterable",
+        explain: "\
+E0320: not iterable
+
+A `for` loop iterates an array, a range (`Range`) or a map (`Map[k, v]`). A map binds each `(key, value)`
+pair in insertion order. Any other type cannot be iterated. A parameter or a value whose type is not
+known yet is taken to be an array.
+
+Wrong: an int is not a collection.
+
+    pub fn main()
+      for x in 3 do
+        print(x)
+      end
+    end
+
+Corrected: loop over a range.
+
+    pub fn main()
+      for x in range(0, 3) do
+        print(x)
+      end
+    end
+",
+    },
+    CodeInfo {
+        code: "E0321",
+        title: "not an array",
+        explain: "\
+E0321: only an array can be indexed
+
+`xs[i]` takes an element of an array (SPEC 4). The index is an int, counted from 0. A map has no index
+syntax: use `std/map` (`get`, `insert`, ...).
+
+Wrong: `n` is an int, not an array.
+
+    pub fn main()
+      let n = 5
+      print(n[0])
+    end
+
+Corrected: index an array.
+
+    pub fn main()
+      let xs = [5]
+      print(xs[0])
     end
 ",
     },

@@ -1,0 +1,7 @@
+fn third(xs: [int]): int
+  xs[2 + 3]
+end
+
+pub fn main()
+  print(third([1, 2, 3]))
+end

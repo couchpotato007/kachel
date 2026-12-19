@@ -1,0 +1,13 @@
+-- An unannotated parameter that a `for` loop iterates is taken to be an array (M1 ticket #11).
+fn total(xs)
+  var sum = 0
+  for x in xs do
+    sum += x
+  end
+  sum
+end
+
+pub fn main()
+  print(total([1, 2, 3]))
+  print(total([]))
+end

@@ -1,0 +1,2 @@
+main.kl:5:9: error[E0310]: Map[int, string] does not support <
+  label at 5:11: ord required by this <

@@ -1,0 +1,5 @@
+pub fn main()
+  let xs = [0, 1]
+  xs[0] = 1
+  print(xs)
+end

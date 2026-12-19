@@ -1,0 +1,23 @@
+import "std/map"
+
+pub fn main()
+  let m = map.from([("one", 1), ("two", 2)])
+  print(m)
+  print(map.get(m, "two"))
+  print(map.get(m, "three"))
+  print(map.has(m, "one"))
+  print(map.len(m))
+  print(map.keys(m))
+  print(map.values(m))
+  let n = map.insert(m, "three", 3)
+  print(map.remove(n, "one"))
+  print(map.len(m))
+  let a = map.from([(1, "x"), (2, "y")])
+  let b = map.from([(2, "y"), (1, "x")])
+  print(a == b)
+  print(a == map.insert(a, 3, "z"))
+  let none: Map[int, bool] = map.new()
+  print(none)
+  print(map.get(none, 0))
+  print(map.from([]) == none)
+end

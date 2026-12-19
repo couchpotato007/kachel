@@ -1,0 +1,29 @@
+import "std/map"
+
+fn count_keys(m)
+  var n = 0
+  for k in map.keys(m) do
+    n += 1
+  end
+  n
+end
+
+fn spans(r)
+  range(0, len(r))
+end
+
+fn first(xs)
+  xs[0]
+end
+
+fn pairs(m)
+  for kv in m do
+    print(kv)
+  end
+end
+
+pub fn main()
+  print(count_keys(map.from([(1, "a")])))
+  print(spans([1, 2]))
+  print(first([3]))
+end

@@ -1,0 +1,9 @@
+-- An array literal is a value (like a tuple), so a `let` of it is generalised: the empty array has any element type.
+let nothing = []
+
+pub fn main()
+  let ints: [int] = nothing
+  let names: [string] = nothing
+  print(len(ints) + len(names))
+  print(len(nothing))
+end

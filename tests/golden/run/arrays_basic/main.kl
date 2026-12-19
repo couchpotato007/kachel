@@ -1,0 +1,16 @@
+pub fn main()
+  let xs = [10, 20, 30]
+  print(xs)
+  print(xs[1])
+  print(len(xs))
+  print(append(xs, 40))
+  print(xs)
+  print([])
+  print(xs == [10, 20, 30])
+  print([1, 2] < [1, 3])
+  print(["a", "b"])
+  print(range(0, 3))
+  print(range(5, 2))
+  let empty: [int] = []
+  print(len(empty))
+end

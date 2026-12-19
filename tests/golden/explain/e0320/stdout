@@ -1,0 +1,21 @@
+E0320: not iterable
+
+A `for` loop iterates an array, a range (`Range`) or a map (`Map[k, v]`). A map binds each `(key, value)`
+pair in insertion order. Any other type cannot be iterated. A parameter or a value whose type is not
+known yet is taken to be an array.
+
+Wrong: an int is not a collection.
+
+    pub fn main()
+      for x in 3 do
+        print(x)
+      end
+    end
+
+Corrected: loop over a range.
+
+    pub fn main()
+      for x in range(0, 3) do
+        print(x)
+      end
+    end
