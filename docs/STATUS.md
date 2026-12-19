@@ -6,7 +6,10 @@ Last update: 2026-12-19
 M1 (the language without UI, issue #1, tickets #2–#15) is done on the integration branch `m1-language`: lexer,
 parser with recovery, HM inference with rows and constraints, packages, enums and exhaustive match, annotations and
 `kachel annotate`, arrays/maps/`for`, `try`/pipes/panics, `kachel test`, the M1 standard library, `kachel query`,
-and `docs/LANGUAGE.md` (950 lines, every block checked). The test suite is `nix develop -c cargo test` (golden tests
+and `docs/LANGUAGE.md` (952 lines, every block checked). A final review of the branch fixed ten defects
+(parser recovery, pipes on parenthesised calls, E0317 ordering, E0206 for captured `let`, per-file `local` items,
+unresolved variant patterns, E0005 for unreadable files, full-range `for`, `str.repeat` limits); deferred findings
+are listed in the closing comment of #1. The test suite is `nix develop -c cargo test` (golden tests
 at the CLI seam under `tests/golden/`, LANGUAGE.md blocks, annotate round trip, registry coverage). A sample program
 lives in `tests/golden/run/sample_shell/`.
 - `docs/SPEC.md`: normative for M1 and M2, provisional for later milestones.
