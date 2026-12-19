@@ -3,16 +3,18 @@
 
 use kachel_diag::registry;
 use kachel_diag::{report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Pos, Report, Severity, Span};
-use kachel_ir::{lower, run, run_program, Clock, Fake, FakeNiri, Panic};
+use kachel_ir::{lower, parse_fake_niri, run, run_program, Clock, Fake, FakeNiri, FnId, Panic, Program, Runtime};
+use kachel_ui::{Headless, Shell, SurfaceView};
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::{analyze, analyze_std, Analysis, Arg};
 use serde::Serialize;
+use std::fs;
 use std::io::{BufWriter, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel render PATH --component NAME [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--headless [--snapshot DIR]] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel render PATH --component NAME [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -111,11 +113,14 @@ fn check(args: &[String]) -> ExitCode {
     }
 }
 
-/// `kachel run [--json] [--fake SERVICE=FILE]... PATH`: analyse, then execute `pub fn main()` of the package at PATH on
-/// the event loop (SPEC 7, ADR 0025). The run ends when nothing is pending. A panic of `main` ends it with exit code 101;
-/// a panic in a callback is reported and the run goes on (exit code 101 at the end).
+/// `kachel run [--json] [--headless [--snapshot DIR]] [--fake SERVICE=FILE]... PATH`: analyse, then execute `pub fn main()` of
+/// the package at PATH on the event loop (SPEC 7, ADR 0025). The run ends when nothing is pending. A panic of `main` ends it
+/// with exit code 101; a panic in a callback is reported and the run goes on (exit code 101 at the end). `--headless` runs the
+/// surfaces of the shell offscreen (ADR 0030); `--snapshot DIR` writes them when the run ends.
 fn run_command(args: &[String]) -> ExitCode {
     let mut json = false;
+    let mut headless = false;
+    let mut snapshot = None;
     let mut fakes = Vec::new();
     let mut fake_log = None;
     let mut paths = Vec::new();
@@ -123,6 +128,11 @@ fn run_command(args: &[String]) -> ExitCode {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" => json = true,
+            "--headless" => headless = true,
+            "--snapshot" => match rest.next() {
+                Some(dir) => snapshot = Some(dir.clone()),
+                None => return usage_error(),
+            },
             "--fake" => match rest.next() {
                 Some(fake) => fakes.push(fake.clone()),
                 None => return usage_error(),
@@ -154,7 +164,12 @@ fn run_command(args: &[String]) -> ExitCode {
         print_report(&report, json);
         return ExitCode::from(1);
     }
-    let fakes = match fake_options(&fakes, fake_log.as_deref(), None) {
+    if snapshot.is_some() && !headless {
+        report.diagnostics.push(driver_error("E0010", "`--snapshot` needs `--headless`".into(), path));
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
+    let mut fakes = match fake_options(&fakes, fake_log.as_deref(), None) {
         Ok(fakes) => fakes,
         Err(diagnostic) => {
             report.diagnostics.push(*diagnostic);
@@ -162,6 +177,10 @@ fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // A headless run without niri has one output of its own (ADR 0030), unless `NIRI_SOCKET` names a real niri.
+    if headless && fakes.niri.is_none() && std::env::var_os("NIRI_SOCKET").is_none() {
+        fakes.niri = Some(headless_outputs());
+    }
 
     // The program is lowered and run on a thread with a large stack (`on_big_stack`): the interpreter recurses
     // with the calls of the program, up to the depth limit of SPEC 7.
@@ -170,9 +189,16 @@ fn run_command(args: &[String]) -> ExitCode {
         let main = program.main?;
         let stdout = std::io::stdout();
         let mut out = BufWriter::new(stdout.lock());
-        let result = run_program(&program, main, &mut out, fakes.clock, fakes.niri);
+        let end = if headless {
+            run_headless(&program, main, &mut out, fakes.clock, fakes.niri, snapshot.as_deref())
+        } else {
+            match run_program(&program, main, &mut out, fakes.clock, fakes.niri) {
+                Ok(panics) => RunEnd::Done(panics),
+                Err(panic) => RunEnd::Panic(panic),
+            }
+        };
         let _ = out.flush();
-        Some(result)
+        Some(end)
     });
     match outcome {
         None => {
@@ -180,7 +206,7 @@ fn run_command(args: &[String]) -> ExitCode {
             print_report(&report, json);
             ExitCode::from(1)
         }
-        Some(Ok(callback_panics)) => {
+        Some(RunEnd::Done(callback_panics)) => {
             for panic in &callback_panics {
                 print_panic(panic, json);
             }
@@ -190,10 +216,78 @@ fn run_command(args: &[String]) -> ExitCode {
                 ExitCode::from(101)
             }
         }
-        Some(Err(panic)) => {
+        Some(RunEnd::Panic(panic)) => {
             print_panic(&panic, json);
             ExitCode::from(101)
         }
+        Some(RunEnd::Snapshot(message)) => {
+            report.diagnostics.push(driver_error("E0010", message, path));
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// How a run ended: its callback panics, a panic of `main`, or a snapshot that could not be written.
+enum RunEnd {
+    Done(Vec<Panic>),
+    Panic(Panic),
+    Snapshot(String),
+}
+
+/// `kachel run --headless` (ADR 0030): runs `main` on a shell whose surfaces are rendered offscreen. With `snapshot`, the open
+/// surfaces are written to that directory when the run ends.
+fn run_headless(
+    program: &Program,
+    main: FnId,
+    out: &mut dyn Write,
+    clock: Clock,
+    niri: Option<FakeNiri>,
+    snapshot: Option<&str>,
+) -> RunEnd {
+    let mut runtime = match Runtime::with_niri(program, out, clock, niri) {
+        Ok(runtime) => runtime,
+        Err(panic) => return RunEnd::Panic(panic),
+    };
+    let mut shell = Shell::new(&mut runtime, program, Headless::default());
+    let panics = match shell.run(main) {
+        Ok(panics) => panics,
+        Err(panic) => return RunEnd::Panic(panic),
+    };
+    if let Some(dir) = snapshot {
+        if let Err(message) = write_snapshot(&shell.surfaces(), dir) {
+            return RunEnd::Snapshot(message);
+        }
+    }
+    RunEnd::Done(panics)
+}
+
+/// Writes each open surface to `DIR/bar-OUTPUT.png` (the frame) and `DIR/bar-OUTPUT.json` (the scene, with `frames`), pretty
+/// printed. The directory is created if it does not exist.
+fn write_snapshot(surfaces: &[SurfaceView<'_>], dir: &str) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create the snapshot directory {dir}: {e}"))?;
+    for surface in surfaces {
+        let png = surface
+            .frame
+            .encode_png()
+            .map_err(|e| format!("cannot encode the frame of {}: {e}", surface.output))?;
+        let png_path = Path::new(dir).join(format!("bar-{}.png", surface.output));
+        fs::write(&png_path, png).map_err(|e| format!("cannot write {}: {e}", png_path.display()))?;
+        let json_path = Path::new(dir).join(format!("bar-{}.json", surface.output));
+        let text = serde_json::to_string_pretty(&surface.scene).expect("a scene is JSON");
+        fs::write(&json_path, format!("{text}\n")).map_err(|e| format!("cannot write {}: {e}", json_path.display()))?;
+    }
+    Ok(())
+}
+
+/// The niri of a headless run without one (ADR 0030): one output, `HEADLESS-1`, 1920 by 1080 at scale 1, and no windows.
+fn headless_outputs() -> FakeNiri {
+    const OUTPUTS: &str = r#"{"outputs": {"HEADLESS-1": {"name": "HEADLESS-1", "make": "Headless", "model": "1",
+        "modes": [], "current_mode": null, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
+        "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}}}"#;
+    FakeNiri {
+        file: parse_fake_niri(OUTPUTS).expect("the built-in outputs are a fake niri file"),
+        log: None,
     }
 }
 

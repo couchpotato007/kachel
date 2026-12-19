@@ -1,0 +1,1 @@
+run --snapshot out --fake niri=../headless_snapshot/niri.json ../headless_snapshot/main.kl

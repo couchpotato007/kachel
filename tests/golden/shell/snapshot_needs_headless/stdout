@@ -1,0 +1,1 @@
+../headless_snapshot/main.kl:1:1: error[E0010]: `--snapshot` needs `--headless`
