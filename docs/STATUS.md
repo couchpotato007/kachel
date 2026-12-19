@@ -46,7 +46,7 @@ Status: proposed (decided by Claude, for review).
 - Inspector socket at `$XDG_RUNTIME_DIR/kachel/<pid>.sock`, JSON-RPC 2.0.
 
 ## Next
-1. Review of the ADRs 0011–0017 by the user; merge `m1-language` into `main`.
+1. Review of the ADRs 0011–0017 by the user (`m1-language` is merged into `main`, 2026-12-19).
 2. M2 "First bar": spec issue #16, tickets #17–#32 (milestone `M2`). Frontier: #17 (rendering spike), #18 (units
    and colors), #22 (`std/json`), #23 (`std/re`).
 
