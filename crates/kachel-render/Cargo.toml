@@ -1,0 +1,11 @@
+[package]
+name = "kachel-render"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Default features of cosmic-text include fontconfig; they are off so that no system font code is linked (ADR 0018).
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
+fontdb = "0.23"
+taffy = "0.17"
+tiny-skia = "0.12"
