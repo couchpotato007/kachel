@@ -18,6 +18,10 @@ pub enum Value {
     Function(FnId),
     Closure(Rc<Closure>),
     Builtin(Builtin),
+    /// A tuple: its items in order.
+    Tuple(Rc<[Value]>),
+    /// A record: its fields sorted by label.
+    Record(Rc<[(Rc<str>, Value)]>),
 }
 
 /// A lambda value: its function and its environment, the values it captured when it was created.
@@ -199,6 +203,51 @@ impl<'a> Machine<'a> {
                 }))
             }
             ExprKind::Builtin(b) => Value::Builtin(*b),
+            ExprKind::Tuple(items) => {
+                let mut values = Vec::with_capacity(items.len());
+                for x in items {
+                    values.push(self.eval(x, locals)?);
+                }
+                Value::Tuple(Rc::from(values))
+            }
+            ExprKind::Record(fields) => {
+                let mut values = Vec::with_capacity(fields.len());
+                for (label, x) in fields {
+                    values.push((label.clone(), self.eval(x, locals)?));
+                }
+                values.sort_by(|a, b| a.0.cmp(&b.0));
+                Value::Record(Rc::from(values))
+            }
+            ExprKind::RecordUpdate { base, fields } => {
+                let Value::Record(old) = self.eval(base, locals)? else {
+                    unreachable!("sema checks that a record update changes a record");
+                };
+                let mut values: Vec<(Rc<str>, Value)> = old.to_vec();
+                for (label, x) in fields {
+                    let v = self.eval(x, locals)?;
+                    let i = values
+                        .iter()
+                        .position(|(l, _)| **l == **label)
+                        .expect("sema checks that the updated field exists");
+                    values[i].1 = v;
+                }
+                Value::Record(Rc::from(values))
+            }
+            ExprKind::Field { base, label } => {
+                let Value::Record(fields) = self.eval(base, locals)? else {
+                    unreachable!("sema checks that a field is read from a record");
+                };
+                match fields.iter().find(|(l, _)| **l == **label) {
+                    Some((_, v)) => v.clone(),
+                    None => unreachable!("sema checks that the field exists"),
+                }
+            }
+            ExprKind::TupleItem { base, index } => {
+                let Value::Tuple(items) = self.eval(base, locals)? else {
+                    unreachable!("sema checks that a tuple pattern matches a tuple");
+                };
+                items[*index].clone()
+            }
             ExprKind::Native { native, args } => {
                 let mut values = Vec::with_capacity(args.len());
                 for a in args {
@@ -398,14 +447,35 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The text of a value for `print` and interpolation: a string is written as it is.
     fn show(&self, v: &Value) -> String {
+        match v {
+            Value::Str(s) => s.to_string(),
+            other => self.show_nested(other),
+        }
+    }
+
+    /// The text of a value inside a tuple or record: strings are quoted, and a record shows its fields
+    /// in label order, `{x = 1.0, y = 2.0}`.
+    fn show_nested(&self, v: &Value) -> String {
         match v {
             Value::Int(n) => n.to_string(),
             Value::Float(x) => format!("{x:?}"),
-            Value::Str(s) => s.to_string(),
+            Value::Str(s) => format!("\"{s}\""),
             Value::Bool(b) => b.to_string(),
             Value::Unit => "()".to_string(),
             Value::Function(_) | Value::Closure(_) | Value::Builtin(_) => "<fn>".to_string(),
+            Value::Tuple(items) => {
+                let parts: Vec<String> = items.iter().map(|x| self.show_nested(x)).collect();
+                format!("({})", parts.join(", "))
+            }
+            Value::Record(fields) => {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|(label, x)| format!("{label} = {}", self.show_nested(x)))
+                    .collect();
+                format!("{{{}}}", parts.join(", "))
+            }
         }
     }
 }

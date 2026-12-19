@@ -646,6 +646,30 @@ function of a known type.
 ",
     },
     CodeInfo {
+        code: "E0108",
+        title: "no 1-tuples",
+        explain: "\
+E0108: there are no 1-tuples
+
+A tuple has two or more items. A trailing comma after one value does not make a tuple: `(x)` groups
+the value, and `(x,)` is an error. The fix removes the comma.
+
+Wrong: the comma makes a tuple with one item, which does not exist.
+
+    pub fn main()
+      let t = (1,)
+      print(t)
+    end
+
+Corrected: write the value itself, or give the tuple a second item.
+
+    pub fn main()
+      let t = (1, 2)
+      print(t)
+    end
+",
+    },
+    CodeInfo {
         code: "E0206",
         title: "cannot assign to a captured variable",
         explain: "\

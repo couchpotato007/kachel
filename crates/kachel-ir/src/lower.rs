@@ -4,6 +4,7 @@
 //! that is filled from the creating frame when the lambda is created).
 
 use crate::{Expr, ExprKind, FnId, Function, Program, Stmt};
+use std::rc::Rc;
 use kachel_diag::{span_of, Span};
 use kachel_sema::{Analysis, CheckedIntrinsic, CheckedPackage, Model, Res, Ty};
 use kachel_syntax::ast::{AssignOp, Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp, Visibility};
@@ -65,6 +66,19 @@ fn find_main(pkg: &CheckedPackage) -> Option<FnId> {
         }
     }
     None
+}
+
+/// The type of the field `label` of a record type with the fields `all` (sema checks that it exists).
+fn field_type(all: &[(String, Ty)], label: &str) -> Ty {
+    all.iter()
+        .find(|(l, _)| l.as_str() == label)
+        .map(|(_, t)| t.clone())
+        .expect("sema checks that the field exists")
+}
+
+/// A record label in the IR.
+fn label(name: &str) -> Rc<str> {
+    name.into()
 }
 
 /// The name a function of a package is reported under: the plain name for the root package, the import
@@ -204,7 +218,7 @@ impl<'a> Lowerer<'a> {
         let body = self.expr(&l.value);
         let name = match &l.pattern {
             Pattern::Bind { name, .. } => name.name.clone(),
-            Pattern::Wild { .. } => "_".to_string(),
+            _ => "_".to_string(),
         };
         let ctx = self.ctxs.pop().expect("one frame per item");
         Function {
@@ -224,6 +238,75 @@ impl<'a> Lowerer<'a> {
         ctx.slots.insert(id, slot);
         ctx.next_slot += 1;
         slot
+    }
+
+    /// Allocates an unnamed slot in the innermost frame.
+    fn temp(&mut self) -> usize {
+        let ctx = self.ctxs.last_mut().expect("a frame is open");
+        let slot = ctx.next_slot;
+        ctx.next_slot += 1;
+        slot
+    }
+
+    /// Binds the names of a `let` pattern to the parts of `value`. A tuple or record pattern first stores
+    /// the value in a temporary slot; each name then takes its part from that slot.
+    fn destructure(&mut self, pattern: &Pattern, value: Expr, out: &mut Vec<Stmt>) {
+        match pattern {
+            Pattern::Wild { .. } => out.push(Stmt::Expr(value)),
+            Pattern::Bind { id, .. } => {
+                let slot = self.bind(*id);
+                out.push(Stmt::Let { slot, value });
+            }
+            Pattern::Tuple { items, span } => {
+                let Ty::Tuple(tys) = value.ty.clone() else {
+                    unreachable!("sema checks that a tuple pattern matches a tuple");
+                };
+                let tuple_ty = value.ty.clone();
+                let slot = self.temp();
+                out.push(Stmt::Let { slot, value });
+                for (index, item) in items.iter().enumerate() {
+                    let base = Expr {
+                        ty: tuple_ty.clone(),
+                        span: self.span(span),
+                        kind: ExprKind::Local(slot),
+                    };
+                    let part = Expr {
+                        ty: tys[index].clone(),
+                        span: self.span(&item.span()),
+                        kind: ExprKind::TupleItem {
+                            base: Box::new(base),
+                            index,
+                        },
+                    };
+                    self.destructure(item, part, out);
+                }
+            }
+            Pattern::Record { fields, span } => {
+                let record_ty = value.ty.clone();
+                let slot = self.temp();
+                out.push(Stmt::Let { slot, value });
+                for f in fields {
+                    let Ty::Record(all, _) = &record_ty else {
+                        unreachable!("sema checks that a record pattern matches a record");
+                    };
+                    let field_ty = field_type(all, &f.name.name);
+                    let base = Expr {
+                        ty: record_ty.clone(),
+                        span: self.span(span),
+                        kind: ExprKind::Local(slot),
+                    };
+                    let part = Expr {
+                        ty: field_ty,
+                        span: self.span(&f.pattern.span()),
+                        kind: ExprKind::Field {
+                            base: Box::new(base),
+                            label: f.name.name.as_str().into(),
+                        },
+                    };
+                    self.destructure(&f.pattern, part, out);
+                }
+            }
+        }
     }
 
     /// The slot of a local binding in frame `depth`. A binding of an enclosing frame is captured: the
@@ -264,13 +347,7 @@ impl<'a> Lowerer<'a> {
             match s {
                 AStmt::Let { pattern, value, .. } => {
                     let v = self.expr(value);
-                    match pattern {
-                        Pattern::Bind { id, .. } => {
-                            let slot = self.bind(*id);
-                            stmts.push(Stmt::Let { slot, value: v });
-                        }
-                        Pattern::Wild { .. } => stmts.push(Stmt::Expr(v)),
-                    }
+                    self.destructure(pattern, v, &mut stmts);
                 }
                 AStmt::Var { id, value, .. } => {
                     let v = self.expr(value);
@@ -310,6 +387,65 @@ impl<'a> Lowerer<'a> {
                         }
                     };
                     stmts.push(Stmt::Assign { slot, value });
+                }
+                AStmt::FieldAssign {
+                    base,
+                    base_id,
+                    field,
+                    op,
+                    value,
+                    span,
+                    ..
+                } => {
+                    // `r.f = v` stores an updated copy of the record in the variable `r`.
+                    let Some(Res::Local(binding)) = self.model.res[base_id.0 as usize].clone() else {
+                        unreachable!("sema resolves an assignment target to a local")
+                    };
+                    let top = self.top();
+                    let slot = self.local_slot(binding, top);
+                    let record_ty = self.ty(*base_id);
+                    let label = label(&field.name);
+                    let rhs = self.expr(value);
+                    let variable = |ty: &Ty, span: Span| Expr {
+                        ty: ty.clone(),
+                        span,
+                        kind: ExprKind::Local(slot),
+                    };
+                    let new_field = match op {
+                        AssignOp::Set => rhs,
+                        AssignOp::Compound(bin) => {
+                            let current = match &record_ty {
+                                Ty::Record(all, _) => field_type(all, &field.name),
+                                _ => unreachable!("sema checks that a field is assigned in a record"),
+                            };
+                            let target = Expr {
+                                ty: current.clone(),
+                                span: self.span(&field.span),
+                                kind: ExprKind::Field {
+                                    base: Box::new(variable(&record_ty, self.span(&base.span))),
+                                    label: label.clone(),
+                                },
+                            };
+                            Expr {
+                                ty: current,
+                                span: self.span(&value.span),
+                                kind: ExprKind::Binary {
+                                    op: *bin,
+                                    lhs: Box::new(target),
+                                    rhs: Box::new(rhs),
+                                },
+                            }
+                        }
+                    };
+                    let update = Expr {
+                        ty: record_ty.clone(),
+                        span: self.span(span),
+                        kind: ExprKind::RecordUpdate {
+                            base: Box::new(variable(&record_ty, self.span(&base.span))),
+                            fields: vec![(label, new_field)],
+                        },
+                    };
+                    stmts.push(Stmt::Assign { slot, value: update });
                 }
                 AStmt::Break { .. } => stmts.push(Stmt::Break),
                 AStmt::Continue { .. } => stmts.push(Stmt::Continue),
@@ -387,6 +523,25 @@ impl<'a> Lowerer<'a> {
             ),
             AKind::Bool(b) => ExprKind::Bool(*b),
             AKind::Unit => ExprKind::Unit,
+            AKind::Tuple(items) => ExprKind::Tuple(items.iter().map(|x| self.expr(x)).collect()),
+            AKind::Record(fields) => ExprKind::Record(
+                fields
+                    .iter()
+                    .map(|f| (label(&f.name.name), self.expr(&f.value)))
+                    .collect(),
+            ),
+            AKind::RecordUpdate { base, fields } => ExprKind::RecordUpdate {
+                base: Box::new(self.expr(base)),
+                fields: fields
+                    .iter()
+                    .map(|f| (label(&f.name.name), self.expr(&f.value)))
+                    .collect(),
+            },
+            // A member without a resolution is a field access (SPEC 6.3); a package item is resolved.
+            AKind::Member { base, name } if self.model.res[e.id.0 as usize].is_none() => ExprKind::Field {
+                base: Box::new(self.expr(base)),
+                label: label(&name.name),
+            },
             AKind::Name(_) | AKind::Member { .. } => match self.model.res[e.id.0 as usize].clone() {
                 Some(Res::Local(id)) => {
                     let top = self.top();

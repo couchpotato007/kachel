@@ -75,6 +75,25 @@ pub enum ExprKind {
         callee: Box<Expr>,
         args: Vec<Expr>,
     },
+    /// A tuple of values, in order.
+    Tuple(Vec<Expr>),
+    /// A record: its fields in source order (evaluated in that order, stored sorted by label).
+    Record(Vec<(Rc<str>, Expr)>),
+    /// A copy of `base` with the fields replaced. The fields exist in `base` (sema checks it).
+    RecordUpdate {
+        base: Box<Expr>,
+        fields: Vec<(Rc<str>, Expr)>,
+    },
+    /// The field `label` of a record.
+    Field {
+        base: Box<Expr>,
+        label: Rc<str>,
+    },
+    /// The item `index` of a tuple (used by destructuring).
+    TupleItem {
+        base: Box<Expr>,
+        index: usize,
+    },
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Binary {

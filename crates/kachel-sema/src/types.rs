@@ -10,6 +10,10 @@ pub enum Ty {
     Str,
     Unit,
     Fn(Vec<Ty>, Box<Ty>),
+    Tuple(Vec<Ty>),
+    /// A record, or a row (the fields of a record type, with the rest of the row). The fields are sorted
+    /// by label and each label appears once. The tail is a row variable, or `None` for a closed row (SPEC 6.3).
+    Record(Vec<(String, Ty)>, Option<u32>),
     Var(u32),
 }
 
@@ -30,6 +34,29 @@ impl fmt::Display for Ty {
                     write!(f, "{p}")?;
                 }
                 write!(f, ") -> {ret}")
+            }
+            Ty::Tuple(items) => {
+                write!(f, "(")?;
+                for (i, t) in items.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{t}")?;
+                }
+                write!(f, ")")
+            }
+            Ty::Record(fields, tail) => {
+                write!(f, "{{")?;
+                for (i, (label, t)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{label}: {t}")?;
+                }
+                match tail {
+                    Some(v) => write!(f, " | r{v}}}"),
+                    None => write!(f, "}}"),
+                }
             }
             Ty::Var(_) => write!(f, "_"),
         }

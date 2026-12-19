@@ -291,9 +291,61 @@ impl<'a> Parser<'a> {
             }
             Kind::Punct("(") => {
                 self.bump();
+                if self.at_punct(")") {
+                    self.bump();
+                    return Ok(TypeExpr {
+                        kind: TypeKind::Unit,
+                        span: tok.span.start..self.prev_end,
+                    });
+                }
+                let mut items = vec![self.type_expr()?];
+                self.expect_punct(",")?;
+                loop {
+                    if self.at_punct(")") {
+                        break;
+                    }
+                    items.push(self.type_expr()?);
+                    if self.at_punct(",") {
+                        self.bump();
+                    } else {
+                        break;
+                    }
+                }
                 self.expect_punct(")")?;
                 Ok(TypeExpr {
-                    kind: TypeKind::Unit,
+                    kind: TypeKind::Tuple(items),
+                    span: tok.span.start..self.prev_end,
+                })
+            }
+            Kind::Punct("{") => {
+                self.bump();
+                let mut fields = Vec::new();
+                loop {
+                    if self.at_punct("}") || self.at_punct("|") {
+                        break;
+                    }
+                    let name = self.ident()?;
+                    self.expect_punct(":")?;
+                    let ty = self.type_expr()?;
+                    fields.push(TypeField { name, ty });
+                    if self.at_punct(",") {
+                        self.bump();
+                    } else {
+                        break;
+                    }
+                }
+                if self.at_punct("|") {
+                    let bar = self.bump().span;
+                    let row = self.ident()?;
+                    return Err(SyntaxError {
+                        code: "E0101",
+                        message: "row variables in annotations are not supported yet".into(),
+                        span: bar.start..row.span.end,
+                    });
+                }
+                self.expect_punct("}")?;
+                Ok(TypeExpr {
+                    kind: TypeKind::Record(fields),
                     span: tok.span.start..self.prev_end,
                 })
             }
@@ -326,13 +378,67 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `_`, a name, `(p, q, ...)` or `{x, y = p}` (SPEC 4). `(p)` is not a pattern: a tuple needs a comma.
     fn pattern(&mut self) -> PResult<Pattern> {
+        if self.at_punct("(") {
+            let start = self.bump().span.start;
+            let mut items = vec![self.pattern()?];
+            self.expect_punct(",")?;
+            loop {
+                if self.at_punct(")") {
+                    break;
+                }
+                items.push(self.pattern()?);
+                if self.at_punct(",") {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            let close = self.expect_punct(")")?;
+            return Ok(Pattern::Tuple {
+                items,
+                span: start..close.end,
+            });
+        }
+        if self.at_punct("{") {
+            let start = self.bump().span.start;
+            let mut fields = Vec::new();
+            loop {
+                if self.at_punct("}") {
+                    break;
+                }
+                let name = self.ident()?;
+                let pattern = if self.at_punct("=") {
+                    self.bump();
+                    self.pattern()?
+                } else {
+                    self.name_pattern(name.clone())
+                };
+                fields.push(FieldPattern { name, pattern });
+                if self.at_punct(",") {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            let close = self.expect_punct("}")?;
+            return Ok(Pattern::Record {
+                fields,
+                span: start..close.end,
+            });
+        }
         let name = self.ident()?;
+        Ok(self.name_pattern(name))
+    }
+
+    /// The pattern of a name: `_` matches anything, any other name binds the value.
+    fn name_pattern(&mut self, name: Ident) -> Pattern {
         if name.name == "_" {
-            Ok(Pattern::Wild { span: name.span })
+            Pattern::Wild { span: name.span }
         } else {
             let id = self.id();
-            Ok(Pattern::Bind { name, id })
+            Pattern::Bind { name, id }
         }
     }
 
@@ -455,25 +561,50 @@ impl<'a> Parser<'a> {
             (op, tok.span)
         };
         let Expr { id, span, kind, .. } = target;
-        let ExprKind::Name(name) = kind else {
-            return Err(SyntaxError {
+        match kind {
+            ExprKind::Name(name) => {
+                let value = self.expr()?;
+                Ok(Stmt::Assign {
+                    name: Ident {
+                        name,
+                        span: span.clone(),
+                    },
+                    id,
+                    op,
+                    op_span,
+                    value,
+                    span: span.start..self.prev_end,
+                })
+            }
+            ExprKind::Member { base, name: field } => {
+                let base = *base;
+                let ExprKind::Name(base_name) = base.kind else {
+                    return Err(SyntaxError {
+                        code: "E0101",
+                        message: "assignment to a nested field is not supported yet".into(),
+                        span,
+                    });
+                };
+                let value = self.expr()?;
+                Ok(Stmt::FieldAssign {
+                    base: Ident {
+                        name: base_name,
+                        span: base.span.clone(),
+                    },
+                    base_id: base.id,
+                    field,
+                    op,
+                    op_span,
+                    value,
+                    span: span.start..self.prev_end,
+                })
+            }
+            _ => Err(SyntaxError {
                 code: "E0101",
                 message: "expected a variable before the assignment operator".into(),
                 span,
-            });
-        };
-        let value = self.expr()?;
-        Ok(Stmt::Assign {
-            name: Ident {
-                name,
-                span: span.clone(),
-            },
-            id,
-            op,
-            op_span,
-            value,
-            span: span.start..self.prev_end,
-        })
+            }),
+        }
     }
 
     fn return_stmt(&mut self) -> PResult<Stmt> {
@@ -501,7 +632,7 @@ impl<'a> Parser<'a> {
         match self.kind() {
             Kind::Int | Kind::Float | Kind::Str | Kind::StrOpen | Kind::Ident | Kind::Invalid => true,
             Kind::Keyword(k) => matches!(*k, "true" | "false" | "not" | "if" | "do" | "while" | "fn"),
-            Kind::Punct(p) => matches!(*p, "(" | "-"),
+            Kind::Punct(p) => matches!(*p, "(" | "-" | "{"),
             _ => false,
         }
     }
@@ -725,11 +856,24 @@ impl<'a> Parser<'a> {
                     self.bump();
                     ExprKind::Unit
                 } else {
-                    let inner = self.expr()?;
+                    let first = self.expr()?;
+                    if !self.at_punct(",") {
+                        self.expect_punct(")")?;
+                        return Ok(first);
+                    }
+                    let mut items = vec![first];
+                    while self.at_punct(",") {
+                        self.bump();
+                        if self.at_punct(")") {
+                            break;
+                        }
+                        items.push(self.expr()?);
+                    }
                     self.expect_punct(")")?;
-                    return Ok(inner);
+                    ExprKind::Tuple(items)
                 }
             }
+            Kind::Punct("{") => self.brace_expr()?,
             Kind::Invalid => {
                 self.bump();
                 ExprKind::Int(0)
@@ -742,6 +886,57 @@ impl<'a> Parser<'a> {
             span: tok.span.start..self.prev_end,
             kind,
         })
+    }
+
+    /// A record literal or a record update, at `{`: `{}`, `{x = a, y}` or `{base with x = a}`.
+    fn brace_expr(&mut self) -> PResult<ExprKind> {
+        self.bump();
+        if self.at_punct("}") {
+            self.bump();
+            return Ok(ExprKind::Record(Vec::new()));
+        }
+        let literal = matches!(self.kind(), Kind::Ident) && matches!(self.kind_at(1), Kind::Punct("=" | "," | "}"));
+        if literal {
+            return Ok(ExprKind::Record(self.field_inits()?));
+        }
+        let base = self.expr()?;
+        self.expect_kw("with")?;
+        let fields = self.field_inits()?;
+        Ok(ExprKind::RecordUpdate {
+            base: Box::new(base),
+            fields,
+        })
+    }
+
+    /// The fields of a record, up to and including the closing `}`. A field is `name = value` or
+    /// `name` alone; at least one field is required. A trailing comma is allowed.
+    fn field_inits(&mut self) -> PResult<Vec<FieldInit>> {
+        let mut fields = Vec::new();
+        loop {
+            let name = self.ident()?;
+            let value = if self.at_punct("=") {
+                self.bump();
+                self.expr()?
+            } else {
+                let id = self.id();
+                Expr {
+                    id,
+                    span: name.span.clone(),
+                    kind: ExprKind::Name(name.name.clone()),
+                }
+            };
+            fields.push(FieldInit { name, value });
+            if self.at_punct(",") {
+                self.bump();
+                if self.at_punct("}") {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        self.expect_punct("}")?;
+        Ok(fields)
     }
 
     /// `fn(params) [: type] block end`, the lambda form of SPEC section 4. Like a function body, its
@@ -879,6 +1074,12 @@ impl<'a> Parser<'a> {
 
     fn at_eof(&self) -> bool {
         matches!(self.kind(), Kind::Eof)
+    }
+
+    /// The kind of the token `offset` places after the current one (the end of file at the end).
+    fn kind_at(&self, offset: usize) -> &Kind {
+        let index = (self.pos + offset).min(self.toks.len() - 1);
+        &self.toks[index].kind
     }
 
     fn at_kw(&self, kw: &str) -> bool {

@@ -84,7 +84,7 @@ pub struct TypeExpr {
     pub span: Range<usize>,
 }
 
-/// The types M1 can write in annotations: the primitives, `()`, and function types.
+/// The types M1 can write in annotations: the primitives, `()`, function types, tuples and records.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeKind {
     Int,
@@ -94,6 +94,25 @@ pub enum TypeKind {
     Unit,
     /// `fn(T, ...) -> T`
     Fn(Vec<TypeExpr>, Box<TypeExpr>),
+    /// `(T, U, ...)`. One element is a 1-tuple, which sema reports (E0108).
+    Tuple(Vec<TypeExpr>),
+    /// `{x: T, y: U}`, fields in source order.
+    Record(Vec<TypeField>),
+}
+
+/// One field of a record type: `name: type`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeField {
+    pub name: Ident,
+    pub ty: TypeExpr,
+}
+
+/// A field of a record literal, record update or record pattern before its value is known: `name = value`,
+/// or `name` alone, which is `name = name`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldInit {
+    pub name: Ident,
+    pub value: Expr,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +121,27 @@ pub enum Pattern {
     Wild { span: Range<usize> },
     /// A name that binds the value.
     Bind { name: Ident, id: NodeId },
+    /// `(p, q, ...)`. One item is a 1-tuple, which sema reports (E0108).
+    Tuple { items: Vec<Pattern>, span: Range<usize> },
+    /// `{x, y = p}`: matches any record that has these fields (SPEC 4).
+    Record { fields: Vec<FieldPattern>, span: Range<usize> },
+}
+
+/// One field of a record pattern: the label and the pattern its value must match (`{x}` binds `x`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldPattern {
+    pub name: Ident,
+    pub pattern: Pattern,
+}
+
+impl Pattern {
+    /// The source range of the pattern.
+    pub fn span(&self) -> Range<usize> {
+        match self {
+            Pattern::Wild { span } | Pattern::Tuple { span, .. } | Pattern::Record { span, .. } => span.clone(),
+            Pattern::Bind { name, .. } => name.span.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,6 +173,17 @@ pub enum Stmt {
     Assign {
         name: Ident,
         id: NodeId,
+        op: AssignOp,
+        op_span: Range<usize>,
+        value: Expr,
+        span: Range<usize>,
+    },
+    /// `base.field = value` or `base.field op= value`: the field of a `var` record (SPEC 4). `base_id`
+    /// is the node of the variable's name in the target position.
+    FieldAssign {
+        base: Ident,
+        base_id: NodeId,
+        field: Ident,
         op: AssignOp,
         op_span: Range<usize>,
         value: Expr,
@@ -174,6 +225,15 @@ pub enum ExprKind {
     Bool(bool),
     /// `()`
     Unit,
+    /// `(a, b, ...)`. One item is a 1-tuple (the trailing comma `(a,)`), which sema reports (E0108).
+    Tuple(Vec<Expr>),
+    /// `{x = a, y}`: a record literal, fields in source order.
+    Record(Vec<FieldInit>),
+    /// `{base with x = a, ...}`: a copy of `base` with the given fields replaced (SPEC 6.3).
+    RecordUpdate {
+        base: Box<Expr>,
+        fields: Vec<FieldInit>,
+    },
     Name(String),
     /// `base.name`: qualified access to an item of an imported package.
     Member {

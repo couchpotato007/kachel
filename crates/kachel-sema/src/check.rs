@@ -125,6 +125,8 @@ struct Local {
     let_kw: Option<Range<usize>>,
     /// The name where the binding is declared (for labels).
     decl: Range<usize>,
+    /// Bound by a pattern of a `let` (`let (a, b) = ...`): assignment says so, and offers no fix.
+    destructured: bool,
 }
 
 /// A constraint on a type variable (SPEC 6.5). The set is closed; only `num` exists so far.
@@ -174,6 +176,25 @@ enum Clash {
     Infinite(u32, Ty),
     /// A constraint of a variable is not satisfied by the concrete type.
     Unsatisfied(Need, Ty),
+    /// A closed record lacks a field the other side has: the label, and the record that lacks it.
+    Missing(String, Ty),
+}
+
+/// The names of the variables of one message: type variables are `a`, `b`, ...; row variables are
+/// `r`, `r2`, ... (SPEC 6.3). Each list keeps the variables in order of first appearance.
+#[derive(Default)]
+struct Namer {
+    types: Vec<u32>,
+    rows: Vec<u32>,
+}
+
+/// The name of the n-th row variable in a message: r, r2, r3, ...
+fn row_name(index: usize) -> String {
+    if index == 0 {
+        "r".to_string()
+    } else {
+        format!("r{}", index + 1)
+    }
 }
 
 /// The check that an operand of a comparison has to pass once all types are known.
@@ -183,6 +204,8 @@ enum Compare {
     Ord,
 }
 
+/// The type of an annotation, without checks. Records and tuples are checked by `Checker::ann`; the
+/// intrinsic signatures, which have no duplicate fields, use this function directly.
 pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
     match &t.kind {
         TypeKind::Int => Ty::Int,
@@ -191,15 +214,27 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
         TypeKind::String => Ty::Str,
         TypeKind::Unit => Ty::Unit,
         TypeKind::Fn(params, ret) => Ty::Fn(params.iter().map(ty_of).collect(), Box::new(ty_of(ret))),
+        TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(ty_of).collect()),
+        TypeKind::Record(fields) => record_of(fields.iter().map(|f| (f.name.name.clone(), ty_of(&f.ty))).collect()),
     }
 }
 
+/// A closed record type from its fields in any order. The fields are sorted by label; a label given
+/// twice keeps its first occurrence (the checker reports the repetition).
+fn record_of(mut fields: Vec<(String, Ty)>) -> Ty {
+    fields.sort_by(|a, b| a.0.cmp(&b.0));
+    fields.dedup_by(|later, first| later.0 == first.0);
+    Ty::Record(fields, None)
+}
+
 /// A syntactic value (SPEC 6.2): the only right-hand sides a `let` is generalised for. Lambdas and
-/// literals; constructors and records do not exist yet.
+/// literals, and tuples and records of values.
 fn is_value(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Lambda { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => true,
         ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
+        ExprKind::Tuple(items) => items.iter().all(is_value),
+        ExprKind::Record(fields) => fields.iter().all(|f| is_value(&f.value)),
         _ => false,
     }
 }
@@ -209,6 +244,8 @@ fn value_desc(e: &Expr) -> &'static str {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => "this literal",
         ExprKind::Lambda { .. } => "this function",
+        ExprKind::Tuple(_) => "this tuple",
+        ExprKind::Record(_) => "this record",
         _ => "this value",
     }
 }
@@ -216,10 +253,7 @@ fn value_desc(e: &Expr) -> &'static str {
 fn name_span(item: &Item) -> Range<usize> {
     match item {
         Item::Fn(f) => f.name.span.clone(),
-        Item::Let(l) => match &l.pattern {
-            Pattern::Bind { name, .. } => name.span.clone(),
-            Pattern::Wild { span } => span.clone(),
-        },
+        Item::Let(l) => l.pattern.span(),
     }
 }
 
@@ -293,8 +327,31 @@ fn substitute_exported(t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
             params.iter().map(|p| substitute_exported(p, map)).collect(),
             Box::new(substitute_exported(ret, map)),
         ),
+        Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| substitute_exported(i, map)).collect()),
+        Ty::Record(fields, tail) => {
+            let fields = fields.iter().map(|(l, t)| (l.clone(), substitute_exported(t, map))).collect();
+            substitute_row(fields, *tail, map)
+        }
         other => other.clone(),
     }
+}
+
+/// The record type with the substituted fields and its tail substituted: a row variable mapped to a
+/// variable stays a tail, and one mapped to a record adds its fields.
+fn substitute_row(mut fields: Vec<(String, Ty)>, tail: Option<u32>, map: &HashMap<u32, Ty>) -> Ty {
+    let mut tail = tail;
+    if let Some(v) = tail {
+        match map.get(&v) {
+            Some(Ty::Var(w)) => tail = Some(*w),
+            Some(Ty::Record(more, next)) => {
+                fields.extend(more.iter().cloned());
+                fields.sort_by(|a, b| a.0.cmp(&b.0));
+                tail = *next;
+            }
+            _ => {}
+        }
+    }
+    Ty::Record(fields, tail)
 }
 
 fn vis_of(item: &Item) -> Visibility {
@@ -456,6 +513,24 @@ impl RefFinder<'_> {
         }
     }
 
+    /// Declares every name a pattern binds.
+    fn bind_pattern(&mut self, p: &Pattern) {
+        match p {
+            Pattern::Wild { .. } => {}
+            Pattern::Bind { name, .. } => self.bind(&name.name),
+            Pattern::Tuple { items, .. } => {
+                for item in items {
+                    self.bind_pattern(item);
+                }
+            }
+            Pattern::Record { fields, .. } => {
+                for f in fields {
+                    self.bind_pattern(&f.pattern);
+                }
+            }
+        }
+    }
+
     fn block(&mut self, b: &Block) {
         self.scopes.push(Vec::new());
         for s in &b.stmts {
@@ -468,9 +543,7 @@ impl RefFinder<'_> {
         match s {
             Stmt::Let { pattern, value, .. } => {
                 self.expr(value);
-                if let Pattern::Bind { name, .. } = pattern {
-                    self.bind(&name.name);
-                }
+                self.bind_pattern(pattern);
             }
             Stmt::Var { name, value, .. } => {
                 self.expr(value);
@@ -478,6 +551,10 @@ impl RefFinder<'_> {
             }
             Stmt::Assign { name, value, .. } => {
                 self.name(&name.name);
+                self.expr(value);
+            }
+            Stmt::FieldAssign { base, value, .. } => {
+                self.name(&base.name);
                 self.expr(value);
             }
             Stmt::Return { value, .. } => {
@@ -501,8 +578,24 @@ impl RefFinder<'_> {
                 }
             }
             ExprKind::Name(n) => self.name(n),
-            // The base of a qualified access names a package, never an item of this package.
-            ExprKind::Member { .. } => {}
+            // The base of a field access may name an item; an import name is never an item of the package.
+            ExprKind::Member { base, .. } => self.expr(base),
+            ExprKind::Tuple(items) => {
+                for item in items {
+                    self.expr(item);
+                }
+            }
+            ExprKind::Record(fields) => {
+                for f in fields {
+                    self.expr(&f.value);
+                }
+            }
+            ExprKind::RecordUpdate { base, fields } => {
+                self.expr(base);
+                for f in fields {
+                    self.expr(&f.value);
+                }
+            }
             ExprKind::Call { callee, args } => {
                 self.expr(callee);
                 for a in args {
@@ -604,8 +697,15 @@ impl<'a> Checker<'a> {
                 }
                 Item::Let(l) => {
                     self.param_spans.push(Vec::new());
-                    if let Pattern::Bind { name, .. } = &l.pattern {
-                        self.declare(i, name);
+                    match &l.pattern {
+                        Pattern::Bind { name, .. } => self.declare(i, name),
+                        Pattern::Wild { .. } => {}
+                        other => self.error(
+                            "E0101",
+                            "a top-level `let` binds one name: destructuring is not supported yet".into(),
+                            other.span(),
+                            vec![],
+                        ),
                     }
                 }
             }
@@ -735,18 +835,18 @@ impl<'a> Checker<'a> {
                         .params
                         .iter()
                         .map(|p| match &p.ty {
-                            Some(t) => ty_of(t),
+                            Some(t) => self.ann(t),
                             None => self.fresh(),
                         })
                         .collect();
                     let ret = match &f.ret {
-                        Some(t) => ty_of(t),
+                        Some(t) => self.ann(t),
                         None => self.fresh(),
                     };
                     Ty::Fn(params, Box::new(ret))
                 }
                 Item::Let(l) => match &l.ty {
-                    Some(t) => ty_of(t),
+                    Some(t) => self.ann(t),
                     None => self.fresh(),
                 },
             };
@@ -796,6 +896,7 @@ impl<'a> Checker<'a> {
                 mutable: false,
                 let_kw: None,
                 decl: p.name.span.clone(),
+                destructured: false,
             })
             .collect();
         self.scopes = vec![bindings];
@@ -847,7 +948,7 @@ impl<'a> Checker<'a> {
                     self.level -= 1;
                     let bound = match ty {
                         Some(t) => {
-                            let at = ty_of(t);
+                            let at = self.ann(t);
                             let origin = Some((t.span.clone(), "this annotation"));
                             self.unify(
                                 &at,
@@ -878,10 +979,11 @@ impl<'a> Checker<'a> {
                                 mutable: false,
                                 let_kw: Some(span.start..span.start + "let".len()),
                                 decl: name.span.clone(),
+                                destructured: false,
                             };
                             self.declare_local(local);
                         }
-                        Pattern::Wild { .. } => self.demote(&bound),
+                        other => self.bind_pattern(other, bound),
                     }
                     Ty::Unit
                 }
@@ -889,7 +991,7 @@ impl<'a> Checker<'a> {
                     let vt = self.expr(value);
                     let bound = match ty {
                         Some(t) => {
-                            let at = ty_of(t);
+                            let at = self.ann(t);
                             let origin = Some((t.span.clone(), "this annotation"));
                             self.unify(
                                 &at,
@@ -914,6 +1016,7 @@ impl<'a> Checker<'a> {
                         mutable: true,
                         let_kw: None,
                         decl: name.span.clone(),
+                        destructured: false,
                     };
                     self.declare_local(local);
                     Ty::Unit
@@ -927,6 +1030,18 @@ impl<'a> Checker<'a> {
                     ..
                 } => {
                     self.assign(name, *id, *op, op_span, value);
+                    Ty::Unit
+                }
+                Stmt::FieldAssign {
+                    base,
+                    base_id,
+                    field,
+                    op,
+                    op_span,
+                    value,
+                    ..
+                } => {
+                    self.field_assign(base, *base_id, field, *op, op_span, value);
                     Ty::Unit
                 }
                 Stmt::Break { .. } | Stmt::Continue { .. } => {
@@ -984,6 +1099,9 @@ impl<'a> Checker<'a> {
             ExprKind::Unit => Ty::Unit,
             ExprKind::Name(name) => self.name(e, name),
             ExprKind::Member { base, name } => self.member(e, base, name),
+            ExprKind::Tuple(items) => self.tuple_expr(e, items),
+            ExprKind::Record(fields) => self.record_literal(e, fields),
+            ExprKind::RecordUpdate { base, fields } => self.record_update(base, fields),
             ExprKind::Call { callee, args } => self.call(e, callee, args),
             ExprKind::Unary { op, op_span, operand } => {
                 let t = self.expr(operand);
@@ -1052,12 +1170,12 @@ impl<'a> Checker<'a> {
         let ptys: Vec<Ty> = params
             .iter()
             .map(|p| match &p.ty {
-                Some(t) => ty_of(t),
+                Some(t) => self.ann(t),
                 None => self.fresh(),
             })
             .collect();
         let rty = match ret {
-            Some(t) => ty_of(t),
+            Some(t) => self.ann(t),
             None => self.fresh(),
         };
         let locals = params
@@ -1071,6 +1189,7 @@ impl<'a> Checker<'a> {
                 mutable: false,
                 let_kw: None,
                 decl: p.name.span.clone(),
+                destructured: false,
             })
             .collect();
         let saved_base = std::mem::replace(&mut self.frame_base, self.scopes.len());
@@ -1125,8 +1244,9 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `target = value` or `target op= value`. Only a `var` can be assigned to (E0203).
-    fn assign(&mut self, name: &Ident, id: NodeId, op: AssignOp, op_span: &Range<usize>, value: &Expr) {
+    /// The type of an assignment target that is a name. Only a `var` can be assigned to (E0203), and a
+    /// closure cannot assign to a captured variable (E0206).
+    fn assign_target(&mut self, name: &Ident, id: NodeId) -> Ty {
         let target_ty = match self.lookup_local(&name.name) {
             Some(local) => {
                 self.res[id.0 as usize] = Some(Res::Local(local.id));
@@ -1145,7 +1265,9 @@ impl<'a> Checker<'a> {
                 } else if !local.mutable {
                     let mut labels = vec![(name.span.clone(), format!("`{}` is a parameter", name.name))];
                     let mut fixes = vec![];
-                    if let Some(kw) = &local.let_kw {
+                    if local.destructured {
+                        labels = vec![(local.decl.clone(), format!("`{}` is bound by a pattern here", name.name))];
+                    } else if let Some(kw) = &local.let_kw {
                         labels = vec![(kw.clone(), format!("`{}` is declared with let here", name.name))];
                         fixes.push(("replace let with var".to_string(), kw.clone(), "var".to_string()));
                     }
@@ -1224,6 +1346,12 @@ impl<'a> Checker<'a> {
             },
         };
         self.types[id.0 as usize] = Some(target_ty.clone());
+        target_ty
+    }
+
+    /// `target = value` or `target op= value`: the target is checked first, then the value.
+    fn assign(&mut self, name: &Ident, id: NodeId, op: AssignOp, op_span: &Range<usize>, value: &Expr) {
+        let target_ty = self.assign_target(name, id);
         let value_ty = self.expr(value);
         match op {
             AssignOp::Set => self.unify(
@@ -1348,45 +1476,20 @@ impl<'a> Checker<'a> {
         })
     }
 
-    /// `base.name`: a `pub` item of an imported package (ADR 0007). Anything else on the left is E0211.
+    /// `base.name`: a `pub` item of an imported package (ADR 0007), or a field of a record (SPEC 6.3). A
+    /// name that is an import, and not shadowed by a local, is a package; anything else is a value.
     fn member(&mut self, e: &Expr, base: &Expr, name: &Ident) -> Ty {
-        let base_name = match &base.kind {
-            ExprKind::Name(n) => n.clone(),
-            _ => {
-                self.expr(base);
-                self.error(
-                    "E0211",
-                    "`.` needs an imported package on its left".into(),
-                    base.span.clone(),
-                    vec![],
-                );
-                return self.fresh();
+        let import = match &base.kind {
+            ExprKind::Name(n) if self.lookup_local(n).is_none() => {
+                self.imports[self.cur_file].iter().find(|i| i.name == *n).cloned()
             }
+            _ => None,
         };
-        if self.lookup_local(&base_name).is_some() {
-            // A local variable shadows an import of the same name: the access is on a value.
-            self.expr(base);
-            self.error(
-                "E0211",
-                format!("`{base_name}` is not an imported package"),
-                base.span.clone(),
-                vec![],
-            );
-            return self.fresh();
-        }
-        let Some(import) = self.imports[self.cur_file].iter().find(|i| i.name == base_name).cloned() else {
-            // Not an import: a value (E0211) or an undefined name (E0201, reported by `expr`).
-            self.expr(base);
-            if self.res[base.id.0 as usize].is_some() {
-                self.error(
-                    "E0211",
-                    format!("`{base_name}` is not an imported package"),
-                    base.span.clone(),
-                    vec![],
-                );
-            }
-            return self.fresh();
+        let Some(import) = import else {
+            let bt = self.expr(base);
+            return self.field_ty(bt, name, base.span.clone());
         };
+        let base_name = import.name.clone();
         let Some(target) = import.target else {
             // The import did not resolve; that error is reported where the import is.
             return self.fresh();
@@ -1458,6 +1561,295 @@ impl<'a> Checker<'a> {
         let ty = substitute_exported(&scheme.ty, &map);
         self.shared.insert(global, ty.clone());
         ty
+    }
+
+    // ----- tuples and records -------------------------------------------------------------------
+
+    /// The text of a span of the current file.
+    fn text_of(&self, span: &Range<usize>) -> String {
+        self.files[self.cur_file].text[span.clone()].to_string()
+    }
+
+    /// The type of an annotation. A repeated field of a record type is E0313 and a 1-tuple is E0108.
+    fn ann(&mut self, t: &TypeExpr) -> Ty {
+        match &t.kind {
+            TypeKind::Tuple(items) => {
+                if let [only] = items.as_slice() {
+                    let inner = self.text_of(&only.span);
+                    self.one_tuple(
+                        t.span.clone(),
+                        vec![("remove the parentheses and comma".into(), t.span.clone(), inner)],
+                        "use the type itself, without the parentheses".into(),
+                    );
+                }
+                Ty::Tuple(items.iter().map(|i| self.ann(i)).collect())
+            }
+            TypeKind::Record(fields) => {
+                let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
+                self.check_duplicates(&names, "a record type");
+                let pairs = fields.iter().map(|f| (f.name.name.clone(), self.ann(&f.ty))).collect();
+                record_of(pairs)
+            }
+            TypeKind::Fn(params, ret) => {
+                let ps = params.iter().map(|p| self.ann(p)).collect();
+                Ty::Fn(ps, Box::new(self.ann(ret)))
+            }
+            _ => ty_of(t),
+        }
+    }
+
+    /// E0108: a tuple with one item. `fixes` make it an ordinary value; `note` says what to write instead.
+    fn one_tuple(&mut self, whole: Range<usize>, fixes: Vec<(String, Range<usize>, String)>, note: String) {
+        self.push("E0108", "there are no 1-tuples".into(), whole, vec![], vec![note], fixes);
+    }
+
+    /// E0313 for each field whose label already appeared in `names`. The first occurrence is labelled.
+    fn check_duplicates(&mut self, names: &[&Ident], what: &str) {
+        for (k, name) in names.iter().enumerate() {
+            if let Some(first) = names[..k].iter().find(|n| n.name == name.name) {
+                let label = Mark {
+                    loc: Loc::Own(self.cur_file),
+                    span: first.span.clone(),
+                    msg: "first given here".into(),
+                };
+                self.push_marks(
+                    "E0313",
+                    format!("duplicate field `{}` in {what}", name.name),
+                    name.span.clone(),
+                    vec![label],
+                    vec![],
+                    vec![],
+                );
+            }
+        }
+    }
+
+    /// `(a, b, ...)`. A single item is a 1-tuple (E0108); the item is then taken as the value.
+    fn tuple_expr(&mut self, e: &Expr, items: &[Expr]) -> Ty {
+        let tys: Vec<Ty> = items.iter().map(|i| self.expr(i)).collect();
+        if let [only] = items {
+            self.one_tuple(
+                e.span.clone(),
+                vec![("remove the comma".into(), only.span.end..e.span.end, ")".into())],
+                "write (x) for grouping or use the value itself".into(),
+            );
+            return tys[0].clone();
+        }
+        Ty::Tuple(tys)
+    }
+
+    /// `{x = a, y}`. Each field's value is bound to a variable of its own, so that a later error can point
+    /// at the field; the record itself is bound to a variable that points at the literal.
+    fn record_literal(&mut self, e: &Expr, fields: &[FieldInit]) -> Ty {
+        let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
+        self.check_duplicates(&names, "a record literal");
+        let mut pairs = Vec::new();
+        for f in fields {
+            let vt = self.expr(&f.value);
+            let v = self.fresh();
+            let reason = Reason {
+                span: f.name.span.start..f.value.span.end,
+                origin: None,
+                desc: "this field",
+            };
+            self.unify(&v, &vt, &reason);
+            pairs.push((f.name.name.clone(), v));
+        }
+        let record = record_of(pairs);
+        let t = self.fresh();
+        self.unify(
+            &t,
+            &record,
+            &Reason {
+                span: e.span.clone(),
+                origin: None,
+                desc: "this record",
+            },
+        );
+        t
+    }
+
+    /// `{base with x = v}`: the fields must exist in `base` and keep their types (E0312, E0314). The result
+    /// has the type of `base`.
+    fn record_update(&mut self, base: &Expr, fields: &[FieldInit]) -> Ty {
+        let bt = self.expr(base);
+        let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
+        self.check_duplicates(&names, "a record update");
+        for f in fields {
+            let ft = self.field_ty(bt.clone(), &f.name, base.span.clone());
+            let vt = self.expr(&f.value);
+            self.update_field(&f.name, &ft, &vt, &f.value);
+        }
+        bt
+    }
+
+    /// The new value of an updated field must have the field's type (E0314).
+    fn update_field(&mut self, name: &Ident, ft: &Ty, vt: &Ty, value: &Expr) {
+        let reason = Reason {
+            span: value.span.clone(),
+            origin: Some((name.span.clone(), "this field")),
+            desc: value_desc(value),
+        };
+        let Err(clash) = self.try_unify(ft, vt, &reason) else {
+            return;
+        };
+        match clash {
+            Clash::Mismatch(..) => {
+                let from = self.show(ft);
+                let to = self.show(vt);
+                let labels = self.chain(ft);
+                self.push(
+                    "E0314",
+                    format!("update changes the type of `{}` from {from} to {to}", name.name),
+                    value.span.clone(),
+                    labels,
+                    vec![],
+                    vec![],
+                );
+            }
+            other => self.report_clash(other, ft, vt, &reason),
+        }
+    }
+
+    /// The type of field `name` of a value of type `base` (`base.name`, SPEC 6.3). A record without the field
+    /// is E0312, and a value that is not a record is E0301. A record with a row variable, or a type not known
+    /// yet, gets the field in its row.
+    fn field_ty(&mut self, base: Ty, name: &Ident, base_span: Range<usize>) -> Ty {
+        match self.shallow(&base) {
+            Ty::Record(fields, _) => {
+                if let Some((_, t)) = fields.iter().find(|(l, _)| *l == name.name) {
+                    return t.clone();
+                }
+            }
+            Ty::Var(_) => {}
+            other => {
+                let shown = self.show(&other);
+                self.error(
+                    "E0301",
+                    format!("expected a record with field `{}`, found {shown}", name.name),
+                    base_span,
+                    vec![],
+                );
+                return self.fresh();
+            }
+        }
+        let field = self.fresh();
+        let row = self.fresh_row();
+        let expected = Ty::Record(vec![(name.name.clone(), field.clone())], Some(row));
+        self.unify(
+            &expected,
+            &base,
+            &Reason {
+                span: name.span.clone(),
+                origin: None,
+                desc: "this field access",
+            },
+        );
+        field
+    }
+
+    /// `base.field = value` or `base.field op= value` (SPEC 4): `base` must be a `var` (E0203). Its field must
+    /// exist and keep its type; the variable then holds an updated copy of the record.
+    fn field_assign(
+        &mut self,
+        base: &Ident,
+        base_id: NodeId,
+        field: &Ident,
+        op: AssignOp,
+        op_span: &Range<usize>,
+        value: &Expr,
+    ) {
+        let base_ty = self.assign_target(base, base_id);
+        let ft = self.field_ty(base_ty, field, base.span.clone());
+        let vt = self.expr(value);
+        match op {
+            AssignOp::Set => self.unify(
+                &ft,
+                &vt,
+                &Reason {
+                    span: value.span.clone(),
+                    origin: Some((field.span.clone(), "this field")),
+                    desc: value_desc(value),
+                },
+            ),
+            AssignOp::Compound(bin) => {
+                let need = Need {
+                    constraint: Constraint::Num,
+                    from_scheme: false,
+                    op: compound_text(bin),
+                    op_span: op_span.clone(),
+                };
+                self.numeric(need, field.span.clone(), value.span.clone(), &ft, &vt);
+            }
+        }
+    }
+
+    /// Declares the names of a pattern of a `let` whose value has type `t` (SPEC 4). A tuple pattern needs a
+    /// tuple of the same length; a record pattern needs a record with at least its fields (SPEC 4).
+    fn bind_pattern(&mut self, p: &Pattern, t: Ty) {
+        match p {
+            Pattern::Wild { .. } => self.demote(&t),
+            Pattern::Bind { name, id } => {
+                self.demote(&t);
+                self.declare_local(Local {
+                    name: name.name.clone(),
+                    id: *id,
+                    ty: t,
+                    scheme: None,
+                    mutable: false,
+                    let_kw: None,
+                    decl: name.span.clone(),
+                    destructured: true,
+                });
+            }
+            Pattern::Tuple { items, span } => {
+                if let [only] = items.as_slice() {
+                    let inner = self.text_of(&only.span());
+                    self.one_tuple(
+                        span.clone(),
+                        vec![("remove the parentheses and comma".into(), span.clone(), inner)],
+                        "use the pattern itself, without the parentheses".into(),
+                    );
+                }
+                let shape: Vec<Ty> = items.iter().map(|_| self.fresh()).collect();
+                let reason = Reason {
+                    span: span.clone(),
+                    origin: None,
+                    desc: "this pattern",
+                };
+                self.unify(&Ty::Tuple(shape.clone()), &t, &reason);
+                for (item, v) in items.iter().zip(shape) {
+                    self.bind_pattern(item, v);
+                }
+            }
+            Pattern::Record { fields, span } => {
+                let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
+                self.check_duplicates(&names, "a record pattern");
+                let vars: Vec<Ty> = fields.iter().map(|_| self.fresh()).collect();
+                let labelled = fields
+                    .iter()
+                    .zip(&vars)
+                    .map(|(f, v)| (f.name.name.clone(), v.clone()))
+                    .collect();
+                let Ty::Record(sorted, _) = record_of(labelled) else {
+                    unreachable!("record_of makes a record");
+                };
+                let row = self.fresh_row();
+                let shape = Ty::Record(sorted, Some(row));
+                self.unify(
+                    &shape,
+                    &t,
+                    &Reason {
+                        span: span.clone(),
+                        origin: None,
+                        desc: "this pattern",
+                    },
+                );
+                for (f, v) in fields.iter().zip(vars) {
+                    self.bind_pattern(&f.pattern, v);
+                }
+            }
+        }
     }
 
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Ty {
@@ -1830,7 +2222,8 @@ impl<'a> Checker<'a> {
         t
     }
 
-    /// Follows variable bindings at the top level only.
+    /// Follows variable bindings at the top level only. A record is returned with its row merged: a row
+    /// variable that is bound to a row contributes that row's fields (SPEC 6.3).
     fn shallow(&self, t: &Ty) -> Ty {
         let mut t = t.clone();
         loop {
@@ -1840,9 +2233,33 @@ impl<'a> Checker<'a> {
             };
             match next {
                 Some(n) => t = n,
-                None => return t,
+                None => break,
             }
         }
+        match t {
+            Ty::Record(fields, tail) => {
+                let (fields, tail) = self.merge_row(fields, tail);
+                Ty::Record(fields, tail)
+            }
+            other => other,
+        }
+    }
+
+    /// The fields and tail of a row with the bindings of its row variables followed.
+    fn merge_row(&self, mut fields: Vec<(String, Ty)>, mut tail: Option<u32>) -> (Vec<(String, Ty)>, Option<u32>) {
+        while let Some(v) = tail {
+            match self.subst[v as usize].clone() {
+                None => break,
+                Some(Ty::Record(more, next)) => {
+                    fields.extend(more);
+                    fields.sort_by(|a, b| a.0.cmp(&b.0));
+                    tail = next;
+                }
+                Some(Ty::Var(w)) => tail = Some(w),
+                Some(other) => unreachable!("a row variable is bound to a row, found {other}"),
+            }
+        }
+        (fields, tail)
     }
 
     /// The type with all bindings substituted.
@@ -1852,11 +2269,15 @@ impl<'a> Checker<'a> {
                 params.iter().map(|p| self.zonk(p)).collect(),
                 Box::new(self.zonk(&ret)),
             ),
+            Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.zonk(i)).collect()),
+            Ty::Record(fields, tail) => {
+                Ty::Record(fields.iter().map(|(l, t)| (l.clone(), self.zonk(t))).collect(), tail)
+            }
             other => other,
         }
     }
 
-    /// The unbound variables of a type, in order of appearance.
+    /// The unbound variables of a type, in order of appearance (row variables included).
     fn free_vars(&self, t: &Ty, out: &mut Vec<u32>) {
         match self.shallow(t) {
             Ty::Var(v) => {
@@ -1870,6 +2291,21 @@ impl<'a> Checker<'a> {
                 }
                 self.free_vars(&ret, out);
             }
+            Ty::Tuple(items) => {
+                for i in &items {
+                    self.free_vars(i, out);
+                }
+            }
+            Ty::Record(fields, tail) => {
+                for (_, t) in &fields {
+                    self.free_vars(t, out);
+                }
+                if let Some(v) = tail {
+                    if !out.contains(&v) {
+                        out.push(v);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1878,6 +2314,8 @@ impl<'a> Checker<'a> {
         match self.shallow(t) {
             Ty::Var(w) => w == v,
             Ty::Fn(params, ret) => params.iter().any(|p| self.occurs(v, p)) || self.occurs(v, &ret),
+            Ty::Tuple(items) => items.iter().any(|i| self.occurs(v, i)),
+            Ty::Record(fields, tail) => tail == Some(v) || fields.iter().any(|(_, t)| self.occurs(v, t)),
             _ => false,
         }
     }
@@ -1947,6 +2385,11 @@ impl<'a> Checker<'a> {
                 params.iter().map(|p| self.substitute(p, map)).collect(),
                 Box::new(self.substitute(&ret, map)),
             ),
+            Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.substitute(i, map)).collect()),
+            Ty::Record(fields, tail) => {
+                let fields = fields.iter().map(|(l, t)| (l.clone(), self.substitute(t, map))).collect();
+                substitute_row(fields, tail, map)
+            }
             other => other,
         }
     }
@@ -1969,7 +2412,77 @@ impl<'a> Checker<'a> {
                 }
                 self.try_unify(r, s, reason)
             }
+            (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => {
+                for (x, y) in xs.iter().zip(ys.iter()) {
+                    self.try_unify(x, y, reason)?;
+                }
+                Ok(())
+            }
+            (Ty::Record(..), Ty::Record(..)) => self.unify_records(&sa, &sb, reason),
             _ => Err(Clash::Mismatch(a.clone(), b.clone())),
+        }
+    }
+
+    /// Row unification (SPEC 6.3, Rémy): the labels both rows have unify. A label that only one row has must
+    /// be added to the tail of the other row, which gets the row variable `rest` as its own tail. A closed row
+    /// cannot get a label, so a closed row that lacks one is `Missing`.
+    fn unify_records(&mut self, a: &Ty, b: &Ty, reason: &Reason) -> Result<(), Clash> {
+        let (Ty::Record(fa, ta), Ty::Record(fb, tb)) = (a, b) else {
+            unreachable!("unify_records is called with two records");
+        };
+        let mut only_a = Vec::new();
+        for (label, t) in fa {
+            match fb.iter().find(|(l, _)| l == label) {
+                Some((_, u)) => self.try_unify(t, u, reason)?,
+                None => only_a.push((label.clone(), t.clone())),
+            }
+        }
+        let only_b: Vec<(String, Ty)> = fb
+            .iter()
+            .filter(|(l, _)| !fa.iter().any(|(m, _)| m == l))
+            .cloned()
+            .collect();
+        if only_a.is_empty() && only_b.is_empty() {
+            return match (*ta, *tb) {
+                (None, None) => Ok(()),
+                (Some(v), None) | (None, Some(v)) => self.bind(v, &Ty::Record(Vec::new(), None), reason),
+                (Some(v), Some(w)) if v == w => Ok(()),
+                (Some(v), Some(w)) => self.bind(v, &Ty::Record(Vec::new(), Some(w)), reason),
+            };
+        }
+        if ta.is_some() && ta == tb {
+            // One row variable would have to hold labels that the row already has.
+            return Err(Clash::Mismatch(a.clone(), b.clone()));
+        }
+        let rest = self.fresh_row();
+        self.bind_tail(*ta, only_b, rest, Ty::Record(fa.clone(), None), reason)?;
+        self.bind_tail(*tb, only_a, rest, Ty::Record(fb.clone(), None), reason)
+    }
+
+    /// Gives the tail of a row the labels `extra` and the row variable `rest`. `owner` is the closed row
+    /// that would lack the labels if the tail is missing.
+    fn bind_tail(
+        &mut self,
+        tail: Option<u32>,
+        extra: Vec<(String, Ty)>,
+        rest: u32,
+        owner: Ty,
+        reason: &Reason,
+    ) -> Result<(), Clash> {
+        match tail {
+            Some(v) => self.bind(v, &Ty::Record(extra, Some(rest)), reason),
+            None => match extra.into_iter().next() {
+                Some((label, _)) => Err(Clash::Missing(label, owner)),
+                None => self.bind(rest, &Ty::Record(Vec::new(), None), reason),
+            },
+        }
+    }
+
+    /// A fresh row variable: a type variable that is used as the tail of a record.
+    fn fresh_row(&mut self) -> u32 {
+        match self.fresh() {
+            Ty::Var(v) => v,
+            _ => unreachable!("fresh makes a variable"),
         }
     }
 
@@ -2003,12 +2516,39 @@ impl<'a> Checker<'a> {
 
     /// Unifies the expected type with the found one, reporting the failure at the reason's span.
     fn unify(&mut self, expected: &Ty, found: &Ty, reason: &Reason) {
-        match self.try_unify(expected, found, reason) {
-            Ok(()) => {}
-            Err(Clash::Unsatisfied(need, t)) => self.report_unsatisfied(&need, &t, reason.span.clone()),
-            Err(Clash::Infinite(v, t)) => self.report_infinite(v, &t, reason),
-            Err(Clash::Mismatch(a, b)) => self.report_mismatch(expected, found, &a, &b, reason),
+        if let Err(clash) = self.try_unify(expected, found, reason) {
+            self.report_clash(clash, expected, found, reason);
         }
+    }
+
+    fn report_clash(&mut self, clash: Clash, expected: &Ty, found: &Ty, reason: &Reason) {
+        match clash {
+            Clash::Unsatisfied(need, t) => self.report_unsatisfied(&need, &t, reason.span.clone()),
+            Clash::Infinite(v, t) => self.report_infinite(v, &t, reason),
+            Clash::Mismatch(a, b) => self.report_mismatch(expected, found, &a, &b, reason),
+            Clash::Missing(label, record) => self.report_missing(&label, &record, expected, found, reason),
+        }
+    }
+
+    /// E0312: a closed record has no field `label`. The labels show where the records came from.
+    fn report_missing(&mut self, label: &str, record: &Ty, expected: &Ty, found: &Ty, reason: &Reason) {
+        let shown = self.show(record);
+        let mut labels: Vec<(Range<usize>, String)> = Vec::new();
+        for list in [self.chain(expected), self.chain(found)] {
+            for l in list {
+                if labels.len() < 4 && !labels.iter().any(|x| x.0 == l.0) {
+                    labels.push(l);
+                }
+            }
+        }
+        self.push(
+            "E0312",
+            format!("{shown} has no field `{label}`"),
+            reason.span.clone(),
+            labels,
+            vec![],
+            vec![],
+        );
     }
 
     /// `T does not support OP` (E0310). For `string` with `+` the fix is `..`.
@@ -2114,7 +2654,7 @@ impl<'a> Checker<'a> {
     /// appearance. Returns the rendered types, and the trailing `where` clause for the constraints of
     /// the named variables (empty if there are none).
     fn render(&self, tys: &[&Ty]) -> (Vec<String>, String) {
-        let mut names: Vec<u32> = Vec::new();
+        let mut names = Namer::default();
         let texts = tys
             .iter()
             .map(|t| {
@@ -2123,7 +2663,7 @@ impl<'a> Checker<'a> {
             })
             .collect();
         let mut clauses = Vec::new();
-        for (i, v) in names.iter().enumerate() {
+        for (i, v) in names.types.iter().enumerate() {
             for need in &self.cons[*v as usize] {
                 clauses.push(format!("{} {}", need.constraint.text(), letter_name(i)));
             }
@@ -2136,7 +2676,7 @@ impl<'a> Checker<'a> {
         (texts, wh)
     }
 
-    fn render_ty(&self, t: &Ty, names: &mut Vec<u32>) -> String {
+    fn render_ty(&self, t: &Ty, names: &mut Namer) -> String {
         match t {
             Ty::Int => "int".into(),
             Ty::Float => "float".into(),
@@ -2147,12 +2687,35 @@ impl<'a> Checker<'a> {
                 let ps: Vec<String> = params.iter().map(|p| self.render_ty(p, names)).collect();
                 format!("fn({}) -> {}", ps.join(", "), self.render_ty(ret, names))
             }
+            Ty::Tuple(items) => {
+                let parts: Vec<String> = items.iter().map(|i| self.render_ty(i, names)).collect();
+                format!("({})", parts.join(", "))
+            }
+            Ty::Record(fields, tail) => {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|(label, t)| format!("{label}: {}", self.render_ty(t, names)))
+                    .collect();
+                let mut text = parts.join(", ");
+                if let Some(v) = tail {
+                    let index = match names.rows.iter().position(|x| x == v) {
+                        Some(i) => i,
+                        None => {
+                            names.rows.push(*v);
+                            names.rows.len() - 1
+                        }
+                    };
+                    text.push_str(if text.is_empty() { "| " } else { " | " });
+                    text.push_str(&row_name(index));
+                }
+                format!("{{{text}}}")
+            }
             Ty::Var(v) => {
-                let index = match names.iter().position(|x| x == v) {
+                let index = match names.types.iter().position(|x| x == v) {
                     Some(i) => i,
                     None => {
-                        names.push(*v);
-                        names.len() - 1
+                        names.types.push(*v);
+                        names.types.len() - 1
                     }
                 };
                 letter_name(index)
@@ -2264,7 +2827,7 @@ impl<'a> Checker<'a> {
                 Item::Fn(f) => (f.name.clone(), f.vis, f.vis_span.clone(), f.span.start),
                 Item::Let(l) => match &l.pattern {
                     Pattern::Bind { name, .. } => (name.clone(), l.vis, l.vis_span.clone(), l.span.start),
-                    Pattern::Wild { .. } => continue,
+                    _ => continue,
                 },
             };
             if names.contains_key(&name.name) {
