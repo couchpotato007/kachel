@@ -1,0 +1,7 @@
+fn down(n: int): int
+  1 + down(n + 1)
+end
+
+pub fn main()
+  print(down(0))
+end

@@ -1309,6 +1309,83 @@ Corrected: index an array.
 ",
     },
     CodeInfo {
+        code: "E0504",
+        title: "assertion failed",
+        explain: "\
+E0504: assertion failed
+
+`assert(cond)` checks a condition at run time. When the condition is false, the program stops with exit code
+101 and a stack trace. The message repeats the source text of the condition, so the failing check can be found
+from the output alone. A test (`test \"name\" ... end`) that fails in this way is reported as failed.
+
+Wrong: the condition is false, so the program stops.
+
+    pub fn main()
+      let xs = [1, 2]
+      assert(len(xs) == 3)
+    end
+
+Corrected: check the condition that the program really needs.
+
+    pub fn main()
+      let xs = [1, 2]
+      assert(len(xs) == 2)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0505",
+        title: "panic",
+        explain: "\
+E0505: panic with a message
+
+`panic(msg)` stops the program at once with exit code 101, a stack trace and the message `msg`. It has every
+type, because it never returns. Use it for a state that the program cannot continue from; for an expected
+failure, return an `Option` or a `Result` instead.
+
+Wrong: a missing item is reported by `panic`, so the caller cannot recover.
+
+    fn pick(i: int): string
+      if i < 2 then \"ok\" else panic(\"no such item\") end
+    end
+
+Corrected: return a `Result`, and let the caller decide.
+
+    fn pick(i: int): Result[string, string]
+      if i < 2 then Ok(\"ok\") else Err(\"no such item\") end
+    end
+",
+    },
+    CodeInfo {
+        code: "E0506",
+        title: "stack overflow",
+        explain: "\
+E0506: stack overflow (depth 20000)
+
+Every call adds a frame to the stack, and a program may have at most 20 000 frames at once. A call beyond that
+limit stops the program with exit code 101 instead of crashing the process. The stack in the panic keeps the
+20 innermost frames and the outermost one (`main`); one frame between them says how many were left out. A
+recursion that stops before the limit runs as usual, so depth 10 000 is fine. Make the recursion shallower with
+a loop, or make the base case reachable.
+
+Wrong: `down` never stops calling itself.
+
+    fn down(n: int): int
+      1 + down(n + 1)
+    end
+
+Corrected: a loop does not add a frame for each step.
+
+    pub fn main()
+      var n = 0
+      while n < 10000 do
+        n += 1
+      end
+      print(n)
+    end
+",
+    },
+    CodeInfo {
         code: "E0322",
         title: "try needs a function that returns Option or Result",
         explain: "\

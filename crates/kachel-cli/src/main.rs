@@ -131,24 +131,39 @@ fn run_command(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    let program = lower(&analysis);
-    let Some(main) = program.main else {
-        report.diagnostics.push(missing_main(path));
-        print_report(&report, json);
-        return ExitCode::from(1);
-    };
-
-    let stdout = std::io::stdout();
-    let mut out = BufWriter::new(stdout.lock());
-    let result = run(&program, main, &mut out);
-    let _ = out.flush();
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(panic) => {
+    // The program is lowered and run on a thread with a large stack (`on_big_stack`): the interpreter recurses
+    // with the calls of the program, up to the depth limit of SPEC 7.
+    let outcome = on_big_stack(move || {
+        let program = lower(&analysis);
+        let main = program.main?;
+        let stdout = std::io::stdout();
+        let mut out = BufWriter::new(stdout.lock());
+        let result = run(&program, main, &mut out);
+        let _ = out.flush();
+        Some(result)
+    });
+    match outcome {
+        None => {
+            report.diagnostics.push(missing_main(path));
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+        Some(Ok(())) => ExitCode::SUCCESS,
+        Some(Err(panic)) => {
             print_panic(&panic, json);
             ExitCode::from(101)
         }
     }
+}
+
+/// Runs `f` on a thread with a 512 MiB stack and returns its result. A panic of the thread (a bug) is passed on.
+fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(512 << 20)
+        .spawn(f)
+        .expect("the interpreter thread starts")
+        .join()
+        .unwrap_or_else(|e| std::panic::resume_unwind(e))
 }
 
 /// `kachel annotate --dry-run --json` (SPEC 11.1): the edits and the number of functions they annotate.

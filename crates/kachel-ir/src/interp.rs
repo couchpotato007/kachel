@@ -147,7 +147,9 @@ enum Flow {
     /// `break` and `continue` unwind to the innermost loop. Sema keeps them inside a loop body.
     Break,
     Continue,
-    Panic(Panic),
+    /// Boxed: a panic is rare, and the size of `Flow` is the size of every `Result` the evaluator returns, which
+    /// decides how much stack one call of the program takes.
+    Panic(Box<Panic>),
 }
 
 /// A step of an update with its index already read.
@@ -165,6 +167,12 @@ struct Machine<'a> {
     stack: Vec<FnId>,
 }
 
+/// The number of frames a program may have on its stack; a call beyond it panics with E0506 (SPEC 7).
+pub const MAX_DEPTH: usize = 20_000;
+
+/// The frames a stack overflow keeps at each end: the innermost ones, and the outermost one (`main`).
+const KEPT_INNER: usize = 20;
+
 /// Runs `entry` after the initializers of the top-level lets. Program output goes to `out`.
 pub fn run(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
     let mut machine = Machine {
@@ -173,6 +181,11 @@ pub fn run(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), Pa
         globals: vec![None; program.global_count],
         stack: Vec::new(),
     };
+    start(&mut machine, entry).map_err(shorten_overflow)
+}
+
+fn start(machine: &mut Machine, entry: FnId) -> Result<(), Panic> {
+    let program = machine.program;
     for &(global, init) in &program.inits {
         let value = machine.call(init, Vec::new(), None).map_err(into_panic)?;
         machine.globals[global] = Some(value);
@@ -181,6 +194,27 @@ pub fn run(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), Pa
         .call(entry, Vec::new(), None)
         .map(|_| ())
         .map_err(into_panic)
+}
+
+/// A stack overflow keeps the innermost `KEPT_INNER` frames and the outermost one; one frame in between says how many
+/// were left out, and carries the location of the last of them (the call that was left out last).
+fn shorten_overflow(mut panic: Panic) -> Panic {
+    let n = panic.stack.len();
+    if panic.code != "E0506" || n <= KEPT_INNER + 1 {
+        return panic;
+    }
+    let omitted = n - KEPT_INNER - 1;
+    let last_omitted = &panic.stack[n - 2];
+    let marker = Frame {
+        function: format!("... {omitted} frames omitted ..."),
+        file: last_omitted.file.clone(),
+        span: last_omitted.span.clone(),
+    };
+    let outermost = panic.stack[n - 1].clone();
+    panic.stack.truncate(KEPT_INNER);
+    panic.stack.push(marker);
+    panic.stack.push(outermost);
+    panic
 }
 
 /// Whether `value` matches `pat`; the bindings it makes are stored in `locals`. Sema has checked the types, so a
@@ -220,7 +254,7 @@ fn match_pattern(pat: &MatchPat, value: &Value, locals: &mut [Value]) -> bool {
 
 fn into_panic(flow: Flow) -> Panic {
     match flow {
-        Flow::Panic(p) => p,
+        Flow::Panic(p) => *p,
         Flow::Return(_) | Flow::Break | Flow::Continue => {
             unreachable!("a return or a jump cannot leave its function")
         }
@@ -243,6 +277,9 @@ impl<'a> Machine<'a> {
         call_span: Option<Span>,
     ) -> Result<Value, Flow> {
         let program = self.program;
+        if self.stack.len() >= MAX_DEPTH {
+            return Err(self.overflow(call_span));
+        }
         let function = &program.functions[id];
         let mut locals = args;
         locals.resize(function.slots, Value::Unit);
@@ -271,11 +308,30 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The call at `call_span` in the current function would exceed `MAX_DEPTH` (E0506). The current function is frame 0;
+    /// the callers add their frames as the panic unwinds, so the stack has `MAX_DEPTH` frames in all.
+    fn overflow(&self, call_span: Option<Span>) -> Flow {
+        let caller = *self.stack.last().expect("a call beyond the depth limit has a caller");
+        let function = &self.program.functions[caller];
+        let span = call_span.expect("a call from the program has a span");
+        Flow::Panic(Box::new(Panic {
+            code: "E0506",
+            message: format!("stack overflow (depth {MAX_DEPTH})"),
+            file: function.file.clone(),
+            span: span.clone(),
+            stack: vec![Frame {
+                function: function.name.clone(),
+                file: function.file.clone(),
+                span,
+            }],
+        }))
+    }
+
     /// A panic in the current function, at `span`. Frame 0 of the stack.
     fn fail(&self, code: &'static str, message: &str, span: Span) -> Flow {
         let id = *self.stack.last().expect("code runs inside a function");
         let function = &self.program.functions[id];
-        Flow::Panic(Panic {
+        Flow::Panic(Box::new(Panic {
             code,
             message: message.to_string(),
             file: function.file.clone(),
@@ -285,7 +341,7 @@ impl<'a> Machine<'a> {
                 file: function.file.clone(),
                 span,
             }],
-        })
+        }))
     }
 
     fn bool(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<bool, Flow> {
@@ -296,10 +352,47 @@ impl<'a> Machine<'a> {
     }
 
     fn eval(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
-        Ok(match &e.kind {
-            ExprKind::Int(n) => Value::Int(*n),
-            ExprKind::Float(x) => Value::Float(*x),
-            ExprKind::Str(parts) => {
+        match &e.kind {
+            ExprKind::Int(n) => Ok(Value::Int(*n)),
+            ExprKind::Float(x) => Ok(Value::Float(*x)),
+            ExprKind::Str(..) => self.eval_str(e, locals),
+            ExprKind::Bool(b) => Ok(Value::Bool(*b)),
+            ExprKind::Unit => Ok(Value::Unit),
+            ExprKind::Local(slot) => Ok(locals[*slot].clone()),
+            ExprKind::Global(..) => self.eval_global(e),
+            ExprKind::Function(id) => Ok(Value::Function(*id)),
+            ExprKind::Lambda { .. } => self.eval_lambda(e, locals),
+            ExprKind::Builtin(b) => Ok(Value::Builtin(*b)),
+            ExprKind::Tuple(..) => self.eval_tuple(e, locals),
+            ExprKind::Record(..) => self.eval_record(e, locals),
+            ExprKind::RecordUpdate { .. } => self.eval_record_update(e, locals),
+            ExprKind::Field { .. } => self.eval_field(e, locals),
+            ExprKind::TupleItem { .. } => self.eval_tuple_item(e, locals),
+            ExprKind::Native { .. } => self.eval_native(e, locals),
+            ExprKind::Call { .. } => self.eval_call(e, locals),
+            ExprKind::Neg(..) => self.eval_neg(e, locals),
+            ExprKind::Not(x) => Ok(Value::Bool(!self.bool(x, locals)?)),
+            ExprKind::Binary { .. } => self.eval_binary(e, locals),
+            ExprKind::While { .. } => self.eval_while(e, locals),
+            ExprKind::If { .. } => self.eval_if(e, locals),
+            ExprKind::Array(..) => self.eval_array(e, locals),
+            ExprKind::Index { .. } => self.eval_index(e, locals),
+            ExprKind::For { .. } => self.eval_for(e, locals),
+            ExprKind::Variant { .. } => self.eval_variant(e, locals),
+            ExprKind::Try { .. } => self.eval_try(e, locals),
+            ExprKind::Assert { .. } => self.eval_assert(e, locals),
+            ExprKind::Match { .. } => self.eval_match(e, locals),
+            ExprKind::Block { .. } => self.eval_block(e, locals),
+        }
+    }
+
+    /// Evaluates `ExprKind::Str`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_str(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Str(parts) = &e.kind else {
+            unreachable!("`eval_str` is called for its kind only")
+        };
+        Ok({
                 let mut text = String::new();
                 for part in parts {
                     match part {
@@ -311,41 +404,76 @@ impl<'a> Machine<'a> {
                     }
                 }
                 Value::Str(text.into())
-            }
-            ExprKind::Bool(b) => Value::Bool(*b),
-            ExprKind::Unit => Value::Unit,
-            ExprKind::Local(slot) => locals[*slot].clone(),
-            ExprKind::Global(g) => match &self.globals[*g] {
+            })
+    }
+
+    /// Evaluates `ExprKind::Global`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_global(&mut self, e: &Expr) -> Result<Value, Flow> {
+        let ExprKind::Global(g) = &e.kind else {
+            unreachable!("`eval_global` is called for its kind only")
+        };
+        Ok(match &self.globals[*g] {
                 Some(v) => v.clone(),
                 // Sema rejects direct uses of a later top-level `let`; a use through a function
                 // called by an earlier initializer is not checked yet (see the M1 tracer notes).
                 None => unreachable!("global {g} is read before its initializer ran"),
-            },
-            ExprKind::Function(id) => Value::Function(*id),
-            ExprKind::Lambda { func, captures } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Lambda`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_lambda(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Lambda { func, captures } = &e.kind else {
+            unreachable!("`eval_lambda` is called for its kind only")
+        };
+        Ok({
                 let env = captures.iter().map(|&slot| locals[slot].clone()).collect();
                 Value::Closure(Rc::new(Closure {
                     func: *func,
                     env,
                 }))
-            }
-            ExprKind::Builtin(b) => Value::Builtin(*b),
-            ExprKind::Tuple(items) => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Tuple`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_tuple(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Tuple(items) = &e.kind else {
+            unreachable!("`eval_tuple` is called for its kind only")
+        };
+        Ok({
                 let mut values = Vec::with_capacity(items.len());
                 for x in items {
                     values.push(self.eval(x, locals)?);
                 }
                 Value::Tuple(Rc::from(values))
-            }
-            ExprKind::Record(fields) => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Record`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_record(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Record(fields) = &e.kind else {
+            unreachable!("`eval_record` is called for its kind only")
+        };
+        Ok({
                 let mut values = Vec::with_capacity(fields.len());
                 for (label, x) in fields {
                     values.push((label.clone(), self.eval(x, locals)?));
                 }
                 values.sort_by(|a, b| a.0.cmp(&b.0));
                 Value::Record(Rc::new(values))
-            }
-            ExprKind::RecordUpdate { base, fields } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::RecordUpdate`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_record_update(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::RecordUpdate { base, fields } = &e.kind else {
+            unreachable!("`eval_record_update` is called for its kind only")
+        };
+        Ok({
                 let Value::Record(old) = self.eval(base, locals)? else {
                     unreachable!("sema checks that a record update changes a record");
                 };
@@ -359,8 +487,16 @@ impl<'a> Machine<'a> {
                     values[i].1 = v;
                 }
                 Value::Record(Rc::new(values))
-            }
-            ExprKind::Field { base, label } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Field`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_field(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Field { base, label } = &e.kind else {
+            unreachable!("`eval_field` is called for its kind only")
+        };
+        Ok({
                 let Value::Record(fields) = self.eval(base, locals)? else {
                     unreachable!("sema checks that a field is read from a record");
                 };
@@ -368,14 +504,30 @@ impl<'a> Machine<'a> {
                     Some((_, v)) => v.clone(),
                     None => unreachable!("sema checks that the field exists"),
                 }
-            }
-            ExprKind::TupleItem { base, index } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::TupleItem`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_tuple_item(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::TupleItem { base, index } = &e.kind else {
+            unreachable!("`eval_tuple_item` is called for its kind only")
+        };
+        Ok({
                 let Value::Tuple(items) = self.eval(base, locals)? else {
                     unreachable!("sema checks that a tuple pattern matches a tuple");
                 };
                 items[*index].clone()
-            }
-            ExprKind::Native { native, args } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Native`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_native(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Native { native, args } = &e.kind else {
+            unreachable!("`eval_native` is called for its kind only")
+        };
+        Ok({
                 let mut values = Vec::with_capacity(args.len());
                 for a in args {
                     values.push(self.eval(a, locals)?);
@@ -393,8 +545,16 @@ impl<'a> Machine<'a> {
                     }
                     Native::Map(op) => self.map_op(*op, values),
                 }
-            }
-            ExprKind::Call { callee, args } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Call`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_call(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Call { callee, args } = &e.kind else {
+            unreachable!("`eval_call` is called for its kind only")
+        };
+        Ok({
                 let f = self.eval(callee, locals)?;
                 let mut values = Vec::with_capacity(args.len());
                 for a in args {
@@ -408,17 +568,32 @@ impl<'a> Machine<'a> {
                     Value::Builtin(b) => self.builtin(b, values, &e.span)?,
                     other => unreachable!("sema checks that callees are functions, found {other:?}"),
                 }
-            }
-            ExprKind::Neg(x) => match self.eval(x, locals)? {
+            })
+    }
+
+    /// Evaluates `ExprKind::Neg`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_neg(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Neg(x) = &e.kind else {
+            unreachable!("`eval_neg` is called for its kind only")
+        };
+        Ok(match self.eval(x, locals)? {
                 Value::Int(n) => match n.checked_neg() {
                     Some(v) => Value::Int(v),
                     None => return Err(self.fail("E0501", "integer overflow", e.span.clone())),
                 },
                 Value::Float(f) => Value::Float(-f),
                 other => unreachable!("sema checks that a number is negated, found {other:?}"),
-            },
-            ExprKind::Not(x) => Value::Bool(!self.bool(x, locals)?),
-            ExprKind::Binary { op, lhs, rhs } => match op {
+            })
+    }
+
+    /// Evaluates `ExprKind::Binary`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_binary(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
+            unreachable!("`eval_binary` is called for its kind only")
+        };
+        Ok(match op {
                 BinOp::And => Value::Bool(self.bool(lhs, locals)? && self.bool(rhs, locals)?),
                 BinOp::Or => Value::Bool(self.bool(lhs, locals)? || self.bool(rhs, locals)?),
                 BinOp::Eq | BinOp::Ne => {
@@ -445,8 +620,16 @@ impl<'a> Machine<'a> {
                     let r = self.eval(rhs, locals)?;
                     self.arith(*op, l, r, &e.span)?
                 }
-            },
-            ExprKind::While { cond, body } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::While`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_while(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::While { cond, body } = &e.kind else {
+            unreachable!("`eval_while` is called for its kind only")
+        };
+        Ok({
                 while self.bool(cond, locals)? {
                     match self.eval(body, locals) {
                         Ok(_) | Err(Flow::Continue) => {}
@@ -455,22 +638,46 @@ impl<'a> Machine<'a> {
                     }
                 }
                 Value::Unit
-            }
-            ExprKind::If { cond, then, els } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::If`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_if(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::If { cond, then, els } = &e.kind else {
+            unreachable!("`eval_if` is called for its kind only")
+        };
+        Ok({
                 if self.bool(cond, locals)? {
                     self.eval(then, locals)?
                 } else {
                     self.eval(els, locals)?
                 }
-            }
-            ExprKind::Array(items) => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Array`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_array(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Array(items) = &e.kind else {
+            unreachable!("`eval_array` is called for its kind only")
+        };
+        Ok({
                 let mut values = Vec::with_capacity(items.len());
                 for x in items {
                     values.push(self.eval(x, locals)?);
                 }
                 Value::Array(Rc::new(values))
-            }
-            ExprKind::Index { base, index } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Index`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_index(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Index { base, index } = &e.kind else {
+            unreachable!("`eval_index` is called for its kind only")
+        };
+        Ok({
                 let items = self.eval(base, locals)?;
                 let i = self.eval(index, locals)?;
                 let Value::Array(items) = items else {
@@ -480,8 +687,16 @@ impl<'a> Machine<'a> {
                     unreachable!("sema checks that an index is an int")
                 };
                 self.element(&items, i, &e.span)?.clone()
-            }
-            ExprKind::For { pat, iter, body } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::For`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_for(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::For { pat, iter, body } = &e.kind else {
+            unreachable!("`eval_for` is called for its kind only")
+        };
+        Ok({
                 let source = self.eval(iter, locals)?;
                 let count = match &source {
                     Value::Array(items) => items.len(),
@@ -509,8 +724,16 @@ impl<'a> Machine<'a> {
                     }
                 }
                 Value::Unit
-            }
-            ExprKind::Variant { enum_id, tag, args } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Variant`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_variant(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Variant { enum_id, tag, args } = &e.kind else {
+            unreachable!("`eval_variant` is called for its kind only")
+        };
+        Ok({
                 let mut payload = Vec::with_capacity(args.len());
                 for a in args {
                     payload.push(self.eval(a, locals)?);
@@ -520,19 +743,43 @@ impl<'a> Machine<'a> {
                     tag: *tag,
                     payload: Rc::from(payload),
                 }
-            }
-            ExprKind::Try { operand, ok_tag } => match self.eval(operand, locals)? {
+            })
+    }
+
+    /// Evaluates `ExprKind::Try`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_try(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Try { operand, ok_tag } = &e.kind else {
+            unreachable!("`eval_try` is called for its kind only")
+        };
+        Ok(match self.eval(operand, locals)? {
                 Value::Variant { tag, payload, .. } if tag == *ok_tag => payload[0].clone(),
                 // `None` or `Err`: the enclosing function returns the value itself (SPEC 7).
                 other => return Err(Flow::Return(other)),
-            },
-            ExprKind::Assert { cond, text } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Assert`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_assert(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Assert { cond, text } = &e.kind else {
+            unreachable!("`eval_assert` is called for its kind only")
+        };
+        Ok({
                 if !self.bool(cond, locals)? {
                     return Err(self.fail("E0504", &format!("assertion failed: {text}"), e.span.clone()));
                 }
                 Value::Unit
-            }
-            ExprKind::Match { scrutinee, arms } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Match`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_match(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Match { scrutinee, arms } = &e.kind else {
+            unreachable!("`eval_match` is called for its kind only")
+        };
+        Ok({
                 let value = self.eval(scrutinee, locals)?;
                 let mut chosen = None;
                 for arm in arms {
@@ -551,8 +798,16 @@ impl<'a> Machine<'a> {
                     Some(body) => self.eval(body, locals)?,
                     None => unreachable!("sema checks that a match is exhaustive"),
                 }
-            }
-            ExprKind::Block { stmts, tail } => {
+            })
+    }
+
+    /// Evaluates `ExprKind::Block`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    fn eval_block(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Block { stmts, tail } = &e.kind else {
+            unreachable!("`eval_block` is called for its kind only")
+        };
+        Ok({
                 for s in stmts {
                     match s {
                         Stmt::Let { slot, value } => {
@@ -601,8 +856,7 @@ impl<'a> Machine<'a> {
                     Some(t) => self.eval(t, locals)?,
                     None => Value::Unit,
                 }
-            }
-        })
+            })
     }
 
     /// A built-in call. Sema has checked the arity and the argument type.
@@ -638,6 +892,14 @@ impl<'a> Machine<'a> {
                 Value::Unit
             }
             (Builtin::Show, v) => Value::Str(self.show(&v).into()),
+            (Builtin::Assert, Value::Bool(true)) => Value::Unit,
+            // Called as a value, `assert` has no source text to name (a direct call names it, see `ExprKind::Assert`).
+            (Builtin::Assert, Value::Bool(false)) => {
+                return Err(self.fail("E0504", "assertion failed", span.clone()));
+            }
+            (Builtin::Panic, Value::Str(message)) => {
+                return Err(self.fail("E0505", &message, span.clone()));
+            }
             (Builtin::Float, Value::Int(n)) => Value::Float(n as f64),
             (Builtin::Int, Value::Float(x)) => {
                 if x.is_nan() {

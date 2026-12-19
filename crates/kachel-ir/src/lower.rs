@@ -6,7 +6,7 @@
 use crate::{Arm, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, PathStep, Program, Stmt, Value};
 use std::rc::Rc;
 use kachel_diag::{span_of, Span};
-use kachel_sema::{Analysis, CheckedIntrinsic, CheckedPackage, Model, Res, Ty};
+use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, Model, Res, Ty};
 use kachel_syntax::ast::{AssignOp, Arm as AArm, Block, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, LitValue, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp, Visibility};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -744,6 +744,14 @@ impl<'a> Lowerer<'a> {
                     tag,
                     args: args.iter().map(|a| self.expr(a)).collect(),
                 },
+                // `assert(cond)` names its condition in the panic message (SPEC 7, E0504).
+                Some(Res::Builtin(Builtin::Assert)) if args.len() == 1 => {
+                    let arg = &args[0];
+                    ExprKind::Assert {
+                        cond: Box::new(self.expr(arg)),
+                        text: self.text.get(arg.span.clone()).unwrap_or("").into(),
+                    }
+                }
                 _ => ExprKind::Call {
                     callee: Box::new(self.expr(callee)),
                     args: args.iter().map(|a| self.expr(a)).collect(),

@@ -44,11 +44,15 @@ pub enum Builtin {
     Append,
     /// `fn(int, int) -> Range`: the integers from the first up to, not including, the second.
     Range,
+    /// `fn(bool) -> ()`: panics (E0504) when the condition is false (SPEC 7).
+    Assert,
+    /// `forall a. fn(string) -> a`: panics (E0505) with the message (SPEC 7).
+    Panic,
 }
 
 impl Builtin {
     /// Every built-in, in the order name lookup tries them.
-    pub const ALL: [Builtin; 7] = [
+    pub const ALL: [Builtin; 9] = [
         Builtin::Print,
         Builtin::Show,
         Builtin::Int,
@@ -56,6 +60,8 @@ impl Builtin {
         Builtin::Len,
         Builtin::Append,
         Builtin::Range,
+        Builtin::Assert,
+        Builtin::Panic,
     ];
 
     /// The name the built-in is called by.
@@ -68,6 +74,8 @@ impl Builtin {
             Builtin::Len => "len",
             Builtin::Append => "append",
             Builtin::Range => "range",
+            Builtin::Assert => "assert",
+            Builtin::Panic => "panic",
         }
     }
 }

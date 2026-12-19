@@ -1,0 +1,17 @@
+E0505: panic with a message
+
+`panic(msg)` stops the program at once with exit code 101, a stack trace and the message `msg`. It has every
+type, because it never returns. Use it for a state that the program cannot continue from; for an expected
+failure, return an `Option` or a `Result` instead.
+
+Wrong: a missing item is reported by `panic`, so the caller cannot recover.
+
+    fn pick(i: int): string
+      if i < 2 then "ok" else panic("no such item") end
+    end
+
+Corrected: return a `Result`, and let the caller decide.
+
+    fn pick(i: int): Result[string, string]
+      if i < 2 then Ok("ok") else Err("no such item") end
+    end

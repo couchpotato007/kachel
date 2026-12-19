@@ -1,0 +1,8 @@
+fn check(n: int)
+  assert(n > 0)
+end
+
+pub fn main()
+  check(1)
+  check(-1)
+end

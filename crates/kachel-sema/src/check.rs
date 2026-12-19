@@ -2721,6 +2721,11 @@ impl<'a> Checker<'a> {
                     )
                 }
                 Builtin::Range => Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Range)),
+                Builtin::Assert => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                Builtin::Panic => {
+                    let v = self.fresh();
+                    Ty::Fn(vec![Ty::Str], Box::new(v))
+                }
             };
         }
         // A pub item of an imported package with this name gets the fix `m.name`.
