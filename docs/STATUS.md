@@ -3,7 +3,7 @@
 Last update: 2026-12-19
 
 ## Where we are
-M1 in progress on the integration branch `m1-language`. Done: #2 (workspace, flake, diagnostics, golden harness).
+M1 in progress on the integration branch `m1-language`. Done: #2 (workspace, flake, diagnostics, golden harness), #3 (tracer bullet: integer programs run).
 Design phase finished; On 2026-12-19 the user reviewed every decision Claude had made; the spec and the ADRs were
 rewritten from that review.
 - `docs/SPEC.md`: normative for M1 and M2, provisional for later milestones.
@@ -36,7 +36,7 @@ Status: proposed (decided by Claude, for review).
 - Inspector socket at `$XDG_RUNTIME_DIR/kachel/<pid>.sock`, JSON-RPC 2.0.
 
 ## Next
-1. M1 spec is issue #1 ("M1: Language", milestone `M1`); its tickets are sub-issues #2–#15. Next: #3.
+1. M1 spec is issue #1 ("M1: Language", milestone `M1`); its tickets are sub-issues #2–#15. Next: #4.
 2. Implement the M1 tickets strictly in order.
 
 ## Open questions
