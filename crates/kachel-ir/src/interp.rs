@@ -16,6 +16,12 @@ use std::rc::Rc;
 pub enum Value {
     Int(i64),
     Float(f64),
+    /// A `Length` in pixels (M2).
+    Length(f64),
+    /// A `Duration` in milliseconds (M2).
+    Duration(i64),
+    /// A `Color` as RGBA bytes (M2).
+    Color([u8; 4]),
     Str(Rc<str>),
     Bool(bool),
     Unit,
@@ -71,6 +77,19 @@ fn hash_value<H: Hasher>(v: &Value, state: &mut H) {
         Value::Float(x) => {
             4u8.hash(state);
             x.to_bits().hash(state);
+        }
+        // Sema rejects a `Length` as a map key (no `hash`, like a float); the arm only keeps the match total.
+        Value::Length(x) => {
+            11u8.hash(state);
+            x.to_bits().hash(state);
+        }
+        Value::Duration(n) => {
+            12u8.hash(state);
+            n.hash(state);
+        }
+        Value::Color(rgba) => {
+            13u8.hash(state);
+            rgba.hash(state);
         }
         Value::Tuple(items) => {
             5u8.hash(state);
@@ -362,6 +381,9 @@ impl<'a> Machine<'a> {
         match &e.kind {
             ExprKind::Int(n) => Ok(Value::Int(*n)),
             ExprKind::Float(x) => Ok(Value::Float(*x)),
+            ExprKind::Length(x) => Ok(Value::Length(*x)),
+            ExprKind::Duration(n) => Ok(Value::Duration(*n)),
+            ExprKind::Color(rgba) => Ok(Value::Color(*rgba)),
             ExprKind::Str(..) => self.eval_str(e, locals),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Unit => Ok(Value::Unit),
@@ -593,6 +615,11 @@ impl<'a> Machine<'a> {
                     None => return Err(self.fail("E0501", "integer overflow", e.span.clone())),
                 },
                 Value::Float(f) => Value::Float(-f),
+                Value::Length(f) => Value::Length(-f),
+                Value::Duration(n) => match n.checked_neg() {
+                    Some(v) => Value::Duration(v),
+                    None => return Err(self.fail("E0501", "integer overflow", e.span.clone())),
+                },
                 other => unreachable!("sema checks that a number is negated, found {other:?}"),
             })
     }
@@ -931,6 +958,10 @@ impl<'a> Machine<'a> {
                 return Err(self.fail("E0505", &message, span.clone()));
             }
             (Builtin::Float, Value::Int(n)) => Value::Float(n as f64),
+            (Builtin::Float, Value::Length(x)) => Value::Float(x),
+            (Builtin::Float, Value::Duration(n)) => Value::Float(n as f64),
+            (Builtin::Px, Value::Float(x)) => Value::Length(x),
+            (Builtin::Ms, Value::Int(n)) => Value::Duration(n),
             (Builtin::Int, Value::Float(x)) => {
                 if x.is_nan() {
                     return Err(self.fail("E0507", "cannot convert NaN to int", span.clone()));
@@ -1025,6 +1056,26 @@ impl<'a> Machine<'a> {
                     _ => unreachable!("sema rejects this operator on float"),
                 }));
             }
+            // A `Length` computes like a float (ADR 0019).
+            (Value::Length(l), Value::Length(r)) => {
+                let (l, r) = (*l, *r);
+                return Ok(Value::Length(match op {
+                    BinOp::Add => l + r,
+                    BinOp::Sub => l - r,
+                    BinOp::Mul => l * r,
+                    BinOp::Div => l / r,
+                    BinOp::Rem => l % r,
+                    _ => unreachable!("sema rejects this operator on Length"),
+                }));
+            }
+            // A `Duration` computes like an int, in milliseconds (ADR 0019).
+            (Value::Duration(l), Value::Duration(r)) => {
+                let (l, r) = (Value::Int(*l), Value::Int(*r));
+                return match self.arith(op, l, r, span)? {
+                    Value::Int(n) => Ok(Value::Duration(n)),
+                    other => unreachable!("int arithmetic gives an int, found {other:?}"),
+                };
+            }
             (Value::Str(l), Value::Str(r)) => {
                 return match op {
                     BinOp::Concat => Ok(Value::Str(format!("{l}{r}").into())),
@@ -1075,6 +1126,13 @@ impl<'a> Machine<'a> {
         match v {
             Value::Int(n) => n.to_string(),
             Value::Float(x) => format!("{x:?}"),
+            // Like a float, without the `.0` of a whole number of pixels.
+            Value::Length(x) => format!("{}px", format!("{x:?}").trim_end_matches(".0")),
+            // Whole seconds are shown in `s`, everything else in `ms`; zero is `0ms`.
+            Value::Duration(n) if *n != 0 && n % 1000 == 0 => format!("{}s", n / 1000),
+            Value::Duration(n) => format!("{n}ms"),
+            Value::Color([r, g, b, a]) if *a == 0xff => format!("#{r:02x}{g:02x}{b:02x}"),
+            Value::Color([r, g, b, a]) => format!("#{r:02x}{g:02x}{b:02x}{a:02x}"),
             Value::Str(s) => quote(s),
             Value::Bool(b) => b.to_string(),
             Value::Unit => "()".to_string(),
@@ -1401,6 +1459,8 @@ fn order(l: &Value, r: &Value) -> Ordering {
     match (l, r) {
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
         (Value::Float(a), Value::Float(b)) => float_order(*a, *b),
+        (Value::Length(a), Value::Length(b)) => float_order(*a, *b),
+        (Value::Duration(a), Value::Duration(b)) => a.cmp(b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
         (Value::Tuple(a), Value::Tuple(b)) => lexicographic(a, b),

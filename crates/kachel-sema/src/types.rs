@@ -6,6 +6,12 @@ use std::fmt;
 pub enum Ty {
     Int,
     Float,
+    /// `Length`: pixels, an `f64` (M2).
+    Length,
+    /// `Duration`: milliseconds, an `i64` (M2).
+    Duration,
+    /// `Color`: RGBA bytes (M2).
+    Color,
     Bool,
     Str,
     Unit,
@@ -34,6 +40,9 @@ impl fmt::Display for Ty {
         match self {
             Ty::Int => write!(f, "int"),
             Ty::Float => write!(f, "float"),
+            Ty::Length => write!(f, "Length"),
+            Ty::Duration => write!(f, "Duration"),
+            Ty::Color => write!(f, "Color"),
             Ty::Str => write!(f, "string"),
             Ty::Bool => write!(f, "bool"),
             Ty::Unit => write!(f, "()"),

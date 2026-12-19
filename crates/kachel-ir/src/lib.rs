@@ -73,6 +73,12 @@ pub struct Expr {
 pub enum ExprKind {
     Int(i64),
     Float(f64),
+    /// A `Length` literal, in pixels (M2).
+    Length(f64),
+    /// A `Duration` literal, in milliseconds (M2).
+    Duration(i64),
+    /// A `Color` literal as RGBA bytes (M2).
+    Color([u8; 4]),
     Str(Vec<StrPart>),
     Bool(bool),
     Unit,

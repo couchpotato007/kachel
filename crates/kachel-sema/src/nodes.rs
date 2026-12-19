@@ -102,7 +102,14 @@ fn visit_arm<'a>(arm: &'a Arm, f: &mut NodeVisitor<'_, 'a>) {
 fn visit_expr<'a>(e: &'a Expr, f: &mut NodeVisitor<'_, 'a>) {
     f(Node::Expr(e));
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit | ExprKind::Name(_) => {}
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Length(_)
+        | ExprKind::Duration(_)
+        | ExprKind::Color(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Unit
+        | ExprKind::Name(_) => {}
         ExprKind::Str(parts) => {
             for part in parts {
                 if let StrPart::Expr(inner) = part {

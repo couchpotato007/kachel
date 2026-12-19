@@ -251,6 +251,9 @@ enum Constraint {
     /// Nothing asks for `hash` before `Map` (M1 ticket #11) does.
     #[allow(dead_code)]
     Hash,
+    /// Internal, not nameable in `where` (M2, ADR 0019): the argument of `float(x)`, an `int`, `Length` or
+    /// `Duration`. It is printed as the list of those types.
+    Conv,
 }
 
 impl Constraint {
@@ -260,6 +263,7 @@ impl Constraint {
             Constraint::Eq => "eq",
             Constraint::Ord => "ord",
             Constraint::Hash => "hash",
+            Constraint::Conv => "int, Length or Duration",
         }
     }
 }
@@ -268,10 +272,11 @@ impl Constraint {
 /// checked by `Checker::constrain`, which needs their parts.
 fn scalar_holds(constraint: Constraint, t: &Ty) -> bool {
     match constraint {
-        Constraint::Num => matches!(t, Ty::Int | Ty::Float),
+        Constraint::Num => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration),
         Constraint::Eq => true,
-        Constraint::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Bool),
-        Constraint::Hash => !matches!(t, Ty::Float),
+        Constraint::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Str | Ty::Bool),
+        Constraint::Hash => !matches!(t, Ty::Float | Ty::Length),
+        Constraint::Conv => matches!(t, Ty::Int | Ty::Length | Ty::Duration),
     }
 }
 
@@ -386,6 +391,9 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
     match &t.kind {
         TypeKind::Int => Ty::Int,
         TypeKind::Float => Ty::Float,
+        TypeKind::Length => Ty::Length,
+        TypeKind::Duration => Ty::Duration,
+        TypeKind::Color => Ty::Color,
         TypeKind::Bool => Ty::Bool,
         TypeKind::String => Ty::Str,
         TypeKind::Unit => Ty::Unit,
@@ -411,7 +419,13 @@ fn record_of(mut fields: Vec<(String, Ty)>) -> Ty {
 /// The description of a value in origin records ("this literal", "this function", ...).
 fn value_desc(e: &Expr) -> &'static str {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => "this literal",
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Length(_)
+        | ExprKind::Duration(_)
+        | ExprKind::Color(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_) => "this literal",
         ExprKind::Lambda { .. } => "this function",
         ExprKind::Tuple(_) => "this tuple",
         ExprKind::Record(_) => "this record",
@@ -873,7 +887,13 @@ impl RefFinder<'_> {
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => {}
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Length(_)
+            | ExprKind::Duration(_)
+            | ExprKind::Color(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Unit => {}
             ExprKind::Str(parts) => {
                 for part in parts {
                     if let StrPart::Expr(x) = part {
@@ -1739,7 +1759,14 @@ impl<'a> Checker<'a> {
     /// lambdas, literals, tuples and records of values, variant names, and variants applied to values.
     fn is_value(&self, e: &Expr) -> bool {
         match &e.kind {
-            ExprKind::Lambda { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => true,
+            ExprKind::Lambda { .. }
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Length(_)
+            | ExprKind::Duration(_)
+            | ExprKind::Color(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Unit => true,
             ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
             ExprKind::Tuple(items) | ExprKind::Array(items) => items.iter().all(|i| self.is_value(i)),
             ExprKind::Record(fields) => fields.iter().all(|f| self.is_value(&f.value)),
@@ -2125,6 +2152,9 @@ impl<'a> Checker<'a> {
                 Ty::Int
             }
             ExprKind::Float(_) => Ty::Float,
+            ExprKind::Length(_) => Ty::Length,
+            ExprKind::Duration(_) => Ty::Duration,
+            ExprKind::Color(_) => Ty::Color,
             ExprKind::Str(parts) => {
                 // An interpolated value can have any type: every type has `show`.
                 for part in parts {
@@ -2834,7 +2864,19 @@ impl<'a> Checker<'a> {
                     Ty::Fn(vec![v], Box::new(Ty::Str))
                 }
                 Builtin::Int => Ty::Fn(vec![Ty::Float], Box::new(Ty::Int)),
-                Builtin::Float => Ty::Fn(vec![Ty::Int], Box::new(Ty::Float)),
+                Builtin::Float => {
+                    // `float` takes an int, a `Length` or a `Duration`: the constraint is asked for at the name.
+                    let arg = self.fresh_need(Need {
+                        constraint: Constraint::Conv,
+                        from_scheme: false,
+                        op: b.name(),
+                        op_span: e.span.clone(),
+                        at: e.span.clone(),
+                    });
+                    Ty::Fn(vec![arg], Box::new(Ty::Float))
+                }
+                Builtin::Px => Ty::Fn(vec![Ty::Float], Box::new(Ty::Length)),
+                Builtin::Ms => Ty::Fn(vec![Ty::Int], Box::new(Ty::Duration)),
                 Builtin::Len => {
                     let item = self.fresh();
                     Ty::Fn(vec![Ty::Array(Box::new(item))], Box::new(Ty::Int))
@@ -3035,6 +3077,10 @@ impl<'a> Checker<'a> {
             let Ty::Fn(params, ret) = unalias(&self.zonk(&scheme.ty)) else {
                 continue;
             };
+            // A generic `float` argument needs the internal `conv` constraint, which cannot be written (ADR 0019).
+            if scheme.vars.iter().any(|(_, needs)| needs.iter().any(|n| n.constraint == Constraint::Conv)) {
+                continue;
+            }
             let file = self.item_file[i];
             let mut namer = AnnNamer {
                 taken: self.item_scope[i].iter().map(|(n, _)| n.clone()).collect(),
@@ -3085,6 +3131,9 @@ impl<'a> Checker<'a> {
         match t {
             Ty::Int => "int".into(),
             Ty::Float => "float".into(),
+            Ty::Length => "Length".into(),
+            Ty::Duration => "Duration".into(),
+            Ty::Color => "Color".into(),
             Ty::Str => "string".into(),
             Ty::Bool => "bool".into(),
             Ty::Unit => "()".into(),
@@ -4590,6 +4639,9 @@ impl<'a> Checker<'a> {
             (_, Ty::Var(y)) => self.bind(*y, &sa, reason),
             (Ty::Int, Ty::Int)
             | (Ty::Float, Ty::Float)
+            | (Ty::Length, Ty::Length)
+            | (Ty::Duration, Ty::Duration)
+            | (Ty::Color, Ty::Color)
             | (Ty::Str, Ty::Str)
             | (Ty::Bool, Ty::Bool)
             | (Ty::Unit, Ty::Unit) => Ok(()),
@@ -4750,13 +4802,19 @@ impl<'a> Checker<'a> {
         }
         if need.constraint == Constraint::Num {
             return match t {
-                Ty::Int | Ty::Float => Ok(()),
+                Ty::Int | Ty::Float | Ty::Length | Ty::Duration => Ok(()),
+                other => Err(Clash::Unsatisfied(need.clone(), other)),
+            };
+        }
+        if need.constraint == Constraint::Conv {
+            return match t {
+                Ty::Int | Ty::Length | Ty::Duration => Ok(()),
                 other => Err(Clash::Unsatisfied(need.clone(), other)),
             };
         }
         match &t {
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
-            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => {
+            Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Str | Ty::Bool | Ty::Unit => {
                 if scalar_holds(need.constraint, &t) {
                     Ok(())
                 } else {
@@ -5127,6 +5185,9 @@ impl<'a> Checker<'a> {
         match t {
             Ty::Int => "int".into(),
             Ty::Float => "float".into(),
+            Ty::Length => "Length".into(),
+            Ty::Duration => "Duration".into(),
+            Ty::Color => "Color".into(),
             Ty::Str => "string".into(),
             Ty::Bool => "bool".into(),
             Ty::Unit => "()".into(),

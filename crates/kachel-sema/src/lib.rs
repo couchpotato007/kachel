@@ -39,8 +39,12 @@ pub enum Builtin {
     Show,
     /// `fn(float) -> int`, truncating toward zero
     Int,
-    /// `fn(int) -> float`
+    /// `forall a where conv a. fn(a) -> float`: an int, a `Length` (pixels) or a `Duration` (milliseconds) (M2).
     Float,
+    /// `fn(float) -> Length` (M2).
+    Px,
+    /// `fn(int) -> Duration` (M2).
+    Ms,
     /// `forall a. fn([a]) -> int`: the number of elements of an array.
     Len,
     /// `forall a. fn([a], a) -> [a]`: the array with the value added at the end (in place when unshared).
@@ -61,7 +65,7 @@ pub enum Builtin {
 
 impl Builtin {
     /// Every built-in, in the order name lookup tries them.
-    pub const ALL: [Builtin; 12] = [
+    pub const ALL: [Builtin; 14] = [
         Builtin::Print,
         Builtin::Show,
         Builtin::Int,
@@ -74,6 +78,8 @@ impl Builtin {
         Builtin::Sort,
         Builtin::Min,
         Builtin::Max,
+        Builtin::Px,
+        Builtin::Ms,
     ];
 
     /// The name the built-in is called by.
@@ -91,6 +97,8 @@ impl Builtin {
             Builtin::Sort => "sort",
             Builtin::Min => "min",
             Builtin::Max => "max",
+            Builtin::Px => "px",
+            Builtin::Ms => "ms",
         }
     }
 }

@@ -706,6 +706,9 @@ impl<'a> Lowerer<'a> {
         let kind = match &e.kind {
             AKind::Int(n) => ExprKind::Int(*n),
             AKind::Float(x) => ExprKind::Float(*x),
+            AKind::Length(x) => ExprKind::Length(*x),
+            AKind::Duration(n) => ExprKind::Duration(*n),
+            AKind::Color(rgba) => ExprKind::Color(*rgba),
             AKind::Str(parts) => ExprKind::Str(
                 parts
                     .iter()
