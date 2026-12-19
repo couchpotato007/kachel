@@ -1896,6 +1896,7 @@ impl<'a> Machine<'a> {
                             cell,
                             keep,
                             lines: std::collections::VecDeque::new(),
+                            credits: process::Credits::new(process::LINE_CAPACITY),
                         };
                         self.sched.borrow_mut().open_proc(kind, spec);
                         cell

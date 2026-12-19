@@ -36,6 +36,10 @@ worker threads, and its events enter the loop.
    which moves the clock to the next timer; a long-running child under `--fake time` holds the run until it exits.
 8. **Killing.** Closing a source (its owner is destroyed) kills its child with SIGTERM and cancels its restart. At the
    end of a run, the children still running are killed. The pid is the one of the child the worker still waits for.
+   Each child leads its own process group and SIGTERM goes to the group, so grandchildren die too. The worker sets a
+   shared "reaped" flag right after it reaps the child, and a reaped child is not signalled. A `lines` source has at
+   most 1024 lines waiting in the loop (a worker takes a credit per line, the loop gives it back), and a line keeps at
+   most 64 KiB; the rest of a longer line is dropped up to its line break.
 9. **Diagnostics.** E0512 (`proc.lines` with an empty argv). E0510 applies to `proc.spawn` in a binding; its message
    names the call.
 

@@ -3,15 +3,23 @@
 //! read on worker threads, which post what they read to the event loop (`event.rs`). Program code never blocks on them.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
 use calloop::channel::Sender;
 
 use crate::interp::Value;
 use crate::Program;
+
+/// The lines a `lines` source may have waiting in the loop (ADR 0026).
+pub const LINE_CAPACITY: usize = 1024;
+
+/// The longest line a `lines` source posts, in bytes: the rest of a longer line is dropped (ADR 0026).
+pub const MAX_LINE: usize = 64 * 1024;
 
 /// The text of a finished process: stdout and stderr, and the status (the exit code, or `-N` for a signal N).
 #[derive(Debug, Clone, PartialEq)]
@@ -94,15 +102,25 @@ pub fn start(spec: &Spec, lines: bool) -> Result<Child, String> {
     if let Some(dir) = &spec.cwd {
         command.current_dir(dir);
     }
+    // The child leads its own process group, so that SIGTERM reaches its grandchildren too (ADR 0026).
+    command.process_group(0);
     command.spawn().map_err(|e| format!("proc: {argv0}: {e}"))
 }
 
 /// Hands a started child to worker threads: stdin is written and closed, and the output is read. Each event is posted as
 /// `(id, event)` to the loop; a lines source gets one `Line` per line, then `Done` when the child has exited. A send that
 /// fails means the loop is gone, and the worker stops.
-pub fn supervise(mut child: Child, spec: &Spec, lines: bool, id: u64, tx: Sender<(u64, Event)>) {
+pub fn supervise(
+    mut child: Child,
+    spec: &Spec,
+    lines: Option<Credits>,
+    reaped: Arc<AtomicBool>,
+    id: u64,
+    tx: Sender<(u64, Event)>,
+) {
     let stdin = spec.stdin.clone();
     let argv0 = spec.argv[0].clone();
+    let is_lines = lines.is_some();
     thread::spawn(move || {
         if let Some(mut pipe) = child.stdin.take() {
             // A child that exits before reading its stdin makes this write fail, which is not an error.
@@ -110,8 +128,8 @@ pub fn supervise(mut child: Child, spec: &Spec, lines: bool, id: u64, tx: Sender
                 let _ = pipe.write_all(stdin.as_bytes());
             });
         }
-        let (stdout, stderr) = if lines {
-            read_lines(child.stdout.take(), id, &tx);
+        let (stdout, stderr) = if let Some(credits) = lines {
+            read_lines(child.stdout.take(), &credits, |event| tx.send((id, event)).is_ok());
             (Vec::new(), Vec::new())
         } else {
             let out = child.stdout.take();
@@ -123,7 +141,9 @@ pub fn supervise(mut child: Child, spec: &Spec, lines: bool, id: u64, tx: Sender
             (out, err)
         };
         let status = child.wait().map_or(-1, status_of);
-        let event = if lines {
+        // From here on the pid may be reused, so `Running::terminate` must not signal it (ADR 0026).
+        reaped.store(true, Ordering::SeqCst);
+        let event = if is_lines {
             Ok(Output {
                 stdout: String::new(),
                 stderr: String::new(),
@@ -148,30 +168,91 @@ fn read_all<R: Read>(pipe: Option<R>) -> Vec<u8> {
     bytes
 }
 
-/// Posts each line of stdout (without its line break) to the loop, until the pipe ends. A lines source keeps its lines
-/// in the loop, so nothing is returned.
-fn read_lines<R: Read>(pipe: Option<R>, id: u64, tx: &Sender<(u64, Event)>) {
+/// Posts each line of stdout (without its line break) to the loop, until the pipe ends or `post` refuses a line. A line
+/// keeps at most `MAX_LINE` bytes: the rest of it is dropped up to the line break. Each line waits for a credit first.
+fn read_lines<R: Read>(pipe: Option<R>, credits: &Credits, mut post: impl FnMut(Event) -> bool) {
     let Some(pipe) = pipe else {
         return;
     };
     let mut reader = BufReader::new(pipe);
-    let mut buf = Vec::new();
     loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        if buf.last() == Some(&b'\n') {
-            buf.pop();
-            if buf.last() == Some(&b'\r') {
-                buf.pop();
+        let mut line: Vec<u8> = Vec::new();
+        let mut terminated = false;
+        loop {
+            let (used, found) = match reader.fill_buf() {
+                Ok(chunk) if !chunk.is_empty() => {
+                    let end = chunk.iter().position(|&b| b == b'\n');
+                    let take = end.unwrap_or(chunk.len());
+                    let room = MAX_LINE - line.len();
+                    line.extend_from_slice(&chunk[..take.min(room)]);
+                    (end.map_or(chunk.len(), |i| i + 1), end.is_some())
+                }
+                Ok(_) => break,
+                Err(_) => return,
+            };
+            reader.consume(used);
+            if found {
+                terminated = true;
+                break;
             }
         }
-        let line = Event::Line(String::from_utf8_lossy(&buf).into_owned());
-        if tx.send((id, line)).is_err() {
-            break;
+        if line.is_empty() && !terminated {
+            return;
         }
+        if terminated && line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        credits.take();
+        if !post(Event::Line(String::from_utf8_lossy(&line).into_owned())) {
+            return;
+        }
+    }
+}
+
+/// The lines a `lines` source may have waiting in the loop (ADR 0026): a worker takes a credit for each line and waits
+/// while none is left; the loop gives one back when it handles the line. Closing frees a waiting worker.
+#[derive(Debug, Clone)]
+pub struct Credits(Arc<(Mutex<CreditState>, Condvar)>);
+
+#[derive(Debug)]
+struct CreditState {
+    available: usize,
+    closed: bool,
+}
+
+impl Credits {
+    pub fn new(capacity: usize) -> Self {
+        Credits(Arc::new((
+            Mutex::new(CreditState {
+                available: capacity,
+                closed: false,
+            }),
+            Condvar::new(),
+        )))
+    }
+
+    /// Takes a credit, waiting while none is left. A closed source never waits.
+    pub fn take(&self) {
+        let (state, wake) = &*self.0;
+        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+        while st.available == 0 && !st.closed {
+            st = wake.wait(st).unwrap_or_else(|e| e.into_inner());
+        }
+        st.available = st.available.saturating_sub(1);
+    }
+
+    /// Gives a credit back: a line was handled.
+    pub fn give(&self) {
+        let (state, wake) = &*self.0;
+        state.lock().unwrap_or_else(|e| e.into_inner()).available += 1;
+        wake.notify_one();
+    }
+
+    /// Ends the source: its waiting worker is freed, and no worker waits again.
+    pub fn close(&self) {
+        let (state, wake) = &*self.0;
+        state.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        wake.notify_all();
     }
 }
 
@@ -184,12 +265,24 @@ fn status_of(status: std::process::ExitStatus) -> i64 {
     }
 }
 
-/// Sends SIGTERM to a child (killing a `lines` source, or the children at the end of the run).
-pub fn terminate(pid: u32) {
-    // SAFETY: `kill` only sends a signal. A pid that has already been reaped and reused is the only risk, and the worker
-    // reports the exit before the program can release the source, so the pid is still the child's.
-    unsafe {
-        libc::kill(pid as libc::pid_t, libc::SIGTERM);
+/// A started child (ADR 0026): its pid, and the flag that the worker sets once it has reaped the child.
+#[derive(Debug, Clone)]
+pub struct Running {
+    pub pid: u32,
+    pub reaped: Arc<AtomicBool>,
+}
+
+impl Running {
+    /// Sends SIGTERM to the child's process group (a child that is still running, or its grandchildren).
+    pub fn terminate(&self) {
+        if self.reaped.load(Ordering::SeqCst) {
+            return;
+        }
+        // SAFETY: `kill` only sends a signal. The group is the child's own, made by `process_group(0)` in `start`, and
+        // the worker sets `reaped` right after it reaps the child, so the pid is not reused while the flag is unset.
+        unsafe {
+            libc::kill(-(self.pid as libc::pid_t), libc::SIGTERM);
+        }
     }
 }
 
@@ -237,5 +330,73 @@ pub fn done(program: &Program, outcome: Result<Output, String>) -> Value {
         enum_id,
         tag,
         payload: Rc::from(vec![result_value(program, outcome)]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn sleep_spec(seconds: &str) -> Spec {
+        Spec {
+            argv: vec!["sleep".into(), seconds.into()],
+            stdin: String::new(),
+            env: Vec::new(),
+            cwd: None,
+        }
+    }
+
+    /// The lines a `lines` source would post for the bytes `input`.
+    fn posted(input: &[u8]) -> Vec<String> {
+        let mut lines = Vec::new();
+        read_lines(Some(input), &Credits::new(LINE_CAPACITY), |event| {
+            if let Event::Line(line) = event {
+                lines.push(line);
+            }
+            true
+        });
+        lines
+    }
+
+    #[test]
+    fn a_reaped_child_is_not_signalled() {
+        let mut child = start(&sleep_spec("30"), false).expect("sleep starts");
+        let reaped = Arc::new(AtomicBool::new(true));
+        let running = Running {
+            pid: child.id(),
+            reaped: Arc::clone(&reaped),
+        };
+        running.terminate();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(child.try_wait().expect("the status is read").is_none(), "a reaped child is left alone");
+        reaped.store(false, Ordering::SeqCst);
+        running.terminate();
+        let status = child.wait().expect("the child ends");
+        assert_eq!(status.signal(), Some(libc::SIGTERM), "a child that is not reaped is signalled");
+    }
+
+    #[test]
+    fn an_over_long_line_is_cut_and_the_next_line_is_kept() {
+        let mut input = vec![b'a'; MAX_LINE + 500];
+        input.extend_from_slice(b"\nnext\r\nlast");
+        let lines = posted(&input);
+        assert_eq!(lines.len(), 3, "a line without a break at the end is still posted");
+        assert_eq!(lines[0], "a".repeat(MAX_LINE));
+        assert_eq!(lines[1], "next");
+        assert_eq!(lines[2], "last");
+    }
+
+    #[test]
+    fn a_line_source_waits_for_a_credit_until_one_is_given_back() {
+        let credits = Credits::new(1);
+        credits.take();
+        let waiting = credits.clone();
+        let worker = std::thread::spawn(move || waiting.take());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!worker.is_finished(), "no credit is left");
+        credits.give();
+        worker.join().expect("the worker gets its credit");
     }
 }

@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use calloop::channel::{self, Sender};
@@ -25,7 +27,7 @@ use kachel_std::NiriOp;
 use crate::interp::{shorten_overflow, Panic, Session, ROOT_OWNER};
 use crate::shell::{SurfaceEvent, Surfaces};
 use crate::niri::{Answer, Backend, FakeNiri, Niri};
-use crate::proc::{self as process, Event as ProcEvent, Spec};
+use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::signal::NodeId;
 use crate::watch::FileWatch;
 use crate::{time, FnId, Program, Value};
@@ -106,7 +108,7 @@ pub(crate) enum Action {
 pub(crate) struct ProcEntry {
     kind: ProcKind,
     spec: Spec,
-    child: Option<u32>,
+    child: Option<Running>,
     /// When the current child started (ms, on the loop's clock).
     started: i64,
     /// The delay of the next restart of a `lines` source (ms).
@@ -118,11 +120,12 @@ pub(crate) enum ProcKind {
     Run { cell: NodeId },
     /// `proc.spawn`: the callback is called with the result, at `span` (the call of `proc.spawn`).
     Spawn { callback: Value, span: Span },
-    /// `proc.lines`: the cell holds the last `keep` lines, which are kept in `lines`.
+    /// `proc.lines`: the cell holds the last `keep` lines, which are kept in `lines`. `credits` limits the lines waiting in the loop.
     Lines {
         cell: NodeId,
         keep: usize,
         lines: VecDeque<Rc<str>>,
+        credits: Credits,
     },
 }
 
@@ -134,11 +137,6 @@ impl ProcKind {
             ProcKind::Spawn { .. } => None,
         }
     }
-}
-
-/// Kills a child (SIGTERM).
-fn kill(pid: u32) {
-    process::terminate(pid);
 }
 
 /// The events that are due, in order (see `Sched::queue`).
@@ -399,12 +397,19 @@ impl Sched {
         let Some(entry) = self.procs.get_mut(&id) else {
             return;
         };
-        let lines = matches!(entry.kind, ProcKind::Lines { .. });
-        match process::start(&entry.spec, lines) {
+        let lines = match &entry.kind {
+            ProcKind::Lines { credits, .. } => Some(credits.clone()),
+            _ => None,
+        };
+        let reaped = Arc::new(AtomicBool::new(false));
+        match process::start(&entry.spec, lines.is_some()) {
             Ok(child) => {
-                entry.child = Some(child.id());
+                entry.child = Some(Running {
+                    pid: child.id(),
+                    reaped: Arc::clone(&reaped),
+                });
                 entry.started = now;
-                process::supervise(child, &entry.spec, lines, id, tx);
+                process::supervise(child, &entry.spec, lines, reaped, id, tx);
             }
             Err(message) => {
                 queue
@@ -424,8 +429,11 @@ impl Sched {
             .collect();
         for id in &gone {
             if let Some(entry) = self.procs.remove(id) {
-                if let Some(pid) = entry.child {
-                    kill(pid);
+                if let ProcKind::Lines { credits, .. } = &entry.kind {
+                    credits.close();
+                }
+                if let Some(running) = &entry.child {
+                    running.terminate();
                 }
             }
         }
@@ -444,8 +452,8 @@ impl Sched {
     /// Kills every running child (the end of the run, SPEC 9.3).
     fn kill_all(&self) {
         for entry in self.procs.values() {
-            if let Some(pid) = entry.child {
-                kill(pid);
+            if let Some(running) = &entry.child {
+                running.terminate();
             }
         }
     }
@@ -843,13 +851,20 @@ impl<'a> Runtime<'a> {
         };
         match event {
             ProcEvent::Line(line) => {
-                let ProcKind::Lines { cell, keep, lines } = &mut entry.kind else {
+                let ProcKind::Lines {
+                    cell,
+                    keep,
+                    lines,
+                    credits,
+                } = &mut entry.kind
+                else {
                     return;
                 };
                 lines.push_back(line.into());
                 while lines.len() > *keep {
                     lines.pop_front();
                 }
+                credits.give();
                 let value = Value::Array(Rc::new(lines.iter().map(|l| Value::Str(l.clone())).collect()));
                 let cell = *cell;
                 drop(sched);
@@ -1010,6 +1025,54 @@ mod tests {
         assert_eq!(fired.get(), 0, "the cancelled timer does not run");
         runtime.advance(100).expect("a fake clock");
         assert_eq!(fired.get(), 1, "the re-armed timer runs once, at 200 ms");
+    }
+
+    /// Polls `check` for up to five seconds; whether it became true.
+    fn wait_for(check: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !check() {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    /// Whether a process of `/proc` has `command` in its command line (a zombie has none).
+    fn running(command: &str) -> bool {
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            std::fs::read(entry.path().join("cmdline"))
+                .map(|bytes| String::from_utf8_lossy(&bytes).replace('\0', " ").contains(command))
+                .unwrap_or(false)
+        })
+    }
+
+    #[test]
+    fn releasing_a_lines_source_kills_its_grandchildren() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, fake(0, 10_000)).expect("a runtime");
+        let cell = runtime.session().new_cell(Value::Unit);
+        let spec = Spec {
+            argv: vec!["sh".into(), "-c".into(), "sleep 4321 & echo hi".into()],
+            stdin: String::new(),
+            env: Vec::new(),
+            cwd: None,
+        };
+        let kind = ProcKind::Lines {
+            cell,
+            keep: 1,
+            lines: VecDeque::new(),
+            credits: process::Credits::new(process::LINE_CAPACITY),
+        };
+        runtime.sched.borrow_mut().open_proc(kind, spec);
+        assert!(wait_for(|| running("sleep 4321")), "the grandchild starts");
+        runtime.sched.borrow_mut().release_cells(&[cell]);
+        assert!(wait_for(|| !running("sleep 4321")), "releasing the source kills the grandchild");
     }
 
     #[test]
