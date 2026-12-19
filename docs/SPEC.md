@@ -431,7 +431,8 @@ A shell is an ordinary Kachel project whose `pub fn main()` opens surfaces, e.g.
 `shell.bar({output = o, anchor = Top, height = 30px}, Bar {})`. It runs with `kachel run ~/.config/kachel`. Hot reload
 watches the project: on a change the project is checked again; with errors the running version stays and the
 diagnostics are reported; otherwise the tree is rebuilt, and a component keeps its `state` if its position in the
-tree, its name and the state's name and type are unchanged.
+tree, its name and the state's name and type are unchanged. From M3 on the value itself is handed over (closures
+included), and fake clocks and fakes keep running across a reload (ADR 0034, amended).
 
 ## 11. Tooling and agent interfaces
 
@@ -532,7 +533,9 @@ The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan
   shell below.
 - **Validation shell (user):** once the shell domain is complete, a large, complex shell is written in Kachel to check
   whether the language and its built-ins suffice and what is missing. Points to check there: units and colors
-  (ADR 0019) and single-threaded program code.
+  (ADR 0019), in particular arithmetic with units (`2px * 3px` is allowed, `width * 2` is not; a `scale(l, f)`
+  built-in or "unit times float" are candidates); single-line strings (whether multi-line raw strings are needed for
+  help texts, templates and commands); and single-threaded program code.
 - Rasterizer, text and layout libraries (spike at the start of M2).
 - The exact niri mechanism for output changes (before M6).
 - Styling model for M4: typed utilities with Tailwind's vocabulary, tokens and variants (draft ADR 0033).
