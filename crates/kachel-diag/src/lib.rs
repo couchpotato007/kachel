@@ -136,6 +136,76 @@ impl serde_json::ser::Formatter for SpacedFormatter {
     }
 }
 
+/// Renders a report for humans: `file:line:col: severity[CODE]: message`, then one indented line
+/// per label (`  label at L:C: message`) and per note (`  note: text`). Empty if there are no diagnostics.
+pub fn report_to_text(report: &Report) -> String {
+    let mut out = String::new();
+    for d in &report.diagnostics {
+        let severity = match d.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        out.push_str(&format!(
+            "{}:{}:{}: {}[{}]: {}\n",
+            d.file, d.span.start.line, d.span.start.col, severity, d.code, d.message
+        ));
+        for label in &d.labels {
+            out.push_str(&format!(
+                "  label at {}:{}: {}\n",
+                label.span.start.line, label.span.start.col, label.message
+            ));
+        }
+        for note in &d.notes {
+            out.push_str(&format!("  note: {note}\n"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_with_label_and_note_is_rendered_with_indentation() {
+        let report = Report {
+            diagnostics: vec![Diagnostic {
+                code: "E0001".into(),
+                severity: Severity::Error,
+                message: "file not found".into(),
+                file: "nope.kl".into(),
+                span: Span {
+                    start: Pos { line: 1, col: 1 },
+                    end: Pos { line: 1, col: 1 },
+                },
+                labels: vec![Label {
+                    span: Span {
+                        start: Pos { line: 2, col: 5 },
+                        end: Pos { line: 2, col: 9 },
+                    },
+                    message: "looked here".into(),
+                }],
+                notes: vec!["check the spelling".into()],
+                fixes: vec![],
+            }],
+            files_checked: 0,
+        };
+        assert_eq!(
+            report_to_text(&report),
+            "nope.kl:1:1: error[E0001]: file not found\n  label at 2:5: looked here\n  note: check the spelling\n"
+        );
+    }
+
+    #[test]
+    fn empty_report_renders_nothing() {
+        let report = Report {
+            diagnostics: vec![],
+            files_checked: 1,
+        };
+        assert_eq!(report_to_text(&report), "");
+    }
+}
+
 #[cfg(test)]
 mod json_tests {
     use super::*;
