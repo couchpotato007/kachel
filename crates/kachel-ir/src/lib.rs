@@ -11,6 +11,7 @@ mod re;
 pub mod signal;
 mod shell;
 mod time;
+mod watch;
 
 use std::rc::Rc;
 
@@ -24,6 +25,7 @@ pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
+pub use watch::FileWatch;
 
 use kachel_diag::Span;
 
