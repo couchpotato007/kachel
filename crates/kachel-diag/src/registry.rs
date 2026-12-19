@@ -51,6 +51,45 @@ Corrected:
 ",
     },
     CodeInfo {
+        code: "E0003",
+        title: "position outside the file",
+        explain: "\
+E0003: position outside the file
+
+`kachel query` takes a position as FILE:LINE:COL. The line must exist in the file (lines are counted from 1,
+and a file that ends with a line break has no line after it). The column must be at most one more than the
+number of characters on its line, so that a position at the end of a line is valid. The message says how many
+lines the file has, or how many characters the line has.
+
+Wrong: the file has 2 lines, so line 99 does not exist.
+
+    kachel query type-at main.kl:99:1
+
+Corrected: a line of the file.
+
+    kachel query type-at main.kl:2:1
+",
+    },
+    CodeInfo {
+        code: "E0004",
+        title: "malformed position argument",
+        explain: "\
+E0004: malformed position argument
+
+A position argument of `kachel query` has the form FILE:LINE:COL, where the line and the column are positive
+whole numbers. The file name is everything before the last two colons. A missing number, a zero, a letter or
+a missing colon gives this error.
+
+Wrong: the column is missing.
+
+    kachel query defs main.kl:4
+
+Corrected:
+
+    kachel query defs main.kl:4:1
+",
+    },
+    CodeInfo {
         code: "E0101",
         title: "unexpected token",
         explain: "\

@@ -1,0 +1,1 @@
+query refs --json --root ../project ../project/geo/shapes.kl:3:3

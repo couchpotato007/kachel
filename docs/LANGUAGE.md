@@ -1171,3 +1171,19 @@ std/result
 Panics: `slice` of `std/str` and `std/array` (E0503) for a range out of bounds or `start > end`; `unwrap` of an
 `Option` or `Result` (E0505, `unwrap on None`, `unwrap on Err(...)`); `abs` of the smallest int (E0501). Wrapping
 functions never panic. `or_else` is named so because `or` is a keyword.
+
+## Queries (`kachel query`)
+
+`kachel query` answers questions about a project for tools and agents (ADR 0010). The project is the directory
+given by `--root` (default: the current directory); every package under it is analysed, even when it has errors.
+Positions are `FILE:LINE:COL`, 1-based, with the column in Unicode scalar values. `--json` prints one line.
+
+- `type-at FILE:LINE:COL`: the innermost expression or pattern at the position, with its type. Type variables are
+  named as in the item's signature, with a `where` clause if constrained; aliases are shown by name.
+- `symbols PATH`: the top-level items, tests and intrinsics of the packages under PATH (a directory or a file), or of
+  a standard package (`symbols std/option`), with kind, visibility, type, span and the `---` doc comment above.
+- `defs FILE:LINE:COL`: the definition of the name at the position (a use or the definition itself). A record field
+  has no definition.
+- `refs FILE:LINE:COL`: the symbol at the position and all its references in the project, its definition included.
+
+Errors: E0003 (position outside the file) and E0004 (malformed position); a missing file is E0001.

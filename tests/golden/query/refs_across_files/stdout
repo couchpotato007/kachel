@@ -1,0 +1,1 @@
+{"symbol": {"name": "helper", "kind": "fn", "file": "util.kl", "span": {"start": {"line": 2, "col": 8}, "end": {"line": 2, "col": 14}}}, "references": [{"file": "main.kl", "span": {"start": {"line": 5, "col": 16}, "end": {"line": 5, "col": 22}}}, {"file": "util.kl", "span": {"start": {"line": 2, "col": 8}, "end": {"line": 2, "col": 14}}}]}

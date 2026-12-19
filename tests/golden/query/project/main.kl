@@ -1,0 +1,27 @@
+import "geo"
+
+--- The entry point.
+pub fn main()
+  let scaled = helper(geo.scale(2.0))
+  let (a, b) = (1, "s")
+  let getx = fn(p: {x: float, y: float})
+    p.x
+  end
+  print(scaled)
+  print(getx({x = 1.0, y = 2.0}))
+  print(a)
+  print(b)
+  print(describe(geo.Circle(1.0)))
+end
+
+--- Describes a shape by its kind.
+fn describe(s: geo.Shape): string
+  match s
+    geo.Circle(r) => "circle"
+    geo.Square(r) => "square"
+  end
+end
+
+test "main runs"
+  assert(true)
+end

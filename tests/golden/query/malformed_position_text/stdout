@@ -1,0 +1,1 @@
+../project/main.kl:x:1:1:1: error[E0004]: malformed position `../project/main.kl:x:1`: expected FILE:LINE:COL with positive numbers

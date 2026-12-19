@@ -1,0 +1,1 @@
+{"symbol": {"name": "s", "kind": "param", "file": "main.kl", "span": {"start": {"line": 18, "col": 13}, "end": {"line": 18, "col": 14}}}, "references": [{"file": "main.kl", "span": {"start": {"line": 18, "col": 13}, "end": {"line": 18, "col": 14}}}, {"file": "main.kl", "span": {"start": {"line": 19, "col": 9}, "end": {"line": 19, "col": 10}}}]}

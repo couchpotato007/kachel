@@ -2,16 +2,17 @@
 //! `kachel annotate [--pub] [--dry-run] [--json] PATH` and `kachel explain CODE`.
 
 use kachel_diag::registry;
-use kachel_diag::{report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Report, Severity, Span};
+use kachel_diag::{report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Pos, Report, Severity, Span};
 use kachel_ir::{lower, run, Panic};
-use kachel_sema::{analyze, Analysis, Arg};
+use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
+use kachel_sema::{analyze, analyze_std, Analysis, Arg};
 use serde::Serialize;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] PATH\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] PATH\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -21,6 +22,7 @@ fn main() -> ExitCode {
         Some("test") => test_command(&args[1..]),
         Some("annotate") => annotate(&args[1..]),
         Some("explain") => explain(&args[1..]),
+        Some("query") => query_command(&args[1..]),
         _ => usage_error(),
     }
 }
@@ -475,6 +477,270 @@ fn missing_main(path: &str) -> Diagnostic {
         notes: vec![],
         fixes: vec![],
     }
+}
+
+/// A diagnostic of a query argument (E0001 for a file or package that is not there, or outside the root).
+fn query_error(code: &str, message: String, file: &str) -> Diagnostic {
+    Diagnostic {
+        code: code.into(),
+        severity: Severity::Error,
+        message,
+        file: file.into(),
+        span: span_of("", 0..0),
+        labels: vec![],
+        notes: vec![],
+        fixes: vec![],
+    }
+}
+
+/// Prints the diagnostics of a failed query (JSON with `--json`) and gives exit code 1.
+fn query_failed(diagnostics: Vec<Diagnostic>, json: bool) -> ExitCode {
+    let report = Report {
+        diagnostics,
+        files_checked: 0,
+    };
+    print_report(&report, json);
+    ExitCode::from(1)
+}
+
+/// The `refs` answer as printed: the symbol is `null` where there is no name at the position.
+#[derive(Serialize)]
+struct ReferencesOut {
+    symbol: Option<Definition>,
+    references: Vec<Reference>,
+}
+
+/// `kachel query type-at|defs|refs FILE:LINE:COL` and `kachel query symbols PATH` (SPEC 11.1, ADR 0010). The project
+/// is the directory `--root` (default: the current directory); every package under it is analysed, and the queries
+/// answer for the packages that were checked, even when the project has errors (those are not printed).
+fn query_command(args: &[String]) -> ExitCode {
+    let mut json = false;
+    let mut root = String::from(".");
+    let mut operands: Vec<&str> = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--json" => json = true,
+            "--root" => match rest.next() {
+                Some(dir) => root = dir.clone(),
+                None => return usage_error(),
+            },
+            flag if flag.starts_with("--") => return usage_error(),
+            operand => operands.push(operand),
+        }
+    }
+    let Some((sub, operands)) = operands.split_first() else {
+        return usage_error();
+    };
+    let root_path = PathBuf::from(&root);
+    if !root_path.is_dir() {
+        return query_failed(vec![query_error("E0001", "file not found".into(), &root)], json);
+    }
+    match *sub {
+        "type-at" | "defs" | "refs" => {
+            let [position] = operands else {
+                return usage_error();
+            };
+            query_at(sub, position, &root_path, json)
+        }
+        "symbols" => {
+            let [path] = operands else {
+                return usage_error();
+            };
+            query_symbols(path, &root_path, json)
+        }
+        _ => usage_error(),
+    }
+}
+
+/// The analysis of the project under `root`, with its diagnostics left out. An I/O error ends the command.
+fn project(root: &PathBuf) -> Result<Analysis, ExitCode> {
+    match analyze(&[Arg {
+        display: String::new(),
+        path: root.clone(),
+    }]) {
+        Ok(analysis) => Ok(analysis),
+        Err(e) => {
+            eprintln!("kachel: {e}");
+            Err(ExitCode::from(1))
+        }
+    }
+}
+
+/// `type-at`, `defs` and `refs` at one `FILE:LINE:COL`.
+fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
+    let (file, pos) = match query::parse_position(argument) {
+        Ok(parsed) => parsed,
+        Err(diagnostic) => return query_failed(vec![diagnostic], json),
+    };
+    let path = PathBuf::from(&file);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(_) => return query_failed(vec![file_not_found(&file)], json),
+    };
+    if !under_root(&path, root) {
+        return query_failed(vec![query_error("E0001", "file is outside the project root".into(), &file)], json);
+    }
+    let offset = match query::offset_of(&file, &text, pos) {
+        Ok(offset) => offset,
+        Err(diagnostic) => return query_failed(vec![diagnostic], json),
+    };
+    let analysis = match project(root) {
+        Ok(analysis) => analysis,
+        Err(code) => return code,
+    };
+    let q = Query::new(&analysis);
+    // A file in a package that did not check (syntax errors) has no answers: they are empty, not errors.
+    let at: Option<FileRef> = q.locate(&path);
+    match (sub, at) {
+        ("type-at", Some(at)) => print_answer(&q.type_at(at, offset), json, |a| type_text(a)),
+        ("type-at", None) => print_answer(&TypeAt { ty: None, kind: None, span: None }, json, |a| type_text(a)),
+        ("defs", Some(at)) => {
+            let definitions = q.defs(at, offset);
+            print_answer(&DefsOut { definitions: &definitions }, json, |_| defs_text(&definitions))
+        }
+        ("defs", None) => print_answer(&DefsOut { definitions: &[] }, json, |_| defs_text(&[])),
+        _ => {
+            let answer = at.and_then(|at| q.refs(at, offset));
+            let out = match answer {
+                Some(r) => ReferencesOut {
+                    symbol: Some(r.symbol),
+                    references: r.references,
+                },
+                None => ReferencesOut {
+                    symbol: None,
+                    references: Vec::new(),
+                },
+            };
+            print_answer(&out, json, |o| refs_text(o))
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct DefsOut<'a> {
+    definitions: &'a [Definition],
+}
+
+/// Prints an answer as one line of JSON, or as the text form.
+fn print_answer<T: Serialize>(value: &T, json: bool, text: impl FnOnce(&T) -> String) -> ExitCode {
+    if json {
+        println!("{}", to_json_line(value));
+    } else {
+        print!("{}", text(value));
+    }
+    ExitCode::SUCCESS
+}
+
+/// A position as `LINE:COL`.
+fn pos_text(pos: Pos) -> String {
+    format!("{}:{}", pos.line, pos.col)
+}
+
+fn type_text(answer: &TypeAt) -> String {
+    match (&answer.ty, &answer.span) {
+        (Some(ty), Some(span)) => format!(
+            "{ty} ({} at {}-{})\n",
+            answer.kind.unwrap_or("expression"),
+            pos_text(span.start),
+            pos_text(span.end)
+        ),
+        _ => "no expression or pattern here\n".to_string(),
+    }
+}
+
+fn defs_text(definitions: &[Definition]) -> String {
+    if definitions.is_empty() {
+        return "no definition here\n".to_string();
+    }
+    definitions.iter().map(definition_line).collect()
+}
+
+fn definition_line(d: &Definition) -> String {
+    match (&d.file, &d.span) {
+        (Some(file), Some(span)) => format!("{} {} at {file}:{}\n", d.kind, d.name, pos_text(span.start)),
+        _ => format!("{} {} (standard intrinsic, no source)\n", d.kind, d.name),
+    }
+}
+
+fn refs_text(out: &ReferencesOut) -> String {
+    let Some(symbol) = &out.symbol else {
+        return "no symbol here\n".to_string();
+    };
+    let mut text = definition_line(symbol);
+    for r in &out.references {
+        text.push_str(&format!("  {}:{}\n", r.file, pos_text(r.span.start)));
+    }
+    text
+}
+
+/// Whether `path` lies under the project root.
+fn under_root(path: &PathBuf, root: &PathBuf) -> bool {
+    match (std::fs::canonicalize(path), std::fs::canonicalize(root)) {
+        (Ok(p), Ok(r)) => p.starts_with(r),
+        _ => false,
+    }
+}
+
+/// `symbols PATH`: the packages under PATH (a directory, or a file for its package) or a standard package (`std/...`).
+fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
+    let (analysis, include): (Analysis, Box<dyn Fn(&str) -> bool>) = if path.starts_with("std/") {
+        let analysis = match analyze_std(path) {
+            Ok(analysis) => analysis,
+            Err(e) => {
+                eprintln!("kachel: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        let wanted = path.to_string();
+        (analysis, Box::new(move |name: &str| name == wanted))
+    } else {
+        let target = PathBuf::from(path);
+        if !target.exists() {
+            return query_failed(vec![file_not_found(path)], json);
+        }
+        if !under_root(&target, root) {
+            return query_failed(vec![query_error("E0001", "path is outside the project root".into(), path)], json);
+        }
+        let analysis = match project(root) {
+            Ok(analysis) => analysis,
+            Err(code) => return code,
+        };
+        let canonical_root = std::fs::canonicalize(root).unwrap_or_default();
+        let canonical = std::fs::canonicalize(&target).unwrap_or_default();
+        let dir = if target.is_dir() { canonical.clone() } else { canonical.parent().map(PathBuf::from).unwrap_or_default() };
+        let rel = dir
+            .strip_prefix(&canonical_root)
+            .map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"))
+            .unwrap_or_default();
+        let is_dir = target.is_dir();
+        let include: Box<dyn Fn(&str) -> bool> = Box::new(move |name: &str| {
+            if is_dir {
+                rel.is_empty() || name == rel || name.starts_with(&format!("{rel}/"))
+            } else {
+                name == rel
+            }
+        });
+        (analysis, include)
+    };
+    let q = Query::new(&analysis);
+    let symbols: Vec<Symbol> = q.symbols(&*include);
+    if path.starts_with("std/") && symbols.is_empty() {
+        return query_failed(vec![query_error("E0001", format!("no standard package `{path}`"), path)], json);
+    }
+    #[derive(Serialize)]
+    struct SymbolsOut<'a> {
+        symbols: &'a [Symbol],
+    }
+    print_answer(&SymbolsOut { symbols: &symbols }, json, |out| {
+        out.symbols
+            .iter()
+            .map(|s| {
+                let qualified = if s.package.is_empty() { s.name.clone() } else { format!("{}.{}", s.package, s.name) };
+                format!("{} {} {qualified}: {}\n", s.visibility, s.kind, s.ty.clone().unwrap_or_default())
+            })
+            .collect()
+    })
 }
 
 fn explain(args: &[String]) -> ExitCode {
