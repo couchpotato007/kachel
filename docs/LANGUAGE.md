@@ -270,20 +270,6 @@ comment above an item is its doc comment (`query symbols` shows it).
 is the standard library; other paths are relative to the project root (the command-line directory, or the file's
 directory). An unknown path is `E0207`, an import cycle `E0205`, a name imported twice in one file `E0212`.
 
-```kachel run
-import "std/math"
-
-pub fn main()
-  print(math.sqrt(16.0))
-  print(math.pi)
-end
-```
-
-```output
-4.0
-3.141592653589793
-```
-
 An imported name used without its qualifier is `E0201`, a missing item is `E0210`, and an import name used as a value,
 or `.` after a local, is `E0211`:
 
@@ -306,13 +292,12 @@ end
 
 ## Tuples and records
 
-A tuple is `(a, b)` with two or more items; `()` is the unit value, `(x)` only groups, and `(x,)` is `E0108`. A record
-is `{x = 1.0, y = 2.0}`; `{x}` is `{x = x}`. Its fields print in alphabetical order and `e.x` reads one. A record type is
-structural: a function reading `p.x` and `p.y` takes any record with those fields, printed with a row variable:
-`fn({x: float, y: float | r}) -> float`. A record literal is closed (`E0312` for a missing field); a label appears once
-(`E0313`). `{e with x = v}` copies `e` with `x` replaced (`E0314` if the field is missing or changes type). In a `var`,
-`r.x = v` and `r.x += v` replace a field; on a `let` that is `E0203`. A `let` pattern destructures: `let (a, b) = pair`,
-or `let {x, y = yy} = p` for any record with those fields.
+A tuple is `(a, b)` with two or more items; `()` is the unit value, `(x)` only groups, `(x,)` is `E0108`. A record is
+`{x = 1.0, y = 2.0}`; `{x}` is `{x = x}`. Fields print alphabetically; `e.x` reads one. A record type is structural: a
+function reading `p.x` takes any record with that field (its type prints with a row variable, `{x: float | r}`). A
+record literal is closed (`E0312` for a missing field); a label appears once (`E0313`). `{e with x = v}` copies `e` with
+a field replaced (`E0314` if it is missing or changes type). In a `var`, `r.x = v` and `r.x += v` set a field (on a `let`:
+`E0203`). `let` destructures: `let (a, b) = pair`, `let {x, y = yy} = p`.
 
 ```kachel run
 fn norm(p)
@@ -362,11 +347,10 @@ end
 
 ## Enums and match
 
-An enum lists variants, each with optional positional payload fields; its parameters are lower-case names in brackets
-(`enum Tree[a]`). A variant without payload is a value, one with payload a function that builds it. Enums are nominal
-and may be recursive; `Tree[int]` is an annotation with a type argument (wrong count: `E0315`). An unknown type name is
-`E0215`. A bare variant name must be unique among the enums of its package (`E0213`; fix: `Tree.Leaf`). `Enum.Variant`
-names a variant of that enum (`E0214` if none); `pkg.Variant` one of an imported package.
+An enum lists variants with optional positional payloads; its parameters are lower-case names (`enum Tree[a]`). A
+payload-less variant is a value, a variant with payload a function. Enums are nominal and may be recursive; `Tree[int]`
+needs the right number of arguments (`E0315`), and an unknown type name is `E0215`. A bare variant name must be unique
+in its package (`E0213`; fix: `Tree.Leaf`). `Enum.Variant` names a variant of that enum (`E0214` if none).
 
 ```kachel run
 enum Shape
@@ -409,11 +393,10 @@ Some(Leaf)
 your own package shadows a prelude variant of the same name.
 
 `match` gives the value of the first arm that matches. An arm is a pattern, an optional `if` guard and `=>` with one
-expression. A pattern is `_`, a name (binds), an int, string or bool literal, a tuple, a record, or a variant with a
-sub-pattern per payload field. A float literal is not a pattern (`E0404`). Every arm has the same type. The match must
-cover every value: an unguarded arm must cover what it matches, else `E0401`. The message names a missing value, such
-as `Rect(_, _)`; several missing values are listed in a note (up to three). Types with infinitely many values (`int`,
-`string`) need a `_` or name arm; a guarded arm does not count for coverage.
+expression; patterns are `_`, a name (binds), an int, string or bool literal, a tuple, a record, or a variant with a
+sub-pattern per field (a float literal is `E0404`). All arms have one type. The match must cover every value (`E0401`,
+with a missing value such as `Rect(_, _)` in the message); infinite types need a `_` or name arm, and guarded arms
+do not count.
 
 ```kachel run
 fn classify(n: int): string
@@ -540,12 +523,10 @@ top level, and in double quotes with `\n`, `\t`, `\\` and `\"` escaped inside a 
 
 ## Annotations, aliases and `kachel annotate`
 
-Parameters, return types, `let`, `var` and lambda parameters may carry a type. An annotation is checked when present
-and never required; a missing one is never a warning. `pub` functions should be annotated, since the annotation is the
-contract other packages read. Types: `int`, `float`, `bool`, `string`, `()`, tuples `(int, string)`, records
-`{x: float, y: float}`, open records `{x: float | r}` (at least field `x`), functions `fn(int) -> int`, enums
-`Option[int]` and `shapes.Shape`, aliases, and lower-case type variables such as `a`. A function constrains its type
-variables after the return type with `where`.
+Parameters, return types, `let`, `var` and lambda parameters may carry a type. An annotation is checked when present and
+never required, and a missing one is never a warning; `pub` functions should have one, as other packages read it. Types:
+`int`, `float`, `bool`, `string`, `()`, tuples `(int, string)`, records `{x: float, y: float}`, open records
+`{x: float | r}`, functions `fn(int) -> int`, enums `Option[int]`, `shapes.Shape`, aliases and type variables `a`.
 
 ```kachel run
 type Point = {x: float, y: float}
@@ -603,10 +584,9 @@ makes `f` rigid in its function. Annotate the function instead.
 `pub type` exports it as `pkg.Point`. Messages print the alias name when the annotation wrote it. An alias cannot refer
 to itself, directly or through others (`E0216`); recursive data is an enum.
 
-**`kachel annotate PATH [--pub] [--dry-run] [--json]`** inserts the inferred signature of each function lacking a
-parameter or return annotation; existing annotations stay. Type variables are named `a`, `b`, ..., row variables `r`,
-`r2`, ..., and the `where` clause follows the return type. A package with errors is not changed; `--pub` only annotates
-`pub` functions; `--dry-run --json` lists the edits without writing.
+**`kachel annotate PATH [--pub] [--dry-run] [--json]`** adds the inferred signature to each function lacking one (existing
+annotations stay; variables are `a`, `b`, ..., rows `r`, `r2`, ...). A package with errors is not changed; `--pub` only
+touches `pub` functions; `--dry-run --json` lists the edits without writing.
 
 ## Arrays, ranges, maps and `for`
 
@@ -616,10 +596,9 @@ array), and `range(a, b)`, the `Range` of ints from `a` up to, not including, `b
 lexicographically with `<`, are hashable when their elements are, and show as `[1, 2]`. A `Range` compares with `==` but
 is not ordered; it shows as `range(0, 3)`.
 
-`Map[k, v]` maps keys to values; keys need `hash` (a `float` key is `E0310`). There is no literal: build a map with
-`std/map`. Maps are equal when they have the same keys with equal values, in any order; they are not ordered or
-hashable. A map shows as `map{1: "a", 2: "b"}` or `map{}`, and keeps insertion order: an update keeps the place, a
-remove followed by an insert puts the key last.
+`Map[k, v]` maps keys to values; keys need `hash` (a `float` key is `E0310`). Build one with `std/map`; there is no
+literal. Maps are equal when their keys and values match, in any order; they are not ordered. A map shows as
+`map{1: "a", 2: "b"}` and keeps insertion order (an update keeps the place; remove and insert moves the key last).
 
 `for pattern in e do ... end` runs the body for each element: an array its elements, a `Range` its ints, a `Map[k, v]`
 the pairs `(k, v)` in insertion order. `break` and `continue` work as in `while`; the pattern is irrefutable. An
@@ -650,8 +629,6 @@ pub fn main()
   var grid = [[0, 0], [0, 0]]
   grid[1][0] = 7
   print(grid)
-  print(array.insert([1, 3], 1, 2))
-  print(array.get([1], 4))
 end
 ```
 
@@ -664,8 +641,6 @@ b
 a
 map{"b": 2, "a": 1}
 [[0, 0], [7, 0]]
-[1, 2, 3]
-None
 ```
 
 ```kachel error=E0203,E0320
@@ -730,11 +705,10 @@ end
 A panic stops `kachel run` with exit code 101; `--json` prints one line of JSON with code, message, location and stack.
 A call stack deeper than 20 000 frames panics with `E0506`.
 
-A `test "name" ... end` block is not a function. `kachel test [--json] [--filter TEXT] [PATH]` runs every test of the
-packages below `PATH` whose name contains `TEXT`, each alone with its output captured. Text mode prints `PASS name` or
-`FAIL name` (with the panic), then `N passed, M failed`; `--json` prints `{"tests": [{"name", "file", "span", "status",
-"duration_ms", "panic", "output"}], "passed", "failed"}`. The exit code is 1 when a test fails. In a `kachel check`
-block, `test` items are only checked.
+A `test "name" ... end` block is not a function. `kachel test [--json] [--filter TEXT] [PATH]` runs each test whose name
+contains `TEXT`, alone, with its output captured; it prints `PASS`/`FAIL name` and `N passed, M failed`, and exits 1 when
+a test fails. `--json` gives `{"tests": [{"name", "file", "span", "status", "duration_ms", "panic", "output"}], "passed",
+"failed"}`.
 
 ```kachel check
 fn double(n: int): int
@@ -855,10 +829,7 @@ component Label({text = "default", color = #00ff00, size = 20px})
 end
 
 component Greeting({name = "world"})
-  Row { spacing = 6px,
-    Text { text = "Hello" },
-    Label { text = name },
-  }
+  Row { spacing = 6px, Text { text = "Hello" }, Label { text = name } }
 end
 ```
 
@@ -924,10 +895,8 @@ Every element prop is a binding: it is re-evaluated when what it reads changes, 
 child's prop follows the value its parent gives it. `if`, `match` and `for` follow their selector and items: a branch is
 rebuilt when its selection changes, and a `for` keeps the instances of unchanged items.
 
-`kachel render PATH --component NAME --state PATH.NAME=JSON` sets a `state` before the render (repeatable). The path is
-the root component's name, then child instances (`Counter/Badge[0]`). The scene lists the `state` and `derived` values of
-each component and the `bindings` of each element. A state that does not exist, or a value that does not fit its type,
-is an error (`E0008`, `E0006`).
+`kachel render PATH --component NAME --state PATH.NAME=JSON` sets a `state` before the render; the path is the root
+component, then child instances (`Counter/Badge[0]`). A missing state or a value of the wrong type is `E0008` or `E0006`.
 
 ## Async, sources and std/time
 
@@ -939,20 +908,6 @@ it opens it once per call site and owner, and reading it is tracked like a `stat
 - `time.format(t: Time, fmt: string): string`: strftime in the zone of `TZ` or `--fake time`; a bad format gives
   `<invalid format>`.
 - `time.after(d: Duration, callback: fn() -> ()): ()`: runs the callback once, as a handler; not in a binding (`E0510`).
-
-```kachel run
-import "std/time"
-
-pub fn main()
-  print("before")
-  time.after(200ms, fn() print("later") end)
-end
-```
-
-```output
-before
-later
-```
 
 A run ends when `main` has returned and no timer is pending; a live source keeps it running. `--fake time=FILE` (for
 `run` and `render`) replaces the clock with `{"start": RFC 3339, "tz": IANA name, "until": RFC 3339}`; `tz` defaults to
@@ -970,20 +925,6 @@ A command is an argv array, never a shell string (`["sh", "-c", s]` runs a shell
   to 30s. An empty argv panics (`E0512`).
 - `Err` texts: `proc: NAME: OS error` (missing program), `proc: empty command`, or non-UTF-8 output.
 
-```kachel run
-import "std/proc"
-
-pub fn main()
-  proc.spawn(["echo", "hi"], proc.defaults, fn(r) print("done") end)
-  print("started")
-end
-```
-
-```output
-started
-done
-```
-
 Under `--fake time` the clock waits while a child runs; children still running at the end are killed.
 
 ## kachel/niri
@@ -997,18 +938,6 @@ layout; disabled outputs are not listed.
   is_floating, is_urgent}`: `niri.windows`, by id; `niri.focused_window: Option[niri.Window]`. These are sources, read
   without parentheses and tracked like a `state`.
 - `niri.focus_workspace(id: int): ()` and `niri.focus_window(id: int): ()`: actions; not in a binding (`E0510`).
-
-```kachel run
-import "kachel/niri"
-
-pub fn main()
-  print(show(len(niri.workspaces)))
-end
-```
-
-```output
-0
-```
 
 Without `--fake niri=FILE` the state comes from the niri socket `$NIRI_SOCKET` (ADR 0029): its event stream, and actions
 on a connection of their own. Without the variable there is no backend (`W0002`): the sources are empty and actions do
@@ -1036,30 +965,16 @@ before the snapshot.
   `HEADLESS-1`, 1920 by 1080. `--snapshot DIR` writes `bar-OUTPUT.png` and `bar-OUTPUT.json` when the run ends.
 - A surface is rendered only when a binding in its tree changed or when it opens: an idle shell renders nothing.
 
-```kachel check
-import "kachel/shell"
-
-component Bar({output})
-  Text { text = output }
-end
-
-pub fn main()
-  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
-end
-```
+The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
+`kachel check examples/bar` is clean.
 
 ## Inspector (`kachel inspect`)
 
 A shell answers requests on a socket (SPEC 11.2, ADR 0031, ADR 0032), opened with its first surface at
-`$XDG_RUNTIME_DIR/kachel/PID.sock` (`/tmp/kachel-UID/` without it) or at `--inspect-socket`.
+`$XDG_RUNTIME_DIR/kachel/PID.sock` or at `--inspect-socket`.
 
-```sh
-kachel run --headless --inspect-socket s.sock --fake time=clock.json shell.kl &
-kachel inspect --socket s.sock tree
-kachel inspect --socket s.sock click surface=bar-DP-1 node=0/0/2
-kachel inspect --socket s.sock screenshot surface=bar-DP-1 --out bar.png
-kill %1
-```
+A session of the sample bar (`examples/bar`) is the golden `tests/golden/inspect/sample_bar`: its `cmd` starts the
+shell, its `steps` file runs the requests one per line.
 
 - `kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]`: without a socket the only
   one in the directory is used (`E0011` if none, `E0012` if several). A value is JSON, else a string.
