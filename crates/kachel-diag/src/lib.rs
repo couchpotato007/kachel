@@ -1,5 +1,7 @@
 //! Diagnostics: the shared error type, its code registry, and its JSON and text renderings.
 
+pub mod registry;
+
 use serde::Serialize;
 use std::ops::Range;
 
