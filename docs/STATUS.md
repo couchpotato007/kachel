@@ -47,8 +47,14 @@ Status: proposed (decided by Claude, for review).
 
 ## Next
 1. Review of the ADRs 0011–0017 by the user (`m1-language` is merged into `main`, 2026-12-19).
-2. M2 "First bar": spec issue #16, tickets #17–#32 (milestone `M2`). Frontier: #17 (rendering spike), #18 (units
-   and colors), #22 (`std/json`), #23 (`std/re`).
+2. M2 "First bar" (spec issue #16, milestone `M2`) on the integration branch `m2-first-bar` (from `m1-language`).
+   Done and closed: #17 rendering spike (ADR 0018), #18 units and colors (0019), #22 `std/json` (0020),
+   #23 `std/re` (0021), #19 components and `kachel render` (0022), #20 children and elements (0023), #21 state,
+   derived and bindings (0024, 0028), #24 event loop and `std/time` (0025), #25 `std/proc` (0026), #26
+   `kachel/niri` with fake (0027), #27 niri socket backend (0029), #28 surfaces and `--headless` (0030).
+   Open: #29 inspector, then #30 Wayland (automated test on headless sway, then the user's check on niri), #31 hot
+   reload, #32 completion (sample bar, LANGUAGE.md compressed below 1000 lines; it is ~1260 now).
+   All ADRs from 0018 on are proposed by Claude, for review.
 
 ## Open questions
 See `docs/SPEC.md` section 14.
