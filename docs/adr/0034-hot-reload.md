@@ -29,6 +29,8 @@ the reload in tests: the clock is held with `--inspect-socket`, and `time.advanc
    `derived` values are recomputed.
 7. **Inspector.** `reload.status` gives `{"generation", "pending", "ok", "diagnostics"}`; `tree` results carry
    `"generation"`. The reload runs after the loop has answered a request, so the answer that moves the clock is sent first.
+8. **Watch failures.** A directory that inotify cannot watch is reported once as W0008 ("hot reload cannot watch <dir>: <os
+   error>") and the scan goes on. A queue overflow (`IN_Q_OVERFLOW`) counts as a change, so the project is checked again.
 
 ## Deviations
 - The fake clock and the fake niri service start again with each generation, since the runtime is new. A run that reloads

@@ -2227,6 +2227,24 @@ Corrected: name an output of `niri.outputs`, or let `shell.each_output` choose t
     shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
 ",
     },
+    CodeInfo {
+        code: "W0008",
+        title: "hot reload cannot watch a directory",
+        explain: "\
+W0008: hot reload cannot watch a directory
+
+Hot reload watches the `.kl` files of the project directory and its subdirectories (ADR 0034). When inotify cannot watch a
+directory (it cannot be read, or the user's watch limit is reached), the warning names the directory and the cause, once
+for each directory. The run goes on, but a change in that directory is not seen, so it needs a restart. The exit code is
+not changed.
+
+Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
+
+    chmod 000 src/old
+
+Corrected: make the directory readable, or move it out of the project.
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

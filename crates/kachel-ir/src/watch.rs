@@ -2,6 +2,7 @@
 //! directory and its subdirectories, except those whose name starts with a dot (such as `.git`). It is a file descriptor
 //! that the event loop reads (`Runtime::watch_files`); reading never blocks.
 
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::fs;
 use std::io;
@@ -21,6 +22,8 @@ const EVENTS: u32 = libc::IN_MODIFY
 pub struct FileWatch {
     fd: OwnedFd,
     root: PathBuf,
+    /// The directories whose watch failed, which were reported (W0008) once each.
+    reported: HashSet<PathBuf>,
 }
 
 impl FileWatch {
@@ -36,6 +39,7 @@ impl FileWatch {
         let mut watch = FileWatch {
             fd,
             root: root.to_path_buf(),
+            reported: HashSet::new(),
         };
         watch.add_tree(root);
         Ok(watch)
@@ -46,14 +50,19 @@ impl FileWatch {
         self.fd.try_clone()
     }
 
-    /// Adds a watch to `dir` and to its subdirectories that are not hidden. A directory that cannot be read is skipped.
+    /// Adds a watch to `dir` and to its subdirectories that are not hidden. A directory that cannot be watched is reported
+    /// once (W0008) and the scan goes on; a directory that cannot be read is skipped.
     fn add_tree(&mut self, dir: &Path) {
         let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else {
             return;
         };
         // SAFETY: `path` is a valid C string for the call; the descriptor is ours.
-        unsafe {
-            libc::inotify_add_watch(self.fd.as_raw_fd(), path.as_ptr(), EVENTS);
+        let added = unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), path.as_ptr(), EVENTS) };
+        if added < 0 {
+            let err = io::Error::last_os_error();
+            if self.reported.insert(dir.to_path_buf()) {
+                eprintln!("warning[W0008]: hot reload cannot watch {}: {err}", dir.display());
+            }
         }
         let Ok(entries) = fs::read_dir(dir) else {
             return;
@@ -78,20 +87,7 @@ impl FileWatch {
             if n <= 0 {
                 break;
             }
-            let bytes = &buf[..n as usize];
-            let mut at = 0;
-            while at + 16 <= bytes.len() {
-                let mask = u32::from_ne_bytes(bytes[at + 4..at + 8].try_into().expect("four bytes"));
-                let len = u32::from_ne_bytes(bytes[at + 12..at + 16].try_into().expect("four bytes")) as usize;
-                let name = &bytes[at + 16..(at + 16 + len).min(bytes.len())];
-                let name = name.split(|b| *b == 0).next().unwrap_or(&[]);
-                let is_dir = mask & libc::IN_ISDIR != 0;
-                let structural = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO;
-                if name.ends_with(b".kl") || (is_dir && mask & structural != 0) {
-                    changed = true;
-                }
-                at += 16 + len;
-            }
+            changed |= is_change(&buf[..n as usize]);
         }
         if changed {
             let root = self.root.clone();
@@ -99,6 +95,26 @@ impl FileWatch {
         }
         changed
     }
+}
+
+/// Whether the inotify records in `bytes` are a change: a `.kl` file, a directory made or removed, or an overflow of the
+/// queue (events were lost, so the project is checked again).
+fn is_change(bytes: &[u8]) -> bool {
+    let structural = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO;
+    let mut changed = false;
+    let mut at = 0;
+    while at + 16 <= bytes.len() {
+        let mask = u32::from_ne_bytes(bytes[at + 4..at + 8].try_into().expect("four bytes"));
+        let len = u32::from_ne_bytes(bytes[at + 12..at + 16].try_into().expect("four bytes")) as usize;
+        let name = &bytes[at + 16..(at + 16 + len).min(bytes.len())];
+        let name = name.split(|b| *b == 0).next().unwrap_or(&[]);
+        let is_dir = mask & libc::IN_ISDIR != 0;
+        if name.ends_with(b".kl") || (is_dir && mask & structural != 0) || mask & libc::IN_Q_OVERFLOW != 0 {
+            changed = true;
+        }
+        at += 16 + len;
+    }
+    changed
 }
 
 impl AsFd for FileWatch {
@@ -137,6 +153,35 @@ mod tests {
 
         fs::write(dir.join("sub").join("main.kl"), "pub fn main() end").expect("a program file");
         assert!(changed_within_two_seconds(&mut watch), "a .kl file in a subdirectory is a change");
+        fs::remove_dir_all(&dir).expect("the test directory is removed");
+    }
+
+    #[test]
+    fn a_queue_overflow_counts_as_a_change() {
+        // One inotify record without a name: watch descriptor -1, the overflow mask, cookie 0, length 0.
+        let mut record = Vec::new();
+        record.extend_from_slice(&(-1i32).to_ne_bytes());
+        record.extend_from_slice(&libc::IN_Q_OVERFLOW.to_ne_bytes());
+        record.extend_from_slice(&0u32.to_ne_bytes());
+        record.extend_from_slice(&0u32.to_ne_bytes());
+        assert!(is_change(&record), "lost events mean the project is checked again");
+    }
+
+    #[test]
+    fn a_directory_that_cannot_be_watched_is_reported_once() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("kachel-watch-locked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let locked = dir.join("locked");
+        fs::create_dir_all(&locked).expect("a project directory");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("the directory is locked");
+        let mut watch = FileWatch::new(&dir).expect("inotify starts");
+        assert!(watch.reported.contains(&locked), "the locked directory is reported");
+        assert_eq!(watch.reported.len(), 1);
+        watch.add_tree(&dir);
+        assert_eq!(watch.reported.len(), 1, "a later scan does not report it again");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("the directory is unlocked");
         fs::remove_dir_all(&dir).expect("the test directory is removed");
     }
 }
