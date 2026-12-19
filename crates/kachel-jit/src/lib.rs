@@ -49,6 +49,8 @@ pub struct Compiled {
     inits: Vec<(usize, *const u8)>,
     /// The entry shim of each entry point, by function.
     shims: HashMap<FnId, *const u8>,
+    /// The test-only fault switch of `KACHEL_JIT_FAULT=print_plus_one` (see `runtime::JitCtx::plus_one`), read at compile time.
+    plus_one: bool,
 }
 
 impl Compiled {
@@ -61,6 +63,7 @@ impl Compiled {
             global_count: program.global_count,
             inits: product.inits,
             shims: product.shims,
+            plus_one: std::env::var("KACHEL_JIT_FAULT").is_ok_and(|fault| fault == "print_plus_one"),
         })
     }
 
@@ -74,6 +77,7 @@ impl Compiled {
             out,
             tables: &self.tables,
             pending: None,
+            plus_one: self.plus_one,
         };
         let ctx_ptr = &mut ctx as *mut JitCtx<'_> as *mut u8;
         let globals_ptr = ctx.globals;

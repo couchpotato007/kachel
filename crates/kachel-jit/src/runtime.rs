@@ -47,6 +47,10 @@ pub(crate) struct JitCtx<'a> {
     pub tables: &'a Tables,
     /// The panic that is pending while `panicking` is set.
     pub pending: Option<Panic>,
+    /// The test-only fault switch (`KACHEL_JIT_FAULT=print_plus_one`, read once by `Compiled::compile`): `print` of an int
+    /// writes the number plus one. It makes the JIT differ from the interpreter on purpose, so that the golden tests of
+    /// `--backend=both` (ADR 0040) can show a mismatch. Never set outside the test environment.
+    pub plus_one: bool,
 }
 
 impl JitCtx<'_> {
@@ -71,12 +75,12 @@ pub(crate) extern "C" fn kachel_jit_panic(ctx: *mut u8, site: u32) {
     // SAFETY: called by compiled code with the context of the running `Compiled::run`.
     let ctx = unsafe { context(ctx) };
     let site = &ctx.tables.sites[site as usize];
-    let span = site.span.clone();
+    let span = site.span;
     ctx.pending = Some(Panic {
         code: site.code,
         message: site.message.clone(),
         file: site.file.clone(),
-        span: span.clone(),
+        span,
         stack: vec![Frame {
             function: site.function.clone(),
             file: site.file.clone(),
@@ -95,12 +99,12 @@ pub(crate) extern "C" fn kachel_jit_push_frame(ctx: *mut u8, frame: u32) {
     if site.callee_intrinsic && panic.stack.len() == 1 {
         panic.stack.clear();
         panic.file = site.file.clone();
-        panic.span = site.span.clone();
+        panic.span = site.span;
     }
     panic.stack.push(Frame {
         function: site.function.clone(),
         file: site.file.clone(),
-        span: site.span.clone(),
+        span: site.span,
     });
 }
 
@@ -108,7 +112,9 @@ pub(crate) extern "C" fn kachel_jit_push_frame(ctx: *mut u8, frame: u32) {
 pub(crate) extern "C" fn kachel_jit_print_int(ctx: *mut u8, value: i64) {
     // SAFETY: as in `kachel_jit_panic`.
     let ctx = unsafe { context(ctx) };
-    let _ = writeln!(ctx.out, "{value}");
+    // The test-only fault switch (see `JitCtx::plus_one`) adds one to the printed number.
+    let shown = if ctx.plus_one { value.wrapping_add(1) } else { value };
+    let _ = writeln!(ctx.out, "{shown}");
 }
 
 /// `print` of a bool (0 or 1): `true` or `false` and a line break, as the interpreter writes it.

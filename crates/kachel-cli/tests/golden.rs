@@ -221,14 +221,16 @@ fn unsupported_list() -> Vec<String> {
         .collect()
 }
 
-/// Whether a case takes part in the JIT pass: it runs `run` or `test`, it has no `steps` file, and it names no backend
-/// itself (the cases that test the JIT's own diagnostics).
+/// Whether a case takes part in the JIT pass: it runs `run` or `test`, it has no `steps` file, it names no backend
+/// itself (the cases that test the JIT's own diagnostics), and it has no `env` file (the cases that set the JIT's
+/// test-only fault switch, which would make the JIT differ on purpose).
 fn has_jit_pass(dir: &Path) -> bool {
     let Ok(cmd) = fs::read_to_string(dir.join("cmd")) else {
         return false;
     };
     matches!(cmd.split_whitespace().next(), Some("run" | "test"))
         && !dir.join("steps").exists()
+        && !dir.join("env").exists()
         && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
 }
 

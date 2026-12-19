@@ -82,9 +82,8 @@ pub(crate) fn compile(program: &Program, entries: &[FnId]) -> Result<Product, Ji
     }
     let mut shim_ids: HashMap<FnId, FuncId> = HashMap::new();
     for &root in &roots {
-        if !shim_ids.contains_key(&root) {
-            let id = unit.shim(root)?;
-            shim_ids.insert(root, id);
+        if let std::collections::hash_map::Entry::Vacant(slot) = shim_ids.entry(root) {
+            slot.insert(unit.shim(root)?);
         }
     }
     unit.module
@@ -437,7 +436,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.unit.tables.frames.push(FrameSite {
             function: self.function.name.clone(),
             file: self.function.file.clone(),
-            span: e.span.clone(),
+            span: e.span,
             callee_intrinsic: callee.file.is_empty(),
         });
         let flags = MemFlagsData::trusted();
@@ -709,7 +708,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             message: message.to_string(),
             function: self.function.name.clone(),
             file: self.function.file.clone(),
-            span: span.clone(),
+            span: *span,
         });
         let site_id = self.b.ins().iconst(types::I32, i64::from(site));
         let panic = self.unit.module.declare_func_in_func(self.unit.panic_fn, self.b.func);
@@ -743,7 +742,7 @@ fn unsupported(what: String, file: &str, span: &Span) -> JitError {
     JitError::Unsupported {
         what,
         file: file.to_string(),
-        span: span.clone(),
+        span: *span,
     }
 }
 
