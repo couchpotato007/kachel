@@ -31,6 +31,7 @@ goes on. The shell needs the time as its first source, and agents need a clock t
    clock's (UTC if it names none) or else that of `TZ`. An invalid format gives `<invalid format>`, never a panic.
 7. **Actions.** `time.after(d, callback)` schedules the callback once as a handler, with `ROOT_OWNER`. Its panic is
    reported and aborts only that callback; the run goes on and ends with exit code 101. Calling it in a binding is E0510.
+   A timer cancelled after it was queued (by a re-armed debounce, say) does not run.
 8. **Async.** `Async[a] = Pending | Done(a)` is a prelude enum. No source of this milestone yields it; `std/proc`
    (later in M2) is the first one.
 9. **Diagnostics.** E0009 (a fake time file cannot be read or parsed), E0010 (no fake for a service, or a malformed

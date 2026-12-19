@@ -769,7 +769,10 @@ impl<'a> Runtime<'a> {
                 break;
             };
             if let Some(id) = id {
-                self.sched.borrow_mut().pending.remove(&id);
+                // A timer cancelled after it was queued (ADR 0025) does not run.
+                if self.sched.borrow_mut().pending.remove(&id).is_none() {
+                    continue;
+                }
             }
             match action {
                 Action::Tick { cell, interval } => self.tick(cell, interval),
@@ -989,6 +992,24 @@ mod tests {
         assert_eq!(fired.get(), 1, "due at 150 ms");
         runtime.advance(1_000).expect("a fake clock");
         assert_eq!(fired.get(), 1, "a debounced timer fires once");
+    }
+
+    #[test]
+    fn a_debounce_re_armed_after_its_timer_was_queued_runs_once() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, fake(0, 10_000)).expect("a runtime");
+        let fired = Rc::new(std::cell::Cell::new(0));
+        let counter = Rc::clone(&fired);
+        let callback: Rc<dyn Fn()> = Rc::new(move || counter.set(counter.get() + 1));
+        runtime.sched.borrow_mut().debounce("reload", 100, Rc::clone(&callback));
+        // The timer is due and waits in the queue of the batch; another handler of the batch re-arms the debounce.
+        assert!(runtime.sched.borrow_mut().pop_due(100));
+        runtime.sched.borrow_mut().debounce("reload", 100, Rc::clone(&callback));
+        runtime.handle_ready();
+        assert_eq!(fired.get(), 0, "the cancelled timer does not run");
+        runtime.advance(100).expect("a fake clock");
+        assert_eq!(fired.get(), 1, "the re-armed timer runs once, at 200 ms");
     }
 
     #[test]
