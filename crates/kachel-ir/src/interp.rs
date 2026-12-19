@@ -1683,7 +1683,7 @@ impl<'a> Machine<'a> {
     /// The value of a niri source now, from the service (ADR 0027).
     fn niri_value(&mut self, op: NiriOp) -> Value {
         let program = self.program;
-        self.sched.borrow_mut().niri.value(program, op)
+        self.sched.borrow_mut().niri_value(program, op)
     }
 
     /// A read of a niri source (ADR 0027): the cell of the source that the owner opened, which is opened now if it is not
@@ -1730,7 +1730,7 @@ impl<'a> Machine<'a> {
         if let Some(flow) = self.action_in_computation(name, span) {
             return Err(flow);
         }
-        let events = self.sched.borrow_mut().niri.act(action);
+        let events = self.sched.borrow_mut().niri_act(action);
         for event in events {
             self.sched.borrow_mut().schedule(0, Action::Niri(event));
         }

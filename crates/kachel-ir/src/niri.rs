@@ -1,7 +1,8 @@
-//! The niri service (SPEC 9.4, ADR 0027): the state of the compositor as its IPC event stream describes it, the values of its
-//! sources, and its actions. The state is niri's own `EventStreamState`, fed by `niri_ipc::Event`s, so that the real backend
-//! (ticket #27) and the fake one share the code that updates it. The fake backend (`--fake niri=FILE`) starts from a file
-//! and schedules its scripted events on the loop; its actions are applied the way niri applies them and recorded in a log.
+//! The niri service (SPEC 9.4, ADR 0027, ADR 0029): the state of the compositor as its IPC event stream describes it, the
+//! values of its sources, and its actions. The state is niri's own `EventStreamState`, fed by `niri_ipc::Event`s, so that the
+//! real backend and the fake one share the code that updates it. A backend (`Backend`) is where the events come from and
+//! where the actions go: the fake (`--fake niri=FILE`) starts from a file, schedules its scripted events on the loop and
+//! records its actions in a log; the socket backend (`niri_socket.rs`) talks to `$NIRI_SOCKET`.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -12,7 +13,9 @@ use kachel_std::NiriOp;
 use niri_ipc::state::{EventStreamState, EventStreamStatePart};
 use niri_ipc::{Action, Event, Output, Window, Workspace, WorkspaceReferenceArg};
 
+use crate::event::Sched;
 use crate::json::prelude_variant;
+use crate::niri_socket::SocketBackend;
 use crate::{Program, Value};
 
 /// The fake file of `--fake niri=FILE` (ADR 0027): niri's own JSON shapes. `outputs` is by name, as niri's `Outputs` reply.
@@ -48,30 +51,94 @@ pub fn parse_fake_niri(text: &str) -> Result<FakeFile, String> {
     serde_json::from_str(text).map_err(|e| format!("the fake niri file is not valid: {e}"))
 }
 
-/// The niri service of a run. Without a backend its sources are empty and its actions do nothing, with a warning (W0002).
+/// The answer of a request that a worker thread made to niri, posted to the loop (ADR 0029). The messages are complete.
+#[derive(Clone)]
+pub(crate) enum Answer {
+    Outputs(Result<BTreeMap<String, Output>, String>),
+    Action(Result<(), String>),
+}
+
+/// Where the events of the service come from and where its actions go (ADR 0029). The backend is called with the loop's
+/// state, and it schedules its own timers and sources on it.
+pub(crate) trait Backend {
+    /// Called once, before the first read or action of the service: a backend connects here.
+    fn start(&mut self, _sched: &mut Sched) {}
+    /// Whether a connection is open. A run that keeps the loop alive waits for the events of an open connection.
+    fn connected(&self) -> bool {
+        false
+    }
+    /// Makes an action. The fake applies it and returns the events niri reports for it; the socket sends it on a worker
+    /// thread, and its answer comes to the loop later.
+    fn act(&mut self, sched: &mut Sched, action: Action) -> Vec<Event>;
+    /// The workspaces changed, so the outputs may have too (niri has no event for them): asks for them again.
+    fn outputs_changed(&mut self, _sched: &mut Sched) {}
+    /// A retry that the backend scheduled after its backoff.
+    fn retry(&mut self, _sched: &mut Sched) {}
+    /// The connection ended.
+    fn lost(&mut self, _sched: &mut Sched) {}
+    /// An event that the service could not apply.
+    fn warn_ignored(&self, event: &Event) {
+        eprintln!("warning[W0006]: niri sent an event the service cannot apply: {event:?}");
+    }
+}
+
+/// The fake backend of `--fake niri=FILE`: its actions are applied the way niri applies them, and logged.
+pub(crate) struct FakeBackend {
+    /// The log of the actions, one JSON line per action.
+    pub log: Option<PathBuf>,
+}
+
+impl Backend for FakeBackend {
+    fn act(&mut self, sched: &mut Sched, action: Action) -> Vec<Event> {
+        self.record(&action);
+        match action {
+            Action::FocusWorkspace {
+                reference: WorkspaceReferenceArg::Id(id),
+            } if sched.niri.has_workspace(id) => vec![Event::WorkspaceActivated { id, focused: true }],
+            Action::FocusWindow { id } if sched.niri.has_window(id) => {
+                vec![Event::WindowFocusChanged { id: Some(id) }]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn warn_ignored(&self, event: &Event) {
+        eprintln!("warning[W0003]: the fake niri ignores an event it cannot apply: {event:?}");
+    }
+}
+
+impl FakeBackend {
+    /// Appends the action to the log of the fake, one JSON line per action.
+    fn record(&self, action: &Action) {
+        let Some(path) = &self.log else {
+            return;
+        };
+        let line = serde_json::to_string(action).expect("an action is JSON");
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| writeln!(file, "{line}"));
+        if let Err(e) = written {
+            eprintln!("error[E0513]: cannot write the fake log {}: {e}", path.display());
+        }
+    }
+}
+
+/// The state of the niri service of a run: its outputs, workspaces and windows.
 pub struct Niri {
     /// The outputs by name. niri reports them on request, not in the event stream, so they do not change with events.
     outputs: BTreeMap<String, Output>,
     /// The workspaces and windows, updated by the events of the stream.
     state: EventStreamState,
-    /// Whether there is a backend, and the log of its actions.
-    fake: Option<Option<PathBuf>>,
-    /// Whether the warning about a missing backend was printed.
-    warned: bool,
 }
 
 impl Niri {
-    /// The service of a run with the backend `fake` (none: the real one, which is not there yet). Returns the scripted
-    /// events, which the caller schedules on the loop.
-    pub fn new(fake: Option<FakeNiri>) -> (Niri, Vec<Scripted>) {
+    /// The service of a run. With `fake`, the state is the file's and the backend is the fake; without it the backend is
+    /// the socket (ADR 0029). Returns the scripted events, which the caller schedules on the loop, and the backend.
+    pub(crate) fn new(fake: Option<FakeNiri>) -> (Niri, Vec<Scripted>, Box<dyn Backend>) {
         let Some(FakeNiri { mut file, log }) = fake else {
-            let niri = Niri {
-                outputs: BTreeMap::new(),
-                state: EventStreamState::default(),
-                fake: None,
-                warned: false,
-            };
-            return (niri, Vec::new());
+            return (Niri::empty(), Vec::new(), Box::new(SocketBackend::from_env()));
         };
         let mut state = EventStreamState::default();
         state.workspaces.workspaces = file.workspaces.drain(..).map(|w| (w.id, w)).collect();
@@ -79,15 +146,35 @@ impl Niri {
         let niri = Niri {
             outputs: file.outputs,
             state,
-            fake: Some(log),
-            warned: false,
         };
-        (niri, std::mem::take(&mut file.events))
+        (niri, std::mem::take(&mut file.events), Box::new(FakeBackend { log }))
+    }
+
+    /// A service with no state: the state of a run before its backend is set.
+    pub(crate) fn empty() -> Niri {
+        Niri {
+            outputs: BTreeMap::new(),
+            state: EventStreamState::default(),
+        }
+    }
+
+    /// Whether the workspace `id` is known.
+    pub(crate) fn has_workspace(&self, id: u64) -> bool {
+        self.state.workspaces.workspaces.contains_key(&id)
+    }
+
+    /// Whether the window `id` is known.
+    pub(crate) fn has_window(&self, id: u64) -> bool {
+        self.state.windows.windows.contains_key(&id)
+    }
+
+    /// Replaces the outputs, as niri's `Outputs` reply gives them.
+    pub(crate) fn set_outputs(&mut self, outputs: BTreeMap<String, Output>) {
+        self.outputs = outputs;
     }
 
     /// The value of a source now (SPEC 9.2): the list of records, or the focused window as an `Option`.
     pub fn value(&mut self, program: &Program, op: NiriOp) -> Value {
-        self.warn_if_no_backend();
         match op {
             NiriOp::Outputs => list(self.outputs.iter().filter_map(|(name, o)| output_value(name, o))),
             NiriOp::Workspaces => {
@@ -108,30 +195,11 @@ impl Niri {
         }
     }
 
-    /// An action of a call (ADR 0027). It is recorded in the log, and applied the way niri applies it: the events that niri
-    /// reports for it are returned, and the loop delivers them. An action for an unknown id reports nothing.
-    pub fn act(&mut self, action: Action) -> Vec<Event> {
-        if self.fake.is_none() {
-            self.warn_if_no_backend();
-            return Vec::new();
-        }
-        self.record(&action);
-        match action {
-            Action::FocusWorkspace {
-                reference: WorkspaceReferenceArg::Id(id),
-            } if self.state.workspaces.workspaces.contains_key(&id) => vec![Event::WorkspaceActivated { id, focused: true }],
-            Action::FocusWindow { id } if self.state.windows.windows.contains_key(&id) => {
-                vec![Event::WindowFocusChanged { id: Some(id) }]
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    /// Applies an event of the stream to the state. Returns false, with the warning W0003, for an event the fake cannot
-    /// apply: one that names a workspace or window it does not know, or one it does not model (keyboard layouts, casts).
-    pub fn apply(&mut self, event: Event) -> bool {
+    /// Applies an event of the stream to the state. Returns false for an event the state cannot take: niri's state panics
+    /// on some events that name what it does not hold (and keeps no keyboard layouts or casts here), so those are refused
+    /// and the caller warns.
+    pub(crate) fn apply(&mut self, event: Event) -> bool {
         if !self.can_apply(&event) {
-            eprintln!("warning[W0003]: the fake niri ignores an event it cannot apply: {event:?}");
             return false;
         }
         // The event is not handled by any part of the state only for the kinds the state does not keep (config, overview).
@@ -139,7 +207,7 @@ impl Niri {
         true
     }
 
-    /// Whether `apply` can take the event: niri's state panics on some events that name what it does not hold.
+    /// Whether `apply` can take the event.
     fn can_apply(&self, event: &Event) -> bool {
         let workspace = |id: &u64| self.state.workspaces.workspaces.contains_key(id);
         let window = |id: &u64| self.state.windows.windows.contains_key(id);
@@ -150,29 +218,6 @@ impl Niri {
             Event::WindowLayoutsChanged { changes } => changes.iter().all(|(id, _)| window(id)),
             Event::KeyboardLayoutSwitched { .. } | Event::CastStopped { .. } => false,
             _ => true,
-        }
-    }
-
-    fn warn_if_no_backend(&mut self) {
-        if self.fake.is_none() && !self.warned {
-            self.warned = true;
-            eprintln!("warning[W0002]: the service `niri` has no backend: its sources are empty and its actions do nothing");
-        }
-    }
-
-    /// Appends the action to the log of the fake, one JSON line per action.
-    fn record(&self, action: &Action) {
-        let Some(Some(path)) = &self.fake else {
-            return;
-        };
-        let line = serde_json::to_string(action).expect("an action is JSON");
-        let written = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .and_then(|mut file| writeln!(file, "{line}"));
-        if let Err(e) = written {
-            eprintln!("error[E0513]: cannot write the fake log {}: {e}", path.display());
         }
     }
 }

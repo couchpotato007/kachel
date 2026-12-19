@@ -54,9 +54,19 @@ fn run_case(dir: &Path) -> Actual {
     let cmd = fs::read_to_string(dir.join("cmd"))
         .unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
     let args: Vec<&str> = cmd.split_whitespace().collect();
-    let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
-        .args(&args)
-        .current_dir(dir)
+    // A case never reaches the niri of the developer's session: without a socket the niri service has no backend (W0002).
+    // A case may name its own variables in an `env` file, one `NAME=VALUE` per line (for example a socket that does not exist).
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kachel"));
+    command.args(&args).env_remove("NIRI_SOCKET").current_dir(dir);
+    if let Ok(env) = fs::read_to_string(dir.join("env")) {
+        for line in env.lines().filter(|line| !line.trim().is_empty()) {
+            let (name, value) = line
+                .split_once('=')
+                .unwrap_or_else(|| panic!("a line of {} is not NAME=VALUE: {line}", dir.join("env").display()));
+            command.env(name, value);
+        }
+    }
+    let output = command
         .output()
         .expect("kachel runs");
     Actual {

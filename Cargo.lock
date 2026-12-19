@@ -386,6 +386,7 @@ dependencies = [
  "kachel-sema",
  "kachel-syntax",
  "kachel-ui",
+ "niri-ipc",
  "serde",
  "serde_json",
 ]

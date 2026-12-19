@@ -5,6 +5,7 @@ mod interp;
 mod json;
 mod lower;
 mod niri;
+mod niri_socket;
 mod proc;
 mod re;
 pub mod signal;

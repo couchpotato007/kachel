@@ -2009,16 +2009,16 @@ Corrected:
         explain: "\
 W0002: the service `niri` has no backend
 
-A built-in service runs against its real backend, or against its fake when one is given (`--fake niri=FILE`). Until the
-real niri backend exists (ticket #27), a run without the fake has no windows, workspaces or outputs: its sources are
-empty lists and `None`, and its actions do nothing. The warning is printed once, on the first read or action. The
-program still runs, and the exit code is not changed.
+A built-in service runs against its real backend, or against its fake when one is given (`--fake niri=FILE`). The real
+niri backend reads `$NIRI_SOCKET`; when that variable is not set (the program does not run in a niri session), there is no
+backend: the sources are empty lists and `None`, and the actions do nothing. Nothing is retried. The warning is printed
+once, on the first read or action. The program still runs, and the exit code is not changed.
 
-Wrong: the program reads `niri.workspaces` without `--fake niri=FILE`.
+Wrong: the program reads `niri.workspaces` outside a niri session.
 
     kachel run main.kl
 
-Corrected: give the fake of the service.
+Corrected: run it in a niri session, or give the fake of the service.
 
     kachel run --fake niri=workspaces.json main.kl
 ",
@@ -2040,6 +2040,57 @@ Wrong: the event switches to workspace 99, which the file does not list.
 Corrected: name a workspace of the file.
 
     {\"after_ms\": 500, \"event\": {\"WorkspaceActivated\": {\"id\": 2, \"focused\": true}}}
+",
+    },
+    CodeInfo {
+        code: "W0004",
+        title: "niri cannot be reached",
+        explain: "\
+W0004: niri cannot be reached, or its connection ends
+
+The socket backend of `kachel/niri` reads `$NIRI_SOCKET`. When the socket cannot be connected, the event stream does not
+start, or the connection ends, the warning names the cause and the socket, once for each outage. The service keeps the
+state it had, and the connection is retried after 1s, doubling up to 30s; the first connection that works ends the
+outage. The warning is also printed when the outputs cannot be read. The run goes on, and the exit code is not changed.
+
+Wrong: `NIRI_SOCKET` names a socket that no compositor listens on.
+
+    NIRI_SOCKET=/run/user/1000/niri.missing.sock kachel run main.kl
+
+Corrected: start the program in a niri session, where `NIRI_SOCKET` names the socket of the running niri.
+",
+    },
+    CodeInfo {
+        code: "W0005",
+        title: "niri did not take an action",
+        explain: "\
+W0005: niri did not take an action
+
+An action of `kachel/niri` (`focus_workspace`, `focus_window`) is sent to niri on a connection of its own. When niri
+refuses it (for example, the id names no workspace) or the connection fails, the warning names niri's message. The run
+goes on, and the action is not retried.
+
+Wrong: the program focuses workspace 99 when niri has no such workspace.
+
+    niri.focus_workspace(99)
+
+Corrected: focus an id that niri reports in `niri.workspaces`.
+",
+    },
+    CodeInfo {
+        code: "W0006",
+        title: "niri sent a line the service does not use",
+        explain: "\
+W0006: niri sent a line the service does not use
+
+The event stream of niri is read as JSON, one event per line. A line that is not an event of niri-ipc, or an event the
+service cannot apply (it names a workspace or window it does not hold, or a keyboard layout or cast), is skipped with this
+warning, and the state is kept. The run goes on, and the exit code is not changed. It usually means that niri and its
+`niri-ipc` crate have different versions. The warning is printed as `warning[W0006]: niri sent ...`, then the event or the line.
+
+Wrong: niri sends an event that names a window the service has not seen (the stream was cut before it).
+
+Corrected: nothing to do; the state of the next event that names known ids is applied as usual.
 ",
     },
 ];

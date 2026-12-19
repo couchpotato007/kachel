@@ -19,8 +19,10 @@ use calloop::{EventLoop, LoopHandle, RegistrationToken};
 use chrono_tz::Tz;
 use kachel_diag::Span;
 
+use kachel_std::NiriOp;
+
 use crate::interp::{shorten_overflow, Panic, Session, ROOT_OWNER};
-use crate::niri::{FakeNiri, Niri};
+use crate::niri::{Answer, Backend, FakeNiri, Niri};
 use crate::proc::{self as process, Event as ProcEvent, Spec};
 use crate::signal::NodeId;
 use crate::{time, FnId, Program, Value};
@@ -82,8 +84,15 @@ pub(crate) enum Action {
     Restart { proc: u64 },
     /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
     Proc { proc: u64, event: ProcEvent },
-    /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027).
+    /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027), or
+    /// one read from the niri socket (ADR 0029).
     Niri(niri_ipc::Event),
+    /// The socket backend of niri retries its connection after its backoff (ADR 0029).
+    NiriRetry,
+    /// The event stream of the socket backend ended (ADR 0029).
+    NiriLost,
+    /// The answer of a request to niri, posted by its worker thread (ADR 0029).
+    NiriAnswer(Answer),
 }
 
 /// An open process (SPEC 9.3): a one-shot `run` source, an action with a callback, or a `lines` source. `child` is the pid
@@ -127,7 +136,7 @@ fn kill(pid: u32) {
 }
 
 /// The events that are due, in order (see `Sched::queue`).
-type Queue = VecDeque<(Option<u64>, Action)>;
+pub(crate) type Queue = VecDeque<(Option<u64>, Action)>;
 
 /// A timer that is scheduled and not yet handled: its action, and its calloop token (real time only).
 struct Pending {
@@ -140,10 +149,10 @@ pub(crate) struct Sched {
     fake: Option<Fake>,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
     now: i64,
-    handle: LoopHandle<'static, ()>,
+    pub(crate) handle: LoopHandle<'static, ()>,
     /// The events that are due, in order: the id of a timer (None for a process event), and the action. Filled by the
     /// calloop callbacks (real time), by the fake clock, and by the channel of the processes.
-    queue: Rc<RefCell<Queue>>,
+    pub(crate) queue: Rc<RefCell<Queue>>,
     pending: HashMap<u64, Pending>,
     /// The fake timers by (due, id), earliest first. Stale entries (cancelled timers) are skipped when they reach the top.
     heap: BinaryHeap<Reverse<(i64, u64)>>,
@@ -153,8 +162,18 @@ pub(crate) struct Sched {
     next_proc: u64,
     /// The channel the worker threads post their events to.
     tx: Sender<(u64, ProcEvent)>,
-    /// The niri service of the run (ADR 0027).
+    /// The niri service of the run: its state (ADR 0027).
     pub(crate) niri: Niri,
+    /// The backend of the niri service, set by the runtime. It is taken out while it runs (see `with_backend`).
+    niri_backend: Option<Box<dyn Backend>>,
+    /// Whether the service has been started, which its backend does before the first read or action.
+    niri_started: bool,
+    /// The requests to niri whose answer has not come yet (ADR 0029). The loop waits for them.
+    pub(crate) niri_inflight: usize,
+    /// The channel the worker threads of niri post their answers to.
+    pub(crate) reply: Sender<Answer>,
+    /// Whether a connected niri keeps the loop waiting, as a running child does (`kachel run`, not `render --advance`).
+    keep_niri: bool,
 }
 
 impl Sched {
@@ -176,6 +195,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the processes");
+        let (reply, answers) = channel::channel::<Answer>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answers, move |event, _, _| {
+                if let channel::Event::Msg(answer) = event {
+                    posted.borrow_mut().push_back((None, Action::NiriAnswer(answer)));
+                }
+            })
+            .expect("the event loop accepts the channel of niri");
         Sched {
             fake,
             now,
@@ -187,8 +215,47 @@ impl Sched {
             procs: HashMap::new(),
             next_proc: 0,
             tx,
-            niri: Niri::new(None).0,
+            niri: Niri::empty(),
+            niri_backend: None,
+            niri_started: false,
+            niri_inflight: 0,
+            reply,
+            keep_niri: false,
         }
+    }
+
+    /// Runs `f` with the backend of niri and the loop's state. The backend is taken out meanwhile, so it cannot be reached
+    /// from `f` through the service.
+    pub(crate) fn with_backend<R>(&mut self, f: impl FnOnce(&mut dyn Backend, &mut Sched) -> R) -> R {
+        let mut backend = self.niri_backend.take().expect("the niri backend is not in use");
+        let result = f(backend.as_mut(), self);
+        self.niri_backend = Some(backend);
+        result
+    }
+
+    /// Starts the niri backend, once, before its first read or action (ADR 0029).
+    fn niri_start(&mut self) {
+        if !self.niri_started {
+            self.niri_started = true;
+            self.with_backend(|backend, sched| backend.start(sched));
+        }
+    }
+
+    /// The value of a niri source now (ADR 0027).
+    pub(crate) fn niri_value(&mut self, program: &Program, op: NiriOp) -> Value {
+        self.niri_start();
+        self.niri.value(program, op)
+    }
+
+    /// Makes a niri action. The events that the fake reports for it come back; the socket reports none (ADR 0029).
+    pub(crate) fn niri_act(&mut self, action: niri_ipc::Action) -> Vec<niri_ipc::Event> {
+        self.niri_start();
+        self.with_backend(|backend, sched| backend.act(sched, action))
+    }
+
+    /// Whether the niri backend has an open connection.
+    fn niri_connected(&self) -> bool {
+        self.niri_backend.as_ref().is_some_and(|backend| backend.connected())
     }
 
     /// The current time in ms: the virtual time of a fake clock, else the real time.
@@ -257,14 +324,17 @@ impl Sched {
         self.pending.len()
     }
 
-    /// Whether nothing is pending: no timer, no event waiting to be handled, and no child running.
+    /// Whether nothing is pending: no timer, no event waiting to be handled, and no child or request running.
     fn idle(&self) -> bool {
         self.pending.is_empty() && self.queue.borrow().is_empty() && !self.busy()
     }
 
-    /// Whether a child is running: its events are still to come, so the loop waits for them.
+    /// Whether a child is running or a request to niri is unanswered: their events are still to come, so the loop waits
+    /// for them. A connected niri counts too while the run is kept alive (ADR 0029).
     fn busy(&self) -> bool {
         self.procs.values().any(|p| p.child.is_some())
+            || self.niri_inflight > 0
+            || (self.keep_niri && self.niri_connected())
     }
 
     /// Opens a process of `kind` for `spec` and starts it now. Returns its id.
@@ -403,8 +473,9 @@ impl<'a> Runtime<'a> {
     ) -> Result<Self, Panic> {
         let events = EventLoop::try_new().expect("the event loop starts");
         let mut sched = Sched::new(clock, events.handle());
-        let (niri, scripted) = Niri::new(fake);
+        let (niri, scripted, backend) = Niri::new(fake);
         sched.niri = niri;
+        sched.niri_backend = Some(backend);
         for event in scripted {
             sched.schedule(event.after_ms, Action::Niri(event.event));
         }
@@ -456,6 +527,8 @@ impl<'a> Runtime<'a> {
     /// The panics of the callbacks are returned in order, and the other callbacks still run.
     pub fn run_main(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
         self.session.call(ROOT_OWNER, main, Vec::new()).map_err(shorten_overflow)?;
+        // A connected niri keeps a run alive, as a shell is kept alive by its sources (ADR 0029).
+        self.sched.borrow_mut().keep_niri = true;
         self.run_loop();
         Ok(std::mem::take(&mut self.panics))
     }
@@ -522,15 +595,47 @@ impl<'a> Runtime<'a> {
                 Action::Restart { proc } => self.sched.borrow_mut().launch(proc),
                 Action::Proc { proc, event } => self.proc_event(proc, event),
                 Action::Niri(event) => self.niri_event(event),
+                Action::NiriRetry => {
+                    self.sched.borrow_mut().with_backend(|backend, sched| backend.retry(sched));
+                    self.session.refresh_niri();
+                }
+                Action::NiriLost => {
+                    self.sched.borrow_mut().with_backend(|backend, sched| backend.lost(sched));
+                }
+                Action::NiriAnswer(answer) => self.niri_answer(answer),
             }
         }
     }
 
-    /// An event of the niri service (ADR 0027): applied to its state, and the sources that read it are written again.
+    /// An event of the niri service (ADR 0027): applied to its state, and the sources that read it are written again. The
+    /// workspaces changing means the outputs may have too, so the socket asks for them (ADR 0029).
     fn niri_event(&mut self, event: niri_ipc::Event) {
-        let applied = self.sched.borrow_mut().niri.apply(event);
-        if applied {
-            self.session.refresh_niri();
+        let mut sched = self.sched.borrow_mut();
+        if !sched.niri.apply(event.clone()) {
+            sched.with_backend(|backend, _| backend.warn_ignored(&event));
+            return;
+        }
+        if matches!(event, niri_ipc::Event::WorkspacesChanged { .. }) {
+            sched.with_backend(|backend, sched| backend.outputs_changed(sched));
+        }
+        drop(sched);
+        self.session.refresh_niri();
+    }
+
+    /// The answer of a request to niri (ADR 0029): the outputs are kept, and a failed action is reported (W0004, W0005).
+    fn niri_answer(&mut self, answer: Answer) {
+        {
+            let mut sched = self.sched.borrow_mut();
+            sched.niri_inflight = sched.niri_inflight.saturating_sub(1);
+        }
+        match answer {
+            Answer::Outputs(Ok(outputs)) => {
+                self.sched.borrow_mut().niri.set_outputs(outputs);
+                self.session.refresh_niri();
+            }
+            Answer::Outputs(Err(message)) => eprintln!("warning[W0004]: niri: {message}"),
+            Answer::Action(Ok(())) => {}
+            Answer::Action(Err(message)) => eprintln!("warning[W0005]: niri: {message}"),
         }
     }
 
