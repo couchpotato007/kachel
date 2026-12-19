@@ -1041,3 +1041,133 @@ test "doubles two"
   assert(double(2) == 4)
 end
 ```
+
+## Standard library
+
+Import a package with `import "std/NAME"` and call its functions as `NAME.f(...)`. Built-ins need no import. Each
+function takes its subject first, so `xs |> array.map(f)` works. Indexes and lengths of strings count Unicode
+scalar values. The signatures below are the ones the compiler checks; `where` names the constraint of a type variable.
+
+```text
+built-ins
+  sort(xs: [a]): [a] where ord a
+  min(a: a, b: a): a where ord a
+  max(a: a, b: a): a where ord a
+
+std/str
+  len(s: string): int
+  is_empty(s: string): bool
+  contains(s: string, sub: string): bool
+  starts_with(s: string, prefix: string): bool
+  ends_with(s: string, suffix: string): bool
+  find(s: string, sub: string): Option[int]
+  slice(s: string, start: int, end: int): string
+  split(s: string, sep: string): [string]
+  lines(s: string): [string]
+  join(parts: [string], sep: string): string
+  trim(s: string): string
+  trim_start(s: string): string
+  trim_end(s: string): string
+  upper(s: string): string
+  lower(s: string): string
+  replace(s: string, from: string, to: string): string
+  repeat(s: string, n: int): string
+  chars(s: string): [string]
+  parse_int(s: string): Option[int]
+  parse_float(s: string): Option[float]
+
+std/math
+  pi: float
+  e: float
+  inf: float
+  nan: float
+  sqrt(x: float): float
+  pow(x: float, y: float): float
+  floor(x: float): float
+  ceil(x: float): float
+  round(x: float): float
+  trunc(x: float): float
+  fabs(x: float): float
+  sin(x: float): float
+  cos(x: float): float
+  tan(x: float): float
+  exp(x: float): float
+  ln(x: float): float
+  log10(x: float): float
+  atan2(y: float, x: float): float
+  abs(x: int): int
+  clamp(x: a, lo: a, hi: a): a where ord a
+  is_nan(x: float): bool
+  is_finite(x: float): bool
+  wrapping_add(a: int, b: int): int
+  wrapping_sub(a: int, b: int): int
+  wrapping_mul(a: int, b: int): int
+
+std/array
+  get(xs: [a], i: int): Option[a]
+  set(xs: [a], i: int, v: a): [a]
+  insert(xs: [a], i: int, v: a): [a]
+  remove(xs: [a], i: int): [a]
+  repeat(v: a, n: int): [a]
+  map(xs: [a], f: fn(a) -> b): [b]
+  filter(xs: [a], pred: fn(a) -> bool): [a]
+  fold(xs: [a], init: b, f: fn(b, a) -> b): b
+  find(xs: [a], pred: fn(a) -> bool): Option[a]
+  any(xs: [a], pred: fn(a) -> bool): bool
+  all(xs: [a], pred: fn(a) -> bool): bool
+  contains(xs: [a], x: a): bool where eq a
+  index_of(xs: [a], x: a): Option[int] where eq a
+  first(xs: [a]): Option[a]
+  last(xs: [a]): Option[a]
+  reverse(xs: [a]): [a]
+  concat(xs: [a], ys: [a]): [a]
+  slice(xs: [a], start: int, end: int): [a]
+  take(xs: [a], n: int): [a]
+  drop(xs: [a], n: int): [a]
+  enumerate(xs: [a]): [(int, a)]
+  zip(xs: [a], ys: [b]): [(a, b)]
+  sort_by(xs: [a], less: fn(a, a) -> bool): [a]
+  min(xs: [a]): Option[a] where ord a
+  max(xs: [a]): Option[a] where ord a
+  sum(xs: [int]): int
+  sum_float(xs: [float]): float
+
+std/map
+  new(): Map[k, v] where hash k
+  from(pairs: [(k, v)]): Map[k, v] where hash k
+  get(m: Map[k, v], key: k): Option[v] where hash k
+  get_or(m: Map[k, v], key: k, default: v): v where hash k
+  has(m: Map[k, v], key: k): bool where hash k
+  insert(m: Map[k, v], key: k, value: v): Map[k, v] where hash k
+  remove(m: Map[k, v], key: k): Map[k, v] where hash k
+  update(m: Map[k, v], key: k, f: fn(Option[v]) -> v): Map[k, v] where hash k
+  len(m: Map[k, v]): int where hash k
+  keys(m: Map[k, v]): [k] where hash k
+  values(m: Map[k, v]): [v] where hash k
+  entries(m: Map[k, v]): [(k, v)] where hash k
+
+std/option
+  is_some(o: Option[a]): bool
+  is_none(o: Option[a]): bool
+  unwrap(o: Option[a]): a
+  unwrap_or(o: Option[a], default: a): a
+  map(o: Option[a], f: fn(a) -> b): Option[b]
+  and_then(o: Option[a], f: fn(a) -> Option[b]): Option[b]
+  or_else(o: Option[a], other: Option[a]): Option[a]
+  to_result(o: Option[a], err: e): Result[a, e]
+
+std/result
+  is_ok(r: Result[a, e]): bool
+  is_err(r: Result[a, e]): bool
+  unwrap(r: Result[a, e]): a
+  unwrap_or(r: Result[a, e], default: a): a
+  map(r: Result[a, e], f: fn(a) -> b): Result[b, e]
+  map_err(r: Result[a, e], f: fn(e) -> g): Result[a, g]
+  and_then(r: Result[a, e], f: fn(a) -> Result[b, e]): Result[b, e]
+  ok(r: Result[a, e]): Option[a]
+  err(r: Result[a, e]): Option[e]
+```
+
+Panics: `slice` of `std/str` and `std/array` (E0503) for a range out of bounds or `start > end`; `unwrap` of an
+`Option` or `Result` (E0505, `unwrap on None`, `unwrap on Err(...)`); `abs` of the smallest int (E0501). Wrapping
+functions never panic. `or_else` is named so because `or` is a keyword.

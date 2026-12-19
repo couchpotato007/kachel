@@ -184,7 +184,7 @@ fn norm(p) math.sqrt(p.x * p.x + p.y * p.y) end     -- inferred: fn({x: float, y
 
 pub fn main()
   let shapes = [Circle(1.0), Rect(2.0, 3.0)]
-  let total = shapes |> array.map(area) |> array.sum
+  let total = shapes |> array.map(area) |> array.sum_float
   print("total = {total}, norm = {norm({x = 3.0, y = 4.0, label = "p"})}")
 end
 
