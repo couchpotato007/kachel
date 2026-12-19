@@ -1,0 +1,508 @@
+# Kachel specification
+
+Language **Kachel**, source files `.kl`, one binary `kachel`.
+
+Status: draft, 2026-12-19, rewritten after a review of every decision with the user. Sections marked **normative for
+M1** or **normative for M2** are precise enough to implement. Sections marked **provisional** record the direction and
+the decisions made so far; they are reviewed with the user before their milestone starts. Small details that Claude
+fixed while writing this text are listed in `docs/STATUS.md` for review.
+
+## 1. Purpose
+
+A small, statically typed language with Lua-like syntax, Hindley-Milner type inference and native speed, built for one
+domain: **desktop shells for Wayland tiling compositors**, starting with **niri**. The target is a full shell on the
+level of Noctalia or Dux Modular Shell (bar, launcher, notifications, control center, lock screen, settings), plus the
+**monitor management** those shells do not offer (ADR 0001).
+
+Guiding principles:
+
+1. **The language stays minimal.** It brings what a shell needs built in (Odin's approach) so that users never need to
+   build their own abstractions: no type classes, no operator overloading, no macros, no FFI. The effort goes into
+   **services**: good, typed connections to niri, D-Bus services, PipeWire, CLI tools and the rest of the system.
+2. **Agent-first.** Most code is written by agents. Compiler, renderer and running shell can be inspected, queried and
+   driven by an agent: JSON output, stable diagnostic codes with explanations, headless rendering, live inspection,
+   fake services (ADR 0010).
+3. **Fast.** Native code via Cranelift (later), unboxed values, monomorphization. A shell idles at 0 % CPU and a few MB
+   of memory and redraws only what changed.
+4. **One language** for shell, widgets, configuration, plugins and user-written services. Only the built-in services
+   and the runtime are written in Rust.
+
+Non-goals: Lua compatibility (only the look of the syntax is borrowed), general application development, platforms
+other than Linux and Wayland, a package ecosystem, calling C.
+
+## 2. Plan and pipeline
+
+The project is built as a **vertical slice** (ADR 0003): every milestone runs end to end, and later milestones widen
+and deepen it. Execution starts with an interpreter; the Cranelift JIT replaces it as the production backend once the
+semantics and the first bar are stable. There is no AOT compilation.
+
+```
+source ──lex/parse──▶ AST (spans) ──resolve──▶ resolved AST ──infer──▶ typed AST ──lower──▶ typed IR
+       ──▶ interpreter                                   (M1: the only backend; later: test oracle)
+       ──▶ monomorphize ──▶ mono IR ──closure convert, insert RC──▶ low IR ──▶ Cranelift JIT   (later)
+```
+
+The front end (parse, resolve, infer) is a library with a query API (section 11). Every stage reports errors as
+`Diagnostic` values and recovers, so one run reports all errors of a package.
+
+## 3. Lexical structure (normative for M1)
+
+- Source is UTF-8. Newlines are whitespace; statements need no separator; `;` is optional.
+- Comments: `-- line`. Doc comments: `---` lines directly above a declaration. There are no block comments.
+- Identifiers: `[A-Za-z_][A-Za-z0-9_]*`. Convention: values and functions `snake_case`; types, enum variants and
+  components `PascalCase`; type variables lowercase (`a`, `item`).
+- Keywords: `let var fn return if then elseif else end while for in do break continue match with type enum pub local
+  import as and or not true false try test where`. Added in M2: `component state derived key`.
+- Constraint names (`num eq ord hash show serde`) are only special after `where`.
+- Literals:
+  - `int`: `42`, `1_000`, `0xff`, `0b1010`
+  - `float`: `1.0`, `1e-3`, `2.5e10`. A float literal has a `.` followed by a digit, or an exponent; `1.` is an error.
+  - `string`: `"..."` with escapes `\n \t \\ \" \{ \u{1F600}` and interpolation `"x = {expr}"`; `\{` is a literal
+    brace. Strings do not span lines; `\n` is the way to write a newline.
+  - M2: `8px`, `1.5px` (`Length`), `200ms`, `2s` (`Duration`), `#rrggbb` and `#rrggbbaa` (`Color`). A unit suffix
+    follows the number without a space.
+- Operators and punctuation: `+ - * / % ..` `== != < <= > >=` `=` `+= -= *= /=` `|>` `=>` `->` `.` `,` `:` `|`
+  `( ) [ ] { }`.
+
+## 4. Syntax (normative for M1; elements and components normative for M2)
+
+The grammar is expression-oriented: blocks, `if` and `match` are expressions; a block's value is its last expression,
+or `()` if it ends in a statement.
+
+```
+file      = item*
+item      = [vis] (let | fn_decl | type_decl | enum_decl | component) | import | test
+vis       = "pub" | "local"                       -- default: visible in the package (section 5)
+import    = "import" STRING ["as" IDENT]          -- import "std/str"   or   import "std/str" as s
+test      = "test" STRING block "end"
+
+let       = "let" pattern [":" type] "=" expr
+var       = "var" IDENT [":" type] "=" expr       -- only inside function and component bodies
+fn_decl   = "fn" IDENT "(" params ")" [":" type] [where] block "end"
+params    = [param ("," param)*]
+param     = IDENT [":" type]
+where     = "where" constraint ("," constraint)*
+constraint = CONSTRAINT_NAME IDENT_lower          -- where num a, eq b
+
+block     = stmt*
+stmt      = let | var | assign | expr | "return" [expr] | "break" | "continue"
+assign    = place ("=" | "+=" | "-=" | "*=" | "/=") expr   -- place: a var, or xs[i] / r.f below a var
+
+expr      = pipe_expr
+pipe_expr = or_expr ("|>" or_expr)*               -- lowest precedence, left-assoc
+or_expr   = and_expr ("or" and_expr)*
+and_expr  = cmp_expr ("and" cmp_expr)*
+cmp_expr  = cat_expr [("==" | "!=" | "<" | "<=" | ">" | ">=") cat_expr]   -- non-associative
+cat_expr  = add_expr [".." cat_expr]              -- string concatenation, right-assoc
+add_expr  = mul_expr (("+" | "-") mul_expr)*
+mul_expr  = unary (("*" | "/" | "%") unary)*
+unary     = ("-" | "not" | "try") unary | postfix
+postfix   = primary ( "(" args ")" | "[" expr "]" | "." IDENT )*
+args      = [expr ("," expr)* [","]]
+primary   = literal | IDENT | "(" expr ")" | tuple | array | record | record_update | lambda
+          | if | match | while | for | "do" block "end" | element
+
+tuple     = "(" ")" | "(" expr "," expr ("," expr)* [","] ")"   -- () is unit; no 1-tuples
+array     = "[" [expr ("," expr)* [","]] "]"
+record    = "{" [field ("," field)* [","]] "}"
+field     = IDENT "=" expr | IDENT                -- {x} is short for {x = x}
+record_update = "{" expr "with" field ("," field)* "}"
+lambda    = "fn" "(" params ")" [":" type] block "end"     -- the only lambda form
+if        = "if" expr "then" block ("elseif" expr "then" block)* ["else" block] "end"
+match     = "match" expr arm+ "end"
+arm       = pattern ["if" expr] "=>" expr         -- one expression; use do ... end for more
+while     = "while" expr "do" block "end"
+for       = "for" pattern "in" expr "do" block "end"
+
+pattern   = "_" | IDENT | literal | "(" pattern "," pattern ("," pattern)* ")"
+          | "{" fpat ("," fpat)* "}"              -- record pattern: matches any record with these fields
+          | [IDENT "."] PascalIdent ["(" pattern ("," pattern)* ")"]   -- enum variant, optionally qualified
+fpat      = IDENT ["=" pattern]
+
+type      = "int" | "float" | "bool" | "string" | "(" ")" | IDENT_lower
+          | [IDENT "."] PascalIdent ["[" type ("," type)* "]"]     -- Option[int], shapes.Shape
+          | "[" type "]"                                          -- array
+          | "(" type "," type ("," type)* ")"                     -- tuple
+          | "{" [IDENT ":" type ("," IDENT ":" type)*] ["|" IDENT_lower] "}"   -- record, optional row
+          | "fn" "(" [type ("," type)*] ")" "->" type
+type_decl = "type" PascalIdent ["[" IDENT_lower ("," IDENT_lower)* "]"] "=" type   -- structural alias
+enum_decl = "enum" PascalIdent ["[" IDENT_lower ("," IDENT_lower)* "]"] variant+ "end"
+variant   = PascalIdent ["(" vfield ("," vfield)* ")"]
+vfield    = [IDENT ":"] type                      -- payload types are always written
+```
+
+M2 adds elements and components (section 10):
+
+```
+element   = [IDENT "."] PascalIdent "{" [entry ("," entry)* [","]] "}"
+entry     = IDENT "=" expr                        -- property
+          | expr                                  -- child
+          | "if" expr "then" entries ("elseif" expr "then" entries)* ["else" entries] "end"
+          | "for" pattern "in" expr "key" expr "do" entries "end"
+          | "match" expr (pattern ["if" expr] "=>" entry)+ "end"
+entries   = [entry ("," entry)* [","]]
+component = "component" PascalIdent "(" [props] ")" cblock "end"
+props     = "{" prop ("," prop)* [","] "}" [":" type]
+prop      = IDENT ["=" expr]                      -- with "= expr": optional, with that default
+cblock    = (stmt | "state" IDENT [":" type] "=" expr | "derived" IDENT [":" type] "=" expr)*
+```
+
+Rules:
+- Top-level items of a package may refer to each other in any order and across files. Inside a block, names are in
+  scope from their declaration on.
+- `if` without `else` has type `()`; its branches must have type `()`.
+- `x |> f(a, b)` means `f(x, a, b)`; `x |> e` for any other expression `e` means `e(x)`. The standard library and
+  services take the *subject* as their first parameter so that pipes fit everywhere.
+- `for x in e`: `e` is an array `[a]`, a `Range` (`range(0, n)`, exclusive end) or a `Map[k, v]` (yields `(k, v)` in
+  insertion order).
+- Indexing is 0-based and bounds-checked. Strings cannot be indexed; use `std/str`.
+- `var` is only allowed in function and component bodies and is never captured by reference: a closure captures the
+  current value. Shared mutable state is `state` (section 10).
+- Assigning to `xs[i]` or `r.f` requires `xs` or `r` to be a `var`; it replaces the value of the `var` with an updated
+  copy (in place when unshared, section 7).
+- A program's entry point is `pub fn main()` in the root package.
+
+Example:
+
+```lua
+import "std/array"
+import "std/math"
+
+enum Shape
+  Circle(radius: float)
+  Rect(w: float, h: float)
+end
+
+fn area(s: Shape): float
+  match s
+    Circle(r) => 3.14159 * r * r
+    Rect(w, h) => w * h
+  end
+end
+
+fn norm(p) math.sqrt(p.x * p.x + p.y * p.y) end     -- inferred: fn({x: float, y: float | r}) -> float
+
+pub fn main()
+  let shapes = [Circle(1.0), Rect(2.0, 3.0)]
+  let total = shapes |> array.map(area) |> array.sum
+  print("total = {total}, norm = {norm({x = 3.0, y = 4.0, label = "p"})}")
+end
+
+test "area of a rectangle"
+  assert(area(Rect(2.0, 3.0)) == 6.0)
+end
+```
+
+## 5. Packages (normative for M1)
+
+ADR 0007.
+
+- A **package** is a directory. All `.kl` files directly in it form one package and share one namespace: top-level
+  items of one file are visible in the others without `import`.
+- Visibility of a top-level item:
+  - `pub`: visible to other packages that import this one;
+  - no modifier: visible in the whole package;
+  - `local`: visible only in its file.
+- `import "path"` binds the package under the last segment of its path; `import "path" as name` renames it. Access is
+  always qualified: `str.split(s, ",")`, `shapes.Circle(1.0)`. There are no unqualified or wildcard imports.
+- Paths: `std/...` is the standard library, `kachel/...` the built-in services (M2), every other path is relative to
+  the **project root**: the directory given to `kachel` (or the directory of the file given). A single `.kl` file
+  given on the command line is a package of its own.
+- Import cycles between packages are an error (`E0205`). Within a package, items may be mutually recursive.
+- `import` is only allowed at the top level; imports are visible in their file only.
+
+## 6. Type system (normative for M1)
+
+ADR 0005.
+
+### 6.1 Types
+- Primitive: `int` (i64), `float` (f64), `bool`, `string` (immutable UTF-8), `()`.
+- Constructed: functions `fn(a, b) -> c`, tuples `(a, b)`, arrays `[a]`, records `{x: a, y: b}`, enums, and the
+  built-in generic types `Option[a]`, `Result[a, e]`, `Map[k, v]`, `Range`. M2: `Length`, `Duration`, `Color`,
+  `Element`, `Async[a]`.
+- No `nil`, no subtyping, no implicit conversions. Conversions are functions: `float(i)`, `int(f)` (truncates toward
+  zero; panics if out of range or NaN), `str.parse_int(s): Option[int]`.
+- Literals are monomorphic: `1` is `int`, `1.0` is `float`.
+
+### 6.2 Inference and annotations
+- Hindley-Milner with let-polymorphism, union-find and level-based generalization.
+- **Value restriction:** a `let` is generalized only if its right-hand side is a syntactic value (lambda, literal,
+  constructor applied to values, record or tuple of values). `var` is never generalized.
+- Top-level items are inferred per strongly connected component of the reference graph across the package. Within an
+  SCC, uses are monomorphic, except that an annotated item is used at its annotated (possibly polymorphic) type.
+- **Annotations are optional everywhere** a name is introduced (parameters, return types, `let`, `var`, lambda
+  parameters) and checked when present. The annotation syntax can express every inferred type, including row
+  variables (`{x: float | r}`) and constraints (`where num a`).
+- A missing annotation is never a warning. `kachel annotate` inserts inferred signatures (section 11.1);
+  `docs/LANGUAGE.md` recommends annotating `pub` functions.
+- **Type aliases** (`type Point = {x: float, y: float}`) are structural names for types, not new types. Diagnostics
+  print the alias name when a type was written with it.
+- Diagnostics for type errors carry labels that show where each conflicting type came from (the chain of
+  constraints), because without annotations an error can surface far from its cause.
+- Polymorphic recursion is only possible through an annotation.
+
+### 6.3 Records and rows
+- Records are **structural**. A record type is a set of labeled fields plus an optional row variable:
+  `{x: float | r}` means "at least field `x`".
+- Field access `e.x` infers `e : {x: a | r}`. Record update `{e with x = v}` keeps the type of `e`; the field must
+  exist and keep its type.
+- Row unification as in Rémy / Leijen; a label appears at most once (no scoped labels).
+- After monomorphization every record type is closed, so field access compiles to a fixed offset.
+
+### 6.4 Enums
+- Nominal, possibly generic: `enum Tree[a] Leaf  Node(Tree[a], a, Tree[a]) end`. Enum declarations are the only
+  place where payload types must be written.
+- Variants are constructors in the package scope (`Some(1)`, `None`); `Option.Some` resolves ambiguity; variants of
+  another package are qualified with it (`shapes.Circle`).
+- `match` must be **exhaustive**; a missing case is reported with an example of an unmatched value. Redundant arms are
+  warnings.
+
+### 6.5 Built-in constraints instead of type classes
+There are no user-defined type classes, traits, instances or overloads. A type variable can carry constraints from a
+**closed set**, which the compiler derives structurally:
+
+| Constraint | Satisfied by | Gives |
+|---|---|---|
+| `num`  | `int`, `float`; M2: `Length`, `Duration` | `+ - * / %`, unary `-` |
+| `eq`   | every type except functions; compound types if all parts are `eq` | `==`, `!=` |
+| `ord`  | `int float bool string`; tuples, arrays and enums of `ord` parts (lexicographic, variants in declaration order) | `< <= > >=`, `sort`, `min`, `max` |
+| `hash` | like `eq`, but not `float` | keys of `Map` |
+| `show` | every type (functions show as `<fn>`) | `print`, string interpolation, `show(x)` |
+| `serde` | like `eq`, without functions; `Option` fields are optional (M2) | `json.encode` / `json.decode`, later TOML |
+
+- Constraints appear in printed types as `where`: `fn(a, a) -> a where num a`.
+- Unifying a constrained variable with a concrete type checks the constraint immediately, e.g.
+  `E0310: string does not support +; use .. to concatenate strings`.
+- An unresolved `num` variable at the top of `main` or a test defaults to `int`; any other unresolved constrained
+  variable there is an error.
+- After monomorphization every use is concrete, and the compiler emits specialized equality, ordering, hashing and
+  printing. There is no runtime dictionary passing; the interpreter dispatches on runtime values with the same result.
+- Different behavior is passed as a function (`array.sort_by(xs, f)`, `map.with_hash(f)`); the built-in one cannot be
+  overridden.
+- `float` equality follows IEEE 754 (`NaN != NaN`); `ord` on `float` is the IEEE total order.
+
+## 7. Semantics and runtime (normative for M1; event loop normative for M2)
+
+- **Values** are immutable, except `var` locals and `state` cells. Strings, arrays, maps, closures and enums with
+  payload live on the heap; primitives, tuples and small records are unboxed once compiled (ADR 0004).
+- **Memory:** non-atomic reference counting. The interpreter uses Rust's `Rc`; the compiled code later gets
+  compiler-inserted counting with borrowed parameters and in-place reuse when the count is 1 (Perceus), so
+  `{p with x = 1.0}` and `xs[i] = v` mutate in place when unshared. Immutable values cannot form cycles; there is no
+  cycle collector. `state` cells are owned by a component scope and released with it.
+- **Evaluation** is strict, left to right. Arguments are evaluated before the call.
+- **Arithmetic:** `int` overflow panics (`E0501`), integer division or remainder by zero panics (`E0502`). `/` on `int`
+  truncates toward zero; `%` has the sign of the dividend. Wrapping arithmetic is explicit (`math.wrapping_add`).
+  `float` follows IEEE 754.
+- **Panics:** overflow, division by zero, an index out of bounds (`E0503`), a failed `assert` (`E0504`), `panic(msg)`
+  (`E0505`) and stack overflow (`E0506`). A panic in `kachel run` or a test stops it with code, message, source
+  location and stack trace. In the running shell, a panic in an event handler aborts the handler and discards its
+  state writes; a panic while building a component replaces that component with an error placeholder (section 10).
+- **`try e`** returns early from the enclosing function with the `None` / `Err(x)` of `e`; the function's return type
+  must be an `Option` resp. a `Result` with the same error type.
+- **Threads:** program code runs on one thread. The runtime owns worker threads (process I/O, image decoding) and
+  posts results back to the event loop. Parallelism in the style of BEAM processes is an idea for later (section 14).
+- **Event loop (M2):** one poll-based loop; Wayland, the niri socket, D-Bus, processes, inotify and timers are fd
+  sources. Program code never blocks: every slow operation is asynchronous (section 9.2).
+
+## 8. Standard library
+
+M1 (normative): built-ins `print`, `show`, `assert`, `panic`, `len`, `append`, `range`, `sort`, `min`, `max`, `float`,
+`int`, `Some`, `None`, `Ok`, `Err`, and the packages `std/str`, `std/math`, `std/array`, `std/map`, `std/option`,
+`std/result`. Built-ins are visible in every package without import. The exact function lists are part of the M1
+tickets and documented in `docs/LANGUAGE.md`.
+
+M2 (normative): `std/json` (encode and decode for `serde` types), `std/re` (regular expressions), `std/time`,
+`std/proc` (section 9.3).
+
+## 9. Services
+
+ADR 0008.
+
+### 9.1 Model (normative for M2)
+- A **service** connects the shell to one system component. It offers **sources** (reactive values and event
+  streams) and **actions** (operations). Some services also act as servers (later: notification daemon, tray host).
+- **Built-in services** are written in Rust and imported from `kachel/...` (`import "kachel/niri"`). They are typed
+  packages like any other; their documentation is generated from their types.
+- **User services** are written in Kachel on top of a few generic primitives: processes (`std/proc`), JSON and regular
+  expressions, later Unix sockets, file watching and D-Bus clients generated from introspection XML. A wrapper around
+  a CLI tool (`nmcli`, `wpctl`, `brightnessctl`) is a user service.
+- There is no C FFI.
+- Every built-in service has a **fake implementation** driven by a JSON file, used by `kachel render`, tests and
+  agents (`--fake niri=workspaces.json`). Recording and replaying real event streams comes later.
+
+### 9.2 Asynchrony (normative for M2)
+There is no `async`, `await` or coroutine. A slow operation is offered in two forms:
+- as a **source**: reading it yields `Async[a]` (`Pending` or `Done(a)`), which a binding can match on and which
+  updates when the result arrives;
+- as an **action with a callback**: `proc.run(cmd, fn(result) ... end)`, for event handlers.
+
+Reading a source or a `state` looks like reading a plain value; inside a binding or `derived` value the read is
+tracked as a dependency (section 10). A source is opened inside a component (owned by its scope) or in `main`.
+
+### 9.3 Processes (normative for M2)
+- Commands are argv arrays (`["nmcli", "-t", "device"]`); there is no shell string. `["sh", "-c", s]` is written
+  explicitly.
+- One-shot: run a command with optional stdin, environment and working directory; the result is
+  `Result[{stdout: string, stderr: string, status: int}, string]`, as source or with a callback.
+- Long-running: a source of stdout lines from a command that keeps running (`pactl subscribe`), restarted with backoff
+  when it exits.
+- Parsing helpers: `std/str`, `std/re`, `std/json`.
+
+### 9.4 niri (normative for M2)
+Through the IPC socket (`$NIRI_SOCKET`, JSON event stream), using the `niri-ipc` crate. M2 needs sources for outputs,
+workspaces, windows and the focused window, and actions to focus a workspace and a window. The exact API is fixed in
+the M2 tickets.
+
+## 10. UI and reactivity (normative for M2)
+
+ADR 0009.
+
+### 10.1 Elements and components
+```lua
+import "kachel/niri"
+import "std/array"
+import "std/time"
+
+component Workspaces({output})
+  Row { spacing = 6px,
+    for ws in niri.workspaces |> array.filter(fn(w) w.output == output end) key ws.id do
+      Button {
+        text = "{ws.idx}",
+        active = ws.is_focused,
+        on_click = fn() niri.focus_workspace(ws.id) end,
+      }
+    end,
+  }
+end
+
+component Clock({format = "%H:%M", color = #ffffff})
+  Text { text = time.format(time.now(1s), format), color }
+end
+```
+- `Name { ... }` is an element: named entries are properties, unnamed entries are children; `if`, `for ... key` and
+  `match` are allowed as children. Elements are ordinary values of type `Element`.
+- A **component** is declared with `component`. Its props are a record pattern; a prop with `= expr` is optional with
+  that default, the others are required. The props type is inferred and may be annotated. A component is used as an
+  element: `Clock { format = "%H:%M:%S" }`.
+- A component call creates a **scope** that owns its `state`, `derived` values, opened sources and child scopes.
+  Destroying the scope releases all of them. `state` and `derived` are only allowed in component bodies.
+- The built-in elements of M2 (at least `Row`, `Column`, `Text`, `Button`, `Box`) and their properties are fixed in
+  the M2 tickets.
+
+### 10.2 State, derived values and bindings
+- `state x = e` declares a reactive cell; `x = e`, `x += e` write it, but only in event handlers and in `main`.
+- `derived x = e` is a named value recomputed when its dependencies change.
+- A **binding** is a property expression of an element. It is re-evaluated when a state, derived value or source it
+  read changes; then the node is updated and layout or redraw is requested.
+- Semantics are those of fine-grained signals (like SolidJS): glitch-free, updates in topological order, batched per
+  frame. Dependencies are tracked at runtime; resolving them statically at compile time is a later optimization with
+  the same semantics.
+- **No effect system.** A binding or `derived` value that writes `state` or calls an action panics with `E0510`, with
+  the location of the write and of the binding.
+- Animated bindings (`spring`, `tween`) come later.
+
+### 10.3 Units and colors
+`px` (`Length`), `ms` and `s` (`Duration`) and `#rrggbb[aa]` (`Color`) are literals of distinct types; `8px + 200ms`
+is a type error. `Length` and `Duration` are `num`. Conversions: `px(f)`, `ms(i)`, `float(l)`. `em`, `%` and `deg` come
+when layout or animation needs them.
+
+### 10.4 Frame model
+Per frame, in order: source events and handlers → binding updates → layout → render. Layout and scene mutation during
+render are forbidden. Only surfaces with damage are rendered; an idle shell renders nothing.
+
+### 10.5 Rendering (M2)
+M2 renders on the CPU into `wl_shm` buffers, with the same rasterizer that `kachel render` uses headless, and with
+bundled fonts so that headless output is identical on every machine. A spike at the start of M2 picks the rasterizer
+(tiny-skia or vello_cpu), text (parley or cosmic-text) and layout (taffy). GPU rendering comes when animations need it.
+
+### 10.6 The shell as a project
+A shell is an ordinary Kachel project whose `pub fn main()` opens surfaces, e.g.
+`shell.bar({output = o, anchor = Top, height = 30px}, Bar {})`. It runs with `kachel run ~/.config/kachel`. Hot reload
+watches the project: on a change the project is checked again; with errors the running version stays and the
+diagnostics are reported; otherwise the tree is rebuilt, and a component keeps its `state` if its position in the
+tree, its name and the state's name and type are unchanged.
+
+## 11. Tooling and agent interfaces
+
+ADR 0010. Every command writes JSON to stdout with `--json` and human-readable text otherwise.
+
+### 11.1 M1 (normative)
+- `kachel check [paths…]`: parses, resolves and type-checks.
+  ```json
+  {"diagnostics": [{
+     "code": "E0301", "severity": "error",
+     "message": "expected float, found int",
+     "file": "bar.kl", "span": {"start": {"line": 3, "col": 14}, "end": {"line": 3, "col": 15}},
+     "labels": [{"span": {...}, "message": "float expected because of this annotation"}],
+     "notes": ["int and float are never converted implicitly"],
+     "fixes": [{"message": "write 1.0", "edits": [{"file": "bar.kl", "span": {...}, "text": "1.0"}]}]
+  }], "files_checked": 1}
+  ```
+  Lines and columns are 1-based; columns count Unicode scalar values; `end` is exclusive. Exit code 0 if there are no
+  errors, 1 otherwise.
+- `kachel query type-at FILE:LINE:COL`: the type of the innermost expression or pattern there, and its span.
+- `kachel query symbols PATH`: top-level items with kind, visibility, inferred type, span and doc comment.
+- `kachel query defs FILE:LINE:COL` / `kachel query refs FILE:LINE:COL`: definition and references.
+- `kachel annotate PATH [--pub] [--dry-run]`: inserts the inferred signature into every function without one (only
+  `pub` functions with `--pub`); with `--dry-run --json` it prints the edits instead.
+- `kachel explain CODE`: a longer explanation with a wrong and a corrected example.
+- `kachel run PATH`: runs `main`. Program output goes to stdout; a panic goes to stderr, as JSON with `--json`
+  (`{"panic": {"code", "message", "file", "span", "stack": [{"function", "file", "span"}]}}`), exit code 101.
+- `kachel test [PATH] [--filter s]`: runs `test` blocks; with `--json`
+  `{"tests": [{"name", "file", "span", "status": "pass" | "fail", "duration_ms", "panic"}], "passed", "failed"}`.
+- `docs/LANGUAGE.md`: a compact reference (target: under 1 000 lines) that fits an agent's context. Every code block in
+  it is checked by the test suite, so it cannot drift from the compiler.
+
+Diagnostic codes are stable once released: `E00xx` driver (files, arguments), `E01xx` syntax, `E02xx` names and
+packages, `E03xx` types, `E04xx` patterns, `E05xx` runtime panics, `W0xxx` warnings. Every code has an `explain` text
+and a golden test.
+
+### 11.2 M2 (normative)
+- `kachel render PATH --component Name --props JSON --state JSON --fake SERVICE=FILE --size WxH --out x.png
+  [--scale 2]`: renders one component headless, and writes the scene tree as JSON (element type, bounds, properties,
+  and for each bound property its current dependencies) next to the PNG.
+- A running shell opens an inspector socket at `$XDG_RUNTIME_DIR/kachel/<pid>.sock` (JSON-RPC 2.0) with `tree`,
+  `state` (read and write), `screenshot` (surface or node) and `click`; `kachel inspect METHOD [args]` is its CLI
+  client.
+
+### 11.3 Later (provisional)
+`kachel serve` (JSON-RPC over stdio with cached results) and an LSP adapter over it; an MCP server over the inspector
+socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and replaying source event streams;
+`kachel snapshot` for image comparisons.
+
+## 12. Shell domain after M2 (provisional)
+
+- Surfaces: layer-shell (bars, panels, OSD, notifications, desktop widgets, wallpaper), session-lock, popups with
+  positioning, keyboard focus modes.
+- **Monitor management:** list outputs and modes; change mode, scale, transform, position and enabled state at
+  runtime; persist by rewriting the `output` blocks of niri's `config.kdl`; profiles per set of connected monitors
+  (like kanshi); a visual arrangement editor. The niri mechanism is decided before its milestone.
+- Services: PipeWire, MPRIS, NetworkManager, BlueZ, UPower, logind, PAM, polkit, notifications (server), tray (server),
+  clipboard, freedesktop icons and `.desktop` files.
+- Configuration: settings are records with `serde`, stored as TOML, hot reloaded; GUI changes go to a separate
+  overrides file.
+- Theming: Material 3 palettes from the wallpaper as a reactive source; templates export the palette to GTK, Qt,
+  terminals and editors.
+- Plugins: Kachel packages loaded at runtime, registering entries of kinds `widget`, `panel`, `launcher_provider`,
+  `service`, `shortcut`, `desktop_widget`.
+- Animation: `spring`, `tween`, transitions on `if` and `for`; GPU rendering.
+
+## 13. Milestones
+
+| | Milestone | Done when |
+|---|---|---|
+| M1 | Language | The language of sections 3–8 (without M2 parts) runs: `check`, `query`, `annotate`, `explain`, `run` and `test` via the interpreter; every diagnostic code has a golden test and an explain text; `docs/LANGUAGE.md` exists and its examples are tested |
+| M2 | First bar | A layer-shell bar per output on niri with workspaces and a clock, CPU rendering, hot reload, `std/proc`, `std/json`, `std/re`, `kachel render`, the inspector socket, fake niri |
+| M3 | Speed | Cranelift JIT with RC and reuse; the interpreter becomes the differential-test oracle; benchmarks (fib, n-body, array loops) within 2× of C `-O2` |
+| M4 | Motion and panels | GPU rendering, animations, popups and panels, theming from the wallpaper, `serve` and LSP, MCP |
+| M5 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
+| M6 | Daily shell | notifications, launcher, OSD, audio and media, tray, clipboard, D-Bus generation |
+| M7 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
+
+The order after M2 is provisional and reviewed after M2.
+
+## 14. Open questions
+- Parallelism for program code in the style of BEAM (isolated processes with messages), for later.
+- Rasterizer, text and layout libraries (spike at the start of M2).
+- The exact niri mechanism for output changes (before M5).
+- Exact APIs of built-in services and elements (M2 tickets).

@@ -1,0 +1,21 @@
+# Glossary
+
+- **Action**: an operation a service offers, such as focusing a workspace or setting a volume.
+- **Binding**: a property expression in an element that reads state, a derived value or a source; re-evaluated when
+  a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
+- **Component**: a named, reusable piece of UI that takes props and produces an element tree, with its own scope.
+- **Constraint**: one of the built-in, closed set `num eq ord hash show serde` on a type variable. Not user-extensible.
+- **Derived value**: a named value computed from state and sources, recomputed when they change.
+- **Element**: a node of a UI tree, `Name { props, children }`.
+- **Package**: a directory of source files sharing one namespace; the unit of import.
+- **Project root**: the directory a project is run or checked from; non-standard import paths are relative to it.
+- **Props**: the record of inputs a component receives; props with a default are optional.
+- **Row variable**: the `| r` in a record type `{x: float | r}`, standing for "any further fields".
+- **Scope**: owns a component's state, derived values, opened sources and child scopes; releasing it releases them.
+- **Service**: the connection to one system component (niri, PipeWire, NetworkManager, MPRIS, a CLI tool, ...). It
+  offers sources and actions; some services also act as a server (notification daemon, tray host). Built in, or written
+  in the language (for example as a wrapper around a CLI tool).
+- **Source**: a reactive value or event stream offered by a service (for example the list of niri workspaces); real or
+  fake, recordable.
+- **State**: a reactive mutable cell owned by a scope.
+- **Surface**: a Wayland surface of the shell (layer-shell bar or panel, popup, session-lock surface).
