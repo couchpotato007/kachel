@@ -1042,8 +1042,8 @@ Some(map{"active": "yes", "ssid": "Home WiFi", "signal": "78"})
 
 A `component` is a function from a closed props record to an `Element` (ADR 0022). `Name { ... }` is an element:
 `Text` and `Row` are built in, and a component of the package is one too. A named entry sets a prop (`name = value`,
-or `name` alone for `name = name`). Any other entry is a child, and only `Row` takes children. `Element` has no `==`
-and no ordering.
+or `name` alone for `name = name`). Any other entry is a child, and `Row`, `Column` and `Box` take children. `Element`
+has no `==` and no ordering. A component of an imported package is `pkg.Name { ... }` if it is `pub`.
 
 ```kachel check
 component Label({text = "default", color = #00ff00, size = 20px})
@@ -1058,8 +1058,40 @@ component Greeting({name = "world"})
 end
 ```
 
-- `Text { text: string (required), color: Color = #ffffff, size: Length = 14px }`, no children.
-- `Row { spacing: Length = 0px, padding: Length = 0px, children... }`: a flex row, children centred vertically.
+Children may be control flow. `if` gives the children of the branch taken, `match` the child of the arm taken (arms
+are not separated by commas), and `for ... key k` one set of children per item. The key is required (E0112), must be
+`eq` and `hash`, and must differ between items (E0508 at run time). A property inside control flow is E0113.
+
+```kachel check
+component Tabs({names = ["a", "b"], on = 1})
+  Row { spacing = 4px,
+    if on == 1 then
+      Text { text = "first" },
+    else
+      Text { text = "other" },
+    end,
+    for n in names key n do
+      Button { text = n },
+    end,
+    match on
+      1 => Text { text = "one" }
+      _ => Text { text = "more" }
+    end,
+  }
+end
+```
+
+| Element | Props (default) | Children |
+|---|---|---|
+| `Text` | `text: string` (required), `color: Color = #ffffff`, `size: Length = 14px` | none |
+| `Row` | `spacing: Length = 0px`, `padding: Length = 0px`, `align: Align = Center` | any |
+| `Column` | `spacing: Length = 0px`, `padding: Length = 0px`, `align: Align = Start` | any |
+| `Box` | `padding: Length = 0px`, `background: Color = #00000000`, `radius: Length = 0px`, `align: Align = Start` | any, stacked with no spacing |
+| `Button` | `text: string` (required), `active: bool = false`, `on_click: fn() -> ()` (optional), `color = #ffffff`, `background = #333333`, `active_background = #5e81ac`, `padding = 4px`, `radius = 4px`, `size = 14px` | none |
+
+Every element also takes `width` and `height: Length`; left out, the size comes from the content, and a root element
+fills the surface. `align` is the cross axis; `Align` is the prelude enum `Start | Center | End`. A component that
+panics while it is built is shown as an `Error` node in its place, and the panic is reported (ADR 0023).
 
 `kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]`
 draws one component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in
