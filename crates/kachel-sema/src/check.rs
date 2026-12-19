@@ -718,6 +718,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         frame_base: 0,
         reactive: HashMap::new(),
         component_body: None,
+        states: Vec::new(),
         ret: None,
         refs: vec![Vec::new(); n],
         quantified: Vec::new(),
@@ -762,6 +763,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     }
     let json = c.json_schemas();
     let components = c.component_schemas();
+    let states = c.state_schemas();
     // E0317 is reported only when the package has no other error (ADR 0015 point 7). Warnings do not count.
     if !c.diags.iter().any(|d| d.severity == Severity::Error) {
         let ambiguous = std::mem::take(&mut c.ambiguous);
@@ -784,6 +786,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         texts,
         json,
         components,
+        states,
     };
     PackageOut {
         diags: c.diags,
@@ -1150,6 +1153,8 @@ struct Checker<'a> {
     reactive: HashMap<NodeId, ReactiveKind>,
     /// The body block of the component being checked: only its direct statements may declare `state` or `derived`.
     component_body: Option<NodeId>,
+    /// Each `state` declaration: its binding, its type and its name's span (for the JSON schema of `--state`).
+    states: Vec<(NodeId, Ty, Range<usize>)>,
     /// The return type of the function being checked, with the span of its annotation if any.
     ret: Option<(Ty, Option<Range<usize>>)>,
     /// Per top-level item: the top-level items it refers to (by its body or value).
@@ -2237,6 +2242,9 @@ impl<'a> Checker<'a> {
                         None => vt,
                     };
                     self.demote(&bound);
+                    if *kind == ReactiveKind::State {
+                        self.states.push((*id, bound.clone(), name.span.clone()));
+                    }
                     self.reactive.insert(*id, *kind);
                     self.declare_local(Local {
                         name: name.name.clone(),
@@ -5617,6 +5625,33 @@ impl<'a> Checker<'a> {
 
     /// The JSON schema of the props record of each component of the package, by global id (ADR 0020 mapping, used by
     /// `kachel render --props`). A component with a prop that does not satisfy `serde` has none.
+    /// The JSON schema of each `state` whose type has no variable and satisfies `serde` (ADR 0024): what `--state`
+    /// decodes its value into. A state of another type has none.
+    fn state_schemas(&mut self) -> HashMap<NodeId, JsonSchema> {
+        let mut out = HashMap::new();
+        for (id, ty, span) in self.states.clone() {
+            let t = unalias(&self.zonk(&ty));
+            if has_var(&t) {
+                continue;
+            }
+            let need = Need {
+                constraint: Constraint::Serde,
+                from_scheme: false,
+                op: "state",
+                op_span: span.clone(),
+                at: span,
+            };
+            if self.constrain(&need, &t, &mut Vec::new()).is_err() {
+                continue;
+            }
+            let mut enums = Vec::new();
+            let mut memo = Vec::new();
+            let root = self.json_shape(&t, &mut enums, &mut memo);
+            out.insert(id, JsonSchema { root, enums });
+        }
+        out
+    }
+
     fn component_schemas(&mut self) -> HashMap<usize, JsonSchema> {
         let mut out = HashMap::new();
         let items = self.items;

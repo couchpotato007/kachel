@@ -1,13 +1,14 @@
 //! The tree-walking interpreter. Panics carry a stack: frame 0 is the function where the failing
 //! operation is, each following frame is a caller at the call expression, ending with `main`.
 
+use crate::signal::{self, EqFn, Host, NodeId, Signals};
 use crate::{BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
 use indexmap::IndexMap;
 use kachel_diag::Span;
 use kachel_std::{ArrayOp, MapOp, MathOp, StrOp};
 use serde::Serialize;
 use std::cmp::Ordering;
-use std::collections::HashSet;
+
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::rc::Rc;
@@ -49,6 +50,44 @@ pub enum Value {
     Regex(Rc<crate::re::Compiled>),
     /// An element description (SPEC 10.1): evaluating an element does not run component bodies.
     Element(Rc<ElementValue>),
+    /// A signal of the runtime (SPEC 10.2): a `state` cell, a `derived` memo, a prop, or a binding of an element prop.
+    /// A read of it gives the value it holds; a program never sees the id.
+    Signal(NodeId),
+    /// A control-flow region of an element description, built by the UI one branch or item at a time (SPEC 10.2).
+    Region(Rc<Region>),
+}
+
+/// A control-flow region: the binding that says which branch or items are taken, and the closures that build them.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Region {
+    /// `if` or `match`: `select` is the binding of `(index, value)`; `branches[index]` gives the children of the branch.
+    Select {
+        select: NodeId,
+        branches: Vec<Value>,
+        span: Span,
+    },
+    /// `for`: `items` is the binding of the items; `key` and `body` are closures of one item.
+    Each {
+        items: NodeId,
+        key: Value,
+        body: Value,
+        key_span: Span,
+        span: Span,
+    },
+}
+
+/// What a signal of a component body is: its name, whether it is a `derived` value (else a `state`), and the JSON shape
+/// of a `state`'s type (what `--state` decodes into).
+#[derive(Debug, Clone)]
+pub struct Declared {
+    pub name: Rc<str>,
+    pub derived: bool,
+    pub schema: Option<crate::JsonSchema>,
+}
+
+/// The equality that cuts off a memo or a binding whose new value equals the old one.
+fn value_eq() -> EqFn<Value> {
+    Rc::new(|a: &Value, b: &Value| a == b)
 }
 
 /// An element description: what it builds, its props (by label) and its children, in order.
@@ -75,6 +114,7 @@ impl Hash for Key {
 fn hash_value<H: Hasher>(v: &Value, state: &mut H) {
     match v {
         Value::Element(_) => unreachable!("sema rejects elements as keys"),
+        Value::Signal(_) | Value::Region(_) => unreachable!("a signal is never a key"),
         Value::Int(n) => {
             0u8.hash(state);
             n.hash(state);
@@ -200,6 +240,17 @@ struct Machine<'a> {
     globals: Vec<Option<Value>>,
     /// The functions being run, innermost last.
     stack: Vec<FnId>,
+    /// The signals of the program: cells, memos and bindings (SPEC 10.2).
+    signals: Signals<Value, Panic>,
+    /// Every signal made so far, in order, with its declaration if it is a `state` or `derived` value. The UI takes the
+    /// ones made by a closure from the position before the call.
+    made: Vec<(NodeId, Option<Declared>)>,
+}
+
+impl<'a> Host<Value, Panic> for Machine<'a> {
+    fn run_thunk(&mut self, thunk: &Value, span: Span) -> Result<Value, Panic> {
+        self.call_closure(thunk, Vec::new(), span)
+    }
 }
 
 /// The number of frames a program may have on its stack; a call beyond it panics with E0506 (SPEC 7).
@@ -211,6 +262,8 @@ const KEPT_INNER: usize = 20;
 /// Runs `entry` after the initializers of the top-level lets. Program output goes to `out`.
 pub fn run(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
     let mut machine = Machine {
+        signals: Signals::new(),
+        made: Vec::new(),
         program,
         out,
         globals: vec![None; program.global_count],
@@ -229,6 +282,8 @@ impl<'a> Session<'a> {
     /// Sets the top-level lets, in initialisation order.
     pub fn new(program: &'a Program, out: &'a mut dyn Write) -> Result<Session<'a>, Panic> {
         let mut machine = Machine {
+            signals: Signals::new(),
+            made: Vec::new(),
             program,
             out,
             globals: vec![None; program.global_count],
@@ -244,6 +299,92 @@ impl<'a> Session<'a> {
     /// Calls function `func` with `args`.
     pub fn call(&mut self, func: FnId, args: Vec<Value>) -> Result<Value, Panic> {
         self.machine.call(func, args, None).map_err(into_panic)
+    }
+
+    /// Calls a closure value of the program (the thunk of a binding, or a branch or item of a region) with `args`. `span`
+    /// is where the UI calls it, for the stack of a panic.
+    pub fn call_closure(&mut self, f: &Value, args: Vec<Value>, span: Span) -> Result<Value, Panic> {
+        self.machine.call_closure(f, args, span)
+    }
+
+    /// The outcome a signal holds now, without refreshing it: its value, or the panic of its computation.
+    pub fn peek(&self, id: NodeId) -> Result<Value, Panic> {
+        self.machine.signals.peek(id)
+    }
+
+    /// A new cell holding `value`, made by the UI (the prop of a component instance). It is logged like the cells of the
+    /// program, so that the instance that owns it can release it.
+    pub fn new_cell(&mut self, value: Value) -> NodeId {
+        let id = self.machine.signals.cell(value);
+        self.machine.made.push((id, None));
+        id
+    }
+
+    /// Stores a value in a cell (a prop, or a `state` written by the UI). Its readers run at the next `flush`.
+    pub fn write(&self, id: NodeId, value: Value) {
+        self.machine.signals.write(id, value)
+    }
+
+    /// Refreshes the signals that changed, and gives the bindings whose outcome changed, in the order they ran.
+    pub fn flush(&mut self) -> Vec<NodeId> {
+        let sig = self.machine.signals.clone();
+        sig.flush(&mut self.machine)
+    }
+
+    /// Destroys signals that are no longer needed, e.g. the ones of a scope that is gone.
+    pub fn release(&mut self, ids: &[NodeId]) {
+        self.machine.signals.release(ids)
+    }
+
+    /// Whether a signal is still alive.
+    pub fn is_live(&self, id: NodeId) -> bool {
+        self.machine.signals.is_live(id)
+    }
+
+    /// The dependencies a binding or memo read on its last run.
+    pub fn deps(&self, id: NodeId) -> Vec<NodeId> {
+        self.machine.signals.deps(id)
+    }
+
+    /// How many signals have been made so far: a mark for `made_since`.
+    pub fn made_mark(&self) -> usize {
+        self.machine.made.len()
+    }
+
+    /// The signals made since `mark`, in order, with their declaration if they are a `state` or `derived` value.
+    pub fn made_since(&self, mark: usize) -> Vec<(NodeId, Option<Declared>)> {
+        self.machine.made[mark..].to_vec()
+    }
+
+    /// The items of an array, a range or a map (its pairs), in order: what a `for` region iterates over.
+    pub fn items(&self, source: &Value) -> Vec<Value> {
+        (0..count_of(source)).map(|n| item_at(source, n)).collect()
+    }
+
+    /// The text of a value as a string interpolation shows it: the key of an item, in a component path.
+    pub fn show(&self, value: &Value) -> String {
+        self.machine.show(value)
+    }
+
+    /// The panic of a `for` whose items share a key (E0508): at the key closure's span, from its function.
+    pub fn duplicate_key(&self, key: &Value, span: Span) -> Panic {
+        let function = match key {
+            Value::Closure(c) => c.func,
+            Value::Function(id) => *id,
+            other => unreachable!("a key is a closure, found {other:?}"),
+        };
+        let f = &self.machine.program.functions[function];
+        Panic {
+            code: "E0508",
+            message: "two items of a `for` in an element have the same key".to_string(),
+            file: f.file.clone(),
+            span,
+            stack: vec![Frame {
+                function: f.name.clone(),
+                file: f.file.clone(),
+                span,
+            }],
+        }
     }
 }
 
@@ -271,7 +412,7 @@ fn shorten_overflow(mut panic: Panic) -> Panic {
     let marker = Frame {
         function: format!("... {omitted} frames omitted ..."),
         file: last_omitted.file.clone(),
-        span: last_omitted.span.clone(),
+        span: last_omitted.span,
     };
     let outermost = panic.stack[n - 1].clone();
     panic.stack.truncate(KEPT_INNER);
@@ -414,7 +555,7 @@ impl<'a> Machine<'a> {
             code: "E0506",
             message: format!("stack overflow (depth {MAX_DEPTH})"),
             file: function.file.clone(),
-            span: span.clone(),
+            span,
             stack: vec![Frame {
                 function: function.name.clone(),
                 file: function.file.clone(),
@@ -431,7 +572,7 @@ impl<'a> Machine<'a> {
             code,
             message: message.to_string(),
             file: function.file.clone(),
-            span: span.clone(),
+            span,
             stack: vec![Frame {
                 function: function.name.clone(),
                 file: function.file.clone(),
@@ -484,17 +625,24 @@ impl<'a> Machine<'a> {
             ExprKind::JsonDecode { .. } => self.eval_json_decode(e, locals),
             ExprKind::Block { .. } => self.eval_block(e, locals),
             ExprKind::Element { .. } => self.eval_element(e, locals),
+            ExprKind::Children(_) => self.eval_children(e, locals),
+            ExprKind::Signal(slot) => self.eval_signal(*slot, locals),
+            ExprKind::NewState { .. } => self.eval_new_state(e, locals),
+            ExprKind::NewDerived { .. } => self.eval_new_derived(e, locals),
         }
     }
 
-    /// Evaluates `ExprKind::Element` into a description, called by `eval`. No component body runs here.
+    /// Evaluates `ExprKind::Element` into a description, called by `eval`. No component body runs here. Each prop is a
+    /// binding (SPEC 10.2), computed now and kept up to date by the runtime.
     fn eval_element(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
         let ExprKind::Element { kind, props, children } = &e.kind else {
             unreachable!("`eval_element` is called for its kind only")
         };
         let mut values = Vec::with_capacity(props.len());
         for (label, x) in props {
-            values.push((label.clone(), self.eval(x, locals)?));
+            let thunk = self.eval(x, locals)?;
+            let id = self.binding(&thunk, x.span);
+            values.push((label.clone(), Value::Signal(id)));
         }
         let mut kids = Vec::with_capacity(children.len());
         self.children(children, locals, &mut kids)?;
@@ -505,71 +653,126 @@ impl<'a> Machine<'a> {
         })))
     }
 
-    /// Evaluates the children of an element in order, appending the elements they give to `out`. Control flow gives the
-    /// children of the branch, item or arm it takes. This is the one place that evaluates children (ADR 0023).
-    fn children(&mut self, children: &[Child], locals: &mut Vec<Value>, out: &mut Vec<Value>) -> Result<(), Flow> {
-        for child in children {
-            self.child(child, locals, out)?;
-        }
-        Ok(())
+    /// Makes a binding of the closure `thunk`: its value is the closure's, and it is recomputed when what it read changes.
+    fn binding(&mut self, thunk: &Value, span: Span) -> NodeId {
+        let sig = self.signals.clone();
+        let thunk = thunk.clone();
+        let id = sig.binding(self, span, Some(value_eq()), move |_sig, cx| {
+            cx.run_thunk(&thunk, span)
+        });
+        self.made.push((id, None));
+        id
     }
 
-    /// Evaluates one child, called by `children`.
-    fn child(&mut self, child: &Child, locals: &mut Vec<Value>, out: &mut Vec<Value>) -> Result<(), Flow> {
-        match child {
-            Child::One(x) => {
-                let element = self.eval(x, locals)?;
-                out.push(element);
-            }
-            Child::If { branches, otherwise } => {
-                for (cond, body) in branches {
-                    if self.bool(cond, locals)? {
-                        return self.children(body, locals, out);
+    /// Calls a closure or function value from outside a call of the program (a binding, a region of the UI), with the
+    /// span of the call for the stack.
+    pub(crate) fn call_closure(&mut self, f: &Value, args: Vec<Value>, span: Span) -> Result<Value, Panic> {
+        let result = match f {
+            Value::Closure(c) => self.invoke(c.func, args, Some(&**c), Some(span)),
+            Value::Function(id) => self.invoke(*id, args, None, Some(span)),
+            other => unreachable!("sema checks that a closure is called, found {other:?}"),
+        };
+        result.map_err(into_panic)
+    }
+
+    /// Evaluates `ExprKind::Children`, called by `eval`: the children of a branch or item, as an array.
+    fn eval_children(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::Children(list) = &e.kind else {
+            unreachable!("`eval_children` is called for its kind only")
+        };
+        let mut out = Vec::with_capacity(list.len());
+        self.children(list, locals, &mut out)?;
+        Ok(Value::Array(Rc::new(out)))
+    }
+
+    /// Evaluates `ExprKind::Signal`, called by `eval`: a tracked read of the signal in the slot.
+    fn eval_signal(&mut self, slot: usize, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let Value::Signal(id) = locals[slot] else {
+            unreachable!("a signal slot holds a signal")
+        };
+        let sig = self.signals.clone();
+        sig.read(self, id).map_err(|p| Flow::Panic(Box::new(p)))
+    }
+
+    /// Evaluates `ExprKind::NewState`, called by `eval`: a new cell holding the value.
+    fn eval_new_state(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::NewState { value, name, schema } = &e.kind else {
+            unreachable!("`eval_new_state` is called for its kind only")
+        };
+        let v = self.eval(value, locals)?;
+        let id = self.signals.clone().cell(v);
+        self.made.push((
+            id,
+            Some(Declared {
+                name: name.clone(),
+                derived: false,
+                schema: schema.clone(),
+            }),
+        ));
+        Ok(Value::Signal(id))
+    }
+
+    /// Evaluates `ExprKind::NewDerived`, called by `eval`: a memo of the closure, computed now.
+    fn eval_new_derived(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let ExprKind::NewDerived { thunk, name } = &e.kind else {
+            unreachable!("`eval_new_derived` is called for its kind only")
+        };
+        let closure = self.eval(thunk, locals)?;
+        let span = e.span;
+        let sig = self.signals.clone();
+        let id = sig.memo(self, span, Some(value_eq()), move |_sig, cx| {
+            cx.run_thunk(&closure, span)
+        });
+        self.made.push((
+            id,
+            Some(Declared {
+                name: name.clone(),
+                derived: true,
+                schema: None,
+            }),
+        ));
+        Ok(Value::Signal(id))
+    }
+
+    /// Evaluates the children of an element in order, appending the elements and regions they give to `out`. A region is
+    /// a binding and the closures of its branches or items; the UI builds them (SPEC 10.2).
+    fn children(&mut self, children: &[Child], locals: &mut Vec<Value>, out: &mut Vec<Value>) -> Result<(), Flow> {
+        for child in children {
+            let value = match child {
+                Child::One(x) => self.eval(x, locals)?,
+                Child::Select { select, branches } => {
+                    let thunk = self.eval(select, locals)?;
+                    let select_id = self.binding(&thunk, select.span);
+                    let mut closures = Vec::with_capacity(branches.len());
+                    for b in branches {
+                        closures.push(self.eval(b, locals)?);
                     }
+                    Value::Region(Rc::new(Region::Select {
+                        select: select_id,
+                        branches: closures,
+                        span: select.span,
+                    }))
                 }
-                self.children(otherwise, locals, out)?;
-            }
-            Child::For {
-                pat,
-                iter,
-                key,
-                key_span,
-                body,
-            } => {
-                let source = self.eval(iter, locals)?;
-                // Keys are compared and hashed by their values; the `Rc`s in them are never changed.
-                #[allow(clippy::mutable_key_type)]
-                let mut keys = HashSet::new();
-                for n in 0..count_of(&source) {
-                    if !match_pattern(pat, &item_at(&source, n), locals) {
-                        unreachable!("sema checks that a for pattern is irrefutable")
-                    }
-                    let k = Key(self.eval(key, locals)?);
-                    if !keys.insert(k) {
-                        return Err(self.fail(
-                            "E0508",
-                            "two items of a `for` in an element have the same key",
-                            *key_span,
-                        ));
-                    }
-                    self.children(body, locals, out)?;
+                Child::Each {
+                    items,
+                    key,
+                    body,
+                    key_span,
+                } => {
+                    let thunk = self.eval(items, locals)?;
+                    let items_id = self.binding(&thunk, items.span);
+                    let key = self.eval(key, locals)?;
+                    let body = self.eval(body, locals)?;
+                    Value::Region(Rc::new(Region::Each {
+                        items: items_id,
+                        key,
+                        body,
+                        key_span: *key_span,
+                        span: items.span,
+                    }))
                 }
-            }
-            Child::Match { scrutinee, arms } => {
-                let value = self.eval(scrutinee, locals)?;
-                for arm in arms {
-                    if !match_pattern(&arm.pat, &value, locals) {
-                        continue;
-                    }
-                    if let Some(guard) = &arm.guard {
-                        if !self.bool(guard, locals)? {
-                            continue;
-                        }
-                    }
-                    return self.child(&arm.body, locals, out);
-                }
-                unreachable!("sema checks that a match is exhaustive")
-            }
+            };
+            out.push(value);
         }
         Ok(())
     }
@@ -1019,6 +1222,29 @@ impl<'a> Machine<'a> {
                             let v = self.eval(x, locals)?;
                             return Err(Flow::Return(v));
                         }
+                        Stmt::WriteState {
+                            slot,
+                            value,
+                            name,
+                            span,
+                        } => {
+                            let v = self.eval(value, locals)?;
+                            let Value::Signal(id) = locals[*slot] else {
+                                unreachable!("a state slot holds a cell")
+                            };
+                            if let Err(forbidden) = signal::forbid_in_computation(&format!("state {name}"), *span) {
+                                let at = forbidden.origin.start;
+                                return Err(self.fail(
+                                    "E0510",
+                                    &format!(
+                                        "state `{name}` is written in a binding or derived value, computed at {}:{}",
+                                        at.line, at.col
+                                    ),
+                                    *span,
+                                ));
+                            }
+                            self.signals.clone().write(id, v);
+                        }
                         Stmt::Assign { slot, value } => {
                             // `xs = append(xs, v)` takes the array out of its variable, so that it is
                             // not shared and grows in place.
@@ -1283,6 +1509,7 @@ impl<'a> Machine<'a> {
     /// quoted with `\n`, `\t`, `\\` and `\"` escaped; a record shows its fields in label order.
     fn show_nested(&self, v: &Value) -> String {
         match v {
+            Value::Signal(_) | Value::Region(_) => "<signal>".to_string(),
             Value::Element(element) => match element.kind {
                 ElementKind::Text => "<Element Text>".to_string(),
                 ElementKind::Row => "<Element Row>".to_string(),

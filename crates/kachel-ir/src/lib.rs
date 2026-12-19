@@ -8,8 +8,9 @@ pub mod signal;
 
 use std::rc::Rc;
 
-pub use interp::{run, ElementValue, Frame, Panic, Session, Value};
-pub use json::{decode_props, to_json_value};
+pub use interp::{run, Declared, ElementValue, Frame, Panic, Region, Session, Value};
+pub use signal::NodeId;
+pub use json::{decode_props, decode_value, to_json_value};
 pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
@@ -68,39 +69,26 @@ pub enum ElementKind {
     Component(FnId),
 }
 
-/// One child of an element, in order (SPEC 10.1). Control flow yields the children of the branch, item or arm it takes.
+/// One child of an element, in order (SPEC 10.1). Control flow is a reactive region (SPEC 10.2): the interpreter gives a
+/// selector binding and closures that build the children of the branch or item taken.
 #[derive(Debug, Clone)]
 pub enum Child {
     /// An element expression: one child.
-    One(Expr),
-    /// `if`: the children of the first branch whose condition holds, else `otherwise`.
-    If {
-        branches: Vec<(Expr, Vec<Child>)>,
-        otherwise: Vec<Child>,
-    },
-    /// `for`: `pat` binds each item of `iter` in turn, and `body` gives its children. `key` must be different for each
-    /// item (E0508 otherwise); `key_span` is where it is.
-    For {
-        pat: MatchPat,
-        iter: Box<Expr>,
+    One(Box<Expr>),
+    /// `if` and `match`. `select` is a closure of no parameters that gives `(index, value)`: the index of the branch
+    /// taken, and the value a `match` branch binds (`()` for `if`). `branches[index]` is a closure of one parameter, the
+    /// value, that gives the children of that branch as an array. The last branch is the one taken when none is (empty).
+    Select { select: Box<Expr>, branches: Vec<Expr> },
+    /// `for`. `items` is a closure of no parameters that gives the items; `key` and `body` are closures of one parameter,
+    /// an item: the key (E0508 when two items share one) and the children of the item. `key_span` is where the key is.
+    Each {
+        items: Box<Expr>,
         key: Box<Expr>,
+        body: Box<Expr>,
         key_span: Span,
-        body: Vec<Child>,
-    },
-    /// `match`: the child of the first arm whose pattern matches and whose guard holds.
-    Match {
-        scrutinee: Box<Expr>,
-        arms: Vec<ChildArm>,
     },
 }
 
-/// One arm of a `match` in an element: its pattern (which binds first), its guard and its child.
-#[derive(Debug, Clone)]
-pub struct ChildArm {
-    pub pat: MatchPat,
-    pub guard: Option<Expr>,
-    pub body: Child,
-}
 
 /// One `test` block: its name, its location, and the function that runs its body (no parameters).
 #[derive(Debug, Clone)]
@@ -258,13 +246,27 @@ pub enum ExprKind {
         scrutinee: Box<Expr>,
         arms: Vec<Arm>,
     },
-    /// An element (SPEC 10.1): its props, evaluated in order, and its children. A component's props are all its
-    /// props, sorted by label (the fields of its props record), with the defaults filled in by calls.
+    /// An element (SPEC 10.1): its props and its children. Each prop is a closure of no parameters (a binding, SPEC
+    /// 10.2): the interpreter makes a binding of it, so the element's description holds a signal per prop. A component's
+    /// props are the ones given, sorted by label; the others take their defaults when the instance is built (ADR 0023).
     Element {
         kind: ElementKind,
         props: Vec<(Rc<str>, Expr)>,
         children: Vec<Child>,
     },
+    /// The children of a branch or item, as an array of element or region values (see `Child`).
+    Children(Vec<Child>),
+    /// The value of a signal held by a slot: a `state`, a `derived` value, or a prop (SPEC 10.2). Reading it is tracked.
+    Signal(usize),
+    /// `state x = value`: a new cell, holding the value. `name` is the name, for the scene and for `--state`; `schema`
+    /// is the JSON shape of its type, if it has one (ADR 0024).
+    NewState {
+        value: Box<Expr>,
+        name: Rc<str>,
+        schema: Option<JsonSchema>,
+    },
+    /// `derived x = value`: a memo of the closure `thunk` (no parameters), with the value's equality as the cut-off.
+    NewDerived { thunk: Box<Expr>, name: Rc<str> },
 }
 
 /// One arm of a `match`. Its pattern binds slots of the frame the match is in.
@@ -311,6 +313,13 @@ pub enum Stmt {
     Let { slot: usize, value: Expr },
     /// Replaces the value of a `var` slot.
     Assign { slot: usize, value: Expr },
+    /// Writes the value of the `state` whose cell is in `slot` (SPEC 10.2). E0510 inside a binding or `derived` value.
+    WriteState {
+        slot: usize,
+        value: Expr,
+        name: Rc<str>,
+        span: Span,
+    },
     /// Replaces the part of the value of a `var` slot that `path` names by `value`. The variable then holds an
     /// updated copy, made in place when the copy is not shared (M1 ticket #11). `span` is the assignment, for
     /// panics.

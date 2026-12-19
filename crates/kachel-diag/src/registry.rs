@@ -113,6 +113,7 @@ E0006: `--props` does not fit the props of the component
 `kachel render --props JSON` decodes the props of the component with the mapping of std/json (ADR 0020): the
 JSON must be an object, each prop that is given must hold a value of its type, and a prop without a default must be
 given. The message gives the JSON path of the first mismatch (`$` is the object). Invalid JSON is E0006 too.
+A `--state` value is decoded the same way, with the JSON of the state's type; the message names the state (ADR 0024).
 
 Wrong: `name` is a string, but the JSON gives a number.
 
@@ -139,6 +140,26 @@ Wrong: the program declares `Greeting`, not `Nope`.
 Corrected: name the component.
 
     kachel render main.kl --component Greeting --size 200x40 --out x.png
+",
+    },
+    CodeInfo {
+        code: "E0008",
+        title: "no such state, or a state without a JSON form",
+        explain: "\
+E0008: no `state` `total` in `Counter`
+
+`kachel render --state PATH.NAME=JSON` sets a `state` of the instance at PATH: the root component's name, then the
+names of the child instances (`Counter/Badge[0]`, SPEC 10.2). NAME must be a `state` declared in the body of that
+component; a `derived` value cannot be set. A `state` whose type has a variable or no JSON form cannot be set from the
+command line (ADR 0024).
+
+Wrong: `Counter` has no state `total`.
+
+    kachel render main.kl --component Counter --state Counter.total=5 --size 200x40 --out x.png
+
+Corrected: name a state of the component.
+
+    kachel render main.kl --component Counter --state Counter.count=5 --size 200x40 --out x.png
 ",
     },
     CodeInfo {
@@ -1187,6 +1208,29 @@ Wrong: `n` is the same for both items.
     end
 
 Corrected: give each item its own key, such as its id.
+",
+    },
+    CodeInfo {
+        code: "E0510",
+        title: "state written while a binding or a derived value is computed",
+        explain: "\
+E0510: state `n` is written in a binding or derived value, computed at 4:3
+
+A binding of an element prop, a `derived` value and a `for` key are computed when the tree is shown, and they must not
+write a `state`: the write would change the value that is being read. The message gives where the write is. The
+component whose tree needed the value is replaced by an error node, and the panic is reported with this code (ADR 0023,
+ADR 0024).
+
+Wrong: the `derived` value `d` writes `n` through `bump`.
+
+    component Bad()
+      state n = 0
+      let bump = fn() n = n + 1 end
+      derived d = bump()
+      Text { text = \"{d}\" }
+    end
+
+Corrected: write the state from an event handler, such as the `on_click` of a `Button`, which runs when the user acts.
 ",
     },
     CodeInfo {

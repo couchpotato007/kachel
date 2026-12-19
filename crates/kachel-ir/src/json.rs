@@ -24,6 +24,7 @@ fn is_prelude(program: &Program, enum_id: usize, name: &str) -> bool {
 
 fn to_json(program: &Program, v: &Value) -> Json {
     match v {
+        Value::Signal(_) | Value::Region(_) => Json::Null,
         Value::Int(n) | Value::Duration(n) => Json::Number((*n).into()),
         Value::Float(x) | Value::Length(x) => Number::from_f64(*x).map_or(Json::Null, Json::Number),
         Value::Color([r, g, b, a]) => Json::String(format!("#{r:02x}{g:02x}{b:02x}{a:02x}")),
@@ -147,6 +148,17 @@ pub fn decode_props(program: &Program, component: &Component, text: &str) -> Res
         out.push((prop.name.clone(), value));
     }
     Ok(out)
+}
+
+/// The value of a JSON text decoded into the type `schema` describes (the std/json mapping, ADR 0020). `--state` uses it
+/// for the value of a `state`. The error says where the text does not fit.
+pub fn decode_value(program: &Program, schema: &JsonSchema, text: &str) -> Result<Value, String> {
+    let json: Json = serde_json::from_str(text).map_err(|e| {
+        let full = e.to_string();
+        let reason = full.rsplit_once(" at line").map_or(full.as_str(), |(reason, _)| reason);
+        format!("$: invalid JSON at line {} column {}: {reason}", e.line(), e.column())
+    })?;
+    Decoder::new(program, schema).value(&schema.root, &json, "$")
 }
 
 /// The enum index and the tag of a variant of a prelude enum.

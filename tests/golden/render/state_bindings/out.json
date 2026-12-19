@@ -1,0 +1,168 @@
+{
+  "size": {
+    "w": 200,
+    "h": 120
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Panel",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 200.0,
+      "h": 120.0
+    },
+    "props": {
+      "start": 1
+    },
+    "children": [
+      {
+        "type": "Column",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 200.0,
+          "h": 120.0
+        },
+        "props": {
+          "align": "Start",
+          "padding": 0.0,
+          "spacing": 4.0
+        },
+        "children": [
+          {
+            "type": "Badge",
+            "component": true,
+            "bounds": {
+              "x": 0.0,
+              "y": 0.0,
+              "w": 58.0,
+              "h": 18.0
+            },
+            "props": {
+              "label": "count",
+              "n": 4
+            },
+            "children": [
+              {
+                "type": "Text",
+                "component": false,
+                "bounds": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "w": 58.0,
+                  "h": 18.0
+                },
+                "props": {
+                  "color": "#ffffffff",
+                  "size": 14.0,
+                  "text": "count: 4"
+                },
+                "children": [],
+                "bindings": {
+                  "text": [
+                    "prop Panel/Badge.label",
+                    "prop Panel/Badge.n"
+                  ]
+                }
+              }
+            ],
+            "bindings": {},
+            "path": "Panel/Badge",
+            "state": {},
+            "derived": {}
+          },
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 22.0,
+              "w": 34.0,
+              "h": 17.0
+            },
+            "props": {
+              "color": "#ffffffff",
+              "size": 14.0,
+              "text": "even"
+            },
+            "children": [],
+            "bindings": {}
+          },
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 43.0,
+              "w": 45.0,
+              "h": 18.0
+            },
+            "props": {
+              "color": "#ffffffff",
+              "size": 14.0,
+              "text": "item 4"
+            },
+            "children": [],
+            "bindings": {}
+          },
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 65.0,
+              "w": 45.0,
+              "h": 17.0
+            },
+            "props": {
+              "color": "#ffffffff",
+              "size": 14.0,
+              "text": "item 5"
+            },
+            "children": [],
+            "bindings": {}
+          },
+          {
+            "type": "Button",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 86.0,
+              "w": 20.0,
+              "h": 26.0
+            },
+            "props": {
+              "active": false,
+              "active_background": "#5e81acff",
+              "background": "#333333ff",
+              "color": "#ffffffff",
+              "on_click": true,
+              "padding": 4.0,
+              "radius": 4.0,
+              "size": 14.0,
+              "text": "+"
+            },
+            "children": [],
+            "bindings": {}
+          }
+        ],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Panel",
+    "state": {
+      "count": 4
+    },
+    "derived": {
+      "even": true,
+      "shown": [
+        4,
+        5
+      ]
+    }
+  }
+}

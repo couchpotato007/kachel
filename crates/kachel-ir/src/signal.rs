@@ -1,7 +1,7 @@
 //! The signal runtime (SPEC 10.2, ADR 0009, ADR 0024): cells, memos and bindings with runtime dependency tracking.
 //!
 //! The runtime does not know the interpreter. A computation is a closure that gets the runtime handle and a context
-//! `C` (the interpreter) and returns a value or an error `E`. A cell holds a value written by a handler. A memo is
+//! [`Host`] (the interpreter) and returns a value or an error. A cell holds a value written by a handler. A memo is
 //! recomputed when something it read changed, and its dependents only when its value really changed (its `eq` says
 //! so). A binding is a memo whose changes `flush` reports, so that the owner of the property can be updated.
 //!
@@ -34,15 +34,22 @@ pub struct Forbidden {
     pub origin: Span,
 }
 
-type ComputeFn<V, C, E> = Rc<dyn Fn(&Signals<V, C, E>, &mut C) -> Result<V, E>>;
-
-/// A handle to a runtime. Cloning it shares the runtime. `C` is the context that computations get, `E` the error a
-/// computation can end with (a panic of the interpreter).
-pub struct Signals<V, C, E> {
-    inner: Rc<RefCell<Store<V, C, E>>>,
+/// The context a computation runs in: the interpreter, which runs the closures of the computations it makes (a binding
+/// evaluates a closure of the program). The runtime only passes it on.
+pub trait Host<V, E> {
+    /// Runs a closure of no parameters, the thunk of a computation, and gives its value or its error.
+    fn run_thunk(&mut self, thunk: &V, span: Span) -> Result<V, E>;
 }
 
-impl<V, C, E> Clone for Signals<V, C, E> {
+type ComputeFn<V, E> = Rc<dyn Fn(&Signals<V, E>, &mut dyn Host<V, E>) -> Result<V, E>>;
+
+/// A handle to a runtime. Cloning it shares the runtime. `E` is the error a
+/// computation can end with (a panic of the interpreter).
+pub struct Signals<V, E> {
+    inner: Rc<RefCell<Store<V, E>>>,
+}
+
+impl<V, E> Clone for Signals<V, E> {
     fn clone(&self) -> Self {
         Signals {
             inner: Rc::clone(&self.inner),
@@ -58,17 +65,17 @@ enum State {
     Dirty,
 }
 
-enum Kind<V, C, E> {
+enum Kind<V, E> {
     Cell,
     Computed {
-        compute: ComputeFn<V, C, E>,
+        compute: ComputeFn<V, E>,
         eq: Option<EqFn<V>>,
         binding: bool,
         origin: Span,
     },
 }
 
-struct Node<V, C, E> {
+struct Node<V, E> {
     /// The outcome of the last run: a value or an error. `None` only while a computed node runs for the first time.
     outcome: Option<Result<V, E>>,
     /// Bumped whenever the outcome changes, so that dependents can tell whether to run again.
@@ -79,17 +86,17 @@ struct Node<V, C, E> {
     /// The dependencies read by the last run, with the version each had then.
     deps: Vec<(NodeId, u64)>,
     dependents: Vec<NodeId>,
-    kind: Kind<V, C, E>,
+    kind: Kind<V, E>,
 }
 
-struct Slot<V, C, E> {
+struct Slot<V, E> {
     generation: u32,
-    node: Option<Node<V, C, E>>,
+    node: Option<Node<V, E>>,
 }
 
 /// The node table of a runtime.
-struct Store<V, C, E> {
-    slots: Vec<Slot<V, C, E>>,
+struct Store<V, E> {
+    slots: Vec<Slot<V, E>>,
     free: Vec<u32>,
     /// The nodes that may have to be refreshed by `flush`.
     queue: Vec<NodeId>,
@@ -97,8 +104,8 @@ struct Store<V, C, E> {
     rt: usize,
 }
 
-impl<V, C, E> Store<V, C, E> {
-    fn node(&self, id: NodeId) -> Option<&Node<V, C, E>> {
+impl<V, E> Store<V, E> {
+    fn node(&self, id: NodeId) -> Option<&Node<V, E>> {
         let slot = self.slots.get(id.index as usize)?;
         if slot.generation != id.generation {
             return None;
@@ -106,7 +113,7 @@ impl<V, C, E> Store<V, C, E> {
         slot.node.as_ref()
     }
 
-    fn node_mut(&mut self, id: NodeId) -> Option<&mut Node<V, C, E>> {
+    fn node_mut(&mut self, id: NodeId) -> Option<&mut Node<V, E>> {
         let slot = self.slots.get_mut(id.index as usize)?;
         if slot.generation != id.generation {
             return None;
@@ -129,7 +136,7 @@ thread_local! {
 static NEXT_RUNTIME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Raises the heights of the dependents of `id` above its own, after it got higher.
-fn raise<V, C, E>(st: &mut Store<V, C, E>, id: NodeId) {
+fn raise<V, E>(st: &mut Store<V, E>, id: NodeId) {
     let Some(h) = st.node(id).map(|n| n.height) else {
         return;
     };
@@ -149,7 +156,7 @@ fn raise<V, C, E>(st: &mut Store<V, C, E>, id: NodeId) {
 }
 
 /// Marks `id` as `s` (at least) and, when it was clean, queues it and marks its dependents as `Check`.
-fn mark<V, C, E>(st: &mut Store<V, C, E>, id: NodeId, s: State) {
+fn mark<V, E>(st: &mut Store<V, E>, id: NodeId, s: State) {
     let (was_clean, dependents) = {
         let Some(n) = st.node_mut(id) else {
             return;
@@ -169,7 +176,7 @@ fn mark<V, C, E>(st: &mut Store<V, C, E>, id: NodeId, s: State) {
     }
 }
 
-impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Signals<V, C, E> {
+impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
     /// A new, empty runtime.
     pub fn new() -> Self {
         let rt = NEXT_RUNTIME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -187,7 +194,7 @@ impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Signals<V, C, E> {
         self.inner.borrow().rt
     }
 
-    fn alloc(&self, kind: Kind<V, C, E>, outcome: Option<Result<V, E>>, state: State) -> NodeId {
+    fn alloc(&self, kind: Kind<V, E>, outcome: Option<Result<V, E>>, state: State) -> NodeId {
         let mut st = self.inner.borrow_mut();
         let node = Node {
             outcome,
@@ -224,10 +231,10 @@ impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Signals<V, C, E> {
     /// equals the old one.
     pub fn memo(
         &self,
-        cx: &mut C,
+        cx: &mut dyn Host<V, E>,
         origin: Span,
         eq: Option<EqFn<V>>,
-        compute: impl Fn(&Signals<V, C, E>, &mut C) -> Result<V, E> + 'static,
+        compute: impl Fn(&Signals<V, E>, &mut dyn Host<V, E>) -> Result<V, E> + 'static,
     ) -> NodeId {
         self.computed(cx, origin, eq, compute, false)
     }
@@ -235,23 +242,23 @@ impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Signals<V, C, E> {
     /// A binding: like a memo, but `flush` reports the bindings whose outcome changed.
     pub fn binding(
         &self,
-        cx: &mut C,
+        cx: &mut dyn Host<V, E>,
         origin: Span,
         eq: Option<EqFn<V>>,
-        compute: impl Fn(&Signals<V, C, E>, &mut C) -> Result<V, E> + 'static,
+        compute: impl Fn(&Signals<V, E>, &mut dyn Host<V, E>) -> Result<V, E> + 'static,
     ) -> NodeId {
         self.computed(cx, origin, eq, compute, true)
     }
 
     fn computed(
         &self,
-        cx: &mut C,
+        cx: &mut dyn Host<V, E>,
         origin: Span,
         eq: Option<EqFn<V>>,
-        compute: impl Fn(&Signals<V, C, E>, &mut C) -> Result<V, E> + 'static,
+        compute: impl Fn(&Signals<V, E>, &mut dyn Host<V, E>) -> Result<V, E> + 'static,
         binding: bool,
     ) -> NodeId {
-        let compute: ComputeFn<V, C, E> = Rc::new(compute);
+        let compute: ComputeFn<V, E> = Rc::new(compute);
         let id = self.alloc(
             Kind::Computed {
                 compute,
@@ -278,7 +285,7 @@ impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Signals<V, C, E> {
     }
 
     /// Brings a computed node up to date: runs it if a dependency changed, and otherwise makes it clean.
-    fn refresh(&self, cx: &mut C, id: NodeId) {
+    fn refresh(&self, cx: &mut dyn Host<V, E>, id: NodeId) {
         let (state, deps) = {
             let st = self.inner.borrow();
             let Some(n) = st.node(id) else {
@@ -310,7 +317,7 @@ impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Signals<V, C, E> {
 
     /// Runs a computed node with dependency tracking, relinks its dependencies and stores the outcome. Returns whether
     /// the outcome changed.
-    fn rerun(&self, cx: &mut C, id: NodeId) -> bool {
+    fn rerun(&self, cx: &mut dyn Host<V, E>, id: NodeId) -> bool {
         let (compute, eq, origin) = {
             let mut st = self.inner.borrow_mut();
             let Some(n) = st.node_mut(id) else {
@@ -384,7 +391,7 @@ impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Signals<V, C, E> {
 
     /// The value of a node. Inside a computation the node becomes a dependency. A stale computed node is brought up
     /// to date first, so a read after a write sees the new derived values. An error of the node is returned as is.
-    pub fn read(&self, cx: &mut C, id: NodeId) -> Result<V, E> {
+    pub fn read(&self, cx: &mut dyn Host<V, E>, id: NodeId) -> Result<V, E> {
         self.refresh(cx, id);
         let version = self.version(id);
         self.track(id, version);
@@ -392,7 +399,7 @@ impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Signals<V, C, E> {
     }
 
     /// The value of a node, as `read` does, but without becoming a dependency.
-    pub fn read_untracked(&self, cx: &mut C, id: NodeId) -> Result<V, E> {
+    pub fn read_untracked(&self, cx: &mut dyn Host<V, E>, id: NodeId) -> Result<V, E> {
         self.refresh(cx, id);
         self.outcome(id)
     }
@@ -419,7 +426,7 @@ impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Signals<V, C, E> {
 
     /// Refreshes the stale computed nodes, the lowest first, each at most once. Returns the bindings whose outcome
     /// changed, in the order they ran.
-    pub fn flush(&self, cx: &mut C) -> Vec<NodeId> {
+    pub fn flush(&self, cx: &mut dyn Host<V, E>) -> Vec<NodeId> {
         let mut changed = Vec::new();
         loop {
             let next = {
@@ -506,7 +513,7 @@ impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Signals<V, C, E> {
     }
 }
 
-impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Default for Signals<V, C, E> {
+impl<V: Clone + 'static, E: Clone + 'static> Default for Signals<V, E> {
     fn default() -> Self {
         Self::new()
     }
@@ -529,7 +536,14 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
-    type Sig = Signals<i64, (), String>;
+    type Sig = Signals<i64, String>;
+
+    /// The tests make no closures of the program, so their computations run no thunk.
+    impl Host<i64, String> for () {
+        fn run_thunk(&mut self, _thunk: &i64, _span: Span) -> Result<i64, String> {
+            unreachable!("the tests run no thunk")
+        }
+    }
 
     fn span() -> Span {
         let at = kachel_diag::Pos { line: 1, col: 1 };

@@ -5,20 +5,38 @@
   },
   "scale": 1.0,
   "root": {
-    "type": "Error",
-    "component": false,
+    "type": "Root",
+    "component": true,
     "bounds": {
       "x": 0.0,
       "y": 0.0,
       "w": 200.0,
       "h": 40.0
     },
-    "props": {
-      "component": "Root",
-      "code": "E0502",
-      "message": "division by zero",
-      "at": "main.kl:2:19"
-    },
-    "children": []
+    "props": {},
+    "children": [
+      {
+        "type": "Error",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 200.0,
+          "h": 40.0
+        },
+        "props": {
+          "component": "Root",
+          "code": "E0502",
+          "message": "division by zero",
+          "at": "main.kl:2:19"
+        },
+        "children": [],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Root",
+    "state": {},
+    "derived": {}
   }
 }

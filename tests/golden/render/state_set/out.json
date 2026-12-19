@@ -1,0 +1,113 @@
+{
+  "size": {
+    "w": 200,
+    "h": 80
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Counter",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 200.0,
+      "h": 80.0
+    },
+    "props": {
+      "start": 0
+    },
+    "children": [
+      {
+        "type": "Column",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 200.0,
+          "h": 80.0
+        },
+        "props": {
+          "align": "Start",
+          "padding": 0.0,
+          "spacing": 4.0
+        },
+        "children": [
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 0.0,
+              "w": 9.0,
+              "h": 18.0
+            },
+            "props": {
+              "color": "#ffffffff",
+              "size": 14.0,
+              "text": "5"
+            },
+            "children": [],
+            "bindings": {
+              "text": [
+                "state Counter.count"
+              ]
+            }
+          },
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 22.0,
+              "w": 18.0,
+              "h": 17.0
+            },
+            "props": {
+              "color": "#ffffffff",
+              "size": 14.0,
+              "text": "10"
+            },
+            "children": [],
+            "bindings": {
+              "text": [
+                "derived Counter.doubled"
+              ]
+            }
+          },
+          {
+            "type": "Button",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 43.0,
+              "w": 26.0,
+              "h": 26.0
+            },
+            "props": {
+              "active": false,
+              "active_background": "#5e81acff",
+              "background": "#333333ff",
+              "color": "#ffffffff",
+              "on_click": true,
+              "padding": 4.0,
+              "radius": 4.0,
+              "size": 14.0,
+              "text": "up"
+            },
+            "children": [],
+            "bindings": {}
+          }
+        ],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Counter",
+    "state": {
+      "count": 5
+    },
+    "derived": {
+      "doubled": 10
+    }
+  }
+}

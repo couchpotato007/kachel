@@ -1,2 +1,3 @@
 panic[E0502]: division by zero
-  at Root (main.kl:2:19)
+  at <closure> (main.kl:2:19)
+  at Root (main.kl:2:3)

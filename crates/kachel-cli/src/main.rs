@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] PATH\n       kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR] [--json]\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] PATH\n       kachel render PATH --component NAME [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--json]\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -169,6 +169,7 @@ fn render_command(args: &[String]) -> ExitCode {
     let mut paths = Vec::new();
     let mut component = None;
     let mut props = "{}".to_string();
+    let mut states = Vec::new();
     let mut size = None;
     let mut out = None;
     let mut scale = 1.0_f32;
@@ -184,6 +185,10 @@ fn render_command(args: &[String]) -> ExitCode {
             },
             "--props" => match value() {
                 Some(text) => props = text,
+                None => return usage_error(),
+            },
+            "--state" => match value().as_deref().and_then(parse_state) {
+                Some(state) => states.push(state),
                 None => return usage_error(),
             },
             "--size" => match value().as_deref().and_then(parse_size) {
@@ -228,7 +233,7 @@ fn render_command(args: &[String]) -> ExitCode {
 
     let target = path.clone();
     let outcome = on_big_stack(move || {
-        render_outcome(&analysis, &target, &component, &props, size, scale, background)
+        render_outcome(&analysis, &target, &component, &props, &states, (size, scale, background))
     });
     match outcome {
         RenderOutcome::Driver(diagnostics) => {
@@ -259,6 +264,21 @@ fn render_command(args: &[String]) -> ExitCode {
     }
 }
 
+/// A `--state PATH.NAME=JSON` value: the path of the instance (its component, then `/` and the child names), the name of
+/// its `state`, and the JSON text. The name is the part after the last `.` before the `=`.
+fn parse_state(text: &str) -> Option<kachel_ui::StateInput> {
+    let (target, json) = text.split_once('=')?;
+    let (path, name) = target.rsplit_once('.')?;
+    if path.is_empty() || name.is_empty() {
+        return None;
+    }
+    Some(kachel_ui::StateInput {
+        path: path.to_string(),
+        name: name.to_string(),
+        json: json.to_string(),
+    })
+}
+
 /// What `render_command` needs from the thread that renders.
 enum RenderOutcome {
     /// Driver diagnostics: the component is not there, or the props do not fit its type.
@@ -273,9 +293,8 @@ fn render_outcome(
     path: &str,
     component: &str,
     props: &str,
-    size: (u32, u32),
-    scale: f32,
-    background: [u8; 4],
+    states: &[kachel_ui::StateInput],
+    (size, scale, background): ((u32, u32), f32, [u8; 4]),
 ) -> RenderOutcome {
     let root = analysis.root.map(|r| &analysis.packages[r]);
     let function = root.and_then(|pkg| find_component(pkg, component));
@@ -293,9 +312,10 @@ fn render_outcome(
     };
     let stderr = std::io::stderr();
     let mut err = stderr.lock();
-    match kachel_ui::render(&program, component_def, given, size, scale, background, &mut err) {
+    match kachel_ui::render(&program, component_def, given, states, size, (scale, background), &mut err) {
         Ok(rendered) => RenderOutcome::Rendered(rendered),
-        Err(panic) => RenderOutcome::Panic(panic),
+        Err(kachel_ui::RenderError::Panic(panic)) => RenderOutcome::Panic(panic),
+        Err(kachel_ui::RenderError::State(e)) => RenderOutcome::Driver(vec![driver_error(e.code, e.message, path)]),
     }
 }
 

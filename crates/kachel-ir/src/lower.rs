@@ -3,12 +3,12 @@
 //! a local of an enclosing frame that a lambda uses becomes a capture (a slot of the lambda's frame
 //! that is filled from the creating frame when the lambda is created).
 
-use crate::{Arm, Child, ChildArm, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, PathStep, Program, Prop, Stmt, Value};
+use crate::{Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, PathStep, Program, Prop, Stmt, Value};
 use std::rc::Rc;
 use kachel_diag::{span_of, Span};
 use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
-use kachel_syntax::ast::{AssignOp, Arm as AArm, Block, Expr as AExpr, ElementEntry, ExprKind as AKind, FnItem, Item, LetItem, LitValue, NodeId, Pattern, Stmt as AStmt, StrPart, UnOp, Visibility};
-use std::collections::HashMap;
+use kachel_syntax::ast::{AssignOp, Arm as AArm, Block, Expr as AExpr, ElementEntry, ExprKind as AKind, FnItem, Item, LetItem, LitValue, NodeId, Pattern, ReactiveKind, Stmt as AStmt, StrPart, UnOp, Visibility};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// The props of each component by global item id, in declaration order: the label, and the function and type of the
@@ -256,6 +256,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                 props,
                 ctxs: vec![FrameCtx::default()],
                 functions: &mut program.functions,
+                signal_ids: HashSet::new(),
             };
             let mut function = match item {
                 Item::Fn(f) => lowerer.function_item(f),
@@ -279,6 +280,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                             props,
                             ctxs: vec![FrameCtx::default()],
                             functions: &mut program.functions,
+                            signal_ids: HashSet::new(),
                         };
                         let mut default_fn = lowerer.default_item(value);
                         default_fn.name = qualified(&pkg.name, &format!("{}.{}", f.name.name, prop.name.name));
@@ -305,6 +307,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                 props,
                 ctxs: vec![FrameCtx::default()],
                 functions: &mut program.functions,
+                signal_ids: HashSet::new(),
             };
             let mut body = lowerer.test_body(test);
             body.name = qualified(&pkg.name, &body.name);
@@ -399,12 +402,21 @@ struct Lowerer<'a> {
     ctxs: Vec<FrameCtx>,
     /// All functions of the program; lambdas are appended here while their items are lowered.
     functions: &'a mut Vec<Function>,
+    /// The bindings that are signals (SPEC 10.2): `state` and `derived` names and the props of a component. A read of
+    /// one is a read of its signal, and a write of a `state` is a write of its cell.
+    signal_ids: HashSet<NodeId>,
 }
 
 impl<'a> Lowerer<'a> {
     fn function_item(mut self, f: &FnItem) -> Function {
         for p in &f.params {
             self.bind(p.id);
+        }
+        // The props of a component are signals (SPEC 10.2): the names its first `let` binds are cells.
+        if f.component.is_some() {
+            if let Some(AStmt::Let { pattern, .. }) = f.body.stmts.first() {
+                self.signal_ids.extend(record_binds(pattern));
+            }
         }
         let body = self.block(&f.body);
         let ctx = self.ctxs.pop().expect("one frame per item");
@@ -602,6 +614,42 @@ impl<'a> Lowerer<'a> {
         span: &Range<usize>,
         stmts: &mut Vec<Stmt>,
     ) {
+        // A write of a state is a write of its cell (SPEC 10.2); a state is never a place with steps.
+        if let AKind::Name(name) = &target.kind {
+            if let Some(Res::Local(binding)) = self.model.res[target.id.0 as usize].clone() {
+                if self.signal_ids.contains(&binding) {
+                    let top = self.top();
+                    let slot = self.local_slot(binding, top);
+                    let rhs = self.expr(value);
+                    let new_value = match op {
+                        AssignOp::Set => rhs,
+                        AssignOp::Compound(bin) => {
+                            let current = Expr {
+                                ty: self.ty(target.id),
+                                span: self.span(&target.span),
+                                kind: ExprKind::Signal(slot),
+                            };
+                            Expr {
+                                ty: current.ty.clone(),
+                                span: self.span(&value.span),
+                                kind: ExprKind::Binary {
+                                    op: bin,
+                                    lhs: Box::new(current),
+                                    rhs: Box::new(rhs),
+                                },
+                            }
+                        }
+                    };
+                    stmts.push(Stmt::WriteState {
+                        slot,
+                        value: new_value,
+                        name: label(name),
+                        span: self.span(span),
+                    });
+                    return;
+                }
+            }
+        }
         let (slot, root_ty, steps) = self.place(target, stmts);
         let rhs = self.expr(value);
         let new_value = match op {
@@ -720,7 +768,40 @@ impl<'a> Lowerer<'a> {
                     span,
                     ..
                 } => self.assign(target, *op, value, span, &mut stmts),
-                AStmt::Reactive { .. } => unimplemented!("state and derived are lowered in M2 #21, step 3"),
+                AStmt::Reactive {
+                    kind,
+                    name,
+                    id,
+                    value,
+                    span,
+                    ..
+                } => {
+                    let at = self.span(span);
+                    let made = match kind {
+                        ReactiveKind::State => {
+                            let v = self.expr(value);
+                            ExprKind::NewState {
+                                value: Box::new(v),
+                                name: label(&name.name),
+                                schema: self.model.states.get(id).cloned(),
+                            }
+                        }
+                        ReactiveKind::Derived => {
+                            let thunk = self.closure(0, at, |lw| lw.expr(value));
+                            ExprKind::NewDerived {
+                                thunk: Box::new(thunk),
+                                name: label(&name.name),
+                            }
+                        }
+                    };
+                    let slot = self.bind(*id);
+                    self.signal_ids.insert(*id);
+                    let ty = self.ty(*id);
+                    stmts.push(Stmt::Let {
+                        slot,
+                        value: Expr { ty, span: at, kind: made },
+                    });
+                }
                 AStmt::Break { .. } => stmts.push(Stmt::Break),
                 AStmt::Continue { .. } => stmts.push(Stmt::Continue),
                 AStmt::Return { value, span } => {
@@ -819,8 +900,110 @@ impl<'a> Lowerer<'a> {
         Arm { pat, guard, body }
     }
 
-    /// An element (SPEC 10.1). Each prop is the value given, else the built-in default, else a call of the default of a
-    /// component prop. The props are in label order, the order of a component's props record. Children keep their order.
+    /// A closure of `params` parameters whose body is lowered in a frame of its own (SPEC 10.2): a binding or a region
+    /// reads the bindings it needs through the captures of a lambda, so it is built from the scope it is written in.
+    fn closure(&mut self, params: usize, span: Span, body: impl FnOnce(&mut Self) -> Expr) -> Expr {
+        let func = self.functions.len();
+        self.functions.push(placeholder(&self.path));
+        self.ctxs.push(FrameCtx::default());
+        for _ in 0..params {
+            self.new_slot();
+        }
+        let body = body(self);
+        let ctx = self.ctxs.pop().expect("the closure's frame");
+        let outer = self.top();
+        let mut captures = Vec::new();
+        let mut inner = Vec::new();
+        for (id, slot) in &ctx.captures {
+            captures.push(self.local_slot(*id, outer));
+            inner.push(*slot);
+        }
+        self.functions[func] = Function {
+            name: "<closure>".to_string(),
+            file: self.path.to_string(),
+            params,
+            slots: ctx.next_slot,
+            captures: inner,
+            body,
+        };
+        Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Lambda { func, captures },
+        }
+    }
+
+    /// A fresh slot in the innermost frame, for a value that no name refers to.
+    fn new_slot(&mut self) -> usize {
+        let ctx = self.ctxs.last_mut().expect("a frame is open");
+        let slot = ctx.next_slot;
+        ctx.next_slot += 1;
+        slot
+    }
+
+    /// The closure of a prop: a binding of its value (SPEC 10.2). The expression is lowered inside the closure.
+    fn prop_binding(&mut self, src: Src, span: Span) -> Expr {
+        self.closure(0, span, |lw| match src {
+            Src::Ast(e) => lw.expr(e),
+            Src::Lit(ty, kind) => Expr { ty, span, kind },
+        })
+    }
+
+    /// The children of a list of entries, as one expression: the children of a branch, an item or an arm (SPEC 10.2).
+    fn children_expr(&mut self, entries: &[ElementEntry], span: Span) -> Expr {
+        let kids = entries.iter().map(|x| self.child(x)).collect();
+        Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Children(kids),
+        }
+    }
+
+    /// `match` on the local in slot 0 (the item or value of a closure) with one pattern, whose body is `body`.
+    fn match_one(&self, pat: MatchPat, body: Expr, span: Span) -> Expr {
+        let scrutinee = Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Local(0),
+        };
+        Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Match {
+                scrutinee: Box::new(scrutinee),
+                arms: vec![Arm {
+                    pat,
+                    guard: None,
+                    body,
+                }],
+            },
+        }
+    }
+
+    /// The pair `(index, value)` of a region's selector, as an expression: `value` is `()` for `if`.
+    fn branch_pair(&self, index: usize, value: ExprKind, span: Span) -> Expr {
+        let items = vec![
+            Expr {
+                ty: Ty::Int,
+                span,
+                kind: ExprKind::Int(index as i64),
+            },
+            Expr {
+                ty: Ty::Unit,
+                span,
+                kind: value,
+            },
+        ];
+        Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Tuple(items),
+        }
+    }
+
+    /// An element (SPEC 10.1). Each prop is a closure of no parameters, a binding of the value given or of the built-in
+    /// default (SPEC 10.2). The props are in label order, the order of a component's props record. Children keep their
+    /// order.
     fn element(&mut self, e: &AExpr, entries: &[ElementEntry]) -> ExprKind {
         let span = self.span(&e.span);
         let target = self.model.res[e.id.0 as usize].clone();
@@ -832,23 +1015,18 @@ impl<'a> Lowerer<'a> {
             Some(Res::Element(builtin)) => self.builtin_props(*builtin).into_iter().map(|(name, _, _)| name.to_string()).collect(),
             _ => Vec::new(),
         };
-        let mut given: Vec<(Rc<str>, Expr)> = Vec::new();
+        let mut given: Vec<(Rc<str>, Src)> = Vec::new();
         let mut children = Vec::new();
         for entry in entries {
             match entry {
-                ElementEntry::Prop(field) => given.push((label(&field.name.name), self.expr(&field.value))),
+                ElementEntry::Prop(field) => given.push((label(&field.name.name), Src::Ast(&field.value))),
                 ElementEntry::Bare(expr) => match &expr.kind {
-                    AKind::Name(name) if prop_names.contains(name) => given.push((label(name), self.expr(expr))),
+                    AKind::Name(name) if prop_names.contains(name) => given.push((label(name), Src::Ast(expr))),
                     _ => children.push(self.child(entry)),
                 },
                 _ => children.push(self.child(entry)),
             }
         }
-        let literal = |ty: Ty, kind: ExprKind| Expr {
-            ty,
-            span,
-            kind,
-        };
         let (kind, mut props) = match target {
             Some(Res::Element(ElementRef::Component(global))) => {
                 // The props given. A prop left out takes its default when the instance is built (ADR 0023), so a panic in
@@ -856,7 +1034,8 @@ impl<'a> Lowerer<'a> {
                 let table = self.props;
                 let mut props = Vec::new();
                 for (name, _) in &table[&global] {
-                    if let Some(value) = take_prop(&mut given, name) {
+                    if let Some(src) = take_prop(&mut given, name) {
+                        let value = self.prop_binding(src, span);
                         props.push((name.clone(), value));
                     }
                 }
@@ -873,14 +1052,15 @@ impl<'a> Lowerer<'a> {
                 };
                 let mut props = Vec::new();
                 for (name, ty, fill) in self.builtin_props(builtin) {
-                    let value = match (take_prop(&mut given, name), fill) {
-                        (Some(value), _) => Some(value),
-                        (None, Fill::Default(default)) => Some(literal(ty, default)),
+                    let src = match (take_prop(&mut given, name), fill) {
+                        (Some(src), _) => Some(src),
+                        (None, Fill::Default(default)) => Some(Src::Lit(ty, default)),
                         (None, Fill::Optional) => None,
                         // Sema reports a required prop that is not set (E0305).
                         (None, Fill::Required) => unreachable!("sema reports a missing required prop (E0305)"),
                     };
-                    if let Some(value) = value {
+                    if let Some(src) = src {
+                        let value = self.prop_binding(src, span);
                         props.push((label(name), value));
                     }
                 }
@@ -892,53 +1072,117 @@ impl<'a> Lowerer<'a> {
         ExprKind::Element { kind, props, children }
     }
 
-    /// A child of an element: an element expression, or control flow of children (SPEC 4, 10.1). Not a property.
+    /// A child of an element: an element expression, or control flow, which is a region (SPEC 10.2). Not a property.
     fn child(&mut self, entry: &ElementEntry) -> Child {
         match entry {
             ElementEntry::Prop(_) => unreachable!("a property is given to its element, not a child"),
-            ElementEntry::Bare(x) | ElementEntry::Child(x) => Child::One(self.expr(x)),
+            ElementEntry::Bare(x) | ElementEntry::Child(x) => Child::One(Box::new(self.expr(x))),
             ElementEntry::If { branches, otherwise } => {
-                let branches = branches
+                let span = self.span(&branches[0].0.span);
+                let n = branches.len();
+                // The index of the first branch whose condition holds, else `n`; conditions are tried in order.
+                let select = self.closure(0, span, |lw| {
+                    let conds: Vec<Expr> = branches.iter().map(|(c, _)| lw.expr(c)).collect();
+                    let mut acc = lw.branch_pair(n, ExprKind::Unit, span);
+                    for (i, cond) in conds.into_iter().enumerate().rev() {
+                        let then = lw.branch_pair(i, ExprKind::Unit, span);
+                        acc = Expr {
+                            ty: Ty::Unit,
+                            span,
+                            kind: ExprKind::If {
+                                cond: Box::new(cond),
+                                then: Box::new(then),
+                                els: Box::new(acc),
+                            },
+                        };
+                    }
+                    acc
+                });
+                let mut bodies: Vec<Expr> = branches
                     .iter()
-                    .map(|(cond, body)| {
-                        let cond = self.expr(cond);
-                        (cond, body.iter().map(|x| self.child(x)).collect())
-                    })
+                    .map(|(_, body)| self.closure(1, span, |lw| lw.children_expr(body, span)))
                     .collect();
-                let otherwise = otherwise.iter().flatten().map(|x| self.child(x)).collect();
-                Child::If { branches, otherwise }
+                let rest: &[ElementEntry] = otherwise.as_deref().unwrap_or(&[]);
+                bodies.push(self.closure(1, span, |lw| lw.children_expr(rest, span)));
+                Child::Select {
+                    select: Box::new(select),
+                    branches: bodies,
+                }
             }
             ElementEntry::For { pattern, iter, key, body } => {
-                // As for a `for` statement, the iterable is lowered before the pattern binds; the key sees the names of the loop.
-                let iter = self.expr(iter);
-                let pat = self.match_pat(pattern);
+                let iter_span = self.span(&iter.span);
+                let items = self.closure(0, iter_span, |lw| lw.expr(iter));
                 let key_span = self.span(&key.span);
-                let key = self.expr(key);
-                Child::For {
-                    pat,
-                    iter: Box::new(iter),
+                let key = self.closure(1, key_span, |lw| {
+                    let pat = lw.match_pat(pattern);
+                    let value = lw.expr(key);
+                    lw.match_one(pat, value, key_span)
+                });
+                let body = self.closure(1, key_span, |lw| {
+                    let pat = lw.match_pat(pattern);
+                    let kids = lw.children_expr(body, key_span);
+                    lw.match_one(pat, kids, key_span)
+                });
+                Child::Each {
+                    items: Box::new(items),
                     key: Box::new(key),
+                    body: Box::new(body),
                     key_span,
-                    body: body.iter().map(|x| self.child(x)).collect(),
                 }
             }
             ElementEntry::Match { scrutinee, arms } => {
-                let scrutinee = self.expr(scrutinee);
-                let arms = arms
-                    .iter()
-                    .map(|arm| {
-                        let pat = self.match_pat(&arm.pattern);
-                        let guard = arm.guard.as_ref().map(|g| self.expr(g));
-                        ChildArm {
-                            pat,
-                            guard,
-                            body: self.child(&arm.body),
-                        }
-                    })
-                    .collect();
-                Child::Match {
-                    scrutinee: Box::new(scrutinee),
-                    arms,
+                let span = self.span(&scrutinee.span);
+                let n = arms.len();
+                // The selector stores the scrutinee in a slot, and gives the index of the first arm that matches with it.
+                let select = self.closure(0, span, |lw| {
+                    let slot = lw.new_slot();
+                    let value = lw.expr(scrutinee);
+                    let mut matched = Vec::with_capacity(n + 1);
+                    for (i, arm) in arms.iter().enumerate() {
+                        let pat = lw.match_pat(&arm.pattern);
+                        let guard = arm.guard.as_ref().map(|g| lw.expr(g));
+                        let body = lw.branch_pair(i, ExprKind::Local(slot), span);
+                        matched.push(Arm { pat, guard, body });
+                    }
+                    let fallback = lw.branch_pair(n, ExprKind::Local(slot), span);
+                    matched.push(Arm {
+                        pat: MatchPat::Wild,
+                        guard: None,
+                        body: fallback,
+                    });
+                    let test = Expr {
+                        ty: Ty::Unit,
+                        span,
+                        kind: ExprKind::Match {
+                            scrutinee: Box::new(Expr {
+                                ty: Ty::Unit,
+                                span,
+                                kind: ExprKind::Local(slot),
+                            }),
+                            arms: matched,
+                        },
+                    };
+                    Expr {
+                        ty: Ty::Unit,
+                        span,
+                        kind: ExprKind::Block {
+                            stmts: vec![Stmt::Let { slot, value }],
+                            tail: Some(Box::new(test)),
+                        },
+                    }
+                });
+                let mut bodies = Vec::with_capacity(n + 1);
+                for arm in arms {
+                    bodies.push(self.closure(1, span, |lw| {
+                        let pat = lw.match_pat(&arm.pattern);
+                        let kids = lw.children_expr(std::slice::from_ref(&arm.body), span);
+                        lw.match_one(pat, kids, span)
+                    }));
+                }
+                bodies.push(self.closure(1, span, |lw| lw.children_expr(&[], span)));
+                Child::Select {
+                    select: Box::new(select),
+                    branches: bodies,
                 }
             }
         }
@@ -1070,7 +1314,12 @@ impl<'a> Lowerer<'a> {
             AKind::Name(_) | AKind::Member { .. } => match self.model.res[e.id.0 as usize].clone() {
                 Some(Res::Local(id)) => {
                     let top = self.top();
-                    ExprKind::Local(self.local_slot(id, top))
+                    let slot = self.local_slot(id, top);
+                    if self.signal_ids.contains(&id) {
+                        ExprKind::Signal(slot)
+                    } else {
+                        ExprKind::Local(slot)
+                    }
                 }
                 Some(Res::Item(g)) => match self.global_of[g] {
                     Some(global) => ExprKind::Global(global),
@@ -1179,8 +1428,28 @@ struct PlaceStep {
 }
 
 /// Takes the value of the prop `name` out of the props that are given, if it is given.
-fn take_prop(given: &mut Vec<(Rc<str>, Expr)>, name: &str) -> Option<Expr> {
+/// Where the value of a prop comes from: the expression given (lowered inside the prop's closure), or a built-in default.
+enum Src<'b> {
+    Ast(&'b AExpr),
+    Lit(Ty, ExprKind),
+}
+
+fn take_prop<'b>(given: &mut Vec<(Rc<str>, Src<'b>)>, name: &str) -> Option<Src<'b>> {
     let at = given.iter().position(|(label, _)| &**label == name)?;
     Some(given.remove(at).1)
+}
+
+/// The bindings of the fields of a record pattern: the props of a component (SPEC 10.2).
+fn record_binds(pattern: &Pattern) -> Vec<NodeId> {
+    match pattern {
+        Pattern::Record { fields, .. } => fields
+            .iter()
+            .filter_map(|f| match &f.pattern {
+                Pattern::Bind { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 

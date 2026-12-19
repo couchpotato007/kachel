@@ -1097,6 +1097,35 @@ panics while it is built is shown as an `Error` node in its place, and the panic
 draws one component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in
 the std/json mapping (ADR 0020); omitted props take their defaults. `--json` prints diagnostics as JSON.
 
+## State, derived values and bindings
+
+A component body may declare `state` and `derived` values (ADR 0024). A `state` holds a value that a lambda of the
+body may write; a `derived` value is computed from other values and is read-only. Both are statements directly in the
+body of a component (E0325), and the body cannot write a state (E0326). A `state` is written in a lambda, such as an
+`on_click`, and a lambda that writes a state while an element prop, a `derived` value or a `for` key is computed fails
+with E0510 at run time.
+
+```kachel check
+component Counter({start = 0})
+  state count = start
+  derived doubled = count * 2
+  Column {
+    Text { text = "{count} x 2 = {doubled}" },
+    Button { text = "up", on_click = fn() count = count + 1 end },
+  }
+end
+```
+
+Every element prop is a binding: the tree reads it when it is shown, and a change updates only what it feeds. A prop of
+a child component follows the value its parent gives it, so a parent's state reaches the child. `if`, `match` and
+`for` follow their selector and items the same way: a branch is rebuilt when its selection changes, and a `for` keeps
+the instances of the items whose key and value are unchanged.
+
+`kachel render PATH --component NAME --state PATH.NAME=JSON` sets a `state` before the render (repeat the option for
+more). The path is the root component's name, then the child instances (`Counter/Badge[0]`). The scene lists the
+`state` and `derived` values of each component and the `bindings` of each element. A state that is not a `state` of
+that component, or a value that does not fit its type, is an error (E0008, E0006).
+
 ## Queries (`kachel query`)
 
 `kachel query` answers questions about a project for tools and agents (ADR 0010). The project is the directory given by

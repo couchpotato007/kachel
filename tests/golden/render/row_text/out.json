@@ -46,7 +46,8 @@
               "size": 14.0,
               "text": "Hello"
             },
-            "children": []
+            "children": [],
+            "bindings": {}
           },
           {
             "type": "Text",
@@ -62,10 +63,20 @@
               "size": 14.0,
               "text": "world"
             },
-            "children": []
+            "children": [],
+            "bindings": {
+              "text": [
+                "prop Greeting.name"
+              ]
+            }
           }
-        ]
+        ],
+        "bindings": {}
       }
-    ]
+    ],
+    "bindings": {},
+    "path": "Greeting",
+    "state": {},
+    "derived": {}
   }
 }

@@ -5,20 +5,38 @@
   },
   "scale": 1.0,
   "root": {
-    "type": "Error",
-    "component": false,
+    "type": "Dup",
+    "component": true,
     "bounds": {
       "x": 0.0,
       "y": 0.0,
       "w": 200.0,
       "h": 60.0
     },
-    "props": {
-      "component": "Dup",
-      "code": "E0508",
-      "message": "two items of a `for` in an element have the same key",
-      "at": "main.kl:3:29"
-    },
-    "children": []
+    "props": {},
+    "children": [
+      {
+        "type": "Error",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 200.0,
+          "h": 60.0
+        },
+        "props": {
+          "component": "Dup",
+          "code": "E0508",
+          "message": "two items of a `for` in an element have the same key",
+          "at": "main.kl:3:29"
+        },
+        "children": [],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Dup",
+    "state": {},
+    "derived": {}
   }
 }

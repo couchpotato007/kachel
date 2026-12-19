@@ -40,8 +40,8 @@
               "h": 26.0
             },
             "props": {
-              "color": "#ebcb8bff",
-              "label": "ok"
+              "label": "ok",
+              "color": "#ebcb8bff"
             },
             "children": [
               {
@@ -74,11 +74,24 @@
                       "size": 14.0,
                       "text": "ok"
                     },
-                    "children": []
+                    "children": [],
+                    "bindings": {
+                      "color": [
+                        "prop Shelf/Badge[0].color"
+                      ],
+                      "text": [
+                        "prop Shelf/Badge[0].label"
+                      ]
+                    }
                   }
-                ]
+                ],
+                "bindings": {}
               }
-            ]
+            ],
+            "bindings": {},
+            "path": "Shelf/Badge[0]",
+            "state": {},
+            "derived": {}
           },
           {
             "type": "Badge",
@@ -90,8 +103,8 @@
               "h": 26.0
             },
             "props": {
-              "color": "#a3be8cff",
-              "label": "new"
+              "label": "new",
+              "color": "#a3be8cff"
             },
             "children": [
               {
@@ -124,14 +137,32 @@
                       "size": 14.0,
                       "text": "new"
                     },
-                    "children": []
+                    "children": [],
+                    "bindings": {
+                      "color": [
+                        "prop Shelf/Badge[1].color"
+                      ],
+                      "text": [
+                        "prop Shelf/Badge[1].label"
+                      ]
+                    }
                   }
-                ]
+                ],
+                "bindings": {}
               }
-            ]
+            ],
+            "bindings": {},
+            "path": "Shelf/Badge[1]",
+            "state": {},
+            "derived": {}
           }
-        ]
+        ],
+        "bindings": {}
       }
-    ]
+    ],
+    "bindings": {},
+    "path": "Shelf",
+    "state": {},
+    "derived": {}
   }
 }

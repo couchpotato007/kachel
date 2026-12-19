@@ -69,9 +69,9 @@
                       "h": 25.0
                     },
                     "props": {
+                      "text": "a",
                       "color": "#00ff00ff",
-                      "size": 20.0,
-                      "text": "a"
+                      "size": 20.0
                     },
                     "children": [
                       {
@@ -88,9 +88,24 @@
                           "size": 20.0,
                           "text": "a"
                         },
-                        "children": []
+                        "children": [],
+                        "bindings": {
+                          "color": [
+                            "prop Main/Pair/Label[0].color"
+                          ],
+                          "size": [
+                            "prop Main/Pair/Label[0].size"
+                          ],
+                          "text": [
+                            "prop Main/Pair/Label[0].text"
+                          ]
+                        }
                       }
-                    ]
+                    ],
+                    "bindings": {},
+                    "path": "Main/Pair/Label[0]",
+                    "state": {},
+                    "derived": {}
                   },
                   {
                     "type": "Label",
@@ -102,9 +117,9 @@
                       "h": 25.0
                     },
                     "props": {
+                      "text": "r",
                       "color": "#ff8800ff",
-                      "size": 20.0,
-                      "text": "r"
+                      "size": 20.0
                     },
                     "children": [
                       {
@@ -121,16 +136,41 @@
                           "size": 20.0,
                           "text": "r"
                         },
-                        "children": []
+                        "children": [],
+                        "bindings": {
+                          "color": [
+                            "prop Main/Pair/Label[1].color"
+                          ],
+                          "size": [
+                            "prop Main/Pair/Label[1].size"
+                          ],
+                          "text": [
+                            "prop Main/Pair/Label[1].text"
+                          ]
+                        }
                       }
-                    ]
+                    ],
+                    "bindings": {},
+                    "path": "Main/Pair/Label[1]",
+                    "state": {},
+                    "derived": {}
                   }
-                ]
+                ],
+                "bindings": {}
               }
-            ]
+            ],
+            "bindings": {},
+            "path": "Main/Pair",
+            "state": {},
+            "derived": {}
           }
-        ]
+        ],
+        "bindings": {}
       }
-    ]
+    ],
+    "bindings": {},
+    "path": "Main",
+    "state": {},
+    "derived": {}
   }
 }

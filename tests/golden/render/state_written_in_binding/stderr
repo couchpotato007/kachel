@@ -1,0 +1,5 @@
+panic[E0510]: state `n` is written in a binding or derived value, computed at 4:3
+  at <lambda> (main.kl:3:19)
+  at <closure> (main.kl:4:15)
+  at Bad (main.kl:4:3)
+  at Bad (main.kl:5:3)

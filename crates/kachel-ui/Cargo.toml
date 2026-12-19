@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+kachel-diag = { path = "../kachel-diag" }
 kachel-ir = { path = "../kachel-ir" }
 kachel-render = { path = "../kachel-render" }
 serde_json = { version = "1", features = ["preserve_order"] }

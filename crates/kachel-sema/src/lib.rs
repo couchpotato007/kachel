@@ -137,6 +137,8 @@ pub struct Model {
     /// Per component of the package (its global item id): the schema of its props record, if every prop satisfies
     /// `serde` (SPEC 10.1, ADR 0020).
     pub components: HashMap<usize, JsonSchema>,
+    /// Per `state` declaration (its binding node id): the schema of its type, if it has one (ADR 0024).
+    pub states: HashMap<NodeId, JsonSchema>,
 }
 
 /// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry

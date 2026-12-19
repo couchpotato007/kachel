@@ -14,9 +14,9 @@
       "h": 30.0
     },
     "props": {
+      "text": "default",
       "color": "#00ff00ff",
-      "size": 20.0,
-      "text": "default"
+      "size": 20.0
     },
     "children": [
       {
@@ -33,8 +33,23 @@
           "size": 20.0,
           "text": "default"
         },
-        "children": []
+        "children": [],
+        "bindings": {
+          "color": [
+            "prop Label.color"
+          ],
+          "size": [
+            "prop Label.size"
+          ],
+          "text": [
+            "prop Label.text"
+          ]
+        }
       }
-    ]
+    ],
+    "bindings": {},
+    "path": "Label",
+    "state": {},
+    "derived": {}
   }
 }

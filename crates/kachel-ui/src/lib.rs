@@ -6,16 +6,24 @@
 use std::io::Write;
 use std::rc::Rc;
 
-use kachel_ir::{to_json_value, Component, ElementKind, ElementValue, Panic, Program, Session, Value};
+use kachel_ir::{to_json_value, Component, ElementKind, Panic, Program, Session, Value};
 use kachel_render::{font_system, text_size, FontSystem, Painter};
 use serde_json::{json, Map, Value as Json};
 use taffy::prelude::*;
 
-/// A component instance: its id (unique within one tree, the root is 0) and its name. M2 ticket #21 adds its state.
+pub use tree::{StateError, Tree};
+
+mod tree;
+
+/// A component instance: its id (unique within one tree, the root is 0), its name, its path (`Counter/Row[1]`, SPEC 10.2),
+/// and the values of its `state` and `derived` declarations by name.
 #[derive(Debug, Clone)]
 pub struct Scope {
     pub id: usize,
     pub component: String,
+    pub path: String,
+    pub state: Vec<(Rc<str>, Value)>,
+    pub derived: Vec<(Rc<str>, Value)>,
 }
 
 /// How the children of a flex container line up across its cross axis (`align`, SPEC 10.1).
@@ -68,12 +76,14 @@ pub struct Bounds {
     pub h: f32,
 }
 
-/// A node of the instance tree. `props` are the props of the element as the description has them, by label, and
-/// `bounds` is set by `layout`.
+/// A node of the instance tree. `props` are the props of the element, by label, read when the tree is snapshot; `deps`
+/// lists, for each bound prop, the names of the signals it reads now (the bindings of the scene, ADR 0024); `bounds` is
+/// set by `layout`.
 #[derive(Debug, Clone)]
 pub struct Node {
     pub kind: Kind,
     pub props: Vec<(Rc<str>, Value)>,
+    pub deps: Vec<(Rc<str>, Vec<String>)>,
     pub children: Vec<Node>,
     pub bounds: Bounds,
 }
@@ -83,115 +93,10 @@ const ERROR_TEXT_SIZE: f32 = 12.0;
 const ERROR_BACKGROUND: [u8; 4] = [0xbf, 0x61, 0x6a, 0xff];
 const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
-/// Builds instance trees from element descriptions. It owns the scope counter of one tree and the panics it caught.
-pub struct Builder<'s, 'a> {
-    session: &'s mut Session<'a>,
-    program: &'a Program,
-    next_scope: usize,
-    /// The panics of the components that were replaced by an error node, in build order.
-    pub panics: Vec<Panic>,
-}
-
-impl<'s, 'a> Builder<'s, 'a> {
-    pub fn new(session: &'s mut Session<'a>, program: &'a Program) -> Self {
-        Builder {
-            session,
-            program,
-            next_scope: 0,
-            panics: Vec::new(),
-        }
-    }
-
-    /// The instance tree of the root component, called with `given` (one entry per prop of `component`: `None` for a prop
-    /// left out, which takes its default).
-    pub fn root(&mut self, component: &Component, given: Vec<(Rc<str>, Option<Value>)>) -> Node {
-        self.instance(component, given)
-    }
-
-    /// The instance tree of one element description. A component runs its body here, once per instance.
-    fn element(&mut self, description: &Value) -> Node {
-        let Value::Element(element) = description else {
-            unreachable!("an element description is an element value")
-        };
-        let kind = match element.kind {
-            ElementKind::Component(function) => {
-                let program = self.program;
-                let def = program
-                    .components
-                    .iter()
-                    .find(|c| c.function == function)
-                    .expect("a component element names a component of the program");
-                let given = def
-                    .props
-                    .iter()
-                    .map(|p| {
-                        let value = element.props.iter().find(|(l, _)| *l == p.name).map(|(_, v)| v.clone());
-                        (p.name.clone(), value)
-                    })
-                    .collect();
-                return self.instance(def, given);
-            }
-            _ => builtin_kind(element),
-        };
-        let children = element.children.iter().map(|child| self.element(child)).collect();
-        Node {
-            kind,
-            props: element.props.clone(),
-            children,
-            bounds: Bounds::default(),
-        }
-    }
-
-    /// The instance of `component` with the props given. A panic while its props or its body are computed replaces the
-    /// instance with an error node (ADR 0023); the panic is kept in `panics`.
-    fn instance(&mut self, component: &Component, given: Vec<(Rc<str>, Option<Value>)>) -> Node {
-        let id = self.next_scope;
-        self.next_scope += 1;
-        let name = component.name.clone();
-        let props = match root_props(self.session, component, given) {
-            Ok(props) => props,
-            Err(panic) => return self.failed(&name, panic),
-        };
-        let arg = Value::Record(Rc::new(props.clone()));
-        let body = match self.session.call(component.function, vec![arg]) {
-            Ok(body) => body,
-            Err(panic) => return self.failed(&name, panic),
-        };
-        let child = self.element(&body);
-        Node {
-            kind: Kind::Component {
-                scope: Scope { id, component: name },
-            },
-            props,
-            children: vec![child],
-            bounds: Bounds::default(),
-        }
-    }
-
-    /// The error node of a component that panicked (ADR 0023). The panic is kept for the caller to report.
-    fn failed(&mut self, component: &str, panic: Panic) -> Node {
-        let at = format!("{}:{}:{}", panic.file, panic.span.start.line, panic.span.start.col);
-        let kind = Kind::Error {
-            component: component.to_string(),
-            code: panic.code,
-            message: panic.message.clone(),
-            at,
-        };
-        self.panics.push(panic);
-        Node {
-            kind,
-            props: Vec::new(),
-            children: Vec::new(),
-            bounds: Bounds::default(),
-        }
-    }
-}
-
 /// The kind of a built-in element with its props (SPEC 10.1). Sema gives every prop a value: the defaults are in the
 /// lowered element. A component is not built-in.
-fn builtin_kind(element: &ElementValue) -> Kind {
-    let props = &element.props;
-    match element.kind {
+fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Value)]) -> Kind {
+    match kind {
         ElementKind::Text => Kind::Text {
             text: text_prop(props, "text"),
             color: color_prop(props, "color"),
@@ -273,26 +178,6 @@ fn align_prop(props: &[(Rc<str>, Value)], label: &str) -> Align {
 
 /// The props of a component instance: one value per prop, sorted by label, as the props record of the component is. A
 /// prop left out takes its default, which is a call of the default function in the instance (ADR 0023).
-fn root_props(
-    session: &mut Session,
-    component: &Component,
-    given: Vec<(Rc<str>, Option<Value>)>,
-) -> Result<Vec<(Rc<str>, Value)>, Panic> {
-    let mut props = Vec::with_capacity(component.props.len());
-    for (name, value) in given {
-        let value = match value {
-            Some(v) => v,
-            None => {
-                let prop = component.props.iter().find(|p| p.name == name).expect("a prop of the component");
-                session.call(prop.default.expect("an omitted prop has a default"), Vec::new())?
-            }
-        };
-        props.push((name, value));
-    }
-    props.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(props)
-}
-
 /// Lays `root` out on a surface of `width` x `height` logical pixels (taffy's flexbox, ADR 0018). The root fills the
 /// surface in each dimension where it does not set its own size. A `Text` is measured first and has that size as its
 /// leaf size, unless it sets one.
@@ -542,13 +427,36 @@ fn node_json(node: &Node, program: &Program) -> Json {
     }
     let bounds = node.bounds;
     let children: Vec<Json> = node.children.iter().map(|c| node_json(c, program)).collect();
-    json!({
+    let bindings: Map<String, Json> = node
+        .deps
+        .iter()
+        .map(|(label, names)| (label.to_string(), json!(names)))
+        .collect();
+    let mut out = json!({
         "type": kind,
         "component": component,
         "bounds": {"x": bounds.x, "y": bounds.y, "w": bounds.w, "h": bounds.h},
         "props": Json::Object(props),
         "children": children,
-    })
+        "bindings": Json::Object(bindings),
+    });
+    if let Kind::Component { scope } = &node.kind {
+        let object = out.as_object_mut().expect("the node is an object");
+        object.insert("path".into(), json!(scope.path));
+        object.insert("state".into(), named_values(program, &scope.state));
+        object.insert("derived".into(), named_values(program, &scope.derived));
+    }
+    out
+}
+
+/// The values of named signals (`state`, `derived`) as the scene shows them.
+fn named_values(program: &Program, values: &[(Rc<str>, Value)]) -> Json {
+    Json::Object(
+        values
+            .iter()
+            .map(|(name, value)| (name.to_string(), scene_value(program, value)))
+            .collect(),
+    )
 }
 
 /// A prop as the scene shows it: its std/json value, or `true` for a function (an `on_click` that is set, ADR 0023).
@@ -567,22 +475,42 @@ pub struct Rendered {
     pub panics: Vec<Panic>,
 }
 
-/// Renders `component` with the props given (`None` for a prop left out, which takes its default) on a surface of
-/// `width` x `height` logical pixels at `scale`, over `background`. Program output goes to `out`. A panic of the
-/// program's own initialisation is returned as it is; a panic inside a component is reported in `Rendered::panics`.
+/// A `--state` value to set before the render (SPEC 10.2): the path of the instance, the name of the state, and the JSON.
+#[derive(Debug, Clone)]
+pub struct StateInput {
+    pub path: String,
+    pub name: String,
+    pub json: String,
+}
+
+/// Why a render stopped: the program's own initialisation panicked, or a `--state` value could not be set.
+#[derive(Debug)]
+pub enum RenderError {
+    Panic(Panic),
+    State(StateError),
+}
+
+/// Renders `component` with the props given (`None` for a prop left out, which takes its default) and the `states` set
+/// in order, on a surface of `width` x `height` logical pixels at `scale`, over `background`. Program output goes to
+/// `out`. A panic of the program's own initialisation is returned as it is; a panic inside a component is reported in
+/// `Rendered::panics`.
 pub fn render(
     program: &Program,
     component: &Component,
     given: Vec<(Rc<str>, Option<Value>)>,
+    states: &[StateInput],
     (width, height): (u32, u32),
-    scale: f32,
-    background: [u8; 4],
+    (scale, background): (f32, [u8; 4]),
     out: &mut dyn Write,
-) -> Result<Rendered, Panic> {
-    let mut session = Session::new(program, out)?;
-    let mut builder = Builder::new(&mut session, program);
-    let mut root = builder.root(component, given);
-    let panics = std::mem::take(&mut builder.panics);
+) -> Result<Rendered, RenderError> {
+    let mut session = Session::new(program, out).map_err(RenderError::Panic)?;
+    let mut tree = Tree::new(&mut session, program);
+    tree.build_root(component, given);
+    for input in states {
+        tree.set_state(&input.path, &input.name, &input.json).map_err(RenderError::State)?;
+    }
+    let mut root = tree.snapshot();
+    let panics = std::mem::take(&mut tree.panics);
     let mut fs = font_system();
     layout(&mut root, width as f32, height as f32, &mut fs);
     let mut painter = Painter::new(&mut fs, width, height, scale, background).expect("a non-empty surface");

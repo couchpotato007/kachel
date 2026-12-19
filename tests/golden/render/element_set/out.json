@@ -44,7 +44,8 @@
               "size": 20.0,
               "text": "Text"
             },
-            "children": []
+            "children": [],
+            "bindings": {}
           },
           {
             "type": "Row",
@@ -81,7 +82,8 @@
                   "size": 16.0,
                   "text": "active"
                 },
-                "children": []
+                "children": [],
+                "bindings": {}
               },
               {
                 "type": "Button",
@@ -102,9 +104,11 @@
                   "size": 14.0,
                   "text": "idle"
                 },
-                "children": []
+                "children": [],
+                "bindings": {}
               }
-            ]
+            ],
+            "bindings": {}
           },
           {
             "type": "Box",
@@ -137,7 +141,8 @@
                   "size": 14.0,
                   "text": "boxed"
                 },
-                "children": []
+                "children": [],
+                "bindings": {}
               },
               {
                 "type": "Text",
@@ -153,12 +158,19 @@
                   "size": 14.0,
                   "text": "below"
                 },
-                "children": []
+                "children": [],
+                "bindings": {}
               }
-            ]
+            ],
+            "bindings": {}
           }
-        ]
+        ],
+        "bindings": {}
       }
-    ]
+    ],
+    "bindings": {},
+    "path": "Set",
+    "state": {},
+    "derived": {}
   }
 }
