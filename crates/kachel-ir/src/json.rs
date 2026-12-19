@@ -116,7 +116,7 @@ pub fn decode(program: &Program, schema: &JsonSchema, text: &str) -> Value {
 /// The props of a component decoded from the JSON text of `kachel render --props` (SPEC 10.1, ADR 0020): one entry
 /// per prop, in declaration order. A prop that is left out has `None` if it has a default (the caller computes it);
 /// any other missing prop, invalid JSON, or a value of the wrong shape is an error, with the JSON path (E0006).
-pub fn decode_props(program: &Program, component: &Component, text: &str) -> Result<Vec<(Rc<str>, Option<Value>)>, String> {
+pub fn decode_props(program: &Program, component: &Component, text: &str) -> Result<PropValues, String> {
     let Some(schema) = &component.schema else {
         return Err(format!("the props of `{}` cannot be decoded from JSON", component.name));
     };
@@ -173,6 +173,9 @@ struct Decoder<'a> {
 
 /// A decoded value, or the message of the first mismatch.
 type Decoded = Result<Value, String>;
+
+/// The props decoded by `decode_props`: each name with its value, or `None` for a default the caller computes.
+type PropValues = Vec<(Rc<str>, Option<Value>)>;
 
 impl<'a> Decoder<'a> {
     fn new(program: &'a Program, schema: &'a JsonSchema) -> Self {

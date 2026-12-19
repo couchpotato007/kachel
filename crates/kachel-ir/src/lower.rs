@@ -818,7 +818,7 @@ impl<'a> Lowerer<'a> {
         }
         let literal = |ty: Ty, kind: ExprKind| Expr {
             ty,
-            span: span.clone(),
+            span,
             kind,
         };
         let (kind, mut props) = match target {
