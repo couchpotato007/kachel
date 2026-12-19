@@ -1,0 +1,2 @@
+main.kl:8:5: error[E0201]: undefined name `Circl`
+  label at 8:5: not a variant of any enum in scope

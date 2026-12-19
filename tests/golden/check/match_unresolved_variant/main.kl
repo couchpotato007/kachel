@@ -1,0 +1,12 @@
+enum Shape
+  Circle(int)
+  Square
+end
+pub fn main()
+  let s = Square
+  match s
+    Circl(r) => print(r)
+    Circle(r) => print(r)
+    Square => print(0)
+  end
+end

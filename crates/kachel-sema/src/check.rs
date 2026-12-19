@@ -636,6 +636,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         level: 0,
         diags: Vec::new(),
         ambiguous: Vec::new(),
+        unresolved_pattern: false,
         top: HashMap::new(),
         local: HashMap::new(),
         imports: input.imports.clone(),
@@ -987,6 +988,8 @@ struct Checker<'a> {
     diags: Vec<Diagnostic>,
     /// The E0317 diagnostics found so far. They are reported only if the package has no error (ADR 0015).
     ambiguous: Vec<Diagnostic>,
+    /// Set when a variant pattern did not resolve, until the match that owns it reads it.
+    unresolved_pattern: bool,
     /// Top-level names of the package: the non-local items and the intrinsics, and the first `local` item of each
     /// name. The `local` items of each file are in `local`.
     top: HashMap<String, Top>,
@@ -3814,6 +3817,8 @@ impl<'a> Checker<'a> {
         let resolved = self.resolve_variant(qual, name);
         let Ok(Some((en, tag))) = resolved else {
             // Unknown or erroneous: the payload still declares its names, so that later uses are not reported too.
+            // The pattern is then a wildcard, which the match check must not take for a real one.
+            self.unresolved_pattern = true;
             if let Ok(None) = resolved {
                 self.error(
                     "E0201",
@@ -3900,9 +3905,15 @@ impl<'a> Checker<'a> {
         let rt = self.fresh();
         let mut rows: Vec<Vec<Pat>> = Vec::new();
         let mut first_body: Option<Range<usize>> = None;
+        // The arms no value reaches. They are reported after the loop, and only when every pattern resolved:
+        // an unresolved pattern is a wildcard, and the arms after it would look unreachable.
+        let mut unreachable: Vec<Range<usize>> = Vec::new();
+        let mut unresolved = false;
         for arm in arms {
             self.scopes.push(Vec::new());
+            self.unresolved_pattern = false;
             let pat = self.bind_pattern(&arm.pattern, st.clone());
+            unresolved |= self.unresolved_pattern;
             if let Some(g) = &arm.guard {
                 let gt = self.expr(g);
                 self.unify(
@@ -3931,16 +3942,22 @@ impl<'a> Checker<'a> {
 
             let sigs = self.sig_fn();
             if !exhaust::useful(&rows, std::slice::from_ref(&pat), &sigs) {
-                self.warn(
-                    "W0001",
-                    "unreachable match arm".into(),
-                    arm.pattern.span(),
-                    vec![(arm.pattern.span(), "no value reaches this arm".into())],
-                );
+                unreachable.push(arm.pattern.span());
             }
             if arm.guard.is_none() {
                 rows.push(vec![pat]);
             }
+        }
+        if unresolved {
+            return rt;
+        }
+        for span in unreachable {
+            self.warn(
+                "W0001",
+                "unreachable match arm".into(),
+                span.clone(),
+                vec![(span, "no value reaches this arm".into())],
+            );
         }
         let sigs = self.sig_fn();
         let missing = exhaust::missing(rows, 1, &sigs, 3);
