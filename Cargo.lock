@@ -454,6 +454,7 @@ dependencies = [
  "kachel-diag",
  "kachel-ir",
  "kachel-render",
+ "kachel-sema",
  "serde_json",
  "taffy",
 ]

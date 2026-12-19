@@ -64,6 +64,8 @@ struct ScopeData {
 struct Group {
     key: Value,
     item: Value,
+    /// The cell that holds the item, when the body reads the item as a signal (ADR 0028).
+    cell: Option<NodeId>,
     children: Vec<Idx>,
     owned: Vec<NodeId>,
 }
@@ -407,7 +409,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                 body,
                 key_span,
                 span,
-            } => self.each_groups(*items, key, body, *key_span, *span, scope),
+                in_place,
+            } => self.each_groups(*items, key, body, *key_span, *span, scope, *in_place),
         };
         match built {
             Ok(groups) => {
@@ -437,6 +440,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         key_span: Span,
         span: Span,
         scope: usize,
+        in_place: bool,
     ) -> Result<Vec<Group>, Panic> {
         let source = self.session.peek(items)?;
         let mut keyed: Vec<(Value, Value)> = Vec::new();
@@ -449,17 +453,46 @@ impl<'s, 'a> Tree<'s, 'a> {
         }
         let mut groups = Vec::with_capacity(keyed.len());
         for (k, item) in keyed {
-            groups.push(self.item_group(body, item, k, span, scope)?);
+            groups.push(self.item_group(body, item, k, span, scope, in_place)?);
         }
         Ok(groups)
     }
 
     /// One item of a `for`: built with its key as the context of its instances.
-    fn item_group(&mut self, body: &Value, item: Value, key: Value, span: Span, scope: usize) -> Result<Group, Panic> {
+    fn item_group(
+        &mut self,
+        body: &Value,
+        item: Value,
+        key: Value,
+        span: Span,
+        scope: usize,
+        in_place: bool,
+    ) -> Result<Group, Panic> {
         let saved = self.key_context.replace(self.session.show(&key));
-        let built = self.group(body, vec![item.clone()], span, key, item, scope);
+        let built = if in_place {
+            self.signal_group(body, item, key, span, scope)
+        } else {
+            self.group(body, vec![item.clone()], span, key, item, scope)
+        };
         self.key_context = saved;
         built
+    }
+
+    /// An item whose body reads it as a signal: its cell is made first, and the group owns it. A failure releases it.
+    fn signal_group(&mut self, body: &Value, item: Value, key: Value, span: Span, scope: usize) -> Result<Group, Panic> {
+        let mark = self.session.made_mark();
+        let cell = self.session.new_cell(item.clone());
+        match self.group(body, vec![Value::Signal(cell)], span, key, item, scope) {
+            Ok(mut group) => {
+                group.owned.push(cell);
+                group.cell = Some(cell);
+                Ok(group)
+            }
+            Err(panic) => {
+                self.release_since(mark);
+                Err(panic)
+            }
+        }
     }
 
     /// A group: the children that a closure gives, with the signals made for them. A failure releases what was made.
@@ -507,6 +540,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         Ok(Group {
             key,
             item,
+            cell: None,
             children,
             owned,
         })
@@ -583,6 +617,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             body,
             key_span,
             span,
+            in_place,
         } = &*region
         else {
             unreachable!("an items binding belongs to a for region")
@@ -604,14 +639,21 @@ impl<'s, 'a> Tree<'s, 'a> {
                 .iter()
                 .position(|g| g.as_ref().is_some_and(|g| g.key == k));
             if let Some(p) = found {
-                let kept = old[p].take().expect("the group is there");
+                let mut kept = old[p].take().expect("the group is there");
                 if kept.item == item {
+                    groups.push(kept);
+                    continue;
+                }
+                // The key is kept and the item changed: an item read as a signal is updated, so its instance stays.
+                if let Some(cell) = kept.cell {
+                    self.session.write(cell, item.clone());
+                    kept.item = item;
                     groups.push(kept);
                     continue;
                 }
                 self.destroy_group(kept);
             }
-            match self.item_group(body, item, k, *span, scope) {
+            match self.item_group(body, item, k, *span, scope, *in_place) {
                 Ok(group) => groups.push(group),
                 Err(panic) => {
                     // Keep what is built, so that the failing scope releases it with its tree.
@@ -915,4 +957,73 @@ fn selection(pair: &Value) -> (usize, Value) {
         unreachable!("the index is an int")
     };
     (index as usize, items[1].clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kachel_ir::{Clock, Fake, Runtime};
+    use kachel_sema::{analyze, Arg};
+
+    /// A `for` whose items change: the item with a kept key keeps its instance and its signal, and only the bindings that
+    /// read a changed item run again (ADR 0028).
+    const PROGRAM: &str = r#"fn label(v: int): string
+  print("label")
+  show(v)
+end
+
+component Host()
+  state rows = [{id = 1, v = 10}, {id = 2, v = 20}]
+  Column {
+    for row in rows key row.id do
+      Text { text = label(row.v) }
+    end,
+  }
+end
+"#;
+
+    /// The cells of the items of the one `for` region of the tree, in order.
+    fn item_cells(tree: &Tree) -> Vec<Option<NodeId>> {
+        for entry in &tree.entries {
+            if let Entry::Region { groups, .. } = entry {
+                return groups.iter().map(|g| g.cell).collect();
+            }
+        }
+        panic!("the tree has a for region");
+    }
+
+    #[test]
+    fn a_changed_item_with_a_kept_key_keeps_its_instance() {
+        let dir = std::env::temp_dir().join(format!("kachel-for-items-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        std::fs::write(&file, PROGRAM).expect("the program is written");
+        let analysis = analyze(&[Arg {
+            display: "main.kl".into(),
+            path: file,
+        }])
+        .expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = kachel_ir::lower(&analysis);
+        let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
+        let clock = Clock::Fake(Fake {
+            start: 0,
+            until: 60_000,
+            zone: None,
+        });
+        let mut out: Vec<u8> = Vec::new();
+        let (before, after) = {
+            let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
+            let mut tree = Tree::new(runtime.session(), &program);
+            tree.build_root(host, Vec::new());
+            let before = item_cells(&tree);
+            tree.set_state("Host", "rows", r#"[{"id":1,"v":10},{"id":2,"v":99}]"#)
+                .expect("the state is set");
+            (before, item_cells(&tree))
+        };
+        assert_eq!(before.len(), 2);
+        assert_eq!(before, after, "both keys are kept, so both items keep their cells");
+        // Two bindings ran when the tree was built; after the change only the binding of the changed item ran again.
+        assert_eq!(String::from_utf8(out).expect("utf-8"), "label\nlabel\nlabel\n");
+    }
 }

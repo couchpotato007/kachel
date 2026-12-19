@@ -1118,7 +1118,14 @@ impl<'a> Lowerer<'a> {
                     let value = lw.expr(key);
                     lw.match_one(pat, value, key_span)
                 });
+                // A name is bound to the item's signal (parameter 0), so its readers follow the item (ADR 0028).
+                let in_place = matches!(pattern, Pattern::Bind { .. });
                 let body = self.closure(1, key_span, |lw| {
+                    if let Pattern::Bind { id, .. } = pattern {
+                        lw.ctxs.last_mut().expect("a frame is open").slots.insert(*id, 0);
+                        lw.signal_ids.insert(*id);
+                        return lw.children_expr(body, key_span);
+                    }
                     let pat = lw.match_pat(pattern);
                     let kids = lw.children_expr(body, key_span);
                     lw.match_one(pat, kids, key_span)
@@ -1128,6 +1135,7 @@ impl<'a> Lowerer<'a> {
                     key: Box::new(key),
                     body: Box::new(body),
                     key_span,
+                    in_place,
                 }
             }
             ElementEntry::Match { scrutinee, arms } => {

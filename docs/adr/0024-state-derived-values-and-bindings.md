@@ -36,8 +36,6 @@ to date, the rules a program must follow, and the JSON that `kachel render` show
    reads now (for example `state Counter.count`).
 
 ## Deviations
-- A `for` item whose key is kept but whose value changed is rebuilt, so the names its pattern binds are fixed when it is
-  built.
 - A `match` branch is rebuilt when the scrutinee's value changes, even if the arm is the same.
 - The keys of a `for` are computed without tracking, when the items change.
 - E0508 is raised by the UI, so its stack has only the key closure frame.
