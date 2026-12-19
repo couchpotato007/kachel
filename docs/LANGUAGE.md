@@ -9,8 +9,7 @@ Code blocks in this file are checked by crates/kachel-cli/tests/language_md.rs.
 
 # Kachel language reference
 
-This is the compact reference for Kachel: what the compiler accepts today, in one file small enough for an
-agent's context.
+The compact reference for Kachel: what the compiler accepts today.
 
 **Diagnostics.** Every diagnostic has a stable code, a span (1-based lines, Unicode-scalar columns), labels and
 notes; some carry machine-applicable fixes. `kachel check --json` reports all errors of a project in one run.
@@ -20,9 +19,8 @@ panics at run time, `W0xxx` warnings (they do not stop the program).
 
 ## Functions, values and operators
 
-A program is a file of items. A function is `fn NAME(PARAMS) [: TYPE] ... end`. Parameters and the result take
-an optional annotation (see Annotations); a function without a result type returns `()`. `pub fn main()` is run by
-`kachel run`. `if`, `match` and blocks are expressions. A block (`do ... end`) has the value of its last expression,
+A function is `fn NAME(PARAMS) [: TYPE] ... end`; without a result type it returns `()`. `pub fn main()` is run by
+`kachel run`. `if`, `match` and blocks are expressions: a block (`do ... end`) has the value of its last expression,
 or `()` if it ends in a statement. An `if` without `else` has type `()`.
 
 ```kachel run
@@ -56,14 +54,12 @@ true
 
 Integers are `int` (64-bit signed): `42`, `1_000`, `0xff`, `0b1010`. Operators are `+ - * / %` and unary `-`;
 `/` truncates toward zero and `%` has the sign of the dividend. Comparisons `== != < <= > >=` need two values of one
-type. `and`, `or` and `not` work on `bool` and short-circuit. `print` writes a value and a newline. Arguments
-are in parentheses, and their number must match.
+type. `and`, `or` and `not` work on `bool` and short-circuit. `print` writes a value and a newline. `return` leaves
+the function (only inside a function).
 
-`return` leaves the function with a value (or `()`). It can only appear inside a function.
-
-Integer overflow (`E0501`) and division by zero (`E0502`) panic at run time. The output printed so far stays on
-stdout; the panic goes to stderr with its location and the call stack, and the exit code is 101. With `--json` the
-panic is one line of JSON on stderr (see Option, Result, pipes, panics and tests).
+Integer overflow (`E0501`) and division by zero (`E0502`) panic at run time: the output so far stays on stdout, the
+panic goes to stderr with location and call stack, and the exit code is 101 (`--json`: see Option, Result, pipes,
+panics and tests).
 
 ```text
 panic[E0502]: division by zero
@@ -85,6 +81,7 @@ end
 
 A `string` is written `"..."` on one line. Its escapes are `\n`, `\t`, `\\`, `\"`, `\{` (a literal brace) and
 `\u{HEX}`. `{expr}` inside a string is replaced by the value of `expr`. `..` joins two strings; `+` does not.
+There are no raw strings: a regex backslash is doubled (`"\\d"`) and a literal `{` is `\{`.
 
 ```kachel run
 pub fn main()
@@ -116,10 +113,10 @@ end
 
 ## Units and colors
 
-`8px` is a `Length` (pixels, a float), `200ms` and `2s` a `Duration` (whole milliseconds, an int), and `#rrggbb`
-or `#rrggbbaa` a `Color`. A unit follows its number with no space (`3em` is `E0109`); `1.5ms` is `E0110` and `#fff`
-is `E0111`. `Length` and `Duration` are `num` (`2px * 3px` is fine), but units never mix with other types.
-`px(f)` and `ms(i)` make them; `float` takes an int, a `Length` or a `Duration`; `show` prints `2s` or `1500ms`.
+`8px` is a `Length` (pixels, a float), `200ms` and `2s` a `Duration` (whole milliseconds, an int), and `#rrggbb` or
+`#rrggbbaa` a `Color`. A unit follows its number with no space (`3em` is `E0109`); `1.5ms` is `E0110` and `#fff` is
+`E0111`. `Length` and `Duration` are `num` (`2px * 3px` is fine), but units never mix with other types. `px(f)` and
+`ms(i)` make them; `float` takes an int, a `Length` or a `Duration`.
 
 ```kachel run
 pub fn main()
@@ -146,10 +143,10 @@ end
 
 ## Variables and loops
 
-`var x [: TYPE] = e` declares a mutable local in a function body. `x = e` replaces its value, and `x += e`, `-=`,
-`*=`, `/=` apply the operator first. Only a `var` can be assigned (`E0203`); a `var` outside a function is `E0106`.
-`while cond do ... end` runs its body while `cond` holds and has type `()`. `break` leaves the innermost loop,
-`continue` starts its next round; outside a loop they are `E0105`.
+`var x [: TYPE] = e` declares a mutable local in a function body. `x = e` replaces its value; `x += e`, `-=`, `*=`,
+`/=` apply the operator first. Only a `var` can be assigned (`E0203`); a `var` outside a function is `E0106`.
+`while cond do ... end` has type `()`. `break` leaves the innermost loop, `continue` starts its next round; outside a
+loop they are `E0105`.
 
 ```kachel run
 pub fn main()
@@ -196,10 +193,9 @@ end
 
 ## Lambdas, closures and polymorphism
 
-A lambda is a function value, `fn(PARAMS) [: TYPE] ... end`, with the same optional annotations as a named function.
-Its type is written `fn(int, string) -> bool`. A lambda captures the names around it when it is created: a captured
-`var` keeps the value it had then, and later changes on either side do not affect the other. A lambda cannot assign
-to a captured variable (`E0206`); it can assign to its own `var`s. A function value prints as `<fn>`.
+A lambda is `fn(PARAMS) [: TYPE] ... end`; its type is written `fn(int, string) -> bool`. It captures the names around
+it when it is created: a captured `var` keeps the value it had then. A lambda cannot assign to a captured variable
+(`E0206`); it can assign to its own `var`s. A function value prints as `<fn>`.
 
 ```kachel run
 fn adder(n: int): fn(int) -> int
@@ -237,9 +233,8 @@ end
 ```
 
 Functions and `let`s whose value is a lambda or a literal are polymorphic: each use gets its own copy of the type.
-A `let` whose value is anything else (a call, a name) is not generalised, and neither is a `var`: its type is fixed
-by its first use. A parameter has one type in its function body. Top-level functions may be declared in any order
-and may call each other.
+A `let` whose value is anything else (a call, a name) and a `var` are not generalised: their type is fixed by first
+use. A parameter has one type in its body. Top-level functions may be declared in any order and call each other.
 
 ```kachel run
 fn id(x) x end
@@ -268,25 +263,25 @@ true
 true
 ```
 
-A type that would contain itself (`fn self_apply(x) x(x) end`) is `E0311`. The type of `fn add(a, b) a + b end`
-prints as `fn(a, a) -> a where num a`; the `where` clause is the constraint of the variable (see Constraints).
+A type that would contain itself (`fn self_apply(x) x(x) end`) is `E0311`. The type of `fn add(a, b) a + b end` prints
+as `fn(a, a) -> a where num a`; the `where` clause is the constraint of the variable (see Constraints).
 
 ## Packages
 
-A package is a directory. Its `.kl` files share one namespace: an item of one file is used in the other files
-without an import, in any order. A single file given on the command line is a package of its own. `kachel check DIR`
-checks every package below `DIR`, and `kachel run DIR` runs the `pub fn main()` of the package in `DIR`.
+A package is a directory. Its `.kl` files share one namespace: an item of one file is used in the other files without
+an import, in any order. A single file given on the command line is a package of its own. `kachel check DIR` checks
+every package below `DIR`; `kachel run DIR` runs the `pub fn main()` of the package in `DIR`.
 
-A top-level item is `pub` (other packages that import this one can use it), has no modifier (the whole package can
-use it), or is `local` (only its own file can use it; another file gets `E0209`). Another package's item that is not
-`pub` is `E0208`. An item name used twice in a package is `E0202`, also across files. A `---` comment above an item
-is its doc comment; `query symbols` shows it.
+A top-level item is `pub` (importers can use it), has no modifier (the whole package can use it), or is `local` (only
+its file can use it; another file gets `E0209`). Another package's item that is not `pub` is `E0208`. An item name
+used twice in a package is `E0202`, also across files. A `---` comment above an item is its doc comment; `query
+symbols` shows it.
 
-`import "PATH"` binds the package under the last segment of PATH; `import "PATH" as NAME` binds NAME. Access is
-always qualified: `NAME.item`. An import is allowed at the top level only and is visible in its file only. A local
-variable with the same name shadows the import. A path that starts with `std/` is a standard package. Any other path
-is a directory below the project root (the directory given on the command line, or the directory of the file). An
-unknown path is `E0207`, a cycle of imports is `E0205`, and a name imported twice in one file is `E0212`.
+`import "PATH"` binds the package under the last segment of PATH; `import "PATH" as NAME` binds NAME. Access is always
+qualified: `NAME.item`. An import is allowed at the top level only and is visible in its file only; a local variable
+with the same name shadows it. `std/...` is the standard library; any other path is a directory below the project root
+(the directory given on the command line, or the directory of the file). An unknown path is `E0207`, an import cycle
+`E0205`, and a name imported twice in one file `E0212`.
 
 ```kachel run
 import "std/math"
@@ -302,8 +297,8 @@ end
 3.141592653589793
 ```
 
-An imported name used without its qualifier is `E0201`, a missing item is `E0210`, and an import name used as a
-value, or `.` after a local, is `E0211`:
+An imported name used without its qualifier is `E0201`, a missing item is `E0210`, and an import name used as a value,
+or `.` after a local, is `E0211`:
 
 ```kachel error=E0201
 import "std/math"
