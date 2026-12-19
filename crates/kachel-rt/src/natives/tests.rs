@@ -38,3 +38,43 @@ fn len_counts_the_elements_of_an_array() {
     }
     assert_eq!(live_objects(), start);
 }
+
+#[test]
+fn float_functions_compute_what_the_rust_methods_do() {
+    use kachel_std::FloatOp;
+
+    use super::math::float_fn;
+
+    let bits = |x: f64| x.to_bits();
+    let (code, ret) = call(float_fn(FloatOp::Sqrt), &[], &[bits(9.0)], 1);
+    assert_eq!((code, f64::from_bits(ret[0])), (OK, 3.0));
+
+    let (_, ret) = call(float_fn(FloatOp::Pow), &[], &[bits(2.0), bits(10.0)], 1);
+    assert_eq!(f64::from_bits(ret[0]), 1024.0);
+
+    // `atan2(y, x)`: the first argument is y.
+    let (_, ret) = call(float_fn(FloatOp::Atan2), &[], &[bits(1.0), bits(0.0)], 1);
+    assert_eq!(f64::from_bits(ret[0]), std::f64::consts::FRAC_PI_2);
+
+    let (_, ret) = call(float_fn(FloatOp::Round), &[], &[bits(-2.5)], 1);
+    assert_eq!(f64::from_bits(ret[0]), -3.0);
+}
+
+#[test]
+fn math_predicates_and_wrapping_integers() {
+    use kachel_std::MathOp;
+
+    use super::math::math_fn;
+
+    let (_, ret) = call(math_fn(MathOp::IsNan), &[], &[f64::NAN.to_bits()], 1);
+    assert_eq!(ret, vec![1]);
+    let (_, ret) = call(math_fn(MathOp::IsFinite), &[], &[f64::INFINITY.to_bits()], 1);
+    assert_eq!(ret, vec![0]);
+
+    let (_, ret) = call(math_fn(MathOp::WrappingAdd), &[], &[i64::MAX as u64, 1], 1);
+    assert_eq!(ret, vec![i64::MIN as u64]);
+    let (_, ret) = call(math_fn(MathOp::WrappingSub), &[], &[i64::MIN as u64, 1], 1);
+    assert_eq!(ret, vec![i64::MAX as u64]);
+    let (_, ret) = call(math_fn(MathOp::WrappingMul), &[], &[(1i64 << 62) as u64, 4], 1);
+    assert_eq!(ret, vec![0]);
+}

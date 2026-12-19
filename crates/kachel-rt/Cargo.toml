@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 kachel-sema = { path = "../kachel-sema" }
 chrono = { workspace = true }
+kachel-std = { path = "../kachel-std" }

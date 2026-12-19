@@ -4,10 +4,10 @@
 use crate::event::{Action, ProcKind, Sched};
 use crate::shell::{Anchor, Watcher};
 use crate::signal::{self, EqFn, Host, NodeId, Signals};
-use crate::{proc as process, time, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart};
+use crate::{proc as process, time, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
 use indexmap::IndexMap;
 use kachel_diag::Span;
-use kachel_std::{ArrayOp, MapOp, MathOp, NiriOp, ProcOp, ShellOp, StrOp, TimeOp};
+use kachel_std::{ArrayOp, MapOp, NiriOp, ProcOp, ShellOp, StrOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
 use std::cell::RefCell;
@@ -1046,17 +1046,13 @@ impl<'a> Machine<'a> {
                 for a in args {
                     values.push(self.eval(a, locals)?);
                 }
+                if let Some(native_fn) = kachel_rt::natives::native_fn(*native) {
+                    let params: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+                    let sig = crate::natives::Signature { params: &params, ret: &e.ty };
+                    return crate::natives::call(self, native_fn, sig, values, &e.span);
+                }
                 match native {
-                    Native::Float(f) => {
-                        let floats: Vec<f64> = values
-                            .iter()
-                            .map(|v| match v {
-                                Value::Float(x) => *x,
-                                other => unreachable!("sema checks that {native:?} takes floats, found {other:?}"),
-                            })
-                            .collect();
-                        Value::Float(f(&floats))
-                    }
+                    Native::Float(_) | Native::Math(_) => unreachable!("kachel-rt runs {native:?}"),
                     Native::Map(op) => self.map_op(*op, values),
                     Native::Json(op) => match op {
                         kachel_std::JsonOp::Encode => Value::Str(crate::json::encode(self.program, &values[0]).into()),
@@ -1067,7 +1063,6 @@ impl<'a> Machine<'a> {
                     Native::Proc(op) => self.proc_op(*op, values, e.span)?,
                     Native::Niri(op) => self.niri_native(*op, values, e.span)?,
                     Native::Shell(op) => self.shell_op(*op, values, e.span)?,
-                    Native::Math(op) => math_op(*op, &values),
                     Native::Str(op) => self.str_op(*op, values, &e.span)?,
                     Native::Array(op) => self.array_op(*op, values, &e.span)?,
                 }
@@ -2173,25 +2168,6 @@ impl<'a> Machine<'a> {
                 _ => unreachable!("sema checks that values takes a map"),
             },
         }
-    }
-}
-
-/// An operation of `std/math` that is not float to float (M1 ticket #13).
-fn math_op(op: MathOp, args: &[Value]) -> Value {
-    let int = |i: usize| match args[i] {
-        Value::Int(n) => n,
-        ref other => unreachable!("sema checks that {op:?} takes ints, found {other:?}"),
-    };
-    let float = |i: usize| match args[i] {
-        Value::Float(x) => x,
-        ref other => unreachable!("sema checks that {op:?} takes floats, found {other:?}"),
-    };
-    match op {
-        MathOp::IsNan => Value::Bool(float(0).is_nan()),
-        MathOp::IsFinite => Value::Bool(float(0).is_finite()),
-        MathOp::WrappingAdd => Value::Int(int(0).wrapping_add(int(1))),
-        MathOp::WrappingSub => Value::Int(int(0).wrapping_sub(int(1))),
-        MathOp::WrappingMul => Value::Int(int(0).wrapping_mul(int(1))),
     }
 }
 
