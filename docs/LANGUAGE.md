@@ -61,12 +61,6 @@ Integer overflow (`E0501`) and division by zero (`E0502`) panic at run time: the
 panic goes to stderr with location and call stack, and the exit code is 101 (`--json`: see Option, Result, pipes,
 panics and tests).
 
-```text
-panic[E0502]: division by zero
-  at half (divzero.kl:2:3)
-  at main (divzero.kl:6:9)
-```
-
 ## Floats and strings
 
 A `float` is an IEEE 754 double: `1.0`, `1e-3`, `2.5e10`. A float literal has a digit after its dot or an exponent,
@@ -377,7 +371,6 @@ pub fn main()
   print(Rect(2.0, 3.0))
   let t = Node(Leaf, 1, Node(Leaf, 2, Leaf))
   print(size(t))
-  print(Option.Some(Leaf))
 end
 ```
 
@@ -386,7 +379,6 @@ Circle(1.0)
 Dot
 Rect(2.0, 3.0)
 2
-Some(Leaf)
 ```
 
 `Option[a]` (`Some`, `None`) and `Result[a, e]` (`Ok`, `Err`) are in the prelude, visible without import; a variant of
@@ -475,7 +467,6 @@ pub fn main()
   print((1, "a") < (1, "b"))
   print({x = 1, y = 2} == {y = 2, x = 1})
   print(Leaf < Node(Leaf, "a", Leaf))
-  print(Node(Leaf, "a\"b\n", Leaf))
 end
 ```
 
@@ -486,7 +477,6 @@ true
 true
 true
 true
-Node(Leaf, "a\"b\n", Leaf)
 ```
 
 ```kachel error=E0310,E0316
@@ -761,10 +751,10 @@ std/result  is_ok, is_err(r): bool; unwrap(r): a (E0505 on Err); unwrap_or(r, de
 ## std/json and serde
 
 `serde` holds for numbers, `bool`, `string`, `()`, `Length`, `Duration`, `Color`, tuples, records, arrays, maps with
-string keys and enums. Functions, ranges and other map keys do not (`E0310`). `json.encode(v): string` is compact JSON;
-`json.decode(s): Result[a, string]` takes its type from the call's expected type, which must be known (`E0323`) and must
-be a call (`E0324`). Records are objects in label order; a `None` field is left out and a missing one is `None`; enums
-are tagged by name (`"Dot"`, `{"Circle": 1.5}`). A wrong shape is `Err` with the JSON path. ADR 0020 has the mapping.
+string keys and enums; functions, ranges and other map keys do not (`E0310`). `json.encode(v)` is compact JSON.
+`json.decode(s): Result[a, string]` takes its type from the expected type, which must be known (`E0323`) and must be a
+call (`E0324`). Records are objects; a `None` field is left out; enums are tagged by name (`{"Circle": 1.5}`). A wrong
+shape is `Err` with the JSON path (ADR 0020).
 
 ```kachel run
 import "std/json"
@@ -864,10 +854,9 @@ end
 | `Box` | `padding = 0px`, `background = #00000000`, `radius = 0px`, `align = Start` | any, stacked, no spacing |
 | `Button` | `text: string` (required), `active = false`, `on_click: fn() -> ()` (optional), `color = #ffffff`, `background = #333333`, `active_background = #5e81ac`, `padding = 4px`, `radius = 4px`, `size = 14px` | none |
 
-Every element also takes `width` and `height: Length`; left out, the size comes from the content, and a root element
-fills the surface. `align` is the cross axis; `Align` is the prelude enum `Start | Center | End`. There is no main-axis
-alignment, so a Row puts its children one after another. A component that panics while built is shown as an `Error`
-node, and the panic is reported (ADR 0023).
+Every element also takes `width` and `height: Length` (else the size comes from the content; a root fills the surface).
+`align` is the cross axis; `Align` is the prelude enum `Start | Center | End`. There is no main-axis alignment: a Row
+puts its children one after another. A component that panics while built shows an `Error` node (ADR 0023).
 
 `kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]` draws one
 component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in the
@@ -900,8 +889,8 @@ component, then child instances (`Counter/Badge[0]`). A missing state or a value
 
 ## Async, sources and std/time
 
-`Async[a]` is `Pending | Done(a)` (prelude), the value of a slow source (SPEC 9.2). A source changes over time: calling
-it opens it once per call site and owner, and reading it is tracked like a `state` (ADR 0025).
+`Async[a]` is `Pending | Done(a)` (prelude), the value of a slow source (SPEC 9.2). A source is opened once per call site and
+owner; reading it is tracked like a `state` (ADR 0025).
 
 `Time` is a built-in type: UTC milliseconds since the epoch, shown as RFC 3339.
 - `time.now(interval: Duration): Time`: a source aligned to multiples of the interval; zero or less panics (`E0511`).
@@ -910,9 +899,9 @@ it opens it once per call site and owner, and reading it is tracked like a `stat
 - `time.after(d: Duration, callback: fn() -> ()): ()`: runs the callback once, as a handler; not in a binding (`E0510`).
 
 A run ends when `main` has returned and no timer is pending; a live source keeps it running. `--fake time=FILE` (for
-`run` and `render`) replaces the clock with `{"start": RFC 3339, "tz": IANA name, "until": RFC 3339}`; `tz` defaults to
-UTC and `until` to start plus 60s. The loop jumps to the next timer and stops after `until`. A panic in a callback is
-reported and aborts only that callback; the exit code is 101.
+`run` and `render`) replaces the clock with `{"start", "tz", "until"}` (RFC 3339 times, IANA zone; `tz` defaults to UTC,
+`until` to start plus 60s); the loop jumps from timer to timer and stops after `until`. A panic in a callback aborts only
+that callback and is reported; the exit code is 101.
 
 ## Processes (`std/proc`)
 
@@ -944,11 +933,10 @@ on a connection of their own. Without the variable there is no backend (`W0002`)
 nothing. A lost connection is reported once (`W0004`) and retried after 1s, doubling to 30s; a refused action is
 `W0005`; an unusable line is skipped with `W0006`.
 
-`--fake niri=FILE` (for `run` and `render`) gives the state of a file with niri's JSON shapes: `outputs` (by name),
-`workspaces`, `windows`, and `events` as `{"after_ms": N, "event": ...}`, which arrive on the loop's clock. An event for
-an unknown id is ignored with `W0003`. Actions are applied as niri applies them and recorded with `--fake-log FILE`, one
-JSON line each, such as `{"FocusWorkspace":{"reference":{"Id":3}}}`. `kachel render --advance MS` runs the loop for MS ms
-before the snapshot.
+`--fake niri=FILE` (for `run` and `render`) gives the state of a file in niri's JSON shapes: `outputs`, `workspaces`,
+`windows`, and `events` as `{"after_ms": N, "event": ...}` on the loop's clock (an unknown id is `W0003`). Actions are
+recorded with `--fake-log FILE`, one JSON line each, such as `{"FocusWorkspace":{"reference":{"Id":3}}}`.
+`kachel render --advance MS` runs the loop for MS ms before the snapshot.
 
 ## Shells: `shell.bar` and `--headless`
 
@@ -960,10 +948,10 @@ before the snapshot.
   opened for an output close when it disappears.
 - An open surface keeps the run alive; a finite run needs `--fake time=FILE` with `until`. Without a Wayland display
   `shell.bar` gives `E0016` and no bar, and the run exits with code 1.
-- `kachel run DIR` shows the bars on `$WAYLAND_DISPLAY` (layer-shell, one per output; ADR 0032); a click on a button runs
-  its `on_click`. `kachel run --headless [--snapshot DIR]` renders them offscreen; without niri there is one output,
-  `HEADLESS-1`, 1920 by 1080. `--snapshot DIR` writes `bar-OUTPUT.png` and `bar-OUTPUT.json` when the run ends.
-- A surface is rendered only when a binding in its tree changed or when it opens: an idle shell renders nothing.
+- `kachel run DIR` shows the bars on `$WAYLAND_DISPLAY` (layer-shell, ADR 0032); a click runs its `on_click`.
+  `kachel run --headless [--snapshot DIR]` renders offscreen: without niri there is one output, `HEADLESS-1`, 1920 by
+  1080, and `--snapshot DIR` writes `bar-OUTPUT.png` and `.json` at the end.
+- A surface is rendered only when a binding in its tree changed or it opens: an idle shell renders nothing.
 
 The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
 `kachel check examples/bar` is clean.
@@ -991,17 +979,15 @@ shell, its `steps` file runs the requests one per line.
 
 A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the
 `.kl` files and checks them again 100 ms after the last change.
-- No errors: `main` runs again in a new generation. A bar on the same output and anchor is the same surface.
+- No errors: `main` runs again in a new generation; a bar on the same output and anchor is the same surface.
 - A component keeps its `state` if its path (`Bar/Counter`, `[key]` for a `for` item), name, state name and printed type
-  are unchanged; otherwise the state starts from its initializer.
-- Errors: the running version stays; diagnostics go to stderr (JSON with `--json`).
-- `kachel inspect ... reload.status`: `{"generation", "pending", "ok", "diagnostics"}`. `--no-reload` turns the watch off.
+  are unchanged; otherwise the state starts over. Errors keep the running version and go to stderr.
+- `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics"}`; `--no-reload` turns it off.
 
 ## Queries (`kachel query`)
 
-`kachel query` answers questions about a project for tools and agents (ADR 0010). The project is the `--root` directory
-(default: the current one); every package under it is analysed, even with errors. Positions are `FILE:LINE:COL`,
-1-based, with the column in Unicode scalar values. `--json` prints one line.
+`kachel query` answers questions about a project for agents (ADR 0010). The project is the `--root` directory (default:
+the current one), analysed even with errors. Positions are `FILE:LINE:COL` (1-based, columns in Unicode scalars).
 - `type-at FILE:LINE:COL`: the innermost expression or pattern there, with its type.
 - `symbols PATH`: the top-level items, tests and intrinsics under PATH, or of a standard package (`symbols std/option`),
   with kind, visibility, type, span and the `---` doc comment.
