@@ -162,6 +162,12 @@ pub struct TypeExpr {
 pub enum TypeKind {
     Int,
     Float,
+    /// `Length`: pixels (M2).
+    Length,
+    /// `Duration`: milliseconds (M2).
+    Duration,
+    /// `Color`: RGBA (M2).
+    Color,
     Bool,
     String,
     Unit,
@@ -321,6 +327,12 @@ pub struct Expr {
 pub enum ExprKind {
     Int(i64),
     Float(f64),
+    /// `8px`: a `Length` in pixels (M2).
+    Length(f64),
+    /// `200ms`: a `Duration` in milliseconds (M2).
+    Duration(i64),
+    /// `#rrggbb`: a `Color` as RGBA bytes (M2).
+    Color([u8; 4]),
     /// A string literal: its pieces in order, text with escapes decoded, and interpolated expressions.
     Str(Vec<StrPart>),
     Bool(bool),

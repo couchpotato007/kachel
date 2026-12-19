@@ -4,7 +4,7 @@ pub mod ast;
 mod lexer;
 mod parser;
 
-pub use lexer::{int_value, lex, Kind, Token, KEYWORDS};
+pub use lexer::{color_rgba, duration_ms, int_value, length_px, lex, DurationError, Kind, Token, KEYWORDS};
 
 use std::ops::Range;
 

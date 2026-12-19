@@ -725,6 +725,75 @@ Corrected: write the value itself, or give the tuple a second item.
 ",
     },
     CodeInfo {
+        code: "E0109",
+        title: "unknown unit suffix",
+        explain: "\
+E0109: unknown unit suffix
+
+A number can be followed directly, with no space, by a unit: `px` for a `Length` (`8px`), `ms` and `s` for a
+`Duration` (`200ms`, `2s`). Any other letters after a number are not a unit, and the literal is an error. The
+message names the suffix and the number. The unit must follow the number with no space.
+
+Wrong: `pt` is not a unit.
+
+    pub fn main()
+      print(12pt)
+    end
+
+Corrected: `px` is the unit of a length.
+
+    pub fn main()
+      print(12px)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0110",
+        title: "duration literal not whole or out of range",
+        explain: "\
+E0110: duration literal is not a whole number of milliseconds, or is out of range
+
+A `Duration` is a whole number of milliseconds, stored in an `i64`. `2s` is 2000 milliseconds and `1.5s` is
+1500 milliseconds, so both are fine. A literal that is a fraction of a millisecond (`1.5ms`, `0.0005s`) has no
+such value, and a literal too large for an `i64` of milliseconds is out of range.
+
+Wrong: half a millisecond is not a whole number of milliseconds.
+
+    pub fn main()
+      print(0.5ms)
+    end
+
+Corrected: write a whole number of milliseconds, or a value in seconds with at most three decimals.
+
+    pub fn main()
+      print(500ms)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0111",
+        title: "malformed color literal",
+        explain: "\
+E0111: malformed color literal
+
+A color literal is `#` followed by six hex digits (`#rrggbb`, the alpha is then ff) or by eight hex digits
+(`#rrggbbaa`). The digits may be upper or lower case. Any other number of digits, or any character that is not
+a hex digit, gives this error.
+
+Wrong: `#fff` has three digits, the short form is not part of the language.
+
+    pub fn main()
+      print(#fff)
+    end
+
+Corrected: write all six digits.
+
+    pub fn main()
+      print(#ffffff)
+    end
+",
+    },
+    CodeInfo {
         code: "E0312",
         title: "record has no field",
         explain: "\

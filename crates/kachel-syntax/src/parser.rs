@@ -2,7 +2,7 @@
 //! error the parser skips to the next item start or to the `end` that closes the open blocks.
 
 use crate::ast::*;
-use crate::lexer::{int_value, lex, unescape, Kind, Token};
+use crate::lexer::{color_rgba, duration_ms, int_value, length_px, lex, unescape, Kind, Token};
 use crate::SyntaxError;
 use std::ops::Range;
 
@@ -554,6 +554,20 @@ impl<'a> Parser<'a> {
         match &tok.kind {
             Kind::Ident => {
                 let text = self.text(&tok.span);
+                // The M2 built-in types have their names; a qualified name is a package's type.
+                let unit_type = match text {
+                    "Length" => Some(TypeKind::Length),
+                    "Duration" => Some(TypeKind::Duration),
+                    "Color" => Some(TypeKind::Color),
+                    _ => None,
+                };
+                if let (Some(kind), false) = (unit_type, matches!(self.kind_at(1), Kind::Punct("."))) {
+                    self.bump();
+                    return Ok(TypeExpr {
+                        kind,
+                        span: tok.span,
+                    });
+                }
                 if self.upper_at(0) || (matches!(self.kind_at(1), Kind::Punct(".")) && self.upper_at(2)) {
                     return self.named_type();
                 }
@@ -721,6 +735,13 @@ impl<'a> Parser<'a> {
                 return Err(SyntaxError {
                     code: "E0404",
                     message: "float literals cannot be patterns".into(),
+                    span: tok.span.clone(),
+                })
+            }
+            Kind::Length | Kind::Duration | Kind::Color => {
+                return Err(SyntaxError {
+                    code: "E0404",
+                    message: "unit and color literals cannot be patterns".into(),
                     span: tok.span.clone(),
                 })
             }
@@ -1001,7 +1022,15 @@ impl<'a> Parser<'a> {
 
     fn can_start_expr(&self) -> bool {
         match self.kind() {
-            Kind::Int | Kind::Float | Kind::Str | Kind::StrOpen | Kind::Ident | Kind::Invalid => true,
+            Kind::Int
+            | Kind::Float
+            | Kind::Length
+            | Kind::Duration
+            | Kind::Color
+            | Kind::Str
+            | Kind::StrOpen
+            | Kind::Ident
+            | Kind::Invalid => true,
             Kind::Keyword(k) => {
                 matches!(*k, "true" | "false" | "not" | "try" | "if" | "do" | "while" | "for" | "fn" | "match")
             }
@@ -1276,6 +1305,18 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let text = self.text(&tok.span).replace('_', "");
                 ExprKind::Float(text.parse().unwrap_or(0.0))
+            }
+            Kind::Length => {
+                self.bump();
+                ExprKind::Length(length_px(self.text(&tok.span)).unwrap_or(0.0))
+            }
+            Kind::Duration => {
+                self.bump();
+                ExprKind::Duration(duration_ms(self.text(&tok.span)).unwrap_or(0))
+            }
+            Kind::Color => {
+                self.bump();
+                ExprKind::Color(color_rgba(self.text(&tok.span)).unwrap_or([0, 0, 0, 0xff]))
             }
             Kind::Str => {
                 self.bump();
@@ -1662,6 +1703,9 @@ impl<'a> Parser<'a> {
             Kind::Ident => format!("identifier `{}`", self.text(&tok.span)),
             Kind::Int => format!("integer `{}`", self.text(&tok.span)),
             Kind::Float => format!("float `{}`", self.text(&tok.span)),
+            Kind::Length => format!("length `{}`", self.text(&tok.span)),
+            Kind::Duration => format!("duration `{}`", self.text(&tok.span)),
+            Kind::Color => format!("color `{}`", self.text(&tok.span)),
             Kind::Str | Kind::StrOpen | Kind::StrMid | Kind::StrClose => "string".into(),
             Kind::Keyword(k) | Kind::Punct(k) => format!("`{k}`"),
             Kind::Invalid => "invalid token".into(),
