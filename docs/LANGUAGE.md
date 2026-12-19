@@ -762,7 +762,8 @@ Some(2)
 None
 ```
 
-`x |> f(a)` is the call `f(x, a)`, and `x |> e` for any other `e` is `e(x)`. `|>` binds loosest of all operators:
+`x |> f(a)` is the call `f(x, a)`, and `x |> e` for any other `e` is `e(x)`. A parenthesised call is not a call here:
+`x |> (f(a))` is `(f(a))(x)`. `|>` binds loosest of all operators:
 `2 + 3 |> add(1)` is `add(2 + 3, 1)`. A wrong piped value is reported at the value on the left.
 
 ```kachel run
@@ -947,4 +948,5 @@ or `Result` (E0505); `abs` of the smallest int (E0501). Wrapping functions never
   no definition.
 - `refs FILE:LINE:COL`: the symbol at the position and all its references in the project, its definition included.
 
-Errors: E0003 (position outside the file) and E0004 (malformed position); a missing file is E0001.
+Errors: E0003 (position outside the file) and E0004 (malformed position); a missing file is E0001, and a source file
+that is not valid UTF-8 or cannot be read is E0005.
