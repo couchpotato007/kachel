@@ -140,7 +140,7 @@ pub struct Model {
     /// Per `state` declaration (its binding node id): the schema of its type, if it has one (ADR 0024).
     pub states: HashMap<NodeId, JsonSchema>,
     /// Per `state` declaration: its type as the checker prints it. A hot reload keeps a state only if this is unchanged
-    /// (ADR 0033).
+    /// (ADR 0034).
     pub state_types: HashMap<NodeId, String>,
 }
 

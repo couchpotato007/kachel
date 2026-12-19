@@ -355,7 +355,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     /// `reload.status`: the generation, whether changes wait for the reload, whether the last reload had no errors, and the
-    /// diagnostics of the last reload if it failed (ADR 0033).
+    /// diagnostics of the last reload if it failed (ADR 0034).
     fn reload_status(&self) -> Json {
         let diagnostics = self.reload.failed.as_ref().map_or_else(
             || json!([]),

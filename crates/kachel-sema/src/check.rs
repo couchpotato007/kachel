@@ -5628,7 +5628,7 @@ impl<'a> Checker<'a> {
         out
     }
 
-    /// The type of each `state`, as the checker prints it (ADR 0033).
+    /// The type of each `state`, as the checker prints it (ADR 0034).
     fn state_types(&mut self) -> HashMap<NodeId, String> {
         let mut out = HashMap::new();
         for (id, ty, _) in self.states.clone() {

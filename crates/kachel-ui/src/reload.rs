@@ -1,4 +1,4 @@
-//! Hot reload of a shell (SPEC 10.6, ADR 0033). The shell watches the `.kl` files of its project from its first surface on.
+//! Hot reload of a shell (SPEC 10.6, ADR 0034). The shell watches the `.kl` files of its project from its first surface on.
 //! When the edits have settled, the project is checked again: with errors the running version stays and the diagnostics are
 //! reported; without errors the shell stops, and the driver runs the new program in a new generation.
 
@@ -12,13 +12,13 @@ use serde_json::Value as Json;
 
 use crate::shell::{SurfaceDesc, SurfaceId};
 
-/// The delay after the last change before the project is checked, on the loop clock (ADR 0033).
+/// The delay after the last change before the project is checked, on the loop clock (ADR 0034).
 pub const QUIET_MS: i64 = 100;
 
 /// The check of a project: the program if it has no errors, else the report of its diagnostics.
 pub type Check = Box<dyn FnMut() -> Result<Program, Report>>;
 
-/// A `state` that the next generation keeps (ADR 0033): the instance it belongs to (its path and component), the name
+/// A `state` that the next generation keeps (ADR 0034): the instance it belongs to (its path and component), the name
 /// and the printed type of the state, and its value in JSON.
 #[derive(Debug, Clone)]
 pub struct CarriedState {
@@ -29,14 +29,14 @@ pub struct CarriedState {
     pub value: Json,
 }
 
-/// A surface that the next generation may reuse (ADR 0033): its id in the backend, what it was opened with, and its frames.
+/// A surface that the next generation may reuse (ADR 0034): its id in the backend, what it was opened with, and its frames.
 pub struct CarriedSurface {
     pub id: SurfaceId,
     pub desc: SurfaceDesc,
     pub frames: u64,
 }
 
-/// What a generation hands on to the next one when the project is reloaded (ADR 0033): the generation number, the
+/// What a generation hands on to the next one when the project is reloaded (ADR 0034): the generation number, the
 /// states it keeps, and its surfaces.
 pub struct Carry {
     pub generation: u64,
@@ -45,7 +45,7 @@ pub struct Carry {
 }
 
 /// The hot reload of a shell: its generation (the number of the program that runs; the first one is 1), the state of the
-/// last reload, and the program a reload gave, which the driver takes (ADR 0033).
+/// last reload, and the program a reload gave, which the driver takes (ADR 0034).
 pub(crate) struct Reload {
     pub(crate) generation: u64,
     /// Changes were seen and the reload has not run yet (`reload.status`).

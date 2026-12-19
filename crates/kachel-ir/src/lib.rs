@@ -283,7 +283,7 @@ pub enum ExprKind {
     /// The value of a signal held by a slot: a `state`, a `derived` value, or a prop (SPEC 10.2). Reading it is tracked.
     Signal(usize),
     /// `state x = value`: a new cell, holding the value. `name` is the name, for the scene and for `--state`; `schema`
-    /// is the JSON shape of its type, if it has one (ADR 0024); `ty` is the type as the checker prints it (ADR 0033).
+    /// is the JSON shape of its type, if it has one (ADR 0024); `ty` is the type as the checker prints it (ADR 0034).
     NewState {
         value: Box<Expr>,
         name: Rc<str>,

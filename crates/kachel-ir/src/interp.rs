@@ -90,7 +90,7 @@ pub struct Declared {
     pub name: Rc<str>,
     pub derived: bool,
     pub schema: Option<crate::JsonSchema>,
-    /// The type of a `state`, as the checker prints it (ADR 0033).
+    /// The type of a `state`, as the checker prints it (ADR 0034).
     pub ty: Option<String>,
 }
 

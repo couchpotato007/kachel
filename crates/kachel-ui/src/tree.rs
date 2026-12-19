@@ -48,6 +48,10 @@ enum Source {
     Value(Value),
 }
 
+/// A `state` or `derived` declaration of a body: its name, its signal, whether it is derived, the schema of a state, and
+/// the type of a state as the checker prints it (ADR 0034).
+type Declaration = (Rc<str>, NodeId, bool, Option<JsonSchema>, Option<String>);
+
 /// One component instance: its props and declarations, the signals it owns, and the root of its tree.
 struct ScopeData {
     component: String,
@@ -58,8 +62,8 @@ struct ScopeData {
     root: Idx,
     /// The cells of the props, by label.
     props: Vec<(Rc<str>, NodeId)>,
-    /// The `state` and `derived` declarations of the body: name, signal, whether derived, and the schema of a state.
-    declared: Vec<(Rc<str>, NodeId, bool, Option<JsonSchema>, Option<String>)>,
+    /// The `state` and `derived` declarations of the body.
+    declared: Vec<Declaration>,
     /// The signals the instance owns (its cells and memos, and those of its props): released with it.
     owned: Vec<NodeId>,
     /// The surface this scope belongs to: the index of the surface's own scope, or `usize::MAX` outside shells (ADR 0030).
@@ -126,7 +130,7 @@ pub struct Tree<'s, 'a> {
     pub panics: Vec<Panic>,
     /// The surfaces with damage since the last `take_damage` (ADR 0030), by surface.
     dirty: BTreeSet<usize>,
-    /// The states that the previous generation kept (ADR 0033), until an instance of the same place takes them.
+    /// The states that the previous generation kept (ADR 0034), until an instance of the same place takes them.
     carried: Vec<CarriedState>,
 }
 
@@ -886,12 +890,12 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// Sets the states that the previous generation kept: the instances built from now on take the ones of their place
-    /// (ADR 0033).
+    /// (ADR 0034).
     pub fn adopt(&mut self, states: Vec<CarriedState>) {
         self.carried = states;
     }
 
-    /// The states of the instances of the tree, in JSON, for the next generation (ADR 0033): the states with a JSON form,
+    /// The states of the instances of the tree, in JSON, for the next generation (ADR 0034): the states with a JSON form,
     /// and those that no instance has taken yet.
     pub fn carry_out(&self) -> Vec<CarriedState> {
         let paths = self.paths();
@@ -921,7 +925,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// Gives the states the previous generation kept to the instances built from `from` on: a state is taken by the
-    /// instance at the same path, of the same component, with the same name and printed type (ADR 0033). Its value is
+    /// instance at the same path, of the same component, with the same name and printed type (ADR 0034). Its value is
     /// decoded with the new schema; a value that does not decode leaves the initializer.
     fn carry_into(&mut self, from: usize) {
         if self.carried.is_empty() {

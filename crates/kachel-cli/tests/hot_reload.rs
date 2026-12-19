@@ -1,4 +1,4 @@
-//! Hot reload of a headless shell (SPEC 10.6, ADR 0033), driven through its inspector socket. Each test copies its program into
+//! Hot reload of a headless shell (SPEC 10.6, ADR 0034), driven through its inspector socket. Each test copies its program into
 //! its own scratch directory and edits the file there. The shell runs in the background and is killed when a test ends, also
 //! when the test fails. Every wait has a timeout.
 //!
@@ -52,6 +52,11 @@ struct Shell {
 
 impl Shell {
     fn start(dir: &Path, program: &str) -> Shell {
+        Shell::start_with(dir, program, &[])
+    }
+
+    /// As `start`, with the extra arguments of `kachel run` (before the path of the program).
+    fn start_with(dir: &Path, program: &str, extra: &[&str]) -> Shell {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
         let socket = dir.join("s.sock");
@@ -59,7 +64,9 @@ impl Shell {
             .current_dir(dir)
             .args(["run", "--headless", "--inspect-socket"])
             .arg(&socket)
-            .args(["--fake", "time=clock.json", "main.kl"])
+            .args(["--fake", "time=clock.json"])
+            .args(extra)
+            .arg("main.kl")
             .stdout(Stdio::null())
             .stderr(fs::File::create(dir.join("shell.err")).expect("the stderr file"))
             .spawn()
@@ -112,7 +119,7 @@ impl Shell {
         }
     }
 
-    /// Waits until the edit is seen, advances the clock past the debounce, and waits for the reload to be done (ADR 0033).
+    /// Waits until the edit is seen, advances the clock past the debounce, and waits for the reload to be done (ADR 0034).
     /// Returns the status of the reload.
     fn reload(&self) -> Json {
         let before = self.status()["generation"].as_u64().expect("a generation");
@@ -201,6 +208,23 @@ fn counter_bar(label: &str, state: &str) -> String {
         ),
         "Bar {}",
     )
+}
+
+#[test]
+fn no_reload_keeps_the_running_version() {
+    let dir = scratch("no_reload");
+    let shell = Shell::start_with(&dir, &text_bar("one"), &["--no-reload"]);
+
+    shell.edit(&text_bar("two"));
+    // The edit is seen by the watch when the loop waits, and a clock advance would run the reload: with `--no-reload` it
+    // does not run.
+    std::thread::sleep(Duration::from_millis(200));
+    shell.call("time.advance", json!({"ms": 1000}));
+
+    let status = shell.status();
+    assert_eq!(status["generation"], 1, "{status}");
+    assert_eq!(status["pending"], false, "nothing is watched: {status}");
+    assert_eq!(shell.texts(), vec!["one".to_string()], "the running version stays");
 }
 
 #[test]

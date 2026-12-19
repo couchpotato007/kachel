@@ -1,4 +1,4 @@
-//! The `.kl` files of a project, watched with inotify for hot reload (SPEC 10.6, ADR 0033). The watch covers the project
+//! The `.kl` files of a project, watched with inotify for hot reload (SPEC 10.6, ADR 0034). The watch covers the project
 //! directory and its subdirectories, except those whose name starts with a dot (such as `.git`). It is a file descriptor
 //! that the event loop reads (`Runtime::watch_files`); reading never blocks.
 

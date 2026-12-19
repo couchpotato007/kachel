@@ -156,10 +156,10 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) reporter: Option<Reporter>,
     /// The surfaces the backend refused to open (E0016).
     refused: usize,
-    /// The hot reload of the shell (ADR 0033).
+    /// The hot reload of the shell (ADR 0034).
     pub(crate) reload: Reload,
     /// The surfaces of the last generation that this one may reuse; the ones it does not reopen are closed after its first
-    /// pass over the loop (ADR 0033).
+    /// pass over the loop (ADR 0034).
     carried: Vec<CarriedSurface>,
 }
 
@@ -185,7 +185,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// Makes the shell hot-reloadable (ADR 0033): its project directory is watched from the first surface on, and `check`
+    /// Makes the shell hot-reloadable (ADR 0034): its project directory is watched from the first surface on, and `check`
     /// runs when the edits have settled. With `json`, the diagnostics of a failed reload are printed as JSON.
     pub fn hot_reload(&mut self, project: PathBuf, json: bool, check: Check) {
         self.reload.watch = Some(project);
@@ -193,19 +193,19 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.reload.check = Some(check);
     }
 
-    /// The program of a successful reload, if one ran. The driver runs it in the next generation (ADR 0033).
+    /// The program of a successful reload, if one ran. The driver runs it in the next generation (ADR 0034).
     pub fn take_reloaded(&mut self) -> Option<Program> {
         self.reload.reloaded.take()
     }
 
-    /// Starts the shell as the next generation of a reloaded program: its generation and the states it keeps (ADR 0033).
+    /// Starts the shell as the next generation of a reloaded program: its generation and the states it keeps (ADR 0034).
     pub fn resume(&mut self, carry: Carry) {
         self.reload.generation = carry.generation;
         self.tree.adopt(carry.states);
         self.carried = carry.surfaces;
     }
 
-    /// The backend, and what the next generation of the program keeps: the generation and the states (ADR 0033).
+    /// The backend, and what the next generation of the program keeps: the generation and the states (ADR 0034).
     pub fn into_parts(self) -> (B, Carry) {
         let mut surfaces = self.carried;
         surfaces.extend(self.open.iter().map(|open| CarriedSurface {
@@ -324,7 +324,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             height: request.height as f32,
             scale: request.scale as f32,
         };
-        // A surface of the last generation on the same output and anchor is reused (ADR 0033): it is shown on the same
+        // A surface of the last generation on the same output and anchor is reused (ADR 0034): it is shown on the same
         // backend surface, and its frames go on counting.
         let reused = self
             .carried
@@ -370,7 +370,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// Closes the surfaces of the last generation that this one did not reopen (ADR 0033).
+    /// Closes the surfaces of the last generation that this one did not reopen (ADR 0034).
     fn close_carried(&mut self) {
         for kept in std::mem::take(&mut self.carried) {
             self.backend.close(kept.id);

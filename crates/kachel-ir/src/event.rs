@@ -96,7 +96,7 @@ pub(crate) enum Action {
     NiriLost,
     /// The answer of a request to niri, posted by its worker thread (ADR 0029).
     NiriAnswer(Answer),
-    /// A callback of the shell itself, such as the reload that waits for the edits to settle (ADR 0033). The name
+    /// A callback of the shell itself, such as the reload that waits for the edits to settle (ADR 0034). The name
     /// identifies the timer for `debounce`.
     Host { name: &'static str, callback: Rc<dyn Fn()> },
 }
@@ -324,7 +324,7 @@ impl Sched {
         id
     }
 
-    /// Calls `callback` `delay` ms after the last call with `name` (a debounce, ADR 0033): an earlier call that is still
+    /// Calls `callback` `delay` ms after the last call with `name` (a debounce, ADR 0034): an earlier call that is still
     /// waiting is cancelled.
     pub(crate) fn debounce(&mut self, name: &'static str, delay: i64, callback: Rc<dyn Fn()>) {
         self.cancel_where(|action| matches!(action, Action::Host { name: n, .. } if *n == name));
@@ -657,7 +657,7 @@ impl<'a> Runtime<'a> {
         while self.step() {}
     }
 
-    /// Watches the `.kl` files under `root` (ADR 0033). `on_change` runs for each batch of changes seen; `on_quiet` runs
+    /// Watches the `.kl` files under `root` (ADR 0034). `on_change` runs for each batch of changes seen; `on_quiet` runs
     /// `quiet_ms` after the last one, so that a save made of several writes is checked once.
     pub fn watch_files(
         &mut self,
@@ -671,7 +671,7 @@ impl<'a> Runtime<'a> {
         let ready = watch.try_clone_fd()?;
         let watch = Rc::new(RefCell::new(watch));
         // Weak: the loop holds this callback, so a strong reference would keep the scheduler, and with it the sources of the
-        // loop, alive after the runtime is dropped (a reload drops it, ADR 0033).
+        // loop, alive after the runtime is dropped (a reload drops it, ADR 0034).
         let sched = Rc::downgrade(&self.sched);
         let handle = self.sched.borrow().handle.clone();
         handle

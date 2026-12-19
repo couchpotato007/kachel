@@ -1268,6 +1268,18 @@ kill %1
 - `fake.log service=niri`: the actions the fake niri recorded so far. `time.advance ms=N`: moves a fake clock (E0014 with a
   real one). With `--inspect-socket` the fake clock moves only this way; such a run ends when killed.
 
+## Hot reload
+
+A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the `.kl`
+files of the project directory (or of the file's directory) and checks them again 100 ms after the last change.
+- No errors: `main` runs again in a new generation. A bar on the same output and anchor is the same surface, and its
+  frames go on counting. A surface that the new `main` does not open is closed.
+- A component keeps its `state` if its path (`Bar/Counter`, `[key]` for a `for` item), its name, the state's name and its
+  printed type are unchanged; otherwise the state starts from its initializer. A state without a JSON form starts again.
+- Errors: the running version stays, and the diagnostics go to stderr (JSON with `--json`).
+- `kachel inspect ... reload.status`: `{"generation", "pending", "ok", "diagnostics"}`. Tree results carry `"generation"`.
+- `--no-reload` turns the watch off.
+
 ## Queries (`kachel query`)
 
 `kachel query` answers questions about a project for tools and agents (ADR 0010). The project is the directory given by

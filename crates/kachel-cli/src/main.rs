@@ -279,7 +279,7 @@ enum RunEnd {
 }
 
 /// The options of a run of a shell: its fakes (as the `--fake` arguments, rebuilt for each generation), the snapshot directory,
-/// the socket of its inspector (ADR 0031), whether the panics are JSON, and the project with its hot reload (ADR 0033).
+/// the socket of its inspector (ADR 0031), whether the panics are JSON, and the project with its hot reload (ADR 0034).
 struct ShellRun {
     fake_args: Vec<String>,
     fake_log: Option<String>,
@@ -304,7 +304,7 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
     Ok(fakes)
 }
 
-/// The directory a project is watched in: the directory itself, or the one that holds the file (ADR 0033).
+/// The directory a project is watched in: the directory itself, or the one that holds the file (ADR 0034).
 fn project_root(path: &str) -> PathBuf {
     let path = Path::new(path);
     if path.is_dir() {
@@ -316,7 +316,7 @@ fn project_root(path: &str) -> PathBuf {
     }
 }
 
-/// The check of a project on a hot reload (ADR 0033): the analysis of `kachel run`, and the program when it has no errors
+/// The check of a project on a hot reload (ADR 0034): the analysis of `kachel run`, and the program when it has no errors
 /// and a `main`. Its report holds the diagnostics of the check.
 fn reload_check(path: String) -> Check {
     Box::new(move || {
@@ -346,7 +346,7 @@ fn reload_check(path: String) -> Check {
     })
 }
 
-/// Runs the program on a shell whose surfaces are presented on `backend` (SPEC 10.4, ADR 0030, ADR 0032). A reload (ADR 0033)
+/// Runs the program on a shell whose surfaces are presented on `backend` (SPEC 10.4, ADR 0030, ADR 0032). A reload (ADR 0034)
 /// starts a new generation of the program on the same backend, with what the last one kept.
 fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &ShellRun, backend: B) -> RunEnd {
     let mut program = program;
@@ -393,7 +393,7 @@ enum Generation<B> {
 }
 
 /// Runs one generation of the program: its runtime and shell, from `main` until the loop ends or the project is reloaded.
-/// The runtime of the old generation is dropped before the new one starts, so its timers and processes end first (ADR 0033).
+/// The runtime of the old generation is dropped before the new one starts, so its timers and processes end first (ADR 0034).
 fn run_generation<B: SurfaceBackend>(
     program: &Program,
     main: FnId,
