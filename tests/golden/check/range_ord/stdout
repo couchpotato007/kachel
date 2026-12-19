@@ -1,0 +1,2 @@
+main.kl:2:9: error[E0310]: Range does not support <
+  label at 2:21: ord required by this <
