@@ -1,0 +1,13 @@
+enum Tree
+  Leaf
+  Node(left: Tree, value: string, right: Tree)
+end
+
+pub fn main()
+  print(Node(Leaf, "a\"b\n", Leaf))
+  print({name = "x", tags = ("y", 1), t = Leaf})
+  print({y = 2.0, x = 1.0})
+  print(("p", Node(Leaf, "q", Leaf)))
+  print(show(Node(Leaf, "q\t", Leaf)))
+  print("{Leaf}")
+end

@@ -4,6 +4,7 @@
 use crate::{BinOp, Builtin, Expr, ExprKind, FnId, MatchPat, Native, Program, Stmt, StrPart};
 use kachel_diag::Span;
 use serde::Serialize;
+use std::cmp::Ordering;
 use std::io::Write;
 use std::rc::Rc;
 
@@ -329,10 +330,23 @@ impl<'a> Machine<'a> {
                 BinOp::And => Value::Bool(self.bool(lhs, locals)? && self.bool(rhs, locals)?),
                 BinOp::Or => Value::Bool(self.bool(lhs, locals)? || self.bool(rhs, locals)?),
                 BinOp::Eq | BinOp::Ne => {
+                    // Structural equality: the derived `PartialEq` compares floats as IEEE 754 does (NaN is
+                    // not equal to itself, -0.0 equals 0.0), inside tuples, records and enums too.
                     let l = self.eval(lhs, locals)?;
                     let r = self.eval(rhs, locals)?;
                     let same = l == r;
                     Value::Bool(if *op == BinOp::Eq { same } else { !same })
+                }
+                BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                    let l = self.eval(lhs, locals)?;
+                    let r = self.eval(rhs, locals)?;
+                    let o = order(&l, &r);
+                    Value::Bool(match op {
+                        BinOp::Lt => o.is_lt(),
+                        BinOp::Le => o.is_le(),
+                        BinOp::Gt => o.is_gt(),
+                        _ => o.is_ge(),
+                    })
                 }
                 _ => {
                     let l = self.eval(lhs, locals)?;
@@ -442,51 +456,31 @@ impl<'a> Machine<'a> {
             (b, v) => unreachable!("sema checks the argument of {}, found {v:?}", b.name()),
         })
     }
-
-    /// A binary operator other than `and` and `or`. Sema has checked the operand types, so the
-    /// values are of one kind: two ints, two floats, or (for `==`) any two values of one type.
+    /// An arithmetic operator or `..`. Sema has checked the operand types, so the values are of one kind:
+    /// two ints, two floats, or two strings (for `..`). Comparisons are `order`, equality is `PartialEq`.
     fn arith(&self, op: BinOp, lv: Value, rv: Value, span: &Span) -> Result<Value, Flow> {
         match (&lv, &rv) {
             (Value::Float(l), Value::Float(r)) => {
                 let (l, r) = (*l, *r);
-                return Ok(match op {
-                    BinOp::Add => Value::Float(l + r),
-                    BinOp::Sub => Value::Float(l - r),
-                    BinOp::Mul => Value::Float(l * r),
-                    BinOp::Div => Value::Float(l / r),
-                    BinOp::Rem => Value::Float(l % r),
-                    BinOp::Lt => Value::Bool(l < r),
-                    BinOp::Le => Value::Bool(l <= r),
-                    BinOp::Gt => Value::Bool(l > r),
-                    BinOp::Ge => Value::Bool(l >= r),
-                    BinOp::Eq => Value::Bool(l == r),
-                    BinOp::Ne => Value::Bool(l != r),
+                return Ok(Value::Float(match op {
+                    BinOp::Add => l + r,
+                    BinOp::Sub => l - r,
+                    BinOp::Mul => l * r,
+                    BinOp::Div => l / r,
+                    BinOp::Rem => l % r,
                     _ => unreachable!("sema rejects this operator on float"),
-                });
+                }));
             }
             (Value::Str(l), Value::Str(r)) => {
-                return Ok(match op {
-                    BinOp::Concat => Value::Str(format!("{l}{r}").into()),
-                    BinOp::Lt => Value::Bool(l < r),
-                    BinOp::Le => Value::Bool(l <= r),
-                    BinOp::Gt => Value::Bool(l > r),
-                    BinOp::Ge => Value::Bool(l >= r),
-                    BinOp::Eq => Value::Bool(l == r),
-                    BinOp::Ne => Value::Bool(l != r),
+                return match op {
+                    BinOp::Concat => Ok(Value::Str(format!("{l}{r}").into())),
                     _ => unreachable!("sema rejects this operator on string"),
-                });
+                };
             }
-            (Value::Int(_), Value::Int(_)) => {}
-            _ => {
-                return Ok(match op {
-                    BinOp::Eq => Value::Bool(lv == rv),
-                    BinOp::Ne => Value::Bool(lv != rv),
-                    _ => unreachable!("sema rejects this operator on {lv:?}"),
-                })
-            }
+            _ => {}
         }
         let (Value::Int(l), Value::Int(r)) = (lv, rv) else {
-            unreachable!("both operands are ints here")
+            unreachable!("sema checks the operand types of {op:?}")
         };
         let checked = |v: Option<i64>| match v {
             Some(n) => Ok(Value::Int(n)),
@@ -509,13 +503,7 @@ impl<'a> Machine<'a> {
                 // `i64::MIN % -1` is mathematically 0; `checked_rem` reports it as an overflow.
                 Ok(Value::Int(l.checked_rem(r).unwrap_or(0)))
             }
-            BinOp::Lt => Ok(Value::Bool(l < r)),
-            BinOp::Le => Ok(Value::Bool(l <= r)),
-            BinOp::Gt => Ok(Value::Bool(l > r)),
-            BinOp::Ge => Ok(Value::Bool(l >= r)),
-            BinOp::Eq | BinOp::Ne | BinOp::And | BinOp::Or | BinOp::Concat => {
-                unreachable!("handled by the caller or not defined on int")
-            }
+            _ => unreachable!("sema checks the operator {op:?} on int"),
         }
     }
 
@@ -527,13 +515,13 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The text of a value inside a tuple or record: strings are quoted, and a record shows its fields
-    /// in label order, `{x = 1.0, y = 2.0}`.
+    /// The text of a value inside a tuple, record or variant (SPEC 7 and `docs/LANGUAGE.md`): a string is
+    /// quoted with `\n`, `\t`, `\\` and `\"` escaped; a record shows its fields in label order.
     fn show_nested(&self, v: &Value) -> String {
         match v {
             Value::Int(n) => n.to_string(),
             Value::Float(x) => format!("{x:?}"),
-            Value::Str(s) => format!("\"{s}\""),
+            Value::Str(s) => quote(s),
             Value::Bool(b) => b.to_string(),
             Value::Unit => "()".to_string(),
             Value::Function(_) | Value::Closure(_) | Value::Builtin(_) => "<fn>".to_string(),
@@ -558,4 +546,48 @@ impl<'a> Machine<'a> {
             }
         }
     }
+}
+
+/// A string shown inside a compound value: in double quotes, with `\n`, `\t`, `\\` and `\"` escaped.
+fn quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The order of two values of one ordered type (SPEC 6.5): ints numerically, floats by the IEEE total order
+/// (`f64::total_cmp`), `false < true`, strings by their Unicode scalar values, tuples and arrays
+/// lexicographically, and enum variants by declaration order and then their payload. Sema has checked that
+/// the type is `ord`.
+fn order(l: &Value, r: &Value) -> Ordering {
+    match (l, r) {
+        (Value::Int(a), Value::Int(b)) => a.cmp(b),
+        (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
+        (Value::Str(a), Value::Str(b)) => a.cmp(b),
+        (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
+        (Value::Tuple(a), Value::Tuple(b)) => lexicographic(a, b),
+        (Value::Variant { tag: t, payload: p, .. }, Value::Variant { tag: u, payload: q, .. }) => {
+            t.cmp(u).then_with(|| lexicographic(p, q))
+        }
+        _ => unreachable!("sema checks that only ordered types are compared"),
+    }
+}
+
+fn lexicographic(a: &[Value], b: &[Value]) -> Ordering {
+    for (x, y) in a.iter().zip(b) {
+        match order(x, y) {
+            Ordering::Equal => {}
+            other => return other,
+        }
+    }
+    a.len().cmp(&b.len())
 }

@@ -1,0 +1,13 @@
+enum List
+  Cons(head: int, tail: List)
+  Nil
+end
+
+pub fn main()
+  let xs = Cons(1, Cons(2, Nil))
+  print(xs == Cons(1, Cons(2, Nil)))
+  print(xs == Cons(1, Nil))
+  print(xs < Nil)
+  print(Cons(1, Nil) < Cons(2, Nil))
+  print(xs)
+end

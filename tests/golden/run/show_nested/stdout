@@ -1,0 +1,6 @@
+Node(Leaf, "a\"b\n", Leaf)
+{name = "x", t = Leaf, tags = ("y", 1)}
+{x = 1.0, y = 2.0}
+("p", Node(Leaf, "q", Leaf))
+Node(Leaf, "q\t", Leaf)
+Leaf
