@@ -1016,20 +1016,44 @@ impl<'a> Parser<'a> {
         let mut lhs = self.or_expr()?;
         while self.at_punct("|>") {
             self.bump();
+            let rhs_start = self.pos;
             let rhs = self.or_expr()?;
-            lhs = self.pipe(lhs, rhs);
+            let parenthesised = self.is_parenthesised(rhs_start, self.pos);
+            lhs = self.pipe(lhs, rhs, parenthesised);
         }
         Ok(lhs)
     }
 
+    /// Whether the tokens `start..end` are exactly one parenthesised group `( ... )`.
+    fn is_parenthesised(&self, start: usize, end: usize) -> bool {
+        if end <= start || !matches!(self.toks[start].kind, Kind::Punct("(")) {
+            return false;
+        }
+        let mut depth = 0usize;
+        for i in start..end {
+            match &self.toks[i].kind {
+                Kind::Punct("(") => depth += 1,
+                Kind::Punct(")") => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return i + 1 == end;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// `lhs |> rhs` is a call: `f(a)` on the right becomes `f(lhs, a)`, any other expression `e` becomes `e(lhs)`.
+    /// A parenthesised call is not a call for this rule: `x |> (f(a))` is `(f(a))(x)`.
     /// The call keeps the node of the right-hand call, so the callee and the arguments keep their spans: a
     /// mismatch of the piped value points at `lhs`, a wrong callee at the right stage.
-    fn pipe(&mut self, lhs: Expr, rhs: Expr) -> Expr {
+    fn pipe(&mut self, lhs: Expr, rhs: Expr, parenthesised: bool) -> Expr {
         let span = lhs.span.start..rhs.span.end;
         let Expr { id, span: rhs_span, kind } = rhs;
         match kind {
-            ExprKind::Call { callee, mut args } => {
+            ExprKind::Call { callee, mut args } if !parenthesised => {
                 args.insert(0, lhs);
                 Expr {
                     id,
