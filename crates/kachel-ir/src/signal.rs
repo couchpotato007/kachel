@@ -1,9 +1,9 @@
-//! The signal runtime (SPEC 10.2, ADR 0009): cells, memos and bindings with runtime dependency tracking.
+//! The signal runtime (SPEC 10.2, ADR 0009, ADR 0024): cells, memos and bindings with runtime dependency tracking.
 //!
-//! The runtime is independent of the interpreter: values are generic, and a computation is a closure that reads other
-//! nodes through the runtime handle. A cell holds a value written by a handler. A memo is recomputed when something it
-//! read changed, and its dependents only when its value really changed (its `eq` says so). A binding is a memo whose
-//! changes `flush` reports, so that the interpreter can update the node that owns the property.
+//! The runtime does not know the interpreter. A computation is a closure that gets the runtime handle and a context
+//! `C` (the interpreter) and returns a value or an error `E`. A cell holds a value written by a handler. A memo is
+//! recomputed when something it read changed, and its dependents only when its value really changed (its `eq` says
+//! so). A binding is a memo whose changes `flush` reports, so that the owner of the property can be updated.
 //!
 //! Propagation is glitch-free: a read of a stale node first brings it up to date, and `flush` refreshes the nodes that
 //! a write marked, in ascending height order, so every node runs at most once per flush and after its dependencies.
@@ -34,12 +34,15 @@ pub struct Forbidden {
     pub origin: Span,
 }
 
-/// A handle to a runtime. Cloning it shares the runtime.
-pub struct Signals<V> {
-    inner: Rc<RefCell<Store<V>>>,
+type ComputeFn<V, C, E> = Rc<dyn Fn(&Signals<V, C, E>, &mut C) -> Result<V, E>>;
+
+/// A handle to a runtime. Cloning it shares the runtime. `C` is the context that computations get, `E` the error a
+/// computation can end with (a panic of the interpreter).
+pub struct Signals<V, C, E> {
+    inner: Rc<RefCell<Store<V, C, E>>>,
 }
 
-impl<V> Clone for Signals<V> {
+impl<V, C, E> Clone for Signals<V, C, E> {
     fn clone(&self) -> Self {
         Signals {
             inner: Rc::clone(&self.inner),
@@ -55,22 +58,20 @@ enum State {
     Dirty,
 }
 
-type ComputeFn<V> = Rc<dyn Fn(&Signals<V>) -> V>;
-
-enum Kind<V> {
+enum Kind<V, C, E> {
     Cell,
     Computed {
-        compute: ComputeFn<V>,
+        compute: ComputeFn<V, C, E>,
         eq: Option<EqFn<V>>,
         binding: bool,
         origin: Span,
     },
 }
 
-struct Node<V> {
-    /// `None` only while a computed node runs for the first time.
-    value: Option<V>,
-    /// Bumped whenever the value changes, so that dependents can tell whether to run again.
+struct Node<V, C, E> {
+    /// The outcome of the last run: a value or an error. `None` only while a computed node runs for the first time.
+    outcome: Option<Result<V, E>>,
+    /// Bumped whenever the outcome changes, so that dependents can tell whether to run again.
     version: u64,
     state: State,
     /// One more than the highest height of the dependencies (cells are 0).
@@ -78,17 +79,17 @@ struct Node<V> {
     /// The dependencies read by the last run, with the version each had then.
     deps: Vec<(NodeId, u64)>,
     dependents: Vec<NodeId>,
-    kind: Kind<V>,
+    kind: Kind<V, C, E>,
 }
 
-struct Slot<V> {
+struct Slot<V, C, E> {
     generation: u32,
-    node: Option<Node<V>>,
+    node: Option<Node<V, C, E>>,
 }
 
 /// The node table of a runtime.
-struct Store<V> {
-    slots: Vec<Slot<V>>,
+struct Store<V, C, E> {
+    slots: Vec<Slot<V, C, E>>,
     free: Vec<u32>,
     /// The nodes that may have to be refreshed by `flush`.
     queue: Vec<NodeId>,
@@ -96,8 +97,8 @@ struct Store<V> {
     rt: usize,
 }
 
-impl<V> Store<V> {
-    fn node(&self, id: NodeId) -> Option<&Node<V>> {
+impl<V, C, E> Store<V, C, E> {
+    fn node(&self, id: NodeId) -> Option<&Node<V, C, E>> {
         let slot = self.slots.get(id.index as usize)?;
         if slot.generation != id.generation {
             return None;
@@ -105,7 +106,7 @@ impl<V> Store<V> {
         slot.node.as_ref()
     }
 
-    fn node_mut(&mut self, id: NodeId) -> Option<&mut Node<V>> {
+    fn node_mut(&mut self, id: NodeId) -> Option<&mut Node<V, C, E>> {
         let slot = self.slots.get_mut(id.index as usize)?;
         if slot.generation != id.generation {
             return None;
@@ -128,7 +129,7 @@ thread_local! {
 static NEXT_RUNTIME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Raises the heights of the dependents of `id` above its own, after it got higher.
-fn raise<V>(st: &mut Store<V>, id: NodeId) {
+fn raise<V, C, E>(st: &mut Store<V, C, E>, id: NodeId) {
     let Some(h) = st.node(id).map(|n| n.height) else {
         return;
     };
@@ -147,8 +148,8 @@ fn raise<V>(st: &mut Store<V>, id: NodeId) {
     }
 }
 
-/// Marks `id` as `s` (at least) and, when it was clean, its dependents as `Check`, and queues it.
-fn mark<V>(st: &mut Store<V>, id: NodeId, s: State) {
+/// Marks `id` as `s` (at least) and, when it was clean, queues it and marks its dependents as `Check`.
+fn mark<V, C, E>(st: &mut Store<V, C, E>, id: NodeId, s: State) {
     let (was_clean, dependents) = {
         let Some(n) = st.node_mut(id) else {
             return;
@@ -168,7 +169,7 @@ fn mark<V>(st: &mut Store<V>, id: NodeId, s: State) {
     }
 }
 
-impl<V: Clone + 'static> Signals<V> {
+impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Signals<V, C, E> {
     /// A new, empty runtime.
     pub fn new() -> Self {
         let rt = NEXT_RUNTIME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -186,10 +187,10 @@ impl<V: Clone + 'static> Signals<V> {
         self.inner.borrow().rt
     }
 
-    fn alloc(&self, kind: Kind<V>, value: Option<V>, state: State) -> NodeId {
+    fn alloc(&self, kind: Kind<V, C, E>, outcome: Option<Result<V, E>>, state: State) -> NodeId {
         let mut st = self.inner.borrow_mut();
         let node = Node {
-            value,
+            outcome,
             version: 0,
             state,
             height: 0,
@@ -216,38 +217,41 @@ impl<V: Clone + 'static> Signals<V> {
 
     /// A cell holding `value`. Only `write` changes it.
     pub fn cell(&self, value: V) -> NodeId {
-        self.alloc(Kind::Cell, Some(value), State::Clean)
+        self.alloc(Kind::Cell, Some(Ok(value)), State::Clean)
     }
 
     /// A memo: computed now, and again when something it read changed. `eq` cuts propagation off when the new value
     /// equals the old one.
     pub fn memo(
         &self,
+        cx: &mut C,
         origin: Span,
         eq: Option<EqFn<V>>,
-        compute: impl Fn(&Signals<V>) -> V + 'static,
+        compute: impl Fn(&Signals<V, C, E>, &mut C) -> Result<V, E> + 'static,
     ) -> NodeId {
-        self.computed(origin, eq, compute, false)
+        self.computed(cx, origin, eq, compute, false)
     }
 
-    /// A binding: like a memo, but `flush` reports the bindings whose value changed.
+    /// A binding: like a memo, but `flush` reports the bindings whose outcome changed.
     pub fn binding(
         &self,
+        cx: &mut C,
         origin: Span,
         eq: Option<EqFn<V>>,
-        compute: impl Fn(&Signals<V>) -> V + 'static,
+        compute: impl Fn(&Signals<V, C, E>, &mut C) -> Result<V, E> + 'static,
     ) -> NodeId {
-        self.computed(origin, eq, compute, true)
+        self.computed(cx, origin, eq, compute, true)
     }
 
     fn computed(
         &self,
+        cx: &mut C,
         origin: Span,
         eq: Option<EqFn<V>>,
-        compute: impl Fn(&Signals<V>) -> V + 'static,
+        compute: impl Fn(&Signals<V, C, E>, &mut C) -> Result<V, E> + 'static,
         binding: bool,
     ) -> NodeId {
-        let compute: ComputeFn<V> = Rc::new(compute);
+        let compute: ComputeFn<V, C, E> = Rc::new(compute);
         let id = self.alloc(
             Kind::Computed {
                 compute,
@@ -258,7 +262,7 @@ impl<V: Clone + 'static> Signals<V> {
             None,
             State::Dirty,
         );
-        self.rerun(id);
+        self.rerun(cx, id);
         id
     }
 
@@ -274,7 +278,7 @@ impl<V: Clone + 'static> Signals<V> {
     }
 
     /// Brings a computed node up to date: runs it if a dependency changed, and otherwise makes it clean.
-    fn refresh(&self, id: NodeId) {
+    fn refresh(&self, cx: &mut C, id: NodeId) {
         let (state, deps) = {
             let st = self.inner.borrow();
             let Some(n) = st.node(id) else {
@@ -288,7 +292,7 @@ impl<V: Clone + 'static> Signals<V> {
         if state == State::Check {
             let mut changed = false;
             for (dep, seen) in deps {
-                self.refresh(dep);
+                self.refresh(cx, dep);
                 if self.version(dep) != seen {
                     changed = true;
                     break;
@@ -301,12 +305,12 @@ impl<V: Clone + 'static> Signals<V> {
                 return;
             }
         }
-        self.rerun(id);
+        self.rerun(cx, id);
     }
 
-    /// Runs a computed node with dependency tracking, relinks its dependencies and stores the value. Returns whether
-    /// the value changed.
-    fn rerun(&self, id: NodeId) -> bool {
+    /// Runs a computed node with dependency tracking, relinks its dependencies and stores the outcome. Returns whether
+    /// the outcome changed.
+    fn rerun(&self, cx: &mut C, id: NodeId) -> bool {
         let (compute, eq, origin) = {
             let mut st = self.inner.borrow_mut();
             let Some(n) = st.node_mut(id) else {
@@ -322,7 +326,7 @@ impl<V: Clone + 'static> Signals<V> {
         };
         let rt = self.rt_id();
         FRAMES.with(|f| f.borrow_mut().push(Frame { rt, origin, deps: Vec::new() }));
-        let new = compute(self);
+        let new = compute(self, cx);
         let frame = FRAMES
             .with(|f| f.borrow_mut().pop())
             .expect("the frame pushed for this run");
@@ -349,12 +353,12 @@ impl<V: Clone + 'static> Signals<V> {
         let n = st.node_mut(id).expect("the node runs");
         n.deps = frame.deps;
         n.height = height;
-        let changed = match (&n.value, &eq) {
-            (Some(old), Some(same)) => !same(old, &new),
+        let changed = match (&n.outcome, &eq, &new) {
+            (Some(Ok(old)), Some(same), Ok(new)) => !same(old, new),
             _ => true,
         };
         if changed {
-            n.value = Some(new);
+            n.outcome = Some(new);
             n.version += 1;
         }
         raise(&mut st, id);
@@ -372,31 +376,30 @@ impl<V: Clone + 'static> Signals<V> {
         });
     }
 
+    fn outcome(&self, id: NodeId) -> Result<V, E> {
+        let st = self.inner.borrow();
+        let n = st.node(id).expect("a live node");
+        n.outcome.clone().expect("a computed node has an outcome")
+    }
+
     /// The value of a node. Inside a computation the node becomes a dependency. A stale computed node is brought up
-    /// to date first, so a read after a write sees the new derived values.
-    pub fn read(&self, id: NodeId) -> V {
-        self.refresh(id);
-        let (value, version) = {
-            let st = self.inner.borrow();
-            let n = st.node(id).expect("read of a live node");
-            (n.value.clone().expect("a computed node has a value"), n.version)
-        };
+    /// to date first, so a read after a write sees the new derived values. An error of the node is returned as is.
+    pub fn read(&self, cx: &mut C, id: NodeId) -> Result<V, E> {
+        self.refresh(cx, id);
+        let version = self.version(id);
         self.track(id, version);
-        value
+        self.outcome(id)
     }
 
     /// The value of a node, as `read` does, but without becoming a dependency.
-    pub fn read_untracked(&self, id: NodeId) -> V {
-        self.refresh(id);
-        self.peek(id)
+    pub fn read_untracked(&self, cx: &mut C, id: NodeId) -> Result<V, E> {
+        self.refresh(cx, id);
+        self.outcome(id)
     }
 
-    /// The value currently stored for a node, without refreshing it.
-    pub fn peek(&self, id: NodeId) -> V {
-        let st = self.inner.borrow();
-        st.node(id)
-            .and_then(|n| n.value.clone())
-            .expect("peek of a live node with a value")
+    /// The outcome stored for a node, without refreshing it.
+    pub fn peek(&self, id: NodeId) -> Result<V, E> {
+        self.outcome(id)
     }
 
     /// Stores a new value in a cell. Its dependents are marked stale; they run at the next `flush`.
@@ -405,7 +408,7 @@ impl<V: Clone + 'static> Signals<V> {
         let dependents = {
             let n = st.node_mut(id).expect("write to a live cell");
             assert!(matches!(n.kind, Kind::Cell), "only cells are written");
-            n.value = Some(value);
+            n.outcome = Some(Ok(value));
             n.version += 1;
             n.dependents.clone()
         };
@@ -414,9 +417,9 @@ impl<V: Clone + 'static> Signals<V> {
         }
     }
 
-    /// Refreshes the stale computed nodes, the lowest first, each at most once. Returns the bindings whose value
+    /// Refreshes the stale computed nodes, the lowest first, each at most once. Returns the bindings whose outcome
     /// changed, in the order they ran.
-    pub fn flush(&self) -> Vec<NodeId> {
+    pub fn flush(&self, cx: &mut C) -> Vec<NodeId> {
         let mut changed = Vec::new();
         loop {
             let next = {
@@ -444,7 +447,7 @@ impl<V: Clone + 'static> Signals<V> {
                 break;
             };
             let before = self.version(id);
-            self.refresh(id);
+            self.refresh(cx, id);
             if self.is_binding(id) && self.version(id) != before {
                 changed.push(id);
             }
@@ -503,6 +506,12 @@ impl<V: Clone + 'static> Signals<V> {
     }
 }
 
+impl<V: Clone + 'static, C: 'static, E: Clone + 'static> Default for Signals<V, C, E> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Whether a write of `what` at `write` is allowed here: not inside a binding or `derived` computation (E0510).
 pub fn forbid_in_computation(what: &str, write: Span) -> Result<(), Forbidden> {
     FRAMES.with(|f| match f.borrow().last() {
@@ -520,41 +529,55 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
+    type Sig = Signals<i64, (), String>;
+
     fn span() -> Span {
         let at = kachel_diag::Pos { line: 1, col: 1 };
         Span { start: at, end: at }
     }
 
+    /// A memo that reads `deps` and returns their sum plus `add`.
+    fn sum_of(s: &Sig, cx: &mut (), origin: Span, deps: Vec<NodeId>, add: i64) -> NodeId {
+        s.memo(cx, origin, None, move |sig, cx| {
+            let mut total = add;
+            for d in &deps {
+                total += sig.read(cx, *d)?;
+            }
+            Ok(total)
+        })
+    }
+
     #[test]
     fn diamond_runs_each_node_once_and_in_topological_order() {
-        let s: Signals<i64> = Signals::new();
+        let s: Sig = Signals::new();
+        let cx = &mut ();
         let a = s.cell(1);
         let log: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
         let (lb, lc, ld) = (log.clone(), log.clone(), log.clone());
-        let b = s.memo(span(), None, move |sig| {
+        let b = s.memo(cx, span(), None, move |sig, cx| {
             lb.borrow_mut().push("b");
-            sig.read(a) + 1
+            Ok(sig.read(cx, a)? + 1)
         });
-        let c = s.memo(span(), None, move |sig| {
+        let c = s.memo(cx, span(), None, move |sig, cx| {
             lc.borrow_mut().push("c");
-            sig.read(a) * 2
+            Ok(sig.read(cx, a)? * 2)
         });
         let runs_d = Rc::new(Cell::new(0));
         let rd = runs_d.clone();
-        let d = s.memo(span(), None, move |sig| {
+        let d = s.memo(cx, span(), None, move |sig, cx| {
             rd.set(rd.get() + 1);
             ld.borrow_mut().push("d");
-            sig.read(b) + sig.read(c)
+            Ok(sig.read(cx, b)? + sig.read(cx, c)?)
         });
-        assert_eq!(s.peek(d), 2 + 2);
+        assert_eq!(s.peek(d), Ok(2 + 2));
         log.borrow_mut().clear();
         runs_d.set(0);
 
         s.write(a, 5);
-        s.flush();
+        s.flush(cx);
 
         assert_eq!(runs_d.get(), 1, "d runs exactly once per batch");
-        assert_eq!(s.peek(d), 6 + 10);
+        assert_eq!(s.peek(d), Ok(6 + 10));
         let log = log.borrow();
         let pos = |name| log.iter().position(|n| *n == name).expect("ran");
         assert!(pos("b") < pos("d") && pos("c") < pos("d"), "d runs after b and c: {log:?}");
@@ -564,64 +587,93 @@ mod tests {
 
     #[test]
     fn a_write_is_visible_to_reads_before_flush() {
-        let s: Signals<i64> = Signals::new();
+        let s: Sig = Signals::new();
+        let cx = &mut ();
         let a = s.cell(1);
-        let twice = s.memo(span(), None, move |sig| sig.read(a) * 2);
+        let twice = s.memo(cx, span(), None, move |sig, cx| Ok(sig.read(cx, a)? * 2));
         s.write(a, 7);
-        assert_eq!(s.peek(a), 7);
-        assert_eq!(s.read_untracked(twice), 14, "a derived read before flush is up to date");
+        assert_eq!(s.peek(a), Ok(7));
+        assert_eq!(s.read_untracked(cx, twice), Ok(14), "a derived read before flush is up to date");
     }
 
     #[test]
     fn an_equal_memo_value_does_not_propagate() {
-        let s: Signals<i64> = Signals::new();
+        let s: Sig = Signals::new();
+        let cx = &mut ();
         let a = s.cell(1);
-        let parity = s.memo(span(), Some(Rc::new(|x: &i64, y: &i64| x == y)), move |sig| sig.read(a) % 2);
+        let parity = s.memo(cx, span(), Some(Rc::new(|x: &i64, y: &i64| x == y)), move |sig, cx| {
+            Ok(sig.read(cx, a)? % 2)
+        });
         let runs = Rc::new(Cell::new(0));
         let r = runs.clone();
-        let _b = s.binding(span(), None, move |sig| {
+        let _b = s.binding(cx, span(), None, move |sig, cx| {
             r.set(r.get() + 1);
-            sig.read(parity)
+            sig.read(cx, parity)
         });
         assert_eq!(runs.get(), 1);
         s.write(a, 3);
-        let changed = s.flush();
+        let changed = s.flush(cx);
         assert!(changed.is_empty(), "parity did not change, so the binding did not run again");
         assert_eq!(runs.get(), 1);
     }
 
     #[test]
     fn a_memo_without_eq_always_propagates() {
-        let s: Signals<i64> = Signals::new();
+        let s: Sig = Signals::new();
+        let cx = &mut ();
         let a = s.cell(1);
         let runs = Rc::new(Cell::new(0));
         let r = runs.clone();
-        let _b = s.binding(span(), None, move |sig| {
+        let _b = s.binding(cx, span(), None, move |sig, cx| {
             r.set(r.get() + 1);
-            sig.read(a)
+            sig.read(cx, a)
         });
         s.write(a, 1);
-        s.flush();
+        s.flush(cx);
         assert_eq!(runs.get(), 2, "a write of an equal value still runs the binding without eq");
     }
 
     #[test]
-    fn flush_reports_the_bindings_whose_value_changed() {
-        let s: Signals<i64> = Signals::new();
+    fn flush_reports_the_bindings_whose_outcome_changed() {
+        let s: Sig = Signals::new();
+        let cx = &mut ();
         let a = s.cell(1);
-        let b = s.binding(span(), None, move |sig| sig.read(a) + 10);
-        let _c = s.binding(span(), Some(Rc::new(|x: &i64, y: &i64| x == y)), move |sig| sig.read(a) / 10);
+        let b = s.binding(cx, span(), None, move |sig, cx| Ok(sig.read(cx, a)? + 10));
+        let _c = s.binding(cx, span(), Some(Rc::new(|x: &i64, y: &i64| x == y)), move |sig, cx| {
+            Ok(sig.read(cx, a)? / 10)
+        });
         s.write(a, 2);
-        assert_eq!(s.flush(), vec![b]);
-        assert_eq!(s.peek(b), 12);
+        assert_eq!(s.flush(cx), vec![b]);
+        assert_eq!(s.peek(b), Ok(12));
+    }
+
+    #[test]
+    fn an_error_is_returned_to_the_readers_of_a_node() {
+        let s: Sig = Signals::new();
+        let cx = &mut ();
+        let a = s.cell(0);
+        let inner = s.memo(cx, span(), None, move |sig, cx| {
+            let v = sig.read(cx, a)?;
+            if v == 0 {
+                Err("boom".to_string())
+            } else {
+                Ok(v)
+            }
+        });
+        let outer = s.binding(cx, span(), None, move |sig, cx| Ok(sig.read(cx, inner)? + 1));
+        assert_eq!(s.peek(outer), Err("boom".to_string()));
+        s.write(a, 4);
+        assert_eq!(s.flush(cx), vec![outer]);
+        assert_eq!(s.peek(outer), Ok(5));
     }
 
     #[test]
     fn releasing_a_scope_drops_its_nodes() {
-        let s: Signals<i64> = Signals::new();
+        let s: Sig = Signals::new();
+        let cx = &mut ();
         let outer = s.cell(1);
         let inner_cell = s.cell(2);
-        let sum = s.memo(span(), None, move |sig| sig.read(outer) + sig.read(inner_cell));
+        let sum = sum_of(&s, cx, span(), vec![outer, inner_cell], 0);
         assert_eq!(s.live_count(), 3);
         s.release(&[inner_cell, sum]);
         assert_eq!(s.live_count(), 1);
@@ -631,33 +683,42 @@ mod tests {
 
     #[test]
     fn dependencies_follow_the_branch_taken() {
-        let s: Signals<i64> = Signals::new();
+        let s: Sig = Signals::new();
+        let cx = &mut ();
         let flag = s.cell(1);
         let x = s.cell(10);
         let y = s.cell(20);
-        let picked = s.memo(span(), None, move |sig| if sig.read(flag) != 0 { sig.read(x) } else { sig.read(y) });
+        let picked = s.memo(cx, span(), None, move |sig, cx| {
+            if sig.read(cx, flag)? != 0 {
+                sig.read(cx, x)
+            } else {
+                sig.read(cx, y)
+            }
+        });
         assert_eq!(s.deps(picked), vec![flag, x]);
         s.write(flag, 0);
-        s.flush();
+        s.flush(cx);
         assert_eq!(s.deps(picked), vec![flag, y]);
     }
 
     #[test]
     fn a_write_inside_a_computation_is_forbidden_with_both_locations() {
-        let s: Signals<i64> = Signals::new();
-        let a = s.cell(1);
-        let loc = Span { start: kachel_diag::Pos { line: 3, col: 5 }, end: kachel_diag::Pos { line: 3, col: 9 } };
+        let s: Sig = Signals::new();
+        let cx = &mut ();
+        let loc = Span {
+            start: kachel_diag::Pos { line: 3, col: 5 },
+            end: kachel_diag::Pos { line: 3, col: 9 },
+        };
         let seen: Rc<RefCell<Option<Forbidden>>> = Rc::new(RefCell::new(None));
         let sink = seen.clone();
-        let _m = s.memo(loc, None, move |_sig| {
+        let _m = s.memo(cx, loc, None, move |_sig, _cx| {
             let r = forbid_in_computation("state a", span());
             *sink.borrow_mut() = r.err();
-            0
+            Ok(0)
         });
         let got = seen.borrow().clone().expect("forbidden inside the computation");
         assert_eq!(got.what, "state a");
         assert_eq!(got.origin, loc);
         assert!(forbid_in_computation("state a", span()).is_ok(), "outside a computation a write is allowed");
-        let _ = a;
     }
 }
