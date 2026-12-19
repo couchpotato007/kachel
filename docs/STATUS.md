@@ -3,8 +3,8 @@
 Last update: 2026-12-19
 
 ## Where we are
-M2 "First bar" (spec issue #16, tickets #17–#32) is done on the integration branch `m2-first-bar` (pushed; based on
-`m1-language`, which is merged into `main`): units and colors, `std/json` with `serde`, `std/re`, components and
+M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
+M3 works on the integration branch `m3-speed`, based on `main`): units and colors, `std/json` with `serde`, `std/re`, components and
 elements (Text, Row, Column, Box, Button) with an error placeholder, fine-grained signals (`state`, `derived`,
 bindings), a calloop event loop with sources and fake time, `std/time`, `std/proc`, `kachel/niri` (fake and socket
 backends), `kachel/shell` (`shell.bar`, `shell.each_output`), `kachel render`, `kachel run --headless --snapshot`, the
@@ -72,7 +72,7 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
 
 ## Next
 1. Review by the user: ADRs 0011–0017 (M1) and 0018–0034 (M2), at least 0011, 0014, 0015, 0017, 0024 and 0028 before
-   M3 starts; then merge `m2-first-bar` into `main`.
+   M3 starts.
 2. M3: start with #51 (tracer bullet), strictly one ticket after another.
 3. Small follow-ups from M2: runnable LANGUAGE.md examples for `std/proc`, `time.after` and `kachel/niri`
    (main-axis alignment and spacers moved into M4).
