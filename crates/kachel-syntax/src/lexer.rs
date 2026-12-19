@@ -30,6 +30,9 @@ pub enum Kind {
 pub struct Token {
     pub kind: Kind,
     pub span: Range<usize>,
+    /// Whether a newline lies between the previous token (comments included) and this one. A `(` with
+    /// this flag starts a new statement or arm instead of calling the previous expression (ADR 0013).
+    pub newline_before: bool,
 }
 
 /// All keywords of SPEC section 3, including the M2 ones.
@@ -72,7 +75,14 @@ pub fn lex(src: &str) -> (Vec<Token>, Vec<SyntaxError>) {
     lexer.tokens.push(Token {
         kind: Kind::Eof,
         span: src.len()..src.len(),
+        newline_before: false,
     });
+    // The gap before a token holds only whitespace, so a newline in it is a newline before the token.
+    let mut prev_end = 0;
+    for token in &mut lexer.tokens {
+        token.newline_before = src[prev_end..token.span.start].contains('\n');
+        prev_end = token.span.end;
+    }
     (lexer.tokens, lexer.errors)
 }
 
@@ -96,6 +106,7 @@ impl<'a> Lexer<'a> {
         self.tokens.push(Token {
             kind,
             span: self.pos..end,
+            newline_before: false,
         });
         self.pos = end;
     }

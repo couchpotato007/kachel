@@ -770,7 +770,8 @@ impl<'a> Parser<'a> {
                 };
                 continue;
             }
-            if !self.at_punct("(") {
+            // A `(` that starts a line begins a new statement or arm (ADR 0013), not a call.
+            if !self.at_punct("(") || self.toks[self.pos].newline_before {
                 break;
             }
             self.bump();
