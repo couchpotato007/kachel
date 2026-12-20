@@ -526,8 +526,8 @@ impl<'a> Session<'a> {
 
     /// Calls function `func` with `args`, as a computation of `owner` (a component's body, or `ROOT_OWNER`).
     pub fn call(&mut self, owner: usize, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic> {
-        // M3-08: the arguments are the interpreter's values from here on.
-        let args: Vec<Value> = args.iter().map(|arg| self.machine.value_of(arg)).collect();
+        // The arguments are words: a props record keeps the signal of each prop in its fields (ADR 0036, G6).
+        let args: Vec<Value> = args.into_iter().map(Value::Rt).collect();
         let saved = std::mem::replace(&mut self.machine.owner, owner);
         let result = self.machine.call(func, args, None).map_err(into_panic);
         self.machine.owner = saved;
@@ -538,8 +538,7 @@ impl<'a> Session<'a> {
     /// computation of `owner`. `span` is where the UI calls it, for the stack of a panic.
     pub fn call_closure(&mut self, owner: usize, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
         let f = self.machine.value_of(f);
-        // M3-08: the arguments are the interpreter's values from here on.
-        let args: Vec<Value> = args.iter().map(|arg| self.machine.value_of(arg)).collect();
+        let args: Vec<Value> = args.into_iter().map(Value::Rt).collect();
         let saved = std::mem::replace(&mut self.machine.owner, owner);
         let result = self.machine.call_closure(&f, args, span);
         self.machine.owner = saved;

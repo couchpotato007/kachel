@@ -275,3 +275,20 @@ fn a_call_of_a_polymorphic_function_gets_the_matched_substitution() {
     let s = callee_subst_in(&program, &root, id, &open);
     assert_eq!(s.values().collect::<Vec<_>>(), vec![&Ty::Unit]);
 }
+
+/// The props record of a component holds the signal of each prop (ADR 0036, "Interpreter (M3-08)", G6): its type says so,
+/// so that a read of a prop's field takes the words of the signal and not a value of the prop's type.
+#[test]
+fn a_props_record_has_the_signal_of_each_prop_in_its_fields() {
+    let program = compile("component Label({text, size = 14px})\n  Text { text = text, size = size }\nend\n\npub fn main()\n  print(1)\nend\n");
+    let label = function_named(&program, "Label");
+    let Ty::Fn(params, _) = &label.ty else {
+        panic!("a component is a function of its props record")
+    };
+    let Ty::Record(fields, None) = &params[0] else {
+        panic!("the props of a component are a closed record, found {:?}", params[0])
+    };
+    let labels: Vec<&str> = fields.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels, ["size", "text"]);
+    assert!(fields.iter().all(|(_, ty)| *ty == Ty::Signal), "every prop is a signal: {fields:?}");
+}

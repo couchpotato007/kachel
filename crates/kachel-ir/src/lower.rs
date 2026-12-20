@@ -291,6 +291,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                 ctxs: vec![FrameCtx::default()],
                 functions: &mut program.functions,
                 signal_ids: HashSet::new(),
+                props_param: None,
             };
             let mut function = match item {
                 Item::Fn(f) => lowerer.function_item(f),
@@ -315,6 +316,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                             ctxs: vec![FrameCtx::default()],
                             functions: &mut program.functions,
                             signal_ids: HashSet::new(),
+                            props_param: None,
                         };
                         let mut default_fn = lowerer.default_item(value);
                         default_fn.name = qualified(&pkg.name, &format!("{}.{}", f.name.name, prop.name.name));
@@ -342,6 +344,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                 ctxs: vec![FrameCtx::default()],
                 functions: &mut program.functions,
                 signal_ids: HashSet::new(),
+                props_param: None,
             };
             let mut body = lowerer.test_body(test);
             body.name = qualified(&pkg.name, &body.name);
@@ -441,11 +444,31 @@ struct Lowerer<'a> {
     /// The bindings that are signals (SPEC 10.2): `state` and `derived` names and the props of a component. A read of
     /// one is a read of its signal, and a write of a `state` is a write of its cell.
     signal_ids: HashSet<NodeId>,
+    /// The binding of the props record of the component being lowered (ADR 0036, "Interpreter (M3-08)", G6): its fields
+    /// hold the signal of each prop, so reads of it have those types (see `expr_ty`).
+    props_param: Option<NodeId>,
 }
 
 impl<'a> Lowerer<'a> {
+    /// The type of an expression. A read of a component's props record has the signal of each prop in its fields.
+    fn expr_ty(&self, e: &AExpr) -> Ty {
+        let ty = self.ty(e.id);
+        match &self.model.res[e.id.0 as usize] {
+            Some(Res::Local(id)) if Some(*id) == self.props_param => props_signal_ty(&ty),
+            _ => ty,
+        }
+    }
+
     fn function_item(mut self, f: &FnItem) -> Function {
-        let ty = Ty::Fn(f.params.iter().map(|p| self.ty(p.id)).collect(), Box::new(self.ty(f.body.id)));
+        let mut params: Vec<Ty> = f.params.iter().map(|p| self.ty(p.id)).collect();
+        if f.component.is_some() {
+            self.props_param = f.params.first().map(|p| p.id);
+            if let Some(first) = params.first_mut() {
+                let signals = props_signal_ty(first);
+                *first = signals;
+            }
+        }
+        let ty = Ty::Fn(params, Box::new(self.ty(f.body.id)));
         for p in &f.params {
             self.bind(p.id);
         }
@@ -1314,7 +1337,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn expr(&mut self, e: &AExpr) -> Expr {
-        let ty = self.ty(e.id);
+        let ty = self.expr_ty(e);
         let span = self.span(&e.span);
         let kind = match &e.kind {
             AKind::Int(n) => ExprKind::Int(*n),
@@ -1494,6 +1517,15 @@ enum Src<'b> {
 fn take_prop<'b>(given: &mut Vec<(Rc<str>, Src<'b>)>, name: &str) -> Option<Src<'b>> {
     let at = given.iter().position(|(label, _)| &**label == name)?;
     Some(given.remove(at).1)
+}
+
+/// The props record of a component with the signal of each prop in its fields, not the prop's value: the runtime holds
+/// a prop as its signal (SPEC 10.2, ADR 0036 "Interpreter (M3-08)", G6).
+fn props_signal_ty(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Record(fields, rest) => Ty::Record(fields.iter().map(|(label, _)| (label.clone(), Ty::Signal)).collect(), rest.clone()),
+        other => other.clone(),
+    }
 }
 
 /// The bindings of the fields of a record pattern: the props of a component (SPEC 10.2).
