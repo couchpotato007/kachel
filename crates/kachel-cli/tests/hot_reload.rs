@@ -5,16 +5,17 @@
 //! The clock is held by `--inspect-socket`: a reload is due 100 ms after an edit on the fake clock, so each test advances the
 //! clock with `time.advance` once the edit is seen (`reload.status` shows it pending).
 
+mod common;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as Json};
 
-const KACHEL: &str = env!("CARGO_BIN_EXE_kachel");
 const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:05Z"}"#;
 
 /// A scratch directory of one test. Its name is short: a Unix socket path has a length limit.
@@ -60,7 +61,7 @@ impl Shell {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
         let socket = dir.join("s.sock");
-        let child = Command::new(KACHEL)
+        let child = common::kachel()
             .current_dir(dir)
             .args(["run", "--headless", "--inspect-socket"])
             .arg(&socket)

@@ -3,14 +3,16 @@
 //! golden output. All failing cases are reported together. The writing mode is tested on a copy here too, since a
 //! golden case cannot show a file change.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 const RUN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/run");
 
 fn kachel(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_kachel"))
+    common::kachel()
         .args(args)
         .current_dir(dir)
         .output()
@@ -113,7 +115,11 @@ fn round_trip(case: &Path) -> Vec<String> {
     // The case's own command runs the program, so that its flags (such as `--fake time=FILE`) apply as in the golden run.
     let run_cmd = fs::read_to_string(case.join("cmd")).expect("a case has a cmd file");
     let run_words: Vec<&str> = run_cmd.split_whitespace().collect();
-    let run = kachel(&work, &run_words);
+    // The run gets the case's `env` file, as in the golden harness (a case may name a socket that does not exist).
+    let mut command = common::kachel();
+    command.args(&run_words).current_dir(&work);
+    common::case_env(&mut command, &work);
+    let run = command.output().expect("kachel runs");
     let want_out = expected(case, "stdout", "");
     let want_exit: i32 = expected(case, "exit", "0").trim().parse().expect("a numeric exit file");
     let got_out = String::from_utf8_lossy(&run.stdout).into_owned();

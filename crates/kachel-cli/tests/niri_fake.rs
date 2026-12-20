@@ -5,7 +5,6 @@ mod common;
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 use common::{flag, BACKENDS};
 
@@ -39,7 +38,7 @@ fn an_action_called_from_a_handler_is_recorded_by_the_fake() {
         let log = dir.join("actions.jsonl");
         // The log is appended to, so each test run starts from an empty one.
         let _ = fs::remove_file(&log);
-        let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+        let output = common::kachel()
             .args(["run", &flag(backend), "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
             .current_dir(&dir)
             .output()

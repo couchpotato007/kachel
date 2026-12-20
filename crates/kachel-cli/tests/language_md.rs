@@ -3,9 +3,10 @@
 //! under `CARGO_TARGET_TMPDIR` and run with the `kachel` binary; all failing blocks are reported. A `kachel run`
 //! block runs on the interpreter and on the JIT, which must print the same (ADR 0048), except the blocks in `JIT_SKIPPED`.
 
+mod common;
+
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const LANGUAGE_MD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/LANGUAGE.md");
 
@@ -54,7 +55,7 @@ fn blocks(text: &str) -> Vec<Block> {
 
 /// Runs `kachel ARGS FILE`, returning (exit code, stdout).
 fn kachel(args: &[&str], file: &Path) -> (i32, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+    let output = common::kachel()
         .args(args)
         .arg(file)
         .output()

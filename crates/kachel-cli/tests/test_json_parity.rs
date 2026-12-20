@@ -2,9 +2,10 @@
 //! has a passing, a failing and a panicking test; the panicking one prints first and calls a function whose stack the
 //! JSON carries. Both backends run in a directory of their own, so the file names are the same.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const PROGRAM: &str = r#"fn double(n: int): int
   n * 2
@@ -32,7 +33,7 @@ end
 
 /// The JSON of `kachel test --json` on `backend` (`--backend=interp` or `--backend=jit`) in `dir`, with its exit code.
 fn test_json(dir: &Path, backend: &str) -> (i32, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+    let output = common::kachel()
         .args(["test", "--json", backend])
         .current_dir(dir)
         .output()

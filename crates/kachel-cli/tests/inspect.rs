@@ -6,12 +6,11 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use common::{flag, BACKENDS};
 
-const KACHEL: &str = env!("CARGO_BIN_EXE_kachel");
 
 /// A scratch directory of one test. Its name is short: a Unix socket path has a length limit.
 fn scratch(name: &str) -> PathBuf {
@@ -39,7 +38,7 @@ impl Shell {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         let socket = dir.join("s.sock");
         let err = dir.join("shell.err");
-        let child = Command::new(KACHEL)
+        let child = common::kachel()
             .current_dir(dir)
             .args(["run", "--headless", "--inspect-socket"])
             .arg(&socket)
@@ -64,7 +63,7 @@ impl Shell {
 
     /// `kachel inspect --socket SOCKET ARGS`.
     fn inspect(&self, args: &[&str]) -> Output {
-        Command::new(KACHEL)
+        common::kachel()
             .arg("inspect")
             .arg("--socket")
             .arg(&self.socket)
