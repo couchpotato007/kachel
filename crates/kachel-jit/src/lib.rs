@@ -165,7 +165,8 @@ fn call_shim(shim: *const u8, ctx: *mut u8) -> i64 {
 mod tests {
     //! Programs built as IR, run on the JIT and on the interpreter: the output and the panic must agree.
     use super::*;
-    use kachel_ir::{BinOp, Builtin, Expr, ExprKind, Function, Stmt, Ty};
+    use kachel_ir::{BinOp, Builtin, Expr, ExprKind, Function, Native, Stmt, StrPart, Ty};
+    use kachel_std::StrOp;
 
     fn span() -> Span {
         kachel_diag::span_of("", 0..0)
@@ -400,10 +401,10 @@ mod tests {
 
     #[test]
     fn dump_refuses_an_unsupported_construct_like_run() {
-        let text = expr(Ty::Str, ExprKind::Str(Vec::new()));
+        let text = expr(Ty::Array(Box::new(Ty::Int)), ExprKind::Array(Vec::new()));
         let main = block(vec![Stmt::Expr(print(text))], None);
         match dump_clif(&program(vec![function("main", 0, Ty::Unit, main)], 0)) {
-            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("string"), "{what}"),
+            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("[int]"), "{what}"),
             other => panic!("expected an unsupported construct, got {other:?}"),
         }
     }
@@ -411,12 +412,12 @@ mod tests {
     #[test]
     fn an_unsupported_construct_is_refused_before_anything_runs() {
         // print("text") is a string: not compiled yet, so nothing is printed.
-        let text = expr(Ty::Str, ExprKind::Str(Vec::new()));
+        let text = expr(Ty::Array(Box::new(Ty::Int)), ExprKind::Array(Vec::new()));
         let main = block(vec![Stmt::Expr(print(text))], None);
         let program = program(vec![function("main", 0, Ty::Unit, main)], 0);
         let mut out = Vec::new();
         match run(&program, &mut out) {
-            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("string"), "{what}"),
+            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("[int]"), "{what}"),
             other => panic!("expected an unsupported construct, got {other:?}"),
         }
         assert!(out.is_empty());
@@ -496,6 +497,109 @@ mod tests {
             assert_eq!(panic.code, "E0507");
             assert_eq!(panic.message, message);
         }
+    }
+
+    fn text(s: &str) -> Expr {
+        expr(Ty::Str, ExprKind::Str(vec![StrPart::Text(s.into())]))
+    }
+
+    fn concat(lhs: Expr, rhs: Expr) -> Expr {
+        binary(BinOp::Concat, Ty::Str, lhs, rhs)
+    }
+
+    #[test]
+    fn strings_and_concatenation_agree_with_the_interpreter() {
+        // print("hello " .. "kachel"), print("a" .. ("b" .. "c")), print(""), print("" .. "")
+        let body = block(
+            vec![
+                Stmt::Expr(print(concat(text("hello "), text("kachel")))),
+                Stmt::Expr(print(concat(text("a"), concat(text("b"), text("c"))))),
+                Stmt::Expr(print(text(""))),
+                Stmt::Expr(print(concat(text(""), text("")))),
+            ],
+            None,
+        );
+        let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
+        assert_eq!(out.as_deref(), Ok("hello kachel\nabc\n\n\n"));
+    }
+
+    #[test]
+    fn interpolation_shows_each_part_as_print_does() {
+        // print("x = {3}, y = {1.5}!"), print("{true}{"q"}")
+        let interpolated = |parts: Vec<StrPart>| expr(Ty::Str, ExprKind::Str(parts));
+        let first = interpolated(vec![
+            StrPart::Text("x = ".into()),
+            StrPart::Expr(int(3)),
+            StrPart::Text(", y = ".into()),
+            StrPart::Expr(float(1.5)),
+            StrPart::Text("!".into()),
+        ]);
+        let second = interpolated(vec![
+            StrPart::Expr(expr(Ty::Bool, ExprKind::Bool(true))),
+            StrPart::Expr(text("q")),
+        ]);
+        let body = block(vec![Stmt::Expr(print(first)), Stmt::Expr(print(second))], None);
+        let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
+        assert_eq!(out.as_deref(), Ok("x = 3, y = 1.5!\ntrueq\n"));
+    }
+
+    #[test]
+    fn string_comparisons_agree_with_the_interpreter() {
+        // print("abc" == "abc"), ("abc" != "abd"), ("abc" < "abd"), ("B" < "a"), ("abc" >= "abd"), ("" == "")
+        let cmp = |op: BinOp, a: Expr, b: Expr| binary(op, Ty::Bool, a, b);
+        let body = block(
+            vec![
+                Stmt::Expr(print(cmp(BinOp::Eq, text("abc"), text("abc")))),
+                Stmt::Expr(print(cmp(BinOp::Ne, text("abc"), text("abd")))),
+                Stmt::Expr(print(cmp(BinOp::Lt, text("abc"), text("abd")))),
+                Stmt::Expr(print(cmp(BinOp::Lt, text("B"), text("a")))),
+                Stmt::Expr(print(cmp(BinOp::Ge, text("abc"), text("abd")))),
+                Stmt::Expr(print(cmp(BinOp::Eq, text(""), text("")))),
+            ],
+            None,
+        );
+        let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
+        assert_eq!(out.as_deref(), Ok("true\ntrue\ntrue\ntrue\nfalse\ntrue\n"));
+    }
+
+    #[test]
+    fn std_str_and_show_agree_with_the_interpreter() {
+        // print(str.len("héllo")), print(show(1.5)), print(str.upper("héllo"))
+        let native = |op: StrOp, ty: Ty, args: Vec<Expr>| {
+            expr(
+                ty,
+                ExprKind::Native {
+                    native: Native::Str(op),
+                    args,
+                },
+            )
+        };
+        let body = block(
+            vec![
+                Stmt::Expr(print(native(StrOp::Len, Ty::Int, vec![text("héllo")]))),
+                Stmt::Expr(print(builtin_call(Builtin::Show, Ty::Str, vec![float(1.5)]))),
+                Stmt::Expr(print(native(StrOp::Upper, Ty::Str, vec![text("héllo")]))),
+            ],
+            None,
+        );
+        let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
+        assert_eq!(out.as_deref(), Ok("5\n1.5\nHÉLLO\n"));
+    }
+
+    #[test]
+    fn a_panic_of_a_native_is_reported_at_the_call_like_the_interpreter() {
+        // print(str.slice("abc", 1, 5)) panics (E0503) in the native; the panic is reported at the call.
+        let slice = expr(
+            Ty::Str,
+            ExprKind::Native {
+                native: kachel_ir::Native::Str(StrOp::Slice),
+                args: vec![text("abc"), int(1), int(5)],
+            },
+        );
+        let body = block(vec![Stmt::Expr(print(slice))], None);
+        let panic = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0)).expect_err("the slice panics");
+        assert_eq!(panic.code, "E0503");
+        assert_eq!(panic.stack.len(), 1);
     }
 
     #[test]

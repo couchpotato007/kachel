@@ -81,12 +81,9 @@ run/std_option
 run/std_pipes
 run/std_result
 run/std_str
-run/std_str_slice_json
 run/std_unwrap_err_json
 run/std_unwrap_none_json
 run/string_escapes
-run/strings_concat
-run/str_repeat_too_large
 run/time_after_fake
 run/time_after_real
 run/time_callback_panic_fake
@@ -96,14 +93,12 @@ run/time_show_fake
 run/try_option
 run/try_result
 run/tuples
-run/units_and_colors
 run/var_compound
 shell/bar_unknown_output
 shell/bar_zero_height
 shell/each_output_no_backend
 shell/headless_snapshot
 shell/text_size_zero
-test/filter_one
 test/json_mixed
 test/project_json
 test/sample_shell

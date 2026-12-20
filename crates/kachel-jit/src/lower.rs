@@ -20,7 +20,7 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
 use kachel_rt::NativeFn;
-use kachel_ir::{builtin_signature, native_type_args, runs_on_words, BinOp, Builtin, Expr, ExprKind, FnId, Function, Native, Program, Stmt, Ty};
+use kachel_ir::{builtin_signature, native_type_args, runs_on_words, BinOp, Builtin, Expr, ExprKind, FnId, Function, Native, Program, Stmt, StrPart, Ty};
 use std::collections::HashMap;
 use std::mem::offset_of;
 
@@ -128,6 +128,11 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_fmod", runtime::kachel_jit_fmod as *const u8);
         builder.symbol("kachel_jit_float_order", runtime::kachel_jit_float_order as *const u8);
         builder.symbol("kachel_jit_native_panic", runtime::kachel_jit_native_panic as *const u8);
+        builder.symbol("kachel_jit_retain", runtime::kachel_jit_retain as *const u8);
+        builder.symbol("kachel_jit_release", runtime::kachel_jit_release as *const u8);
+        builder.symbol("kachel_jit_concat", runtime::kachel_jit_concat as *const u8);
+        builder.symbol("kachel_jit_equal", runtime::kachel_jit_equal as *const u8);
+        builder.symbol("kachel_jit_order", runtime::kachel_jit_order as *const u8);
         let mut module = JITModule::new(builder);
         let ptr = module.target_config().pointer_type();
         let panic_fn = declare_import(&mut module, "kachel_jit_panic", &[ptr, types::I32]);
@@ -409,6 +414,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Global(global) => self.global(*global, e),
             ExprKind::Call { callee, args, tail } => self.call(e, callee, args, *tail),
             ExprKind::Native { native, args } => self.native_expr(e, *native, args),
+            ExprKind::Str(parts) => self.string(parts),
             ExprKind::Neg(x) => self.neg(e, x),
             ExprKind::Not(x) => self.not(e, x),
             ExprKind::Binary { op, lhs, rhs } => self.binary(e, *op, lhs, rhs),
@@ -582,6 +588,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         };
         let print = self.unit.module.declare_func_in_func(helper, self.b.func);
         self.b.ins().call(print, &call_args);
+        self.release_if_string(&arg.ty, value);
         Ok(Out::Unit)
     }
 
@@ -669,7 +676,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         match op {
             BinOp::And => return self.logical(true, lhs, rhs),
             BinOp::Or => return self.logical(false, lhs, rhs),
-            BinOp::Concat => return Err(self.unsupported("string concatenation", &e.span)),
+            BinOp::Concat => return self.concat(lhs, rhs),
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let t = machine_type(&lhs.ty, &self.function.file, &e.span)?;
                 if t != Some(types::I64) && t != Some(types::I8) && t != Some(types::F64) {
@@ -689,6 +696,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let Some(r) = self.value(rhs)? else {
             return Ok(Out::Diverged);
         };
+        if unaliased(&lhs.ty) == &Ty::Str {
+            return Ok(Out::Value(self.string_comparison(op, l, r)));
+        }
         if self.b.func.dfg.value_type(l) == types::F64 {
             return Ok(Out::Value(self.float_binary(op, l, r)));
         }
@@ -895,10 +905,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     }
 
     /// Calls the native `native` with the argument values of `args`, following the native calling convention (ADR 0036):
-    /// the words of the arguments in a stack slot, the room for the result in another, the type arguments of the call
-    /// in a table of the program, and the `RtCtx` (this context, whose first field it is). `sig_params` and `sig_ret` are
-    /// the signature of the native, whose variables the call's types solve. A native's panic becomes the pending panic at
-    /// the call (`kachel_jit_native_panic`), as the interpreter reports it.
+    /// `sig_params` and `sig_ret` are the signature of the native, whose variables the call's types solve.
     fn native_call(&mut self, e: &Expr, native: NativeFn, sig_params: &[Ty], sig_ret: &Ty, args: &[Expr]) -> Result<Out, JitError> {
         let mut values = Vec::with_capacity(args.len());
         let mut arg_tys = Vec::with_capacity(args.len());
@@ -912,8 +919,26 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 Out::Diverged => return Ok(Out::Diverged),
             }
         }
-        let ret = machine_type(&e.ty, &self.function.file, &e.span)?;
-        let type_args = native_type_args(sig_params, sig_ret, &arg_tys, &e.ty).into_boxed_slice();
+        self.native_values(&e.span, &e.ty, native, sig_params, sig_ret, &values, &arg_tys)
+    }
+
+    /// The call of a native with argument values (`native_call` after the arguments are evaluated). The result is owned
+    /// by the caller; the arguments are borrowed by the native, so the owned ones (strings) are released after the call,
+    /// on the panic path too. The native's panic becomes the pending panic at `span` (`kachel_jit_native_panic`), as the
+    /// interpreter reports it (`Machine::fail`). `ret_ty` is the type of the call.
+    #[allow(clippy::too_many_arguments)]
+    fn native_values(
+        &mut self,
+        span: &Span,
+        ret_ty: &Ty,
+        native: NativeFn,
+        sig_params: &[Ty],
+        sig_ret: &Ty,
+        values: &[Value],
+        arg_tys: &[Ty],
+    ) -> Result<Out, JitError> {
+        let ret = machine_type(ret_ty, &self.function.file, span)?;
+        let type_args = native_type_args(sig_params, sig_ret, arg_tys, ret_ty).into_boxed_slice();
         let type_args_ptr = type_args.as_ptr() as i64;
         self.unit.tables.type_args.push(type_args);
 
@@ -923,14 +948,13 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             (8 * values.len().max(1)) as u32,
             3,
         ));
+        let ptr = self.unit.ptr;
         for (i, value) in values.iter().enumerate() {
             let word = self.to_word(*value);
-            let ptr_ty = self.unit.ptr;
-            self.b.ins().stack_store(ptr_ty, word, args_slot, (8 * i) as i32);
+            self.b.ins().stack_store(ptr, word, args_slot, (8 * i) as i32);
         }
         let ret_slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
 
-        let ptr = self.unit.ptr;
         let mut signature = self.unit.module.make_signature();
         for _ in 0..4 {
             signature.params.push(AbiParam::new(ptr));
@@ -943,20 +967,151 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let ret_addr = self.b.ins().stack_addr(ptr, ret_slot, 0);
         let inst = self.b.ins().call_indirect(sig_ref, function, &[self.ctx, tys, args_addr, ret_addr]);
         let code = self.b.inst_results(inst)[0];
+        for (value, ty) in values.iter().zip(arg_tys) {
+            self.release_if_string(ty, *value);
+        }
         let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, code, 0);
-        self.native_panic_if(failed, &e.span);
+        self.native_panic_if(failed, span);
 
         let Some(t) = ret else {
             return Ok(Out::Unit);
         };
-        let ptr_ty = self.unit.ptr;
-        let raw = self.b.ins().stack_load(ptr_ty, types::I64, ret_slot, 0);
+        let raw = self.b.ins().stack_load(ptr, types::I64, ret_slot, 0);
         let value = match t {
             t if t == types::I8 => self.b.ins().ireduce(types::I8, raw),
             t if t == types::F64 => self.b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
             _ => raw,
         };
         Ok(Out::Value(value))
+    }
+
+    /// Releases the value `value` of type `ty` when it is a string (the one reference the expression owns).
+    fn release_if_string(&mut self, ty: &Ty, value: Value) {
+        if unaliased(ty) == &Ty::Str {
+            let release = self.unit.helper("kachel_jit_release", &[types::I64], None);
+            let release = self.unit.module.declare_func_in_func(release, self.b.func);
+            self.b.ins().call(release, &[value]);
+        }
+    }
+
+    /// A string literal: its object is made now and owned by the tables; the value is a new reference to it.
+    fn literal(&mut self, text: &str) -> Value {
+        let object = kachel_rt::str_new(text);
+        self.unit.tables.literals.push(object);
+        let value = self.b.ins().iconst(types::I64, object as i64);
+        self.retain(value);
+        value
+    }
+
+    /// Adds a reference to the string `value` (a new owned value of the same string).
+    fn retain(&mut self, value: Value) {
+        let retain = self.unit.helper("kachel_jit_retain", &[types::I64], None);
+        let retain = self.unit.module.declare_func_in_func(retain, self.b.func);
+        self.b.ins().call(retain, &[value]);
+    }
+
+    /// A string expression: a literal, or the concatenation of its parts, each shown as `show` gives it (ADR 0036). The
+    /// parts are evaluated in order; the result is owned by the caller.
+    fn string(&mut self, parts: &[StrPart]) -> Result<Out, JitError> {
+        if parts.iter().all(|p| matches!(p, StrPart::Text(_))) {
+            let text: String = parts
+                .iter()
+                .map(|p| match p {
+                    StrPart::Text(t) => t.to_string(),
+                    StrPart::Expr(_) => unreachable!("all parts are text"),
+                })
+                .collect();
+            return Ok(Out::Value(self.literal(&text)));
+        }
+        let mut accumulated: Option<Value> = None;
+        for part in parts {
+            let piece = match part {
+                StrPart::Text(text) => self.literal(text),
+                StrPart::Expr(x) => {
+                    let Some(value) = self.value(x)? else {
+                        return Ok(Out::Diverged);
+                    };
+                    self.show(x, value)?
+                }
+            };
+            accumulated = Some(match accumulated {
+                None => piece,
+                Some(left) => self.concat_values(left, piece),
+            });
+        }
+        Ok(Out::Value(match accumulated {
+            Some(value) => value,
+            None => self.literal(""),
+        }))
+    }
+
+    /// `show` of the value `value` of the type of `x`: a new string, and `value` is released.
+    fn show(&mut self, x: &Expr, value: Value) -> Result<Value, JitError> {
+        let (params, ret) = builtin_signature(Builtin::Show).expect("show has a signature");
+        let native = kachel_rt::natives::builtin_fn(Builtin::Show).expect("show is a native");
+        let arg_tys = [x.ty.clone()];
+        match self.native_values(&x.span, &Ty::Str, native, &params, &ret, &[value], &arg_tys)? {
+            Out::Value(v) => Ok(v),
+            Out::Unit | Out::Diverged => unreachable!("show returns a string"),
+        }
+    }
+
+    /// The concatenation of two owned strings: a new string; both are released.
+    fn concat_values(&mut self, left: Value, right: Value) -> Value {
+        let ptr = self.unit.ptr;
+        let id = self.unit.helper("kachel_jit_concat", &[types::I64, types::I64], Some(types::I64));
+        let concat = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(concat, &[left, right]);
+        let joined = self.b.inst_results(inst)[0];
+        let _ = ptr;
+        self.release_if_string(&Ty::Str, left);
+        self.release_if_string(&Ty::Str, right);
+        joined
+    }
+
+    /// `l .. r` on two strings (both owned).
+    fn concat(&mut self, lhs: &Expr, rhs: &Expr) -> Result<Out, JitError> {
+        let Some(l) = self.value(lhs)? else {
+            return Ok(Out::Diverged);
+        };
+        let Some(r) = self.value(rhs)? else {
+            return Ok(Out::Diverged);
+        };
+        Ok(Out::Value(self.concat_values(l, r)))
+    }
+
+    /// A comparison of two strings (both owned, released here): `==` and `!=` by `value_ops::eq`, the others by the order of
+    /// `value_ops::order` (bytes of the text, SPEC 6.5), as the interpreter compares them.
+    fn string_comparison(&mut self, op: BinOp, l: Value, r: Value) -> Value {
+        let info = self.info_of(&Ty::Str);
+        let result = match op {
+            BinOp::Eq | BinOp::Ne => {
+                let id = self.unit.helper("kachel_jit_equal", &[self.unit.ptr, types::I64, types::I64], Some(types::I8));
+                let equal = self.unit.module.declare_func_in_func(id, self.b.func);
+                let inst = self.b.ins().call(equal, &[info, l, r]);
+                let same = self.b.inst_results(inst)[0];
+                if op == BinOp::Eq {
+                    same
+                } else {
+                    self.b.ins().bxor_imm_u(same, 1)
+                }
+            }
+            _ => {
+                let id = self.unit.helper("kachel_jit_order", &[self.unit.ptr, types::I64, types::I64], Some(types::I8));
+                let order = self.unit.module.declare_func_in_func(id, self.b.func);
+                let inst = self.b.ins().call(order, &[info, l, r]);
+                let o = self.b.inst_results(inst)[0];
+                match op {
+                    BinOp::Lt => self.b.ins().icmp_imm_s(IntCC::Equal, o, -1),
+                    BinOp::Le => self.b.ins().icmp_imm_s(IntCC::NotEqual, o, 1),
+                    BinOp::Gt => self.b.ins().icmp_imm_s(IntCC::Equal, o, 1),
+                    _ => self.b.ins().icmp_imm_s(IntCC::NotEqual, o, -1),
+                }
+            }
+        };
+        self.release_if_string(&Ty::Str, l);
+        self.release_if_string(&Ty::Str, r);
+        result
     }
 
     /// `trap_if` for the panic of a native call: the native has recorded its panic, which becomes the pending one.
@@ -1022,7 +1177,7 @@ fn unaliased(ty: &Ty) -> &Ty {
 /// The machine type of a Kachel type, or `None` for a type that is not compiled yet. The inner `None` is unit.
 fn machine_repr(ty: &Ty) -> Option<Option<types::Type>> {
     match ty {
-        Ty::Int | Ty::Duration | Ty::Time | Ty::Color => Some(Some(types::I64)),
+        Ty::Int | Ty::Duration | Ty::Time | Ty::Color | Ty::Str => Some(Some(types::I64)),
         Ty::Float | Ty::Length => Some(Some(types::F64)),
         Ty::Bool => Some(Some(types::I8)),
         Ty::Unit => Some(None),

@@ -38,6 +38,18 @@ pub(crate) struct Tables {
     /// The type arguments of each native call site (`kachel_ir::native_type_args`), one boxed slice per site. The boxes
     /// do not move, so the code can embed their addresses.
     pub type_args: Vec<Box<[&'static TypeInfo]>>,
+    /// The string objects of the literals, one reference each, owned by the tables: a read of a literal retains it, and
+    /// dropping the tables releases the objects (see `Drop for Tables`).
+    pub literals: Vec<u64>,
+}
+
+impl Drop for Tables {
+    fn drop(&mut self) {
+        for &literal in &self.literals {
+            // SAFETY: each literal object was made by `str_new` for these tables and holds the one reference they own.
+            unsafe { kachel_rt::release(literal) };
+        }
+    }
 }
 
 /// The context of one run of the program. Its address is the first argument of every compiled function, and the first
@@ -177,4 +189,45 @@ pub(crate) extern "C" fn kachel_jit_print_word(ctx: *mut u8, info: *const TypeIn
     let ctx = unsafe { context(ctx) };
     let info = unsafe { &*info };
     let _ = writeln!(ctx.out, "{}", value_ops::show(info.ty(), &[word as u64]));
+}
+
+/// Adds one reference to the object `p`, a string (a null word is not an object: nothing is done).
+pub(crate) extern "C" fn kachel_jit_retain(p: u64) {
+    if p != 0 {
+        // SAFETY: a string word of compiled code is a live object of the runtime.
+        unsafe { kachel_rt::retain(p) };
+    }
+}
+
+/// Drops one reference to the object `p` (a null word is not an object: nothing is done).
+pub(crate) extern "C" fn kachel_jit_release(p: u64) {
+    if p != 0 {
+        // SAFETY: the code gives up a reference it owns, which is a live object of the runtime.
+        unsafe { kachel_rt::release(p) };
+    }
+}
+
+/// The concatenation of two strings, both borrowed: a new string (`..`, ADR 0036).
+pub(crate) extern "C" fn kachel_jit_concat(a: u64, b: u64) -> u64 {
+    // SAFETY: both are live string objects of the runtime (see `kachel_jit_retain`).
+    let joined = unsafe { format!("{}{}", kachel_rt::str_get(a), kachel_rt::str_get(b)) };
+    kachel_rt::str_new(&joined)
+}
+
+/// `==` of two values of the type `info`, both borrowed (`value_ops::eq`): 1 when equal, else 0.
+pub(crate) extern "C" fn kachel_jit_equal(info: *const TypeInfo, a: u64, b: u64) -> i8 {
+    // SAFETY: `info` is an interned type of the run, and the words are the values of that type.
+    let info = unsafe { &*info };
+    i8::from(value_ops::eq(info.ty(), &[a], &[b]))
+}
+
+/// The order of two values of the type `info`, both borrowed (`value_ops::order`): -1, 0 or 1.
+pub(crate) extern "C" fn kachel_jit_order(info: *const TypeInfo, a: u64, b: u64) -> i8 {
+    // SAFETY: as in `kachel_jit_equal`.
+    let info = unsafe { &*info };
+    match value_ops::order(info.ty(), &[a], &[b]) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
 }
