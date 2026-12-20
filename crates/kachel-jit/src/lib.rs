@@ -268,6 +268,27 @@ mod tests {
         }
     }
 
+    fn float(x: f64) -> Expr {
+        expr(Ty::Float, ExprKind::Float(x))
+    }
+
+    fn builtin_call(builtin: Builtin, ty: Ty, args: Vec<Expr>) -> Expr {
+        let callee = expr(Ty::Unit, ExprKind::Builtin(builtin));
+        expr(
+            ty,
+            ExprKind::Call {
+                callee: Box::new(callee),
+                args,
+                tail: false,
+            },
+        )
+    }
+
+    fn negate(x: Expr) -> Expr {
+        let ty = x.ty.clone();
+        expr(ty, ExprKind::Neg(Box::new(x)))
+    }
+
     #[test]
     fn the_panic_flag_is_the_first_field_of_the_context() {
         assert_eq!(std::mem::offset_of!(runtime::JitCtx<'static>, panicking), 0);
@@ -397,4 +418,101 @@ mod tests {
         }
         assert!(out.is_empty());
     }
+
+    #[test]
+    fn float_arithmetic_agrees_with_the_interpreter() {
+        // print(1.5 * 2.0), print(0.1 + 0.2), print(7.5 % -2.0), print(-7.5 % 2.0), print(1.0 / 0.0), print(-1.0 / 0.0),
+        // print(0.0 / 0.0), print(-(-0.0))
+        let body = block(
+            vec![
+                Stmt::Expr(print(binary(BinOp::Mul, Ty::Float, float(1.5), float(2.0)))),
+                Stmt::Expr(print(binary(BinOp::Add, Ty::Float, float(0.1), float(0.2)))),
+                Stmt::Expr(print(binary(BinOp::Rem, Ty::Float, float(7.5), float(-2.0)))),
+                Stmt::Expr(print(binary(BinOp::Rem, Ty::Float, negate(float(7.5)), float(2.0)))),
+                Stmt::Expr(print(binary(BinOp::Div, Ty::Float, float(1.0), float(0.0)))),
+                Stmt::Expr(print(binary(BinOp::Div, Ty::Float, negate(float(1.0)), float(0.0)))),
+                Stmt::Expr(print(binary(BinOp::Div, Ty::Float, float(0.0), float(0.0)))),
+                Stmt::Expr(print(negate(negate(float(-0.0))))),
+            ],
+            None,
+        );
+        let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
+        assert_eq!(out.as_deref(), Ok("3.0\n0.30000000000000004\n1.5\n-1.5\ninf\n-inf\nNaN\n-0.0\n"));
+    }
+
+    #[test]
+    fn float_comparisons_agree_with_the_interpreter_on_nan_and_signed_zeros() {
+        // print(nan < 1.0), (1.0 < nan), (nan == nan), (nan != nan), (-0.0 == 0.0), (-0.0 < 0.0), (inf < nan),
+        // (nan >= nan), (1.0 <= 1.0)
+        let nan = || float(f64::NAN);
+        let cmp = |op: BinOp, a: Expr, b: Expr| binary(op, Ty::Bool, a, b);
+        let body = block(
+            vec![
+                Stmt::Expr(print(cmp(BinOp::Lt, nan(), float(1.0)))),
+                Stmt::Expr(print(cmp(BinOp::Lt, float(1.0), nan()))),
+                Stmt::Expr(print(cmp(BinOp::Eq, nan(), nan()))),
+                Stmt::Expr(print(cmp(BinOp::Ne, nan(), nan()))),
+                Stmt::Expr(print(cmp(BinOp::Eq, float(-0.0), float(0.0)))),
+                Stmt::Expr(print(cmp(BinOp::Lt, float(-0.0), float(0.0)))),
+                Stmt::Expr(print(cmp(BinOp::Lt, float(f64::INFINITY), nan()))),
+                Stmt::Expr(print(cmp(BinOp::Ge, nan(), nan()))),
+                Stmt::Expr(print(cmp(BinOp::Le, float(1.0), float(1.0)))),
+            ],
+            None,
+        );
+        let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
+        assert_eq!(out.as_deref(), Ok("false\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n"));
+    }
+
+    #[test]
+    fn conversions_agree_with_the_interpreter() {
+        // print(int(3.9)), print(int(-3.9)), print(float(7)), print(float(-7)), print(int(-9.223372036854776e18))
+        let body = block(
+            vec![
+                Stmt::Expr(print(builtin_call(Builtin::Int, Ty::Int, vec![float(3.9)]))),
+                Stmt::Expr(print(builtin_call(Builtin::Int, Ty::Int, vec![float(-3.9)]))),
+                Stmt::Expr(print(builtin_call(Builtin::Float, Ty::Float, vec![int(7)]))),
+                Stmt::Expr(print(builtin_call(Builtin::Float, Ty::Float, vec![negate(int(7))]))),
+                Stmt::Expr(print(builtin_call(Builtin::Int, Ty::Int, vec![float(-9.223_372_036_854_776e18)]))),
+            ],
+            None,
+        );
+        let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
+        assert_eq!(out.as_deref(), Ok("3\n-3\n7.0\n-7.0\n-9223372036854775808\n"));
+    }
+
+    #[test]
+    fn int_of_a_nan_or_an_out_of_range_float_panics_like_the_interpreter() {
+        // print(int(nan)) panics with E0507; print(int(9.3e18)) too, with the other message.
+        for (value, message) in [(f64::NAN, "cannot convert NaN to int"), (9.3e18, "float out of int range")] {
+            let body = block(
+                vec![Stmt::Expr(print(builtin_call(Builtin::Int, Ty::Int, vec![float(value)])))],
+                None,
+            );
+            let panic = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0)).expect_err("the conversion panics");
+            assert_eq!(panic.code, "E0507");
+            assert_eq!(panic.message, message);
+        }
+    }
+
+    #[test]
+    fn float_order_helper_is_the_interpreters_order() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        assert_eq!(runtime::kachel_jit_float_order(f64::NAN, 1.0), 1);
+        assert_eq!(runtime::kachel_jit_float_order(1.0, f64::NAN), -1);
+        assert_eq!(runtime::kachel_jit_float_order(f64::NAN, -f64::NAN), 0);
+        assert_eq!(runtime::kachel_jit_float_order(f64::INFINITY, f64::NAN), -1);
+        assert_eq!(runtime::kachel_jit_float_order(-0.0, 0.0), -1);
+        assert_eq!(runtime::kachel_jit_float_order(0.0, -0.0), 1);
+        assert_eq!(runtime::kachel_jit_float_order(2.0, 2.0), 0);
+        for (a, b) in [(1.0, 2.0), (f64::NAN, 0.0), (-0.0, 0.0)] {
+            let expected = match kachel_rt::value_ops::float_order(a, b) {
+                Less => -1,
+                Equal => 0,
+                Greater => 1,
+            };
+            assert_eq!(runtime::kachel_jit_float_order(a, b), expected);
+        }
+    }
+
 }

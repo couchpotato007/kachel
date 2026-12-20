@@ -23,7 +23,6 @@ run/enum_shape
 run/export_polymorphic
 run/field_assign
 run/float_equality
-run/floats
 run/for_full_range
 run/for_loops
 run/for_map_order
@@ -35,8 +34,6 @@ run/hash_keys
 run/higher_order
 run/index_panic_json
 run/index_panic_negative
-run/int_nan_panic
-run/int_range_panic
 run/json_decode_errors
 run/json_round_trip
 run/lambda_local_var

@@ -11,7 +11,7 @@
 use crate::runtime::{self, FrameSite, JitCtx, PanicSite, Tables};
 use kachel_ir::MAX_DEPTH;
 use crate::JitError;
-use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{types, AbiParam, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, TrapCode, UserFuncName, Value};
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
@@ -57,6 +57,8 @@ struct Unit<'p> {
     push_frame_fn: FuncId,
     print_int_fn: FuncId,
     print_bool_fn: FuncId,
+    /// The helpers declared on their first use, by name (see `Unit::helper`).
+    helpers: HashMap<&'static str, FuncId>,
 }
 
 /// Compiles the initializers of `program` and the functions reached from them and from `entries`.
@@ -121,6 +123,9 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_push_frame", runtime::kachel_jit_push_frame as *const u8);
         builder.symbol("kachel_jit_print_int", runtime::kachel_jit_print_int as *const u8);
         builder.symbol("kachel_jit_print_bool", runtime::kachel_jit_print_bool as *const u8);
+        builder.symbol("kachel_jit_print_word", runtime::kachel_jit_print_word as *const u8);
+        builder.symbol("kachel_jit_fmod", runtime::kachel_jit_fmod as *const u8);
+        builder.symbol("kachel_jit_float_order", runtime::kachel_jit_float_order as *const u8);
         let mut module = JITModule::new(builder);
         let ptr = module.target_config().pointer_type();
         let panic_fn = declare_import(&mut module, "kachel_jit_panic", &[ptr, types::I32]);
@@ -139,7 +144,19 @@ impl<'p> Unit<'p> {
             push_frame_fn,
             print_int_fn,
             print_bool_fn,
+            helpers: HashMap::new(),
         }
+    }
+
+    /// The import of the helper `name`, declared on its first use. A helper that a program does not use is not numbered
+    /// in its CLIF, so the numbers of the other functions do not move.
+    fn helper(&mut self, name: &'static str, params: &[types::Type], ret: Option<types::Type>) -> FuncId {
+        if let Some(id) = self.helpers.get(name) {
+            return *id;
+        }
+        let id = declare_import_returning(&mut self.module, name, params, ret);
+        self.helpers.insert(name, id);
+        id
     }
 
     /// Declares an entry point: a function without parameters, as an initializer or an entry is.
@@ -245,6 +262,10 @@ impl<'p> Unit<'p> {
                     let result = b.inst_results(inst)[0];
                     b.ins().uextend(types::I64, result)
                 }
+                Some(Some(t)) if t == types::F64 => {
+                    let result = b.inst_results(inst)[0];
+                    b.ins().bitcast(types::I64, MemFlagsData::new(), result)
+                }
                 Some(Some(_)) => b.inst_results(inst)[0],
                 _ => b.ins().iconst(types::I64, 0),
             };
@@ -262,9 +283,17 @@ impl<'p> Unit<'p> {
 }
 
 fn declare_import(module: &mut JITModule, name: &str, params: &[types::Type]) -> FuncId {
+    declare_import_returning(module, name, params, None)
+}
+
+/// `declare_import` for a helper that returns a value of machine type `ret`.
+fn declare_import_returning(module: &mut JITModule, name: &str, params: &[types::Type], ret: Option<types::Type>) -> FuncId {
     let mut signature = module.make_signature();
     for &param in params {
         signature.params.push(AbiParam::new(param));
+    }
+    if let Some(ret) = ret {
+        signature.returns.push(AbiParam::new(ret));
     }
     module
         .declare_function(name, Linkage::Import, &signature)
@@ -369,6 +398,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         match &e.kind {
             ExprKind::Int(n) => Ok(Out::Value(self.b.ins().iconst(types::I64, *n))),
             ExprKind::Bool(v) => Ok(Out::Value(self.b.ins().iconst(types::I8, i64::from(*v)))),
+            ExprKind::Float(x) | ExprKind::Length(x) => Ok(Out::Value(self.b.ins().f64const(*x))),
+            ExprKind::Duration(n) => Ok(Out::Value(self.b.ins().iconst(types::I64, *n))),
+            // A color is its RGBA bytes in the low 32 bits, the red byte lowest (ADR 0036).
+            ExprKind::Color(rgba) => Ok(Out::Value(self.b.ins().iconst(types::I64, i64::from(u32::from_le_bytes(*rgba))))),
             ExprKind::Unit => Ok(Out::Unit),
             ExprKind::Local(slot) => self.local(*slot, e),
             ExprKind::Global(global) => self.global(*global, e),
@@ -405,10 +438,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let flags = MemFlagsData::trusted();
         let base = self.b.ins().load(self.unit.ptr, flags, self.ctx, globals_offset);
         let raw = self.b.ins().load(types::I64, flags, base, offset);
-        let value = if t == types::I8 {
-            self.b.ins().ireduce(types::I8, raw)
-        } else {
-            raw
+        let value = match t {
+            types::I8 => self.b.ins().ireduce(types::I8, raw),
+            types::F64 => self.b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
+            _ => raw,
         };
         Ok(Out::Value(value))
     }
@@ -417,6 +450,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         match &callee.kind {
             ExprKind::Function(fid) => self.direct_call(e, *fid, args, tail),
             ExprKind::Builtin(Builtin::Print) => self.print(e, args),
+            ExprKind::Builtin(builtin @ (Builtin::Int | Builtin::Float | Builtin::Px | Builtin::Ms)) => {
+                self.conversion(e, *builtin, args)
+            }
             ExprKind::Builtin(builtin) => Err(self.unsupported(&format!("the built-in `{}`", builtin.name()), &e.span)),
             _ => Err(self.unsupported("a call of a value (a closure or a function held in a variable)", &e.span)),
         }
@@ -490,11 +526,20 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         }
     }
 
+    /// The zero of machine type `t`.
+    fn zero(&mut self, t: types::Type) -> Value {
+        if t == types::F64 {
+            self.b.ins().f64const(0.0)
+        } else {
+            self.b.ins().iconst(t, 0)
+        }
+    }
+
     /// Returns a dummy result from the current function: a panic path has no value to give.
     fn return_dummy(&mut self) {
         match self.ret {
             Some(t) => {
-                let zero = self.b.ins().iconst(t, 0);
+                let zero = self.zero(t);
                 self.b.ins().return_(&[zero]);
             }
             None => {
@@ -503,33 +548,96 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         }
     }
 
-    /// `print(x)` of an int or a bool: a helper writes the value and a line break.
+    /// `print(x)`: an int or a bool through its helper, any other one-word value through `print_word`, which shows it as
+    /// the interpreter does.
     fn print(&mut self, e: &Expr, args: &[Expr]) -> Result<Out, JitError> {
         let [arg] = args else {
             unreachable!("sema checks the arity of print")
         };
-        let helper = match machine_repr(&arg.ty) {
-            Some(Some(types::I64)) => self.unit.print_int_fn,
-            Some(Some(types::I8)) => self.unit.print_bool_fn,
+        match machine_repr(&arg.ty) {
+            Some(Some(_)) => {}
             _ => return Err(self.unsupported(&format!("`print` of a value of type {}", arg.ty), &e.span)),
+        }
+        let Some(value) = self.value(arg)? else {
+            return Ok(Out::Diverged);
+        };
+        let (helper, call_args) = match unaliased(&arg.ty) {
+            Ty::Int => (self.unit.print_int_fn, vec![self.ctx, value]),
+            Ty::Bool => (self.unit.print_bool_fn, vec![self.ctx, value]),
+            _ => {
+                let bits = self.to_word(value);
+                let info = self.info_of(&arg.ty);
+                let ptr = self.unit.ptr;
+                let id = self.unit.helper("kachel_jit_print_word", &[ptr, ptr, types::I64], None);
+                (id, vec![self.ctx, info, bits])
+            }
+        };
+        let print = self.unit.module.declare_func_in_func(helper, self.b.func);
+        self.b.ins().call(print, &call_args);
+        Ok(Out::Unit)
+    }
+
+    /// The interned type information of `ty`, as a constant pointer (it lives for the whole run).
+    fn info_of(&mut self, ty: &Ty) -> Value {
+        let info = kachel_rt::type_info(ty) as *const kachel_rt::TypeInfo as i64;
+        self.b.ins().iconst(self.unit.ptr, info)
+    }
+
+    /// The word of a machine value: a float as its bits, a bool widened to 0 or 1.
+    fn to_word(&mut self, value: Value) -> Value {
+        match self.b.func.dfg.value_type(value) {
+            t if t == types::F64 => self.b.ins().bitcast(types::I64, MemFlagsData::new(), value),
+            t if t == types::I8 => self.b.ins().uextend(types::I64, value),
+            _ => value,
+        }
+    }
+
+    /// The conversions `int`, `float`, `px` and `ms` (ADR 0036 "Natives"): done inline, with the panics of the native
+    /// (E0507 for `int` of NaN or of a value outside the range of int).
+    fn conversion(&mut self, e: &Expr, builtin: Builtin, args: &[Expr]) -> Result<Out, JitError> {
+        let [arg] = args else {
+            unreachable!("sema checks the arity of {}", builtin.name())
         };
         let Some(value) = self.value(arg)? else {
             return Ok(Out::Diverged);
         };
-        let print = self.unit.module.declare_func_in_func(helper, self.b.func);
-        self.b.ins().call(print, &[self.ctx, value]);
-        Ok(Out::Unit)
+        let out = match (builtin, unaliased(&arg.ty)) {
+            (Builtin::Int, Ty::Float) => {
+                let nan = self.b.ins().fcmp(FloatCC::Unordered, value, value);
+                self.trap_if(nan, "E0507", "cannot convert NaN to int", &e.span);
+                // The bounds are the powers of two that i64 cannot reach: values in [-2^63, 2^63) fit (as the native).
+                let low = self.b.ins().f64const(-9.223_372_036_854_776e18);
+                let high = self.b.ins().f64const(9.223_372_036_854_776e18);
+                let above = self.b.ins().fcmp(FloatCC::GreaterThanOrEqual, value, low);
+                let below = self.b.ins().fcmp(FloatCC::LessThan, value, high);
+                let inside = self.b.ins().band(above, below);
+                let outside = self.b.ins().bxor_imm_u(inside, 1);
+                self.trap_if(outside, "E0507", "float out of int range", &e.span);
+                self.b.ins().fcvt_to_sint_sat(types::I64, value)
+            }
+            (Builtin::Float, Ty::Int | Ty::Duration) => self.b.ins().fcvt_from_sint(types::F64, value),
+            (Builtin::Float, Ty::Length) => value,
+            (Builtin::Px, Ty::Float) => value,
+            (Builtin::Ms, Ty::Int) => value,
+            _ => return Err(self.unsupported(&format!("`{}` of a value of type {}", builtin.name(), arg.ty), &e.span)),
+        };
+        Ok(Out::Value(out))
     }
 
     fn neg(&mut self, e: &Expr, x: &Expr) -> Result<Out, JitError> {
-        self.expect_type(&x.ty, types::I64, "negation", &e.span)?;
         let Some(value) = self.value(x)? else {
             return Ok(Out::Diverged);
         };
-        let zero = self.b.ins().iconst(types::I64, 0);
-        let (negated, overflow) = self.b.ins().ssub_overflow(zero, value);
-        self.trap_if(overflow, "E0501", "integer overflow", &e.span);
-        Ok(Out::Value(negated))
+        match self.b.func.dfg.value_type(value) {
+            t if t == types::F64 => Ok(Out::Value(self.b.ins().fneg(value))),
+            t if t == types::I64 => {
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let (negated, overflow) = self.b.ins().ssub_overflow(zero, value);
+                self.trap_if(overflow, "E0501", "integer overflow", &e.span);
+                Ok(Out::Value(negated))
+            }
+            _ => Err(self.unsupported(&format!("negation of a value of type {}", x.ty), &e.span)),
+        }
     }
 
     fn not(&mut self, e: &Expr, x: &Expr) -> Result<Out, JitError> {
@@ -556,11 +664,16 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             BinOp::Concat => return Err(self.unsupported("string concatenation", &e.span)),
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let t = machine_type(&lhs.ty, &self.function.file, &e.span)?;
-                if t != Some(types::I64) && t != Some(types::I8) {
+                if t != Some(types::I64) && t != Some(types::I8) && t != Some(types::F64) {
                     return Err(self.unsupported(&format!("the comparison `{op:?}` of a value of type {}", lhs.ty), &e.span));
                 }
             }
-            _ => self.expect_type(&lhs.ty, types::I64, &format!("the operator `{op:?}`"), &e.span)?,
+            _ => {
+                let t = machine_type(&lhs.ty, &self.function.file, &e.span)?;
+                if t != Some(types::I64) && t != Some(types::F64) {
+                    return Err(self.unsupported(&format!("the operator `{op:?}` on a value of type {}", lhs.ty), &e.span));
+                }
+            }
         }
         let Some(l) = self.value(lhs)? else {
             return Ok(Out::Diverged);
@@ -568,6 +681,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let Some(r) = self.value(rhs)? else {
             return Ok(Out::Diverged);
         };
+        if self.b.func.dfg.value_type(l) == types::F64 {
+            return Ok(Out::Value(self.float_binary(op, l, r)));
+        }
         let result = match op {
             BinOp::Add => {
                 let (sum, overflow) = self.b.ins().sadd_overflow(l, r);
@@ -594,6 +710,38 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             BinOp::Concat | BinOp::And | BinOp::Or => unreachable!("handled above"),
         };
         Ok(Out::Value(result))
+    }
+
+    /// An operator on two floats (a `float` or a `Length`). `==` and `!=` are IEEE (`NaN != NaN`, `0.0 == -0.0`); the
+    /// other comparisons test the order of ADR 0015 (`value_ops::float_order`), which the helper gives.
+    fn float_binary(&mut self, op: BinOp, l: Value, r: Value) -> Value {
+        match op {
+            BinOp::Add => self.b.ins().fadd(l, r),
+            BinOp::Sub => self.b.ins().fsub(l, r),
+            BinOp::Mul => self.b.ins().fmul(l, r),
+            BinOp::Div => self.b.ins().fdiv(l, r),
+            BinOp::Rem => {
+                let id = self.unit.helper("kachel_jit_fmod", &[types::F64, types::F64], Some(types::F64));
+                let fmod = self.unit.module.declare_func_in_func(id, self.b.func);
+                let inst = self.b.ins().call(fmod, &[l, r]);
+                self.b.inst_results(inst)[0]
+            }
+            BinOp::Eq => self.b.ins().fcmp(FloatCC::Equal, l, r),
+            BinOp::Ne => self.b.ins().fcmp(FloatCC::NotEqual, l, r),
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let id = self.unit.helper("kachel_jit_float_order", &[types::F64, types::F64], Some(types::I8));
+                let order = self.unit.module.declare_func_in_func(id, self.b.func);
+                let inst = self.b.ins().call(order, &[l, r]);
+                let o = self.b.inst_results(inst)[0];
+                match op {
+                    BinOp::Lt => self.b.ins().icmp_imm_s(IntCC::Equal, o, -1),
+                    BinOp::Le => self.b.ins().icmp_imm_s(IntCC::NotEqual, o, 1),
+                    BinOp::Gt => self.b.ins().icmp_imm_s(IntCC::Equal, o, 1),
+                    _ => self.b.ins().icmp_imm_s(IntCC::NotEqual, o, -1),
+                }
+            }
+            _ => unreachable!("sema rejects {op:?} on float"),
+        }
     }
 
     /// Integer division or remainder. A zero divisor panics (E0502); `i64::MIN / -1` overflows (E0501). The remainder of
@@ -750,10 +898,19 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     }
 }
 
+/// The type behind any aliases.
+fn unaliased(ty: &Ty) -> &Ty {
+    match ty {
+        Ty::Alias { ty, .. } => unaliased(ty),
+        other => other,
+    }
+}
+
 /// The machine type of a Kachel type, or `None` for a type that is not compiled yet. The inner `None` is unit.
 fn machine_repr(ty: &Ty) -> Option<Option<types::Type>> {
     match ty {
-        Ty::Int => Some(Some(types::I64)),
+        Ty::Int | Ty::Duration | Ty::Time | Ty::Color => Some(Some(types::I64)),
+        Ty::Float | Ty::Length => Some(Some(types::F64)),
         Ty::Bool => Some(Some(types::I8)),
         Ty::Unit => Some(None),
         Ty::Alias { ty, .. } => machine_repr(ty),

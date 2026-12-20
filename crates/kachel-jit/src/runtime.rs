@@ -7,6 +7,7 @@
 
 use kachel_diag::Span;
 use kachel_ir::{Frame, Panic};
+use kachel_rt::{value_ops, TypeInfo};
 use std::io::Write;
 
 /// The site of a panic in compiled code: what `kachel_jit_panic` records, indexed by the id the code passes.
@@ -125,4 +126,28 @@ pub(crate) extern "C" fn kachel_jit_print_bool(ctx: *mut u8, value: i8) {
     // SAFETY: as in `kachel_jit_panic`.
     let ctx = unsafe { context(ctx) };
     let _ = writeln!(ctx.out, "{}", value != 0);
+}
+
+/// `%` of two floats, as the interpreter computes it (Rust's remainder, which has the sign of the dividend).
+pub(crate) extern "C" fn kachel_jit_fmod(a: f64, b: f64) -> f64 {
+    a % b
+}
+
+/// The order of two floats (ADR 0015): -1, 0 or 1 as `value_ops::float_order` gives it. The comparisons of floats other than
+/// `==` and `!=` are tests of this value.
+pub(crate) extern "C" fn kachel_jit_float_order(a: f64, b: f64) -> i8 {
+    match value_ops::float_order(a, b) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
+/// `print` of a value of a type of one word (a float, a `Length`, a `Duration`, a `Time` or a `Color`): the text `show`
+/// gives it and a line break. `info` is the interned type, which lives for the whole run.
+pub(crate) extern "C" fn kachel_jit_print_word(ctx: *mut u8, info: *const TypeInfo, word: i64) {
+    // SAFETY: as in `kachel_jit_panic`; `info` is an interned `TypeInfo`, which the compiler embedded in the code.
+    let ctx = unsafe { context(ctx) };
+    let info = unsafe { &*info };
+    let _ = writeln!(ctx.out, "{}", value_ops::show(info.ty(), &[word as u64]));
 }
