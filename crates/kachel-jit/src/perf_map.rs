@@ -25,6 +25,23 @@ pub(crate) fn append(functions: &[(usize, usize, String)]) -> std::io::Result<()
     Ok(())
 }
 
+/// With `KACHEL_CODE_DUMP=DIR` next to `KACHEL_PERF_MAP=1`, the machine code of each function is written to
+/// `DIR/<name>.bin`, so `objdump -D -b binary -mi386:x86-64 DIR/<name>.bin` shows the instructions at the offsets that
+/// `perf script -F sym,symoff` reports (perf cannot annotate JIT code from a map alone).
+pub(crate) fn dump_code(functions: &[(usize, usize, String)]) -> std::io::Result<()> {
+    let Some(dir) = std::env::var_os("KACHEL_CODE_DUMP") else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(&dir)?;
+    for (start, size, name) in functions {
+        let file: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+        // SAFETY: `start` and `size` describe the finalised code of a function of a live module: readable bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(*start as *const u8, *size) };
+        std::fs::write(std::path::Path::new(&dir).join(format!("{file}.bin")), bytes)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::line;

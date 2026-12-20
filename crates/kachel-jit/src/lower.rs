@@ -569,7 +569,7 @@ impl<'p> Unit<'p> {
                 Some((start, self.code_sizes.get(&id).copied().unwrap_or(0), name))
             })
             .collect();
-        if let Err(e) = perf_map::append(&functions) {
+        if let Err(e) = perf_map::append(&functions).and_then(|()| perf_map::dump_code(&functions)) {
             eprintln!("kachel: cannot write the perf map: {e}");
         }
     }

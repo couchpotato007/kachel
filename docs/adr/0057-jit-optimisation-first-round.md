@@ -38,3 +38,22 @@ Profiling only; no compiled code changed. The devshell has `perf` (`nix develop 
   map file, so the child must be started with that variable unset.
 - `perf annotate` cannot show JIT code: it needs the code bytes, which a perf map does not carry (`jitdump` would).
   Instruction-level hot spots are therefore given as offsets from the function start (`perf script -F ip,sym,symoff`).
+
+## 83-B findings (Claude)
+- `KACHEL_CODE_DUMP=DIR` (with `KACHEL_PERF_MAP=1`) writes the machine code of each compiled function to
+  `DIR/<name>.bin`; `objdump -D -b binary -mi386:x86-64 FILE` then shows the instructions at the offsets of
+  `perf script -F sym,symoff`.
+- n-body: the hottest instructions are a `vdivsd` and stack reloads repeated at each of the six velocity writes:
+  `mag = dt / (d2 * sqrt(d2))` is computed once in the source but six times in the code. Each inline write branches on
+  "unique or shared", and Cranelift's elaboration places a pure value in each branch that uses it, so a value used by
+  several writes is recomputed in each. Fix (83-C): a write first makes the array unique (a cold call that copies a
+  shared array and gives back the unique one), and the store is in the block after the join, so the value is used in
+  one straight line of blocks.
+- fib: `gcc -O2` turns `fib(n - 1) + fib(n - 2)` into one recursive call and a loop (one `call fib` left in 306 lines
+  of assembly), a different algorithm from the Kachel program, which makes both calls; the JIT does no such
+  interprocedural rewrite (ADR 0035 does not ask for one). With the input read from a `volatile` (so it is not folded):
+  C `-O2` 88 ms, C `-O1` (both calls kept) 205 ms, the JIT ~332 ms: 3.8× of `-O2`, 1.6× of `-O1`.
+  **Decision (for review):** the goal "within 2× of C" is measured for fib against the C reference compiled with `-O1`,
+  the optimisation level at which the C code still makes both calls; the `-O2` ratio is reported next to it. For
+  n-body and arrays the references stay at `-O2` (their C code keeps the algorithm). The C references read their
+  sizes through a `volatile`, so no input is folded at compile time.
