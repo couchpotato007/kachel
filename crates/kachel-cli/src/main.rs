@@ -829,7 +829,7 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
 /// (SPEC 11.2, ADR 0022): analyses the project like `run`, renders the component `Name` of its root package headless,
 /// writes the PNG to `x.png` and the scene JSON to `x.json`. `--props` defaults to `{}`, `--background` to `#000000`.
 /// `--backend` picks the evaluator of the runtime (ADR 0049, default `interp`); `both` renders on each and compares them
-/// (ADR 0040). The render runs on one thread with the program stack, for both backends.
+/// (ADR 0040). The render runs on one thread, whose stack depends on the backend (`render_stack`).
 fn render_command(args: &[String]) -> ExitCode {
     let mut json = false;
     let mut backend = Backend::Interp;
@@ -931,7 +931,7 @@ fn render_command(args: &[String]) -> ExitCode {
         advance,
         run: advance_run,
     };
-    on_stack(kachel_jit::PROGRAM_STACK, move || render_run(analysis, request, backend, json, report))
+    on_stack(render_stack(backend), move || render_run(analysis, request, backend, json, report))
 }
 
 /// Runs `f` on a thread with a stack of `size` bytes and returns its result. A panic of the thread (a bug) is passed on.
@@ -1290,10 +1290,22 @@ fn driver_error(code: &str, message: String, file: &str) -> Diagnostic {
     }
 }
 
+/// The stack of the interpreter's thread: `run`, `test` and the interpreter's render (`BIG_STACK`).
+const BIG_STACK: usize = 512 << 20;
+
+/// The stack of the thread of a render (ADR 0049): the interpreter's, as for `run`, for `interp` and for `both` (which runs
+/// the interpreter too); the JIT's program stack for `jit`. The thread is one per runtime, whatever the backend.
+fn render_stack(backend: Backend) -> usize {
+    match backend {
+        Backend::Jit => kachel_jit::PROGRAM_STACK,
+        Backend::Interp | Backend::Both => BIG_STACK,
+    }
+}
+
 /// Runs `f` on a thread with a 512 MiB stack and returns its result. A panic of the thread (a bug) is passed on.
 fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
-        .stack_size(512 << 20)
+        .stack_size(BIG_STACK)
         .spawn(f)
         .expect("the interpreter thread starts")
         .join()
