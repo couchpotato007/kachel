@@ -1,0 +1,1 @@
+render main.kl --component Fade --size 240x160 --out out.png
