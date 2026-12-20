@@ -16,8 +16,11 @@ static double now_ms(void)
 int main(void)
 {
     double start = now_ms();
-    long n = 300000;
-    long rounds = 60;
+    /* The sizes are read through volatiles, so that the compiler cannot fold the loops (83-C). */
+    volatile long n_input = 300000;
+    volatile long rounds_input = 60;
+    long n = n_input;
+    long rounds = rounds_input;
     long *xs = malloc((size_t)n * sizeof *xs);
     bool *composite = malloc((size_t)n * sizeof *composite);
     if (xs == NULL || composite == NULL) {

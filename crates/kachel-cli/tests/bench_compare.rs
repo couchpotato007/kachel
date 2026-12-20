@@ -2,9 +2,10 @@
 //! `nix develop -c cargo test --release -p kachel-cli --test bench_compare -- --ignored --nocapture`.
 //!
 //! It builds each `bench/NAME/ref.c` with `cc -O2`, runs `kachel bench bench --backend both --json --runs 5` and each C
-//! binary 5 times, checks that the checksums agree, and prints a table. It asserts nothing about the times: the container
-//! has 2 cores and its timings are noisy. Both sides time the run inside the process: `run_ms` of Kachel, and the time
-//! each reference prints on stderr.
+//! binary 5 times, checks that the checksums agree, and prints a table. The reference of fib is also built with `cc -O1`
+//! (ADR 0057, 83-B findings): gcc keeps both recursive calls at `-O1`, as the Kachel program does, so its ratio is the
+//! goal's measure for fib. It asserts nothing about the times: the container has 2 cores and its timings are noisy. Both
+//! sides time the run inside the process: `run_ms` of Kachel, and the time each reference prints on stderr.
 
 use serde_json::Value;
 use std::fs;
@@ -29,19 +30,19 @@ fn benchmarks() -> Vec<String> {
     names
 }
 
-/// Builds the C reference of `name` with `cc -O2`, in the cargo target directory (on disk).
-fn build_reference(name: &str) -> PathBuf {
-    let binary = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ref-{name}"));
+/// Builds the C reference of `name` with `cc -O<level>`, in the cargo target directory (on disk).
+fn build_reference(name: &str, level: u8) -> PathBuf {
+    let binary = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ref-{name}-O{level}"));
     let source = repo_root().join("bench").join(name).join("ref.c");
     let status = Command::new("cc")
-        .arg("-O2")
+        .arg(format!("-O{level}"))
         .arg(&source)
         .arg("-o")
         .arg(&binary)
         .arg("-lm")
         .status()
         .expect("cc starts");
-    assert!(status.success(), "cc failed for {name}");
+    assert!(status.success(), "cc -O{level} failed for {name}");
     binary
 }
 
@@ -103,22 +104,33 @@ fn kachel_benchmarks_against_their_c_references() {
         "program", "backend", "compile ms", "min ms", "median ms", "C med ms", "ratio"
     );
     for name in &names {
-        let binary = build_reference(name);
-        let (c_stdout, c_times) = timed_c_runs(&binary);
-        let (_, c_median) = min_and_median(&c_times);
+        // fib is also measured against `-O1`, the level at which its C code keeps both calls (ADR 0057, 83-B findings).
+        let levels: &[u8] = if name.as_str() == "fib" { &[2, 1] } else { &[2] };
         let checksum = kachel_checksum(name);
-        assert_eq!(checksum, c_stdout, "the checksum of {name} differs from its C reference");
+        let mut c_medians = Vec::new();
+        for &level in levels {
+            let binary = build_reference(name, level);
+            let (c_stdout, c_times) = timed_c_runs(&binary);
+            let (_, c_median) = min_and_median(&c_times);
+            assert_eq!(checksum, c_stdout, "the checksum of {name} differs from its C reference");
+            c_medians.push((level, c_median));
+        }
 
         for entry in entries.iter().filter(|entry| entry["name"] == name.as_str()) {
             let backend = entry["backend"].as_str().unwrap_or("?");
             let compile_ms = entry["compile_ms"].as_f64().unwrap_or(f64::NAN);
             let min = entry["run_ms"]["min"].as_f64().unwrap_or(f64::NAN);
             let median = entry["run_ms"]["median"].as_f64().unwrap_or(f64::NAN);
-            println!(
-                "{name:<8} {backend:<8} {compile_ms:>11.3} {min:>11.3} {median:>11.3} {c_median:>11.3} {:>7.2}x",
-                median / c_median
-            );
+            // The ratio of each reference: the JIT's median over the C median of that level.
+            for &(level, c_median) in &c_medians {
+                println!(
+                    "{name:<8} {backend:<8} {compile_ms:>11.3} {min:>11.3} {median:>11.3} {c_median:>11.3} {:>7.2}x (C -O{level})",
+                    median / c_median
+                );
+            }
         }
-        println!("{name:<8} {:<8} {:>11} {:>11} {:>11.3}", "C -O2", "-", "-", c_median);
+        for &(level, c_median) in &c_medians {
+            println!("{name:<8} {:<8} {:>11} {:>11} {:>11.3}", format!("C -O{level}"), "-", "-", c_median);
+        }
     }
 }

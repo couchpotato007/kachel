@@ -20,7 +20,9 @@ int main(void)
     const double solar = 4.0 * pi * pi;
     const double dpy = 365.24;
     const double dt = 0.01;
-    const long steps = 1000000;
+    /* The step count is read through a volatile, so that the compiler cannot fold the loop (83-C). */
+    volatile long steps_input = 1000000;
+    const long steps = steps_input;
     double x[BODIES] = {0.0, 4.84143144246472090, 8.34336671824457987, 12.8943695621391310, 15.3796971148509165};
     double y[BODIES] = {0.0, -1.16032004402742839, 4.12479856412430479, -15.1111514016986312, -25.9193146099879641};
     double z[BODIES] = {0.0, -1.03622044471123109e-01, -4.03523417114321381e-01, -2.23307578892655734e-01, 1.79258772950371181e-01};

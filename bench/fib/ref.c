@@ -21,7 +21,9 @@ static long fib(long n)
 int main(void)
 {
     double start = now_ms();
-    long result = fib(38);
+    /* The input is read through a volatile, so that the compiler cannot fold the calls (83-C). */
+    volatile long input = 38;
+    long result = fib(input);
     double elapsed = now_ms() - start;
     printf("%ld\n", result);
     fprintf(stderr, "%.6f\n", elapsed);
