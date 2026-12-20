@@ -78,3 +78,17 @@ fn concatenation_gives_a_new_string() {
     let joined = arith_words(BinOp::Concat, &string("ab"), &string("c")).expect("strings do not fail");
     assert_eq!(rt_conv::text_of(&joined), Some("abc"));
 }
+
+#[test]
+fn a_literal_pattern_compares_the_words_of_an_int_bool_or_string() {
+    use super::{literal_words_match, Value};
+    use std::rc::Rc;
+    let bool_of = |b: bool| Owned::new(vec![u64::from(b)], rt::type_info(&Ty::Bool));
+    assert!(literal_words_match(&Value::Int(4), &int(4)));
+    assert!(!literal_words_match(&Value::Int(4), &int(5)));
+    assert!(literal_words_match(&Value::Int(-1), &int(-1)));
+    assert!(literal_words_match(&Value::Bool(true), &bool_of(true)));
+    assert!(!literal_words_match(&Value::Bool(true), &bool_of(false)));
+    assert!(literal_words_match(&Value::Str(Rc::from("a")), &string("a")));
+    assert!(!literal_words_match(&Value::Str(Rc::from("a")), &string("b")));
+}

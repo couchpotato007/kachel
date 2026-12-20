@@ -256,7 +256,8 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
                 slots: arity,
                 captures: Vec::new(),
                 body: Expr {
-                    ty: Ty::Unit,
+                    // The enum's type: the variant is built at it (ADR 0036, "Interpreter (M3-08)", G3).
+                    ty: enum_ty.clone(),
                     span,
                     kind: ExprKind::Variant {
                         enum_id: idx,

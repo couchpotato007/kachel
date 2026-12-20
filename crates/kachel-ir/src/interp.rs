@@ -355,6 +355,17 @@ pub(crate) fn arith_words(op: BinOp, l: &Owned, r: &Owned) -> Result<Owned, Arit
     })
 }
 
+/// Whether the words `owned` are the literal pattern `lit` (ADR 0036, "Interpreter (M3-08)", G3). A literal pattern is an
+/// int, a bool or a string (`lower.rs`), compared by its words; any other literal is a bug.
+pub(crate) fn literal_words_match(lit: &Value, owned: &Owned) -> bool {
+    match lit {
+        Value::Int(n) => owned.words()[0] == *n as u64,
+        Value::Bool(b) => owned.words()[0] == u64::from(*b),
+        Value::Str(s) => rt_conv::text_of(owned) == Some(&**s),
+        other => unreachable!("a literal pattern is an int, a bool or a string, found {other:?}"),
+    }
+}
+
 /// The interpreter's value of `v` in the frame `frame`, whose expression type is `ty` (see `Machine::legacy`).
 pub(crate) fn legacy_in(program: &Program, frame: &CallFrame, v: Value, ty: &Ty) -> Value {
     match v {
@@ -724,8 +735,8 @@ fn item_at(source: &Value, n: u64) -> Value {
 
 impl Machine<'_> {
     /// Whether `value` matches `pat`, binding what it names in `locals` (ADR 0036, "Interpreter (M3-08)", G2). A tuple or
-    /// record of words is destructured by its words, and each part is bound as words; a literal or variant pattern reads
-    /// the value through `legacy`, as does any other value of words.
+    /// record of words is destructured by its words, a variant by its tag and payload, and a literal by its words; each
+    /// part is bound as words (ADR 0036, "Interpreter (M3-08)", G2 and G3).
     fn matches(&self, pat: &MatchPat, value: Value, locals: &mut [Value]) -> bool {
         match (pat, value) {
             (MatchPat::Wild, _) => true,
@@ -739,11 +750,14 @@ impl Machine<'_> {
             (MatchPat::Record(fields), Value::Rt(owned)) => {
                 fields.iter().all(|(label, p)| self.matches(p, Value::Rt(owned.field(label)), locals))
             }
-            (pat, Value::Rt(owned)) => {
-                let v = rt_conv::from_rt(&owned, owned.info().ty(), self.program)
-                    .unwrap_or_else(|err| panic!("internal error: {err}"));
-                match_pattern(pat, &v, locals)
+            (MatchPat::Variant { tag, args, .. }, Value::Rt(owned)) => {
+                owned.tag() as usize == *tag && {
+                    let payload = owned.payload();
+                    args.iter().zip(payload).all(|(p, part)| self.matches(p, Value::Rt(part), locals))
+                }
             }
+            (MatchPat::Lit(lit), Value::Rt(owned)) => literal_words_match(lit, &owned),
+            // A value that is not words (a legacy value, until G6) is matched as a value.
             (pat, v) => match_pattern(pat, &v, locals),
         }
     }
@@ -1502,20 +1516,19 @@ impl<'a> Machine<'a> {
     /// Evaluates `ExprKind::Variant`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
     /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
     fn eval_variant(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
-        let ExprKind::Variant { enum_id, tag, args } = &e.kind else {
+        let ExprKind::Variant { tag, args, .. } = &e.kind else {
             unreachable!("`eval_variant` is called for its kind only")
         };
-        Ok({
-                let mut payload = Vec::with_capacity(args.len());
-                for a in args {
-                    payload.push(self.eval_value(a, locals)?);
-                }
-                Value::Variant {
-                    enum_id: *enum_id,
-                    tag: *tag,
-                    payload: Rc::from(payload),
-                }
-            })
+        // The payload's parts are the words of the arguments, typed as the arguments are; the enum's type is the
+        // expression's concrete type (ADR 0036, "Interpreter (M3-08)", G3).
+        let mut payload = Vec::with_capacity(args.len());
+        for a in args {
+            payload.push(self.eval_owned(a, locals)?);
+        }
+        let parts = payload.iter().map(|p| (p.info().ty().clone(), p.layout().ptrs().to_vec())).collect();
+        let words: Vec<u64> = payload.into_iter().flat_map(Owned::into_words).collect();
+        let info = self.info_of(&e.ty);
+        Ok(Value::Rt(Owned::new(rt::build::variant(info, *tag as u64, parts, &words), info)))
     }
 
     /// Evaluates `ExprKind::Try`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1524,11 +1537,25 @@ impl<'a> Machine<'a> {
         let ExprKind::Try { operand, ok_tag } = &e.kind else {
             unreachable!("`eval_try` is called for its kind only")
         };
-        Ok(match self.eval_value(operand, locals)? {
-                Value::Variant { tag, payload, .. } if tag == *ok_tag => payload[0].clone(),
-                // `None` or `Err`: the enclosing function returns the value itself (SPEC 7).
-                other => return Err(Flow::Return(other)),
-            })
+        let value = self.eval_owned(operand, locals)?;
+        if value.tag() as usize == *ok_tag {
+            let mut payload = value.payload();
+            return Ok(Value::Rt(payload.swap_remove(0)));
+        }
+        // `None` or `Err`: the enclosing function returns the value itself (SPEC 7), at its own return type.
+        Err(Flow::Return(Value::Rt(self.returned(value))))
+    }
+
+    /// The words of `value` (an enum value) typed as the enclosing function's return type, which has the same layout
+    /// (`?` returns `None` or `Err` of that type). A function without a function type keeps the type of `value`.
+    fn returned(&self, value: Owned) -> Owned {
+        let frame = self.frame();
+        let Ty::Fn(_, ret) = &self.program.functions[frame.func].ty else { return value };
+        let info = rt::type_info(&concrete_in(frame, ret));
+        if info.layout().ptrs() != value.layout().ptrs() {
+            return value;
+        }
+        Owned::new(value.into_words(), info)
     }
 
     /// Evaluates `ExprKind::Assert`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1567,7 +1594,7 @@ impl<'a> Machine<'a> {
                     break;
                 }
                 match chosen {
-                    Some(body) => self.eval_value(body, locals)?,
+                    Some(body) => self.eval(body, locals)?,
                     None => unreachable!("sema checks that a match is exhaustive"),
                 }
             })
