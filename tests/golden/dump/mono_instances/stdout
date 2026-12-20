@@ -1,0 +1,21 @@
+; instance main
+block : ()
+  call tail=false : ()
+    builtin print : fn(int) -> ()
+    call tail=false : int
+      instance 1 : fn(int) -> int
+      int 1 : int
+  call tail=true : ()
+    builtin print : fn(string) -> ()
+    call tail=false : string
+      instance 2 : fn(string) -> string
+      string : string
+        text "a"
+
+; instance id[int]
+block : int
+  local 0 : int
+
+; instance id[string]
+block : string
+  local 0 : string

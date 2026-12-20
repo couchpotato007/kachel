@@ -2,30 +2,50 @@
 
 mod event;
 mod interp;
+pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
 mod lower;
+mod memory;
+mod mono;
+pub mod nodes;
 mod niri;
 mod niri_socket;
 mod proc;
-mod re;
+pub mod services;
+mod signature;
+mod words;
 pub mod signal;
 mod shell;
-mod time;
 mod watch;
+
+#[cfg(test)]
+mod leak_tests;
+#[cfg(test)]
+mod lower_tests;
+#[cfg(test)]
+mod mono_tests;
+#[cfg(test)]
+mod verify_tests;
 
 use std::rc::Rc;
 
-pub use event::{parse_fake_time, run_program, Clock, Fake, Runtime};
+pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, Runtime};
 pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Scripted};
 pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
-pub use interp::{run, Declared, ElementValue, Frame, Panic, Region, Session, Value, ROOT_OWNER};
+pub use interp::{call_from_compiled, run, Declared, ElementValue, Evaluator, Frame, Panic, Region, Session, SessionState, ROOT_OWNER};
+pub use kachel_rt::{fingerprint, reach, Owned, Reach};
+pub use words::{element_or_region, function_of, owned_int, owned_record, owned_signal, owned_unit, signal_of, text_of, ElementOrRegion};
 pub use signal::NodeId;
-pub use json::{decode_props, decode_value, to_json_value};
+pub use json::{decode_props, decode_value, decode_with, to_json_value, DecodeEnums};
 pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
+pub use signature::{builtin_signature, native_type_args, native_type_tys, runs_on_words};
+pub use words::install_enum_defs;
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
+pub use mono::{body_lines, body_lines_with, monomorphize, referenced_instances, relabel_instances, Instance, MonoProgram, RefusalKind};
 pub use watch::FileWatch;
+pub use memory::release_startup_memory;
 
 use kachel_diag::Span;
 
@@ -72,11 +92,14 @@ pub struct Component {
     pub schema: Option<JsonSchema>,
 }
 
-/// One prop of a component: its name and, if it is optional, the function that computes its default (no parameters).
+/// One prop of a component: its name, if it is optional the function that computes its default (no parameters), and its
+/// type as the component's body sees it. The function's props record holds the signal of each prop (ADR 0036), so this
+/// type is the only place a generic prop's variables show (70-D): mono matches them against the use site's prop.
 #[derive(Debug, Clone)]
 pub struct Prop {
     pub name: Rc<str>,
     pub default: Option<FnId>,
+    pub ty: Ty,
 }
 
 /// What an element builds (SPEC 10.1): a built-in, or a component by its function.
@@ -88,6 +111,9 @@ pub enum ElementKind {
     Box,
     Button,
     Component(FnId),
+    /// A component element of a monomorphized program (70-D): the instance (`MonoProgram::instances`) that the use site's
+    /// props select, with the component's function. The interpreter's IR never has one; the session calls the instance.
+    ComponentInstance { function: FnId, instance: usize },
 }
 
 /// One child of an element, in order (SPEC 10.1). Control flow is a reactive region (SPEC 10.2): the interpreter gives a
@@ -102,14 +128,14 @@ pub enum Child {
     Select { select: Box<Expr>, branches: Vec<Expr> },
     /// `for`. `items` is a closure of no parameters that gives the items; `key` and `body` are closures of one parameter,
     /// an item: the key (E0508 when two items share one) and the children of the item. `key_span` is where the key is.
-    /// `in_place`: the pattern is a name, so the body gets the item as a signal and an item whose key is kept keeps its
-    /// instance when its value changes (ADR 0028). Otherwise the body gets the plain item, and a changed item is rebuilt.
+    /// The body gets the item as a signal (its cell), so an item whose key is kept keeps its instance when its
+    /// value changes (ADR 0028). Every pattern is lowered so: a name is the cell, and each name of a destructuring pattern
+    /// is a derived value of it (ADR 0028, amendment).
     Each {
         items: Box<Expr>,
         key: Box<Expr>,
         body: Box<Expr>,
         key_span: Span,
-        in_place: bool,
     },
 }
 
@@ -123,7 +149,7 @@ pub struct Test {
     pub function: FnId,
 }
 
-/// An enum of the program: its name and its variants by tag, with the number of payload fields of each.
+/// An enum of the program: its name and its variants by tag, with the types of their payload fields (ADR 0036, M3-08).
 #[derive(Debug, Clone)]
 pub struct EnumDef {
     pub name: String,
@@ -131,13 +157,18 @@ pub struct EnumDef {
     pub id: usize,
     /// Whether the enum is declared by the prelude (`Option`, `Result`): `json` treats `Option` specially.
     pub prelude: bool,
-    pub variants: Vec<(String, usize)>,
+    /// The type variables of the enum's parameters, in declaration order. The payload types are in these variables.
+    pub params: Vec<u32>,
+    pub variants: Vec<(String, Vec<Ty>)>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Function {
     pub name: String,
     pub file: String,
+    /// The function's type, with its generic variables (the same variables the body's `Expr.ty` uses). For a lambda,
+    /// its type in the enclosing function's variables; `Unit` for the synthetic closures of elements and regions.
+    pub ty: Ty,
     /// Parameters occupy slots `0..params`.
     pub params: usize,
     /// The number of local slots, parameters included.
@@ -145,6 +176,9 @@ pub struct Function {
     /// For a lambda: the slots that hold its captured values, in the order of the closure's
     /// environment. Empty for a function item.
     pub captures: Vec<usize>,
+    /// For a lambda: the type of each captured value, in the order of `captures` (the binding's type; a unit value has
+    /// no words). Empty for a function item.
+    pub capture_tys: Vec<Ty>,
     pub body: Expr,
 }
 
@@ -171,21 +205,46 @@ pub enum ExprKind {
     Local(usize),
     Global(usize),
     Function(FnId),
+    /// An instance of a function of a mono program (ADR 0044): the index into `MonoProgram::instances`. It replaces
+    /// `Function` in the bodies of a mono program, and is only found there.
+    Instance(usize),
     /// A lambda value: its function, and the slots of the creating frame whose values it captures
     /// (copied, in order, into its environment).
     Lambda {
         func: FnId,
         captures: Vec<usize>,
     },
+    /// A lambda of a mono program (ADR 0044): the instance that makes it, and the slots it captures. It replaces `Lambda`
+    /// in the bodies of a mono program, and is only found there.
+    LambdaInstance {
+        instance: usize,
+        captures: Vec<usize>,
+    },
     Builtin(Builtin),
-    /// An intrinsic of the standard library applied to its arguments.
+    /// An intrinsic of the standard library applied to its arguments. `tys` are its type arguments in a mono program (the
+    /// solved type variables, the result type, then the parameter types: `native_type_tys`, ADR 0047); empty before
+    /// monomorphization, where the interpreter takes them from the frame.
     Native {
         native: Native,
         args: Vec<Expr>,
+        tys: Vec<Ty>,
     },
+    /// A call of a function, a closure or a built-in. `tail` is set when the call is in tail position (SPEC 7, decided
+    /// once by the lowering): a tail call of a Kachel function or closure does not grow the stack. Built-ins ignore it.
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,
+        tail: bool,
+    },
+    /// A call of a dynamic function (ADR 0050, Amendment) in a mono program: the function runs on the interpreter with
+    /// `subst`, its substitution of the variables of the function (concrete, as the call makes it). Only a mono program
+    /// has it: the interpreter runs the typed IR, where the call is a `Call`.
+    InterpCall {
+        function: FnId,
+        subst: kachel_rt::subst::Subst,
+        args: Vec<Expr>,
+        /// The call is in tail position (SPEC 7): a panic of the function has no frame of the caller.
+        tail: bool,
     },
     /// A tuple of values, in order.
     Tuple(Vec<Expr>),
@@ -308,7 +367,7 @@ pub enum MatchPat {
     Wild,
     Bind(usize),
     /// An int, string or bool value that must be equal.
-    Lit(Value),
+    Lit(Literal),
     Variant {
         enum_id: usize,
         tag: usize,
@@ -319,11 +378,19 @@ pub enum MatchPat {
     Record(Vec<(Rc<str>, MatchPat)>),
 }
 
-/// A piece of a string value: fixed text, or a value that is shown in place.
+/// A literal constant of a pattern. The interpreter turns it into words when it matches.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Literal {
+    Int(i64),
+    Str(Rc<str>),
+    Bool(bool),
+}
+
+/// A piece of a string: fixed text, or an expression whose text is shown in place.
 #[derive(Debug, Clone)]
 pub enum StrPart {
     Text(Rc<str>),
-    Value(Expr),
+    Expr(Expr),
 }
 
 /// One step of a place below a variable: a field, or an element whose index is in a slot.
@@ -350,6 +417,8 @@ pub enum Stmt {
     /// panics.
     Update {
         slot: usize,
+        /// The type of the variable (the root of the path). The interpreter reads the words of the variable at their own type.
+        root: Ty,
         path: Vec<PathStep>,
         value: Expr,
         span: Span,

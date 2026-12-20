@@ -1,6 +1,9 @@
 //! The socket backend of `kachel/niri` (ADR 0029) against a mock niri: a Unix socket that speaks niri's JSON lines, with the
 //! request and event types of niri-ipc. The runs use `--fake time=FILE` with a short `until`, so a retry is virtual and a run
 //! ends. Every blocking read of the mock has a timeout, and a run that does not end within 30s is killed and fails the test.
+//! Each test runs on both backends (ADR 0049): the mock gives each run its own socket and log.
+
+mod common;
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
@@ -12,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use common::{flag, BACKENDS};
 use niri_ipc::{Action, Request, WorkspaceReferenceArg};
 
 const RUN_LIMIT: Duration = Duration::from_secs(30);
@@ -40,10 +44,10 @@ end
 
 const CLOCK: &str = r#"{"start": "2026-12-19T12:00:00Z", "until": "2026-12-19T12:00:05Z"}"#;
 
-/// A directory of one test, under the target's temporary directory. The socket's path is kept short (a Unix socket path
-/// has a length limit), so the child runs with a name relative to the directory.
-fn test_dir(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ns-{name}"));
+/// A directory of one test on one backend, under the target's temporary directory. The socket's path is kept short (a Unix
+/// socket path has a length limit), so the child runs with a name relative to the directory.
+fn test_dir(name: &str, backend: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ns-{name}-{backend}"));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("a directory");
     fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
@@ -190,113 +194,137 @@ fn kachel(dir: &Path, args: &[&str], socket: Option<&str>) -> Run {
 
 #[test]
 fn the_initial_state_and_the_events_of_the_socket_match_the_fake() {
-    let dir = test_dir("events");
-    fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
-    fs::write(
-        dir.join("fake.json"),
-        fake_file(r#"{"after_ms": 500, "event": {"WorkspaceActivated": {"id": 3, "focused": true}}}"#),
-    )
-    .expect("the fake is written");
-    let mut stream = initial_state();
-    stream.push(r#"{"WorkspaceActivated": {"id": 3, "focused": true}}"#.to_string());
-    let mock = Mock::start(&dir.join("s.sock"), stream);
+    for backend in BACKENDS {
+        let dir = test_dir("events", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
+        fs::write(
+            dir.join("fake.json"),
+            fake_file(r#"{"after_ms": 500, "event": {"WorkspaceActivated": {"id": 3, "focused": true}}}"#),
+        )
+        .expect("the fake is written");
+        let mut stream = initial_state();
+        stream.push(r#"{"WorkspaceActivated": {"id": 3, "focused": true}}"#.to_string());
+        let mock = Mock::start(&dir.join("s.sock"), stream);
 
-    let real = kachel(&dir, &["run", "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
-    let fake = kachel(&dir, &["run", "--fake", "time=clock.json", "--fake", "niri=fake.json", "main.kl"], None);
-    drop(mock);
+        let real = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let fake = kachel(
+            &dir,
+            &["run", &flag, "--fake", "time=clock.json", "--fake", "niri=fake.json", "main.kl"],
+            None,
+        );
+        drop(mock);
 
-    assert!(real.status.success(), "the run succeeds: {}", real.stderr);
-    assert!(fake.status.success(), "the fake run succeeds: {}", fake.stderr);
-    // Before the event: workspace 3 is not focused. The event focuses it, and the callback reads that a second later.
-    assert_eq!(real.stdout, "false\nfalse\ntrue\nfalse\n");
-    assert_eq!(real.stdout, fake.stdout, "the socket and the fake give the same output");
+        assert!(real.status.success(), "{backend}: the run succeeds: {}", real.stderr);
+        assert!(fake.status.success(), "{backend}: the fake run succeeds: {}", fake.stderr);
+        // Before the event: workspace 3 is not focused. The event focuses it, and the callback reads that a second later.
+        assert_eq!(real.stdout, "false\nfalse\ntrue\nfalse\n", "{backend}");
+        assert_eq!(real.stdout, fake.stdout, "{backend}: the socket and the fake give the same output");
+    }
 }
 
 #[test]
 fn an_action_is_sent_to_niri_in_its_own_format() {
-    let dir = test_dir("action");
-    fs::write(
-        dir.join("main.kl"),
-        "import \"kachel/niri\"\n\npub fn main()\n  niri.focus_workspace(3)\nend\n",
-    )
-    .expect("the program is written");
-    let mock = Mock::start(&dir.join("s.sock"), initial_state());
+    for backend in BACKENDS {
+        let dir = test_dir("action", backend);
+        let flag = flag(backend);
+        fs::write(
+            dir.join("main.kl"),
+            "import \"kachel/niri\"\n\npub fn main()\n  niri.focus_workspace(3)\nend\n",
+        )
+        .expect("the program is written");
+        let mock = Mock::start(&dir.join("s.sock"), initial_state());
 
-    let result = kachel(&dir, &["run", "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
-    let requests = mock.requests();
-    drop(mock);
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = mock.requests();
+        drop(mock);
 
-    assert!(result.status.success(), "the run succeeds: {}", result.stderr);
-    let action = requests
-        .iter()
-        .find(|line| line.contains("Action"))
-        .unwrap_or_else(|| panic!("niri received no action: {requests:?}"));
-    let parsed: Request = serde_json::from_str(action).expect("the request is niri's JSON");
-    assert!(
-        matches!(
-            parsed,
-            Request::Action(Action::FocusWorkspace {
-                reference: WorkspaceReferenceArg::Id(3)
-            })
-        ),
-        "the action is focus workspace 3: {action}"
-    );
-    assert!(!result.stderr.contains("[W0005]"), "the action was taken: {}", result.stderr);
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        let action = requests
+            .iter()
+            .find(|line| line.contains("Action"))
+            .unwrap_or_else(|| panic!("{backend}: niri received no action: {requests:?}"));
+        let parsed: Request = serde_json::from_str(action).expect("the request is niri's JSON");
+        assert!(
+            matches!(
+                parsed,
+                Request::Action(Action::FocusWorkspace {
+                    reference: WorkspaceReferenceArg::Id(3)
+                })
+            ),
+            "{backend}: the action is focus workspace 3: {action}"
+        );
+        assert!(!result.stderr.contains("[W0005]"), "{backend}: the action was taken: {}", result.stderr);
+    }
 }
 
 #[test]
 fn a_lost_connection_is_reported_and_retried() {
-    let dir = test_dir("lost");
-    fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
-    // The mock ends every event stream after its state, so the backend sees a lost connection and retries.
-    let mock = Mock::start(&dir.join("s.sock"), initial_state());
+    for backend in BACKENDS {
+        let dir = test_dir("lost", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
+        // The mock ends every event stream after its state, so the backend sees a lost connection and retries.
+        let mock = Mock::start(&dir.join("s.sock"), initial_state());
 
-    let result = kachel(&dir, &["run", "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
-    let streams = mock.requests().iter().filter(|line| line.contains("EventStream")).count();
-    drop(mock);
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let streams = mock.requests().iter().filter(|line| line.contains("EventStream")).count();
+        drop(mock);
 
-    assert!(result.status.success(), "the run succeeds: {}", result.stderr);
-    assert!(result.stderr.contains("[W0004]"), "the loss is reported: {}", result.stderr);
-    assert!(result.stderr.contains("is lost"), "the message names the loss: {}", result.stderr);
-    assert!(streams >= 2, "the connection is made again after the retry: {streams} event streams");
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert!(result.stderr.contains("[W0004]"), "{backend}: the loss is reported: {}", result.stderr);
+        assert!(result.stderr.contains("is lost"), "{backend}: the message names the loss: {}", result.stderr);
+        assert!(streams >= 2, "{backend}: the connection is made again after the retry: {streams} event streams");
+    }
 }
 
 #[test]
 fn a_missing_socket_is_reported_and_retried_without_a_panic() {
-    let dir = test_dir("missing");
-    fs::write(
-        dir.join("main.kl"),
-        "import \"kachel/niri\"\n\npub fn main()\n  print(show(len(niri.workspaces)))\nend\n",
-    )
-    .expect("the program is written");
+    for backend in BACKENDS {
+        let dir = test_dir("missing", backend);
+        let flag = flag(backend);
+        fs::write(
+            dir.join("main.kl"),
+            "import \"kachel/niri\"\n\npub fn main()\n  print(show(len(niri.workspaces)))\nend\n",
+        )
+        .expect("the program is written");
 
-    let result = kachel(&dir, &["run", "--fake", "time=clock.json", "main.kl"], Some("nothing-here.sock"));
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("nothing-here.sock"));
 
-    assert!(result.status.success(), "the run succeeds: {}", result.stderr);
-    assert!(
-        result.stderr.contains("warning[W0004]: niri: cannot connect to $NIRI_SOCKET (nothing-here.sock)"),
-        "the missing socket is reported: {}",
-        result.stderr
-    );
-    assert_eq!(result.stderr.matches("[W0004]").count(), 1, "one warning per outage: {}", result.stderr);
-    assert!(!result.stderr.contains("panicked"), "no panic: {}", result.stderr);
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert!(
+            result.stderr.contains("warning[W0004]: niri: cannot connect to $NIRI_SOCKET (nothing-here.sock)"),
+            "{backend}: the missing socket is reported: {}",
+            result.stderr
+        );
+        assert_eq!(
+            result.stderr.matches("[W0004]").count(),
+            1,
+            "{backend}: one warning per outage: {}",
+            result.stderr
+        );
+        assert!(!result.stderr.contains("panicked"), "{backend}: no panic: {}", result.stderr);
+    }
 }
 
 #[test]
 fn events_that_cannot_be_applied_are_skipped_with_a_warning() {
-    let dir = test_dir("skipped");
-    fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
-    let mut stream = initial_state();
-    stream.push("this is not an event".to_string());
-    stream.push(r#"{"WindowClosed": {"id": 99}}"#.to_string());
-    let mock = Mock::start(&dir.join("s.sock"), stream);
+    for backend in BACKENDS {
+        let dir = test_dir("skipped", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
+        let mut stream = initial_state();
+        stream.push("this is not an event".to_string());
+        stream.push(r#"{"WindowClosed": {"id": 99}}"#.to_string());
+        let mock = Mock::start(&dir.join("s.sock"), stream);
 
-    let result = kachel(&dir, &["run", "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
-    drop(mock);
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        drop(mock);
 
-    assert!(result.status.success(), "the run succeeds: {}", result.stderr);
-    assert!(result.stderr.contains("[W0006]"), "the events are reported: {}", result.stderr);
-    assert_eq!(result.stdout, "false\nfalse\nfalse\nfalse\n", "the state is kept");
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert!(result.stderr.contains("[W0006]"), "{backend}: the events are reported: {}", result.stderr);
+        assert_eq!(result.stdout, "false\nfalse\nfalse\nfalse\n", "{backend}: the state is kept");
+    }
 }
 
 /// The Workspaces component of the render golden (`tests/golden/render/niri_unknown_event`).
@@ -318,33 +346,37 @@ end
 
 #[test]
 fn the_workspaces_component_renders_the_same_from_the_socket_as_from_the_fake() {
-    let dir = test_dir("render");
-    fs::write(dir.join("main.kl"), COMPONENT).expect("the component is written");
-    fs::write(dir.join("fake.json"), fake_file("")).expect("the fake is written");
-    let mock = Mock::start(&dir.join("s.sock"), initial_state());
-    let args = [
-        "render",
-        "main.kl",
-        "--component",
-        "Workspaces",
-        "--props",
-        r#"{"output":"DP-1"}"#,
-        "--size",
-        "200x40",
-        "--out",
-        "out.png",
-    ];
+    for backend in BACKENDS {
+        let dir = test_dir("render", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), COMPONENT).expect("the component is written");
+        fs::write(dir.join("fake.json"), fake_file("")).expect("the fake is written");
+        let mock = Mock::start(&dir.join("s.sock"), initial_state());
+        let args = [
+            "render",
+            flag.as_str(),
+            "main.kl",
+            "--component",
+            "Workspaces",
+            "--props",
+            r#"{"output":"DP-1"}"#,
+            "--size",
+            "200x40",
+            "--out",
+            "out.png",
+        ];
 
-    let real = kachel(&dir, &args, Some("s.sock"));
-    let real_scene = fs::read_to_string(dir.join("out.json")).expect("the scene of the socket run is written");
-    let mut fake_args = args.to_vec();
-    fake_args.extend(["--fake", "niri=fake.json"]);
-    let fake = kachel(&dir, &fake_args, None);
-    let fake_scene = fs::read_to_string(dir.join("out.json")).expect("the scene of the fake run is written");
-    drop(mock);
+        let real = kachel(&dir, &args, Some("s.sock"));
+        let real_scene = fs::read_to_string(dir.join("out.json")).expect("the scene of the socket run is written");
+        let mut fake_args = args.to_vec();
+        fake_args.extend(["--fake", "niri=fake.json"]);
+        let fake = kachel(&dir, &fake_args, None);
+        let fake_scene = fs::read_to_string(dir.join("out.json")).expect("the scene of the fake run is written");
+        drop(mock);
 
-    assert!(real.status.success(), "the socket render succeeds: {}", real.stderr);
-    assert!(fake.status.success(), "the fake render succeeds: {}", fake.stderr);
-    assert_eq!(real_scene, fake_scene, "the scenes are the same");
-    assert!(real_scene.contains("\"active\""), "the buttons are in the scene: {real_scene}");
+        assert!(real.status.success(), "{backend}: the socket render succeeds: {}", real.stderr);
+        assert!(fake.status.success(), "{backend}: the fake render succeeds: {}", fake.stderr);
+        assert_eq!(real_scene, fake_scene, "{backend}: the scenes are the same");
+        assert!(real_scene.contains("\"active\""), "{backend}: the buttons are in the scene: {real_scene}");
+    }
 }

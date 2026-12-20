@@ -1,6 +1,8 @@
 //! Semantic analysis: package loading, name resolution and Hindley-Milner inference. `analyze` is the one
 //! entry point; it returns all diagnostics and the typed model of every package that could be checked.
 
+#![allow(clippy::result_large_err)] // the error of a check is a whole `Diagnostic`, by design
+
 mod check;
 mod exhaust;
 mod load;
@@ -238,7 +240,10 @@ pub struct CheckedIntrinsic {
 pub struct CheckedEnum {
     pub global: usize,
     pub name: String,
-    pub variants: Vec<(String, usize)>,
+    /// The variables of the enum's type parameters, in declaration order (M3-08).
+    pub params: Vec<u32>,
+    /// The variants by tag, with the types of their payload fields (in the variables of `params`).
+    pub variants: Vec<(String, Vec<Ty>)>,
 }
 
 /// A package after checking. Items of the files come first in global numbering (file order).
@@ -404,7 +409,8 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
             .map(|e| CheckedEnum {
                 global: e.global,
                 name: e.name.clone(),
-                variants: e.variants.iter().map(|v| (v.name.clone(), v.fields)).collect(),
+                params: e.params.clone(),
+                variants: e.variants.iter().map(|v| (v.name.clone(), v.payload.clone())).collect(),
             })
             .collect();
         exports[p] = Some(out.export);

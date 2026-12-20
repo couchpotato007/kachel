@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int,
     Float,
@@ -38,6 +38,9 @@ pub enum Ty {
     Map(Box<Ty>, Box<Ty>),
     /// `Range`: the integers from a start up to an exclusive end (M1 ticket #11).
     Range,
+    /// A signal handle (M3-07, ADR 0036 "Signals and UI"): one word, the id of a signal cell or memo of the runtime. Only
+    /// the runtime makes it, as a layout and a conversion; the checker never produces it, and no program type names it.
+    Signal,
     Var(u32),
 }
 
@@ -119,6 +122,7 @@ impl fmt::Display for Ty {
             Ty::Array(item) => write!(f, "[{item}]"),
             Ty::Map(k, v) => write!(f, "Map[{k}, {v}]"),
             Ty::Range => write!(f, "Range"),
+            Ty::Signal => write!(f, "signal"),
             Ty::Var(_) => write!(f, "_"),
         }
     }

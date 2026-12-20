@@ -3,6 +3,12 @@
 //! as working directory. The expected `stdout`, `stderr` and `exit` files next to it are compared
 //! with the actual output. A missing expected file means empty output (`stdout`, `stderr`) or exit
 //! code 0 (`exit`). With `UPDATE_GOLDEN=1` the expected files are rewritten instead.
+//!
+//! Every case runs on the default backend, the JIT (ADR 0059, point 1). The differential pass (M3-01) runs a `run`, `test`
+//! or `render` case without a `steps` file, an `env` file or a `--backend` flag a second time with `--backend=interp`, the
+//! oracle, against the same expected files. The expected `stderr` of such a run may hold W0011 (the JIT refused a construct
+//! and the run fell back to the interpreter, ADR 0059, point 2): the interpreter does not print it, so those lines are left
+//! out of the comparison. The interpreter pass only compares; blessing never runs it, so it never writes its output.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,17 +17,21 @@ use std::time::{Duration, Instant};
 
 const GOLDEN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
 
-/// Applied to stdout and stderr before comparing, on both sides. It masks the durations of `kachel test --json`:
-/// every `"duration_ms": <number>` becomes `"duration_ms": 0`.
+/// Applied to stdout and stderr before comparing, on both sides. It masks the timings of the JSON outputs: the number after
+/// `"duration_ms": ` (`kachel test --json`), or after `"compile_ms": `, `"min": ` and `"median": ` (`kachel bench --json`)
+/// becomes 0.
 fn normalize(output: &str) -> String {
-    const KEY: &str = "\"duration_ms\": ";
+    const KEYS: &[&str] = &["\"duration_ms\":", "\"compile_ms\":", "\"min\":", "\"median\":"];
     let mut out = String::with_capacity(output.len());
     let mut rest = output;
-    while let Some(at) = rest.find(KEY) {
-        let (head, tail) = rest.split_at(at + KEY.len());
+    while let Some((at, key)) = KEYS.iter().filter_map(|key| rest.find(key).map(|at| (at, *key))).min() {
+        let (head, tail) = rest.split_at(at + key.len());
         out.push_str(head);
+        // The spacing after the colon stays as it is (pretty or compact JSON).
+        let value = tail.trim_start_matches(' ');
+        out.push_str(&tail[..tail.len() - value.len()]);
         out.push('0');
-        rest = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+        rest = value.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
     }
     out.push_str(rest);
     out
@@ -57,7 +67,13 @@ fn case_command(dir: &Path, args: &[String]) -> Command {
     // A case may name its own variables in an `env` file, one `NAME=VALUE` per line (for example a socket that does not exist).
     let mut command = Command::new(env!("CARGO_BIN_EXE_kachel"));
     // The display of the developer's session is not used either: a run without `--headless` shows its bars there (ADR 0032).
-    command.args(args).env_remove("NIRI_SOCKET").env_remove("WAYLAND_DISPLAY").current_dir(dir);
+    // Every case runs with the leak check (ADR 0054, point 6): a run that ends with a heap object alive exits with 70.
+    // Every case also runs the aarch64 cross check (ADR 0059, point 3): a failing lowering is an unexpected stderr line.
+    command
+        .args(args)
+        .env("KACHEL_LEAK_CHECK", "1")
+        .env("KACHEL_JIT_CROSS_CHECK", "1")
+        .env_remove("NIRI_SOCKET").env_remove("WAYLAND_DISPLAY").current_dir(dir);
     if let Ok(env) = fs::read_to_string(dir.join("env")) {
         for line in env.lines().filter(|line| !line.trim().is_empty()) {
             let (name, value) = line
@@ -132,13 +148,17 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     }
 }
 
-fn run_case(dir: &Path) -> Actual {
+/// Runs a case. `backend` is a flag inserted right after the subcommand (the interpreter pass passes `--backend=interp`).
+fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
     let cmd = fs::read_to_string(dir.join("cmd"))
         .unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
     if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
         return run_steps(dir, &cmd, &steps);
     }
-    let args: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
+    let mut args: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
+    if let Some(flag) = backend {
+        args.insert(1, flag.to_string());
+    }
     let output = case_command(dir, &args).output().expect("kachel runs");
     Actual {
         stdout: normalize(&String::from_utf8_lossy(&output.stdout)),
@@ -201,6 +221,50 @@ fn write_expected(dir: &Path, actual: &Actual) {
     fs::write(dir.join("exit"), format!("{}\n", actual.exit)).expect("write exit");
 }
 
+/// Whether a case takes part in the interpreter pass: it runs `run`, `test` or `render`, it has no `steps` file, it names no
+/// backend itself (the cases that test the JIT's own diagnostics), and it has no `env` file (the cases that set the JIT's
+/// test-only fault switch, which would make the JIT differ on purpose).
+fn has_interp_pass(dir: &Path) -> bool {
+    let Ok(cmd) = fs::read_to_string(dir.join("cmd")) else {
+        return false;
+    };
+    matches!(cmd.split_whitespace().next(), Some("run" | "test" | "render"))
+        && !dir.join("steps").exists()
+        && !dir.join("env").exists()
+        && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
+}
+
+/// The artifacts (`read_artifacts`) that differ from the files now in the case directory, byte for byte.
+fn artifact_differences(case: &Path, artifacts: &[(String, Option<Vec<u8>>)]) -> Vec<String> {
+    artifacts
+        .iter()
+        .filter(|(file, expected)| fs::read(case.join(file)).ok() != *expected)
+        .map(|(file, _)| format!("  artifact {file} differs (byte for byte)"))
+        .collect()
+}
+
+/// The W0011 lines (text or JSON) of an expected stderr are the fallback of the JIT (ADR 0059), which the interpreter does not print.
+fn without_fallback_warnings(text: &str) -> String {
+    text.lines().filter(|line| !line.contains("W0011")).map(|line| format!("{line}\n")).collect()
+}
+
+/// The differences of a result from the expected stdout, stderr and exit code of a case (artifacts are not compared).
+/// `interp` compares with the expected stderr of the interpreter, which has no fallback warnings.
+fn differences(case: &Path, actual: &Actual, interp: bool) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut expected_stderr = read_expected(case, "stderr", "");
+    if interp {
+        expected_stderr = without_fallback_warnings(&expected_stderr);
+    }
+    compare(&mut problems, "stdout", &read_expected(case, "stdout", ""), &normalize(&actual.stdout));
+    compare(&mut problems, "stderr", &expected_stderr, &normalize(&actual.stderr));
+    let expected_exit = read_expected(case, "exit", "0");
+    if expected_exit.trim() != actual.exit {
+        problems.push(format!("  exit: expected {}, got {}", expected_exit.trim(), actual.exit));
+    }
+    problems
+}
+
 #[test]
 fn golden_cases() {
     let mut cases = Vec::new();
@@ -208,45 +272,41 @@ fn golden_cases() {
     assert!(!cases.is_empty(), "no golden cases found under {GOLDEN_ROOT}");
 
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+    let names: Vec<String> = cases
+        .iter()
+        .map(|case| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string())
+        .collect();
     let mut failures = Vec::new();
 
-    for case in &cases {
+    for (case, name) in cases.iter().zip(&names) {
         // The expected artifacts are read before the command, which overwrites them.
         let artifacts = read_artifacts(case);
-        let actual = run_case(case);
+        let actual = run_case(case, None);
         if update {
+            // Blessing takes the output of the default backend; the interpreter pass below never writes.
             write_expected(case, &actual);
-            continue;
-        }
-        let name = case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string();
-        let mut problems = Vec::new();
-        for (file, expected) in &artifacts {
-            let produced = fs::read(case.join(file)).ok();
-            if produced != *expected {
-                problems.push(format!("  artifact {file} differs (byte for byte)"));
+        } else {
+            let mut problems = artifact_differences(case, &artifacts);
+            problems.extend(differences(case, &actual, false));
+            if !problems.is_empty() {
+                failures.push(format!("case {name}\n{}", problems.join("\n")));
             }
         }
-        compare(
-            &mut problems,
-            "stdout",
-            &read_expected(case, "stdout", ""),
-            &normalize(&actual.stdout),
-        );
-        compare(
-            &mut problems,
-            "stderr",
-            &read_expected(case, "stderr", ""),
-            &normalize(&actual.stderr),
-        );
-        let expected_exit = read_expected(case, "exit", "0");
-        if expected_exit.trim() != actual.exit {
-            problems.push(format!("  exit: expected {}, got {}", expected_exit.trim(), actual.exit));
-        }
-        if !problems.is_empty() {
-            failures.push(format!("case {name}\n{}", problems.join("\n")));
+
+        // Blessing does not run the interpreter pass: its command would overwrite the artifacts that were just blessed.
+        if !update && has_interp_pass(case) {
+            let interp = run_case(case, Some("--backend=interp"));
+            // The artifacts the default run read are the expected ones: the interpreter must write the same bytes.
+            let mut problems = artifact_differences(case, &artifacts);
+            problems.extend(differences(case, &interp, true));
+            if !problems.is_empty() {
+                failures.push(format!(
+                    "case {name} differs on the interpreter (the oracle; the JIT output is the expected one):\n{}",
+                    problems.join("\n")
+                ));
+            }
         }
     }
-
     assert!(
         failures.is_empty(),
         "{} golden case(s) differ (run with UPDATE_GOLDEN=1 to accept):\n\n{}",

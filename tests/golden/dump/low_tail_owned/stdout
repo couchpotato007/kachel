@@ -1,0 +1,50 @@
+; instance main
+; params: none
+block : ()
+  call tail=true : () ; tail
+    builtin print : fn(int) -> ()
+    call tail=false : int
+      instance 1 : fn(int, string) -> int
+      int 4 : int
+      string : string
+        text "x"
+; exit: drop none
+
+; instance even
+; params: s0 owned, s1 owned
+block : int
+  if : int
+    binary Eq : bool
+      local 0 : int ; borrow s0
+      int 0 : int
+    block : int
+      int 0 : int
+    block : int
+      call tail=true : int ; tail
+        instance 2 : fn(int, string) -> int
+        binary Sub : int
+          local 0 : int ; move s0
+          int 1 : int
+        local 1 : string ; move s1
+; exit: drop s0, s1
+
+; instance odd
+; params: s0 owned, s1 owned
+block : int
+  let 2 =
+    string : string
+      text "x"
+  if : int
+    binary Eq : bool
+      local 0 : int ; borrow s0
+      int 0 : int
+    block : int
+      int 1 : int
+    block : int
+      call tail=true : int ; tail
+        instance 1 : fn(int, string) -> int
+        binary Sub : int
+          local 0 : int ; move s0
+          int 1 : int
+        local 2 : string ; move s2
+; exit: drop s0, s1, s2

@@ -1,0 +1,12 @@
+-- Naive recursive Fibonacci of 38: function calls and int arithmetic. ref.c computes the same value in C.
+
+fn fib(n: int): int
+  if n < 2 then
+    return n
+  end
+  fib(n - 1) + fib(n - 2)
+end
+
+pub fn main()
+  print(fib(38))
+end

@@ -48,11 +48,11 @@ pub fn and_then(o: Option[a], f: fn(a) -> Option[b]): Option[b]
   end
 end
 
---- `o` if it holds a value, else `other`. (Named `or_else`: `or` is a keyword; see ADR 0017.)
-pub fn or_else(o: Option[a], other: Option[a]): Option[a]
+--- `o` if it holds a value, else the result of `f()`. `f` is called only for None, as in Rust's `or_else`.
+pub fn or_else(o: Option[a], f: fn() -> Option[a]): Option[a]
   match o
     Some(x) => Some(x)
-    None => other
+    None => f()
   end
 end
 

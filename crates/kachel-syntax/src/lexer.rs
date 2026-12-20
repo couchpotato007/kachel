@@ -224,7 +224,7 @@ impl<'a> Lexer<'a> {
                 let end = self.scan(start, |b| b.is_ascii_alphanumeric() || b == b'_');
                 let word = &self.src[start..end];
                 let kind = match KEYWORDS.iter().find(|k| **k == word) {
-                    Some(k) => Kind::Keyword(*k),
+                    Some(k) => Kind::Keyword(k),
                     None => Kind::Ident,
                 };
                 self.emit(kind, end);
@@ -237,8 +237,8 @@ impl<'a> Lexer<'a> {
             } else if c == '}' && self.braces.last() == Some(&0) {
                 self.braces.pop();
                 self.string_piece(false);
-            } else if let Some(p) = PUNCTS.iter().find(|p| self.rest().starts_with(**p)) {
-                let p: &'static str = *p;
+            } else if let Some(p) = PUNCTS.iter().find(|p| self.rest().starts_with(*p)) {
+                let p: &'static str = p;
                 match (p, self.braces.last_mut()) {
                     ("{", Some(depth)) => *depth += 1,
                     ("}", Some(depth)) => *depth -= 1,

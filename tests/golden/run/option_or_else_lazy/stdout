@@ -1,0 +1,4 @@
+Some(1)
+fallback
+Some(2)
+None

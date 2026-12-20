@@ -1,25 +1,32 @@
-//! Hot reload of a headless shell (SPEC 10.6, ADR 0034), driven through its inspector socket. Each test copies its program into
-//! its own scratch directory and edits the file there. The shell runs in the background and is killed when a test ends, also
-//! when the test fails. Every wait has a timeout.
+//! Hot reload of a headless shell (SPEC 10.6, ADR 0034, ADR 0053), driven through its inspector socket. Each test copies its
+//! program into its own scratch directory and edits the file there. The shell runs in the background and is killed when a
+//! test ends, also when the test fails. Every wait has a timeout.
 //!
 //! The clock is held by `--inspect-socket`: a reload is due 100 ms after an edit on the fake clock, so each test advances the
 //! clock with `time.advance` once the edit is seen (`reload.status` shows it pending).
+//!
+//! Every test runs on both backends (ADR 0049): as `interp::NAME` on `--backend=interp` and as `jit::NAME` on `--backend=jit`.
+
+mod common;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as Json};
 
-const KACHEL: &str = env!("CARGO_BIN_EXE_kachel");
 const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:05Z"}"#;
 
-/// A scratch directory of one test. Its name is short: a Unix socket path has a length limit.
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kr-{}-{name}", std::process::id()));
+/// The example bar of `examples/bar/`: its two files.
+const EXAMPLE_MAIN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/main.kl"));
+const EXAMPLE_BAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/bar.kl"));
+
+/// A scratch directory of one test on one backend. Its name is short: a Unix socket path has a length limit.
+fn scratch(name: &str, backend: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kr-{}-{name}-{backend}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("a scratch directory");
     dir
@@ -27,23 +34,52 @@ fn scratch(name: &str) -> PathBuf {
 
 /// A bar on HEADLESS-1 whose root is `root`, the rest of the program being `body`.
 fn bar(body: &str, root: &str) -> String {
+    bar_in_main(body, "", root)
+}
+
+/// As `bar`, with `statements` (indented lines) before `shell.bar` in `main`.
+fn bar_in_main(body: &str, statements: &str, root: &str) -> String {
     format!(
         r#"import "kachel/shell"
 
 {body}
 pub fn main()
-  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, {root})
+{statements}  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, {root})
 end
 "#
     )
 }
+
+/// The construct of `tests/golden/run/jit_fallback_let_captured`: a polymorphic local that a lambda captures. The JIT
+/// refuses it with W0011, so a program that has it runs on the interpreter (ADR 0059, point 2).
+const REFUSED: &str = "fn refused(): int\n  let pair_id = fn(x) x end\n  let twice = fn() pair_id(1) end\n  twice()\nend\n\n";
+
+/// `main` calls `refused`, so the JIT refuses the program.
+const CALL_REFUSED: &str = "  let n = refused()\n";
 
 /// A bar whose one text is `text`.
 fn text_bar(text: &str) -> String {
     bar(&format!("component Bar()\n  Text {{ text = \"{text}\" }}\nend\n"), "Bar {}")
 }
 
-/// A headless shell of the program in `dir/main.kl`, in the background, with its inspector socket in `dir`. Killed on drop.
+/// A bar whose one text is the seconds of the clock, which the clock updates (as the ticker of the event loop tests does).
+fn seconds_bar() -> String {
+    r#"import "kachel/shell"
+import "std/time"
+
+component Ticker()
+  Text { text = time.format(time.now(1s), "%S") }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Ticker {})
+end
+"#
+    .to_string()
+}
+
+/// A headless shell of the program in `dir/main.kl` on `backend`, in the background, with its inspector socket in `dir`.
+/// Killed on drop.
 struct Shell {
     child: Child,
     socket: PathBuf,
@@ -51,22 +87,29 @@ struct Shell {
 }
 
 impl Shell {
-    fn start(dir: &Path, program: &str) -> Shell {
-        Shell::start_with(dir, program, &[])
+    fn start(dir: &Path, program: &str, backend: &str) -> Shell {
+        Shell::start_with(dir, program, backend, &[])
     }
 
-    /// As `start`, with the extra arguments of `kachel run` (before the path of the program).
-    fn start_with(dir: &Path, program: &str, extra: &[&str]) -> Shell {
+    /// As `start`, with the extra arguments of `kachel run` (before the path of the program). The backend `"default"` passes
+    /// no `--backend` flag, so the default backend runs (the JIT, with the W0011 fallback to the interpreter).
+    fn start_with(dir: &Path, program: &str, backend: &str, extra: &[&str]) -> Shell {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
         let socket = dir.join("s.sock");
-        let child = Command::new(KACHEL)
+        let mut command = common::kachel();
+        command
             .current_dir(dir)
             .args(["run", "--headless", "--inspect-socket"])
             .arg(&socket)
-            .args(["--fake", "time=clock.json"])
+            .args(["--fake", "time=clock.json"]);
+        if backend != "default" {
+            command.arg(common::flag(backend));
+        }
+        let child = command
             .args(extra)
-            .arg("main.kl")
+            // The project is the directory, so that every `.kl` file in it is part of the program (the example bar has two).
+            .arg(".")
             .stdout(Stdio::null())
             .stderr(fs::File::create(dir.join("shell.err")).expect("the stderr file"))
             .spawn()
@@ -149,6 +192,15 @@ impl Shell {
         self.call("tree", json!({}))["surfaces"]["bar-HEADLESS-1"]["frames"].as_u64().expect("the frames of the bar")
     }
 
+    /// The number of W0011 warnings in the stderr of the shell: a generation the JIT refuses prints one (ADR 0059).
+    fn w0011_count(&self) -> usize {
+        fs::read_to_string(self.dir.join("shell.err"))
+            .expect("the stderr of the shell is read")
+            .lines()
+            .filter(|line| line.contains("W0011"))
+            .count()
+    }
+
     /// The texts of the `Text` nodes of the surfaces in the tree, in order.
     fn texts(&self) -> Vec<String> {
         let tree = self.call("tree", json!({}));
@@ -187,10 +239,9 @@ fn rpc(socket: &Path, method: &str, params: Json) -> Result<Json, String> {
     serde_json::from_str(&line).map_err(|e| e.to_string())
 }
 
-#[test]
-fn an_edit_of_a_text_shows_in_the_next_tree() {
-    let dir = scratch("text");
-    let shell = Shell::start(&dir, &text_bar("one"));
+fn an_edit_of_a_text_shows_in_the_next_tree(backend: &str) {
+    let dir = scratch("text", backend);
+    let shell = Shell::start(&dir, &text_bar("one"), backend);
     assert_eq!(shell.texts(), vec!["one".to_string()]);
 
     shell.edit(&text_bar("two"));
@@ -201,19 +252,30 @@ fn an_edit_of_a_text_shows_in_the_next_tree() {
 
 /// A bar with a `Counter` (whose state line is `state`) and a text `label` below it.
 fn counter_bar(label: &str, state: &str) -> String {
-    bar(
-        &format!(
-            "component Counter()\n  {state}\n  Text {{ text = \"counter\" }}\nend\n\n\
-             component Bar()\n  Column {{\n    Counter {{}},\n    Text {{ text = \"{label}\" }},\n  }}\nend\n"
-        ),
-        "Bar {}",
+    state_bar("", state, label)
+}
+
+/// As `counter_bar`, with `top` (imports and declarations) before the components.
+fn state_bar(top: &str, state: &str, label: &str) -> String {
+    bar(&counter_body(top, state, label), "Bar {}")
+}
+
+/// The declarations of `state_bar` (its `bar` is not part of them).
+fn counter_body(top: &str, state: &str, label: &str) -> String {
+    format!(
+        "{top}component Counter()\n  {state}\n  Text {{ text = \"counter\" }}\nend\n\n\
+         component Bar()\n  Column {{\n    Counter {{}},\n    Text {{ text = \"{label}\" }},\n  }}\nend\n"
     )
 }
 
-#[test]
-fn no_reload_keeps_the_running_version() {
-    let dir = scratch("no_reload");
-    let shell = Shell::start_with(&dir, &text_bar("one"), &["--no-reload"]);
+/// A bar like `state_bar` whose program declares `refused` and whose `main` calls it: the JIT refuses the program (W0011).
+fn refused_state_bar(state: &str, label: &str) -> String {
+    bar_in_main(&counter_body(REFUSED, state, label), CALL_REFUSED, "Bar {}")
+}
+
+fn no_reload_keeps_the_running_version(backend: &str) {
+    let dir = scratch("no_reload", backend);
+    let shell = Shell::start_with(&dir, &text_bar("one"), backend, &["--no-reload"]);
 
     shell.edit(&text_bar("two"));
     // The edit is seen by the watch when the loop waits, and a clock advance would run the reload: with `--no-reload` it
@@ -227,10 +289,9 @@ fn no_reload_keeps_the_running_version() {
     assert_eq!(shell.texts(), vec!["one".to_string()], "the running version stays");
 }
 
-#[test]
-fn a_bar_is_reused_across_a_reload() {
-    let dir = scratch("bar_reuse");
-    let shell = Shell::start(&dir, &text_bar("one"));
+fn a_bar_is_reused_across_a_reload(backend: &str) {
+    let dir = scratch("bar_reuse", backend);
+    let shell = Shell::start(&dir, &text_bar("one"), backend);
     let before = shell.frames();
 
     // The new program opens the bar on the same output again: it is the same surface, so its frames go on counting.
@@ -239,10 +300,9 @@ fn a_bar_is_reused_across_a_reload() {
     assert!(shell.frames() > before, "the bar was reopened: its frame count went on from {before}");
 }
 
-#[test]
-fn a_state_survives_an_edit_elsewhere() {
-    let dir = scratch("state_keeps");
-    let shell = Shell::start(&dir, &counter_bar("one", "state count = 0"));
+fn a_state_survives_an_edit_elsewhere(backend: &str) {
+    let dir = scratch("state_keeps", backend);
+    let shell = Shell::start(&dir, &counter_bar("one", "state count = 0"), backend);
     shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
 
     shell.reload_after(&counter_bar("two", "state count = 0"));
@@ -251,10 +311,9 @@ fn a_state_survives_an_edit_elsewhere() {
     assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
 }
 
-#[test]
-fn a_state_is_reset_when_its_type_changes() {
-    let dir = scratch("state_resets");
-    let shell = Shell::start(&dir, &counter_bar("one", "state count = 0"));
+fn a_state_is_reset_when_its_type_changes(backend: &str) {
+    let dir = scratch("state_resets", backend);
+    let shell = Shell::start(&dir, &counter_bar("one", "state count = 0"), backend);
     shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
 
     shell.reload_after(&counter_bar("one", "state count = \"start\""));
@@ -262,10 +321,112 @@ fn a_state_is_reset_when_its_type_changes() {
     assert_eq!(shell.state("Bar/Counter", "count"), json!("start"), "the new type starts from its initializer");
 }
 
-#[test]
-fn an_edit_with_a_type_error_keeps_the_old_tree_and_reports_the_diagnostic() {
-    let dir = scratch("type_error");
-    let shell = Shell::start(&dir, &text_bar("one"));
+/// A bar whose `Matcher` has a state `matcher`, the compiled `pattern` (a `Result`), and shows whether it matches "xaax".
+fn regex_bar(pattern: &str) -> String {
+    bar(
+        &format!(
+            "import \"std/re\"\nimport \"std/result\"\n\n\
+             component Matcher()\n  state matcher = re.compile(\"{pattern}\")\n  \
+             Text {{ text = if result.unwrap_or(result.map(matcher, fn(r: Regex): bool re.is_match(r, \"xaax\") end), false) then \"match\" else \"no match\" end }}\n\
+             end\n\ncomponent Bar()\n  Matcher {{}}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+/// A regex is a value like any other: a `state` that holds one keeps it across a reload, and its initializer is not run
+/// again (ADR 0053, point 3). A regex has no JSON form, so the text shows what it matches.
+fn a_regex_in_state_survives_a_reload(backend: &str) {
+    let dir = scratch("state_regex", backend);
+    let shell = Shell::start(&dir, &regex_bar("a+"), backend);
+    assert_eq!(shell.texts(), vec!["match".to_string()], "the initializer compiled the pattern");
+
+    shell.reload_after(&regex_bar("b+"));
+
+    assert_eq!(shell.texts(), vec!["match".to_string()], "the regex is kept: the new initializer is not run");
+}
+
+/// Records and arrays are carried by value too: the values set in the old generation are the values of the new one.
+fn records_and_arrays_in_state_survive_a_reload(backend: &str) {
+    let dir = scratch("state_records", backend);
+    let state = "state point = {x = 1, y = 2}\n  state items = [1, 2]";
+    let shell = Shell::start(&dir, &state_bar("", state, "one"), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "point", "value": {"x": 5, "y": 6}}));
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "items", "value": [7, 8, 9]}));
+
+    shell.reload_after(&state_bar("", "state point = {x = 0, y = 0}\n  state items = [0]", "two"));
+
+    assert_eq!(shell.state("Bar/Counter", "point"), json!({"x": 5, "y": 6}), "the record is kept");
+    assert_eq!(shell.state("Bar/Counter", "items"), json!([7, 8, 9]), "the array is kept");
+}
+
+/// An enum value is kept while its enum is unchanged, and it is reset when a variant is added or renamed (ADR 0053,
+/// point 3: the fingerprint names the variants).
+fn an_enum_in_state_is_reset_when_its_variants_change(backend: &str) {
+    let dir = scratch("state_enum", backend);
+    let enum_on_off = "enum Mode\n  On\n  Off\nend\n\n";
+    let shell = Shell::start(&dir, &state_bar(enum_on_off, "state mode = On", "one"), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "mode", "value": "Off"}));
+
+    shell.reload_after(&state_bar(enum_on_off, "state mode = On", "two"));
+    assert_eq!(shell.state("Bar/Counter", "mode"), json!("Off"), "the enum is unchanged: the value is kept");
+
+    let enum_added = "enum Mode\n  On\n  Off\n  Auto\nend\n\n";
+    shell.reload_after(&state_bar(enum_added, "state mode = On", "three"));
+    assert_eq!(shell.state("Bar/Counter", "mode"), json!("On"), "a variant was added: the state starts again");
+
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "mode", "value": "Auto"}));
+    let enum_renamed = "enum Mode\n  On\n  Idle\n  Auto\nend\n\n";
+    shell.reload_after(&state_bar(enum_renamed, "state mode = On", "four"));
+    assert_eq!(shell.state("Bar/Counter", "mode"), json!("On"), "a variant was renamed: the state starts again");
+}
+
+/// A closure in state (ADR 0053, points 4 and 7): the interpreter does not carry it, so the new initializer runs; the JIT
+/// carries it with its code, so the closure of the old generation runs until the state is replaced.
+fn a_closure_in_state_is_carried_on_the_jit_only(backend: &str) {
+    let dir = scratch("state_closure", backend);
+    let shell = Shell::start(&dir, &closure_bar("old"), backend);
+    assert_eq!(shell.texts(), vec!["old".to_string()], "the closure is the initializer");
+    shell.reload_after(&closure_bar("new"));
+    let expected = if backend == "jit" { "old" } else { "new" };
+    assert_eq!(shell.texts(), vec![expected.to_string()], "the state of the old generation is kept on the JIT only");
+}
+
+/// A closure in state still runs after a reload that changes only the text elsewhere, on both backends (ADR 0053, point 7).
+fn a_closure_in_state_runs_after_an_edit_elsewhere(backend: &str) {
+    let dir = scratch("closure_elsewhere", backend);
+    let shell = Shell::start(&dir, &greeter_bar("old", "one"), backend);
+    assert_eq!(shell.texts(), vec!["old".to_string(), "one".to_string()]);
+    shell.reload_after(&greeter_bar("old", "two"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts(), vec!["old".to_string(), "two".to_string()], "the closure runs and the edit is shown");
+}
+
+/// A bar whose `Greeter` has a state `greet` (a closure that returns `greeting`) and a text `label` below it.
+fn greeter_bar(greeting: &str, label: &str) -> String {
+    bar(
+        &format!(
+            "component Greeter()\n  state greet = fn(): string \"{greeting}\" end\n  Text {{ text = greet() }}\nend\n\n\
+             component Bar()\n  Column {{\n    Greeter {{}},\n    Text {{ text = \"{label}\" }},\n  }}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+/// A bar whose `Greeter` has a state `greet`, a closure that returns `greeting`, and shows what it returns.
+fn closure_bar(greeting: &str) -> String {
+    bar(
+        &format!(
+            "component Greeter()\n  state greet = fn(): string \"{greeting}\" end\n  Text {{ text = greet() }}\nend\n\n\
+             component Bar()\n  Greeter {{}}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+fn an_edit_with_a_type_error_keeps_the_old_tree_and_reports_the_diagnostic(backend: &str) {
+    let dir = scratch("type_error", backend);
+    let shell = Shell::start(&dir, &text_bar("one"), backend);
 
     // A text is a string: the number is a type error, so nothing is replaced.
     shell.edit(&bar("component Bar()\n  Text { text = 1 }\nend\n", "Bar {}"));
@@ -288,3 +449,188 @@ fn an_edit_with_a_type_error_keeps_the_old_tree_and_reports_the_diagnostic() {
     assert_eq!(status["generation"], 2, "{status}");
     assert_eq!(shell.texts(), vec!["two".to_string()]);
 }
+
+/// The clock goes on across a reload (ADR 0053, point 1): the virtual time reached before the reload is the start of the
+/// next generation, so the seconds shown do not start again at 0.
+fn virtual_time_goes_on_across_a_reload(backend: &str) {
+    let dir = scratch("virtual_time", backend);
+    let shell = Shell::start(&dir, &seconds_bar(), backend);
+    assert_eq!(shell.texts(), vec!["00".to_string()], "the clock starts at its start");
+    shell.call("time.advance", json!({"ms": 3000}));
+    assert_eq!(shell.texts(), vec!["03".to_string()]);
+
+    // A comment is an edit: the program is reloaded, and the reload waits 100 ms of fake time.
+    shell.reload_after(&format!("{}-- an edit\n", seconds_bar()));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts(), vec!["03".to_string()], "the clock of the new generation starts where the old one stopped");
+
+    shell.call("time.advance", json!({"ms": 900}));
+    assert_eq!(shell.texts(), vec!["04".to_string()], "the clock goes on after the reload");
+}
+
+/// The reload time of one file of the example bar (ADR 0053, point 2): `reload.status` gives it in ms, and it is under a
+/// second. The number is printed (run with `--nocapture`).
+fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
+    let dir = scratch("example_bar", backend);
+    fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
+    let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
+    assert_eq!(shell.status()["ms"], Json::Null, "no reload has run yet");
+
+    let edited = EXAMPLE_BAR.replace("\"%H:%M\"", "\"%H:%M:%S\"");
+    assert_ne!(edited, EXAMPLE_BAR, "the example shows the minutes");
+    fs::write(dir.join("bar.kl"), edited).expect("the edit is written");
+    let status = shell.reload();
+
+    let ms = status["ms"].as_u64().unwrap_or_else(|| panic!("the reload has a time: {status}"));
+    println!("reload of examples/bar/bar.kl on {backend}: {ms} ms");
+    assert!(ms < 1000, "the reload took {ms} ms, which is over 1 s: {status}");
+    assert!(
+        shell.texts().iter().any(|text| text.matches(':').count() == 2),
+        "the clock shows seconds now: {:?}",
+        shell.texts()
+    );
+}
+
+/// The JIT keeps its compiled code across reloads (ADR 0053, point 5): `reload.status` gives the instances the reload
+/// compiled. An edit that changes no instance compiles none, and a one-line edit of the sample bar compiles a few. On the
+/// interpreter there is no compilation, so `compiled` stays null. The counts are printed (run with `--nocapture`).
+fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
+    let dir = scratch("compiled", backend);
+    fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
+    let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
+    assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
+    // A comment after the code changes no instance.
+    fs::write(dir.join("bar.kl"), format!("{EXAMPLE_BAR}-- an edit\n")).expect("the edit is written");
+    let status = shell.reload();
+    if backend == "interp" {
+        assert_eq!(status["compiled"], Json::Null, "the interpreter compiles nothing: {status}");
+        return;
+    }
+    let unchanged = status["compiled"].as_u64().unwrap_or_else(|| panic!("the reload has a count: {status}"));
+    println!("reload of examples/bar/bar.kl after a comment on jit: {unchanged} instances compiled");
+    assert_eq!(unchanged, 0, "no instance changed: {status}");
+    let edited = EXAMPLE_BAR.replace("\"%H:%M\"", "\"%H:%M:%S\"");
+    fs::write(dir.join("bar.kl"), edited).expect("the edit is written");
+    let status = shell.reload();
+    let small = status["compiled"].as_u64().unwrap_or_else(|| panic!("the reload has a count: {status}"));
+    println!("reload of examples/bar/bar.kl after a one-line edit on jit: {small} instances compiled");
+    // The first compilation of the bar compiles 45 instances (measured with `--nocapture` at the time of 71-C); a one-line
+    // edit must stay far below that.
+    assert!(small > 0 && small <= 10, "a one-line edit compiles a few instances, not {small}: {status}");
+}
+
+/// The fake niri of the scripted test: one workspace, which a scripted event makes active at 2 s on the fake clock.
+const NIRI_FAKE: &str = r#"{
+  "outputs": {"HEADLESS-1": {"name": "HEADLESS-1", "make": "Acme", "model": "One", "modes": [], "current_mode": null,
+    "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
+    "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}},
+  "workspaces": [{"id": 3, "idx": 1, "name": null, "output": "DP-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null}],
+  "windows": [],
+  "events": [{"after_ms": 2000, "event": {"WorkspacesChanged": {"workspaces": [{"id": 3, "idx": 1, "name": null, "output": "DP-1", "is_urgent": false, "is_active": true, "is_focused": false, "active_window_id": null}]}}}]
+}"#;
+
+/// A bar that shows whether its workspace is active, and that focuses the workspace 500 ms after `main` runs.
+const NIRI_BAR: &str = r#"import "kachel/shell"
+import "kachel/niri"
+import "std/time"
+
+component Bar()
+  Text { text = show(niri.workspaces[0].is_active) }
+end
+
+pub fn main()
+  time.after(500ms, fn()
+    niri.focus_workspace(3)
+  end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The scripted events of the fake niri and its fake log go on across a reload (ADR 0053, point 1): the event due after
+/// the reload arrives in the new generation, and the log keeps the action of the old one.
+fn scripted_niri_events_and_the_fake_log_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("niri_across", backend);
+    fs::write(dir.join("fake.json"), NIRI_FAKE).expect("the fake niri file is written");
+    let shell = Shell::start_with(&dir, NIRI_BAR, backend, &["--fake", "niri=fake.json"]);
+    assert_eq!(shell.texts(), vec!["false".to_string()], "the workspace is not active yet");
+
+    shell.call("time.advance", json!({"ms": 1000}));
+    let before = shell.call("fake.log", json!({"service": "niri"}));
+    assert_eq!(before.as_array().map(Vec::len), Some(1), "the focus of the first generation is logged: {before}");
+
+    shell.reload_after(&format!("{NIRI_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    shell.call("time.advance", json!({"ms": 2500}));
+
+    assert_eq!(shell.texts(), vec!["true".to_string()], "the scripted event that was due after the reload arrived");
+    let after = shell.call("fake.log", json!({"service": "niri"}));
+    assert_eq!(
+        after,
+        json!([
+            {"FocusWorkspace": {"reference": {"Id": 3}}},
+            {"FocusWorkspace": {"reference": {"Id": 3}}}
+        ]),
+        "the log of the first generation goes on with the actions of the second"
+    );
+}
+
+/// A reload from a program the JIT compiles to one it refuses keeps the state: the generation runs on the interpreter, and
+/// its W0011 warning is printed (ADR 0059, point 2). The state of a generation is carried across the engine switch.
+#[test]
+fn a_reload_from_the_jit_to_the_interpreter_keeps_the_state() {
+    let dir = scratch("switch_to_interp", "default");
+    let shell = Shell::start(&dir, &state_bar("", "state count = 0", "one"), "default");
+    assert_eq!(shell.w0011_count(), 0, "the JIT compiles the first generation");
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+
+    shell.reload_after(&refused_state_bar("state count = 0", "two"));
+
+    assert_eq!(shell.texts(), vec!["counter".to_string(), "two".to_string()], "the edit is shown");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept across the switch to the interpreter");
+    assert_eq!(shell.w0011_count(), 1, "the interpreter runs the refused generation");
+}
+
+/// The reverse: a reload from a refused program to one the JIT compiles keeps the state (ADR 0059, point 2).
+#[test]
+fn a_reload_from_the_interpreter_to_the_jit_keeps_the_state() {
+    let dir = scratch("switch_to_jit", "default");
+    let shell = Shell::start(&dir, &refused_state_bar("state count = 0", "one"), "default");
+    assert_eq!(shell.w0011_count(), 1, "the interpreter runs the refused first generation");
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+
+    shell.reload_after(&state_bar("", "state count = 0", "two"));
+
+    assert_eq!(shell.texts(), vec!["counter".to_string(), "two".to_string()], "the edit is shown");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept across the switch to the JIT");
+    assert_eq!(shell.w0011_count(), 1, "the JIT compiles the second generation: no new warning");
+}
+
+/// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
+macro_rules! on_both_backends {
+    ($($test:ident),* $(,)?) => {
+        mod interp {
+            $( #[test] fn $test() { super::$test("interp") } )*
+        }
+        mod jit {
+            $( #[test] fn $test() { super::$test("jit") } )*
+        }
+    };
+}
+
+on_both_backends!(
+    an_edit_of_a_text_shows_in_the_next_tree,
+    no_reload_keeps_the_running_version,
+    a_bar_is_reused_across_a_reload,
+    a_state_survives_an_edit_elsewhere,
+    a_state_is_reset_when_its_type_changes,
+    a_regex_in_state_survives_a_reload,
+    records_and_arrays_in_state_survive_a_reload,
+    an_enum_in_state_is_reset_when_its_variants_change,
+    a_closure_in_state_is_carried_on_the_jit_only,
+    a_closure_in_state_runs_after_an_edit_elsewhere,
+    an_edit_with_a_type_error_keeps_the_old_tree_and_reports_the_diagnostic,
+    virtual_time_goes_on_across_a_reload,
+    a_reload_of_one_file_of_the_example_bar_is_fast,
+    scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
+    a_reload_compiles_only_what_the_edit_changes,
+);

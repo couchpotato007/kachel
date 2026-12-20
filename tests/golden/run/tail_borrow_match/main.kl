@@ -1,0 +1,18 @@
+import "std/map"
+
+-- A tail call to a borrowing function with a temporary argument is an ordinary call (ADR 0054, point 4). Inside a
+-- match arm the scrutinee is a temporary too, and is released when the frame leaves (found by seed 3451 of #68).
+fn lookup(): bool
+  match Some(1)
+    Some(_) => map.get_or(map.new(), "b", false)
+    _ => true
+  end
+end
+
+pub fn main()
+  var i = 0
+  while i < 3 do
+    i += 1
+    print(lookup())
+  end
+end

@@ -9,17 +9,33 @@ use kachel_wayland::WaylandBackend;
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::{analyze, analyze_std, Analysis, Arg};
 use serde::Serialize;
+use std::cell::RefCell;
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+mod bench;
 mod inspect;
+mod leak;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
 
 fn main() -> ExitCode {
+    let code = dispatch();
+    // With `KACHEL_LEAK_CHECK=1` the process must end with no heap object alive (ADR 0054, point 6). The programs' tables
+    // and globals are released by then: each command drops its compiled program before it returns.
+    if std::env::var("KACHEL_LEAK_CHECK").as_deref() == Ok("1") {
+        if let Some(message) = leak::leak_message(kachel_rt::live_objects_total()) {
+            eprintln!("{message}");
+            return ExitCode::from(70);
+        }
+    }
+    code
+}
+
+fn dispatch() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("check") => check(&args[1..]),
@@ -27,6 +43,8 @@ fn main() -> ExitCode {
         Some("render") => render_command(&args[1..]),
         Some("test") => test_command(&args[1..]),
         Some("annotate") => annotate(&args[1..]),
+        Some("dump") => dump_command(&args[1..]),
+        Some("bench") => bench::bench_command(&args[1..]),
         Some("explain") => explain(&args[1..]),
         Some("query") => query_command(&args[1..]),
         Some("inspect") => inspect::inspect_command(&args[1..]),
@@ -123,6 +141,7 @@ fn check(args: &[String]) -> ExitCode {
 /// surfaces of the shell offscreen (ADR 0030); `--snapshot DIR` writes them when the run ends.
 fn run_command(args: &[String]) -> ExitCode {
     let mut json = false;
+    let mut backend = None;
     let mut headless = false;
     let mut snapshot = None;
     let mut inspect_socket = None;
@@ -134,6 +153,9 @@ fn run_command(args: &[String]) -> ExitCode {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" => json = true,
+            "--backend=interp" => backend = Some(Backend::Interp),
+            "--backend=jit" => backend = Some(Backend::Jit),
+            "--backend=both" => backend = Some(Backend::Both),
             "--headless" => headless = true,
             "--no-reload" => reload = false,
             "--snapshot" => match rest.next() {
@@ -160,6 +182,12 @@ fn run_command(args: &[String]) -> ExitCode {
         return usage_error();
     };
     let path = *path;
+    let (backend, fallback) = default_backend(backend);
+    // `both` runs each backend's session with no inspector and no fake log of its own: both would write the same socket
+    // or file (ADR 0040, M3-20 70-C).
+    if backend == Backend::Both && (inspect_socket.is_some() || fake_log.is_some()) {
+        return usage_error();
+    }
 
     let mut report = Report {
         diagnostics: Vec::new(),
@@ -188,11 +216,17 @@ fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // The snapshot directory is kept for `both`, which writes its files only when the two backends agree.
+    let snapshot_dir = snapshot.clone();
     let run = ShellRun {
+        fallback,
         fake_args,
         fake_log,
         headless,
-        snapshot: if headless { snapshot } else { None },
+        snapshot: match (headless, snapshot) {
+            (true, Some(dir)) => Snapshot::Dir(dir),
+            _ => Snapshot::None,
+        },
         inspect,
         json,
         project: path.to_string(),
@@ -209,20 +243,32 @@ fn run_command(args: &[String]) -> ExitCode {
     // A run with a display shows its bars there (ADR 0032); `--headless` renders them offscreen. Without a display a bar is
     // refused with E0016 when the program asks for one.
     let display = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty());
-    let outcome = on_big_stack(move || {
+    // A program without a shell runs `main` alone under `both` (ADR 0040): the flags of a shell run mean nothing for it.
+    let shell_flags = headless || !matches!(run.snapshot, Snapshot::None) || !run.fake_args.is_empty();
+    let outcome = on_stack(render_stack(backend), move || {
         let program = lower(&analysis);
-        program.main?;
+        let main = program.main?;
+        if backend == Backend::Both {
+            if !program.components.is_empty() {
+                return Some(run_shell_both(&run.project, &run.fake_args, run.json));
+            }
+            if shell_flags {
+                let message = "`--backend=both` runs a program without a shell alone: `--headless`, `--snapshot` and `--fake` need a shell".to_string();
+                return Some(RunEnd::Driver(Box::new(driver_error("E0010", message, &run.project))));
+            }
+            return Some(run_main_both(&program, main, &run.project, run.json));
+        }
         let stdout = std::io::stdout();
         let mut out = BufWriter::new(stdout.lock());
         let end = if headless {
-            run_shell(program, &mut out, &run, Headless::default())
+            run_shell(program, &mut out, &run, Headless::default(), backend)
         } else if display {
             match WaylandBackend::connect() {
-                Ok(backend) => run_shell(program, &mut out, &run, backend),
+                Ok(shell_backend) => run_shell(program, &mut out, &run, shell_backend, backend),
                 Err(message) => RunEnd::Display(message),
             }
         } else {
-            run_shell(program, &mut out, &run, NoDisplay)
+            run_shell(program, &mut out, &run, NoDisplay, backend)
         };
         let _ = out.flush();
         Some(end)
@@ -272,12 +318,377 @@ fn run_command(args: &[String]) -> ExitCode {
             print_report(&report, json);
             ExitCode::from(1)
         }
+        Some(RunEnd::Compared(Compared::Same(captured, files))) => {
+            write_captured(&captured);
+            match snapshot_dir.as_deref().map_or(Ok(()), |dir| write_files(&files, dir)) {
+                Ok(()) => ExitCode::from(captured.exit),
+                Err(message) => {
+                    report.diagnostics.push(driver_error("E0010", message, path));
+                    print_report(&report, json);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        Some(RunEnd::Compared(Compared::Differ(mismatch))) => {
+            print_mismatch(&mismatch, report.files_checked, json);
+            ExitCode::from(1)
+        }
     };
     if earlier.is_empty() {
         code
     } else {
         ExitCode::from(101)
     }
+}
+
+/// The execution backend (ADR 0035): the interpreter (the oracle, not documented for users), the JIT, or both, compared
+/// (ADR 0040).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    Interp,
+    Jit,
+    Both,
+}
+
+/// The backend of a command and whether it may fall back to the interpreter: with no `--backend` flag the JIT runs, and a
+/// construct it refuses runs on the interpreter with the warning W0011 (ADR 0059, point 2). A flag keeps E0017.
+fn default_backend(flag: Option<Backend>) -> (Backend, bool) {
+    match flag {
+        Some(backend) => (backend, false),
+        None => (Backend::Jit, true),
+    }
+}
+
+/// The warning W0011 of a run that falls back to the interpreter (ADR 0059, point 2): the construct the JIT refused, at its
+/// location. It goes to stderr, as text or as a JSON line with `--json`, so that the stdout of the program stays as it is.
+fn fallback_warning(error: kachel_jit::JitError, json: bool) {
+    let kachel_jit::JitError::Unsupported { what, file, span } = error else {
+        unreachable!("only an unsupported construct falls back")
+    };
+    let report = Report {
+        diagnostics: vec![Diagnostic {
+            code: "W0011".into(),
+            severity: Severity::Warning,
+            message: format!("the JIT does not compile {what} yet; this run uses the interpreter"),
+            file,
+            span,
+            labels: vec![],
+            notes: vec![],
+            fixes: vec![],
+        }],
+        files_checked: 0,
+    };
+    if json {
+        eprintln!("{}", report_to_json(&report));
+    } else {
+        eprint!("{}", report_to_text(&report));
+    }
+}
+
+/// The diagnostic E0017 for a construct the JIT does not compile yet (the location is the construct).
+fn jit_unsupported(error: kachel_jit::JitError) -> Diagnostic {
+    let kachel_jit::JitError::Unsupported { what, file, span } = error else {
+        unreachable!("only an unsupported construct is reported as E0017")
+    };
+    Diagnostic {
+        code: "E0017".into(),
+        severity: Severity::Error,
+        message: format!("{what} is not yet supported by the JIT; `--backend=interp` runs the program"),
+        file,
+        span,
+        labels: vec![],
+        notes: vec![],
+        fixes: vec![],
+    }
+}
+
+/// The outcome of `--backend=both` (ADR 0040): the interpreter's run and its snapshot files when the two backends agree,
+/// or the mismatch.
+enum Compared {
+    Same(Captured, Vec<SnapshotFile>),
+    Differ(Box<Mismatch>),
+}
+
+/// What one backend did with a run (ADR 0040): its stdout, the text it wrote to stderr (a panic), and its exit code.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+struct Captured {
+    stdout: String,
+    stderr: String,
+    #[serde(serialize_with = "exit_as_text")]
+    exit: u8,
+}
+
+/// The exit code as text in the JSON of a mismatch, as the first difference names it.
+fn exit_as_text<S: serde::Serializer>(code: &u8, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&code.to_string())
+}
+
+/// The first place where two runs differ (ADR 0040): the stream (`stdout`, `stderr`, `exit`, or `test`), its 1-based
+/// line, and the line on each side (`None` where a side has no such line).
+#[derive(Clone, PartialEq, Eq, Serialize)]
+struct Difference {
+    stream: &'static str,
+    line: usize,
+    interp: Option<String>,
+    jit: Option<String>,
+}
+
+/// A mismatch of `--backend=both` (ADR 0040): the E0018 diagnostic, the first difference, and what each backend did.
+struct Mismatch {
+    diagnostic: Diagnostic,
+    difference: Difference,
+    interp: Captured,
+    jit: Captured,
+}
+
+impl Mismatch {
+    fn new(message: String, file: &str, span: Span, difference: Difference, interp: Captured, jit: Captured) -> Mismatch {
+        let shown = |line: &Option<String>| line.clone().unwrap_or_else(|| "<no line>".to_string());
+        let diagnostic = Diagnostic {
+            code: "E0018".into(),
+            severity: Severity::Error,
+            message,
+            file: file.into(),
+            span,
+            labels: vec![],
+            notes: vec![
+                format!("interp: {}", shown(&difference.interp)),
+                format!("jit: {}", shown(&difference.jit)),
+            ],
+            fixes: vec![],
+        };
+        Mismatch {
+            diagnostic,
+            difference,
+            interp,
+            jit,
+        }
+    }
+}
+
+/// The JSON of a mismatch (ADR 0040): the diagnostic object of E0018, with both sides and the first difference.
+#[derive(Serialize)]
+struct MismatchOut<'a> {
+    diagnostics: Vec<MismatchDiagnostic<'a>>,
+    files_checked: usize,
+}
+
+#[derive(Serialize)]
+struct MismatchDiagnostic<'a> {
+    #[serde(flatten)]
+    diagnostic: &'a Diagnostic,
+    interp: &'a Captured,
+    jit: &'a Captured,
+    first_difference: &'a Difference,
+}
+
+/// Prints a mismatch: the E0018 diagnostic on stderr for people, or as one JSON line on stdout.
+fn print_mismatch(mismatch: &Mismatch, files_checked: usize, json: bool) {
+    if json {
+        let out = MismatchOut {
+            diagnostics: vec![MismatchDiagnostic {
+                diagnostic: &mismatch.diagnostic,
+                interp: &mismatch.interp,
+                jit: &mismatch.jit,
+                first_difference: &mismatch.difference,
+            }],
+            files_checked,
+        };
+        println!("{}", to_json_line(&out));
+    } else {
+        let report = Report {
+            diagnostics: vec![mismatch.diagnostic.clone()],
+            files_checked,
+        };
+        eprint!("{}", report_to_text(&report));
+    }
+}
+
+/// The first difference between two runs (ADR 0040): stdout, then stderr, then the exit code. `None` if they agree.
+fn first_difference(interp: &Captured, jit: &Captured) -> Option<Difference> {
+    if interp == jit {
+        return None;
+    }
+    text_difference("stdout", &interp.stdout, &jit.stdout)
+        .or_else(|| text_difference("stderr", &interp.stderr, &jit.stderr))
+        .or_else(|| exit_difference(interp.exit, jit.exit))
+}
+
+/// The first line where two texts differ, named `stream` (`None` if they are the same).
+fn text_difference(stream: &'static str, interp: &str, jit: &str) -> Option<Difference> {
+    if interp == jit {
+        return None;
+    }
+    let interp_lines: Vec<&str> = interp.split('\n').collect();
+    let jit_lines: Vec<&str> = jit.split('\n').collect();
+    // The texts differ and `split` joins back to the text, so some line differs.
+    let index = (0..interp_lines.len().max(jit_lines.len()))
+        .find(|&i| interp_lines.get(i) != jit_lines.get(i))
+        .unwrap_or(0);
+    Some(Difference {
+        stream,
+        line: index + 1,
+        interp: interp_lines.get(index).map(|line| line.to_string()),
+        jit: jit_lines.get(index).map(|line| line.to_string()),
+    })
+}
+
+/// The difference of two exit codes (`None` if they are the same), named `exit` and on line 1.
+fn exit_difference(interp: u8, jit: u8) -> Option<Difference> {
+    (interp != jit).then(|| Difference {
+        stream: "exit",
+        line: 1,
+        interp: Some(interp.to_string()),
+        jit: Some(jit.to_string()),
+    })
+}
+
+/// Runs `main` on both backends, each with its output captured, and compares them (ADR 0040). The program is compiled
+/// first: a construct the JIT refuses is E0017, as with `--backend=jit`, and nothing runs.
+fn run_main_both(program: &Program, main: FnId, file: &str, json: bool) -> RunEnd {
+    let mono = kachel_ir::monomorphize(program, &[main]);
+    let compiled = match kachel_jit::Compiled::compile(&mono) {
+        Ok(compiled) => compiled,
+        Err(unsupported) => return RunEnd::Driver(Box::new(jit_unsupported(unsupported))),
+    };
+    let interp = capture(json, |out| run(program, main, out));
+    let jit = capture(json, |out| compiled.run(main, out));
+    RunEnd::Compared(match first_difference(&interp, &jit) {
+        None => Compared::Same(interp, Vec::new()),
+        Some(difference) => Compared::Differ(Box::new(mismatch_of(file, difference, interp, jit))),
+    })
+}
+
+/// The E0018 mismatch of two backends that differ at `difference` (ADR 0040).
+fn mismatch_of(file: &str, difference: Difference, interp: Captured, jit: Captured) -> Mismatch {
+    let message = format!("the interpreter and the JIT differ on {} at line {}", difference.stream, difference.line);
+    Mismatch::new(message, file, span_of("", 0..0), difference, interp, jit)
+}
+
+/// The first snapshot file where two headless runs differ (ADR 0040): the position of the file in the snapshot is the line,
+/// and the sides name the files. `None` if the snapshots agree.
+fn snapshot_difference(interp: &[SnapshotFile], jit: &[SnapshotFile]) -> Option<Difference> {
+    if interp == jit {
+        return None;
+    }
+    let index = (0..interp.len().max(jit.len()))
+        .find(|&i| interp.get(i) != jit.get(i))
+        .unwrap_or(0);
+    Some(Difference {
+        stream: "snapshot",
+        line: index + 1,
+        interp: interp.get(index).map(|file| file.name.clone()),
+        jit: jit.get(index).map(|file| file.name.clone()),
+    })
+}
+
+/// One backend's run of a shell program under `both`: what it captured, and its snapshot files.
+struct Side {
+    captured: Captured,
+    files: Vec<SnapshotFile>,
+}
+
+/// Runs a shell program on both backends (ADR 0040, M3-20 70-C). Each backend runs on its own thread with its stack, in its
+/// own session and event loop: headless, with no inspector and no reload. The JIT goes first, so a construct it refuses
+/// (E0017) is reported before the interpreter runs anything. The runs are compared: stdout, stderr, exit code, then the
+/// snapshot files, which the caller writes only when the backends agree.
+fn run_shell_both(path: &str, fake_args: &[String], json: bool) -> RunEnd {
+    let jit = match shell_side(path, fake_args, json, Backend::Jit) {
+        Ok(side) => side,
+        Err(end) => return end,
+    };
+    let interp = match shell_side(path, fake_args, json, Backend::Interp) {
+        Ok(side) => side,
+        Err(end) => return end,
+    };
+    match first_difference(&interp.captured, &jit.captured).or_else(|| snapshot_difference(&interp.files, &jit.files)) {
+        None => RunEnd::Compared(Compared::Same(interp.captured, interp.files)),
+        Some(difference) => RunEnd::Compared(Compared::Differ(Box::new(mismatch_of(path, difference, interp.captured, jit.captured)))),
+    }
+}
+
+/// One backend's run of a shell program for `run_shell_both`. A run that does not end with a result of the program (a driver
+/// error such as E0017) is `Err` with that outcome, which is reported as it is.
+fn shell_side(path: &str, fake_args: &[String], json: bool, backend: Backend) -> Result<Side, RunEnd> {
+    let run = ShellRun {
+        fallback: false,
+        fake_args: fake_args.to_vec(),
+        fake_log: None,
+        headless: true,
+        snapshot: Snapshot::Memory(RefCell::new(Vec::new())),
+        inspect: None,
+        json,
+        project: path.to_string(),
+        reload: false,
+    };
+    let path = path.to_string();
+    on_stack(render_stack(backend), move || {
+        let program = lower_path(&path).map_err(RunEnd::Driver)?;
+        let mut out = Vec::new();
+        let end = run_shell(program, &mut out, &run, Headless::default(), backend);
+        let captured = shell_captured(end, out, json)?;
+        Ok(Side {
+            captured,
+            files: run.taken_snapshot(),
+        })
+    })
+}
+
+/// The lowered program of the file or directory at `path`, which was checked already (its diagnostics are not repeated).
+fn lower_path(path: &str) -> Result<Program, Box<Diagnostic>> {
+    let mut report = Report {
+        diagnostics: Vec::new(),
+        files_checked: 0,
+    };
+    let args = arguments(&[path], &mut report);
+    let analysis = analyze(&args).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
+    Ok(lower(&analysis))
+}
+
+/// What one backend captured of a shell run, as `Captured`: the callback panics as `kachel run` writes them, with its exit
+/// code. An end that is not a result of the program (a driver error, a snapshot that could not be taken) is `Err`.
+fn shell_captured(end: RunEnd, out: Vec<u8>, json: bool) -> Result<Captured, RunEnd> {
+    let (stderr, exit) = match end {
+        RunEnd::Done(panics, refused) => {
+            let exit = if !panics.is_empty() {
+                101
+            } else if refused > 0 {
+                1
+            } else {
+                0
+            };
+            (panics.iter().map(|panic| panic_text(panic, json)).collect(), exit)
+        }
+        RunEnd::Panic(panic) => (panic_text(&panic, json), 101),
+        other => return Err(other),
+    };
+    Ok(Captured {
+        stdout: String::from_utf8_lossy(&out).into_owned(),
+        stderr,
+        exit,
+    })
+}
+
+/// Runs one backend with its output captured: its stdout, its panic as `kachel run` writes it, and its exit code (101
+/// for a panic, as `kachel run` exits).
+fn capture(json: bool, run_once: impl FnOnce(&mut Vec<u8>) -> Result<(), Panic>) -> Captured {
+    let mut out = Vec::new();
+    let (stderr, exit) = match run_once(&mut out) {
+        Ok(()) => (String::new(), 0),
+        Err(panic) => (panic_text(&panic, json), 101),
+    };
+    Captured {
+        stdout: String::from_utf8_lossy(&out).into_owned(),
+        stderr,
+        exit,
+    }
+}
+
+/// Writes what the interpreter did when the backends agreed: its stdout and its stderr, once.
+fn write_captured(captured: &Captured) {
+    let _ = std::io::stdout().write_all(captured.stdout.as_bytes());
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().write_all(captured.stderr.as_bytes());
 }
 
 /// How a run ended: its callback panics and the number of bars the backend refused, a panic of `main`, a snapshot that
@@ -291,6 +702,8 @@ enum RunEnd {
     Driver(Box<Diagnostic>),
     /// The callback panics of earlier generations of a reloaded run, with how the last generation ended (ADR 0034).
     Earlier(Vec<Panic>, Box<RunEnd>),
+    /// The program ran on both backends (ADR 0040): the interpreter's run when they agree, or the mismatch.
+    Compared(Compared),
 }
 
 /// Keeps the callback panics of earlier generations when the last one ends otherwise (a panic of `main`, a display that
@@ -309,7 +722,7 @@ struct ShellRun {
     fake_args: Vec<String>,
     fake_log: Option<String>,
     headless: bool,
-    snapshot: Option<String>,
+    snapshot: Snapshot,
     /// The socket of the inspector, and whether it was asked for with `--inspect-socket` (which holds the fake clock).
     inspect: Option<(PathBuf, bool)>,
     json: bool,
@@ -317,6 +730,26 @@ struct ShellRun {
     project: String,
     /// Whether the project is watched and reloaded when it changes (`--no-reload` turns it off).
     reload: bool,
+    /// Whether a generation that the JIT refuses runs on the interpreter with W0011 (no `--backend` was given, ADR 0059).
+    fallback: bool,
+}
+
+/// Where a headless run keeps its snapshot (ADR 0030): in a directory, or in memory, which `both` compares before it writes
+/// any file (ADR 0040).
+enum Snapshot {
+    None,
+    Dir(String),
+    Memory(RefCell<Vec<SnapshotFile>>),
+}
+
+impl ShellRun {
+    /// The snapshot files a `both` run took in memory (none for a run that writes its snapshot to a directory).
+    fn taken_snapshot(&self) -> Vec<SnapshotFile> {
+        match &self.snapshot {
+            Snapshot::Memory(files) => files.take(),
+            Snapshot::None | Snapshot::Dir(_) => Vec::new(),
+        }
+    }
 }
 
 /// The fakes of a run: its clock (ADR 0025) and its fake niri service (ADR 0027). A headless run without niri has one
@@ -372,16 +805,23 @@ fn reload_check(path: String) -> Check {
 }
 
 /// Runs the program on a shell whose surfaces are presented on `backend` (SPEC 10.4, ADR 0030, ADR 0032). A reload (ADR 0034)
-/// starts a new generation of the program on the same backend, with what the last one kept.
-fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &ShellRun, backend: B) -> RunEnd {
+/// starts a new generation of the program on the same backend, with what the last one kept, and its fakes: the fakes are
+/// built once for the run, and the next generation takes them from the last one (ADR 0053, point 1).
+fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &ShellRun, backend: B, engine: Backend) -> RunEnd {
+    let mut fakes = match fakes_of(run) {
+        Ok(fakes) => fakes,
+        Err(diagnostic) => return RunEnd::Driver(diagnostic),
+    };
     let mut program = program;
     let mut backend = backend;
     let mut carry = None;
     let mut panics = Vec::new();
     let mut refused = 0;
+    // The compiled code lives across the generations (ADR 0053, point 5): a reload compiles only what the cache lacks.
+    let mut cache = kachel_jit::JitCache::default();
     loop {
         let main = program.main.expect("a checked program has a main");
-        match run_generation(&program, main, out, run, carry.take(), backend) {
+        match run_generation(&program, main, out, run, carry.take(), fakes, backend, engine, &mut cache) {
             Generation::Done(RunEnd::Done(last, count)) => {
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
@@ -391,6 +831,7 @@ fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &She
                 program: next,
                 backend: next_backend,
                 carry: next_carry,
+                fakes: next_fakes,
                 panics: done,
                 refused: count,
             } => {
@@ -399,19 +840,21 @@ fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &She
                 program = next;
                 backend = next_backend;
                 carry = Some(next_carry);
+                fakes = *next_fakes;
             }
         }
     }
 }
 
 /// What a generation of the program ended with: the run is over, or the project was reloaded and the next generation runs
-/// the new program on the same backend, with what this one kept.
+/// the new program on the same backend, with what this one kept and its fakes.
 enum Generation<B> {
     Done(RunEnd),
     Reloaded {
         program: Program,
         backend: B,
         carry: Carry,
+        fakes: Box<Fakes>,
         panics: Vec<Panic>,
         refused: usize,
     },
@@ -419,24 +862,60 @@ enum Generation<B> {
 
 /// Runs one generation of the program: its runtime and shell, from `main` until the loop ends or the project is reloaded.
 /// The runtime of the old generation is dropped before the new one starts, so its timers and processes end first (ADR 0034).
+/// The fakes are the run's, as the last generation leaves them (ADR 0053, point 1).
+#[allow(clippy::too_many_arguments)]
 fn run_generation<B: SurfaceBackend>(
     program: &Program,
     main: FnId,
     out: &mut dyn Write,
     run: &ShellRun,
     carry: Option<Carry>,
+    fakes: Fakes,
     backend: B,
+    engine: Backend,
+    cache: &mut kachel_jit::JitCache,
 ) -> Generation<B> {
-    let fakes = match fakes_of(run) {
-        Ok(fakes) => fakes,
-        Err(diagnostic) => return Generation::Done(RunEnd::Driver(diagnostic)),
+    // The code of the session runs on the engine of `--backend` (ADR 0049): the JIT compiles `main` and the components,
+    // which are the entries of the session (its event handlers are closures of these functions).
+    // A generation the JIT refuses runs on the interpreter when the run may fall back (ADR 0059, point 2). The next generation
+    // decides again, so a reload that removes the construct goes back to the JIT.
+    let mut compiled_count = None;
+    let compiled = match engine {
+        Backend::Jit => {
+            let entries: Vec<FnId> = std::iter::once(main).chain(component_entries(program)).collect();
+            let mono = kachel_ir::monomorphize(program, &entries);
+            match kachel_jit::Compiled::compile_session_with(&mono, cache) {
+                Ok(compiled) => Some(compiled),
+                Err(unsupported) if run.fallback => {
+                    fallback_warning(unsupported, run.json);
+                    None
+                }
+                Err(unsupported) => return Generation::Done(RunEnd::Driver(Box::new(jit_unsupported(unsupported)))),
+            }
+        }
+        Backend::Interp | Backend::Both => None,
     };
-    let mut runtime = match Runtime::with_niri(program, out, fakes.clock, fakes.niri) {
+    let runtime = match compiled {
+        Some(compiled) => {
+            compiled_count = Some(compiled.compiled_instances());
+            Runtime::with_evaluator(program, fakes.clock, fakes.niri, move |state| {
+                Box::new(kachel_jit::JitEvaluator::new(compiled, program, out, state))
+            })
+        }
+        None => Runtime::with_niri(program, out, fakes.clock, fakes.niri),
+    };
+    let mut runtime = match runtime {
         Ok(runtime) => runtime,
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     let mut shell = Shell::new(&mut runtime, program, backend);
-    if let Some(carry) = carry {
+    if compiled_count.is_some() {
+        // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this thread.
+        shell.after_main_starts(kachel_ir::release_startup_memory);
+    }
+    if let Some(mut carry) = carry {
+        // The instances this reload compiled (`reload.status`, "compiled"): None on the interpreter.
+        carry.compiled = compiled_count;
         shell.resume(carry);
     }
     if let Some((path, explicit)) = run.inspect.clone() {
@@ -454,18 +933,23 @@ fn run_generation<B: SurfaceBackend>(
     if let Some(next) = shell.take_reloaded() {
         let refused = shell.refused();
         let (backend, carry) = shell.into_parts();
+        let (clock, niri) = runtime.take_fakes();
         return Generation::Reloaded {
             program: next,
             backend,
             carry,
+            fakes: Box::new(Fakes { clock, niri }),
             panics,
             refused,
         };
     }
-    if let Some(dir) = run.snapshot.as_deref() {
-        if let Err(message) = write_snapshot(&shell.surfaces(), dir) {
-            return Generation::Done(RunEnd::Snapshot(message));
-        }
+    let snapshot = match &run.snapshot {
+        Snapshot::None => Ok(()),
+        Snapshot::Dir(dir) => snapshot_files(&shell.surfaces()).and_then(|files| write_files(&files, dir)),
+        Snapshot::Memory(kept) => snapshot_files(&shell.surfaces()).map(|files| kept.replace(files)).map(drop),
+    };
+    if let Err(message) = snapshot {
+        return Generation::Done(RunEnd::Snapshot(message));
     }
     Generation::Done(RunEnd::Done(panics, shell.refused()))
 }
@@ -492,20 +976,41 @@ fn inspect_socket_of(given: Option<&str>, file: &str) -> Result<Option<(PathBuf,
     }
 }
 
-/// Writes each open surface to `DIR/bar-OUTPUT.png` (the frame) and `DIR/bar-OUTPUT.json` (the scene, with `frames`), pretty
-/// printed. The directory is created if it does not exist.
-fn write_snapshot(surfaces: &[SurfaceView<'_>], dir: &str) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("cannot create the snapshot directory {dir}: {e}"))?;
+/// One file of a snapshot (ADR 0030): its name in the snapshot directory and its bytes.
+#[derive(PartialEq, Eq)]
+struct SnapshotFile {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+/// The snapshot of the open surfaces (ADR 0030): for each, `bar-OUTPUT.png` (the frame) and `bar-OUTPUT.json` (the scene,
+/// pretty printed).
+fn snapshot_files(surfaces: &[SurfaceView<'_>]) -> Result<Vec<SnapshotFile>, String> {
+    let mut files = Vec::new();
     for surface in surfaces {
         let png = surface
             .frame
             .encode_png()
             .map_err(|e| format!("cannot encode the frame of {}: {e}", surface.output))?;
-        let png_path = Path::new(dir).join(format!("bar-{}.png", surface.output));
-        fs::write(&png_path, png).map_err(|e| format!("cannot write {}: {e}", png_path.display()))?;
-        let json_path = Path::new(dir).join(format!("bar-{}.json", surface.output));
+        files.push(SnapshotFile {
+            name: format!("bar-{}.png", surface.output),
+            bytes: png,
+        });
         let text = serde_json::to_string_pretty(&surface.scene).expect("a scene is JSON");
-        fs::write(&json_path, format!("{text}\n")).map_err(|e| format!("cannot write {}: {e}", json_path.display()))?;
+        files.push(SnapshotFile {
+            name: format!("bar-{}.json", surface.output),
+            bytes: format!("{text}\n").into_bytes(),
+        });
+    }
+    Ok(files)
+}
+
+/// Writes the files of a snapshot into `dir`, which is created if it does not exist.
+fn write_files(files: &[SnapshotFile], dir: &str) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create the snapshot directory {dir}: {e}"))?;
+    for file in files {
+        let path = Path::new(dir).join(&file.name);
+        fs::write(&path, &file.bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     Ok(())
 }
@@ -518,6 +1023,7 @@ fn headless_outputs() -> FakeNiri {
     FakeNiri {
         file: parse_fake_niri(OUTPUTS).expect("the built-in outputs are a fake niri file"),
         log: None,
+        recorded: Vec::new(),
     }
 }
 
@@ -548,7 +1054,11 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
                 let text = std::fs::read_to_string(file)
                     .map_err(|e| Box::new(driver_error("E0513", format!("cannot read the fake niri file: {e}"), file)))?;
                 let parsed = kachel_ir::parse_fake_niri(&text).map_err(|message| Box::new(driver_error("E0513", message, file)))?;
-                niri = Some(FakeNiri { file: parsed, log: None });
+                niri = Some(FakeNiri {
+                    file: parsed,
+                    log: None,
+                    recorded: Vec::new(),
+                });
             }
             _ => return Err(Box::new(driver_error("E0010", format!("there is no fake for the service `{service}`"), file))),
         }
@@ -577,11 +1087,15 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
     Ok(Fakes { clock, niri })
 }
 
-/// `kachel render PATH --component Name [--props JSON] --size WxH --out x.png [--scale N] [--background COLOR] [--json]`
+/// `kachel render PATH --component Name [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH
+/// --out x.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]`
 /// (SPEC 11.2, ADR 0022): analyses the project like `run`, renders the component `Name` of its root package headless,
 /// writes the PNG to `x.png` and the scene JSON to `x.json`. `--props` defaults to `{}`, `--background` to `#000000`.
+/// `--backend` picks the evaluator of the runtime (ADR 0049, default `interp`); `both` renders on each and compares them
+/// (ADR 0040). The render runs on one thread, whose stack depends on the backend (`render_stack`).
 fn render_command(args: &[String]) -> ExitCode {
     let mut json = false;
+    let mut backend = None;
     let mut paths = Vec::new();
     let mut component = None;
     let mut props = "{}".to_string();
@@ -598,6 +1112,9 @@ fn render_command(args: &[String]) -> ExitCode {
         let mut value = || rest.next().cloned();
         match arg.as_str() {
             "--json" => json = true,
+            "--backend=interp" => backend = Some(Backend::Interp),
+            "--backend=jit" => backend = Some(Backend::Jit),
+            "--backend=both" => backend = Some(Backend::Both),
             "--component" => match value() {
                 Some(name) => component = Some(name),
                 None => return usage_error(),
@@ -651,6 +1168,7 @@ fn render_command(args: &[String]) -> ExitCode {
         diagnostics: Vec::new(),
         files_checked: 0,
     };
+    let (backend, fallback) = default_backend(backend);
     let mut analysis = match analyse(&[path.as_str()], &mut report) {
         Ok(analysis) => analysis,
         Err(code) => return code,
@@ -662,52 +1180,49 @@ fn render_command(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    let fakes = match fake_options(&fakes, fake_log.as_deref(), advance) {
-        Ok(fakes) => fakes,
-        Err(diagnostic) => {
-            report.diagnostics.push(*diagnostic);
-            print_report(&report, json);
-            return ExitCode::from(1);
-        }
+    let advance_run = advance.is_some();
+    let request = RenderRequest {
+        path,
+        component,
+        props,
+        states,
+        size,
+        out,
+        scale,
+        background,
+        fakes,
+        fake_log,
+        advance,
+        run: advance_run,
     };
-    if size.0 == 0 || size.1 == 0 {
-        let message = format!("`--size` needs two positive numbers, found {}x{}", size.0, size.1);
-        report.diagnostics.push(driver_error("E0010", message, &path));
-        print_report(&report, json);
-        return ExitCode::from(1);
-    }
-    let run = advance.is_some();
-    let target = path.clone();
-    let outcome = on_big_stack(move || {
-        render_outcome(&analysis, &target, &component, &props, &states, (size, scale, background), fakes, run)
-    });
-    match outcome {
-        RenderOutcome::Driver(diagnostics) => {
-            report.diagnostics.extend(diagnostics);
-            print_report(&report, json);
-            ExitCode::from(1)
-        }
-        RenderOutcome::Panic(panic) => {
-            print_panic(&panic, json);
-            ExitCode::from(101)
-        }
-        RenderOutcome::Rendered(rendered) => {
-            // A component that panicked is an error node in the output; the panic is still reported (ADR 0023).
-            for panic in &rendered.panics {
-                print_panic(panic, json);
-            }
-            let scene_path = std::path::Path::new(&out).with_extension("json");
-            let scene_text = serde_json::to_string_pretty(&rendered.scene).expect("the scene is JSON") + "\n";
-            let written = std::fs::write(&out, &rendered.png).and_then(|_| std::fs::write(&scene_path, scene_text));
-            match written {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("kachel: {e}");
-                    ExitCode::from(1)
-                }
-            }
-        }
-    }
+    on_stack(render_stack(backend), move || render_run(analysis, request, backend, fallback, json, report))
+}
+
+/// Runs `f` on a thread with a stack of `size` bytes and returns its result. A panic of the thread (a bug) is passed on.
+fn on_stack<T: Send + 'static>(size: usize, f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(size)
+        .spawn(f)
+        .expect("the render thread starts")
+        .join()
+        .unwrap_or_else(|e| std::panic::resume_unwind(e))
+}
+
+/// What `render_command` asks of a render: the paths and values of its flags.
+struct RenderRequest {
+    path: String,
+    component: String,
+    props: String,
+    states: Vec<kachel_ui::StateInput>,
+    size: (u32, u32),
+    out: String,
+    scale: f32,
+    background: [u8; 4],
+    fakes: Vec<String>,
+    fake_log: Option<String>,
+    advance: Option<i64>,
+    /// Whether the event loop runs before the snapshot (`--advance`).
+    run: bool,
 }
 
 /// A `--state PATH.NAME=JSON` value: the path of the instance (its component, then `/` and the child names), the name of
@@ -725,53 +1240,312 @@ fn parse_state(text: &str) -> Option<kachel_ui::StateInput> {
     })
 }
 
-/// What `render_command` needs from the thread that renders.
+/// The entries of the JIT for a render: the body of every component and the defaults of its props, which a session calls
+/// (ADR 0049).
+fn component_entries(program: &Program) -> Vec<FnId> {
+    program
+        .components
+        .iter()
+        .flat_map(|c| std::iter::once(c.function).chain(c.props.iter().filter_map(|p| p.default)))
+        .collect()
+}
+
+/// The errors that stop a render before any backend runs: the fake options, the size, the component and the props.
+fn prepare(analysis: &Analysis, program: &Program, request: &RenderRequest) -> Result<(), Box<Diagnostic>> {
+    fake_options(&request.fakes, request.fake_log.as_deref(), request.advance)?;
+    if request.size.0 == 0 || request.size.1 == 0 {
+        let message = format!("`--size` needs two positive numbers, found {}x{}", request.size.0, request.size.1);
+        return Err(Box::new(driver_error("E0010", message, &request.path)));
+    }
+    let component = component_of(analysis, program, request)?;
+    kachel_ir::decode_props(program, component, &request.props)
+        .map(|_| ())
+        .map_err(|message| Box::new(driver_error("E0006", message, &request.path)))
+}
+
+/// The component of the request, in the root package (E0007).
+fn component_of<'p>(analysis: &Analysis, program: &'p Program, request: &RenderRequest) -> Result<&'p kachel_ir::Component, Box<Diagnostic>> {
+    let root = analysis.root.map(|r| &analysis.packages[r]);
+    let function = root.and_then(|pkg| find_component(pkg, &request.component));
+    function.and_then(|f| program.components.iter().find(|c| c.function == f)).ok_or_else(|| {
+        Box::new(driver_error("E0007", format!("no component `{}` in the root package", request.component), &request.path))
+    })
+}
+
+/// Renders on the thread of the program (`on_stack`), with the backends `backend` asks for. The errors of the driver come
+/// first, then a construct the JIT refuses (E0017): nothing runs before both are clear. `both` runs the interpreter and the
+/// JIT and compares what each showed (E0018, ADR 0040); the interpreter's output is shown when they agree.
+fn render_run(analysis: Analysis, request: RenderRequest, backend: Backend, fallback: bool, json: bool, mut report: Report) -> ExitCode {
+    let program = lower(&analysis);
+    if let Err(diagnostic) = prepare(&analysis, &program, &request) {
+        report.diagnostics.push(*diagnostic);
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
+    // The JIT's code of the render. A construct it refuses is E0017, or on the default backend the warning W0011 and the
+    // render goes on the interpreter (ADR 0059, point 2).
+    let (compiled, instance) = match backend {
+        Backend::Interp => (None, None),
+        Backend::Jit | Backend::Both => match compile_render(&analysis, &program, &request) {
+            Ok((code, instance)) => (Some(code), Some(instance)),
+            Err(unsupported) if fallback => {
+                fallback_warning(unsupported, json);
+                (None, None)
+            }
+            Err(unsupported) => {
+                report.diagnostics.push(jit_unsupported(unsupported));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+        },
+    };
+    match backend {
+        Backend::Interp | Backend::Jit => finish(attempt(&analysis, &program, &request, compiled, instance), &request, json, report),
+        Backend::Both => {
+            let interp = attempt(&analysis, &program, &request, None, None);
+            let jit = attempt(&analysis, &program, &request, compiled, instance);
+            let (shown_interp, shown_jit) = (shown(&interp, json), shown(&jit, json));
+            match render_difference(&shown_interp, &shown_jit) {
+                None => finish(interp, &request, json, report),
+                Some((message, difference)) => {
+                    let mismatch = Mismatch::new(
+                        message,
+                        &request.path,
+                        span_of("", 0..0),
+                        difference,
+                        captured_of(&shown_interp),
+                        captured_of(&shown_jit),
+                    );
+                    print_mismatch(&mismatch, report.files_checked, json);
+                    ExitCode::from(1)
+                }
+            }
+        }
+    }
+}
+
+/// The JIT's code of a render (ADR 0049): the compiled session and the instance of the component, or the construct the JIT
+/// refuses. The component is called by its instance (70-D); a generic component has none until a use site makes one.
+fn compile_render(
+    analysis: &Analysis,
+    program: &Program,
+    request: &RenderRequest,
+) -> Result<(kachel_jit::Compiled, usize), kachel_jit::JitError> {
+    let mono = kachel_ir::monomorphize(program, &component_entries(program));
+    let root = component_of(analysis, program, request).unwrap_or_else(|_| unreachable!("prepare checked the component"));
+    let instance = mono.entry(root.function).ok_or_else(|| {
+        let what = format!("a render of the generic component `{}`, which has no use site", root.name);
+        let span = kachel_diag::span_of("", 0..0);
+        kachel_jit::JitError::Unsupported { what, file: request.path.clone(), span }
+    })?;
+    let code = kachel_jit::Compiled::compile_session(&mono)?;
+    Ok((code, instance))
+}
+
+/// What a render gave: driver diagnostics (a `--state` that cannot be set), a panic of the program's initialisation, or the
+/// rendered component (with the panics that replaced components by error nodes, ADR 0023).
 enum RenderOutcome {
-    /// Driver diagnostics: the component is not there, or the props do not fit its type.
     Driver(Vec<Diagnostic>),
     Panic(Panic),
     Rendered(kachel_ui::Rendered),
 }
 
-/// Lowers the program and renders the component (see `render_command`). The program's output goes to stderr.
-fn render_outcome(
+/// One backend's render: the program's output (what it wrote to stderr), and the outcome.
+struct Attempt {
+    output: Vec<u8>,
+    outcome: RenderOutcome,
+}
+
+/// Renders once: on the interpreter when `compiled` is `None`, otherwise on the JIT with the compiled program and the
+/// instance of the component (`instance`).
+fn attempt(
     analysis: &Analysis,
-    path: &str,
-    component: &str,
-    props: &str,
-    states: &[kachel_ui::StateInput],
-    (size, scale, background): ((u32, u32), f32, [u8; 4]),
-    fakes: Fakes,
-    run: bool,
+    program: &Program,
+    request: &RenderRequest,
+    compiled: Option<kachel_jit::Compiled>,
+    instance: Option<usize>,
+) -> Attempt {
+    let mut output = Vec::new();
+    let outcome = render_once(analysis, program, request, compiled, instance, &mut output);
+    Attempt { output, outcome }
+}
+
+fn render_once(
+    analysis: &Analysis,
+    program: &Program,
+    request: &RenderRequest,
+    compiled: Option<kachel_jit::Compiled>,
+    instance: Option<usize>,
+    output: &mut Vec<u8>,
 ) -> RenderOutcome {
-    let root = analysis.root.map(|r| &analysis.packages[r]);
-    let function = root.and_then(|pkg| find_component(pkg, component));
-    let program = lower(analysis);
-    let Some(component_def) = function.and_then(|f| program.components.iter().find(|c| c.function == f)) else {
-        return RenderOutcome::Driver(vec![driver_error(
-            "E0007",
-            format!("no component `{component}` in the root package"),
-            path,
-        )]);
+    let component = match component_of(analysis, program, request) {
+        Ok(component) => component,
+        Err(diagnostic) => return RenderOutcome::Driver(vec![*diagnostic]),
     };
-    let given = match kachel_ir::decode_props(&program, component_def, props) {
+    let given = match kachel_ir::decode_props(program, component, &request.props) {
         Ok(given) => given,
-        Err(message) => return RenderOutcome::Driver(vec![driver_error("E0006", message, path)]),
+        Err(message) => return RenderOutcome::Driver(vec![driver_error("E0006", message, &request.path)]),
     };
-    let stderr = std::io::stderr();
-    let mut err = stderr.lock();
+    let fakes = match fake_options(&request.fakes, request.fake_log.as_deref(), request.advance) {
+        Ok(fakes) => fakes,
+        Err(diagnostic) => return RenderOutcome::Driver(vec![*diagnostic]),
+    };
     let options = kachel_ui::Options {
-        scale,
-        background,
-        clock: fakes.clock,
-        niri: fakes.niri,
-        run,
+        scale: request.scale,
+        background: request.background,
+        run: request.run,
     };
-    match kachel_ui::render(&program, component_def, given, states, size, options, &mut err) {
+    let (clock, niri) = (fakes.clock, fakes.niri);
+    let rendered = match compiled {
+        None => kachel_ui::render(program, component, instance, given, &request.states, request.size, options, move |program| {
+            Runtime::with_niri(program, output, clock, niri)
+        }),
+        Some(compiled) => kachel_ui::render(program, component, instance, given, &request.states, request.size, options, move |program| {
+            Runtime::with_evaluator(program, clock, niri, move |state| Box::new(kachel_jit::JitEvaluator::new(compiled, program, output, state)))
+        }),
+    };
+    match rendered {
         Ok(rendered) => RenderOutcome::Rendered(rendered),
         Err(kachel_ui::RenderError::Panic(panic)) => RenderOutcome::Panic(panic),
-        Err(kachel_ui::RenderError::State(e)) => RenderOutcome::Driver(vec![driver_error(e.code, e.message, path)]),
+        Err(kachel_ui::RenderError::State(e)) => RenderOutcome::Driver(vec![driver_error(e.code, e.message, &request.path)]),
     }
+}
+
+/// Shows an attempt the way `kachel render` shows a render without `both`: the program's output and its panics on stderr,
+/// the PNG and the scene JSON written to the files of the request. Returns the exit code.
+fn finish(attempt: Attempt, request: &RenderRequest, json: bool, mut report: Report) -> ExitCode {
+    let _ = std::io::stderr().write_all(&attempt.output);
+    match attempt.outcome {
+        RenderOutcome::Driver(diagnostics) => {
+            report.diagnostics.extend(diagnostics);
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+        RenderOutcome::Panic(panic) => {
+            print_panic(&panic, json);
+            ExitCode::from(101)
+        }
+        RenderOutcome::Rendered(rendered) => {
+            // A component that panicked is an error node in the output; the panic is still reported (ADR 0023).
+            for panic in &rendered.panics {
+                print_panic(panic, json);
+            }
+            let scene_path = std::path::Path::new(&request.out).with_extension("json");
+            let written = std::fs::write(&request.out, &rendered.png).and_then(|_| std::fs::write(&scene_path, scene_text(&rendered.scene)));
+            match written {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("kachel: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+    }
+}
+
+/// The scene as `kachel render` writes it to `x.json`: pretty JSON with a line break at the end.
+fn scene_text(scene: &serde_json::Value) -> String {
+    serde_json::to_string_pretty(scene).expect("the scene is JSON") + "\n"
+}
+
+/// What a render showed, as `both` compares it (ADR 0040): its stderr (the program's output, then its panics, or the
+/// driver's report), its exit code, its scene JSON and its PNG.
+struct Shown {
+    stderr: String,
+    exit: u8,
+    scene: String,
+    png: Vec<u8>,
+}
+
+fn shown(attempt: &Attempt, json: bool) -> Shown {
+    let mut stderr = String::from_utf8_lossy(&attempt.output).into_owned();
+    match &attempt.outcome {
+        RenderOutcome::Driver(diagnostics) => {
+            let report = Report {
+                diagnostics: diagnostics.clone(),
+                files_checked: 0,
+            };
+            stderr.push_str(&report_to_text(&report));
+            Shown {
+                stderr,
+                exit: 1,
+                scene: String::new(),
+                png: Vec::new(),
+            }
+        }
+        RenderOutcome::Panic(panic) => {
+            stderr.push_str(&panic_text(panic, json));
+            Shown {
+                stderr,
+                exit: 101,
+                scene: String::new(),
+                png: Vec::new(),
+            }
+        }
+        RenderOutcome::Rendered(rendered) => {
+            for panic in &rendered.panics {
+                stderr.push_str(&panic_text(panic, json));
+            }
+            Shown {
+                stderr,
+                exit: 0,
+                scene: scene_text(&rendered.scene),
+                png: rendered.png.clone(),
+            }
+        }
+    }
+}
+
+/// The two sides of a render as a mismatch shows them (ADR 0040): the scene JSON is the stdout of the side.
+fn captured_of(shown: &Shown) -> Captured {
+    Captured {
+        stdout: shown.scene.clone(),
+        stderr: shown.stderr.clone(),
+        exit: shown.exit,
+    }
+}
+
+/// The first difference between two renders (E0018): the stderr, the exit code, the scene JSON, then the PNG at its first
+/// differing pixel. Returns the message of the diagnostic and the difference.
+fn render_difference(interp: &Shown, jit: &Shown) -> Option<(String, Difference)> {
+    let by_line = |difference: Difference| {
+        (
+            format!("the interpreter and the JIT differ on {} at line {}", difference.stream, difference.line),
+            difference,
+        )
+    };
+    if let Some(difference) = text_difference("stderr", &interp.stderr, &jit.stderr) {
+        return Some(by_line(difference));
+    }
+    if let Some(difference) = exit_difference(interp.exit, jit.exit) {
+        return Some(by_line(difference));
+    }
+    if let Some(difference) = text_difference("scene", &interp.scene, &jit.scene) {
+        return Some(by_line(difference));
+    }
+    if interp.png == jit.png {
+        return None;
+    }
+    Some(match kachel_render::first_pixel_difference(&interp.png, &jit.png) {
+        Some(pixel) => (
+            format!("the interpreter and the JIT differ on png at pixel ({}, {})", pixel.x, pixel.y),
+            Difference {
+                stream: "png",
+                line: pixel.y as usize + 1,
+                interp: Some(format!("pixel ({}, {}) is {:?}", pixel.x, pixel.y, pixel.interp)),
+                jit: Some(format!("pixel ({}, {}) is {:?}", pixel.x, pixel.y, pixel.jit)),
+            },
+        ),
+        None => (
+            "the interpreter and the JIT differ on png (the bytes differ)".to_string(),
+            Difference {
+                stream: "png",
+                line: 1,
+                interp: Some(format!("{} bytes", interp.png.len())),
+                jit: Some(format!("{} bytes", jit.png.len())),
+            },
+        ),
+    })
 }
 
 /// The global id of the component `name` of a package (`pub` or not), if it has one.
@@ -810,10 +1584,22 @@ fn driver_error(code: &str, message: String, file: &str) -> Diagnostic {
     }
 }
 
+/// The stack of the interpreter's thread: `run`, `test` and the interpreter's render (`BIG_STACK`).
+const BIG_STACK: usize = 512 << 20;
+
+/// The stack of the thread of a render (ADR 0049): the interpreter's, as for `run`, for `interp` and for `both` (which runs
+/// the interpreter too); the JIT's program stack for `jit`. The thread is one per runtime, whatever the backend.
+fn render_stack(backend: Backend) -> usize {
+    match backend {
+        Backend::Jit => kachel_jit::PROGRAM_STACK,
+        Backend::Interp | Backend::Both => BIG_STACK,
+    }
+}
+
 /// Runs `f` on a thread with a 512 MiB stack and returns its result. A panic of the thread (a bug) is passed on.
 fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
-        .stack_size(512 << 20)
+        .stack_size(BIG_STACK)
         .spawn(f)
         .expect("the interpreter thread starts")
         .join()
@@ -835,12 +1621,16 @@ struct TestRun {
 /// in a fresh run with its output captured. It exits 1 when a test panics.
 fn test_command(args: &[String]) -> ExitCode {
     let mut json = false;
+    let mut backend = None;
     let mut filter = String::new();
     let mut paths = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" => json = true,
+            "--backend=interp" => backend = Some(Backend::Interp),
+            "--backend=jit" => backend = Some(Backend::Jit),
+            "--backend=both" => backend = Some(Backend::Both),
             "--filter" => match rest.next() {
                 Some(text) => filter = text.clone(),
                 None => return usage_error(),
@@ -859,6 +1649,7 @@ fn test_command(args: &[String]) -> ExitCode {
         diagnostics: Vec::new(),
         files_checked: 0,
     };
+    let (backend, fallback) = default_backend(backend);
     let mut analysis = match analyse(&[path], &mut report) {
         Ok(analysis) => analysis,
         Err(code) => return code,
@@ -870,28 +1661,123 @@ fn test_command(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    let runs = on_big_stack(move || run_tests(&analysis, &filter));
-    print_test_runs(&runs, json)
+    match on_big_stack(move || run_tests(&analysis, &filter, backend, fallback, json)) {
+        Ok(TestsOutcome::Runs(runs)) => print_test_runs(&runs, json),
+        Ok(TestsOutcome::Differ(mismatch)) => {
+            print_mismatch(&mismatch, report.files_checked, json);
+            ExitCode::from(1)
+        }
+        Err(diagnostic) => {
+            report.diagnostics.push(*diagnostic);
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+    }
 }
 
-/// Runs the tests of the program whose names contain `filter`. Lowering and running happen on the big stack.
-fn run_tests(analysis: &Analysis, filter: &str) -> Vec<TestRun> {
+/// The outcome of `kachel test`: the results of the selected tests, or the first test on which the backends differ (ADR 0040).
+enum TestsOutcome {
+    Runs(Vec<TestRun>),
+    Differ(Box<Mismatch>),
+}
+
+/// Runs the tests of the program whose names contain `filter`. Lowering and running happen on the big stack. With the
+/// JIT the selected tests are compiled first: an unsupported construct is E0017 before any test runs, or with `fallback`
+/// (no `--backend` flag, ADR 0059) the warning W0011 and the tests run on the interpreter. With `both` the tests run on the
+/// interpreter and on the JIT, and their results are compared test by test (ADR 0040).
+fn run_tests(analysis: &Analysis, filter: &str, backend: Backend, fallback: bool, json: bool) -> Result<TestsOutcome, Box<Diagnostic>> {
     let program = lower(analysis);
-    let mut runs = Vec::new();
-    for test in program.tests.iter().filter(|t| t.name.contains(filter)) {
-        let mut out = Vec::new();
-        let start = Instant::now();
-        let result = run(&program, test.function, &mut out);
-        runs.push(TestRun {
-            name: test.name.clone(),
-            file: test.file.clone(),
-            span: test.span.clone(),
-            duration_ms: start.elapsed().as_millis() as u64,
-            panic: result.err(),
-            output: String::from_utf8_lossy(&out).into_owned(),
-        });
+    let selected: Vec<&kachel_ir::Test> = program.tests.iter().filter(|t| t.name.contains(filter)).collect();
+    let compiled = if backend == Backend::Interp {
+        None
+    } else {
+        let entries: Vec<FnId> = selected.iter().map(|t| t.function).collect();
+        let mono = kachel_ir::monomorphize(&program, &entries);
+        match kachel_jit::Compiled::compile(&mono) {
+            Ok(compiled) => Some(compiled),
+            Err(unsupported) if fallback => {
+                fallback_warning(unsupported, json);
+                None
+            }
+            Err(unsupported) => return Err(Box::new(jit_unsupported(unsupported))),
+        }
+    };
+    // Without compiled code the tests run on the interpreter, also when the JIT was the default and fell back.
+    let interp_runs = (backend != Backend::Jit || compiled.is_none()).then(|| run_each(&program, &selected, None));
+    let jit_runs = compiled.as_ref().map(|compiled| run_each(&program, &selected, Some(compiled)));
+    match (interp_runs, jit_runs) {
+        (Some(interp), Some(jit)) => Ok(compare_tests(interp, jit)),
+        (Some(runs), None) | (None, Some(runs)) => Ok(TestsOutcome::Runs(runs)),
+        (None, None) => unreachable!("one backend runs the tests"),
     }
-    runs
+}
+
+/// Runs the selected tests on one backend: the interpreter when `compiled` is `None`, otherwise the compiled program.
+fn run_each(program: &Program, selected: &[&kachel_ir::Test], compiled: Option<&kachel_jit::Compiled>) -> Vec<TestRun> {
+    selected
+        .iter()
+        .map(|test| {
+            let mut out = Vec::new();
+            let start = Instant::now();
+            let result = match compiled {
+                Some(compiled) => compiled.run(test.function, &mut out),
+                None => run(program, test.function, &mut out),
+            };
+            TestRun {
+                name: test.name.clone(),
+                file: test.file.clone(),
+                span: test.span,
+                duration_ms: start.elapsed().as_millis() as u64,
+                panic: result.err(),
+                output: String::from_utf8_lossy(&out).into_owned(),
+            }
+        })
+        .collect()
+}
+
+/// The first test on which the two backends differ, in test order (ADR 0040). The difference names the test's line in
+/// the human report of `kachel test`. Without a difference the interpreter's results are the results.
+fn compare_tests(interp: Vec<TestRun>, jit: Vec<TestRun>) -> TestsOutcome {
+    let mut line = 1;
+    for (interp_run, jit_run) in interp.iter().zip(&jit) {
+        let (interp_side, jit_side) = (test_captured(interp_run), test_captured(jit_run));
+        if interp_side != jit_side {
+            let difference = Difference {
+                stream: "test",
+                line,
+                interp: Some(test_record(&interp_side)),
+                jit: Some(test_record(&jit_side)),
+            };
+            let message = format!("the interpreter and the JIT differ on test `{}` at line {line}", interp_run.name);
+            let mismatch = Mismatch::new(message, &interp_run.file, interp_run.span, difference, interp_side, jit_side);
+            return TestsOutcome::Differ(Box::new(mismatch));
+        }
+        line += report_lines(interp_run);
+    }
+    TestsOutcome::Runs(interp)
+}
+
+/// What a test did, as the captured run of a backend: its output, its panic (one line on stderr), and 0 (pass) or 1 (fail).
+fn test_captured(run: &TestRun) -> Captured {
+    let (stderr, exit) = match &run.panic {
+        None => (String::new(), 0),
+        Some(panic) => (format!("panic[{}]: {}\n", panic.code, panic.message), 1),
+    };
+    Captured {
+        stdout: run.output.clone(),
+        stderr,
+        exit,
+    }
+}
+
+/// A test's captured run as one line, for the notes of a mismatch of `test`.
+fn test_record(captured: &Captured) -> String {
+    format!("exit {}; stdout {:?}; stderr {:?}", captured.exit, captured.stdout, captured.stderr)
+}
+
+/// How many lines a test takes in the human report of `kachel test`: its status line, and its panic and frames.
+fn report_lines(run: &TestRun) -> usize {
+    run.panic.as_ref().map_or(1, |panic| 2 + panic.stack.len())
 }
 
 /// One test in the JSON of `kachel test` (SPEC 11.1), with the program output it wrote.
@@ -1090,16 +1976,22 @@ struct PanicLine<'a> {
 }
 
 fn print_panic(panic: &Panic, json: bool) {
+    eprint!("{}", panic_text(panic, json));
+}
+
+/// A panic as `kachel run` writes it to stderr: one JSON line, or the message and the frames (with line breaks).
+fn panic_text(panic: &Panic, json: bool) -> String {
     if json {
-        eprintln!("{}", to_json_line(&PanicLine { panic }));
+        format!("{}\n", to_json_line(&PanicLine { panic }))
     } else {
-        eprintln!("panic[{}]: {}", panic.code, panic.message);
+        let mut text = format!("panic[{}]: {}\n", panic.code, panic.message);
         for frame in &panic.stack {
-            eprintln!(
-                "  at {} ({}:{}:{})",
+            text.push_str(&format!(
+                "  at {} ({}:{}:{})\n",
                 frame.function, frame.file, frame.span.start.line, frame.span.start.col
-            );
+            ));
         }
+        text
     }
 }
 
@@ -1204,10 +2096,10 @@ fn query_command(args: &[String]) -> ExitCode {
 }
 
 /// The analysis of the project under `root`, with its diagnostics left out. An I/O error ends the command.
-fn project(root: &PathBuf) -> Result<Analysis, ExitCode> {
+fn project(root: &Path) -> Result<Analysis, ExitCode> {
     match analyze(&[Arg {
         display: String::new(),
-        path: root.clone(),
+        path: root.to_path_buf(),
     }]) {
         Ok(analysis) => Ok(analysis),
         Err(e) => {
@@ -1243,8 +2135,8 @@ fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
     // A file in a package that did not check (syntax errors) has no answers: they are empty, not errors.
     let at: Option<FileRef> = q.locate(&path);
     match (sub, at) {
-        ("type-at", Some(at)) => print_answer(&q.type_at(at, offset), json, |a| type_text(a)),
-        ("type-at", None) => print_answer(&TypeAt { ty: None, kind: None, span: None }, json, |a| type_text(a)),
+        ("type-at", Some(at)) => print_answer(&q.type_at(at, offset), json, type_text),
+        ("type-at", None) => print_answer(&TypeAt { ty: None, kind: None, span: None }, json, type_text),
         ("defs", Some(at)) => {
             let definitions = q.defs(at, offset);
             print_answer(&DefsOut { definitions: &definitions }, json, |_| defs_text(&definitions))
@@ -1262,7 +2154,7 @@ fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
                     references: Vec::new(),
                 },
             };
-            print_answer(&out, json, |o| refs_text(o))
+            print_answer(&out, json, refs_text)
         }
     }
 }
@@ -1339,6 +2231,7 @@ fn is_embedded(path: &str) -> bool {
 
 /// `symbols PATH`: the packages under PATH (a directory, or a file for its package) or a standard package (`std/...`).
 fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
+    #[allow(clippy::type_complexity)]
     let (analysis, include): (Analysis, Box<dyn Fn(&str) -> bool>) = if is_embedded(path) {
         let analysis = match analyze_std(path) {
             Ok(analysis) => analysis,
@@ -1396,6 +2289,302 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
             })
             .collect()
     })
+}
+
+/// The stages `kachel dump --stage=STAGE` knows (ADR 0041, ADR 0044, ADR 0054).
+const DUMP_STAGES: &str = "clif, mono, low";
+
+/// `kachel dump --stage=STAGE [--function NAME] [--json] PATH` (SPEC 11.3, ADR 0041): the IR of the program at one stage.
+/// `clif` is the Cranelift IR of each function the JIT compiles from `main`, in compile order. The text is per function, a
+/// line `; function NAME` and then the IR, a blank line between functions; the JSON is one line with a `functions` array.
+fn dump_command(args: &[String]) -> ExitCode {
+    let mut json = false;
+    let mut stage = None;
+    let mut function = None;
+    let mut paths = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--json" => json = true,
+            "--function" => match rest.next() {
+                Some(name) => function = Some(name.clone()),
+                None => return usage_error(),
+            },
+            flag if flag.starts_with("--stage=") => stage = Some(flag["--stage=".len()..].to_string()),
+            flag if flag.starts_with("--") => return usage_error(),
+            path => paths.push(path),
+        }
+    }
+    let [path] = paths.as_slice() else {
+        return usage_error();
+    };
+    let path = *path;
+
+    let mut report = Report {
+        diagnostics: Vec::new(),
+        files_checked: 0,
+    };
+    match stage.as_deref() {
+        Some("clif" | "mono" | "low") => {}
+        Some(name) => {
+            let message = format!("unknown stage `{name}`; the stages are: {DUMP_STAGES}");
+            report.diagnostics.push(driver_error("E0019", message, path));
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+        None => {
+            let message = format!("missing `--stage`; the stages are: {DUMP_STAGES}");
+            report.diagnostics.push(driver_error("E0019", message, path));
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+    }
+
+    let mut analysis = match analyse(&[path], &mut report) {
+        Ok(analysis) => analysis,
+        Err(code) => return code,
+    };
+    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    report.files_checked = analysis.files_checked;
+    if report.has_errors() {
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
+    if stage.as_deref() == Some("low") {
+        // The reference counts of each instance (ADR 0054, point 7). Rendered on the thread that makes the instances.
+        let dumped = on_big_stack(move || {
+            let program = lower(&analysis);
+            let main = program.main?;
+            let mono = kachel_ir::monomorphize(&program, &[main]);
+            if let Some(refused) = mono.refused {
+                let what = format!("the polymorphic recursion of `{}` (its types grow at each call)", refused.function);
+                return Some(Err((what, refused.file, refused.span)));
+            }
+            Some(Ok(kachel_jit::dump_low(&mono)))
+        });
+        let instances = match dumped {
+            None => {
+                report.diagnostics.push(missing_main(path));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+            Some(Err((what, file, span))) => {
+                report.diagnostics.push(jit_unsupported(kachel_jit::JitError::Unsupported { what, file, span }));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+            Some(Ok(instances)) => instances,
+        };
+        return print_low(instances, function, path, json, &mut report);
+    }
+    if stage.as_deref() == Some("mono") {
+        // The instances hold reference-counted nodes, so they are rendered on the thread that makes them.
+        let dumped = on_big_stack(move || {
+            let program = lower(&analysis);
+            let main = program.main?;
+            let mono = kachel_ir::monomorphize(&program, &[main]);
+            if let Some(refused) = mono.refused {
+                let what = format!("the polymorphic recursion of `{}` (its types grow at each call)", refused.function);
+                return Some(Err((what, refused.file, refused.span)));
+            }
+            Some(Ok(mono
+                .instances
+                .iter()
+                .map(|instance| DumpedInstance {
+                    function: instance.func.name.clone(),
+                    name: instance.name.clone(),
+                    type_args: instance.type_args.iter().map(|t| t.to_string()).collect(),
+                    body: kachel_ir::body_lines(&instance.func.body),
+                })
+                .collect::<Vec<_>>()))
+        });
+        let instances = match dumped {
+            None => {
+                report.diagnostics.push(missing_main(path));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+            Some(Err((what, file, span))) => {
+                report.diagnostics.push(jit_unsupported(kachel_jit::JitError::Unsupported { what, file, span }));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+            Some(Ok(instances)) => instances,
+        };
+        return print_mono(instances, function, path, json, &mut report);
+    }
+    // The JIT compiles the program on a thread with a large stack, as `run` does.
+    let compiled = on_big_stack(move || {
+        let program = lower(&analysis);
+        let main = program.main?;
+        let mono = kachel_ir::monomorphize(&program, &[main]);
+        Some(kachel_jit::dump_clif(&mono))
+    });
+    let functions = match compiled {
+        None => {
+            report.diagnostics.push(missing_main(path));
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+        Some(Ok(functions)) => functions,
+        Some(Err(unsupported)) => {
+            report.diagnostics.push(jit_unsupported(unsupported));
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+    };
+    let functions = match function {
+        None => functions,
+        Some(name) => {
+            let kept: Vec<_> = functions.iter().filter(|f| f.name == name).cloned().collect();
+            if kept.is_empty() {
+                let mut names: Vec<&str> = Vec::new();
+                for f in &functions {
+                    if !names.contains(&f.name.as_str()) {
+                        names.push(&f.name);
+                    }
+                }
+                let message = format!(
+                    "no compiled function named `{name}`; the compiled functions are: {}",
+                    names.join(", ")
+                );
+                report.diagnostics.push(driver_error("E0020", message, path));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+            kept
+        }
+    };
+
+    if json {
+        let entries: Vec<serde_json::Value> = functions
+            .iter()
+            .map(|f| serde_json::json!({"name": f.name, "clif": f.clif}))
+            .collect();
+        let value = serde_json::json!({"stage": "clif", "functions": entries});
+        println!("{}", serde_json::to_string(&value).expect("the dump is JSON"));
+    } else {
+        let text: Vec<String> = functions.iter().map(|f| format!("; function {}\n{}", f.name, f.clif)).collect();
+        print!("{}", text.join("\n"));
+    }
+    ExitCode::SUCCESS
+}
+
+/// One instance for `kachel dump --stage=mono`: its source function, its name, its type arguments and its body as lines.
+struct DumpedInstance {
+    function: String,
+    name: String,
+    type_args: Vec<String>,
+    body: Vec<String>,
+}
+
+/// Prints the instances of `kachel dump --stage=mono` (ADR 0044), those of `--function NAME` only when it is given. The
+/// text is one block per instance, `; instance NAME` and its body, a blank line between blocks; the JSON is one line with an
+/// `instances` array whose bodies are strings of lines.
+fn print_mono(instances: Vec<DumpedInstance>, function: Option<String>, path: &str, json: bool, report: &mut Report) -> ExitCode {
+    let kept: Vec<&DumpedInstance> = match &function {
+        None => instances.iter().collect(),
+        Some(name) => instances.iter().filter(|i| &i.function == name).collect(),
+    };
+    if kept.is_empty() {
+        let mut names: Vec<&str> = Vec::new();
+        for i in &instances {
+            if !names.contains(&i.function.as_str()) {
+                names.push(&i.function);
+            }
+        }
+        let name = function.unwrap_or_default();
+        let message = format!("no compiled function named `{name}`; the compiled functions are: {}", names.join(", "));
+        report.diagnostics.push(driver_error("E0020", message, path));
+        print_report(report, json);
+        return ExitCode::from(1);
+    }
+    if json {
+        let entries: Vec<serde_json::Value> = kept
+            .iter()
+            .map(|i| {
+                serde_json::json!({"name": i.name, "type_args": i.type_args, "body": i.body.join("\n")})
+            })
+            .collect();
+        let value = serde_json::json!({"stage": "mono", "instances": entries});
+        println!("{}", serde_json::to_string(&value).expect("the dump is JSON"));
+    } else {
+        let blocks: Vec<String> = kept
+            .iter()
+            .map(|i| {
+                format!("; instance {}\n{}\n", i.name, i.body.join("\n"))
+            })
+            .collect();
+        print!("{}", blocks.join("\n"));
+    }
+    ExitCode::SUCCESS
+}
+
+/// Prints the instances of `kachel dump --stage=low` (ADR 0054, point 7), those of `--function NAME` only when it is
+/// given. The text is one block per instance: `; instance NAME`, the parameters the frame owns, the body, and the slots
+/// released when it leaves; a blank line between blocks. The JSON is one line with an `instances` array whose bodies are
+/// strings of lines.
+fn print_low(instances: Vec<kachel_jit::LowInstance>, function: Option<String>, path: &str, json: bool, report: &mut Report) -> ExitCode {
+    let kept: Vec<&kachel_jit::LowInstance> = match &function {
+        None => instances.iter().collect(),
+        Some(name) => instances.iter().filter(|i| &i.function == name).collect(),
+    };
+    if kept.is_empty() {
+        let mut names: Vec<&str> = Vec::new();
+        for i in &instances {
+            if !names.contains(&i.function.as_str()) {
+                names.push(&i.function);
+            }
+        }
+        let name = function.unwrap_or_default();
+        let message = format!("no compiled function named `{name}`; the compiled functions are: {}", names.join(", "));
+        report.diagnostics.push(driver_error("E0020", message, path));
+        print_report(report, json);
+        return ExitCode::from(1);
+    }
+    let slots = |list: &[usize], mode: &str| -> String {
+        if list.is_empty() {
+            "none".to_string()
+        } else {
+            list.iter().map(|slot| format!("s{slot}{mode}")).collect::<Vec<_>>().join(", ")
+        }
+    };
+    // The parameters, each `borrowed` or `owned` (ADR 0054, point 4).
+    let params_text = |i: &kachel_jit::LowInstance| -> String {
+        if i.params.is_empty() {
+            return "none".to_string();
+        }
+        i.params
+            .iter()
+            .map(|slot| format!("s{slot} {}", if i.borrowed.contains(slot) { "borrowed" } else { "owned" }))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if json {
+        let entries: Vec<serde_json::Value> = kept
+            .iter()
+            .map(|i| {
+                serde_json::json!({"name": i.name, "params": i.params, "borrowed": i.borrowed, "drops": i.drops, "body": i.body.join("\n")})
+            })
+            .collect();
+        let value = serde_json::json!({"stage": "low", "instances": entries});
+        println!("{}", serde_json::to_string(&value).expect("the dump is JSON"));
+    } else {
+        let blocks: Vec<String> = kept
+            .iter()
+            .map(|i| {
+                format!(
+                    "; instance {}\n; params: {}\n{}\n; exit: drop {}\n",
+                    i.name,
+                    params_text(i),
+                    i.body.join("\n"),
+                    slots(&i.drops, "")
+                )
+            })
+            .collect();
+        print!("{}", blocks.join("\n"));
+    }
+    ExitCode::SUCCESS
 }
 
 fn explain(args: &[String]) -> ExitCode {

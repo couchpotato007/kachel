@@ -24,13 +24,16 @@ use kachel_diag::Span;
 
 use kachel_std::NiriOp;
 
-use crate::interp::{shorten_overflow, Panic, Session, ROOT_OWNER};
+use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, SessionState, ROOT_OWNER};
 use crate::shell::{SurfaceEvent, Surfaces};
-use crate::niri::{Answer, Backend, FakeNiri, Niri};
+use crate::niri::{Answer, Backend, FakeNiri, Niri, Scripted};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::signal::NodeId;
 use crate::watch::FileWatch;
-use crate::{time, FnId, Program, Value};
+use crate::{FnId, Program};
+use kachel_rt::{array_new, str_new, time, type_info, Owned};
+use kachel_sema::Ty;
+
 
 /// The first delay before a `lines` source starts its process again, and the largest one (SPEC 9.3, ADR 0026).
 const BACKOFF_MIN: i64 = 1_000;
@@ -83,8 +86,9 @@ pub fn parse_fake_time(text: &str) -> Result<Clock, String> {
 pub(crate) enum Action {
     /// The source whose cell is `cell` takes the start of the current interval of `interval` ms, then waits for the next one.
     Tick { cell: NodeId, interval: i64 },
-    /// The callback of `time.after`: a closure of the program, called at `span` (the call of `time.after`).
-    Once { callback: Value, span: Span },
+    /// The callback of `time.after`: a closure of the program, as runtime words, called at `span` (the call of
+    /// `time.after`).
+    Once { callback: Owned, span: Span },
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
     Restart { proc: u64 },
     /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
@@ -118,8 +122,8 @@ pub(crate) struct ProcEntry {
 pub(crate) enum ProcKind {
     /// `proc.run`: the cell holds `Pending`, then `Done(result)`.
     Run { cell: NodeId },
-    /// `proc.spawn`: the callback is called with the result, at `span` (the call of `proc.spawn`).
-    Spawn { callback: Value, span: Span },
+    /// `proc.spawn`: the callback, as runtime words, is called with the result, at `span` (the call of `proc.spawn`).
+    Spawn { callback: Owned, span: Span },
     /// `proc.lines`: the cell holds the last `keep` lines, which are kept in `lines`. `credits` limits the lines waiting in the loop.
     Lines {
         cell: NodeId,
@@ -189,6 +193,9 @@ pub(crate) struct Sched {
     /// The panics of the callbacks of `time.after`, `proc.spawn` and `shell.each_output`: each aborts its callback only
     /// (ADR 0009), and is reported by the caller.
     pub(crate) panics: Vec<Panic>,
+    /// The scripted events of the fake niri, by the id of their timer, with their due time (ms, on the loop's clock). A
+    /// handled one leaves `pending`, so the events still waiting are those whose id is in `pending` (`Runtime::take_fakes`).
+    scripted_due: BTreeMap<u64, i64>,
 }
 
 impl Sched {
@@ -241,7 +248,15 @@ impl Sched {
             hold_clock: false,
             surfaces: Surfaces::default(),
             panics: Vec::new(),
+            scripted_due: BTreeMap::new(),
         }
+    }
+
+    /// Schedules a scripted event of the fake niri, and remembers its due time (see `scripted_due`).
+    fn schedule_scripted(&mut self, event: Scripted) {
+        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let id = self.schedule(event.after_ms, Action::Niri(event.event));
+        self.scripted_due.insert(id, due);
     }
 
     /// Runs `f` with the backend of niri and the loop's state. The backend is taken out meanwhile, so it cannot be reached
@@ -261,8 +276,8 @@ impl Sched {
         }
     }
 
-    /// The value of a niri source now (ADR 0027).
-    pub(crate) fn niri_value(&mut self, program: &Program, op: NiriOp) -> Value {
+    /// The words of a niri source now (ADR 0027, ADR 0036 "Services (M3-06)").
+    pub(crate) fn niri_value(&mut self, program: &Program, op: NiriOp) -> Owned {
         self.niri_start();
         self.niri.value(program, op)
     }
@@ -488,6 +503,40 @@ impl Sched {
     }
 }
 
+/// The state of a session for compiled code that runs without one (`Compiled::run`, `kachel test` on the JIT): the signals,
+/// the scope and the clock of an empty session, whose event loop never runs. A dynamic function that such code calls runs
+/// on the interpreter with this state (ADR 0050, Amendment, point 3). The event loop lives as long as the state.
+pub struct DetachedSession {
+    _events: EventLoop<'static, ()>,
+    state: SessionState,
+}
+
+impl Default for DetachedSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DetachedSession {
+    /// An empty session with the real clock.
+    pub fn new() -> DetachedSession {
+        let events = EventLoop::try_new().expect("the event loop starts");
+        let mut sched = Sched::new(Clock::Real, events.handle());
+        let (niri, scripted, backend) = Niri::new(None);
+        sched.niri = niri;
+        sched.niri_backend = Some(backend);
+        for event in scripted {
+            sched.schedule(event.after_ms, Action::Niri(event.event));
+        }
+        DetachedSession { _events: events, state: SessionState::new(Rc::new(RefCell::new(sched))) }
+    }
+
+    /// The state of the session.
+    pub fn state(&mut self) -> &mut SessionState {
+        &mut self.state
+    }
+}
+
 /// The runtime of a program: its session of the interpreter and its event loop. `kachel run` and `kachel render` both use
 /// one (SPEC 7, ADR 0025).
 pub struct Runtime<'a> {
@@ -516,16 +565,39 @@ impl<'a> Runtime<'a> {
         clock: Clock,
         fake: Option<FakeNiri>,
     ) -> Result<Self, Panic> {
+        Self::build(program, clock, fake, |state| Machine::boxed(program, out, state))
+    }
+
+    /// A runtime of `program` whose code runs in the evaluator that `make` builds from the state of the session (ADR 0049),
+    /// for example the JIT, with the fake niri `fake` as `with_niri` takes it. The top-level lets are set by that evaluator.
+    pub fn with_evaluator(
+        program: &'a Program,
+        clock: Clock,
+        fake: Option<FakeNiri>,
+        make: impl FnOnce(SessionState) -> Box<dyn Evaluator + 'a>,
+    ) -> Result<Self, Panic> {
+        Self::build(program, clock, fake, make)
+    }
+
+    fn build(
+        program: &'a Program,
+        clock: Clock,
+        fake: Option<FakeNiri>,
+        make: impl FnOnce(SessionState) -> Box<dyn Evaluator + 'a>,
+    ) -> Result<Self, Panic> {
         let events = EventLoop::try_new().expect("the event loop starts");
         let mut sched = Sched::new(clock, events.handle());
         let (niri, scripted, backend) = Niri::new(fake);
         sched.niri = niri;
         sched.niri_backend = Some(backend);
         for event in scripted {
-            sched.schedule(event.after_ms, Action::Niri(event.event));
+            sched.schedule_scripted(event);
         }
         let sched = Rc::new(RefCell::new(sched));
-        let session = Session::new(program, out, Rc::clone(&sched))?;
+        crate::words::install(program);
+        let state = SessionState::new(Rc::clone(&sched));
+        state.install_zone();
+        let session = Session::with_evaluator(program, make(state))?;
         Ok(Runtime {
             program,
             session,
@@ -648,6 +720,41 @@ impl<'a> Runtime<'a> {
         self.sched.borrow_mut().now = target;
         self.iterate();
         Ok(())
+    }
+
+    /// The fakes of the run as the runtime leaves them, for the next generation of a reloaded run (ADR 0053, point 1): the
+    /// fake clock starts at the virtual time reached (a real clock stays real); the fake niri has its state now, the scripted
+    /// events still waiting (due at the same time, relative to now), and its log. None for the socket.
+    pub fn take_fakes(&mut self) -> (Clock, Option<FakeNiri>) {
+        let sched = self.sched.borrow();
+        let now = sched.now_ms();
+        let clock = match &sched.fake {
+            Some(fake) => Clock::Fake(Fake {
+                start: now,
+                until: fake.until,
+                zone: fake.zone,
+            }),
+            None => Clock::Real,
+        };
+        let niri = sched.niri_backend.as_ref().and_then(|backend| backend.fake_log_parts()).map(|(log, recorded)| {
+            let mut waiting: Vec<(i64, Scripted)> = sched
+                .scripted_due
+                .iter()
+                .filter(|(id, _)| sched.pending.contains_key(id))
+                .filter_map(|(id, due)| match &sched.pending[id].action {
+                    Action::Niri(event) => Some((*due, Scripted { after_ms: (due - now).max(0), event: event.clone() })),
+                    _ => None,
+                })
+                .collect();
+            waiting.sort_by_key(|(due, _)| *due);
+            let events = waiting.into_iter().map(|(_, scripted)| scripted).collect();
+            FakeNiri {
+                file: sched.niri.as_file(events),
+                log,
+                recorded,
+            }
+        });
+        (clock, niri)
     }
 
     /// The actions that the fake of `service` recorded so far, as JSON lines (`fake.log`, ADR 0031). None for a service
@@ -865,10 +972,12 @@ impl<'a> Runtime<'a> {
                     lines.pop_front();
                 }
                 credits.give();
-                let value = Value::Array(Rc::new(lines.iter().map(|l| Value::Str(l.clone())).collect()));
+                let items: Vec<u64> = lines.iter().map(|l| str_new(l)).collect();
+                let array = Ty::Array(Box::new(Ty::Str));
+                let owned = Owned::new(vec![array_new(Ty::Str, vec![true], items.len(), items)], type_info(&array));
                 let cell = *cell;
                 drop(sched);
-                self.session.write(cell, value);
+                self.session.write(cell, owned);
             }
             ProcEvent::Done(outcome) => {
                 entry.child = None;
@@ -877,13 +986,14 @@ impl<'a> Runtime<'a> {
                         let cell = *cell;
                         sched.procs.remove(&id);
                         drop(sched);
-                        self.session.write(cell, process::done(self.program, outcome));
+                        let done = process::done(self.program, outcome);
+                        self.session.write(cell, done);
                     }
                     ProcKind::Spawn { callback, span } => {
                         let (callback, span) = (callback.clone(), *span);
                         sched.procs.remove(&id);
                         drop(sched);
-                        let arg = process::result_value(self.program, outcome);
+                        let arg = process::result_of(self.program, outcome);
                         if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![arg], span) {
                             self.sched.borrow_mut().panics.push(panic);
                         }
@@ -909,7 +1019,7 @@ impl<'a> Runtime<'a> {
         }
         let now = self.sched.borrow().now_ms();
         let start = now - now.rem_euclid(interval);
-        self.session.write(cell, Value::Time(start));
+        self.session.write(cell, Owned::new(vec![start as u64], type_info(&Ty::Time)));
         let delay = start.saturating_add(interval).saturating_sub(now);
         self.sched
             .borrow_mut()
@@ -940,6 +1050,13 @@ pub fn run_program(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn time(ms: i64) -> Owned {
+        Owned::new(vec![ms as u64], type_info(&Ty::Time))
+    }
+
+    fn unit() -> Owned {
+        Owned::new(Vec::new(), type_info(&Ty::Unit))
+    }
 
     /// A program with no functions: the loop is tested without any code of the program.
     fn empty_program() -> Program {
@@ -977,14 +1094,14 @@ mod tests {
         let program = empty_program();
         let mut out = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, fake(0, 2_500)).expect("a runtime");
-        let cell = runtime.session().new_cell(Value::Time(-1));
+        let cell = runtime.session().new_cell(time(-1));
         runtime
             .sched
             .borrow_mut()
             .schedule(1_000, Action::Tick { cell, interval: 1_000 });
         runtime.run_loop();
         // The ticks at 1000 and 2000 ran; the next one, at 3000, is after `until`, so the loop stopped.
-        assert_eq!(runtime.session().peek(cell).expect("a value"), Value::Time(2_000));
+        assert_eq!(runtime.session().peek(cell).expect("a value"), time(2_000));
         assert_eq!(runtime.sched.borrow().now, 2_000);
         assert_eq!(runtime.sched.borrow().pending.len(), 1);
     }
@@ -1056,7 +1173,7 @@ mod tests {
         let program = empty_program();
         let mut out = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, fake(0, 10_000)).expect("a runtime");
-        let cell = runtime.session().new_cell(Value::Unit);
+        let cell = runtime.session().new_cell(unit());
         // The marker is unique to this test process, so a process left over from another run is not taken for this one.
         let marker = format!("sleep 1000.{}", std::process::id());
         let spec = Spec {
@@ -1082,14 +1199,14 @@ mod tests {
         let program = empty_program();
         let mut out = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, fake(0, 60_000)).expect("a runtime");
-        let cell = runtime.session().new_cell(Value::Time(-1));
+        let cell = runtime.session().new_cell(time(-1));
         runtime
             .sched
             .borrow_mut()
             .schedule(1_000, Action::Tick { cell, interval: 1_000 });
         runtime.sched.borrow_mut().cancel_where(|a| matches!(a, Action::Tick { .. }));
         runtime.run_loop();
-        assert_eq!(runtime.session().peek(cell).expect("a value"), Value::Time(-1));
+        assert_eq!(runtime.session().peek(cell).expect("a value"), time(-1));
     }
 
     #[test]

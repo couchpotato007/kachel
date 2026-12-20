@@ -1,0 +1,3 @@
+main.kl:5:1: error[E0018]: the interpreter and the JIT differ on test `prints five` at line 2
+  note: interp: exit 0; stdout "5\n"; stderr ""
+  note: jit: exit 0; stdout "6\n"; stderr ""

@@ -3,10 +3,9 @@
 //! built is replaced by an error node. Taffy lays the tree out in logical pixels (`layout`), the painter draws it
 //! (`paint`), and `scene` describes it as JSON.
 
-use std::io::Write;
 use std::rc::Rc;
 
-use kachel_ir::{to_json_value, Clock, Component, ElementKind, FakeNiri, Panic, Program, Runtime, Value};
+use kachel_ir::{text_of, to_json_value, Component, ElementKind, Owned, Panic, Program, Runtime, Ty};
 use kachel_render::{font_system, text_size, FontSystem, Painter};
 use serde_json::{json, Map, Value as Json};
 use taffy::prelude::*;
@@ -28,8 +27,8 @@ pub struct Scope {
     pub id: usize,
     pub component: String,
     pub path: String,
-    pub state: Vec<(Rc<str>, Value)>,
-    pub derived: Vec<(Rc<str>, Value)>,
+    pub state: Vec<(Rc<str>, Owned)>,
+    pub derived: Vec<(Rc<str>, Owned)>,
 }
 
 /// How the children of a flex container line up across its cross axis (`align`, SPEC 10.1).
@@ -88,7 +87,7 @@ pub struct Bounds {
 #[derive(Debug, Clone)]
 pub struct Node {
     pub kind: Kind,
-    pub props: Vec<(Rc<str>, Value)>,
+    pub props: Vec<(Rc<str>, Owned)>,
     pub deps: Vec<(Rc<str>, Vec<String>)>,
     pub children: Vec<Node>,
     pub bounds: Bounds,
@@ -101,7 +100,7 @@ const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
 /// The kind of a built-in element with its props (SPEC 10.1). Sema gives every prop a value: the defaults are in the
 /// lowered element. A component is not built-in.
-fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Value)]) -> Kind {
+fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
     match kind {
         ElementKind::Text => Kind::Text {
             text: text_prop(props, "text"),
@@ -134,50 +133,47 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Value)]) -> Kind {
             radius: length_prop(props, "radius"),
             size: length_prop(props, "size"),
         },
-        ElementKind::Component(_) => unreachable!("a component is built by its instance"),
+        ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => unreachable!("a component is built by its instance"),
     }
 }
 
-fn prop<'v>(props: &'v [(Rc<str>, Value)], label: &str) -> Option<&'v Value> {
+fn prop<'v>(props: &'v [(Rc<str>, Owned)], label: &str) -> Option<&'v Owned> {
     props.iter().find(|(l, _)| &**l == label).map(|(_, v)| v)
 }
 
 /// A `Length` prop in logical pixels, if the element has it.
-fn opt_length(props: &[(Rc<str>, Value)], label: &str) -> Option<f32> {
-    match prop(props, label) {
-        Some(Value::Length(x)) => Some(*x as f32),
+fn opt_length(props: &[(Rc<str>, Owned)], label: &str) -> Option<f32> {
+    match prop(props, label).map(|value| (value.info().ty(), value.words()[0])) {
+        Some((Ty::Length, bits)) => Some(f64::from_bits(bits) as f32),
         _ => None,
     }
 }
 
 /// A `Length` prop in logical pixels (0 if the element does not have it).
-fn length_prop(props: &[(Rc<str>, Value)], label: &str) -> f32 {
+fn length_prop(props: &[(Rc<str>, Owned)], label: &str) -> f32 {
     opt_length(props, label).unwrap_or(0.0)
 }
 
-fn color_prop(props: &[(Rc<str>, Value)], label: &str) -> [u8; 4] {
+fn color_prop(props: &[(Rc<str>, Owned)], label: &str) -> [u8; 4] {
     match prop(props, label) {
-        Some(Value::Color(c)) => *c,
+        Some(value) if matches!(value.info().ty(), Ty::Color) => (value.words()[0] as u32).to_le_bytes(),
         _ => [0, 0, 0, 0],
     }
 }
 
-fn text_prop(props: &[(Rc<str>, Value)], label: &str) -> String {
-    match prop(props, label) {
-        Some(Value::Str(s)) => s.to_string(),
-        _ => String::new(),
-    }
+fn text_prop(props: &[(Rc<str>, Owned)], label: &str) -> String {
+    prop(props, label).and_then(text_of).map_or_else(String::new, str::to_string)
 }
 
-fn bool_prop(props: &[(Rc<str>, Value)], label: &str) -> bool {
-    matches!(prop(props, label), Some(Value::Bool(true)))
+fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
+    matches!(prop(props, label), Some(value) if matches!(value.info().ty(), Ty::Bool) && value.words()[0] != 0)
 }
 
 /// An `Align` prop: the variant of the prelude enum by its tag (Start, Center, End in declaration order).
-fn align_prop(props: &[(Rc<str>, Value)], label: &str) -> Align {
-    match prop(props, label) {
-        Some(Value::Variant { tag: 0, .. }) => Align::Start,
-        Some(Value::Variant { tag: 2, .. }) => Align::End,
+fn align_prop(props: &[(Rc<str>, Owned)], label: &str) -> Align {
+    match prop(props, label).map(Owned::tag) {
+        Some(0) => Align::Start,
+        Some(2) => Align::End,
         _ => Align::Center,
     }
 }
@@ -216,7 +212,7 @@ pub fn layout(root: &mut Node, width: f32, height: f32, fs: &mut FontSystem) {
 
 /// The size of a node: the prop `name` if the element sets it, else the root's surface size (`fill`) for a root, else
 /// the size of its content (`content`), else automatic.
-fn dimension(props: &[(Rc<str>, Value)], name: &str, fill: Option<f32>, content: Option<f32>) -> Dimension {
+fn dimension(props: &[(Rc<str>, Owned)], name: &str, fill: Option<f32>, content: Option<f32>) -> Dimension {
     match opt_length(props, name).or(fill).or(content) {
         Some(x) => length(x),
         None => auto(),
@@ -394,15 +390,15 @@ fn centred_text(painter: &mut Painter, b: Bounds, text: &str, size: f32, color: 
 
 /// The scene JSON of a laid-out tree (ADR 0022): the surface size and scale, and the nodes with their type, bounds and
 /// props (as the std/json mapping writes them).
-pub fn scene(root: &Node, program: &Program, width: u32, height: u32, scale: f32) -> Json {
+pub fn scene(root: &Node, width: u32, height: u32, scale: f32) -> Json {
     json!({
         "size": {"w": width, "h": height},
         "scale": scale,
-        "root": node_json(root, program),
+        "root": node_json(root),
     })
 }
 
-fn node_json(node: &Node, program: &Program) -> Json {
+fn node_json(node: &Node) -> Json {
     let (kind, component) = match &node.kind {
         Kind::Text { .. } => ("Text".to_string(), false),
         Kind::Row { .. } => ("Row".to_string(), false),
@@ -427,12 +423,12 @@ fn node_json(node: &Node, program: &Program) -> Json {
         }
         _ => {
             for (label, value) in &node.props {
-                props.insert(label.to_string(), scene_value(program, value));
+                props.insert(label.to_string(), scene_value(value));
             }
         }
     }
     let bounds = node.bounds;
-    let children: Vec<Json> = node.children.iter().map(|c| node_json(c, program)).collect();
+    let children: Vec<Json> = node.children.iter().map(node_json).collect();
     let bindings: Map<String, Json> = node
         .deps
         .iter()
@@ -449,28 +445,34 @@ fn node_json(node: &Node, program: &Program) -> Json {
     if let Kind::Component { scope } = &node.kind {
         let object = out.as_object_mut().expect("the node is an object");
         object.insert("path".into(), json!(scope.path));
-        object.insert("state".into(), named_values(program, &scope.state));
-        object.insert("derived".into(), named_values(program, &scope.derived));
+        object.insert("state".into(), named_values(&scope.state));
+        object.insert("derived".into(), named_values(&scope.derived));
     }
     out
 }
 
 /// The values of named signals (`state`, `derived`) as the scene shows them.
-fn named_values(program: &Program, values: &[(Rc<str>, Value)]) -> Json {
+fn named_values(values: &[(Rc<str>, Owned)]) -> Json {
     Json::Object(
         values
             .iter()
-            .map(|(name, value)| (name.to_string(), scene_value(program, value)))
+            .map(|(name, value)| (name.to_string(), scene_value(value)))
             .collect(),
     )
 }
 
 /// A prop as the scene shows it: its std/json value, or `true` for a function (an `on_click` that is set, ADR 0023).
-fn scene_value(program: &Program, value: &Value) -> Json {
-    match value {
-        Value::Function(_) | Value::Closure(_) | Value::Builtin(_) => Json::Bool(true),
-        other => to_json_value(program, other),
+fn scene_value(value: &Owned) -> Json {
+    if matches!(value.info().ty(), Ty::Fn(..)) {
+        return Json::Bool(true);
     }
+    // A value that reaches a closure or a regex has no JSON form: it is shown by its type, not encoded (the encoder
+    // would stop the shell).
+    let reach = kachel_ir::reach(value.info().ty());
+    if reach.closure || reach.regex {
+        return Json::String(format!("<{}>", value.info().ty()));
+    }
+    to_json_value(value)
 }
 
 /// The result of rendering one component: the PNG bytes, the scene JSON, and the panics that replaced a component by an
@@ -496,38 +498,35 @@ pub enum RenderError {
     State(StateError),
 }
 
-/// How a render looks and runs: the scale and background of the surface, the clock of the program (ADR 0025), the fake
-/// niri service (ADR 0027), and whether the event loop runs until nothing is pending before the snapshot (`--advance`).
+/// How a render looks and runs: the scale and background of the surface, and whether the event loop runs until nothing is
+/// pending before the snapshot (`--advance`). The runtime (the clock, the fake niri service, the evaluator) is given to
+/// `render` separately (ADR 0049).
 pub struct Options {
     pub scale: f32,
     pub background: [u8; 4],
-    pub clock: Clock,
-    pub niri: Option<FakeNiri>,
     pub run: bool,
 }
 
 /// Renders `component` with the props given (`None` for a prop left out, which takes its default) and the `states` set
-/// in order, on a surface of `width` x `height` logical pixels, with `options`. Program output goes to `out`. A panic of
-/// the program's own initialisation is returned as it is; a panic inside a component is reported in `Rendered::panics`.
-pub fn render(
-    program: &Program,
+/// in order, on a surface of `width` x `height` logical pixels, with `options`. The runtime is built by `runtime` from the
+/// program, so that the caller chooses the evaluator and its output (ADR 0049). A panic of the program's own initialisation
+/// is returned as it is; a panic inside a component is reported in `Rendered::panics`. `instance` is the instance of
+/// `component` of a monomorphized program (70-D), `None` on the interpreter.
+#[allow(clippy::too_many_arguments)]
+pub fn render<'a>(
+    program: &'a Program,
     component: &Component,
-    given: Vec<(Rc<str>, Option<Value>)>,
+    instance: Option<usize>,
+    given: Vec<(Rc<str>, Option<Owned>)>,
     states: &[StateInput],
     (width, height): (u32, u32),
     options: Options,
-    out: &mut dyn Write,
+    runtime: impl FnOnce(&'a Program) -> Result<Runtime<'a>, Panic>,
 ) -> Result<Rendered, RenderError> {
-    let Options {
-        scale,
-        background,
-        clock,
-        niri,
-        run,
-    } = options;
-    let mut runtime = Runtime::with_niri(program, out, clock, niri).map_err(RenderError::Panic)?;
+    let Options { scale, background, run } = options;
+    let mut runtime = runtime(program).map_err(RenderError::Panic)?;
     let mut tree = Tree::new(&mut runtime, program);
-    tree.build_root(component, given);
+    tree.build_root_as(component, instance, given);
     for input in states {
         tree.set_state(&input.path, &input.name, &input.json).map_err(RenderError::State)?;
     }
@@ -544,7 +543,7 @@ pub fn render(
     let png = painter.into_pixmap().encode_png().expect("a PNG of the surface");
     Ok(Rendered {
         png,
-        scene: scene(&root, program, width, height, scale),
+        scene: scene(&root, width, height, scale),
         panics,
     })
 }

@@ -5,14 +5,16 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, Stdio};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
 use calloop::channel::Sender;
 
-use crate::interp::Value;
+use kachel_rt::build::{record, variant};
+use kachel_rt::{array_words, str_get, str_new, type_info, Owned, Part};
+use kachel_sema::Ty;
+
 use crate::Program;
 
 /// The lines a `lines` source may have waiting in the loop (ADR 0026).
@@ -49,41 +51,38 @@ pub struct Spec {
     pub cwd: Option<String>,
 }
 
-/// The spec of the leading four arguments of a `*_raw` call: argv, stdin, environment and working directory.
-pub fn spec(args: &[Value]) -> Spec {
-    let Value::Array(argv) = &args[0] else {
-        unreachable!("sema checks that argv is an array")
-    };
-    let Value::Str(stdin) = &args[1] else {
-        unreachable!("sema checks that stdin is a string")
-    };
-    let Value::Array(env) = &args[2] else {
-        unreachable!("sema checks that env is an array")
-    };
-    let Value::Str(cwd) = &args[3] else {
-        unreachable!("sema checks that cwd is a string")
-    };
-    Spec {
-        argv: argv.iter().map(text).collect(),
-        stdin: stdin.to_string(),
-        env: env
-            .iter()
-            .map(|pair| {
-                let Value::Tuple(items) = pair else {
-                    unreachable!("sema checks that env is a list of pairs")
-                };
-                (text(&items[0]), text(&items[1]))
-            })
-            .collect(),
-        cwd: (!cwd.is_empty()).then(|| cwd.to_string()),
-    }
+/// The types of the leading four arguments of a `*_raw` call: argv, stdin, environment and working directory.
+pub fn arg_types() -> [Ty; 4] {
+    [
+        Ty::Array(Box::new(Ty::Str)),
+        Ty::Str,
+        Ty::Array(Box::new(Ty::Tuple(vec![Ty::Str, Ty::Str]))),
+        Ty::Str,
+    ]
 }
 
-fn text(v: &Value) -> String {
-    let Value::Str(s) = v else {
-        unreachable!("sema checks that the value is a string")
+/// The spec of the leading four arguments of a `*_raw` call, read from their words (`arg_types`).
+pub fn spec(args: &[Owned]) -> Spec {
+    let [argv, stdin, env, cwd] = args else {
+        unreachable!("a `*_raw` call has four leading arguments")
     };
-    s.to_string()
+    // SAFETY: each word is the one of its argument type (`arg_types`), a live object while `args` lives.
+    unsafe {
+        let strings = |p: u64| -> Vec<String> {
+            array_words(p).iter().map(|&s| str_get(s).to_string()).collect()
+        };
+        let pairs = array_words(env.words()[0]);
+        Spec {
+            argv: strings(argv.words()[0]),
+            stdin: str_get(stdin.words()[0]).to_string(),
+            // A pair is two string words, unboxed.
+            env: pairs.chunks(2).map(|p| (str_get(p[0]).to_string(), str_get(p[1]).to_string())).collect(),
+            cwd: {
+                let cwd = str_get(cwd.words()[0]);
+                (!cwd.is_empty()).then(|| cwd.to_string())
+            },
+        }
+    }
 }
 
 /// Starts the child of `spec` with its pipes. A `lines` source discards stderr. Errors are the message of `proc.run`'s
@@ -286,51 +285,69 @@ impl Running {
     }
 }
 
-/// The value of a `Result` of the prelude: `Ok(v)` or `Err(v)`.
-fn result(program: &Program, ok: bool, v: Value) -> Value {
-    let tag = if ok { "Ok" } else { "Err" };
-    let (enum_id, tag) = crate::json::prelude_variant(program, "Result", tag);
-    Value::Variant {
-        enum_id,
-        tag,
-        payload: Rc::from(vec![v]),
-    }
+/// The type of the output of a finished process: a record with the fields `status`, `stderr` and `stdout`.
+pub fn output_ty() -> Ty {
+    Ty::Record(
+        vec![("status".to_string(), Ty::Int), ("stderr".to_string(), Ty::Str), ("stdout".to_string(), Ty::Str)],
+        None,
+    )
 }
 
-/// The value of an `Async` of the prelude: `Pending`, or `Done(v)`.
-pub fn pending(program: &Program) -> Value {
-    let (enum_id, tag) = crate::json::prelude_variant(program, "Async", "Pending");
-    Value::Variant {
-        enum_id,
-        tag,
-        payload: Rc::from(Vec::new()),
-    }
+/// The type `Result[Output, string]` of a finished process, with the global id of the prelude's `Result`.
+pub fn result_ty(program: &Program) -> Ty {
+    Ty::Enum { id: crate::json::prelude_id(program, "Result"), name: "Result".to_string(), args: vec![output_ty(), Ty::Str] }
 }
 
-/// The `Result[Output, string]` of a finished process, as the program sees it.
-pub fn result_value(program: &Program, outcome: Result<Output, String>) -> Value {
-    match outcome {
+/// The type `Async[Result[Output, string]]` of a one-shot run, with the global id of the prelude's `Async`.
+pub fn async_ty(program: &Program) -> Ty {
+    Ty::Enum { id: crate::json::prelude_id(program, "Async"), name: "Async".to_string(), args: vec![result_ty(program)] }
+}
+
+/// The words of `Pending` of the `Async` type: the value of a `proc.run` source before its process ends.
+pub fn pending(program: &Program) -> Owned {
+    let ty = async_ty(program);
+    let info = type_info(&ty);
+    let (_, tag) = crate::json::prelude_variant(program, "Async", "Pending");
+    Owned::new(variant(info, tag as u64, Vec::new(), &[]), info)
+}
+
+/// The `Result[Output, string]` of a finished process, as words (ADR 0036, "Services (M3-06)").
+pub fn result_of(program: &Program, outcome: Result<Output, String>) -> Owned {
+    let ty = result_ty(program);
+    let info = type_info(&ty);
+    let (_, ok) = crate::json::prelude_variant(program, "Result", "Ok");
+    let (_, err) = crate::json::prelude_variant(program, "Result", "Err");
+    let words = match outcome {
         Ok(out) => {
-            // Record fields are kept sorted by label (`status`, `stderr`, `stdout`).
-            let record = Value::Record(Rc::new(vec![
-                ("status".into(), Value::Int(out.status)),
-                ("stderr".into(), Value::Str(out.stderr.into())),
-                ("stdout".into(), Value::Str(out.stdout.into())),
-            ]));
-            result(program, true, record)
+            let output = output_ty();
+            let fields = record(
+                type_info(&output),
+                vec![
+                    ("status", vec![out.status as u64]),
+                    ("stderr", vec![str_new(&out.stderr)]),
+                    ("stdout", vec![str_new(&out.stdout)]),
+                ],
+            );
+            variant(info, ok as u64, vec![part_of(&output)], &fields)
         }
-        Err(message) => result(program, false, Value::Str(message.into())),
-    }
+        Err(message) => variant(info, err as u64, vec![part_of(&Ty::Str)], &[str_new(&message)]),
+    };
+    Owned::new(words, info)
 }
 
-/// The `Async` value of a one-shot run that has finished: `Done(result)`.
-pub fn done(program: &Program, outcome: Result<Output, String>) -> Value {
-    let (enum_id, tag) = crate::json::prelude_variant(program, "Async", "Done");
-    Value::Variant {
-        enum_id,
-        tag,
-        payload: Rc::from(vec![result_value(program, outcome)]),
-    }
+/// The words of `Done(result)` of the `Async` type: a one-shot run that has finished.
+pub fn done(program: &Program, outcome: Result<Output, String>) -> Owned {
+    let ty = async_ty(program);
+    let info = type_info(&ty);
+    let (_, tag) = crate::json::prelude_variant(program, "Async", "Done");
+    let result = result_of(program, outcome);
+    let words = variant(info, tag as u64, vec![part_of(&result_ty(program))], &result.into_words());
+    Owned::new(words, info)
+}
+
+/// A part of a value: its type and its pointer mask.
+fn part_of(ty: &Ty) -> Part {
+    (ty.clone(), type_info(ty).layout().ptrs().to_vec())
 }
 
 #[cfg(test)]

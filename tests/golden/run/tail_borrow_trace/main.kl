@@ -1,0 +1,13 @@
+fn check(s: string): int
+  assert(s == "good")
+  1
+end
+
+fn run(n: int): int
+  let s = "bad"
+  check(s)
+end
+
+pub fn main()
+  print(run(0))
+end

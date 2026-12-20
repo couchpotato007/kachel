@@ -1,0 +1,14 @@
+-- A float native is a call that counts toward the stack limit (E0506). At this depth the sqrt is frame 20 000 of the
+-- stack, the last one that fits: the interpreter panics when a push would make MAX_DEPTH frames.
+import "std/math"
+
+fn down(n: int): float
+  if n == 0 then
+    return math.sqrt(4.0)
+  end
+  down(n - 1) + 0.0
+end
+
+pub fn main()
+  print(down(19997))
+end

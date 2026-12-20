@@ -143,6 +143,8 @@ pub(crate) struct EnumExport {
     pub arity: usize,
     /// The variants by tag (the declaration index).
     pub variants: Vec<VariantExport>,
+    /// The type variables of the enum's parameters, in declaration order (the variables of `Ty::Enum`'s arguments).
+    pub params: Vec<u32>,
 }
 
 /// One variant of an enum: its tag, its payload size and its constructor. The scheme quantifies the enum's
@@ -154,6 +156,8 @@ pub(crate) struct VariantExport {
     pub tag: usize,
     pub name_span: Range<usize>,
     pub fields: usize,
+    /// The types of the payload fields, in the variables of the enum's parameters (M3-08).
+    pub payload: Vec<Ty>,
     pub scheme: Scheme,
 }
 
@@ -489,7 +493,7 @@ fn has_var(t: &Ty) -> bool {
         Ty::Alias { args, ty, .. } => args.iter().any(has_var) || has_var(ty),
         Ty::Array(item) => has_var(item),
         Ty::Map(k, v) => has_var(k) || has_var(v),
-        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Regex | Ty::Time | Ty::Element | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range => {
+        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Regex | Ty::Time | Ty::Element | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range | Ty::Signal => {
             false
         }
     }
@@ -1389,6 +1393,7 @@ impl<'a> Checker<'a> {
             item_start: en.span.start,
             arity: en.params.len(),
             variants: Vec::new(),
+            params: Vec::new(),
         });
     }
 
@@ -1594,6 +1599,7 @@ impl<'a> Checker<'a> {
                     tag,
                     name_span: v.name.span.clone(),
                     fields: fields.len(),
+                    payload: fields.clone(),
                     scheme: Scheme {
                         vars: params.iter().map(|v| (*v, Vec::new())).collect(),
                         ty,
@@ -1603,6 +1609,7 @@ impl<'a> Checker<'a> {
             self.type_env.clear();
             self.closed = None;
             self.own_enums[k].variants = variants;
+            self.own_enums[k].params = params.clone();
             let sig = self.own_enums[k].sig();
             self.sigs.insert(global, sig);
         }
@@ -2038,6 +2045,11 @@ impl<'a> Checker<'a> {
             Ty::Fn(params, ret) => (params.clone(), (**ret).clone()),
             other => unreachable!("a function item has a function type, found {other}"),
         };
+        // The parameters' types are recorded at their binding nodes too, so a function's type can be read from the
+        // model (M3-08); a parameter that is never used would have no type otherwise.
+        for (p, t) in f.params.iter().zip(&params) {
+            self.types[p.id.0 as usize] = Some(t.clone());
+        }
         let bindings = f
             .params
             .iter()
@@ -2847,6 +2859,9 @@ impl<'a> Checker<'a> {
             Some(t) => self.ann(t),
             None => self.fresh(),
         };
+        for (p, t) in params.iter().zip(&ptys) {
+            self.types[p.id.0 as usize] = Some(t.clone());
+        }
         let locals = params
             .iter()
             .zip(&ptys)
@@ -3712,7 +3727,14 @@ impl<'a> Checker<'a> {
             let Item::Fn(f) = items[i] else {
                 continue;
             };
-            let missing: Vec<usize> = (0..f.params.len()).filter(|&k| f.params[k].ty.is_none()).collect();
+            // A component without props has no props type to write (`component Name()`, ADR 0022).
+            let no_props = f.component.as_ref().is_some_and(|c| c.props.is_empty());
+            let missing: Vec<usize> = if no_props {
+                Vec::new()
+            } else {
+                (0..f.params.len()).filter(|&k| f.params[k].ty.is_none()).collect()
+            };
+            // A component's `ret` is `Element`, implied by the header: it never gets a return type.
             if missing.is_empty() && f.ret.is_some() {
                 continue;
             }
@@ -3748,9 +3770,19 @@ impl<'a> Checker<'a> {
                     clauses.push(format!("{} {}", kind.text(), namer.name_of(v)));
                 }
             }
+            // The grammar has no `where` clause for a component, so its props type is written only without constraints.
+            if f.component.is_some() && !clauses.is_empty() {
+                continue;
+            }
             let mut edits = Vec::new();
             for (text, &k) in texts.iter().zip(&missing) {
-                edits.push((f.params[k].name.span.end, format!(": {text}")));
+                // A component's props type goes after the `}` of its props, before the `)` that `params_end` ends.
+                let at = if f.component.is_some() {
+                    f.params_end - 1
+                } else {
+                    f.params[k].name.span.end
+                };
+                edits.push((at, format!(": {text}")));
             }
             if let Some(text) = ret_text {
                 edits.push((f.params_end, format!(": {text}")));
@@ -3827,6 +3859,7 @@ impl<'a> Checker<'a> {
             Ty::Array(item) => format!("[{}]", self.ann_text(item, file, namer)),
             Ty::Map(k, v) => format!("Map[{}, {}]", self.ann_text(k, file, namer), self.ann_text(v, file, namer)),
             Ty::Range => "Range".into(),
+            Ty::Signal => "signal".into(),
             Ty::Var(v) => self.var_name(*v, false, namer),
         }
     }
@@ -4105,7 +4138,6 @@ impl<'a> Checker<'a> {
                 vec![(span.clone(), format!("{} {} expected", n, plural(n)))],
             );
         }
-        let mut arg_tys = arg_tys;
         arg_tys.truncate(arity);
         while arg_tys.len() < arity {
             arg_tys.push(self.fresh());
@@ -5486,7 +5518,7 @@ impl<'a> Checker<'a> {
             Ty::Fn(..) if need.constraint == Constraint::Serde => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
             // A regex has no constraint at all (ADR 0021): it is neither equal, ordered, hashed, numeric nor data.
-            Ty::Regex | Ty::Element => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+            Ty::Regex | Ty::Element | Ty::Signal => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Time | Ty::Str | Ty::Bool | Ty::Unit => {
                 if scalar_holds(need.constraint, &t) {
                     Ok(())
@@ -5764,8 +5796,8 @@ impl<'a> Checker<'a> {
                 enums[index].variants = variants;
                 JsonShape::Enum(index)
             }
-            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Element | Ty::Var(_) => {
-                unreachable!("serde rejects functions, ranges, regexes, elements and variables")
+            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Element | Ty::Signal | Ty::Var(_) => {
+                unreachable!("serde rejects functions, ranges, regexes, elements, signals and variables")
             }
         }
     }
@@ -5983,11 +6015,8 @@ impl<'a> Checker<'a> {
     fn chain(&self, t: &Ty) -> Vec<(Range<usize>, String)> {
         let mut out = Vec::new();
         let mut t = t.clone();
-        loop {
-            let v = match &t {
-                Ty::Var(v) => *v as usize,
-                _ => break,
-            };
+        while let Ty::Var(v) = &t {
+            let v = *v as usize;
             if let Some((span, text)) = &self.origin[v] {
                 out.push((span.clone(), text.clone()));
             }
@@ -6090,6 +6119,7 @@ impl<'a> Checker<'a> {
             Ty::Array(item) => format!("[{}]", self.render_ty(item, names)),
             Ty::Map(k, v) => format!("Map[{}, {}]", self.render_ty(k, names), self.render_ty(v, names)),
             Ty::Range => "Range".into(),
+            Ty::Signal => "signal".into(),
             Ty::Tuple(items) => {
                 let parts: Vec<String> = items.iter().map(|i| self.render_ty(i, names)).collect();
                 format!("({})", parts.join(", "))

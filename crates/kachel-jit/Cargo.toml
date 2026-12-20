@@ -1,0 +1,20 @@
+[package]
+name = "kachel-jit"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+kachel-diag = { path = "../kachel-diag" }
+kachel-ir = { path = "../kachel-ir" }
+kachel-rt = { path = "../kachel-rt" }
+cranelift-codegen = { version = "0.138.2", features = ["arm64"] }
+cranelift-frontend = "0.138.2"
+cranelift-jit = "0.138.2"
+cranelift-module = "0.138.2"
+cranelift-native = "0.138.2"
+cranelift-object = "0.138.2"
+
+[dev-dependencies]
+kachel-sema = { path = "../kachel-sema" }
+kachel-std = { path = "../kachel-std" }
+kachel-ui = { path = "../kachel-ui" }

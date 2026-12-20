@@ -1,0 +1,162 @@
+{
+  "size": {
+    "w": 200,
+    "h": 120
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Pair",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 200.0,
+      "h": 120.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Column",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 200.0,
+          "h": 120.0
+        },
+        "props": {
+          "align": "Start",
+          "padding": 0.0,
+          "spacing": 0.0
+        },
+        "children": [
+          {
+            "type": "Show",
+            "component": true,
+            "bounds": {
+              "x": 0.0,
+              "y": 0.0,
+              "w": 52.0,
+              "h": 18.0
+            },
+            "props": {
+              "v": 1
+            },
+            "children": [
+              {
+                "type": "Text",
+                "component": false,
+                "bounds": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "w": 52.0,
+                  "h": 18.0
+                },
+                "props": {
+                  "color": "#ffffffff",
+                  "size": 14.0,
+                  "text": "value 1"
+                },
+                "children": [],
+                "bindings": {
+                  "text": [
+                    "prop Pair/Show[0].v"
+                  ]
+                }
+              }
+            ],
+            "bindings": {},
+            "path": "Pair/Show[0]",
+            "state": {},
+            "derived": {}
+          },
+          {
+            "type": "Show",
+            "component": true,
+            "bounds": {
+              "x": 0.0,
+              "y": 18.0,
+              "w": 68.0,
+              "h": 17.0
+            },
+            "props": {
+              "v": "two"
+            },
+            "children": [
+              {
+                "type": "Text",
+                "component": false,
+                "bounds": {
+                  "x": 0.0,
+                  "y": 18.0,
+                  "w": 68.0,
+                  "h": 17.0
+                },
+                "props": {
+                  "color": "#ffffffff",
+                  "size": 14.0,
+                  "text": "value two"
+                },
+                "children": [],
+                "bindings": {
+                  "text": [
+                    "prop Pair/Show[1].v"
+                  ]
+                }
+              }
+            ],
+            "bindings": {},
+            "path": "Pair/Show[1]",
+            "state": {},
+            "derived": {}
+          },
+          {
+            "type": "Show",
+            "component": true,
+            "bounds": {
+              "x": 0.0,
+              "y": 35.0,
+              "w": 71.0,
+              "h": 18.0
+            },
+            "props": {
+              "v": true
+            },
+            "children": [
+              {
+                "type": "Text",
+                "component": false,
+                "bounds": {
+                  "x": 0.0,
+                  "y": 35.0,
+                  "w": 71.0,
+                  "h": 18.0
+                },
+                "props": {
+                  "color": "#ffffffff",
+                  "size": 14.0,
+                  "text": "value true"
+                },
+                "children": [],
+                "bindings": {
+                  "text": [
+                    "prop Pair/Show[2].v"
+                  ]
+                }
+              }
+            ],
+            "bindings": {},
+            "path": "Pair/Show[2]",
+            "state": {},
+            "derived": {}
+          }
+        ],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Pair",
+    "state": {},
+    "derived": {}
+  }
+}

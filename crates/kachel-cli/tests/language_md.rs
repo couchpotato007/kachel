@@ -1,10 +1,12 @@
 //! Checks the code blocks of `docs/LANGUAGE.md`, so the reference cannot drift from the compiler.
 //! The convention is written at the top of that file. Each checked block is written to its own file
-//! under `CARGO_TARGET_TMPDIR` and run with the `kachel` binary; all failing blocks are reported.
+//! under `CARGO_TARGET_TMPDIR` and run with the `kachel` binary; all failing blocks are reported. A `kachel run`
+//! block runs on the default backend (the JIT, ADR 0059) and on the interpreter, which must print the same (ADR 0048).
+
+mod common;
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const LANGUAGE_MD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/LANGUAGE.md");
 
@@ -13,6 +15,9 @@ struct Block {
     line: usize,
     info: String,
     body: String,
+}
+
+impl Block {
 }
 
 fn blocks(text: &str) -> Vec<Block> {
@@ -41,7 +46,7 @@ fn blocks(text: &str) -> Vec<Block> {
 
 /// Runs `kachel ARGS FILE`, returning (exit code, stdout).
 fn kachel(args: &[&str], file: &Path) -> (i32, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+    let output = common::kachel()
         .args(args)
         .arg(file)
         .output()
@@ -72,7 +77,6 @@ fn language_md_code_blocks_hold() {
     assert!(!blocks.is_empty(), "docs/LANGUAGE.md has no code blocks");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let mut failures = Vec::new();
-
     for (i, block) in blocks.iter().enumerate() {
         let words: Vec<&str> = block.info.split_whitespace().collect();
         if words.first() != Some(&"kachel") {
@@ -108,12 +112,23 @@ fn language_md_code_blocks_hold() {
                         "`kachel run` must be followed directly by an `output` block".into(),
                     )),
                     Some(expected) => {
+                        // The default backend is the JIT (ADR 0059); the same block on the interpreter (ADR 0048) must
+                        // print the same and exit the same way.
                         let (code, stdout) = kachel(&["run"], &file);
                         if code != 0 {
                             failures.push(fail(format!("`kachel run` exits with {code}")));
                         } else if stdout != expected.body {
                             failures.push(fail(format!(
                                 "output differs:\n--- expected\n{}--- actual\n{stdout}",
+                                expected.body
+                            )));
+                        }
+                        let (code, stdout) = kachel(&["run", "--backend=interp"], &file);
+                        if code != 0 {
+                            failures.push(fail(format!("`kachel run --backend=interp` exits with {code}")));
+                        } else if stdout != expected.body {
+                            failures.push(fail(format!(
+                                "interpreter output differs:\n--- expected\n{}--- actual\n{stdout}",
                                 expected.body
                             )));
                         }

@@ -3,7 +3,7 @@
 //! a local of an enclosing frame that a lambda uses becomes a capture (a slot of the lambda's frame
 //! that is filled from the creating frame when the lambda is created).
 
-use crate::{Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, Native, PathStep, Program, Prop, Stmt, Value};
+use crate::{Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, Literal, MatchPat, Native, PathStep, Program, Prop, Stmt};
 use std::rc::Rc;
 use kachel_diag::{span_of, Span};
 use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
@@ -76,6 +76,7 @@ pub fn lower(analysis: &Analysis) -> Program {
                             });
                             table.push((label(&prop.name.name), default));
                         }
+                        let prop_tys = prop_types(f.body.stmts.first(), &pkg.model.types);
                         program.components.push(Component {
                             name: f.name.name.clone(),
                             function: g,
@@ -84,6 +85,11 @@ pub fn lower(analysis: &Analysis) -> Program {
                                 .map(|(name, default)| Prop {
                                     name: name.clone(),
                                     default: default.as_ref().map(|(function, _)| *function),
+                                    ty: prop_tys
+                                        .iter()
+                                        .find(|(label, _)| label == name)
+                                        .map(|(_, ty)| ty.clone())
+                                        .expect("a prop of a component is bound by its body's first let"),
                                 })
                                 .collect(),
                             schema: pkg.model.components.get(&g).cloned(),
@@ -117,7 +123,7 @@ pub fn lower(analysis: &Analysis) -> Program {
 
 /// The source that an initializer reads, if its body is a call of a zero-argument intrinsic that is a source.
 fn source_initializer(functions: &[Function], init: FnId) -> Option<Native> {
-    let ExprKind::Call { callee, args } = &functions[init].body.kind else {
+    let ExprKind::Call { callee, args, .. } = &functions[init].body.kind else {
         return None;
     };
     let ExprKind::Function(intrinsic) = &callee.kind else {
@@ -127,7 +133,7 @@ fn source_initializer(functions: &[Function], init: FnId) -> Option<Native> {
         return None;
     }
     match &functions[*intrinsic].body.kind {
-        ExprKind::Native { native, args } if args.is_empty() && native.is_source() => Some(*native),
+        ExprKind::Native { native, args, .. } if args.is_empty() && native.is_source() => Some(*native),
         _ => None,
     }
 }
@@ -221,21 +227,29 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
                 name: e.name.clone(),
                 id: e.global,
                 prelude: pkg.name == kachel_std::PRELUDE_PATH,
+                params: e.params.clone(),
                 variants: e.variants.clone(),
             });
         }
     }
     for idx in 0..program.enums.len() {
         let def = program.enums[idx].clone();
-        for (tag, (name, arity)) in def.variants.iter().enumerate() {
-            if *arity == 0 {
+        // The enum's type, with its own parameters as arguments: the result type of every constructor.
+        let enum_ty = Ty::Enum {
+            id: def.id,
+            name: def.name.clone(),
+            args: def.params.iter().map(|v| Ty::Var(*v)).collect(),
+        };
+        for (tag, (name, payload)) in def.variants.iter().enumerate() {
+            if payload.is_empty() {
                 continue;
             }
+            let arity = payload.len();
             let span = placeholder("").body.span;
-            let args = (0..*arity)
+            let args = (0..arity)
                 .map(|slot| Expr {
-                    ty: Ty::Unit,
-                    span: span.clone(),
+                    ty: payload[slot].clone(),
+                    span,
                     kind: ExprKind::Local(slot),
                 })
                 .collect();
@@ -243,11 +257,14 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
             program.functions.push(Function {
                 name: format!("{}.{name}", def.name),
                 file: String::new(),
-                params: *arity,
-                slots: *arity,
+                ty: Ty::Fn(payload.clone(), Box::new(enum_ty.clone())),
+                params: arity,
+                slots: arity,
                 captures: Vec::new(),
+                capture_tys: Vec::new(),
                 body: Expr {
-                    ty: Ty::Unit,
+                    // The enum's type: the variant is built at it (ADR 0036, "Interpreter (M3-08)", G3).
+                    ty: enum_ty.clone(),
                     span,
                     kind: ExprKind::Variant {
                         enum_id: idx,
@@ -281,6 +298,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                 ctxs: vec![FrameCtx::default()],
                 functions: &mut program.functions,
                 signal_ids: HashSet::new(),
+                props_param: None,
             };
             let mut function = match item {
                 Item::Fn(f) => lowerer.function_item(f),
@@ -305,6 +323,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                             ctxs: vec![FrameCtx::default()],
                             functions: &mut program.functions,
                             signal_ids: HashSet::new(),
+                            props_param: None,
                         };
                         let mut default_fn = lowerer.default_item(value);
                         default_fn.name = qualified(&pkg.name, &format!("{}.{}", f.name.name, prop.name.name));
@@ -332,6 +351,7 @@ fn lower_package(pkg: &CheckedPackage, global_of: &[Option<usize>], enums: &Enum
                 ctxs: vec![FrameCtx::default()],
                 functions: &mut program.functions,
                 signal_ids: HashSet::new(),
+                props_param: None,
             };
             let mut body = lowerer.test_body(test);
             body.name = qualified(&pkg.name, &body.name);
@@ -360,34 +380,62 @@ fn intrinsic_function(pkg: &CheckedPackage, intrinsic: &CheckedIntrinsic) -> Fun
         .enumerate()
         .map(|(slot, ty)| Expr {
             ty: ty.clone(),
-            span: span.clone(),
+            span,
             kind: ExprKind::Local(slot),
         })
         .collect();
     Function {
         name,
         file: String::new(),
+        ty: intrinsic.ty.clone(),
         params: params.len(),
         slots: params.len(),
         captures: Vec::new(),
+        capture_tys: Vec::new(),
         body: Expr {
             ty: (**ret).clone(),
             span,
             kind: ExprKind::Native {
                 native: intrinsic.native,
                 args,
+                tys: Vec::new(),
             },
         },
     }
+}
+
+/// The type of the items of an iterable of type `t` (sema's `iter_elem`): the element of an array, an integer of a range,
+/// the pair of a map.
+fn item_ty(t: &Ty) -> Ty {
+    match t {
+        Ty::Array(item) => (**item).clone(),
+        Ty::Range => Ty::Int,
+        Ty::Map(k, v) => Ty::Tuple(vec![(**k).clone(), (**v).clone()]),
+        Ty::Alias { ty, .. } => item_ty(ty),
+        other => unreachable!("sema checks that `{other}` is iterable"),
+    }
+}
+
+/// The type of the value that a region's selector gives with its index: the second item of its pair (`branch_pair`).
+fn selector_value_ty(select: &Ty) -> Ty {
+    let Ty::Fn(_, ret) = select else {
+        unreachable!("a selector is a closure")
+    };
+    let Ty::Tuple(items) = &**ret else {
+        unreachable!("a selector gives the pair of its index and its value")
+    };
+    items[1].clone()
 }
 
 fn placeholder(file: &str) -> Function {
     Function {
         name: String::new(),
         file: file.to_string(),
+        ty: Ty::Unit,
         params: 0,
         slots: 0,
         captures: Vec::new(),
+        capture_tys: Vec::new(),
         body: Expr {
             ty: Ty::Unit,
             span: Span {
@@ -429,10 +477,31 @@ struct Lowerer<'a> {
     /// The bindings that are signals (SPEC 10.2): `state` and `derived` names and the props of a component. A read of
     /// one is a read of its signal, and a write of a `state` is a write of its cell.
     signal_ids: HashSet<NodeId>,
+    /// The binding of the props record of the component being lowered (ADR 0036, "Interpreter (M3-08)", G6): its fields
+    /// hold the signal of each prop, so reads of it have those types (see `expr_ty`).
+    props_param: Option<NodeId>,
 }
 
 impl<'a> Lowerer<'a> {
+    /// The type of an expression. A read of a component's props record has the signal of each prop in its fields.
+    fn expr_ty(&self, e: &AExpr) -> Ty {
+        let ty = self.ty(e.id);
+        match &self.model.res[e.id.0 as usize] {
+            Some(Res::Local(id)) if Some(*id) == self.props_param => props_signal_ty(&ty),
+            _ => ty,
+        }
+    }
+
     fn function_item(mut self, f: &FnItem) -> Function {
+        let mut params: Vec<Ty> = f.params.iter().map(|p| self.ty(p.id)).collect();
+        if f.component.is_some() {
+            self.props_param = f.params.first().map(|p| p.id);
+            if let Some(first) = params.first_mut() {
+                let signals = props_signal_ty(first);
+                *first = signals;
+            }
+        }
+        let ty = Ty::Fn(params, Box::new(self.ty(f.body.id)));
         for p in &f.params {
             self.bind(p.id);
         }
@@ -442,48 +511,54 @@ impl<'a> Lowerer<'a> {
                 self.signal_ids.extend(record_binds(pattern));
             }
         }
-        let body = self.block(&f.body);
+        let body = self.block(&f.body, true);
         let ctx = self.ctxs.pop().expect("one frame per item");
         Function {
             name: f.name.name.clone(),
             file: self.path.to_string(),
+            ty,
             params: f.params.len(),
             slots: ctx.next_slot,
             captures: Vec::new(),
+            capture_tys: Vec::new(),
             body,
         }
     }
 
     /// The function of a `test` block: no parameters, and the body is its value (checked to be `()`).
     fn test_body(mut self, test: &kachel_syntax::ast::TestItem) -> Function {
-        let body = self.block(&test.body);
+        let body = self.block(&test.body, true);
         let ctx = self.ctxs.pop().expect("one frame per test");
         Function {
             name: format!("test \"{}\"", test.name),
             file: self.path.to_string(),
+            ty: Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
+            capture_tys: Vec::new(),
             body,
         }
     }
 
     /// The function of the default of a component prop: no parameters, and the value of the expression.
     fn default_item(mut self, value: &AExpr) -> Function {
-        let body = self.expr(value);
+        let body = self.expr_in(value, true);
         let ctx = self.ctxs.pop().expect("one frame per default");
         Function {
             name: String::new(),
             file: self.path.to_string(),
+            ty: Ty::Fn(Vec::new(), Box::new(body.ty.clone())),
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
+            capture_tys: Vec::new(),
             body,
         }
     }
 
     fn initializer(mut self, l: &LetItem) -> Function {
-        let body = self.expr(&l.value);
+        let body = self.expr_in(&l.value, true);
         let name = match &l.pattern {
             Pattern::Bind { name, .. } => name.name.clone(),
             _ => "_".to_string(),
@@ -492,9 +567,11 @@ impl<'a> Lowerer<'a> {
         Function {
             name,
             file: self.path.to_string(),
+            ty: Ty::Fn(Vec::new(), Box::new(body.ty.clone())),
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
+            capture_tys: Vec::new(),
             body,
         }
     }
@@ -528,7 +605,7 @@ impl<'a> Lowerer<'a> {
                 let pat = self.match_pat(pattern);
                 let unit = Expr {
                     ty: Ty::Unit,
-                    span: span.clone(),
+                    span,
                     kind: ExprKind::Unit,
                 };
                 out.push(Stmt::Expr(Expr {
@@ -681,7 +758,7 @@ impl<'a> Lowerer<'a> {
             AssignOp::Compound(bin) => {
                 // The current value of the place, read through the same path.
                 let mut current = Expr {
-                    ty: root_ty,
+                    ty: root_ty.clone(),
                     span: self.span(&target.span),
                     kind: ExprKind::Local(slot),
                 };
@@ -726,6 +803,7 @@ impl<'a> Lowerer<'a> {
             let path = steps.into_iter().map(|s| s.path).collect();
             stmts.push(Stmt::Update {
                 slot,
+                root: root_ty.clone(),
                 path,
                 value: new_value,
                 span: self.span(span),
@@ -768,7 +846,9 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn block(&mut self, b: &Block) -> Expr {
+    /// The block `b`; `in_tail` says whether the block is in tail position (SPEC 7), which makes its last expression a tail
+    /// position too. The statements are never in tail position, except the operand of `return`.
+    fn block(&mut self, b: &Block, in_tail: bool) -> Expr {
         let ty = self.ty(b.id);
         let span = self.span(&b.span);
         let mut stmts = Vec::new();
@@ -821,17 +901,17 @@ impl<'a> Lowerer<'a> {
                     };
                     let slot = self.bind(*id);
                     self.signal_ids.insert(*id);
-                    let ty = self.ty(*id);
+                    // The slot of a signal holds its handle, a word of `Ty::Signal` (ADR 0036, "Signals and UI").
                     stmts.push(Stmt::Let {
                         slot,
-                        value: Expr { ty, span: at, kind: made },
+                        value: Expr { ty: Ty::Signal, span: at, kind: made },
                     });
                 }
                 AStmt::Break { .. } => stmts.push(Stmt::Break),
                 AStmt::Continue { .. } => stmts.push(Stmt::Continue),
                 AStmt::Return { value, span } => {
                     let v = match value {
-                        Some(x) => self.expr(x),
+                        Some(x) => self.expr_in(x, true),
                         None => Expr {
                             ty: Ty::Unit,
                             span: self.span(span),
@@ -841,7 +921,7 @@ impl<'a> Lowerer<'a> {
                     stmts.push(Stmt::Return(v));
                 }
                 AStmt::Expr(x) => {
-                    let v = self.expr(x);
+                    let v = self.expr_in(x, in_tail && i + 1 == n);
                     if i + 1 == n {
                         tail = Some(Box::new(v));
                     } else {
@@ -858,29 +938,34 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Lowers a lambda to a function of its own, and returns the expression that creates the closure.
-    fn lambda(&mut self, params: &[kachel_syntax::ast::Param], body: &Block) -> ExprKind {
+    fn lambda(&mut self, params: &[kachel_syntax::ast::Param], body: &Block, ty: Ty) -> ExprKind {
         let func = self.functions.len();
-        self.functions.push(placeholder(&self.path));
+        self.functions.push(placeholder(self.path));
         self.ctxs.push(FrameCtx::default());
         for p in params {
             self.bind(p.id);
         }
-        let body = self.block(body);
+        let body = self.block(body, true);
         let ctx = self.ctxs.pop().expect("the lambda's frame");
         // The captured bindings are slots of the creating frame, which is now the innermost one.
         let outer = self.top();
         let mut captures = Vec::new();
         let mut inner = Vec::new();
+        let mut capture_tys = Vec::new();
         for (id, slot) in &ctx.captures {
             captures.push(self.local_slot(*id, outer));
             inner.push(*slot);
+            // A signal is captured as its handle, a word of `Ty::Signal` (ADR 0036, "Signals and UI").
+            capture_tys.push(if self.signal_ids.contains(id) { Ty::Signal } else { self.ty(*id) });
         }
         self.functions[func] = Function {
             name: "<lambda>".to_string(),
             file: self.path.to_string(),
+            ty,
             params: params.len(),
             slots: ctx.next_slot,
             captures: inner,
+            capture_tys,
             body,
         };
         ExprKind::Lambda { func, captures }
@@ -893,9 +978,9 @@ impl<'a> Lowerer<'a> {
             Pattern::Wild { .. } => MatchPat::Wild,
             Pattern::Bind { id, .. } => MatchPat::Bind(self.bind(*id)),
             Pattern::Lit { value, .. } => MatchPat::Lit(match value {
-                LitValue::Int(n) => Value::Int(*n),
-                LitValue::Str(s) => Value::Str(s.as_str().into()),
-                LitValue::Bool(b) => Value::Bool(*b),
+                LitValue::Int(n) => Literal::Int(*n),
+                LitValue::Str(s) => Literal::Str(s.as_str().into()),
+                LitValue::Bool(b) => Literal::Bool(*b),
             }),
             Pattern::Tuple { items, .. } => MatchPat::Tuple(items.iter().map(|i| self.match_pat(i)).collect()),
             Pattern::Record { fields, .. } => MatchPat::Record(
@@ -918,20 +1003,25 @@ impl<'a> Lowerer<'a> {
     }
 
     /// One arm of a `match`: its pattern (which binds first), its guard and its body.
-    fn arm(&mut self, a: &AArm) -> Arm {
+    fn arm(&mut self, a: &AArm, tail: bool) -> Arm {
         let pat = self.match_pat(&a.pattern);
         let guard = a.guard.as_ref().map(|g| self.expr(g));
-        let body = self.expr(&a.body);
+        let body = self.expr_in(&a.body, tail);
         Arm { pat, guard, body }
     }
 
     /// A closure of `params` parameters whose body is lowered in a frame of its own (SPEC 10.2): a binding or a region
     /// reads the bindings it needs through the captures of a lambda, so it is built from the scope it is written in.
     fn closure(&mut self, params: usize, span: Span, body: impl FnOnce(&mut Self) -> Expr) -> Expr {
+        self.closure_of(vec![Ty::Unit; params], span, body)
+    }
+
+    /// A closure whose parameters have the types `param_tys` (the value of a branch, the item of a `for`), as `closure`.
+    fn closure_of(&mut self, param_tys: Vec<Ty>, span: Span, body: impl FnOnce(&mut Self) -> Expr) -> Expr {
         let func = self.functions.len();
-        self.functions.push(placeholder(&self.path));
+        self.functions.push(placeholder(self.path));
         self.ctxs.push(FrameCtx::default());
-        for _ in 0..params {
+        for _ in 0..param_tys.len() {
             self.new_slot();
         }
         let body = body(self);
@@ -939,20 +1029,28 @@ impl<'a> Lowerer<'a> {
         let outer = self.top();
         let mut captures = Vec::new();
         let mut inner = Vec::new();
+        let mut capture_tys = Vec::new();
         for (id, slot) in &ctx.captures {
             captures.push(self.local_slot(*id, outer));
             inner.push(*slot);
+            // A signal is captured as its handle, a word of `Ty::Signal` (ADR 0036, "Signals and UI").
+            capture_tys.push(if self.signal_ids.contains(id) { Ty::Signal } else { self.ty(*id) });
         }
+        // A closure is a function value (ADR 0036, G5): its type is the function type of its parameters and its body.
+        let params = param_tys.len();
+        let ty = Ty::Fn(param_tys, Box::new(body.ty.clone()));
         self.functions[func] = Function {
             name: "<closure>".to_string(),
             file: self.path.to_string(),
+            ty: ty.clone(),
             params,
             slots: ctx.next_slot,
             captures: inner,
+            capture_tys,
             body,
         };
         Expr {
-            ty: Ty::Unit,
+            ty,
             span,
             kind: ExprKind::Lambda { func, captures },
         }
@@ -974,25 +1072,91 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    /// The children of a list of entries, as one expression: the children of a branch, an item or an arm (SPEC 10.2).
+    /// The body of a `for` whose pattern destructures the item (ADR 0028, amendment). Parameter 0 is the item's cell. Each
+    /// name the pattern binds becomes a `derived` value that reads the cell and projects the name's part of the item, so
+    /// the names are signals like a plain name; a name the pattern does not bind is not made.
+    fn destructured_item(&mut self, pattern: &Pattern, item: Ty, body: &[ElementEntry], span: Span) -> Expr {
+        let top = self.top();
+        let cell = cell_id(top);
+        self.ctxs[top].slots.insert(cell, 0);
+        self.signal_ids.insert(cell);
+        let mut stmts = Vec::new();
+        for (leaf, name) in pattern_names(pattern) {
+            let leaf_ty = self.ty(leaf);
+            let thunk = self.closure(0, span, |lw| {
+                let top = lw.top();
+                let cell_slot = lw.local_slot(cell, top);
+                // The pattern binds every name in this frame: the leaf's own slot is the one it reads.
+                let pat = lw.match_pat(pattern);
+                let leaf_slot = lw.local_slot(leaf, top);
+                let value = Expr {
+                    ty: leaf_ty.clone(),
+                    span,
+                    kind: ExprKind::Local(leaf_slot),
+                };
+                let scrutinee = Expr {
+                    ty: item.clone(),
+                    span,
+                    kind: ExprKind::Signal(cell_slot),
+                };
+                Expr {
+                    ty: leaf_ty.clone(),
+                    span,
+                    kind: ExprKind::Match {
+                        scrutinee: Box::new(scrutinee),
+                        arms: vec![Arm {
+                            pat,
+                            guard: None,
+                            body: value,
+                        }],
+                    },
+                }
+            });
+            let slot = self.bind(leaf);
+            self.signal_ids.insert(leaf);
+            stmts.push(Stmt::Let {
+                slot,
+                value: Expr {
+                    ty: Ty::Signal,
+                    span,
+                    kind: ExprKind::NewDerived {
+                        thunk: Box::new(thunk),
+                        name: label(&name),
+                    },
+                },
+            });
+        }
+        let kids = self.children_expr(body, span);
+        Expr {
+            ty: kids.ty.clone(),
+            span,
+            kind: ExprKind::Block {
+                stmts,
+                tail: Some(Box::new(kids)),
+            },
+        }
+    }
+
+    /// The children of a list of entries, as one expression: the children of a branch, an item or an arm (SPEC 10.2). Its
+    /// value is the array of the children (`nodes::children_words`), so the closure that gives it returns that array.
     fn children_expr(&mut self, entries: &[ElementEntry], span: Span) -> Expr {
         let kids = entries.iter().map(|x| self.child(x)).collect();
         Expr {
-            ty: Ty::Unit,
+            ty: Ty::Array(Box::new(Ty::Element)),
             span,
             kind: ExprKind::Children(kids),
         }
     }
 
     /// `match` on the local in slot 0 (the item or value of a closure) with one pattern, whose body is `body`.
-    fn match_one(&self, pat: MatchPat, body: Expr, span: Span) -> Expr {
+    fn match_one(&self, pat: MatchPat, body: Expr, scrutinee_ty: Ty, span: Span) -> Expr {
         let scrutinee = Expr {
-            ty: Ty::Unit,
+            ty: scrutinee_ty,
             span,
             kind: ExprKind::Local(0),
         };
         Expr {
-            ty: Ty::Unit,
+            ty: body.ty.clone(),
             span,
             kind: ExprKind::Match {
                 scrutinee: Box::new(scrutinee),
@@ -1005,8 +1169,9 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// The pair `(index, value)` of a region's selector, as an expression: `value` is `()` for `if`.
-    fn branch_pair(&self, index: usize, value: ExprKind, span: Span) -> Expr {
+    /// The pair `(index, value)` of a region's selector, as an expression: `value` is `()` for `if`, of type `value_ty`.
+    /// The pair has the tuple type of its items (the runtime builds it as a tuple, ADR 0036, "Interpreter (M3-08)").
+    fn branch_pair(&self, index: usize, value: ExprKind, value_ty: Ty, span: Span) -> Expr {
         let items = vec![
             Expr {
                 ty: Ty::Int,
@@ -1014,13 +1179,13 @@ impl<'a> Lowerer<'a> {
                 kind: ExprKind::Int(index as i64),
             },
             Expr {
-                ty: Ty::Unit,
+                ty: value_ty.clone(),
                 span,
                 kind: value,
             },
         ];
         Expr {
-            ty: Ty::Unit,
+            ty: Ty::Tuple(vec![Ty::Int, value_ty]),
             span,
             kind: ExprKind::Tuple(items),
         }
@@ -1108,11 +1273,11 @@ impl<'a> Lowerer<'a> {
                 // The index of the first branch whose condition holds, else `n`; conditions are tried in order.
                 let select = self.closure(0, span, |lw| {
                     let conds: Vec<Expr> = branches.iter().map(|(c, _)| lw.expr(c)).collect();
-                    let mut acc = lw.branch_pair(n, ExprKind::Unit, span);
+                    let mut acc = lw.branch_pair(n, ExprKind::Unit, Ty::Unit, span);
                     for (i, cond) in conds.into_iter().enumerate().rev() {
-                        let then = lw.branch_pair(i, ExprKind::Unit, span);
+                        let then = lw.branch_pair(i, ExprKind::Unit, Ty::Unit, span);
                         acc = Expr {
-                            ty: Ty::Unit,
+                            ty: Ty::Tuple(vec![Ty::Int, Ty::Unit]),
                             span,
                             kind: ExprKind::If {
                                 cond: Box::new(cond),
@@ -1137,30 +1302,31 @@ impl<'a> Lowerer<'a> {
             ElementEntry::For { pattern, iter, key, body } => {
                 let iter_span = self.span(&iter.span);
                 let items = self.closure(0, iter_span, |lw| lw.expr(iter));
+                let Ty::Fn(_, iter_ty) = &items.ty else {
+                    unreachable!("a closure has a function type")
+                };
+                let item = item_ty(iter_ty);
                 let key_span = self.span(&key.span);
-                let key = self.closure(1, key_span, |lw| {
+                let key = self.closure_of(vec![item.clone()], key_span, |lw| {
                     let pat = lw.match_pat(pattern);
                     let value = lw.expr(key);
-                    lw.match_one(pat, value, key_span)
+                    lw.match_one(pat, value, item.clone(), key_span)
                 });
-                // A name is bound to the item's signal (parameter 0), so its readers follow the item (ADR 0028).
-                let in_place = matches!(pattern, Pattern::Bind { .. });
-                let body = self.closure(1, key_span, |lw| {
+                // Every item is a signal: the body gets its cell (parameter 0), so its readers follow the item (ADR 0028,
+                // amendment). A name is the cell itself; a destructuring pattern binds derived values of it.
+                let body = self.closure_of(vec![Ty::Signal], key_span, |lw| {
                     if let Pattern::Bind { id, .. } = pattern {
                         lw.ctxs.last_mut().expect("a frame is open").slots.insert(*id, 0);
                         lw.signal_ids.insert(*id);
                         return lw.children_expr(body, key_span);
                     }
-                    let pat = lw.match_pat(pattern);
-                    let kids = lw.children_expr(body, key_span);
-                    lw.match_one(pat, kids, key_span)
+                    lw.destructured_item(pattern, item.clone(), body, key_span)
                 });
                 Child::Each {
                     items: Box::new(items),
                     key: Box::new(key),
                     body: Box::new(body),
                     key_span,
-                    in_place,
                 }
             }
             ElementEntry::Match { scrutinee, arms } => {
@@ -1170,25 +1336,27 @@ impl<'a> Lowerer<'a> {
                 let select = self.closure(0, span, |lw| {
                     let slot = lw.new_slot();
                     let value = lw.expr(scrutinee);
+                    let value_ty = value.ty.clone();
                     let mut matched = Vec::with_capacity(n + 1);
                     for (i, arm) in arms.iter().enumerate() {
                         let pat = lw.match_pat(&arm.pattern);
                         let guard = arm.guard.as_ref().map(|g| lw.expr(g));
-                        let body = lw.branch_pair(i, ExprKind::Local(slot), span);
+                        let body = lw.branch_pair(i, ExprKind::Local(slot), value_ty.clone(), span);
                         matched.push(Arm { pat, guard, body });
                     }
-                    let fallback = lw.branch_pair(n, ExprKind::Local(slot), span);
+                    let fallback = lw.branch_pair(n, ExprKind::Local(slot), value_ty.clone(), span);
                     matched.push(Arm {
                         pat: MatchPat::Wild,
                         guard: None,
                         body: fallback,
                     });
+                    let pair = Ty::Tuple(vec![Ty::Int, value_ty.clone()]);
                     let test = Expr {
-                        ty: Ty::Unit,
+                        ty: pair.clone(),
                         span,
                         kind: ExprKind::Match {
                             scrutinee: Box::new(Expr {
-                                ty: Ty::Unit,
+                                ty: value_ty.clone(),
                                 span,
                                 kind: ExprKind::Local(slot),
                             }),
@@ -1196,7 +1364,7 @@ impl<'a> Lowerer<'a> {
                         },
                     };
                     Expr {
-                        ty: Ty::Unit,
+                        ty: pair,
                         span,
                         kind: ExprKind::Block {
                             stmts: vec![Stmt::Let { slot, value }],
@@ -1204,15 +1372,17 @@ impl<'a> Lowerer<'a> {
                         },
                     }
                 });
+                // Each branch takes the value that the selector gives with its index: the scrutinee.
+                let value_ty = selector_value_ty(&select.ty);
                 let mut bodies = Vec::with_capacity(n + 1);
                 for arm in arms {
-                    bodies.push(self.closure(1, span, |lw| {
+                    bodies.push(self.closure_of(vec![value_ty.clone()], span, |lw| {
                         let pat = lw.match_pat(&arm.pattern);
                         let kids = lw.children_expr(std::slice::from_ref(&arm.body), span);
-                        lw.match_one(pat, kids, span)
+                        lw.match_one(pat, kids, value_ty.clone(), span)
                     }));
                 }
-                bodies.push(self.closure(1, span, |lw| lw.children_expr(&[], span)));
+                bodies.push(self.closure_of(vec![value_ty.clone()], span, |lw| lw.children_expr(&[], span)));
                 Child::Select {
                     select: Box::new(select),
                     branches: bodies,
@@ -1290,7 +1460,14 @@ impl<'a> Lowerer<'a> {
     }
 
     fn expr(&mut self, e: &AExpr) -> Expr {
-        let ty = self.ty(e.id);
+        self.expr_in(e, false)
+    }
+
+    /// The expression `e`; `tail` says whether it is in tail position (SPEC 7). Only the positions that SPEC 7 names pass
+    /// `true`: a function body, the tail of a block, the branches of an `if`, the arms of a `match`, the operand of
+    /// `return`. Every other sub-expression is lowered by `expr`, which is never a tail position.
+    fn expr_in(&mut self, e: &AExpr, tail: bool) -> Expr {
+        let ty = self.expr_ty(e);
         let span = self.span(&e.span);
         let kind = match &e.kind {
             AKind::Int(n) => ExprKind::Int(*n),
@@ -1303,7 +1480,7 @@ impl<'a> Lowerer<'a> {
                     .iter()
                     .map(|part| match part {
                         StrPart::Text(text) => crate::StrPart::Text(text.as_str().into()),
-                        StrPart::Expr(x) => crate::StrPart::Value(self.expr(x)),
+                        StrPart::Expr(x) => crate::StrPart::Expr(self.expr(x)),
                     })
                     .collect(),
             ),
@@ -1322,7 +1499,7 @@ impl<'a> Lowerer<'a> {
                 ExprKind::For {
                     pat,
                     iter,
-                    body: Box::new(self.block(body)),
+                    body: Box::new(self.block(body, false)),
                 }
             }
             AKind::Element { entries, .. } => self.element(e, entries),
@@ -1374,7 +1551,7 @@ impl<'a> Lowerer<'a> {
                 }
                 None => unreachable!("sema resolves every name it accepts"),
             },
-            AKind::Lambda { params, body, .. } => self.lambda(params, body),
+            AKind::Lambda { params, body, .. } => self.lambda(params, body, ty.clone()),
             AKind::Call { callee, args } => match self.model.res[callee.id.0 as usize].clone() {
                 // A call of a variant builds the value directly.
                 Some(Res::Variant { enum_id, tag }) => ExprKind::Variant {
@@ -1398,6 +1575,7 @@ impl<'a> Lowerer<'a> {
                 _ => ExprKind::Call {
                     callee: Box::new(self.expr(callee)),
                     args: args.iter().map(|a| self.expr(a)).collect(),
+                    tail,
                 },
             },
             AKind::Try { operand, .. } => {
@@ -1417,7 +1595,7 @@ impl<'a> Lowerer<'a> {
             }
             AKind::Match { scrutinee, arms } => ExprKind::Match {
                 scrutinee: Box::new(self.expr(scrutinee)),
-                arms: arms.iter().map(|a| self.arm(a)).collect(),
+                arms: arms.iter().map(|a| self.arm(a, tail)).collect(),
             },
             AKind::Unary { op, operand, .. } => {
                 let operand = Box::new(self.expr(operand));
@@ -1433,12 +1611,12 @@ impl<'a> Lowerer<'a> {
             },
             AKind::If { cond, then, els, .. } => {
                 let cond = Box::new(self.expr(cond));
-                let then = Box::new(self.block(then));
+                let then = Box::new(self.block(then, tail));
                 let els = match els {
-                    Some(e) => Box::new(self.expr(e)),
+                    Some(e) => Box::new(self.expr_in(e, tail)),
                     None => Box::new(Expr {
                         ty: Ty::Unit,
-                        span: span.clone(),
+                        span,
                         kind: ExprKind::Unit,
                     }),
                 };
@@ -1446,9 +1624,9 @@ impl<'a> Lowerer<'a> {
             }
             AKind::While { cond, body } => ExprKind::While {
                 cond: Box::new(self.expr(cond)),
-                body: Box::new(self.block(body)),
+                body: Box::new(self.block(body, false)),
             },
-            AKind::Block(b) => return self.block(b),
+            AKind::Block(b) => return self.block(b, tail),
         };
         Expr { ty, span, kind }
     }
@@ -1470,6 +1648,56 @@ enum Src<'b> {
 fn take_prop<'b>(given: &mut Vec<(Rc<str>, Src<'b>)>, name: &str) -> Option<Src<'b>> {
     let at = given.iter().position(|(label, _)| &**label == name)?;
     Some(given.remove(at).1)
+}
+
+/// The props record of a component with the signal of each prop in its fields, not the prop's value: the runtime holds
+/// a prop as its signal (SPEC 10.2, ADR 0036 "Interpreter (M3-08)", G6).
+fn props_signal_ty(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Record(fields, rest) => Ty::Record(fields.iter().map(|(label, _)| (label.clone(), Ty::Signal)).collect(), *rest),
+        other => other.clone(),
+    }
+}
+
+/// The type of each prop of a component, as its body binds it: the body's first `let` is the record of the props (SPEC 10.2),
+/// and each field's binding has the type sema gave it, with the component's type variables (70-D).
+fn prop_types(first: Option<&AStmt>, types: &[Ty]) -> Vec<(Rc<str>, Ty)> {
+    let Some(AStmt::Let {
+        pattern: Pattern::Record { fields, .. },
+        ..
+    }) = first
+    else {
+        return Vec::new();
+    };
+    fields
+        .iter()
+        .filter_map(|field| match &field.pattern {
+            Pattern::Bind { id, .. } => Some((label(&field.name.name), types[id.0 as usize].clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The node of the cell of a `for` item whose body is at frame `depth`. A cell is not a node of the source, so its id is
+/// taken from the top of the range; frames of one chain have different depths, so the ids of one chain differ.
+fn cell_id(depth: usize) -> NodeId {
+    NodeId(u32::MAX - depth as u32)
+}
+
+/// The names a pattern binds, each with its binding node, in the order of the pattern.
+fn pattern_names(pattern: &Pattern) -> Vec<(NodeId, String)> {
+    fn collect(pattern: &Pattern, out: &mut Vec<(NodeId, String)>) {
+        match pattern {
+            Pattern::Bind { name, id } => out.push((*id, name.name.clone())),
+            Pattern::Tuple { items, .. } => items.iter().for_each(|p| collect(p, out)),
+            Pattern::Record { fields, .. } => fields.iter().for_each(|f| collect(&f.pattern, out)),
+            Pattern::Variant { args, .. } => args.iter().for_each(|p| collect(p, out)),
+            Pattern::Wild { .. } | Pattern::Lit { .. } => {}
+        }
+    }
+    let mut out = Vec::new();
+    collect(pattern, &mut out);
+    out
 }
 
 /// The bindings of the fields of a record pattern: the props of a component (SPEC 10.2).

@@ -3,11 +3,10 @@
 //! its type is written as a signature (`signature`: a function type and an optional `where` clause, parsed
 //! like an annotation). `kachel-sema` declares the items, `kachel-ir` runs the native functions.
 
-/// The native implementation of an intrinsic. `Float` takes and returns floats. The other shapes are operations
-/// on values that the interpreter owns (maps, strings, arrays), so each operation is named here and run there.
+/// The native implementation of an intrinsic: each operation is named here and run by the runtime (`kachel-rt`, ADR 0036).
 #[derive(Debug, Clone, Copy)]
 pub enum Native {
-    Float(fn(&[f64]) -> f64),
+    Float(FloatOp),
     Math(MathOp),
     Str(StrOp),
     Array(ArrayOp),
@@ -116,6 +115,28 @@ pub enum JsonOp {
     Encode,
     /// `decode(s: string): Result[a, string] where serde a`: the value of the type the call expects.
     Decode,
+}
+
+/// The float to float operations of `std/math` (M1 ticket #13): one float argument, except `Pow` and `Atan2`, which take
+/// two (`a[0]` first). Each is the Rust method of the same meaning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatOp {
+    Sqrt,
+    /// `pow(x, y)`: `x.powf(y)`.
+    Pow,
+    Floor,
+    Ceil,
+    Round,
+    Trunc,
+    Abs,
+    Sin,
+    Cos,
+    Tan,
+    Exp,
+    Ln,
+    Log10,
+    /// `atan2(y, x)`: `y.atan2(x)`.
+    Atan2,
 }
 
 /// The operations of `std/math` that are not float to float (M1 ticket #13). Wrapping operations use two's
@@ -470,7 +491,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "sqrt",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].sqrt()),
+        native: Native::Float(FloatOp::Sqrt),
         public: true,
         doc: "The square root; NaN for a negative argument.",
     },
@@ -478,7 +499,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "pow",
         signature: "fn(float, float) -> float",
-        native: Native::Float(|a| a[0].powf(a[1])),
+        native: Native::Float(FloatOp::Pow),
         public: true,
         doc: "`x` raised to the power `y`.",
     },
@@ -486,7 +507,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "floor",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].floor()),
+        native: Native::Float(FloatOp::Floor),
         public: true,
         doc: "The largest integer value not above `x`.",
     },
@@ -494,7 +515,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "ceil",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].ceil()),
+        native: Native::Float(FloatOp::Ceil),
         public: true,
         doc: "The smallest integer value not below `x`.",
     },
@@ -502,7 +523,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "round",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].round()),
+        native: Native::Float(FloatOp::Round),
         public: true,
         doc: "The nearest integer value; halfway cases go away from zero.",
     },
@@ -510,7 +531,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "trunc",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].trunc()),
+        native: Native::Float(FloatOp::Trunc),
         public: true,
         doc: "The integer part of `x`, toward zero.",
     },
@@ -518,7 +539,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "fabs",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].abs()),
+        native: Native::Float(FloatOp::Abs),
         public: true,
         doc: "The absolute value of a float.",
     },
@@ -526,7 +547,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "sin",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].sin()),
+        native: Native::Float(FloatOp::Sin),
         public: true,
         doc: "The sine of an angle in radians.",
     },
@@ -534,7 +555,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "cos",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].cos()),
+        native: Native::Float(FloatOp::Cos),
         public: true,
         doc: "The cosine of an angle in radians.",
     },
@@ -542,7 +563,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "tan",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].tan()),
+        native: Native::Float(FloatOp::Tan),
         public: true,
         doc: "The tangent of an angle in radians.",
     },
@@ -550,7 +571,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "exp",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].exp()),
+        native: Native::Float(FloatOp::Exp),
         public: true,
         doc: "`e` raised to the power `x`.",
     },
@@ -558,7 +579,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "ln",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].ln()),
+        native: Native::Float(FloatOp::Ln),
         public: true,
         doc: "The natural logarithm of `x`.",
     },
@@ -566,7 +587,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "log10",
         signature: "fn(float) -> float",
-        native: Native::Float(|a| a[0].log10()),
+        native: Native::Float(FloatOp::Log10),
         public: true,
         doc: "The base-10 logarithm of `x`.",
     },
@@ -574,7 +595,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         package: "std/math",
         name: "atan2",
         signature: "fn(float, float) -> float",
-        native: Native::Float(|a| a[0].atan2(a[1])),
+        native: Native::Float(FloatOp::Atan2),
         public: true,
         doc: "The angle of the point (x, y) in radians, from -pi to pi: `atan2(y, x)`.",
     },

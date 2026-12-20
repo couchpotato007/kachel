@@ -1,0 +1,9 @@
+-- A dynamic function recurses 25000 times from compiled code: the stack overflows at MAX_DEPTH on both backends alike, as
+-- E0506 counts the frames of the compiled code and of the interpreter together.
+fn f(n: int, x: a): string
+  if n == 0 then show(x) else if n == -1 then f(0, (x, x)) else "{f(n - 1, x)}" end end
+end
+
+pub fn main()
+  print(f(25000, "s"))
+end

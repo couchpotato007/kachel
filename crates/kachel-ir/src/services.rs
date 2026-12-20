@@ -1,0 +1,370 @@
+//! The operations of the services a program calls (`std/time`, `std/proc`, `kachel/niri`, `kachel/shell`; ADR 0025–0030) on
+//! the state of a session (`SessionState`). The interpreter and the JIT both call them (ADR 0051, M3-20 #70): each passes
+//! the frame that runs (`Caller`) and the evaluator that runs the closures and thunks (`ServiceHost`), so the semantics live
+//! here once.
+
+use crate::event::{Action, ProcKind};
+use crate::interp::{show_nested_of, show_of, word_of, SessionState};
+use crate::shell::{Anchor, Watcher};
+use crate::signal::{self, Host, NodeId};
+use crate::words;
+use crate::{proc as process, FnId, Panic, Program, Ty};
+use kachel_diag::Span;
+use kachel_rt::{self as rt, Owned};
+use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
+use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
+
+/// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
+/// the thunks of the signals (`Host`). The interpreter and the JIT implement it.
+pub trait ServiceHost: Host<Owned, Panic> {
+    /// The state the session keeps: its signals, clock and sources.
+    fn state(&self) -> &SessionState;
+    fn state_mut(&mut self) -> &mut SessionState;
+    /// Calls a closure value with `args`; `span` is where the caller calls it, for the stack of a panic.
+    fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic>;
+}
+
+/// The frame that runs a service operation: the program, and the function whose call site is the operation. Its panics
+/// start at this frame (frame 0 of the stack), and the sources it opens belong to it.
+#[derive(Clone, Copy)]
+pub struct Caller<'p> {
+    pub program: &'p Program,
+    pub func: FnId,
+}
+
+/// A panic in the frame `caller`, at `span` (frame 0 of the stack).
+pub fn fail(caller: Caller<'_>, code: &'static str, message: &str, span: Span) -> Panic {
+    let function = &caller.program.functions[caller.func];
+    Panic {
+        code,
+        message: message.to_string(),
+        file: function.file.clone(),
+        span,
+        stack: vec![crate::Frame {
+            function: function.name.clone(),
+            file: function.file.clone(),
+            span,
+        }],
+    }
+}
+
+/// An open source (SPEC 9.1): its identity is the owner, the call site and the arguments, or for a niri source (ADR 0027)
+/// the owner and the operation. Its cell holds its value; its timer or process, or the niri service, updates the cell.
+pub(crate) struct Source {
+    pub(crate) owner: usize,
+    pub(crate) site: Option<(FnId, Span)>,
+    /// The arguments of the call, as runtime words (identity is compared on them).
+    pub(crate) args: Vec<Owned>,
+    pub(crate) cell: NodeId,
+    pub(crate) name: String,
+    pub(crate) niri: Option<NiriOp>,
+}
+
+/// The operations of `std/time` (ADR 0025). `now` is a source: reading it is a tracked read of its cell. `after` is an
+/// action, which a binding may not run (E0510).
+pub fn time_op<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: TimeOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+    match op {
+        TimeOp::Format => unreachable!("kachel-rt runs time.format"),
+        TimeOp::Now => {
+            let interval = args[0].words()[0] as i64;
+            if interval <= 0 {
+                let message = format!("`time.now` needs a positive interval, found {}", show_of(&args[0]));
+                return Err(fail(caller, "E0511", &message, span));
+            }
+            let cell = source_cell(h, caller, interval, span);
+            read_source(h, cell)
+        }
+        TimeOp::After => {
+            if let Some(panic) = action_in_computation(caller, "time.after", span) {
+                return Err(panic);
+            }
+            let delay = args[0].words()[0] as i64;
+            let callback = args.pop().expect("two arguments");
+            h.state().sched.borrow_mut().schedule(delay, Action::Once { callback, span });
+            Ok(words::owned_unit())
+        }
+    }
+}
+
+/// The cell of the `time.now(interval)` source that the call at `span` names, which is opened now if it is not open
+/// yet. Its identity is the owner, the call site and the interval (SPEC 9.1). It holds the start of the current interval
+/// and its timer keeps it up to date.
+fn source_cell<H: ServiceHost>(h: &mut H, caller: Caller<'_>, interval: i64, span: Span) -> NodeId {
+    let args = [word_of(Ty::Duration, interval as u64)];
+    if let Some(cell) = open_source(h, caller, &args, span) {
+        return cell;
+    }
+    let now = h.state().sched.borrow().now_ms();
+    let start = now - now.rem_euclid(interval);
+    let owned = word_of(Ty::Time, start as u64);
+    let cell = h.state().signals.clone().cell(owned);
+    let name = format!("source time.now({})", show_of(&args[0]));
+    record_source(h, caller, args.to_vec(), span, name, cell);
+    let delay = start.saturating_add(interval).saturating_sub(now);
+    h.state().sched.borrow_mut().schedule(delay, Action::Tick { cell, interval });
+    cell
+}
+
+/// The cell of the open source that the call at `span` of `caller` names with `args` (SPEC 9.1), if there is one: the
+/// identity is the owner, the call site and the arguments.
+fn open_source<H: ServiceHost>(h: &H, caller: Caller<'_>, args: &[Owned], span: Span) -> Option<NodeId> {
+    let site = (caller.func, span);
+    let state = h.state();
+    state
+        .sources
+        .iter()
+        .find(|s| s.owner == state.owner && s.site == Some(site) && s.args.as_slice() == args)
+        .map(|s| s.cell)
+}
+
+/// Records a source that the call at `span` of `caller` just opened, owned by the current owner.
+fn record_source<H: ServiceHost>(h: &mut H, caller: Caller<'_>, args: Vec<Owned>, span: Span, name: String, cell: NodeId) {
+    let owner = h.state().owner;
+    h.state_mut().sources.push(Source {
+        owner,
+        site: Some((caller.func, span)),
+        args,
+        cell,
+        name,
+        niri: None,
+    });
+}
+
+/// A tracked read of a source's cell: reading it makes the binding depend on the source (SPEC 9.2).
+fn read_source<H: ServiceHost>(h: &mut H, cell: NodeId) -> Result<Owned, Panic> {
+    let sig = h.state().signals.clone();
+    sig.read(h, cell)
+}
+
+/// The error of an action that is called in a binding or a `derived` value (E0510), if it is one.
+fn action_in_computation(caller: Caller<'_>, name: &str, span: Span) -> Option<Panic> {
+    let forbidden = signal::forbid_in_computation(name, span).err()?;
+    let at = forbidden.origin.start;
+    let message = format!("`{name}` is called in a binding or derived value, computed at {}:{}", at.line, at.col);
+    Some(fail(caller, "E0510", &message, span))
+}
+
+/// A read of a niri source (ADR 0027): the cell of the source that the owner opened, which is opened now if it is not
+/// open yet. Its identity is the owner and the operation, and the service writes it when its state changes.
+pub fn niri_source<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: NiriOp) -> Result<Owned, Panic> {
+    let cell = match h.state().sources.iter().find(|s| s.owner == h.state().owner && s.niri == Some(op)) {
+        Some(source) => source.cell,
+        None => {
+            let owned = niri_value(h.state(), caller.program, op);
+            let cell = h.state().signals.clone().cell(owned);
+            let name = format!("source niri.{}", niri_source_name(op));
+            let owner = h.state().owner;
+            h.state_mut().sources.push(Source {
+                owner,
+                site: None,
+                args: Vec::new(),
+                cell,
+                name,
+                niri: Some(op),
+            });
+            cell
+        }
+    };
+    read_source(h, cell)
+}
+
+/// The actions of `kachel/niri` (ADR 0027). A source operation is read as a source. An action is an error inside a
+/// binding (E0510); otherwise the service applies it, and the events it reports run on the loop.
+pub fn niri_native<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: NiriOp, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+    if op.is_source() {
+        return niri_source(h, caller, op);
+    }
+    let id = args[0].words()[0] as i64;
+    let name = match op {
+        NiriOp::FocusWorkspace => "niri.focus_workspace",
+        _ => "niri.focus_window",
+    };
+    if let Some(panic) = action_in_computation(caller, name, span) {
+        return Err(panic);
+    }
+    // A negative id names nothing: it is not sent, and the warning says so (W0005, ADR 0027).
+    let Ok(id) = u64::try_from(id) else {
+        eprintln!("warning[W0005]: niri: invalid id {id}; the action is not sent");
+        return Ok(words::owned_unit());
+    };
+    let action = match op {
+        NiriOp::FocusWorkspace => NiriAction::FocusWorkspace {
+            reference: WorkspaceReferenceArg::Id(id),
+        },
+        _ => NiriAction::FocusWindow { id },
+    };
+    let events = h.state().sched.borrow_mut().niri_act(action);
+    for event in events {
+        h.state().sched.borrow_mut().schedule(0, Action::Niri(event));
+    }
+    Ok(words::owned_unit())
+}
+
+/// The actions of `kachel/shell` (ADR 0030). Both are errors inside a binding (E0510).
+pub fn shell_op<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: ShellOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+    match op {
+        ShellOp::Bar => {
+            if let Some(panic) = action_in_computation(caller, "shell.bar", span) {
+                return Err(panic);
+            }
+            let root = args.pop().expect("four arguments");
+            let height = f64::from_bits(args.pop().expect("three arguments").words()[0]);
+            let tag = args.pop().expect("two arguments").words()[0] as i64;
+            let output = text(&args.pop().expect("one argument")).to_string();
+            let anchor = Anchor::from_tag(tag as usize);
+            h.state().sched.borrow_mut().open_surface(&output, anchor, height, root);
+            Ok(words::owned_unit())
+        }
+        ShellOp::EachOutput => {
+            if let Some(panic) = action_in_computation(caller, "shell.each_output", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("one argument");
+            h.state().sched.borrow_mut().surfaces.watchers.push(Watcher {
+                callback,
+                span,
+                known: Vec::new(),
+            });
+            check_outputs(h);
+            Ok(words::owned_unit())
+        }
+    }
+}
+
+/// The operations of `std/proc` (SPEC 9.3, ADR 0026). `run_raw` and `lines_raw` are sources, identified like `time.now`;
+/// `spawn_raw` is an action, which starts a process each time it is called.
+pub fn proc_op<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: ProcOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+    match op {
+        ProcOp::Spawn => {
+            if let Some(panic) = action_in_computation(caller, "proc.spawn", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("five arguments");
+            let spec = process::spec(&spec_args(&args));
+            h.state().sched.borrow_mut().open_proc(ProcKind::Spawn { callback, span }, spec);
+            Ok(words::owned_unit())
+        }
+        ProcOp::Run => {
+            let name = format!("source proc.run({})", show_nested_of(&args[0]));
+            let owned_args = args.clone();
+            let cell = match open_source(h, caller, &owned_args, span) {
+                Some(cell) => cell,
+                None => {
+                    let pending = process::pending(caller.program);
+                    let cell = h.state().signals.clone().cell(pending);
+                    record_source(h, caller, owned_args, span, name, cell);
+                    let spec = process::spec(&spec_args(&args));
+                    h.state().sched.borrow_mut().open_proc(ProcKind::Run { cell }, spec);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+        ProcOp::Lines => {
+            let keep = args[4].words()[0] as i64;
+            let spec = process::spec(&spec_args(&args));
+            if spec.argv.is_empty() {
+                let message = "`proc.lines` needs a command, but its argv is empty";
+                return Err(fail(caller, "E0512", message, span));
+            }
+            let owned_args = args.clone();
+            let cell = match open_source(h, caller, &owned_args, span) {
+                Some(cell) => cell,
+                None => {
+                    let info = rt::type_info(&Ty::Array(Box::new(Ty::Str)));
+                    let owned = Owned::new(rt::build::array(info, Vec::new()), info);
+                    let cell = h.state().signals.clone().cell(owned);
+                    let name = format!("source proc.lines({})", show_nested_of(&args[0]));
+                    record_source(h, caller, owned_args, span, name, cell);
+                    let keep = usize::try_from(keep).unwrap_or(0);
+                    let kind = ProcKind::Lines {
+                        cell,
+                        keep,
+                        lines: std::collections::VecDeque::new(),
+                        credits: process::Credits::new(process::LINE_CAPACITY),
+                    };
+                    h.state().sched.borrow_mut().open_proc(kind, spec);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+    }
+}
+
+/// The leading four arguments of a `*_raw` call on the runtime layout (`process::arg_types`), for `process::spec`.
+fn spec_args(args: &[Owned]) -> Vec<Owned> {
+    args.iter().take(process::arg_types().len()).cloned().collect()
+}
+
+/// Calls each `each_output` callback for the outputs it has not seen yet, as a handler, with the surfaces it opens in
+/// the group of that output. The surfaces of an output that is gone are closed and the output is forgotten, so that it
+/// is called again if it comes back. A callback that panics is reported and the others still run (ADR 0009, ADR 0030).
+pub fn check_outputs<H: ServiceHost + ?Sized>(h: &mut H) {
+    let watchers = h.state().sched.borrow().surfaces.watchers.len();
+    for index in 0..watchers {
+        let names: Vec<String> = {
+            let state = h.state();
+            let mut sched = state.sched.borrow_mut();
+            sched.niri_start();
+            sched.niri.output_names()
+        };
+        let gone: Vec<String> = {
+            let sched = h.state().sched.borrow();
+            sched.surfaces.watchers[index]
+                .known
+                .iter()
+                .filter(|name| !names.contains(name))
+                .cloned()
+                .collect()
+        };
+        for name in gone {
+            let state = h.state();
+            let mut sched = state.sched.borrow_mut();
+            sched.surfaces.watchers[index].known.retain(|known| *known != name);
+            sched.close_group(&name);
+        }
+        for name in names {
+            let (callback, span, fresh) = {
+                let sched = h.state().sched.borrow();
+                let watcher = &sched.surfaces.watchers[index];
+                (watcher.callback.clone(), watcher.span, !watcher.known.contains(&name))
+            };
+            if !fresh {
+                continue;
+            }
+            let Some(record) = h.state().sched.borrow().niri.output_record(&name) else {
+                continue;
+            };
+            // The name is known before the callback runs, so that a call that reenters the check does not call it again.
+            h.state().sched.borrow_mut().surfaces.watchers[index].known.push(name.clone());
+            let saved = h.state().sched.borrow_mut().surfaces.group.replace(name.clone());
+            let result = h.call_closure(&callback, vec![record], span);
+            h.state().sched.borrow_mut().surfaces.group = saved;
+            if let Err(panic) = result {
+                h.state().sched.borrow_mut().panics.push(panic);
+            }
+        }
+    }
+}
+
+/// The value of a niri source now, from the service (ADR 0027).
+pub fn niri_value(st: &SessionState, program: &Program, op: NiriOp) -> Owned {
+    st.sched.borrow_mut().niri_value(program, op)
+}
+
+/// The name of a niri source in the scene (`source niri.NAME`).
+fn niri_source_name(op: NiriOp) -> &'static str {
+    match op {
+        NiriOp::Outputs => "outputs",
+        NiriOp::Workspaces => "workspaces",
+        NiriOp::Windows => "windows",
+        NiriOp::FocusedWindow => "focused_window",
+        NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
+    }
+}
+
+/// A string argument of a service operation (`shell.bar`). Sema has checked the type.
+fn text(v: &Owned) -> &str {
+    words::text_of(v).unwrap_or_else(|| unreachable!("sema checks that a string is passed, found {}", v.info().ty()))
+}

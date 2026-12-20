@@ -67,7 +67,7 @@ fn a_scripted_event_runs_only_the_bindings_of_the_items_that_changed() {
     });
     let mut out: Vec<u8> = Vec::new();
     {
-        let mut runtime = Runtime::with_niri(&program, &mut out, clock, Some(FakeNiri { file: fake, log: None }))
+        let mut runtime = Runtime::with_niri(&program, &mut out, clock, Some(FakeNiri { file: fake, log: None, recorded: Vec::new() }))
             .expect("a runtime");
         let mut tree = Tree::new(&mut runtime, &program);
         // The props are decoded as the CLI does it: `output` is an `Option[string]`, since a workspace's output is one.

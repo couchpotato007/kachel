@@ -20,6 +20,18 @@ pub struct NodeId {
     generation: u32,
 }
 
+impl NodeId {
+    /// The id as one word: a signal handle of the runtime layout (`Ty::Signal`, ADR 0036 "Signals and UI").
+    pub fn to_word(self) -> u64 {
+        (u64::from(self.generation) << 32) | u64::from(self.index)
+    }
+
+    /// The id of a signal handle word (see `to_word`).
+    pub fn from_word(word: u64) -> NodeId {
+        NodeId { index: word as u32, generation: (word >> 32) as u32 }
+    }
+}
+
 /// Decides whether a new value equals the old one, for the equality cut-off of memos and bindings.
 pub type EqFn<V> = Rc<dyn Fn(&V, &V) -> bool>;
 

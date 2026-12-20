@@ -821,6 +821,16 @@ impl<'a> Parser<'a> {
         if self.upper_at(0) || (matches!(self.kind(), Kind::Ident) && matches!(self.kind_at(1), Kind::Punct("."))) {
             return self.variant_pattern();
         }
+        // A negative integer literal (`-1`) is a pattern too; the minus and the digits make one literal.
+        if self.at_punct("-") && matches!(self.kind_at(1), Kind::Int) {
+            let start = self.bump().span.start;
+            let tok = self.bump();
+            let value = LitValue::Int(-int_value(self.text(&tok.span)).unwrap_or(0));
+            return Ok(Pattern::Lit {
+                value,
+                span: start..tok.span.end,
+            });
+        }
         let tok = self.peek().clone();
         let literal = match &tok.kind {
             Kind::Int => Some(LitValue::Int(int_value(self.text(&tok.span)).unwrap_or(0))),
@@ -1182,8 +1192,8 @@ impl<'a> Parser<'a> {
             return false;
         }
         let mut depth = 0usize;
-        for i in start..end {
-            match &self.toks[i].kind {
+        for (i, tok) in self.toks.iter().enumerate().take(end).skip(start) {
+            match &tok.kind {
                 Kind::Punct("(") => depth += 1,
                 Kind::Punct(")") => {
                     depth -= 1;
@@ -1283,9 +1293,10 @@ impl<'a> Parser<'a> {
     fn add_expr(&mut self) -> PResult<Expr> {
         let mut lhs = self.mul_expr()?;
         loop {
+            // A `-` that starts a line begins a new statement or arm (ADR 0013, amendment), not a subtraction.
             let op = match self.kind() {
                 Kind::Punct("+") => BinOp::Add,
-                Kind::Punct("-") => BinOp::Sub,
+                Kind::Punct("-") if !self.toks[self.pos].newline_before => BinOp::Sub,
                 _ => break,
             };
             let op_span = self.bump().span;

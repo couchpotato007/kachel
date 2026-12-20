@@ -1,0 +1,12 @@
+[package]
+name = "kachel-rt"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+kachel-sema = { path = "../kachel-sema" }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+kachel-std = { path = "../kachel-std" }
+regex = { workspace = true }
+serde_json = { version = "1", features = ["preserve_order"] }

@@ -1,0 +1,7 @@
+fn same(a: string, b: string): bool
+  a == b
+end
+
+pub fn main()
+  print(same("x", "x"))
+end

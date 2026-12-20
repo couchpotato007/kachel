@@ -1,0 +1,9 @@
+pub fn main()
+  let a = 5
+  let b = 2
+  print(a)
+  - b
+  let d = a -
+    b
+  print(d)
+end

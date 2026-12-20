@@ -315,6 +315,109 @@ Corrected: render the bars offscreen, or run in a Wayland session.
 ",
     },
     CodeInfo {
+        code: "E0017",
+        title: "not yet supported by the JIT",
+        explain: "\
+E0017: not yet supported by the JIT
+
+`kachel run --backend=jit`, `kachel test --backend=jit` and `kachel render --backend=jit` compile the program before they run
+it. A construct the JIT does not compile yet stops the run before any output, with this error at the construct. A run without
+`--backend` does not stop: the JIT is the default backend, and a run that it refuses goes on with the interpreter and the
+warning W0011 (ADR 0059). `--backend=interp` runs the program with the interpreter, which supports every construct.
+
+Wrong: a string literal under the JIT, which does not compile strings yet.
+
+    kachel run --backend=jit hello.kl
+
+Corrected: run the program with the interpreter.
+
+    kachel run hello.kl
+",
+    },
+    CodeInfo {
+        code: "E0018",
+        title: "backend mismatch",
+        explain: "\
+E0018: backend mismatch
+
+`kachel run --backend=both`, `kachel test --backend=both` and `kachel render --backend=both` run the program on the interpreter
+and on the JIT, and compare what they show: the stdout, stderr and exit code of a run (for `test`: the result of each
+test), and for a render its stderr, exit code, scene JSON and PNG. This error means that they differ. The message names the
+first differing stream (`stdout`, `stderr` or `exit`, `test` for `kachel test`, or for a render `scene` and `png`, where
+the message names the first differing pixel) and its line, and the notes show both sides of that line. The interpreter is
+the oracle, so the JIT has the bug: a program that runs the same on both backends does not produce this error.
+
+Wrong: a JIT that prints a different number than the interpreter does.
+
+    kachel run --backend=both hello.kl
+
+Corrected: run the program with the interpreter, and file the program with the output of `--backend=both --json`.
+
+    kachel run --backend=interp hello.kl
+",
+    },
+    CodeInfo {
+        code: "E0019",
+        title: "unknown stage",
+        explain: "\
+E0019: unknown stage
+
+`kachel dump PATH --stage=STAGE` prints the IR of the program at one stage (ADR 0041). `--stage` is required. The stage
+`clif` is the Cranelift IR that the JIT makes of each function; the stage `mono` is the program after monomorphization,
+one instance per function and concrete type arguments (ADR 0044). The stage `low` is each instance with its reference
+counts: `dup` or `move` at each read of a local, `reuse` at a record update that reuses its base, `tail` at a tail call
+(ADR 0054). This error means that `--stage` is missing or names no stage. The message lists the stages that exist.
+
+Wrong: a stage that does not exist.
+
+    kachel dump --stage=ast hello.kl
+
+Corrected: name a stage from the list.
+
+    kachel dump --stage=clif hello.kl
+",
+    },
+    CodeInfo {
+        code: "E0020",
+        title: "no compiled function with that name",
+        explain: "\
+E0020: no compiled function with that name
+
+`kachel dump --stage=clif --function NAME` keeps only the functions with that name. The dump shows the functions the JIT
+compiles from `pub fn main()`: the initializers of the top-level lets and the functions they reach, under the names that
+panic stack frames show. A function that `main` never reaches is not compiled, so it has no CLIF. The message lists the
+compiled functions.
+
+Wrong: a function that `main` does not call.
+
+    kachel dump --stage=clif --function helper hello.kl
+
+Corrected: name one of the listed functions.
+
+    kachel dump --stage=clif --function main hello.kl
+",
+    },
+    CodeInfo {
+        code: "E0021",
+        title: "no benchmark program",
+        explain: "\
+E0021: no benchmark program in `PATH`
+
+`kachel bench PATH` measures the programs at PATH (ADR 0056). PATH is a program: a `.kl` file, or a directory with `.kl`
+files, as `kachel run` takes it. Or PATH is a directory of programs: each of its subdirectories that has `.kl` files and a
+`pub fn main()` is one benchmark, named by the subdirectory. This error means that PATH has no benchmark program: an empty
+directory, or a directory whose subdirectories have no `main`.
+
+Wrong: a directory with no program in it.
+
+    kachel bench empty
+
+Corrected: name a program, or a directory that holds programs in its subdirectories.
+
+    kachel bench bench
+",
+    },
+    CodeInfo {
         code: "E0101",
         title: "unexpected token",
         explain: "\
@@ -2225,6 +2328,29 @@ Wrong: the bar names a monitor that the fake niri file does not list.
 Corrected: name an output of `niri.outputs`, or let `shell.each_output` choose them.
 
     shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+",
+    },
+    CodeInfo {
+        code: "W0011",
+        title: "the JIT does not compile a construct; the run uses the interpreter",
+        explain: "\
+W0011: the JIT does not compile a construct; the run uses the interpreter
+
+The JIT is the default backend (ADR 0059). A run without a `--backend` flag (`kachel run`, `kachel test`, `kachel render`,
+and a shell run with `--headless`) that the JIT refuses, because the program has a construct it does not compile yet
+(the E0017 that `--backend=jit` shows), goes on with the interpreter, which supports every construct. The warning names the
+construct and its location, and the output of the run is the interpreter's. The exit code is not changed. A shell that is
+reloaded goes back to the JIT once the reloaded program no longer has the construct. With `--backend=jit` the refusal stays
+E0017, and `--backend=both` refuses too.
+
+Wrong: a let-polymorphic lambda that another lambda captures, which the JIT does not compile yet.
+
+    let pair_id = fn(x) x end
+    let twice = fn() pair_id(1) end
+    print(twice())
+
+Corrected: nothing is wrong with the program, and the run is the same on both backends. To see the refusal as an error,
+run it with the JIT alone: `kachel run --backend=jit main.kl`.
 ",
     },
     CodeInfo {

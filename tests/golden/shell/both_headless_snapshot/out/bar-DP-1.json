@@ -1,0 +1,100 @@
+{
+  "size": {
+    "w": 1920,
+    "h": 30
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Bar",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 1920.0,
+      "h": 30.0
+    },
+    "props": {
+      "output": "DP-1"
+    },
+    "children": [
+      {
+        "type": "Row",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 1920.0,
+          "h": 30.0
+        },
+        "props": {
+          "align": "Center",
+          "padding": 0.0,
+          "spacing": 0.0
+        },
+        "children": [
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 5.0,
+              "w": 38.0,
+              "h": 20.0
+            },
+            "props": {
+              "color": "#ffffffff",
+              "size": 16.0,
+              "text": "DP-1"
+            },
+            "children": [],
+            "bindings": {
+              "text": [
+                "prop Bar.output"
+              ]
+            }
+          },
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 38.0,
+              "y": 6.0,
+              "w": 7.0,
+              "h": 18.0
+            },
+            "props": {
+              "color": "#ffffffff",
+              "size": 14.0,
+              "text": "*"
+            },
+            "children": [],
+            "bindings": {}
+          },
+          {
+            "type": "Text",
+            "component": false,
+            "bounds": {
+              "x": 45.0,
+              "y": 6.0,
+              "w": 5.0,
+              "h": 18.0
+            },
+            "props": {
+              "color": "#ffffffff",
+              "size": 14.0,
+              "text": "-"
+            },
+            "children": [],
+            "bindings": {}
+          }
+        ],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Bar",
+    "state": {},
+    "derived": {}
+  },
+  "frames": 1
+}

@@ -1,0 +1,10 @@
+fn sign(n: int): string
+  match n
+    -1 => "minus one"
+    0 => "zero"
+  end
+end
+
+pub fn main()
+  print(sign(-1))
+end

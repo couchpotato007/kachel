@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-19
+Last update: 2026-12-20
 
 ## Where we are
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
@@ -49,6 +49,9 @@ effect system; agent tools in every milestone.
 Reviewed and accepted by the user (2026-12-19). They are recorded in `docs/SPEC.md` and the ADRs. Arithmetic with
 units and single-line strings are on the list of the validation shell (SPEC 14).
 
+## M3 done
+M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
+
 ## M3 specified
 M3 "Speed" was settled with the user in a grilling session (2026-12-19): spec issue #34, tickets #51–#74 (milestone
 M3, native "blocked by" dependencies). Decisions: ADR 0035 (the JIT: whole language, monomorphization with an
@@ -62,7 +65,53 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
 1. ADRs 0011–0032 and 0034 were reviewed and accepted by the user (2026-12-19), with amendments to 0013 (`-` at line
    start), 0017 (`option.or_else` takes a function), 0028 (destructuring `for` items are signals) and 0034 (state kept
    by value across a reload). Their follow-up tickets are under #34. ADR 0033 stays a draft until the M4 spec.
-2. M3: start with #51 (tracer bullet), strictly one ticket after another.
+2. M3 progress on `m3-speed` (strictly one ticket after another):
+   - #51 tracer bullet: `kachel-jit` compiles the integer subset with Cranelift (ADR 0039); golden cases run on both
+     backends, `tests/golden/jit_unsupported.txt` lists what the JIT does not pass yet.
+   - #52 `--backend=both` and E0018 (ADR 0040); #53 `kachel dump --stage=clif`, E0019/E0020 (ADR 0041).
+   - #54–#59 `kachel-rt` (ADR 0036, sections M3-04 to M3-09): one value layout for natives, services, signals, the UI
+     tree, the inspector and the interpreter; the interpreter's `Value` is gone. The interpreter gets concrete types
+     from a substitution per call frame. Idle RSS of the sample bar is 3 % above the pre-M3-04 value (carried to #73).
+   - #60 tail calls in both backends (ADR 0042); #61–#66 the JIT covers the whole M1 language (ADRs 0043–0048).
+   - #69 components, signals and `kachel render --backend` on the JIT (ADR 0049: `Evaluator` trait, `JitEvaluator`,
+     shared `kachel_ir::nodes`, one thread per runtime); #70 the rest of M2 on the JIT (ADR 0051: re, json, services
+     through shared `kachel_ir::services`, `kachel run` through a session, `--backend=both` on shells, the integration
+     tests on both backends; components are instantiated per use site). #81 (M3-28) polymorphic recursion runs in the
+     interpreter, called from the JIT (ADR 0050 amendment, user decision). #82 `annotate` on components (ADR 0052).
+   - #71 hot reload on the JIT (ADR 0053): fakes go on across generations, state handed over by value with a type
+     fingerprint, one `JitCache` per run, compiled code in reference-counted `CodeUnit`s that pinned closures keep
+     alive. Reload of the sample bar: JIT 64 ms, interpreter 18 ms. Clippy 1.100 lints cleaned up.
+   - #67 Perceus (ADR 0054): RC plan per instance (`kachel-jit/src/rc.rs`): moves at last uses, borrowed reads and
+     parameters (per SCC, with a tail-call rule), in-place `{p with}` and constructor reuse in `match`;
+     `kachel dump --stage=low`; the golden suite runs with `KACHEL_LEAK_CHECK=1` on both backends.
+   - #68 random program generator (ADR 0055): `crates/kachel-cli/tests/random_programs.rs`, 64 seeds in the default
+     suite, `KACHEL_RANDOM_SEEDS=N` on demand (10 000 seeds pass in release). It found two leaks, both fixed with goldens.
+   - #72 `kachel bench` (ADR 0056, E0021), `bench/{fib,nbody,arrays}` with C references; on-demand comparison
+     `cargo test --release -p kachel-cli --test bench_compare -- --ignored --nocapture`. First numbers (2026-12-20,
+     release, medians): fib(36) JIT 146 ms / C 35 ms (4.2×); n-body JIT 224 ms / C 1.4 ms (158×); arrays JIT 207 ms /
+     C 2.1 ms (97×); the interpreter is 550–1030× C. Sample bar compile: JIT 17 ms, interpreter 4 ms. Input for #73.
+   - #76 (`-` at line start, negative literal patterns), #77 (`option.or_else` takes a function), #78 (destructuring
+     `for` items are derived values of the item's cell) are done.
+   - #73 first round (ADR 0057): inline array writes and record stores. Release medians, JIT / C: arrays 4.2×, fib
+     3.8×, n-body 4.9× (benchmarks rescaled to 80–90 ms of C). Bar compile 17 ms, reload 64 ms (both asserted with a
+     10× margin). The 2× goal moved to #83 (M3-29, profiling with `perf`), idle memory to #84 (M3-30).
+   - #83: `perf` in the devshell, `KACHEL_PERF_MAP=1`, `KACHEL_CODE_DUMP=DIR` (ADR 0057). The user loosened the M3 speed
+     goal (ADR 0035 amendment): n-body and arrays at most 6× of C `-O2` (now 5.1× and 4.1×), fib at most 2× of C `-O1`
+     (now 1.76×). The 2× goal for n-body and arrays is #85 (later, not M3).
+   - #84 (ADR 0058): after a JIT shell starts, `kachel` pages out its own text and trims malloc; idle VmRSS of the
+     sample bar: JIT 14.8 MB, interpreter 15.3 MB (`scripts/idle-memory.sh`).
+   - #74 (ADR 0059): the JIT is the default; without `--backend`, a JIT refusal falls back to the interpreter with
+     W0011 (per shell generation, tested both ways in `hot_reload.rs`); every golden case is also compiled for aarch64
+     (`KACHEL_JIT_CROSS_CHECK`, set by the golden harness; nothing runs on aarch64); LANGUAGE.md is 990 lines. A final
+     review (mechanical, Haiku; `/home/dev/.cache/kachel-m3-notes/review-m3.md`) led to 74-E: SAFETY comments, dead code,
+     `Child::Each.in_place` removed, CLIF text built only for `dump`.
+   - `tests/golden/jit_unsupported.txt` and the LANGUAGE.md `JIT_SKIPPED` list are empty: every golden case runs on
+     both backends.
+   - **M3 is done** (#34 closed, 2026-12-20). Known gaps are in the closing comment of #34. Next: merge `m3-speed` into
+     `main` (PR, user decision), then the M4 spec ("Styles and GPU", ADR 0033 draft, ADR 0037).
+   - Tests started from a niri or Wayland session: every CLI test removes `NIRI_SOCKET` and `WAYLAND_DISPLAY`
+     (`tests/common::kachel()`), as the golden harness does.
+   - Work orders and measurements outside the repo: `/home/dev/.cache/kachel-m3-notes/`.
 3. Small follow-ups from M2: runnable LANGUAGE.md examples for `std/proc`, `time.after` and `kachel/niri`
    (main-axis alignment and spacers moved into M4).
 

@@ -1,0 +1,30 @@
+; instance main
+; params: none
+block : ()
+  call tail=true : () ; tail
+    builtin print : fn(int) -> ()
+    call tail=false : int
+      instance 1 : fn(int, int) -> int
+      int 3 : int
+      int 0 : int
+; exit: drop none
+
+; instance count
+; params: s0 owned, s1 owned
+block : int
+  if : int
+    binary Eq : bool
+      local 0 : int ; borrow s0
+      int 0 : int
+    block : int
+      local 1 : int ; move s1
+    block : int
+      call tail=true : int ; tail
+        instance 1 : fn(int, int) -> int
+        binary Sub : int
+          local 0 : int ; move s0
+          int 1 : int
+        binary Add : int
+          local 1 : int ; move s1
+          int 1 : int
+; exit: drop s0, s1

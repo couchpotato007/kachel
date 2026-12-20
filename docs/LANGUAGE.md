@@ -2,8 +2,9 @@
 Code blocks in this file are checked by crates/kachel-cli/tests/language_md.rs.
 - A fenced block with the info string `kachel check` must check with no diagnostics.
 - A fenced block with the info string `kachel error=CODE,CODE` must produce exactly these diagnostic codes.
-- A fenced block with the info string `kachel run` is run and must exit 0. It must be followed directly by a
-  fenced block with the info string `output`, which holds the exact expected stdout.
+- A fenced block with the info string `kachel run` is run on the JIT, the default backend, and on the interpreter (ADR 0048,
+  ADR 0059) and must exit 0 with the same output both times. It must be followed directly by a fenced block with the info string `output`, which
+  holds the exact expected stdout.
 - A `kachel` block with any other mode fails the check. Other info strings (sh, text, json, output) are not checked.
 -->
 
@@ -20,8 +21,18 @@ panics at run time, `W0xxx` warnings (they do not stop the program).
 ## Functions, values and operators
 
 A function is `fn NAME(PARAMS) [: TYPE] ... end`; without a result type it returns `()`. `pub fn main()` is run by
-`kachel run`. `if`, `match` and blocks are expressions: a block (`do ... end`) has the value of its last expression,
-or `()` if it ends in a statement. An `if` without `else` has type `()`.
+`kachel run`. `if`, `match` and `do ... end` blocks are expressions: a block has its last expression's value, or `()`
+after a statement. An `if` without `else` has type `()`.
+
+Integers are `int` (64-bit signed): `42`, `1_000`, `0xff`, `0b1010`. Operators are `+ - * / %` and unary `-`; `/`
+truncates toward zero, `%` has the dividend's sign. Comparisons `== != < <= > >=` need one type. `and`, `or`, `not` work
+on `bool` and short-circuit. `print` writes a value and a newline; `return` leaves a function only.
+
+Integer overflow (`E0501`) and division by zero (`E0502`) panic at run time: earlier output stays on stdout, the panic
+goes to stderr with location and stack, exit code 101 (`--json`: see Option, Result, pipes, panics and tests).
+
+Line rules: a line starting with `(`, `[` or `-` begins a new statement (or `match` arm), so `a` and `- b` on separate
+lines are two statements. A trailing `-` continues on the next line (`a -` newline `b`).
 
 ```kachel run
 fn fib(n: int): int
@@ -40,32 +51,29 @@ pub fn main()
     let y = x * 2
     y + 1
   end
-  print(sign)
-  print(doubled)
+  print([sign, doubled])
+  let a = 5
+  let b = 2
+  print(a)
+  - b
+  let d = a -
+    b
+  print(d)
 end
 ```
 
 ```output
 55
 true
--1
--7
+[-1, -7]
+5
+3
 ```
-
-Integers are `int` (64-bit signed): `42`, `1_000`, `0xff`, `0b1010`. Operators are `+ - * / %` and unary `-`;
-`/` truncates toward zero and `%` has the sign of the dividend. Comparisons `== != < <= > >=` need two values of one
-type. `and`, `or` and `not` work on `bool` and short-circuit. `print` writes a value and a newline. `return` leaves
-the function (only inside a function).
-
-Integer overflow (`E0501`) and division by zero (`E0502`) panic at run time: the output so far stays on stdout, the
-panic goes to stderr with location and call stack, and the exit code is 101 (`--json`: see Option, Result, pipes,
-panics and tests).
 
 ## Floats and strings
 
-A `float` is an IEEE 754 double: `1.0`, `1e-3`, `2.5e10`. A float literal has a digit after its dot or an exponent,
-so `1.` is an error. Float arithmetic never panics: division by zero gives `inf` or `NaN`. `int` and `float` are
-never converted implicitly; the fix is `1.0`:
+A `float` is an IEEE 754 double: `1.0`, `1e-3`, `2.5e10`; `1.` is an error. Float arithmetic never panics: division by
+zero gives `inf` or `NaN`. `int` and `float` never convert implicitly; the fix is `1.0`:
 
 ```kachel error=E0301
 pub fn main()
@@ -73,9 +81,8 @@ pub fn main()
 end
 ```
 
-A `string` is written `"..."` on one line. Its escapes are `\n`, `\t`, `\\`, `\"`, `\{` (a literal brace) and
-`\u{HEX}`. `{expr}` inside a string is replaced by the value of `expr`. `..` joins two strings; `+` does not.
-There are no raw strings: a regex backslash is doubled (`"\\d"`) and a literal `{` is `\{`.
+A `string` is `"..."` on one line. Escapes: `\n`, `\t`, `\\`, `\"`, `\{` (a literal brace), `\u{HEX}`. `{expr}` is
+replaced by its value; `..` joins strings, `+` does not. No raw strings: a regex backslash is doubled (`"\\d"`).
 
 ```kachel run
 pub fn main()
@@ -96,29 +103,25 @@ pub fn main()
 end
 ```
 
-`float(i)` and `int(f)` convert between the numeric types; `int(f)` panics (`E0507`) for NaN or a value outside
-`int`. `show(x)` gives the text of any value; interpolation uses it.
+`float(i)` and `int(f)` convert between numeric types; `int(f)` panics (`E0507`) for NaN or an out-of-range value.
+`show(x)` gives any value's text; interpolation uses it.
 
 ## Units and colors
 
-`8px` is a `Length` (pixels, a float), `200ms` and `2s` a `Duration` (whole milliseconds, an int), and `#rrggbb` or
-`#rrggbbaa` a `Color`. A unit follows its number with no space (`3em` is `E0109`); `1.5ms` is `E0110` and `#fff` is
-`E0111`. `Length` and `Duration` are `num` (`2px * 3px` is fine), but units never mix with other types. `px(f)` and
-`ms(i)` make them; `float` takes an int, a `Length` or a `Duration`.
+`8px` is a `Length` (a float), `200ms` and `2s` a `Duration` (whole milliseconds, an int), `#rrggbb` and `#rrggbbaa` a
+`Color`. A unit follows its number without space (`3em` is `E0109`, `1.5ms` is `E0110`, `#fff` is `E0111`). `Length` and
+`Duration` are `num`, but units never mix with other types. `px(f)` and `ms(i)` make them; `float` takes an int, a
+`Length` or a `Duration`.
 
 ```kachel run
 pub fn main()
   let gap: Length = 8px
-  print(show(gap - 1.5px))
-  print(show(1.5s + 200ms))
-  print(show(float(gap)))
+  print([show(gap - 1.5px), show(1.5s + 200ms), show(float(gap))])
 end
 ```
 
 ```output
-6.5px
-1700ms
-8.0
+["6.5px", "1700ms", "8.0"]
 ```
 
 ```kachel error=E0301
@@ -179,9 +182,13 @@ end
 
 ## Lambdas, closures and polymorphism
 
-A lambda is `fn(PARAMS) [: TYPE] ... end`; its type is written `fn(int, string) -> bool`. It captures the names around
-it when it is created: a captured `var` keeps the value it had then. A lambda cannot assign to a captured variable
-(`E0206`); it can assign to its own `var`s. A function value prints as `<fn>`.
+A lambda is `fn(PARAMS) [: TYPE] ... end`, typed `fn(int, string) -> bool`. It captures the names around it at creation
+(a captured `var` keeps its value then). Assigning a captured variable is `E0206`; its own `var`s are fine. A function
+value prints as `<fn>`.
+
+Functions and `let`s whose value is a lambda or literal are polymorphic (each use gets its own copy of the type); other
+`let`s and `var`s are fixed by first use. A parameter has one type in its body. Top-level functions may come in any
+order and call each other.
 
 ```kachel run
 fn adder(n: int): fn(int) -> int
@@ -190,21 +197,33 @@ fn adder(n: int): fn(int) -> int
   end
 end
 
+fn id(x) x end
+
+fn is_even(n)
+  if n == 0 then true else is_odd(n - 1) end
+end
+
+fn is_odd(n)
+  if n == 0 then false else is_even(n - 1) end
+end
+
 pub fn main()
   let add3 = adder(3)
   var total = 10
   let show_total = fn() total end
   total = 20
-  print(add3(1))
-  print(show_total())
-  print(total)
+  print([add3(1), show_total(), total])
+  print(id(1))
+  print(id("a"))
+  print(is_even(4))
 end
 ```
 
 ```output
-4
-10
-20
+[4, 10, 20]
+1
+a
+true
 ```
 
 ```kachel error=E0206
@@ -218,54 +237,24 @@ pub fn main()
 end
 ```
 
-Functions and `let`s whose value is a lambda or a literal are polymorphic: each use gets its own copy of the type.
-A `let` whose value is anything else (a call, a name) and a `var` are not generalised: their type is fixed by first
-use. A parameter has one type in its body. Top-level functions may be declared in any order and call each other.
-
-```kachel run
-fn id(x) x end
-
-fn is_even(n)
-  if n == 0 then true else is_odd(n - 1) end
-end
-
-fn is_odd(n)
-  if n == 0 then false else is_even(n - 1) end
-end
-
-pub fn main()
-  print(id(1))
-  print(id("a"))
-  print(is_even(4))
-end
-```
-
-```output
-1
-a
-true
-```
-
 A type that would contain itself (`fn self_apply(x) x(x) end`) is `E0311`. The type of `fn add(a, b) a + b end` prints
 as `fn(a, a) -> a where num a` (see Constraints).
 
 ## Packages
 
-A package is a directory; its `.kl` files share one namespace (no import needed between them, in any order). A single
-file given on the command line is a package of its own. `kachel check DIR` checks every package below `DIR`;
-`kachel run DIR` runs its `pub fn main()`.
+A package is a directory; its `.kl` files share one namespace (no import needed, in any order). A single file is its own
+package. `kachel check DIR` checks all packages below `DIR`; `kachel run DIR` runs its `pub fn main()`.
 
 An item is `pub` (importers can use it), unmodified (the whole package can use it), or `local` (only its file; another
 file gets `E0209`). Using a non-`pub` item of another package is `E0208`; an item name used twice is `E0202`. A `---`
 comment above an item is its doc comment (`query symbols` shows it).
 
 `import "PATH"` binds the last segment of PATH; `import "PATH" as NAME` binds NAME. Access is always qualified
-(`NAME.item`); imports are top-level and visible in their file only, and a local of the same name shadows one. `std/...`
-is the standard library; other paths are relative to the project root (the command-line directory, or the file's
-directory). An unknown path is `E0207`, an import cycle `E0205`, a name imported twice in one file `E0212`.
+(`NAME.item`). Imports are top-level and visible in their file only; a local of the same name shadows one. `std/...` is
+the standard library; other paths are relative to the project root (the command-line directory, or the file's
+directory). Unknown path `E0207`, import cycle `E0205`, name imported twice in a file `E0212`.
 
-An imported name used without its qualifier is `E0201`, a missing item is `E0210`, and an import name used as a value,
-or `.` after a local, is `E0211`:
+An unqualified import is `E0201`, a missing item `E0210`, and an import used as a value or `.` after a local `E0211`:
 
 ```kachel error=E0201
 import "std/math"
@@ -286,12 +275,12 @@ end
 
 ## Tuples and records
 
-A tuple is `(a, b)` with two or more items; `()` is the unit value, `(x)` only groups, `(x,)` is `E0108`. A record is
-`{x = 1.0, y = 2.0}`; `{x}` is `{x = x}`. Fields print alphabetically; `e.x` reads one. A record type is structural: a
-function reading `p.x` takes any record with that field (its type prints with a row variable, `{x: float | r}`). A
-record literal is closed (`E0312` for a missing field); a label appears once (`E0313`). `{e with x = v}` copies `e` with
-a field replaced (`E0314` if it is missing or changes type). In a `var`, `r.x = v` and `r.x += v` set a field (on a `let`:
-`E0203`). `let` destructures: `let (a, b) = pair`, `let {x, y = yy} = p`.
+A tuple is `(a, b)` (two or more items); `()` is the unit value, `(x)` only groups, `(x,)` is `E0108`. A record is
+`{x = 1.0, y = 2.0}`; `{x}` is `{x = x}`. Fields print alphabetically; `e.x` reads one. Records are structural: `p.x`
+takes any record with that field (printed as `{x: float | r}`). A record literal is closed (`E0312` for a missing
+field); a label appears once (`E0313`). `{e with x = v}` copies `e` with a field replaced (`E0314` if missing or
+type-changing). In a `var`, `r.x = v` and `r.x += v` set a field (on a `let`: `E0203`). `let` destructures:
+`let (a, b) = pair`, `let {x, y = yy} = p`.
 
 ```kachel run
 fn norm(p)
@@ -341,10 +330,20 @@ end
 
 ## Enums and match
 
-An enum lists variants with optional positional payloads; its parameters are lower-case names (`enum Tree[a]`). A
-payload-less variant is a value, a variant with payload a function. Enums are nominal and may be recursive; `Tree[int]`
-needs the right number of arguments (`E0315`), and an unknown type name is `E0215`. A bare variant name must be unique
-in its package (`E0213`; fix: `Tree.Leaf`). `Enum.Variant` names a variant of that enum (`E0214` if none).
+An enum lists variants with optional positional payloads; its parameters are lower-case (`enum Tree[a]`). A payload-less
+variant is a value, one with payload a function. Enums are nominal and may be recursive; `Tree[int]` needs the right
+number of arguments (`E0315`); an unknown type name is `E0215`. A bare variant name must be unique in its package
+(`E0213`; fix: `Tree.Leaf`); `Enum.Variant` names a variant of that enum (`E0214` if none).
+
+`Option[a]` (`Some`, `None`) and `Result[a, e]` (`Ok`, `Err`) are in the prelude, visible without import; a variant of
+your own package shadows a prelude variant of the same name.
+
+`match` gives the value of the first arm that matches. An arm is a pattern, an optional `if` guard and `=>` with one
+expression; patterns are `_`, a name (binds), an int (`-1` too), string or bool literal, a tuple, a record, or a variant
+with sub-patterns (a float literal is `E0404`). All arms have one type. The match must cover every value (`E0401`, with a
+missing value such as `Rect(_, _)`); infinite types need a `_` or name arm, and guarded arms do not count.
+
+A negative int literal is a pattern. An int match needs a `_` or name arm, since int literals never cover `int`:
 
 ```kachel run
 enum Shape
@@ -365,12 +364,22 @@ fn size(t)
   end
 end
 
+fn classify(n: int): string
+  match n
+    -1 => "minus one"
+    x if x > 0 => "positive"
+    _ if n < 0 => "negative"
+    _ => "zero"
+  end
+end
+
 pub fn main()
   print(Circle(1.0))
   print(Dot)
   print(Rect(2.0, 3.0))
   let t = Node(Leaf, 1, Node(Leaf, 2, Leaf))
   print(size(t))
+  print([classify(5), classify(-2), classify(0), classify(-1)])
 end
 ```
 
@@ -379,37 +388,7 @@ Circle(1.0)
 Dot
 Rect(2.0, 3.0)
 2
-```
-
-`Option[a]` (`Some`, `None`) and `Result[a, e]` (`Ok`, `Err`) are in the prelude, visible without import; a variant of
-your own package shadows a prelude variant of the same name.
-
-`match` gives the value of the first arm that matches. An arm is a pattern, an optional `if` guard and `=>` with one
-expression; patterns are `_`, a name (binds), an int, string or bool literal, a tuple, a record, or a variant with a
-sub-pattern per field (a float literal is `E0404`). All arms have one type. The match must cover every value (`E0401`,
-with a missing value such as `Rect(_, _)` in the message); infinite types need a `_` or name arm, and guarded arms
-do not count.
-
-```kachel run
-fn classify(n: int): string
-  match n
-    x if x > 0 => "positive"
-    _ if n < 0 => "negative"
-    _ => "zero"
-  end
-end
-
-pub fn main()
-  print(classify(5))
-  print(classify(-1))
-  print(classify(0))
-end
-```
-
-```output
-positive
-negative
-zero
+["positive", "negative", "zero", "minus one"]
 ```
 
 ```kachel error=E0401
@@ -443,12 +422,16 @@ variant pattern gives one sub-pattern per payload field (`E0403`).
 ## Constraints, comparisons and show
 
 There are no user-defined type classes. A type variable carries the constraints `num` (`+ - * / %`, unary `-`), `eq`
-(`== !=`), `ord` (`< <= > >=`) and `hash` (keys of a `Map`), derived from the operators. Every type has `show`. A
-function type shows its constraints after `where`, as in `fn(a, a) -> a where ord a`.
+(`== !=`), `ord` (`< <= > >=`) and `hash` (`Map` keys), derived from the operators. Every type has `show`. A function
+type shows its constraints after `where`: `fn(a, a) -> a where ord a`.
 
-`eq` and `ord` follow the structure of a value: tuples compare items in order, enums by declaration order of variants
-and then payloads. A record has `==` but no `<`, and so has `()`. Comparing two functions is `E0316`, also inside a
-record or enum; a comparison whose type is not known yet is ambiguous (`E0317`, as in `None == None`).
+`eq` and `ord` follow a value's structure: tuples compare items in order, enums by variant declaration order, then
+payloads. A record has `==` but no `<`, and so has `()`. Comparing functions is `E0316`, also inside a record or enum; a
+comparison whose type is not known yet is ambiguous (`E0317`, as in `None == None`).
+
+Floats follow IEEE 754 for `==`: `NaN` is unequal to itself (also inside tuples, records and variants), and
+`0.0 == -0.0`. For `<` and the other orders, `-0.0` is below `0.0`, every NaN is above every other float (`+inf`
+included) and equal to every other NaN (ADR 0015 refines SPEC 6.5).
 
 ```kachel run
 fn larger(a, b)
@@ -463,20 +446,17 @@ end
 pub fn main()
   print(larger(3, 7))
   print(larger("pear", "apple"))
-  print(larger(false, true))
-  print((1, "a") < (1, "b"))
-  print({x = 1, y = 2} == {y = 2, x = 1})
-  print(Leaf < Node(Leaf, "a", Leaf))
+  print([larger(false, true), (1, "a") < (1, "b"), {x = 1, y = 2} == {y = 2, x = 1}, Leaf < Node(Leaf, "a", Leaf)])
+  let nan = 0.0 / 0.0
+  print([nan == nan, 1.0 < nan])
 end
 ```
 
 ```output
 7
 pear
-true
-true
-true
-true
+[true, true, true, true]
+[false, true]
 ```
 
 ```kachel error=E0310,E0316
@@ -490,23 +470,6 @@ pub fn main()
 end
 ```
 
-Floats follow IEEE 754 for `==`: `NaN` is not equal to itself, also inside a tuple, record or variant, and `0.0 == -0.0`.
-For `<` and the other orders, `-0.0` is below `0.0`, and every NaN is above every other float, `+inf` included, and
-equal to every other NaN (ADR 0015 refines SPEC 6.5).
-
-```kachel run
-pub fn main()
-  let nan = 0.0 / 0.0
-  print(nan == nan)
-  print(1.0 < nan)
-end
-```
-
-```output
-false
-true
-```
-
 `show` writes an `int` in decimal, a `float` as `print` does, `true`/`false`, and `()`. A string is shown bare at the
 top level, and in double quotes with `\n`, `\t`, `\\` and `\"` escaped inside a tuple, record or variant. A tuple is
 `(1, "a")`, a record `{x = 1.0, y = 2.0}` in label order, a variant `Some(1)` or `None`, a function `<fn>`.
@@ -514,9 +477,9 @@ top level, and in double quotes with `\n`, `\t`, `\\` and `\"` escaped inside a 
 ## Annotations, aliases and `kachel annotate`
 
 Parameters, return types, `let`, `var` and lambda parameters may carry a type. An annotation is checked when present and
-never required, and a missing one is never a warning; `pub` functions should have one, as other packages read it. Types:
-`int`, `float`, `bool`, `string`, `()`, tuples `(int, string)`, records `{x: float, y: float}`, open records
-`{x: float | r}`, functions `fn(int) -> int`, enums `Option[int]`, `shapes.Shape`, aliases and type variables `a`.
+never required; a missing one is never a warning, but `pub` functions should have one. Types: `int`, `float`, `bool`,
+`string`, `()`, `(int, string)`, `{x: float, y: float}`, open `{x: float | r}`, `fn(int) -> int`, `Option[int]`,
+`shapes.Shape`, aliases and type variables `a`.
 
 ```kachel run
 type Point = {x: float, y: float}
@@ -549,9 +512,9 @@ end
 ("s", 1)
 ```
 
-A lower-case type variable in an annotation belongs to the top-level item containing it and is rigid there: the body may
-not use it as a particular type. A function whose parameters and return type are all annotated has its declared type
-before inference, so it may call itself at another type (`wrap`); without the annotations `wrap` is an infinite type.
+A lower-case type variable in an annotation belongs to its top-level item and is rigid there: the body may not use it as
+one particular type. A fully annotated function has its declared type before inference, so it may call itself at another
+type (`wrap`); without the annotations `wrap` is an infinite type.
 
 ```kachel error=E0318
 fn first(x: a): a
@@ -570,32 +533,29 @@ end
 A local `let` with a lower-case variable in its annotation shares the variable with the item: `let f: fn(a) -> a`
 makes `f` rigid in its function. Annotate the function instead.
 
-**Aliases.** `type Name[params] = type` names a type; it is structural (`Point` is the record it stands for), and
-`pub type` exports it as `pkg.Point`. Messages print the alias name when the annotation wrote it. An alias cannot refer
-to itself, directly or through others (`E0216`); recursive data is an enum.
+**Aliases.** `type Name[params] = type` names a type; it is structural (`Point` is the record it stands for). `pub type`
+exports it as `pkg.Point`; messages print the alias name when the annotation wrote it. An alias cannot refer to itself,
+directly or through others (`E0216`); recursive data is an enum.
 
-**`kachel annotate PATH [--pub] [--dry-run] [--json]`** adds the inferred signature to each function lacking one (existing
-annotations stay; variables are `a`, `b`, ..., rows `r`, `r2`, ...). A package with errors is not changed; `--pub` only
-touches `pub` functions; `--dry-run --json` lists the edits without writing.
+**`kachel annotate PATH [--pub] [--dry-run] [--json]`** adds the inferred signature to each function without one
+(existing annotations stay; variables are `a`, `b`, ..., rows `r`, `r2`, ...). A package with errors is not changed;
+`--pub` only touches `pub` functions; `--dry-run --json` lists the edits without writing.
 
 ## Arrays, ranges, maps and `for`
 
-`[a]` is an array (`[1, 2, 3]`, or `[]` whose element type comes from its use). `xs[i]` is the element at the 0-based
-index `i`; an index below 0 or at least `len(xs)` panics with `E0503`. Built-ins: `len(xs)`, `append(xs, v)` (a new
-array), and `range(a, b)`, the `Range` of ints from `a` up to, not including, `b`. Arrays compare with `==`, order
-lexicographically with `<`, are hashable when their elements are, and show as `[1, 2]`. A `Range` compares with `==` but
-is not ordered; it shows as `range(0, 3)`.
+`[a]` is an array (`[1, 2, 3]`, or `[]` with its element type from use). `xs[i]` is the element at the 0-based index
+`i`; an index outside `0..len(xs)` panics with `E0503`. Built-ins: `len(xs)`, `append(xs, v)` (a new array),
+`range(a, b)` (the ints `a` up to `b`, excluding `b`). Arrays compare with `==`, order lexicographically with `<`, are
+hashable when their elements are, and show as `[1, 2]`. A `Range` compares with `==` only; it shows as `range(0, 3)`.
 
 `Map[k, v]` maps keys to values; keys need `hash` (a `float` key is `E0310`). Build one with `std/map`; there is no
 literal. Maps are equal when their keys and values match, in any order; they are not ordered. A map shows as
 `map{1: "a", 2: "b"}` and keeps insertion order (an update keeps the place; remove and insert moves the key last).
 
-`for pattern in e do ... end` runs the body for each element: an array its elements, a `Range` its ints, a `Map[k, v]`
-the pairs `(k, v)` in insertion order. `break` and `continue` work as in `while`; the pattern is irrefutable. An
-iterable of unknown type is taken as an array; any other non-iterable is `E0320`.
-
-A `var` can be assigned through indexes and fields (`grid[y][x] = 0`, `r.items[0] += 1`); assigning below a `let` is
-`E0203`.
+`for pattern in e do ... end` runs the body per element: an array its elements, a `Range` its ints, a `Map[k, v]` the
+pairs `(k, v)` in insertion order. `break` and `continue` work as in `while`; the pattern is irrefutable. An iterable of
+unknown type is taken as an array; any other non-iterable is `E0320`. A `var` can be assigned through indexes and fields
+(`grid[y][x] = 0`, `r.items[0] += 1`); assigning below a `let` is `E0203`.
 
 ```kachel run
 import "std/array"
@@ -603,8 +563,7 @@ import "std/map"
 
 pub fn main()
   let xs = [10, 20, 30]
-  print(xs[1])
-  print(len(append(xs, 40)))
+  print([xs[1], len(append(xs, 40))])
   for x in range(0, 5) do
     if x == 1 then continue end
     if x == 3 then break end
@@ -623,8 +582,7 @@ end
 ```
 
 ```output
-20
-4
+[20, 4]
 0
 2
 b
@@ -648,7 +606,12 @@ end
 The function must return `Option[b]` or `Result[b, E]` with the same `E` (else `E0322`); top-level `let` and `test`
 blocks are not functions, so `try` is `E0322` there too.
 
+`x |> f(a)` is `f(x, a)`; `x |> e` for other `e` is `e(x)`. `|>` binds loosest: `2 + 3 |> add(1)` is `add(2 + 3, 1)`.
+A parenthesised call is not a call: `x |> (f(a))` is `(f(a))(x)`. A wrong piped value is reported at its left side.
+
 ```kachel run
+import "std/array"
+
 fn half(n: int): Option[int]
   if n % 2 == 0 then Some(n / 2) else None end
 end
@@ -658,47 +621,36 @@ fn quarter(n: int): Option[int]
   Some(try half(h))
 end
 
-pub fn main()
-  print(quarter(8))
-  print(quarter(6))
-end
-```
-
-```output
-Some(2)
-None
-```
-
-`x |> f(a)` is `f(x, a)`; `x |> e` for other `e` is `e(x)`. `|>` binds loosest: `2 + 3 |> add(1)` is `add(2 + 3, 1)`.
-A parenthesised call is not a call here: `x |> (f(a))` is `(f(a))(x)`. A wrong piped value is reported at the value on
-the left.
-
-```kachel run
-import "std/array"
-
 fn add(a: int, b: int): int
   a + b
 end
 
 pub fn main()
+  print([quarter(8), quarter(6)])
   [1, 3] |> array.insert(1, 2) |> array.set(0, 9) |> print
   print(2 + 3 |> add(1))
 end
 ```
 
 ```output
+[Some(2), None]
 [9, 2, 3]
 6
 ```
 
 `assert(cond)` panics with `E0504` (`assertion failed: cond`) when `cond` is false; `panic(msg)` panics with `E0505`.
 A panic stops `kachel run` with exit code 101; `--json` prints one line of JSON with code, message, location and stack.
-A call stack deeper than 20 000 frames panics with `E0506`.
+
+```kachel check
+fn down(n: int): int
+  if n == 0 then 0 else down(n - 1) end
+end
+```
 
 A `test "name" ... end` block is not a function. `kachel test [--json] [--filter TEXT] [PATH]` runs each test whose name
-contains `TEXT`, alone, with its output captured; it prints `PASS`/`FAIL name` and `N passed, M failed`, and exits 1 when
-a test fails. `--json` gives `{"tests": [{"name", "file", "span", "status", "duration_ms", "panic", "output"}], "passed",
-"failed"}`.
+contains `TEXT`, alone, with its output captured; it prints `PASS`/`FAIL name` and `N passed, M failed`, and exits 1 on
+failure. `--json` gives
+`{"tests": [{"name", "file", "span", "status", "duration_ms", "panic", "output"}], "passed", "failed"}`.
 
 ```kachel check
 fn double(n: int): int
@@ -712,11 +664,11 @@ end
 
 ## Standard library
 
-`import "std/NAME"` and call `NAME.f(...)`. Built-ins need no import. Each function takes its subject first, so
-`xs |> array.map(f)` works. String indexes and lengths count Unicode scalar values (`std/str` has `len` for strings; the
-built-in `len` is for arrays). `where` names the constraint of a type variable. Each line is one module's functions.
-Panics: `slice` (E0503) for a range out of bounds or `start > end`; `unwrap` of `None` or `Err` (E0505); `abs` of the
-smallest int (E0501). Wrapping functions never panic. `or_else` is named so because `or` is a keyword.
+`import "std/NAME"` and call `NAME.f(...)`; built-ins need none. Each function takes its subject first, so
+`xs |> array.map(f)` works. String indexes and lengths count Unicode scalar values (`std/str` `len` is for strings, the
+built-in `len` for arrays). `where` gives a type variable's constraint. Panics: `slice` (E0503) for a range out of
+bounds or `start > end`; `unwrap` of `None` or `Err` (E0505); `abs` of the smallest int (E0501). Wrapping functions
+never panic.
 
 ```text
 built-ins   sort(xs: [a]): [a] where ord a; min(a, b), max(a, b): a where ord a
@@ -742,7 +694,7 @@ std/map     new(): Map[k, v]; from(pairs: [(k, v)]); get(m, key): Option[v]; get
             entries(m): [(k, v)]. All need `hash k`; the map is the first argument.
 std/option  is_some, is_none(o): bool; unwrap(o): a (E0505 on None); unwrap_or(o, default: a): a;
             map(o, f: fn(a) -> b): Option[b]; and_then(o, f: fn(a) -> Option[b]): Option[b];
-            or_else(o, other: Option[a]): Option[a]; to_result(o, err: e): Result[a, e]
+            or_else(o, f: fn() -> Option[a]): Option[a] (f runs only for None); to_result(o, err: e): Result[a, e]
 std/result  is_ok, is_err(r): bool; unwrap(r): a (E0505 on Err); unwrap_or(r, default: a): a;
             map(r, f: fn(a) -> b): Result[b, e]; map_err(r, f: fn(e) -> g): Result[a, g];
             and_then(r, f: fn(a) -> Result[b, e]): Result[b, e]; ok(r): Option[a]; err(r): Option[e]
@@ -808,10 +760,10 @@ Some(map{"active": "yes", "ssid": "Home WiFi", "signal": "78"})
 
 ## Components, elements and kachel render
 
-A `component` is a function from a closed props record to an `Element` (ADR 0022). `Name { ... }` builds an element:
-`Text`, `Row`, `Column`, `Box`, `Button` are built in, and a component of the package is one too. A named entry sets a
-prop (`name = value`, or `name` alone). Other entries are children; `Row`, `Column` and `Box` take them. `Element` has
-no `==` and no ordering. A component of an imported package is `pkg.Name { ... }` if it is `pub`.
+A `component` is a function from a closed props record to an `Element` (ADR 0022). `Name { ... }` builds one: `Text`,
+`Row`, `Column`, `Box` and `Button` are built in, as is any component of the package. A named entry sets a prop
+(`name = value`, or `name` alone); other entries are children, which `Row`, `Column` and `Box` take. `Element` has no
+`==` and no ordering. A component of an imported package is `pkg.Name { ... }` if it is `pub`.
 
 ```kachel check
 component Label({text = "default", color = #00ff00, size = 20px})
@@ -823,9 +775,13 @@ component Greeting({name = "world"})
 end
 ```
 
-Children may be control flow: `if` gives the children of the branch taken, `match` the child of the arm taken (arms are
-not separated by commas), and `for ... key k` one set of children per item. The key is required (`E0112`), must be
-`eq` and `hash`, and must differ between items (`E0508` at run time). A property inside control flow is `E0113`.
+Children may be control flow: `if` gives the children of the branch taken, `match` those of the arm taken (arms are not
+comma-separated), and `for ... key k` one set of children per item. The key is required (`E0112`), must be `eq` and
+`hash`, and must differ between items (`E0508` at run time). A property inside control flow is `E0113`.
+
+A `for` pattern that destructures the item binds each name as a derived value, as in `for (i, w) in rows key i` and
+`for {id, name} in rows key id` (the key closure gets the whole item). A kept item keeps its instances and `state` when
+its value changes; only readers of changed names rerun. Unbound names are not made (ADR 0028, amendment).
 
 ```kachel check
 component Tabs({names = ["a", "b"], on = 1})
@@ -854,7 +810,7 @@ end
 | `Box` | `padding = 0px`, `background = #00000000`, `radius = 0px`, `align = Start` | any, stacked, no spacing |
 | `Button` | `text: string` (required), `active = false`, `on_click: fn() -> ()` (optional), `color = #ffffff`, `background = #333333`, `active_background = #5e81ac`, `padding = 4px`, `radius = 4px`, `size = 14px` | none |
 
-Every element also takes `width` and `height: Length` (else the size comes from the content; a root fills the surface).
+Every element also takes `width` and `height: Length` (else the content sets the size; a root fills the surface).
 `align` is the cross axis; `Align` is the prelude enum `Start | Center | End`. There is no main-axis alignment: a Row
 puts its children one after another. A component that panics while built shows an `Error` node (ADR 0023).
 
@@ -865,9 +821,9 @@ std/json mapping; omitted props take their defaults.
 ## State, derived values and bindings
 
 A component body may declare `state` and `derived` (ADR 0024). A `state` is written by a lambda of the body (an
-`on_click`, say); a `derived` value is computed and read-only. Both are statements directly in a component body
-(`E0325`), and the body itself cannot write a state (`E0326`). A lambda that writes a state while an element prop, a
-`derived` value or a `for` key is computed fails with `E0510` at run time.
+`on_click`, say); a `derived` value is computed and read-only. Both are statements directly in the body (`E0325`), and
+the body itself cannot write a state (`E0326`). A lambda that writes a state while an element prop, a `derived` value or
+a `for` key is computed fails with `E0510` at run time.
 
 ```kachel check
 component Counter({start = 0})
@@ -880,17 +836,17 @@ component Counter({start = 0})
 end
 ```
 
-Every element prop is a binding: it is re-evaluated when what it reads changes, and only what it feeds is updated. A
-child's prop follows the value its parent gives it. `if`, `match` and `for` follow their selector and items: a branch is
-rebuilt when its selection changes, and a `for` keeps the instances of unchanged items.
+Every element prop is a binding: re-evaluated when what it reads changes; only what it feeds updates. `if`, `match` and
+`for` follow their selector and items: a branch is rebuilt on selection change; a `for` keeps unchanged items'
+instances.
 
 `kachel render PATH --component NAME --state PATH.NAME=JSON` sets a `state` before the render; the path is the root
 component, then child instances (`Counter/Badge[0]`). A missing state or a value of the wrong type is `E0008` or `E0006`.
 
 ## Async, sources and std/time
 
-`Async[a]` is `Pending | Done(a)` (prelude), the value of a slow source (SPEC 9.2). A source is opened once per call site and
-owner; reading it is tracked like a `state` (ADR 0025).
+`Async[a]` is `Pending | Done(a)` (prelude), the value of a slow source (SPEC 9.2). A source is opened once per call
+site and owner; reading it is tracked like a `state` (ADR 0025).
 
 `Time` is a built-in type: UTC milliseconds since the epoch, shown as RFC 3339.
 - `time.now(interval: Duration): Time`: a source aligned to multiples of the interval; zero or less panics (`E0511`).
@@ -900,8 +856,8 @@ owner; reading it is tracked like a `state` (ADR 0025).
 
 A run ends when `main` has returned and no timer is pending; a live source keeps it running. `--fake time=FILE` (for
 `run` and `render`) replaces the clock with `{"start", "tz", "until"}` (RFC 3339 times, IANA zone; `tz` defaults to UTC,
-`until` to start plus 60s); the loop jumps from timer to timer and stops after `until`. A panic in a callback aborts only
-that callback and is reported; the exit code is 101.
+`until` to start plus 60s); the loop jumps from timer to timer and stops after `until`. A panic in a callback aborts
+only that callback and is reported; the exit code is 101.
 
 ## Processes (`std/proc`)
 
@@ -959,10 +915,8 @@ The sample shell `examples/bar` (a bar per output with workspaces and a clock) i
 ## Inspector (`kachel inspect`)
 
 A shell answers requests on a socket (SPEC 11.2, ADR 0031, ADR 0032), opened with its first surface at
-`$XDG_RUNTIME_DIR/kachel/PID.sock` or at `--inspect-socket`.
-
-A session of the sample bar (`examples/bar`) is the golden `tests/golden/inspect/sample_bar`: its `cmd` starts the
-shell, its `steps` file runs the requests one per line.
+`$XDG_RUNTIME_DIR/kachel/PID.sock` or at `--inspect-socket`. The golden `tests/golden/inspect/sample_bar` is a session
+of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request per line.
 
 - `kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]`: without a socket the only
   one in the directory is used (`E0011` if none, `E0012` if several). A value is JSON, else a string.
@@ -980,9 +934,40 @@ shell, its `steps` file runs the requests one per line.
 A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the
 `.kl` files and checks them again 100 ms after the last change.
 - No errors: `main` runs again in a new generation; a bar on the same output and anchor is the same surface.
-- A component keeps its `state` if its path (`Bar/Counter`, `[key]` for a `for` item), name, state name and printed type
-  are unchanged; otherwise the state starts over. Errors keep the running version and go to stderr.
-- `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics"}`; `--no-reload` turns it off.
+- A component keeps its `state` by value if its path (`Bar/Counter`, `[key]` for a `for` item), name and printed type
+  are unchanged, and every enum the type reaches (its name, variants and payload types) matches; an enum that gains or
+  renames a variant resets the states that hold it. Records, arrays, maps and regexes are kept; a state whose type
+  reaches an element or a signal starts over. On the JIT a closure in state keeps running its old code until the state
+  is replaced, even when its function was edited; on the interpreter (see Limits) such a state starts over. Errors keep
+  the running version and go to stderr.
+- The JIT keeps its compiled code across reloads: a reload compiles only the functions whose keys are new or changed
+  (`reload.status` `"compiled"`).
+- The fake clock and the fake niri (`--fake`) go on across a reload: the virtual time and the scripted events continue.
+- `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms", "compiled"}`: `ms` is
+  the time of the last reload (from the debounce to the start of the new `main`), `compiled` the instances it compiled
+  on the JIT (`null` on the interpreter); both are `null` before the first reload. `--no-reload` turns the reload off.
+
+## Inspecting code (`kachel dump`)
+
+`kachel dump PATH --stage=mono|low|clif [--function NAME] [--json]` prints the program after one stage (ADR 0041, ADR 0054):
+`mono` the instances of each function with their types, `low` the reference counting plan of each instance (`owned` or
+`borrowed` parameters, `dup`, `move`, `borrow`, `drop`, `drop_reuse`, `reuse`, `tail call`), `clif` the Cranelift IR the JIT
+makes of it. `--function NAME` shows one function. A construct the JIT refuses is E0017 at `low` and `clif`.
+
+## Calls, the stack limit and limits
+
+**Tail calls** do not grow the stack, on either backend, also when the callee is a function value (`f(x)` for a
+parameter `f`). A tail call is one in the body of a function, the tail of a block, an `if` branch, a `match` arm, a
+`return` operand or `x |> f(...)` there; calls in loops, operands, arguments, conditions and `try` are not. A tail call
+replaces its caller's frame, which is then not in a trace.
+
+**The stack limit.** Other calls nest up to 20 000 frames; a deeper call panics with `E0506` (`stack overflow (depth 20000)`),
+exit code 101, and the trace shows the first and the last frames.
+
+**Limits.** The JIT compiles the language except two constructs. A run without `--backend` takes a program with one of them
+on the interpreter, which prints the same output, and says so with the warning `W0011` on stderr at the construct: a dynamic
+function (a function with polymorphic recursion) used as a value, a component or a root; and a let-polymorphic local function
+that a lambda captures. A shell reloaded without the construct goes back to the JIT.
 
 ## Queries (`kachel query`)
 
@@ -996,3 +981,10 @@ the current one), analysed even with errors. Positions are `FILE:LINE:COL` (1-ba
 
 Errors: `E0003` (position outside the file), `E0004` (malformed position); a missing file is `E0001`, and a source file
 that is not valid UTF-8 or cannot be read is `E0005`.
+
+## Benchmarks (`kachel bench`)
+
+`kachel bench [--json] [--runs n] [--compile-only] PATH` measures each benchmark program at PATH on the JIT (ADR 0056,
+ADR 0059): a program, or a directory whose subdirectories each have a `main`. It reports the compile time and the min
+and median of `--runs` runs (default 5). `--compile-only` times the compile alone, the way to time a program with a
+shell. No program at PATH is `E0021`. The benchmarks are in `bench/`, each with a C reference `ref.c`.

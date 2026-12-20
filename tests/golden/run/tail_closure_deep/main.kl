@@ -1,0 +1,8 @@
+fn count_with(n: int): int
+  let again = fn(k) count_with(k) end
+  if n == 0 then 0 else again(n - 1) end
+end
+
+pub fn main()
+  print(count_with(100000))
+end

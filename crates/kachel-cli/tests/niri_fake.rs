@@ -1,9 +1,12 @@
 //! `--fake-log` records the actions of the fake niri service, one JSON line per action (ADR 0027). An action called from a
-//! handler is recorded in the order of the calls.
+//! handler is recorded in the order of the calls. Each test runs on both backends (ADR 0049).
+
+mod common;
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
+
+use common::{flag, BACKENDS};
 
 const PROGRAM: &str = r#"import "kachel/niri"
 import "std/time"
@@ -27,22 +30,29 @@ const FAKE: &str = r#"{
 
 #[test]
 fn an_action_called_from_a_handler_is_recorded_by_the_fake() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("niri_fake_log");
-    fs::create_dir_all(&dir).expect("a directory");
-    fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
-    fs::write(dir.join("fake.json"), FAKE).expect("the fake is written");
-    let log = dir.join("actions.jsonl");
-    // The log is appended to, so each test run starts from an empty one.
-    let _ = fs::remove_file(&log);
-    let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
-        .args(["run", "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
-        .current_dir(&dir)
-        .output()
-        .expect("kachel runs");
-    assert!(output.status.success(), "the run succeeds: {}", String::from_utf8_lossy(&output.stderr));
-    let recorded = fs::read_to_string(&log).expect("the log exists");
-    assert_eq!(
-        recorded,
-        "{\"FocusWorkspace\":{\"reference\":{\"Id\":3}}}\n{\"FocusWindow\":{\"id\":2}}\n"
-    );
+    for backend in BACKENDS {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_log_{backend}"));
+        fs::create_dir_all(&dir).expect("a directory");
+        fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
+        fs::write(dir.join("fake.json"), FAKE).expect("the fake is written");
+        let log = dir.join("actions.jsonl");
+        // The log is appended to, so each test run starts from an empty one.
+        let _ = fs::remove_file(&log);
+        let output = common::kachel()
+            .args(["run", &flag(backend), "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        assert!(
+            output.status.success(),
+            "{backend}: the run succeeds: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let recorded = fs::read_to_string(&log).expect("the log exists");
+        assert_eq!(
+            recorded,
+            "{\"FocusWorkspace\":{\"reference\":{\"Id\":3}}}\n{\"FocusWindow\":{\"id\":2}}\n",
+            "{backend}: the actions of the handler"
+        );
+    }
 }

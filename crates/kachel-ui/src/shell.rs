@@ -149,7 +149,6 @@ pub struct SurfaceView<'v> {
 /// The shell of a run: the tree of its surfaces, the surfaces that are open, and the backend they are presented on.
 pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) tree: Tree<'s, 'a>,
-    pub(crate) program: &'a Program,
     backend: B,
     fonts: FontSystem,
     pub(crate) open: Vec<Open>,
@@ -166,6 +165,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     /// The surfaces of the last generation that this one may reuse; the ones it does not reopen are closed after its first
     /// pass over the loop (ADR 0034).
     carried: Vec<CarriedSurface>,
+    /// Called once, when `run` has started `main` (ADR 0058, point 1). Set by `after_main_starts`.
+    after_main: Option<Box<dyn FnOnce()>>,
 }
 
 /// A function that is given the panics of the inspector's requests.
@@ -177,7 +178,6 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         runtime.enable_surfaces();
         Shell {
             tree: Tree::new(runtime, program),
-            program,
             backend,
             fonts: font_system(),
             open: Vec::new(),
@@ -187,6 +187,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             refused: 0,
             reload: Reload::new(),
             carried: Vec::new(),
+            after_main: None,
         }
     }
 
@@ -206,11 +207,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Starts the shell as the next generation of a reloaded program: its generation and the states it keeps (ADR 0034).
     pub fn resume(&mut self, carry: Carry) {
         self.reload.generation = carry.generation;
+        self.reload.started = carry.started;
+        self.reload.ms = carry.ms;
+        self.reload.compiled = carry.compiled;
         self.tree.adopt(carry.states);
         self.carried = carry.surfaces;
     }
 
-    /// The backend, and what the next generation of the program keeps: the generation and the states (ADR 0034).
+    /// The backend, and what the next generation of the program keeps: the generation, the states (ADR 0034), and the times
+    /// of the reloads (ADR 0053, point 2).
     pub fn into_parts(self) -> (B, Carry) {
         let mut surfaces = self.carried;
         surfaces.extend(self.open.iter().map(|open| CarriedSurface {
@@ -222,6 +227,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             generation: self.reload.generation,
             states: self.tree.carry_out(),
             surfaces,
+            started: self.reload.started,
+            ms: self.reload.ms,
+            compiled: self.reload.compiled,
         };
         (self.backend, carry)
     }
@@ -242,12 +250,23 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.reporter = Some(Box::new(report));
     }
 
+    /// Calls `f` once, when `run` has started `main` and before its loop (ADR 0058, point 1).
+    pub fn after_main_starts(&mut self, f: impl FnOnce() + 'static) {
+        self.after_main = Some(Box::new(f));
+    }
+
     /// Runs `main` and then the loop until nothing is pending (SPEC 7): the events are handled, the trees of the surfaces are
     /// settled, and the surfaces with damage are rendered, in each iteration (SPEC 10.4). Returns the panics of the callbacks
     /// and of the components, in order. A panic of `main` ends the run.
     pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
         self.backend.start(self.tree.runtime());
         self.tree.runtime().start_main(main)?;
+        if let Some(hook) = self.after_main.take() {
+            hook();
+        }
+        if let Some(started) = self.reload.started.take() {
+            self.reload.ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        }
         loop {
             self.apply_backend_events();
             self.apply_events();
@@ -273,7 +292,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .iter()
             .filter_map(|open| {
                 let (node, frame) = open.last.as_ref()?;
-                let mut scene = scene(node, self.program, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
+                let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
                 if let Json::Object(map) = &mut scene {
                     map.insert("frames".into(), json!(open.frames));
                 }

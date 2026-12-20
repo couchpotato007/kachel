@@ -1,0 +1,14 @@
+-- The same program one level deeper: the sqrt would be frame 20 001, so the stack overflows there (E0506) on both
+-- backends, as the interpreter counts an intrinsic call too.
+import "std/math"
+
+fn down(n: int): float
+  if n == 0 then
+    return math.sqrt(4.0)
+  end
+  down(n - 1) + 0.0
+end
+
+pub fn main()
+  print(down(19998))
+end

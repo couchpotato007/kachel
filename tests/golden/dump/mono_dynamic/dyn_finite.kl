@@ -1,0 +1,11 @@
+fn f(n: int, x: a): string
+  if n == 0 then show(x) else g(n - 1, (x, n)) end
+end
+
+fn g(n: int, y: b): string
+  f(n, 1)
+end
+
+pub fn main()
+  print(f(2, "s"))
+end

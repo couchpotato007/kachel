@@ -1,0 +1,10 @@
+import "kachel/shell"
+
+component Bar()
+  Text { text = "bar" }
+end
+
+pub fn main()
+  print(1 + 2)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
