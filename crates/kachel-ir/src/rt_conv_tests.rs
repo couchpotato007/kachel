@@ -242,9 +242,7 @@ fn nested_combinations_round_trip() {
 }
 
 #[test]
-fn a_builtin_is_not_in_the_layout_yet() {
-    let prog = program();
-    let err = to_rt(&Value::Builtin(Builtin::Print), &Ty::Fn(vec![], Box::new(Ty::Unit)), &prog)
-        .expect_err("a builtin has no layout yet");
-    assert!(err.to_string().contains("not yet supported"), "{err}");
+fn a_builtin_round_trips_as_a_function_value() {
+    check(Value::Builtin(Builtin::Print), Ty::Fn(vec![], Box::new(Ty::Unit)));
+    check(Value::Builtin(Builtin::Sort), Ty::Fn(vec![], Box::new(Ty::Unit)));
 }

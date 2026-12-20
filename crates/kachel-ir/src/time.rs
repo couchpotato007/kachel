@@ -15,8 +15,6 @@ pub fn zone_from_env() -> Option<Tz> {
     std::env::var("TZ").ok().and_then(|name| parse_zone(&name))
 }
 
-pub use kachel_rt::time::show;
-
 /// The time `ms` in `zone` (UTC for `None`), formatted by strftime. An invalid format gives `<invalid format>`. A time out
 /// of range gives `<time out of range>`.
 pub fn format(ms: i64, fmt: &str, zone: Option<Tz>) -> String {

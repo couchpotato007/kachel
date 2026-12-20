@@ -14,7 +14,11 @@ use kachel_sema::Ty;
 
 use crate::interp::{Closure, Key, Value};
 use crate::re::Compiled;
-use crate::{EnumDef, Program};
+use crate::{Builtin, EnumDef, Program};
+
+/// A built-in used as a value is a closure whose function id is this base plus the built-in's index in `Builtin::ALL`:
+/// function ids of the program are far below it.
+const BUILTIN_BASE: u64 = 1 << 40;
 
 /// A value that the layout of `kachel-rt` does not cover yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,7 +186,10 @@ fn write(value: &Value, ty: &Ty, program: &Program, out: &mut Out) -> Result<(),
         }
         Value::Closure(closure) => write_closure(closure.func, &closure.env, program, out)?,
         Value::Function(id) => write_closure(*id, &[], program, out)?,
-        Value::Builtin(_) => return unsupported("a builtin used as a value"),
+        Value::Builtin(b) => {
+            let index = Builtin::ALL.iter().position(|x| x == b).expect("every built-in is in Builtin::ALL");
+            out.ptr(rt::closure_new(BUILTIN_BASE + index as u64, Vec::new(), &[]));
+        }
         Value::Element(_) => return unsupported("an element"),
         Value::Signal(_) => return unsupported("a signal"),
         Value::Region(_) => return unsupported("a control-flow region"),
@@ -255,7 +262,7 @@ pub fn has_hole(ty: &Ty) -> bool {
 
 /// The type of a value, from the value alone, for the parts that have no static type (see the module comment). An
 /// empty array's element is the unit type, which has no words and holds nothing.
-fn infer(value: &Value, program: &Program) -> Result<Ty, Unsupported> {
+pub fn infer(value: &Value, program: &Program) -> Result<Ty, Unsupported> {
     Ok(fill_holes(&infer_holes(value, program)?))
 }
 
@@ -301,7 +308,7 @@ pub fn infer_holes(value: &Value, program: &Program) -> Result<Ty, Unsupported> 
             }
             Ty::Map(Box::new(best(keys)), Box::new(best(vals)))
         }
-        Value::Builtin(_) => return unsupported("a builtin used as a value"),
+        Value::Builtin(_) => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
         Value::Element(_) => return unsupported("an element"),
         Value::Signal(_) => return unsupported("a signal"),
         Value::Region(_) => return unsupported("a control-flow region"),
@@ -404,6 +411,9 @@ fn read(ty: &Ty, words: &[u64], pos: &mut usize, program: &Program) -> Result<Va
             let p = next(words, pos);
             // SAFETY: as for `Str`: the closure object is live while the owned value is.
             let (func, env_words, parts) = unsafe { (rt::closure_func(p), rt::closure_env(p), rt::descriptor_of(p).parts()) };
+            if func >= BUILTIN_BASE {
+                return Ok(Value::Builtin(Builtin::ALL[(func - BUILTIN_BASE) as usize]));
+            }
             let env = read_seq(parts, env_words, &mut 0, program)?;
             Value::Closure(Rc::new(Closure { func: func as usize, env }))
         }

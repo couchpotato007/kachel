@@ -12,6 +12,7 @@ use kachel_std::Native;
 
 pub use builtins::builtin_fn;
 
+use crate::heap::retain;
 use crate::NativeFn;
 
 /// The native of an intrinsic of the standard library, or `None` while it runs on the interpreter's values.
@@ -20,5 +21,33 @@ pub fn native_fn(native: Native) -> Option<NativeFn> {
         Native::Float(op) => Some(math::float_fn(op)),
         Native::Math(op) => Some(math::math_fn(op)),
         _ => None,
+    }
+}
+
+/// A copy of `words`, whose pointer words are given by `mask` (one entry per word of a value; the mask repeats for each
+/// value of `words`). Each pointer word of the copy gets a reference of its own: the words it copies are borrowed.
+///
+/// # Safety
+/// Each pointer word of `words` is a live object of the runtime.
+pub(crate) unsafe fn copy_retained(words: &[u64], mask: &[bool]) -> Vec<u64> {
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, &word)| {
+            if mask[i % mask.len()] {
+                retain(word);
+            }
+            word
+        })
+        .collect()
+}
+
+/// Writes `words` to the result room `ret`, which is as large as the words of the result.
+///
+/// # Safety
+/// `ret` has room for `words.len()` words.
+pub(crate) unsafe fn put_words(ret: *mut u64, words: &[u64]) {
+    for (i, &word) in words.iter().enumerate() {
+        *ret.add(i) = word;
     }
 }

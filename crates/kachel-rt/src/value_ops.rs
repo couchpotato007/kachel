@@ -119,6 +119,14 @@ pub fn show(ty: &Ty, words: &[u64]) -> String {
     out
 }
 
+/// The text of a value inside a compound value: every string is quoted (what the interpreter shows of the arguments
+/// of a source or a process).
+pub fn show_nested(ty: &Ty, words: &[u64]) -> String {
+    let mut out = String::new();
+    write_show(&mut out, ty, words, false);
+    out
+}
+
 fn write_show(out: &mut String, ty: &Ty, words: &[u64], top: bool) {
     match resolve(ty) {
         Ty::Int => out.push_str(&(words[0] as i64).to_string()),

@@ -11,7 +11,6 @@ use kachel_std::{ArrayOp, MapOp, NiriOp, ProcOp, ShellOp, StrOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
 use std::cell::RefCell;
-use std::cmp::Ordering;
 
 use std::hash::{Hash, Hasher};
 use std::io::Write;
@@ -1133,7 +1132,7 @@ impl<'a> Machine<'a> {
                 BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                     let l = self.eval(lhs, locals)?;
                     let r = self.eval(rhs, locals)?;
-                    let o = order(&l, &r);
+                    let o = crate::natives::order_values(&l, &r, self.program);
                     Value::Bool(match op {
                         BinOp::Lt => o.is_lt(),
                         BinOp::Le => o.is_le(),
@@ -1400,41 +1399,7 @@ impl<'a> Machine<'a> {
             let sig = crate::natives::Signature { params: &params, ret: &ret };
             return crate::natives::call(self, native, sig, args, span);
         }
-        match b {
-            Builtin::Append => {
-                let item = args.pop().expect("two arguments");
-                let Some(Value::Array(mut items)) = args.pop() else {
-                    unreachable!("sema checks that append takes an array")
-                };
-                Rc::make_mut(&mut items).push(item);
-                return Ok(Value::Array(items));
-            }
-            Builtin::Range => {
-                let (Some(Value::Int(end)), Some(Value::Int(start))) = (args.pop(), args.pop()) else {
-                    unreachable!("sema checks that range takes two ints")
-                };
-                return Ok(Value::Range(start, end));
-            }
-            Builtin::Min | Builtin::Max => {
-                let second = args.pop().expect("two arguments");
-                let first = args.pop().expect("two arguments");
-                // On equal values the first argument is kept.
-                let take_second = match b {
-                    Builtin::Min => order(&second, &first).is_lt(),
-                    _ => order(&first, &second).is_lt(),
-                };
-                return Ok(if take_second { second } else { first });
-            }
-            Builtin::Sort => {
-                let Some(Value::Array(mut items)) = args.pop() else {
-                    unreachable!("sema checks that sort takes an array")
-                };
-                // The sort is stable (`sort_by` keeps equal elements in order).
-                Rc::make_mut(&mut items).sort_by(order);
-                return Ok(Value::Array(items));
-            }
-            _ => {}
-        }
+        // The built-ins that the backends run: `print`, `assert` and `panic` (the others are natives above).
         let arg = args.pop().unwrap_or_else(|| unreachable!("sema checks the arity of built-ins"));
         Ok(match (b, arg) {
             (Builtin::Print, v) => {
@@ -1442,7 +1407,6 @@ impl<'a> Machine<'a> {
                 let _ = writeln!(self.out, "{text}");
                 Value::Unit
             }
-            (Builtin::Show, v) => Value::Str(self.show(&v).into()),
             (Builtin::Assert, Value::Bool(true)) => Value::Unit,
             // Called as a value, `assert` has no source text to name (a direct call names it, see `ExprKind::Assert`).
             (Builtin::Assert, Value::Bool(false)) => {
@@ -1450,21 +1414,6 @@ impl<'a> Machine<'a> {
             }
             (Builtin::Panic, Value::Str(message)) => {
                 return Err(self.fail("E0505", &message, span.clone()));
-            }
-            (Builtin::Float, Value::Int(n)) => Value::Float(n as f64),
-            (Builtin::Float, Value::Length(x)) => Value::Float(x),
-            (Builtin::Float, Value::Duration(n)) => Value::Float(n as f64),
-            (Builtin::Px, Value::Float(x)) => Value::Length(x),
-            (Builtin::Ms, Value::Int(n)) => Value::Duration(n),
-            (Builtin::Int, Value::Float(x)) => {
-                if x.is_nan() {
-                    return Err(self.fail("E0507", "cannot convert NaN to int", span.clone()));
-                }
-                // The bounds are the powers of two that i64 cannot reach: values in [-2^63, 2^63) fit.
-                if !(-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&x) {
-                    return Err(self.fail("E0507", "float out of int range", span.clone()));
-                }
-                Value::Int(x as i64)
             }
             (b, v) => unreachable!("sema checks the argument of {}, found {v:?}", b.name()),
         })
@@ -1907,79 +1856,14 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The text of a value as `show` gives it, from the runtime's `show` (ADR 0036).
     fn show(&self, v: &Value) -> String {
-        match v {
-            Value::Str(s) => s.to_string(),
-            other => self.show_nested(other),
-        }
+        crate::natives::show_value(v, self.program, false)
     }
 
-    /// The text of a value inside a tuple, record or variant (SPEC 7 and `docs/LANGUAGE.md`): a string is
-    /// quoted with `\n`, `\t`, `\\` and `\"` escaped; a record shows its fields in label order.
+    /// The text of a value inside a compound value (every string quoted), from the runtime's `show_nested`.
     fn show_nested(&self, v: &Value) -> String {
-        match v {
-            Value::Signal(_) | Value::Region(_) => "<signal>".to_string(),
-            Value::Element(element) => match element.kind {
-                ElementKind::Text => "<Element Text>".to_string(),
-                ElementKind::Row => "<Element Row>".to_string(),
-                ElementKind::Column => "<Element Column>".to_string(),
-                ElementKind::Box => "<Element Box>".to_string(),
-                ElementKind::Button => "<Element Button>".to_string(),
-                ElementKind::Component(function) => {
-                    let name = self.program.components.iter().find(|c| c.function == function);
-                    format!("<Element {}>", name.map_or("?", |c| c.name.as_str()))
-                }
-            },
-            Value::Int(n) => n.to_string(),
-            Value::Float(x) => format!("{x:?}"),
-            // Like a float, without the `.0` of a whole number of pixels.
-            Value::Length(x) => format!("{}px", format!("{x:?}").trim_end_matches(".0")),
-            // Whole seconds are shown in `s`, everything else in `ms`; zero is `0ms`.
-            Value::Duration(n) if *n != 0 && n % 1000 == 0 => format!("{}s", n / 1000),
-            Value::Duration(n) => format!("{n}ms"),
-            Value::Time(n) => time::show(*n),
-            Value::Color([r, g, b, a]) if *a == 0xff => format!("#{r:02x}{g:02x}{b:02x}"),
-            Value::Color([r, g, b, a]) => format!("#{r:02x}{g:02x}{b:02x}{a:02x}"),
-            Value::Str(s) => quote(s),
-            Value::Bool(b) => b.to_string(),
-            Value::Unit => "()".to_string(),
-            Value::Function(_) | Value::Closure(_) | Value::Builtin(_) => "<fn>".to_string(),
-            Value::Tuple(items) => {
-                let parts: Vec<String> = items.iter().map(|x| self.show_nested(x)).collect();
-                format!("({})", parts.join(", "))
-            }
-            Value::Variant { enum_id, tag, payload } => {
-                let name = &self.program.enums[*enum_id].variants[*tag].0;
-                if payload.is_empty() {
-                    return name.clone();
-                }
-                let parts: Vec<String> = payload.iter().map(|x| self.show_nested(x)).collect();
-                format!("{name}({})", parts.join(", "))
-            }
-            Value::Record(fields) => {
-                let parts: Vec<String> = fields
-                    .iter()
-                    .map(|(label, x)| format!("{label} = {}", self.show_nested(x)))
-                    .collect();
-                format!("{{{}}}", parts.join(", "))
-            }
-            Value::Array(items) => {
-                let parts: Vec<String> = items.iter().map(|x| self.show_nested(x)).collect();
-                format!("[{}]", parts.join(", "))
-            }
-            Value::Range(a, b) => format!("range({a}, {b})"),
-            Value::Regex(re) => format!("re({})", quote(&re.pattern)),
-            Value::Map(entries) => {
-                if entries.is_empty() {
-                    return "map{}".to_string();
-                }
-                let parts: Vec<String> = entries
-                    .iter()
-                    .map(|(k, v)| format!("{}: {}", self.show_nested(&k.0), self.show_nested(v)))
-                    .collect();
-                format!("map{{{}}}", parts.join(", "))
-            }
-        }
+        crate::natives::show_value(v, self.program, true)
     }
 
     /// An operation of `std/str` (M1 ticket #13). Indexes count scalar values. Only `slice` can fail (E0503).
@@ -2222,65 +2106,6 @@ fn string_array(parts: impl Iterator<Item = String>) -> Value {
 /// Whether `start..end` is a range of scalar indexes of a sequence of `len` elements (`slice`, E0503 otherwise).
 fn in_slice_range(start: i64, end: i64, len: usize) -> bool {
     start >= 0 && start <= end && (end as u64) <= len as u64
-}
-
-/// A string shown inside a compound value: in double quotes, with `\n`, `\t`, `\\` and `\"` escaped.
-fn quote(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// The order of two values of one ordered type (SPEC 6.5): ints numerically, floats by `float_order`,
-/// `false < true`, strings by their Unicode scalar values, tuples and arrays
-/// lexicographically, and enum variants by declaration order and then their payload. Sema has checked that
-/// the type is `ord`.
-fn order(l: &Value, r: &Value) -> Ordering {
-    match (l, r) {
-        (Value::Int(a), Value::Int(b)) => a.cmp(b),
-        (Value::Float(a), Value::Float(b)) => float_order(*a, *b),
-        (Value::Length(a), Value::Length(b)) => float_order(*a, *b),
-        (Value::Duration(a), Value::Duration(b)) => a.cmp(b),
-        (Value::Time(a), Value::Time(b)) => a.cmp(b),
-        (Value::Str(a), Value::Str(b)) => a.cmp(b),
-        (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
-        (Value::Tuple(a), Value::Tuple(b)) => lexicographic(a, b),
-        (Value::Array(a), Value::Array(b)) => lexicographic(a, b),
-        (Value::Variant { tag: t, payload: p, .. }, Value::Variant { tag: u, payload: q, .. }) => {
-            t.cmp(u).then_with(|| lexicographic(p, q))
-        }
-        _ => unreachable!("sema checks that only ordered types are compared"),
-    }
-}
-
-/// The order of two floats (SPEC 6.5, refined in ADR 0015): every NaN is equal to every other NaN and greater
-/// than every other float, `+inf` included, whatever its sign bit; other floats follow `f64::total_cmp`, so
-/// `-0.0 < 0.0`.
-fn float_order(a: f64, b: f64) -> Ordering {
-    if a.is_nan() || b.is_nan() {
-        a.is_nan().cmp(&b.is_nan())
-    } else {
-        a.total_cmp(&b)
-    }
-}
-
-fn lexicographic(a: &[Value], b: &[Value]) -> Ordering {
-    for (x, y) in a.iter().zip(b) {
-        match order(x, y) {
-            Ordering::Equal => {}
-            other => return other,
-        }
-    }
-    a.len().cmp(&b.len())
 }
 
 /// The name of a niri source in the scene (`source niri.NAME`).

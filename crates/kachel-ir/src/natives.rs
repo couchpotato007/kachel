@@ -3,6 +3,7 @@
 //! converts the arguments to the runtime layout, runs the native, and converts the result back. A native that calls a
 //! closure does so through `RtCtx::call`, which runs the closure in the interpreter.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use kachel_diag::Span;
@@ -11,6 +12,7 @@ use kachel_sema::{Builtin, Ty};
 
 use crate::interp::{Flow, Machine, Value};
 use crate::rt_conv::{self, Unsupported, HOLE};
+use crate::Program;
 
 /// The parameter types and the result type of a native, with its type variables as `Ty::Var`.
 pub(crate) struct Signature<'s> {
@@ -20,12 +22,55 @@ pub(crate) struct Signature<'s> {
 
 /// The signature of a built-in that runs on the runtime layout (`kachel_rt::natives::builtin_fn`).
 pub(crate) fn builtin_signature(builtin: Builtin) -> Option<(Vec<Ty>, Ty)> {
-    let a = Ty::Var(0);
+    let a = || Ty::Var(0);
+    let array = || Ty::Array(Box::new(a()));
     Some(match builtin {
         // forall a. fn([a]) -> int
-        Builtin::Len => (vec![Ty::Array(Box::new(a))], Ty::Int),
-        _ => return None,
+        Builtin::Len => (vec![array()], Ty::Int),
+        // forall a. fn(a) -> string
+        Builtin::Show => (vec![a()], Ty::Str),
+        // fn(float) -> int
+        Builtin::Int => (vec![Ty::Float], Ty::Int),
+        // forall a where conv a. fn(a) -> float
+        Builtin::Float => (vec![a()], Ty::Float),
+        // fn(float) -> Length
+        Builtin::Px => (vec![Ty::Float], Ty::Length),
+        // fn(int) -> Duration
+        Builtin::Ms => (vec![Ty::Int], Ty::Duration),
+        // forall a. fn([a], a) -> [a]
+        Builtin::Append => (vec![array(), a()], array()),
+        // fn(int, int) -> Range
+        Builtin::Range => (vec![Ty::Int, Ty::Int], Ty::Range),
+        // forall a where ord a. fn([a]) -> [a]
+        Builtin::Sort => (vec![array()], array()),
+        // forall a where ord a. fn(a, a) -> a
+        Builtin::Min | Builtin::Max => (vec![a(), a()], a()),
+        // `print`, `assert` and `panic` run in the backends.
+        Builtin::Print | Builtin::Assert | Builtin::Panic => return None,
     })
+}
+
+/// The text of a value as `show` gives it (a string at the top as it is), or as `show_nested` gives it: inside a
+/// compound value, every string is quoted.
+pub(crate) fn show_value(value: &Value, program: &Program, nested: bool) -> String {
+    let ty = rt_conv::infer(value, program).unwrap_or_else(|e| unsupported(e));
+    let owned = rt_conv::to_rt(value, &ty, program).unwrap_or_else(|e| unsupported(e));
+    if nested {
+        kachel_rt::value_ops::show_nested(&ty, owned.words())
+    } else {
+        kachel_rt::value_ops::show(&ty, owned.words())
+    }
+}
+
+/// The order of two values of one ordered type, for the operators `<`, `<=`, `>` and `>=` (SPEC 6.5). The type is the
+/// one of the operands that shows more (an empty array shows no element type).
+pub(crate) fn order_values(left: &Value, right: &Value, program: &Program) -> Ordering {
+    let left_ty = rt_conv::infer_holes(left, program).unwrap_or_else(|e| unsupported(e));
+    let right_ty = rt_conv::infer_holes(right, program).unwrap_or_else(|e| unsupported(e));
+    let ty = rt_conv::fill_holes(if rt_conv::has_hole(&left_ty) { &right_ty } else { &left_ty });
+    let l = rt_conv::to_rt(left, &ty, program).unwrap_or_else(|e| unsupported(e));
+    let r = rt_conv::to_rt(right, &ty, program).unwrap_or_else(|e| unsupported(e));
+    kachel_rt::value_ops::order(&ty, l.words(), r.words())
 }
 
 /// Calls `native` with `args` at `span`, the call of the interpreter. The result is the value the native returns.
@@ -116,7 +161,8 @@ impl Host {
             .unwrap_or_else(|e| unsupported(e))
             .pop()
         else {
-            unreachable!("a closure object reads as a closure")
+            // A built-in passed to a native as a function is not called through the runtime yet (ADR 0036, M3-08).
+            panic!("internal error: a built-in passed to a native as a function is not supported yet")
         };
         let params = program.functions[closure.func].params;
         // SAFETY: the native passes one type per parameter, then the result type (`kachel_rt::CallHook`).
