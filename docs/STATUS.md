@@ -67,7 +67,9 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
 - #88 (M4-01) done: ADR 0060 (proposed): own wgpu SDF pipeline with glyphon; lavapipe byte-identical across runs, so
   PNG goldens stay exact; vello needed ~256 MB VmRSS against ~57 MB. Lavapipe pinned in the flake
   (`KACHEL_LAVAPIPE_ICD`, `LD_LIBRARY_PATH`; devshell +2.8 GB). Open: idle VmRSS on real niri (M4-11).
-- Next: #90, then #101.
+- #90 (M4-03) done: `kachel_sema::elements` is the one prop table (names, types, defaults) for sema and lowering; the UI
+  still reads props by name, pinned against the table by a unit test (M4-04 rewrites that part for `style`).
+- Next: #101, then #91.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
