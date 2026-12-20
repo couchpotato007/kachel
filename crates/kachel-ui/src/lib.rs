@@ -391,15 +391,15 @@ fn centred_text(painter: &mut Painter, b: Bounds, text: &str, size: f32, color: 
 
 /// The scene JSON of a laid-out tree (ADR 0022): the surface size and scale, and the nodes with their type, bounds and
 /// props (as the std/json mapping writes them).
-pub fn scene(root: &Node, program: &Program, width: u32, height: u32, scale: f32) -> Json {
+pub fn scene(root: &Node, width: u32, height: u32, scale: f32) -> Json {
     json!({
         "size": {"w": width, "h": height},
         "scale": scale,
-        "root": node_json(root, program),
+        "root": node_json(root),
     })
 }
 
-fn node_json(node: &Node, program: &Program) -> Json {
+fn node_json(node: &Node) -> Json {
     let (kind, component) = match &node.kind {
         Kind::Text { .. } => ("Text".to_string(), false),
         Kind::Row { .. } => ("Row".to_string(), false),
@@ -429,7 +429,7 @@ fn node_json(node: &Node, program: &Program) -> Json {
         }
     }
     let bounds = node.bounds;
-    let children: Vec<Json> = node.children.iter().map(|c| node_json(c, program)).collect();
+    let children: Vec<Json> = node.children.iter().map(node_json).collect();
     let bindings: Map<String, Json> = node
         .deps
         .iter()
@@ -541,7 +541,7 @@ pub fn render(
     let png = painter.into_pixmap().encode_png().expect("a PNG of the surface");
     Ok(Rendered {
         png,
-        scene: scene(&root, program, width, height, scale),
+        scene: scene(&root, width, height, scale),
         panics,
     })
 }

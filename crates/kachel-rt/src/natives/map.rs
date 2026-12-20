@@ -1,5 +1,5 @@
 //! The `std/map` natives on the runtime layout (ADR 0036, "Natives (M3-05)"). A map is its entries in insertion order; a
-//! key is found by `value_ops::eq` on its words (a linear search for now: the hash index comes with M3-07). The natives
+//! key is found by `value_ops::eq` on its words (a linear search for now: a hash index is still to come). The natives
 //! take the key type and the value type in `tys`, in that order. Operations that return a map build a new one: the
 //! arguments are borrowed.
 

@@ -289,11 +289,13 @@ struct Source {
 
 impl<'a> Machine<'a> {
     /// The words of a value, for the signal graph (see the field `signals`).
+    /// M3-08: a conversion at the boundary of the interpreter, removed with its own values.
     pub(crate) fn owned(&self, value: &Value) -> Owned {
         rt_conv::owned_of(value, self.program).unwrap_or_else(|err| panic!("internal error: {err}"))
     }
 
     /// The value of words the signal graph holds (see `owned`).
+    /// M3-08: a conversion at the boundary of the interpreter, removed with its own values.
     pub(crate) fn value_of(&self, owned: &Owned) -> Value {
         rt_conv::value_from(owned, self.program).unwrap_or_else(|err| panic!("internal error: {err}"))
     }
@@ -367,6 +369,7 @@ impl<'a> Session<'a> {
 
     /// Calls function `func` with `args`, as a computation of `owner` (a component's body, or `ROOT_OWNER`).
     pub fn call(&mut self, owner: usize, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic> {
+        // M3-08: the arguments are the interpreter's values from here on.
         let args: Vec<Value> = args.iter().map(|arg| self.machine.value_of(arg)).collect();
         let saved = std::mem::replace(&mut self.machine.owner, owner);
         let result = self.machine.call(func, args, None).map_err(into_panic);
@@ -378,6 +381,7 @@ impl<'a> Session<'a> {
     /// computation of `owner`. `span` is where the UI calls it, for the stack of a panic.
     pub fn call_closure(&mut self, owner: usize, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
         let f = self.machine.value_of(f);
+        // M3-08: the arguments are the interpreter's values from here on.
         let args: Vec<Value> = args.iter().map(|arg| self.machine.value_of(arg)).collect();
         let saved = std::mem::replace(&mut self.machine.owner, owner);
         let result = self.machine.call_closure(&f, args, span);
@@ -1070,7 +1074,7 @@ impl<'a> Machine<'a> {
         let Value::Str(text) = self.eval(arg, locals)? else {
             unreachable!("sema checks that json.decode takes a string")
         };
-        // M3-07: the decoded words become the interpreter's value here, at the call.
+        // M3-08: the decoded words become the interpreter's value here, at the call.
         let owned = crate::json::decode(self.program, schema, &text);
         Ok(crate::rt_conv::from_rt(&owned, &e.ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}")))
     }

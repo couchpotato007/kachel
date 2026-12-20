@@ -273,7 +273,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .iter()
             .filter_map(|open| {
                 let (node, frame) = open.last.as_ref()?;
-                let mut scene = scene(node, self.program, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
+                let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
                 if let Json::Object(map) = &mut scene {
                     map.insert("frames".into(), json!(open.frames));
                 }
