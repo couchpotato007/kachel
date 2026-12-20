@@ -399,6 +399,46 @@ end
 }
 
 #[test]
+fn several_writes_after_a_shared_array_is_copied_update_the_copy_and_keep_the_alias() {
+    // The first write copies the shared array (the variable's copy is unique afterwards), and the later writes go to
+    // that copy, each releasing the string it replaces; the alias keeps the original strings. The leak check of
+    // `run_source` verifies that every string is released.
+    let source = r#"
+pub fn main()
+  var names = ["a", "b", "c"]
+  let alias = names
+  names[0] = "x"
+  names[1] = "y{names[0]}"
+  names[2] = names[1]
+  names[0] = "z"
+  print(names)
+  print(alias)
+end
+"#;
+    assert_eq!(run_source("shared_array_then_writes", source).expect("no panic"), "[\"z\", \"yx\", \"yx\"]\n[\"a\", \"b\", \"c\"]\n");
+}
+
+#[test]
+fn several_updates_after_a_shared_record_is_copied_update_the_copy_and_keep_the_alias() {
+    // The first update copies the shared record; the variable's record is unique afterwards, so the later updates replace
+    // its fields in place. The alias keeps the original fields. The leak check of `run_source` verifies the releases.
+    let source = r#"
+pub fn main()
+  var p = {a = "one", b = "two"}
+  let alias = p
+  p = {p with a = "x"}
+  p = {p with b = "y{p.a}"}
+  p = {p with a = "z"}
+  print(p.a)
+  print(p.b)
+  print(alias.a)
+  print(alias.b)
+end
+"#;
+    assert_eq!(run_source("shared_record_then_updates", source).expect("no panic"), "z\nyx\none\ntwo\n");
+}
+
+#[test]
 fn writes_of_records_into_an_array_replace_every_word() {
     // A record element has a string word and an integer word; the old record is released as a whole, and the alias
     // taken before the write keeps the old one.
