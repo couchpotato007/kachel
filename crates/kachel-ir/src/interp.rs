@@ -1,17 +1,16 @@
 //! The tree-walking interpreter. Panics carry a stack: frame 0 is the function where the failing
 //! operation is, each following frame is a caller at the call expression, ending with `main`.
 
-use crate::event::{Action, ProcKind, Sched};
-use crate::shell::{Anchor, Watcher};
+use crate::event::Sched;
+use crate::services::{self, check_outputs, niri_value, Caller, ServiceHost, Source};
 use crate::words::{self};
-use crate::signal::{self, Host, NodeId, Signals};
+use crate::signal::{Host, NodeId, Signals};
 use crate::signature::{self, bind, builtin_signature, instantiate, solve, type_vars, Signature};
-use crate::{proc as process, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, Literal, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
+use crate::{BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, Literal, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
 use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
-use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -155,7 +154,7 @@ fn scalar(ty: &Ty) -> &Ty {
 }
 
 /// A value of type `ty` with the single word `word`.
-fn word_of(ty: Ty, word: u64) -> Owned {
+pub(crate) fn word_of(ty: Ty, word: u64) -> Owned {
     Owned::new(vec![word], rt::type_info(&ty))
 }
 
@@ -219,12 +218,12 @@ pub(crate) fn literal_words_match(lit: &Literal, owned: &Owned) -> bool {
 }
 
 /// The text of the words `owned` as `show` gives it (a string is written as it is).
-fn show_of(owned: &Owned) -> String {
+pub(crate) fn show_of(owned: &Owned) -> String {
     value_ops::show(owned.info().ty(), owned.words())
 }
 
 /// The text of the words `owned` inside a compound value, as `show_nested` gives it (every string quoted).
-fn show_nested_of(owned: &Owned) -> String {
+pub(crate) fn show_nested_of(owned: &Owned) -> String {
     value_ops::show_nested(owned.info().ty(), owned.words())
 }
 
@@ -288,12 +287,12 @@ pub struct SessionState {
     /// ones made by a closure from the position before the call.
     pub(crate) made: Vec<(NodeId, Option<Declared>)>,
     /// The event loop's state: the clock, the timers and the due queue (ADR 0025).
-    sched: Rc<RefCell<Sched>>,
+    pub(crate) sched: Rc<RefCell<Sched>>,
     /// The scope that owns the signals made now: a component instance (its index in the UI tree), or `ROOT_OWNER` for the
     /// program. A binding made in a scope keeps its owner, and so does a source opened by its computation.
     pub(crate) owner: usize,
     /// The sources opened so far (`time.now`), in order. A source is open until its owner is released.
-    sources: Vec<Source>,
+    pub(crate) sources: Vec<Source>,
 }
 
 impl SessionState {
@@ -315,16 +314,11 @@ impl SessionState {
 
 /// What a session needs from program code (ADR 0049). The interpreter implements it here; the JIT implements it in
 /// `kachel-jit`, and both keep the state of the session in `state`.
-pub trait Evaluator: Host<Owned, Panic> {
-    /// The state the session keeps: its signals, clock and sources.
-    fn state(&self) -> &SessionState;
-    fn state_mut(&mut self) -> &mut SessionState;
+pub trait Evaluator: ServiceHost {
     /// Sets the top-level lets, in initialisation order (a source is read at each use, not set once, ADR 0027).
     fn run_initializers(&mut self) -> Result<(), Panic>;
     /// Calls function `func` with `args` (the words of its parameters).
     fn call_function(&mut self, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic>;
-    /// Calls a closure value with `args`; `span` is where the caller calls it, for the stack of a panic.
-    fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic>;
     /// The program function of a function value (a closure object or a function of the program), `None` for a built-in.
     /// The interpreter reads it from the closure object; the JIT keeps its own function words (ADR 0049).
     fn function_of(&self, f: &Owned) -> Option<FnId> {
@@ -335,19 +329,7 @@ pub trait Evaluator: Host<Owned, Panic> {
 /// The owner of the signals of `main` and of the handlers: the program itself, which lives until the run ends.
 pub const ROOT_OWNER: usize = usize::MAX;
 
-/// An open source (SPEC 9.1): its identity is the owner, the call site and the arguments, or for a niri source (ADR 0027)
-/// the owner and the operation. Its cell holds its value; its timer or process, or the niri service, updates the cell.
-struct Source {
-    owner: usize,
-    site: Option<(FnId, Span)>,
-    /// The arguments of the call, as runtime words (identity is compared on them).
-    args: Vec<Owned>,
-    cell: NodeId,
-    name: String,
-    niri: Option<NiriOp>,
-}
-
-impl<'a> Evaluator for Machine<'a> {
+impl<'a> ServiceHost for Machine<'a> {
     fn state(&self) -> &SessionState {
         &self.st
     }
@@ -356,6 +338,12 @@ impl<'a> Evaluator for Machine<'a> {
         &mut self.st
     }
 
+    fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+        Machine::call_closure(self, f, args, span)
+    }
+}
+
+impl<'a> Evaluator for Machine<'a> {
     fn run_initializers(&mut self) -> Result<(), Panic> {
         for &(global, init) in &self.program.inits {
             // A source is read at each use, not set once (ADR 0027).
@@ -370,10 +358,6 @@ impl<'a> Evaluator for Machine<'a> {
 
     fn call_function(&mut self, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic> {
         Machine::call(self, func, args, None).map_err(into_panic)
-    }
-
-    fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
-        Machine::call_closure(self, f, args, span)
     }
 }
 
@@ -689,6 +673,11 @@ impl Machine<'_> {
     }
 }
 
+/// A panic as the flow of an evaluation.
+fn panic_flow(panic: Panic) -> Flow {
+    Flow::Panic(Box::new(panic))
+}
+
 fn into_panic(flow: Flow) -> Panic {
     match flow {
         Flow::Panic(p) => *p,
@@ -805,19 +794,7 @@ impl<'a> Machine<'a> {
 
     /// A panic in the current function, at `span`. Frame 0 of the stack.
     pub(crate) fn fail(&self, code: &'static str, message: &str, span: Span) -> Flow {
-        let id = self.stack.last().expect("code runs inside a function").func;
-        let function = &self.program.functions[id];
-        Flow::Panic(Box::new(Panic {
-            code,
-            message: message.to_string(),
-            file: function.file.clone(),
-            span,
-            stack: vec![Frame {
-                function: function.name.clone(),
-                file: function.file.clone(),
-                span,
-            }],
-        }))
+        panic_flow(services::fail(self.caller(), code, message, span))
     }
 
     /// The concrete types of the argument expressions `args` in the current frame.
@@ -1669,241 +1646,40 @@ impl<'a> Machine<'a> {
         self.fail("E0503", &format!("index {} out of bounds for length {}", out.index, out.len), *span)
     }
     /// The text of a value for `print` and interpolation: a string is written as it is.
-    /// The operations of `std/time` (ADR 0025), called by `eval_native`. `now` is a source: reading it is a tracked read of
-    /// its cell. `after` is an action, which a binding may not run (E0510).
-    fn time_op(&mut self, op: TimeOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
-        match op {
-            TimeOp::Format => unreachable!("kachel-rt runs time.format"),
-            TimeOp::Now => {
-                let interval = args[0].words()[0] as i64;
-                if interval <= 0 {
-                    let message = format!("`time.now` needs a positive interval, found {}", show_of(&args[0]));
-                    return Err(self.fail("E0511", &message, span));
-                }
-                let cell = self.source_cell(interval, span);
-                self.read_source(cell)
-            }
-            TimeOp::After => {
-                if let Some(flow) = self.action_in_computation("time.after", span) {
-                    return Err(flow);
-                }
-                let delay = args[0].words()[0] as i64;
-                let callback = args.pop().expect("two arguments");
-                self.st.sched.borrow_mut().schedule(delay, Action::Once { callback, span });
-                Ok(words::owned_unit())
-            }
-        }
+    /// The frame that runs now, for the services (`services::Caller`).
+    fn caller(&self) -> Caller<'a> {
+        Caller { program: self.program, func: self.frame().func }
     }
 
-    /// The cell of the `time.now(interval)` source that the call at `span` names, which is opened now if it is not open
-    /// yet. Its identity is the owner, the call site and the interval (SPEC 9.1). It holds the start of the current interval
-    /// and its timer keeps it up to date.
-    fn source_cell(&mut self, interval: i64, span: Span) -> NodeId {
-        let args = [word_of(Ty::Duration, interval as u64)];
-        if let Some(cell) = self.open_source(&args, span) {
-            return cell;
-        }
-        let now = self.st.sched.borrow().now_ms();
-        let start = now - now.rem_euclid(interval);
-        let owned = word_of(Ty::Time, start as u64);
-        let cell = self.st.signals.clone().cell(owned);
-        let name = format!("source time.now({})", show_of(&args[0]));
-        self.record_source(args.to_vec(), span, name, cell);
-        let delay = start.saturating_add(interval).saturating_sub(now);
-        self.st.sched.borrow_mut().schedule(delay, Action::Tick { cell, interval });
-        cell
+    /// The operations of `std/time` (ADR 0025), called by `eval_native` (`services::time_op`).
+    fn time_op(&mut self, op: TimeOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::time_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
-    /// The cell of the open source that the call at `span` names with `args` (SPEC 9.1), if there is one: the identity is
-    /// the owner, the call site and the arguments.
-    fn open_source(&self, args: &[Owned], span: Span) -> Option<NodeId> {
-        let site = (self.stack.last().expect("code runs inside a function").func, span);
-        self.st.sources
-            .iter()
-            .find(|s| s.owner == self.st.owner && s.site == Some(site) && s.args.as_slice() == args)
-            .map(|s| s.cell)
-    }
-
-    /// Records a source that was just opened by the call at `span`, owned by the current owner.
-    fn record_source(&mut self, args: Vec<Owned>, span: Span, name: String, cell: NodeId) {
-        let site = (self.stack.last().expect("code runs inside a function").func, span);
-        let owner = self.st.owner;
-        self.st.sources.push(Source {
-            owner,
-            site: Some(site),
-            args,
-            cell,
-            name,
-            niri: None,
-        });
-    }
-
-    /// A tracked read of a source's cell: reading it makes the binding depend on the source (SPEC 9.2).
-    fn read_source(&mut self, cell: NodeId) -> Result<Owned, Flow> {
-        let sig = self.st.signals.clone();
-        sig.read(self, cell).map_err(|p| Flow::Panic(Box::new(p)))
-    }
-
-    /// The error of an action that is called in a binding or a `derived` value (E0510), if it is one.
-    fn action_in_computation(&self, name: &str, span: Span) -> Option<Flow> {
-        let forbidden = signal::forbid_in_computation(name, span).err()?;
-        let at = forbidden.origin.start;
-        let message = format!("`{name}` is called in a binding or derived value, computed at {}:{}", at.line, at.col);
-        Some(self.fail("E0510", &message, span))
-    }
-
-    /// A read of a niri source (ADR 0027): the cell of the source that the owner opened, which is opened now if it is not
-    /// open yet. Its identity is the owner and the operation, and the service writes it when its state changes.
+    /// A read of a niri source (ADR 0027), called by `eval_global` (`services::niri_source`).
     fn niri_source(&mut self, op: NiriOp) -> Result<Owned, Flow> {
-        let cell = match self.st.sources.iter().find(|s| s.owner == self.st.owner && s.niri == Some(op)) {
-            Some(source) => source.cell,
-            None => {
-                let owned = niri_value(&self.st, self.program, op);
-                let cell = self.st.signals.clone().cell(owned);
-                let name = format!("source niri.{}", niri_source_name(op));
-                self.st.sources.push(Source {
-                    owner: self.st.owner,
-                    site: None,
-                    args: Vec::new(),
-                    cell,
-                    name,
-                    niri: Some(op),
-                });
-                cell
-            }
-        };
-        self.read_source(cell)
+        let caller = self.caller();
+        services::niri_source(self, caller, op).map_err(panic_flow)
     }
 
-    /// The actions of `kachel/niri` (ADR 0027), called by `eval_native`. A source operation is read as a source. An action
-    /// is an error inside a binding (E0510); otherwise the service applies it, and the events it reports run on the loop.
+    /// The actions of `kachel/niri` (ADR 0027), called by `eval_native` (`services::niri_native`).
     fn niri_native(&mut self, op: NiriOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
-        if op.is_source() {
-            return self.niri_source(op);
-        }
-        let id = args[0].words()[0] as i64;
-        let name = match op {
-            NiriOp::FocusWorkspace => "niri.focus_workspace",
-            _ => "niri.focus_window",
-        };
-        if let Some(flow) = self.action_in_computation(name, span) {
-            return Err(flow);
-        }
-        // A negative id names nothing: it is not sent, and the warning says so (W0005, ADR 0027).
-        let Ok(id) = u64::try_from(id) else {
-            eprintln!("warning[W0005]: niri: invalid id {id}; the action is not sent");
-            return Ok(words::owned_unit());
-        };
-        let action = match op {
-            NiriOp::FocusWorkspace => NiriAction::FocusWorkspace {
-                reference: WorkspaceReferenceArg::Id(id),
-            },
-            _ => NiriAction::FocusWindow { id },
-        };
-        let events = self.st.sched.borrow_mut().niri_act(action);
-        for event in events {
-            self.st.sched.borrow_mut().schedule(0, Action::Niri(event));
-        }
-        Ok(words::owned_unit())
+        let caller = self.caller();
+        services::niri_native(self, caller, op, args, span).map_err(panic_flow)
     }
 
-    /// The actions of `kachel/shell` (ADR 0030), called by `eval_native`. Both are errors inside a binding (E0510).
-    fn shell_op(&mut self, op: ShellOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
-        match op {
-            ShellOp::Bar => {
-                if let Some(flow) = self.action_in_computation("shell.bar", span) {
-                    return Err(flow);
-                }
-                let root = args.pop().expect("four arguments");
-                let height = f64::from_bits(args.pop().expect("three arguments").words()[0]);
-                let tag = args.pop().expect("two arguments").words()[0] as i64;
-                let output = text(&args.pop().expect("one argument")).to_string();
-                let anchor = Anchor::from_tag(tag as usize);
-                self.st.sched.borrow_mut().open_surface(&output, anchor, height, root);
-                Ok(words::owned_unit())
-            }
-            ShellOp::EachOutput => {
-                if let Some(flow) = self.action_in_computation("shell.each_output", span) {
-                    return Err(flow);
-                }
-                let callback = args.pop().expect("one argument");
-                self.st.sched.borrow_mut().surfaces.watchers.push(Watcher {
-                    callback,
-                    span,
-                    known: Vec::new(),
-                });
-                check_outputs(self);
-                Ok(words::owned_unit())
-            }
-        }
+    /// The actions of `kachel/shell` (ADR 0030), called by `eval_native` (`services::shell_op`).
+    fn shell_op(&mut self, op: ShellOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::shell_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
-    /// The operations of `std/proc` (SPEC 9.3, ADR 0026), called by `eval_native`. `run_raw` and `lines_raw` are sources,
-    /// identified like `time.now`; `spawn_raw` is an action, which starts a process each time it is called.
-    fn proc_op(&mut self, op: ProcOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
-        match op {
-            ProcOp::Spawn => {
-                if let Some(flow) = self.action_in_computation("proc.spawn", span) {
-                    return Err(flow);
-                }
-                let callback = args.pop().expect("five arguments");
-                let spec = process::spec(&spec_args(&args));
-                self.st.sched.borrow_mut().open_proc(ProcKind::Spawn { callback, span }, spec);
-                Ok(words::owned_unit())
-            }
-            ProcOp::Run => {
-                let name = format!("source proc.run({})", show_nested_of(&args[0]));
-                let owned_args = args.clone();
-                let cell = match self.open_source(&owned_args, span) {
-                    Some(cell) => cell,
-                    None => {
-                        let pending = process::pending(self.program);
-                        let cell = self.st.signals.clone().cell(pending);
-                        self.record_source(owned_args, span, name, cell);
-                        let spec = process::spec(&spec_args(&args));
-                        self.st.sched.borrow_mut().open_proc(ProcKind::Run { cell }, spec);
-                        cell
-                    }
-                };
-                self.read_source(cell)
-            }
-            ProcOp::Lines => {
-                let keep = args[4].words()[0] as i64;
-                let spec = process::spec(&spec_args(&args));
-                if spec.argv.is_empty() {
-                    let message = "`proc.lines` needs a command, but its argv is empty";
-                    return Err(self.fail("E0512", message, span));
-                }
-                let owned_args = args.clone();
-                let cell = match self.open_source(&owned_args, span) {
-                    Some(cell) => cell,
-                    None => {
-                        let info = rt::type_info(&Ty::Array(Box::new(Ty::Str)));
-                        let owned = Owned::new(rt::build::array(info, Vec::new()), info);
-                        let cell = self.st.signals.clone().cell(owned);
-                        let name = format!("source proc.lines({})", show_nested_of(&args[0]));
-                        self.record_source(owned_args, span, name, cell);
-                        let keep = usize::try_from(keep).unwrap_or(0);
-                        let kind = ProcKind::Lines {
-                            cell,
-                            keep,
-                            lines: std::collections::VecDeque::new(),
-                            credits: process::Credits::new(process::LINE_CAPACITY),
-                        };
-                        self.st.sched.borrow_mut().open_proc(kind, spec);
-                        cell
-                    }
-                };
-                self.read_source(cell)
-            }
-        }
+    /// The operations of `std/proc` (SPEC 9.3), called by `eval_native` (`services::proc_op`).
+    fn proc_op(&mut self, op: ProcOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::proc_op(self, caller, op, args, span).map_err(panic_flow)
     }
-
-}
-
-/// The leading four arguments of a `*_raw` call on the runtime layout (`process::arg_types`), for `process::spec`.
-fn spec_args(args: &[Owned]) -> Vec<Owned> {
-    args.iter().take(process::arg_types().len()).cloned().collect()
 }
 
 /// What a native sees behind its context: the `RtCtx` first (the callback gets the host back from it), then the machine
@@ -1993,71 +1769,6 @@ fn text(v: &Owned) -> &str {
     words::text_of(v).unwrap_or_else(|| unreachable!("sema checks that a string is passed, found {}", v.info().ty()))
 }
 
-/// The name of a niri source in the scene (`source niri.NAME`).
-fn niri_source_name(op: NiriOp) -> &'static str {
-    match op {
-        NiriOp::Outputs => "outputs",
-        NiriOp::Workspaces => "workspaces",
-        NiriOp::Windows => "windows",
-        NiriOp::FocusedWindow => "focused_window",
-        NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
-    }
-}
-
 #[cfg(test)]
 #[path = "interp_words_tests.rs"]
 mod words_tests;
-
-/// Calls each `each_output` callback for the outputs it has not seen yet, as a handler, with the surfaces it opens in
-/// the group of that output. The surfaces of an output that is gone are closed and the output is forgotten, so that it
-/// is called again if it comes back. A callback that panics is reported and the others still run (ADR 0009, ADR 0030).
-pub(crate) fn check_outputs(eval: &mut dyn Evaluator) {
-    let watchers = eval.state().sched.borrow().surfaces.watchers.len();
-    for index in 0..watchers {
-        let names: Vec<String> = {
-            let mut sched = eval.state().sched.borrow_mut();
-            sched.niri_start();
-            sched.niri.output_names()
-        };
-        let gone: Vec<String> = {
-            let sched = eval.state().sched.borrow();
-            sched.surfaces.watchers[index]
-                .known
-                .iter()
-                .filter(|name| !names.contains(name))
-                .cloned()
-                .collect()
-        };
-        for name in gone {
-            let mut sched = eval.state().sched.borrow_mut();
-            sched.surfaces.watchers[index].known.retain(|known| *known != name);
-            sched.close_group(&name);
-        }
-        for name in names {
-            let (callback, span, fresh) = {
-                let sched = eval.state().sched.borrow();
-                let watcher = &sched.surfaces.watchers[index];
-                (watcher.callback.clone(), watcher.span, !watcher.known.contains(&name))
-            };
-            if !fresh {
-                continue;
-            }
-            let Some(record) = eval.state().sched.borrow().niri.output_record(&name) else {
-                continue;
-            };
-            // The name is known before the callback runs, so that a call that reenters the check does not call it again.
-            eval.state().sched.borrow_mut().surfaces.watchers[index].known.push(name.clone());
-            let saved = eval.state().sched.borrow_mut().surfaces.group.replace(name.clone());
-            let result = eval.call_closure(&callback, vec![record], span);
-            eval.state().sched.borrow_mut().surfaces.group = saved;
-            if let Err(panic) = result {
-                eval.state().sched.borrow_mut().panics.push(panic);
-            }
-        }
-    }
-}
-
-/// The value of a niri source now, from the service (ADR 0027).
-pub(crate) fn niri_value(st: &SessionState, program: &Program, op: NiriOp) -> Owned {
-    st.sched.borrow_mut().niri_value(program, op)
-}

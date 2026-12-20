@@ -12,7 +12,7 @@ mod runtime;
 
 use kachel_diag::Span;
 use kachel_ir::signal::Host;
-use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, SessionState, Ty};
+use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, ServiceHost, SessionState, Ty};
 use keys::{closure_word, instance_keys};
 use lower::Entry;
 use runtime::{JitCtx, Tables};
@@ -305,7 +305,7 @@ impl<'a> JitEvaluator<'a> {
     }
 }
 
-impl<'a> Evaluator for JitEvaluator<'a> {
+impl<'a> ServiceHost for JitEvaluator<'a> {
     fn state(&self) -> &SessionState {
         &self.state
     }
@@ -314,6 +314,22 @@ impl<'a> Evaluator for JitEvaluator<'a> {
         &mut self.state
     }
 
+    fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, _span: Span) -> Result<Owned, Panic> {
+        // The closure is called where the caller is not in the program (the UI, a binding), so a panic gets no frame of
+        // the caller: the stack starts in the closure, as it does on the interpreter.
+        let closure = f.words()[0];
+        let ret = match f.info().ty() {
+            Ty::Fn(_, ret) => (**ret).clone(),
+            other => unreachable!("a closure value has a function type, not {other}"),
+        };
+        let words = words_of(&args);
+        let ret_words = lower::word_count(&ret);
+        let result = self.with_code(|_, ctx, _| call_adapter(ctx, closure, &words, ret_words))?;
+        Ok(Owned::new(result, kachel_rt::type_info(&ret)))
+    }
+}
+
+impl<'a> Evaluator for JitEvaluator<'a> {
     fn run_initializers(&mut self) -> Result<(), Panic> {
         self.with_code(|compiled, ctx, globals| compiled.initialize(ctx, globals))
     }
@@ -332,20 +348,6 @@ impl<'a> Evaluator for JitEvaluator<'a> {
         // SAFETY: a function word is a live closure object that `f` keeps alive.
         let word = unsafe { kachel_rt::closure_func(f.words()[0]) };
         self.compiled.functions.get(&word).copied()
-    }
-
-    fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, _span: Span) -> Result<Owned, Panic> {
-        // The closure is called where the caller is not in the program (the UI, a binding), so a panic gets no frame of
-        // the caller: the stack starts in the closure, as it does on the interpreter.
-        let closure = f.words()[0];
-        let ret = match f.info().ty() {
-            Ty::Fn(_, ret) => (**ret).clone(),
-            other => unreachable!("a closure value has a function type, not {other}"),
-        };
-        let words = words_of(&args);
-        let ret_words = lower::word_count(&ret);
-        let result = self.with_code(|_, ctx, _| call_adapter(ctx, closure, &words, ret_words))?;
-        Ok(Owned::new(result, kachel_rt::type_info(&ret)))
     }
 }
 
