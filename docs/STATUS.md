@@ -81,7 +81,12 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   `font_*` (DejaVu Sans Bold 2.37 bundled; >= 600 is bold), `opacity(n)` with E0515; inheritance of `fg`, text size and
   font weight with `computed.inherited`. Also fixed: `bg` on every element, bless writes `exit` only when needed, a
   clippy lint. Found: render cases without an `artifacts` file never compare their PNG (fixed in #94).
-- Next: #94 (migration).
+- #94 (M4-07) done: the old style props are gone (only `text`, `active`, `on_click`, `style`, `width`, `height`
+  remain; an old prop is E0306); Button has no built-in look; root defaults white/14px/400. Every example, golden,
+  LANGUAGE.md block and SPEC example uses `style`; all 47 PNG goldens stayed byte-identical except the sample bar,
+  whose root is now a Row with `s.justify_between` (clock on the right). A golden check requires an `artifacts` file
+  for every render case that writes files.
+- Next: #95 (pointer, hover/pressed).
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
