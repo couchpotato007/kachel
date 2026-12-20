@@ -1256,6 +1256,13 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let mono = self.unit.mono;
         let callee = &mono.instances[fid].func;
         let intrinsic = callee.file.is_empty();
+        // An intrinsic of the standard library has no file, and it is compiled where it is called: a native that the JIT
+        // does not compile is refused at this call, in the caller's file (not in the intrinsic's).
+        if let ExprKind::Native { native, .. } = &callee.body.kind {
+            if intrinsic && !native_compiled(*native) {
+                return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span));
+            }
+        }
         let mut values = vec![self.ctx];
         let mut arg_types = Vec::with_capacity(args.len());
         let mark = self.pending.len();
@@ -2231,9 +2238,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// A call of a native of the standard library (`std/math` and the float natives, `std/str`). Its signature is the one
     /// the call gives: the argument types as parameters and the type of the call as the result.
     fn native_expr(&mut self, e: &Expr, native: Native, args: &[Expr], tys: &[Ty]) -> Result<Out, JitError> {
-        match native {
-            Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) => {}
-            _ => return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span)),
+        if !native_compiled(native) {
+            return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span));
         }
         let Some(function) = kachel_rt::natives::native_fn(native) else {
             return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span));
@@ -3255,6 +3261,12 @@ fn machine_type(ty: &Ty, file: &str, span: &Span) -> Result<Option<types::Type>,
         Some(t) => Ok(t),
         None => Err(unsupported(format!("a value of type {ty}"), file, span)),
     }
+}
+
+/// Whether the JIT compiles the standard library native `native` (the float, math, string, array and map natives). The
+/// services (time, niri, processes, JSON, regular expressions) are M3-20.
+fn native_compiled(native: Native) -> bool {
+    matches!(native, Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_))
 }
 
 fn unsupported(what: String, file: &str, span: &Span) -> JitError {
