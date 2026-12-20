@@ -13,7 +13,7 @@ use kachel_rt::{self as rt, Decls, Layout, Owned, Part};
 use kachel_sema::Ty;
 
 use crate::interp::{Closure, Key, Value};
-use crate::re::Compiled;
+use kachel_rt::natives::re::Compiled;
 use crate::{Builtin, EnumDef, Program};
 
 /// A built-in used as a value is a closure whose function id is this base plus the built-in's index in `Builtin::ALL`:
@@ -133,8 +133,7 @@ fn write(value: &Value, ty: &Ty, program: &Program, out: &mut Out) -> Result<(),
         }
         Value::Str(s) => out.ptr(rt::str_new(s)),
         Value::Regex(re) => {
-            let obj = rt::RegexObj { pattern: re.pattern.to_string(), value: Rc::new(Rc::clone(re)) };
-            out.ptr(rt::opaque_new(Box::new(obj)));
+            out.ptr(rt::opaque_new(Box::new((**re).clone())));
         }
         Value::Tuple(items) => {
             let Ty::Tuple(tys) = ty else { return mismatch(value, ty) };
@@ -401,9 +400,8 @@ fn read(ty: &Ty, words: &[u64], pos: &mut usize, program: &Program) -> Result<Va
             let p = next(words, pos);
             // SAFETY: as for `Str`: the opaque object is live while the owned value is.
             let any = unsafe { rt::opaque_get(p) };
-            let compiled = any.downcast_ref::<rt::RegexObj>().and_then(|obj| obj.value.downcast_ref::<Rc<Compiled>>());
-            match compiled {
-                Some(re) => Value::Regex(Rc::clone(re)),
+            match any.downcast_ref::<Compiled>() {
+                Some(re) => Value::Regex(Rc::new(re.clone())),
                 None => return unsupported("an opaque object that is not a regular expression"),
             }
         }

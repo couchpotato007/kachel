@@ -7,3 +7,4 @@ edition = "2021"
 kachel-sema = { path = "../kachel-sema" }
 chrono = { workspace = true }
 kachel-std = { path = "../kachel-std" }
+regex = { workspace = true }

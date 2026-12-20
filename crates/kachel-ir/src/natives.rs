@@ -89,12 +89,15 @@ pub(crate) fn call(machine: &mut Machine<'_>, native: NativeFn, sig: Signature<'
         .map(|(value, param)| rt_conv::to_rt(value, &instantiate(param, &solved), program).unwrap_or_else(unsupported))
         .collect();
     let words: Vec<u64> = owned_args.iter().flat_map(|o| o.words().iter().copied()).collect();
+    let ret_ty = instantiate(sig.ret, &solved);
+    let ret_info = rt::type_info(&ret_ty);
+    // The type arguments, then the result type, then the parameter types (ADR 0036, "Services (M3-06)").
     let tys: Vec<&'static TypeInfo> = type_vars(sig.params, sig.ret)
         .iter()
         .map(|v| rt::type_info(&instantiate(&Ty::Var(*v), &solved)))
+        .chain(std::iter::once(ret_info))
+        .chain(sig.params.iter().map(|p| rt::type_info(&instantiate(p, &solved))))
         .collect();
-    let ret_ty = instantiate(sig.ret, &solved);
-    let ret_info = rt::type_info(&ret_ty);
     let mut ret = vec![0u64; ret_info.layout().words()];
 
     let mut host = Host {

@@ -52,7 +52,7 @@ pub enum Value {
     /// A map: its entries in insertion order. Keys are compared structurally (`Key`).
     Map(Rc<IndexMap<Key, Value>>),
     /// A compiled regular expression (M2 ticket #23, ADR 0021). It has no constraint, so it is never a key.
-    Regex(Rc<crate::re::Compiled>),
+    Regex(Rc<kachel_rt::natives::re::Compiled>),
     /// An element description (SPEC 10.1): evaluating an element does not run component bodies.
     Element(Rc<ElementValue>),
     /// A signal of the runtime (SPEC 10.2): a `state` cell, a `derived` memo, a prop, or a binding of an element prop.
@@ -1051,14 +1051,13 @@ impl<'a> Machine<'a> {
                     return crate::natives::call(self, native_fn, sig, values, &e.span);
                 }
                 match native {
-                    Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) => {
+                    Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) | Native::Re(_) => {
                         unreachable!("kachel-rt runs {native:?}")
                     }
                     Native::Json(op) => match op {
                         kachel_std::JsonOp::Encode => Value::Str(crate::json::encode(self.program, &values[0]).into()),
                         kachel_std::JsonOp::Decode => unreachable!("json.decode is lowered with the type its call expects"),
                     },
-                    Native::Re(op) => crate::re::run(self.program, *op, values),
                     Native::Time(op) => self.time_op(*op, values, e.span)?,
                     Native::Proc(op) => self.proc_op(*op, values, e.span)?,
                     Native::Niri(op) => self.niri_native(*op, values, e.span)?,

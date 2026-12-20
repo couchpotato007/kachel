@@ -17,7 +17,7 @@ pub use ctx::{call_closure, CallHook, NativeFn, RtCtx, RtPanic, OK, PANIC};
 pub use heap::{
     array_len, array_new, array_words, boxed_new, boxed_words, closure_env, closure_func, closure_new,
     descriptor_of, kind_of, live_objects, map_entries, map_new, opaque_get, opaque_new, release, retain, str_get,
-    str_new, variant_new, variant_payload, variant_tag, Descriptor, MapEntry, ObjKind, Part, RegexObj,
+    str_new, variant_new, variant_payload, variant_tag, Descriptor, MapEntry, ObjKind, Part,
 };
 pub use layout::{Decls, Layout, UNBOXED_WORDS};
 pub use owned::Owned;

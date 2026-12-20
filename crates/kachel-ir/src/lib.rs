@@ -8,7 +8,6 @@ mod natives;
 mod niri;
 mod niri_socket;
 mod proc;
-mod re;
 pub mod rt_conv;
 pub mod signal;
 mod shell;

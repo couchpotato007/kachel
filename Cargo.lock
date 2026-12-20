@@ -696,6 +696,7 @@ dependencies = [
  "chrono",
  "kachel-sema",
  "kachel-std",
+ "regex",
 ]
 
 [[package]]

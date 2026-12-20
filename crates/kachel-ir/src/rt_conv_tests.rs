@@ -3,7 +3,7 @@
 
 use super::{from_rt, to_rt, ProgramDecls};
 use crate::interp::{Closure, Key, Value};
-use crate::re::Compiled;
+use kachel_rt::natives::re::Compiled;
 use crate::{EnumDef, Program};
 use indexmap::IndexMap;
 use kachel_rt::Layout;
@@ -104,7 +104,7 @@ fn strings_round_trip_including_the_empty_one() {
 
 #[test]
 fn regex_is_an_opaque_object_and_keeps_its_pattern() {
-    let re = Value::Regex(Rc::new(Compiled { pattern: Rc::from("a+"), regex: regex::Regex::new("a+").unwrap() }));
+    let re = Value::Regex(Rc::new(Compiled { pattern: "a+".to_string(), regex: regex::Regex::new("a+").unwrap() }));
     check(re, Ty::Regex);
 }
 

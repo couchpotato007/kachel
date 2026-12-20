@@ -8,9 +8,9 @@ use kachel_sema::Ty;
 
 use crate::heap::{
     array_len, array_words, boxed_words, descriptor_of, map_entries, opaque_get, str_get, variant_payload, variant_tag,
-    RegexObj,
 };
 use crate::layout::{Decls, Layout};
+use crate::natives::re::Compiled;
 use crate::time;
 use crate::typeinfo::{enum_variants, type_info, Installed};
 
@@ -92,7 +92,7 @@ fn entries<'a>(p: u64) -> Vec<(&'a [u64], &'a [u64])> {
 fn regex_pattern(p: u64) -> String {
     // SAFETY: `p` is a live opaque object of the value whose words are borrowed.
     let any = unsafe { opaque_get(p) };
-    any.downcast_ref::<RegexObj>().expect("kachel-rt: a regex object holds a RegexObj").pattern.clone()
+    any.downcast_ref::<Compiled>().expect("kachel-rt: a regex object holds a Compiled").pattern.clone()
 }
 
 /// A string quoted for a compound value: `\n`, `\t`, `\\` and `\"` escaped.

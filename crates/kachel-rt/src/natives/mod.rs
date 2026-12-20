@@ -6,8 +6,11 @@ mod array;
 mod builtins;
 mod map;
 mod math;
+pub mod re;
 mod str;
 
+#[cfg(test)]
+mod re_tests;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +29,7 @@ pub fn native_fn(native: Native) -> Option<NativeFn> {
         Native::Str(op) => Some(str::str_fn(op)),
         Native::Array(op) => Some(array::array_fn(op)),
         Native::Map(op) => Some(map::map_fn(op)),
+        Native::Re(op) => Some(re::re_fn(op)),
         _ => None,
     }
 }

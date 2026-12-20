@@ -3,7 +3,7 @@
 
 use kachel_sema::Ty;
 
-use crate::build::{record, variant};
+use crate::build::{record, tag_of, variant};
 use crate::heap::{boxed_words, str_get, str_new, variant_payload, variant_tag};
 use crate::typeinfo::{install_enums, type_info, EnumDecl};
 use crate::{live_objects, Owned};
@@ -92,6 +92,21 @@ fn record_rejects_an_unknown_field() {
     install();
     let ty = Ty::Record(vec![(label("a"), Ty::Int)], None);
     record(type_info(&ty), vec![("z", vec![1])]);
+}
+
+#[test]
+fn tag_of_finds_a_variant_by_name() {
+    install();
+    assert_eq!(tag_of(type_info(&payload_enum()), "Nothing"), 0);
+    assert_eq!(tag_of(type_info(&payload_enum()), "Just"), 1);
+    assert_eq!(tag_of(type_info(&plain_enum()), "On"), 1);
+}
+
+#[test]
+#[should_panic(expected = "no variant")]
+fn tag_of_rejects_an_unknown_variant() {
+    install();
+    tag_of(type_info(&plain_enum()), "Maybe");
 }
 
 #[test]
