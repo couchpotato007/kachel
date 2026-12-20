@@ -1,0 +1,63 @@
+; instance main
+block : ()
+  call tail=true : ()
+    builtin print : fn(string) -> ()
+    call tail=false : string
+      instance 1 : fn(int, string) -> string
+      int 2 : int
+      string : string
+        text "s"
+
+; instance f[string] dynamic
+block : string
+  if : string
+    binary Eq : bool
+      local 0 : int
+      int 0 : int
+    block : string
+      call tail=true : string
+        builtin show : fn(string) -> string
+        local 1 : string
+    block : string
+      call tail=true : string
+        instance 2 : fn(int, (string, int)) -> string
+        binary Sub : int
+          local 0 : int
+          int 1 : int
+        tuple : (string, int)
+          local 1 : string
+          local 0 : int
+
+; instance g[(string, int)] dynamic
+block : string
+  call tail=true : string
+    instance 3 : fn(int, int) -> string
+    local 0 : int
+    int 1 : int
+
+; instance f[int] dynamic
+block : string
+  if : string
+    binary Eq : bool
+      local 0 : int
+      int 0 : int
+    block : string
+      call tail=true : string
+        builtin show : fn(int) -> string
+        local 1 : int
+    block : string
+      call tail=true : string
+        instance 4 : fn(int, (int, int)) -> string
+        binary Sub : int
+          local 0 : int
+          int 1 : int
+        tuple : (int, int)
+          local 1 : int
+          local 0 : int
+
+; instance g[(int, int)] dynamic
+block : string
+  call tail=true : string
+    instance 3 : fn(int, int) -> string
+    local 0 : int
+    int 1 : int

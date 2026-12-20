@@ -292,3 +292,28 @@ fn a_let_polymorphic_lambda_captured_by_a_lambda_is_refused_for_now() {
     let refused = mono.refused.expect("the program is refused");
     assert_eq!(refused.kind, crate::mono::RefusalKind::PolymorphicLocal);
 }
+
+/// A polymorphic recursion whose types grow is a dynamic component (ADR 0050, point 1): its instances are marked.
+#[test]
+fn a_polymorphic_recursion_that_grows_its_types_is_marked_dynamic() {
+    let (_, mono) = mono(
+        "dyn-growing",
+        "fn wrap(n: int, x: a): string\n  if n == 0 then show(x) else wrap(n - 1, (x, n)) end\nend\n\npub fn main()\n  print(wrap(2, \"s\"))\nend\n",
+    );
+    let wraps = instances_of(&mono, "wrap");
+    assert!(!wraps.is_empty(), "wrap has instances");
+    assert!(wraps.iter().all(|i| i.dynamic), "every instance of the growing recursion is dynamic");
+    assert!(instances_of(&mono, "main").iter().all(|i| !i.dynamic), "main is not dynamic");
+}
+
+/// A cycle that only renames the caller's variables, or calls at a type without variables, is not dynamic: its instances
+/// are the same as before (ADR 0050, point 5).
+#[test]
+fn a_recursion_without_growing_types_is_not_dynamic() {
+    let (_, mono) = mono(
+        "dyn-static",
+        "fn ping(x, n)\n  if n == 0 then x else pong(x, n - 1) end\nend\n\nfn pong(x, n)\n  if n == 0 then x else ping(x, n - 1) end\nend\n\nfn count(n: int, x: a): string\n  if n == 0 then show(x) else count(n - 1, show(x)) end\nend\n\npub fn main()\n  print(ping(1, 3))\n  print(ping(\"a\", 2))\n  print(count(2, 1))\nend\n",
+    );
+    assert!(mono.instances.iter().all(|i| !i.dynamic), "no instance is dynamic");
+    assert!(mono.refused.is_none(), "the program is not refused");
+}

@@ -2264,6 +2264,7 @@ fn dump_command(args: &[String]) -> ExitCode {
                     function: instance.func.name.clone(),
                     name: instance.name.clone(),
                     type_args: instance.type_args.iter().map(|t| t.to_string()).collect(),
+                    dynamic: instance.dynamic,
                     body: kachel_ir::body_lines(&instance.func.body),
                 })
                 .collect::<Vec<_>>()))
@@ -2345,6 +2346,8 @@ struct DumpedInstance {
     function: String,
     name: String,
     type_args: Vec<String>,
+    /// A dynamic component (ADR 0050): marked in the text and in the JSON, and not otherwise.
+    dynamic: bool,
     body: Vec<String>,
 }
 
@@ -2372,12 +2375,24 @@ fn print_mono(instances: Vec<DumpedInstance>, function: Option<String>, path: &s
     if json {
         let entries: Vec<serde_json::Value> = kept
             .iter()
-            .map(|i| serde_json::json!({"name": i.name, "type_args": i.type_args, "body": i.body.join("\n")}))
+            .map(|i| {
+                let mut entry = serde_json::json!({"name": i.name, "type_args": i.type_args, "body": i.body.join("\n")});
+                if i.dynamic {
+                    entry["dynamic"] = serde_json::json!(true);
+                }
+                entry
+            })
             .collect();
         let value = serde_json::json!({"stage": "mono", "instances": entries});
         println!("{}", serde_json::to_string(&value).expect("the dump is JSON"));
     } else {
-        let blocks: Vec<String> = kept.iter().map(|i| format!("; instance {}\n{}\n", i.name, i.body.join("\n"))).collect();
+        let blocks: Vec<String> = kept
+            .iter()
+            .map(|i| {
+                let marker = if i.dynamic { " dynamic" } else { "" };
+                format!("; instance {}{marker}\n{}\n", i.name, i.body.join("\n"))
+            })
+            .collect();
         print!("{}", blocks.join("\n"));
     }
     ExitCode::SUCCESS

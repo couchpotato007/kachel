@@ -47,6 +47,9 @@ pub struct Instance {
     pub name: String,
     /// The concrete type of each variable of the function, in ascending variable order (the order of `name`).
     pub type_args: Vec<Ty>,
+    /// Whether the function is a dynamic component (ADR 0050, point 1): a member of a strongly connected component of
+    /// the call graph with a call that grows a type variable (`dynamic_functions`).
+    pub dynamic: bool,
     /// The function with its concrete types: its type and the types of its body are concrete. Its name, file, parameters,
     /// slots and captures are the function's.
     pub func: Function,
@@ -98,6 +101,7 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         substs: Vec::new(),
         keys: HashMap::new(),
         queue: Vec::new(),
+        dynamic: dynamic_functions(program),
         refused: None,
         file: String::new(),
         outer: BTreeSet::new(),
@@ -140,6 +144,142 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
     }
 }
 
+/// The dynamic components of `program` (ADR 0050, point 1): the functions of a strongly connected component of the call
+/// graph that has a call whose type arguments grow, that is one that nests a variable of the caller in a type argument
+/// (`(a, int)` for `a`). Such a cycle may make infinitely many instances. A renaming of the caller's variables, a concrete
+/// type argument, or a type argument that is a bare variable does not grow, so the functions of such cycles are
+/// monomorphized as before. A lambda created in a dynamic component is dynamic too (it is an instance of its creator).
+fn dynamic_functions(program: &Program) -> BTreeSet<FnId> {
+    let edges: Vec<Vec<(FnId, bool)>> = program
+        .functions
+        .iter()
+        .map(|function| {
+            let mut out = Vec::new();
+            call_edges(program, &function.body, &mut out);
+            out
+        })
+        .collect();
+    let component = strongly_connected(&edges);
+    let mut growing = BTreeSet::new();
+    for (from, targets) in edges.iter().enumerate() {
+        for (to, grows) in targets {
+            if *grows && component[from] == component[*to] {
+                growing.insert(component[from]);
+            }
+        }
+    }
+    let mut dynamic: BTreeSet<FnId> = (0..program.functions.len()).filter(|f| growing.contains(&component[*f])).collect();
+    // A lambda is not called by its creator, so it is in no component: it is dynamic with its creator (the lambdas of a
+    // dynamic function, transitively).
+    let mut stack: Vec<FnId> = dynamic.iter().copied().collect();
+    while let Some(f) = stack.pop() {
+        let mut lambdas = Vec::new();
+        lambdas_in(program, &program.functions[f].body, &mut lambdas);
+        for lambda in lambdas {
+            if dynamic.insert(lambda) {
+                stack.push(lambda);
+            }
+        }
+    }
+    dynamic
+}
+
+/// The calls of function items and item values in `e`, and in the lambdas it creates, as (callee, whether the call grows
+/// a type variable of the caller). A call of a lambda or a closure is no edge: it is not a function item.
+fn call_edges(program: &Program, e: &Expr, out: &mut Vec<(FnId, bool)>) {
+    if let ExprKind::Function(callee) = &e.kind {
+        out.push((*callee, grows(program, *callee, &e.ty)));
+    }
+    if let ExprKind::Lambda { func, .. } = &e.kind {
+        call_edges(program, &program.functions[*func].body, out);
+    }
+    for child in children(e) {
+        call_edges(program, child, out);
+    }
+}
+
+/// The lambdas created in `e`, and in the lambdas it creates (not the lambdas those call).
+fn lambdas_in(program: &Program, e: &Expr, out: &mut Vec<FnId>) {
+    if let ExprKind::Lambda { func, .. } = &e.kind {
+        out.push(*func);
+        lambdas_in(program, &program.functions[*func].body, out);
+    }
+    for child in children(e) {
+        lambdas_in(program, child, out);
+    }
+}
+
+/// Whether the use of function `callee` at type `ty` (its type as the caller's body shows it) nests a type variable in a
+/// type argument: a type argument with a variable that is not itself a bare variable.
+fn grows(program: &Program, callee: FnId, ty: &Ty) -> bool {
+    let mut s = Subst::new();
+    if !matches!(ty, Ty::Fn(..)) || !subst::matches(&program.functions[callee].ty, ty, &mut s) {
+        return false;
+    }
+    s.values().any(|t| !matches!(t, Ty::Var(_)) && subst::has_var(t))
+}
+
+/// The strongly connected components of the graph `edges` (Tarjan), as the index of each node's component.
+fn strongly_connected(edges: &[Vec<(FnId, bool)>]) -> Vec<usize> {
+    struct Tarjan<'g> {
+        edges: &'g [Vec<(FnId, bool)>],
+        index: Vec<Option<usize>>,
+        low: Vec<usize>,
+        on_stack: Vec<bool>,
+        stack: Vec<usize>,
+        component: Vec<usize>,
+        next: usize,
+        components: usize,
+    }
+    impl Tarjan<'_> {
+        fn visit(&mut self, v: usize) {
+            self.index[v] = Some(self.next);
+            self.low[v] = self.next;
+            self.next += 1;
+            self.stack.push(v);
+            self.on_stack[v] = true;
+            for i in 0..self.edges[v].len() {
+                let w = self.edges[v][i].0;
+                match self.index[w] {
+                    None => {
+                        self.visit(w);
+                        self.low[v] = self.low[v].min(self.low[w]);
+                    }
+                    Some(index) if self.on_stack[w] => self.low[v] = self.low[v].min(index),
+                    Some(_) => {}
+                }
+            }
+            if Some(self.low[v]) == self.index[v] {
+                while let Some(w) = self.stack.pop() {
+                    self.on_stack[w] = false;
+                    self.component[w] = self.components;
+                    if w == v {
+                        break;
+                    }
+                }
+                self.components += 1;
+            }
+        }
+    }
+    let n = edges.len();
+    let mut t = Tarjan {
+        edges,
+        index: vec![None; n],
+        low: vec![0; n],
+        on_stack: vec![false; n],
+        stack: Vec::new(),
+        component: vec![0; n],
+        next: 0,
+        components: 0,
+    };
+    for v in 0..n {
+        if t.index[v].is_none() {
+            t.visit(v);
+        }
+    }
+    t.component
+}
+
 /// Whether `function` is a component with type variables in its props record (SPEC 6.2): it has no instance until a use
 /// site gives its variables (70-D).
 fn is_generic_component(program: &Program, function: FnId) -> bool {
@@ -164,6 +304,8 @@ struct Mono<'p> {
     keys: HashMap<(FnId, Vec<Ty>), usize>,
     /// The instances whose bodies are not made yet.
     queue: Vec<usize>,
+    /// The functions that are dynamic components (see `Instance::dynamic`).
+    dynamic: BTreeSet<FnId>,
     /// The first call that makes a type argument too deep (see `Refused`).
     refused: Option<Refused>,
     /// The file of the instance whose body is being made, for `Refused`.
@@ -215,6 +357,7 @@ impl<'p> Mono<'p> {
             function,
             name,
             type_args: type_args.clone(),
+            dynamic: self.dynamic.contains(&function),
             func: func.clone(),
         });
         self.substs.push(subst);
