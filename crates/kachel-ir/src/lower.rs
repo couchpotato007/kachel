@@ -1024,8 +1024,9 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// The pair `(index, value)` of a region's selector, as an expression: `value` is `()` for `if`.
-    fn branch_pair(&self, index: usize, value: ExprKind, span: Span) -> Expr {
+    /// The pair `(index, value)` of a region's selector, as an expression: `value` is `()` for `if`, of type `value_ty`.
+    /// The pair has the tuple type of its items (the runtime builds it as a tuple, ADR 0036, "Interpreter (M3-08)").
+    fn branch_pair(&self, index: usize, value: ExprKind, value_ty: Ty, span: Span) -> Expr {
         let items = vec![
             Expr {
                 ty: Ty::Int,
@@ -1033,13 +1034,13 @@ impl<'a> Lowerer<'a> {
                 kind: ExprKind::Int(index as i64),
             },
             Expr {
-                ty: Ty::Unit,
+                ty: value_ty.clone(),
                 span,
                 kind: value,
             },
         ];
         Expr {
-            ty: Ty::Unit,
+            ty: Ty::Tuple(vec![Ty::Int, value_ty]),
             span,
             kind: ExprKind::Tuple(items),
         }
@@ -1127,9 +1128,9 @@ impl<'a> Lowerer<'a> {
                 // The index of the first branch whose condition holds, else `n`; conditions are tried in order.
                 let select = self.closure(0, span, |lw| {
                     let conds: Vec<Expr> = branches.iter().map(|(c, _)| lw.expr(c)).collect();
-                    let mut acc = lw.branch_pair(n, ExprKind::Unit, span);
+                    let mut acc = lw.branch_pair(n, ExprKind::Unit, Ty::Unit, span);
                     for (i, cond) in conds.into_iter().enumerate().rev() {
-                        let then = lw.branch_pair(i, ExprKind::Unit, span);
+                        let then = lw.branch_pair(i, ExprKind::Unit, Ty::Unit, span);
                         acc = Expr {
                             ty: Ty::Unit,
                             span,
@@ -1189,14 +1190,15 @@ impl<'a> Lowerer<'a> {
                 let select = self.closure(0, span, |lw| {
                     let slot = lw.new_slot();
                     let value = lw.expr(scrutinee);
+                    let value_ty = value.ty.clone();
                     let mut matched = Vec::with_capacity(n + 1);
                     for (i, arm) in arms.iter().enumerate() {
                         let pat = lw.match_pat(&arm.pattern);
                         let guard = arm.guard.as_ref().map(|g| lw.expr(g));
-                        let body = lw.branch_pair(i, ExprKind::Local(slot), span);
+                        let body = lw.branch_pair(i, ExprKind::Local(slot), value_ty.clone(), span);
                         matched.push(Arm { pat, guard, body });
                     }
-                    let fallback = lw.branch_pair(n, ExprKind::Local(slot), span);
+                    let fallback = lw.branch_pair(n, ExprKind::Local(slot), value_ty.clone(), span);
                     matched.push(Arm {
                         pat: MatchPat::Wild,
                         guard: None,
