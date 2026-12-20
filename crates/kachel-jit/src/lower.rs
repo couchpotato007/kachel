@@ -33,6 +33,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
+use cranelift_object::{ObjectBuilder, ObjectModule};
 use kachel_diag::Span;
 use kachel_rt::subst;
 use kachel_rt::{NativeFn, Part, TypeInfo, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, CLOSURE_FUNC, UNBOXED_WORDS, VARIANT_BODY, VARIANT_TAG};
@@ -44,6 +45,10 @@ use std::rc::Rc;
 /// The test-only switch that refuses a polymorphic recursion in the JIT, as the first version of ADR 0050 did (E0017). Set
 /// in the `env` file of the two fixtures that name the refusal; `compile` reads it, and nothing else does.
 pub const REFUSE_POLYMORPHIC_RECURSION: &str = "KACHEL_JIT_REFUSE_POLYMORPHIC_RECURSION";
+
+/// The switch of the aarch64 cross check (ADR 0059, point 3): when it is set, every compilation that succeeded on the host
+/// is also lowered for aarch64 (`cross_check`), and a failure is reported on stderr. Nothing is linked or run for it.
+pub const CROSS_CHECK: &str = "KACHEL_JIT_CROSS_CHECK";
 
 /// An entry point the code can be called at from Rust (ADR 0049): its shim, the number of words of its arguments and of
 /// its result, and its result type (the type of the value a call gives back).
@@ -161,9 +166,9 @@ enum ClosureJob {
 }
 
 /// The whole compilation: the module, and the functions declared and still to compile.
-struct Unit<'p> {
+struct Unit<'p, M: Module = JITModule> {
     mono: &'p MonoProgram,
-    module: JITModule,
+    module: M,
     ptr: types::Type,
     tables: Tables,
     funcs: HashMap<FnId, Declared>,
@@ -244,13 +249,7 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -
     }
     cache.globals = globals.base.clone();
     // The inits are the initializers that run (sources are left out, ADR 0027), and the entries are the given roots.
-    let roots: Vec<FnId> = mono
-        .inits
-        .iter()
-        .map(|(_, f)| *f)
-        .chain(mono.entries.iter().map(|(_, f)| *f))
-        .chain(mono.component_instances.iter().copied())
-        .collect();
+    let roots = roots_of(mono);
 
     // The tables are taken out of the cache while this compilation runs, and put back whatever happens: the code in
     // the cache refers to their indices and owns their literals.
@@ -261,6 +260,11 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -
     *cache.tables.borrow_mut() = std::mem::take(&mut unit.tables);
     let (inits, shims, instance_shims, compiled) = outcome?;
     let closures = unit.closure_ids.iter().map(|id| unit.module.get_finalized_function(*id) as usize).collect();
+    if std::env::var_os(CROSS_CHECK).is_some() {
+        if let Err(e) = cross_check(mono, &roots, &globals, session) {
+            eprintln!("kachel: aarch64 code generation failed: {e}");
+        }
+    }
     Ok(Product {
         module: unit.module,
         compiled,
@@ -276,9 +280,39 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -
     })
 }
 
+/// The entry points the code of `mono` is compiled from: the initializers, the given entries, and the component instances.
+pub(crate) fn roots_of(mono: &MonoProgram) -> Vec<FnId> {
+    mono.inits
+        .iter()
+        .map(|(_, f)| *f)
+        .chain(mono.entries.iter().map(|(_, f)| *f))
+        .chain(mono.component_instances.iter().copied())
+        .collect()
+}
+
+/// Lowers `roots` of `mono` for aarch64 (ADR 0059, point 3) with the flags of the host compilation, into an object module
+/// that nothing links or runs. The tables of the cache are not used: the lowering starts from fresh tables and no cached
+/// code. A failure of the lowering is returned as text.
+pub(crate) fn cross_check(mono: &MonoProgram, roots: &[FnId], globals: &GlobalLayout, session: bool) -> Result<(), String> {
+    let mut flags = settings::builder();
+    flags.set("opt_level", "speed").map_err(|e| format!("{e:?}"))?;
+    // The frame pointers are preserved as on the host (ADR 0039, point 4).
+    flags.set("preserve_frame_pointers", "true").map_err(|e| format!("{e:?}"))?;
+    let isa = cranelift_codegen::isa::lookup_by_name("aarch64-unknown-linux-gnu")
+        .map_err(|e| format!("{e:?}"))?
+        .finish(settings::Flags::new(flags))
+        .map_err(|e| format!("{e:?}"))?;
+    let builder = ObjectBuilder::new(isa, "kachel", default_libcall_names()).map_err(|e| format!("{e:?}"))?;
+    let mut unit = Unit::with_module(ObjectModule::new(builder), mono, instance_keys(mono), HashMap::new(), Tables::default(), session);
+    unit.global_base = globals.base.clone();
+    unit.define_roots(roots).map_err(|e| format!("{e:?}"))?;
+    unit.module.finish().emit().map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
 /// The layout of the globals: each global takes the words of its initializer's value. A source (no initializer) takes
 /// one word that nothing reads.
-fn global_layout(mono: &MonoProgram) -> Result<GlobalLayout, JitError> {
+pub(crate) fn global_layout(mono: &MonoProgram) -> Result<GlobalLayout, JitError> {
     let mut init: Vec<Option<FnId>> = vec![None; mono.global_count];
     for (global, fid) in &mono.inits {
         init[*global] = Some(*fid);
@@ -302,7 +336,7 @@ fn global_layout(mono: &MonoProgram) -> Result<GlobalLayout, JitError> {
     Ok(layout)
 }
 
-impl<'p> Unit<'p> {
+impl<'p> Unit<'p, JITModule> {
     /// Declares and compiles the roots, builds their shims, and finalizes the module. Returns the inits and the shims
     /// (their addresses), and the code of the instances this compilation made, by key.
     #[allow(clippy::type_complexity)]
@@ -310,16 +344,7 @@ impl<'p> Unit<'p> {
         &mut self,
         roots: &[FnId],
     ) -> Result<(Vec<(usize, *const u8)>, HashMap<FnId, Entry>, HashMap<usize, Entry>, Vec<(u64, usize, Signature, Vec<bool>)>), JitError> {
-        for &root in roots {
-            self.declare_root(root)?;
-        }
-        self.compile_pending()?;
-        let mut shim_ids: HashMap<FnId, FuncId> = HashMap::new();
-        for &root in roots {
-            if let std::collections::hash_map::Entry::Vacant(slot) = shim_ids.entry(root) {
-                slot.insert(self.shim(root)?);
-            }
-        }
+        let shim_ids = self.define_roots(roots)?;
         self.module
             .finalize_definitions()
             .unwrap_or_else(|e| panic!("the JIT cannot link its functions: {e}"));
@@ -350,18 +375,7 @@ impl<'p> Unit<'p> {
         Ok((inits, shims, instance_shims, compiled))
     }
 
-    /// The entry of instance `instance` whose shim is `shim`: the words of its parameters and of its value.
-    fn entry_of(&self, instance: usize, shim: *const u8) -> Result<Entry, JitError> {
-        let function = &self.mono.instances[instance].func;
-        let (file, span) = (&function.file, &function.body.span);
-        let (params, _) = fn_type(&function.ty, file, span)?;
-        let arg_words = params.iter().map(|param| leaves(param, file, span).map(|l| l.len())).sum::<Result<usize, JitError>>()?;
-        let ret = function.body.ty.clone();
-        let ret_words = leaves(&ret, file, span)?.len();
-        Ok(Entry { shim, arg_words, ret_words, ret })
-    }
-
-    fn new(mono: &'p MonoProgram, keys: Vec<u64>, cached: HashMap<u64, CachedFn>, tables: Tables, session: bool) -> Unit<'p> {
+    fn new(mono: &'p MonoProgram, keys: Vec<u64>, cached: HashMap<u64, CachedFn>, tables: Tables, session: bool) -> Unit<'p, JITModule> {
         let mut flags = settings::builder();
         flags.set("opt_level", "speed").expect("`opt_level` is a setting of Cranelift");
         // Cranelift's x86_64 tail calls rely on frame pointers (ADR 0039, point 4).
@@ -410,7 +424,61 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_update", runtime::kachel_jit_update as *const u8);
         builder.symbol("kachel_jit_map_len", runtime::kachel_jit_map_len as *const u8);
         builder.symbol("kachel_jit_map_item", runtime::kachel_jit_map_item as *const u8);
-        let mut module = JITModule::new(builder);
+        Unit::with_module(JITModule::new(builder), mono, keys, cached, tables, session)
+    }
+
+    /// Appends the defined Kachel functions of this module to the perf map (`perf_map`), after the module is finalized.
+    /// A function whose size was not recorded gets size 0. A write error is reported on stderr and ignored: the perf
+    /// map is a diagnostic, and the program must run without it.
+    fn write_perf_map(&self) {
+        let functions: Vec<(usize, usize, String)> = self
+            .module
+            .declarations()
+            .get_functions()
+            .filter(|(_, decl)| decl.linkage == Linkage::Local)
+            .filter_map(|(id, decl)| {
+                let name = decl.name.clone()?;
+                let start = self.module.get_finalized_function(id) as usize;
+                Some((start, self.code_sizes.get(&id).copied().unwrap_or(0), name))
+            })
+            .collect();
+        if let Err(e) = perf_map::append(&functions).and_then(|()| perf_map::dump_code(&functions)) {
+            eprintln!("kachel: cannot write the perf map: {e}");
+        }
+    }
+}
+
+impl<'p, M: Module> Unit<'p, M> {
+    /// Declares and compiles the roots and builds their shims, and returns the Cranelift ids of the shims by root. Nothing
+    /// is finalized here: a module that has addresses (`lower_roots`) finalizes it after this.
+    fn define_roots(&mut self, roots: &[FnId]) -> Result<HashMap<FnId, FuncId>, JitError> {
+        for &root in roots {
+            self.declare_root(root)?;
+        }
+        self.compile_pending()?;
+        let mut shim_ids: HashMap<FnId, FuncId> = HashMap::new();
+        for &root in roots {
+            if let std::collections::hash_map::Entry::Vacant(slot) = shim_ids.entry(root) {
+                slot.insert(self.shim(root)?);
+            }
+        }
+        Ok(shim_ids)
+    }
+
+    /// The entry of instance `instance` whose shim is `shim`: the words of its parameters and of its value.
+    fn entry_of(&self, instance: usize, shim: *const u8) -> Result<Entry, JitError> {
+        let function = &self.mono.instances[instance].func;
+        let (file, span) = (&function.file, &function.body.span);
+        let (params, _) = fn_type(&function.ty, file, span)?;
+        let arg_words = params.iter().map(|param| leaves(param, file, span).map(|l| l.len())).sum::<Result<usize, JitError>>()?;
+        let ret = function.body.ty.clone();
+        let ret_words = leaves(&ret, file, span)?.len();
+        Ok(Entry { shim, arg_words, ret_words, ret })
+    }
+
+    /// The unit over `module`, with the imports the code calls (the helpers of the runtime and the panic and frame
+    /// functions). A JIT unit is built over a `JITModule`; a cross check over another module (`cross_check`).
+    fn with_module(mut module: M, mono: &'p MonoProgram, keys: Vec<u64>, cached: HashMap<u64, CachedFn>, tables: Tables, session: bool) -> Unit<'p, M> {
         let ptr = module.target_config().pointer_type();
         let panic_fn = declare_import(&mut module, "kachel_jit_panic", &[ptr, types::I32]);
         let push_frame_fn = declare_import(&mut module, "kachel_jit_push_frame", &[ptr, types::I32]);
@@ -552,26 +620,6 @@ impl<'p> Unit<'p> {
         push_params(&mut signature, params, file, span)?;
         push_results(&mut signature, ret, file, span)?;
         Ok(signature)
-    }
-
-    /// Appends the defined Kachel functions of this module to the perf map (`perf_map`), after the module is finalized.
-    /// A function whose size was not recorded gets size 0. A write error is reported on stderr and ignored: the perf
-    /// map is a diagnostic, and the program must run without it.
-    fn write_perf_map(&self) {
-        let functions: Vec<(usize, usize, String)> = self
-            .module
-            .declarations()
-            .get_functions()
-            .filter(|(_, decl)| decl.linkage == Linkage::Local)
-            .filter_map(|(id, decl)| {
-                let name = decl.name.clone()?;
-                let start = self.module.get_finalized_function(id) as usize;
-                Some((start, self.code_sizes.get(&id).copied().unwrap_or(0), name))
-            })
-            .collect();
-        if let Err(e) = perf_map::append(&functions).and_then(|()| perf_map::dump_code(&functions)) {
-            eprintln!("kachel: cannot write the perf map: {e}");
-        }
     }
 
     /// Compiles the declared functions and closure entries until none is left: compiling one may declare more.
@@ -1199,12 +1247,12 @@ fn to_word(b: &mut FunctionBuilder<'_>, value: Value) -> Value {
     }
 }
 
-fn declare_import(module: &mut JITModule, name: &str, params: &[types::Type]) -> FuncId {
+fn declare_import<M: Module>(module: &mut M, name: &str, params: &[types::Type]) -> FuncId {
     declare_import_returning(module, name, params, None)
 }
 
 /// `declare_import` for a helper that returns a value of machine type `ret`.
-fn declare_import_returning(module: &mut JITModule, name: &str, params: &[types::Type], ret: Option<types::Type>) -> FuncId {
+fn declare_import_returning<M: Module>(module: &mut M, name: &str, params: &[types::Type], ret: Option<types::Type>) -> FuncId {
     let mut signature = module.make_signature();
     for &param in params {
         signature.params.push(AbiParam::new(param));
@@ -1271,8 +1319,8 @@ struct Loop {
 }
 
 /// Compiles the body of one function.
-struct FnCompiler<'c, 'p, 'f> {
-    unit: &'c mut Unit<'p>,
+struct FnCompiler<'c, 'p, 'f, M: Module> {
+    unit: &'c mut Unit<'p, M>,
     b: FunctionBuilder<'f>,
     /// The name and the file of the function: its frames and the locations of its panics.
     name: String,
@@ -1316,11 +1364,11 @@ struct FnCompiler<'c, 'p, 'f> {
     sig_view: Option<Rc<Vec<Vec<bool>>>>,
 }
 
-impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
+impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     /// Starts the entry block of a function that returns `ret`. Its parameters are bound by `bind_params`,
     /// `bind_closure` and `bind_captures`.
     fn new(
-        unit: &'c mut Unit<'p>,
+        unit: &'c mut Unit<'p, M>,
         mut b: FunctionBuilder<'f>,
         name: &str,
         file: &str,

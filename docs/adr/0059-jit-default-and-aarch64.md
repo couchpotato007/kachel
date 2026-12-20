@@ -24,6 +24,9 @@ without running it.
    aarch64 ISA through `cranelift_object::ObjectModule` (new dependency `cranelift-object`, same version as the other
    Cranelift crates, and the `arm64` ISA feature of `cranelift-codegen` if it is not on) and asserts that every case
    compiles without error. Nothing is linked or run. A construct that fails only on aarch64 is fixed or reported.
+   Implementation (74-B): the check is `lower::cross_check`, switched on by `KACHEL_JIT_CROSS_CHECK`, which the golden
+   harness sets for every case, so every case that reaches the JIT is also compiled for aarch64; a failure is an
+   unexpected stderr line of that case.
 4. **LANGUAGE.md** gets what M3 changes for authors: tail calls (guaranteed, also through function values), the stack
    limit (E0506), `kachel dump` and `kachel bench`, under its line budget, every block checked on both backends.
 

@@ -579,6 +579,9 @@ mod source_tests;
 mod alloc_tests;
 
 #[cfg(test)]
+mod cross_tests;
+
+#[cfg(test)]
 mod tests {
     //! Programs built as IR, run on the JIT and on the interpreter: the output and the panic must agree.
     use super::*;

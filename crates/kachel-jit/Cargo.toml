@@ -7,11 +7,12 @@ edition = "2021"
 kachel-diag = { path = "../kachel-diag" }
 kachel-ir = { path = "../kachel-ir" }
 kachel-rt = { path = "../kachel-rt" }
-cranelift-codegen = "0.138.2"
+cranelift-codegen = { version = "0.138.2", features = ["arm64"] }
 cranelift-frontend = "0.138.2"
 cranelift-jit = "0.138.2"
 cranelift-module = "0.138.2"
 cranelift-native = "0.138.2"
+cranelift-object = "0.138.2"
 
 [dev-dependencies]
 kachel-sema = { path = "../kachel-sema" }

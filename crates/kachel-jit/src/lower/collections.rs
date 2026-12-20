@@ -17,7 +17,7 @@ fn element_of(ty: &Ty) -> Ty {
     }
 }
 
-impl FnCompiler<'_, '_, '_> {
+impl<M: Module> FnCompiler<'_, '_, '_, M> {
     /// Calls the helper `name` with `args`; its result, if it has one.
     fn call_helper(&mut self, name: &'static str, params: &[types::Type], ret: Option<types::Type>, args: &[Value]) -> Option<Value> {
         let id = self.unit.helper(name, params, ret);
