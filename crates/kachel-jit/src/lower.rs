@@ -25,7 +25,7 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
 use kachel_rt::{NativeFn, CLOSURE_CODE, CLOSURE_ENV};
-use kachel_ir::{builtin_signature, native_type_args, runs_on_words, BinOp, Builtin, Expr, ExprKind, FnId, Function, MonoProgram, Native, Stmt, StrPart, Ty};
+use kachel_ir::{builtin_signature, native_type_args, runs_on_words, BinOp, Builtin, Expr, ExprKind, FnId, Function, MonoProgram, Native, RefusalKind, Stmt, StrPart, Ty};
 use std::collections::HashMap;
 use std::mem::offset_of;
 
@@ -130,11 +130,15 @@ struct Unit<'p> {
 /// compiled here are added to the cache.
 pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache) -> Result<Product, JitError> {
     if let Some(refused) = &mono.refused {
-        return Err(unsupported(
-            format!("the polymorphic recursion of `{}` (its types grow at each call)", refused.function),
-            &refused.file,
-            &refused.span,
-        ));
+        let what = match refused.kind {
+            RefusalKind::PolymorphicRecursion => {
+                format!("the polymorphic recursion of `{}` (its types grow at each call)", refused.function)
+            }
+            RefusalKind::PolymorphicLocal => {
+                "a local function of a polymorphic type (its instances per use are not made yet)".to_string()
+            }
+        };
+        return Err(unsupported(what, &refused.file, &refused.span));
     }
     if let Some((name, instance)) = mono.components.first() {
         let function = &mono.instances[*instance].func;
@@ -1891,6 +1895,14 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             }
             let piece = match part {
                 StrPart::Text(text) => self.literal(text),
+                StrPart::Expr(x) if matches!(unaliased(&x.ty), Ty::Unit) => {
+                    // A unit value has no machine value: the expression runs, and it shows as `()` (as the interpreter).
+                    if let Out::Diverged = self.expr(x)? {
+                        self.pending.truncate(mark);
+                        return Ok(Out::Diverged);
+                    }
+                    self.literal("()")
+                }
                 StrPart::Expr(x) => {
                     let Some(value) = self.value(x)? else {
                         self.pending.truncate(mark);

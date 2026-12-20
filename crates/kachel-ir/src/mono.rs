@@ -17,13 +17,24 @@ use std::collections::{BTreeSet, HashMap};
 /// many instances; past this depth the program is refused instead (`Refused`).
 const MAX_TYPE_DEPTH: usize = 32;
 
-/// A program that monomorphization refuses: a call whose type arguments nest deeper than `MAX_TYPE_DEPTH` (a polymorphic
-/// recursion that grows its types). `function` is the function called, and `file` and `span` the call.
+/// A program that monomorphization refuses (see `RefusalKind`). `function` is the function called, or the local function
+/// made, and `file` and `span` the call, or the lambda.
 #[derive(Debug, Clone)]
 pub struct Refused {
+    pub kind: RefusalKind,
     pub function: String,
     pub file: String,
     pub span: Span,
+}
+
+/// Why monomorphization refuses a program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// A call whose type arguments nest deeper than `MAX_TYPE_DEPTH`: a polymorphic recursion that grows its types.
+    PolymorphicRecursion,
+    /// A lambda whose type keeps a type variable its creator does not bind: a local function of a let-polymorphic type.
+    /// Its instances per use are not made yet, so the program is refused rather than given a `unit` instance.
+    PolymorphicLocal,
 }
 
 /// One instance: a function or lambda of the program with concrete types.
@@ -143,6 +154,7 @@ impl<'p> Mono<'p> {
             if self.refused.is_none() {
                 let name = program.functions[function].name.clone();
                 self.refused = Some(Refused {
+                    kind: RefusalKind::PolymorphicRecursion,
                     function: name,
                     file: self.file.clone(),
                     span: at,
@@ -199,9 +211,44 @@ impl<'p> Mono<'p> {
         }
     }
 
+    /// A lambda bound by a `let` and read at another type than its own: a local function of a let-polymorphic type. The
+    /// checker closes the lambda's type, so the reads show the types it is used at; its instances per use are not made
+    /// yet, so the program is refused (see `RefusalKind::PolymorphicLocal`).
+    fn check_let_lambdas(&mut self, stmts: &[Stmt], tail: Option<&Expr>, s: &Subst) {
+        if self.refused.is_some() {
+            return;
+        }
+        for (i, st) in stmts.iter().enumerate() {
+            let Stmt::Let { slot, value } = st else {
+                continue;
+            };
+            let ExprKind::Lambda { func, .. } = &value.kind else {
+                continue;
+            };
+            let lambda_ty = subst::close(&value.ty, s);
+            let read_elsewhere = stmts[i + 1..]
+                .iter()
+                .flat_map(stmt_exprs)
+                .chain(tail)
+                .any(|e| read_at_other_type(e, *slot, &lambda_ty, s));
+            if read_elsewhere {
+                self.refused = Some(Refused {
+                    kind: RefusalKind::PolymorphicLocal,
+                    function: self.program.functions[*func].name.clone(),
+                    file: self.file.clone(),
+                    span: value.span,
+                });
+                return;
+            }
+        }
+    }
+
     /// The expression `e` under `s`: its type is concrete, and each function, lambda and call of a function item refers
     /// to its instance.
     fn rewrite(&mut self, e: &Expr, s: &Subst) -> Expr {
+        if let ExprKind::Block { stmts, tail } = &e.kind {
+            self.check_let_lambdas(stmts, tail.as_deref(), s);
+        }
         let ty = subst::close(&e.ty, s);
         let kind = match &e.kind {
             ExprKind::Function(function) => ExprKind::Instance(self.item_instance(*function, &ty, e.span)),
@@ -503,6 +550,14 @@ pub(crate) fn walk(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     for child in children(e) {
         walk(child, f);
     }
+}
+
+/// Whether `e` reads `slot` at a type other than `ty` (closed under `s`), anywhere inside it.
+fn read_at_other_type(e: &Expr, slot: usize, ty: &Ty, s: &Subst) -> bool {
+    if matches!(e.kind, ExprKind::Local(v) if v == slot) && subst::close(&e.ty, s) != *ty {
+        return true;
+    }
+    children(e).into_iter().any(|child| read_at_other_type(child, slot, ty, s))
 }
 
 /// The expressions directly inside `e` (a lambda's body is reached through the program, not here).

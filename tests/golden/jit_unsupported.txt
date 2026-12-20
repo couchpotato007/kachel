@@ -72,7 +72,6 @@ run/std_result
 run/std_str
 run/std_unwrap_err_json
 run/std_unwrap_none_json
-run/string_escapes
 run/time_after_fake
 run/time_after_real
 run/time_callback_panic_fake
