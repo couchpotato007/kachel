@@ -42,7 +42,7 @@ pub fn lower(analysis: &Analysis) -> Program {
 
     // Globals: one per top-level let, numbered in package order.
     let mut global_of: Vec<Option<usize>> = vec![None; analysis.item_count];
-    for pkg in &analysis.packages {
+    for pkg in numbering_order(analysis) {
         let mut g = pkg.item_base;
         for file in &pkg.files {
             for item in &file.file.items {
@@ -58,7 +58,7 @@ pub fn lower(analysis: &Analysis) -> Program {
     // Components (SPEC 10.1): each default is a function of its own. The functions are reserved here, so that an
     // element can call the default whatever the order in which the packages are lowered.
     let mut props: PropTable = HashMap::new();
-    for pkg in &analysis.packages {
+    for pkg in numbering_order(analysis) {
         let mut g = pkg.item_base;
         for file in &pkg.files {
             for item in &file.file.items {
@@ -135,6 +135,14 @@ fn source_initializer(functions: &[Function], init: FnId) -> Option<Native> {
     }
 }
 
+/// The packages in the order their enums and globals are numbered: the embedded style package last, so that the ids of the
+/// other packages are the same whether or not it is loaded (its items are numbered last in `kachel_sema::analyze`).
+fn numbering_order(analysis: &Analysis) -> impl Iterator<Item = &CheckedPackage> {
+    let others = analysis.packages.iter().filter(|p| p.name != kachel_std::STYLE_PATH);
+    let style = analysis.packages.iter().filter(|p| p.name == kachel_std::STYLE_PATH);
+    others.chain(style)
+}
+
 /// The global id of the `pub fn main()` of a package, if it has one.
 fn find_main(pkg: &CheckedPackage) -> Option<FnId> {
     let mut g = pkg.item_base;
@@ -207,7 +215,7 @@ enum Fill {
 fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
     let mut table =
         EnumTable { index: HashMap::new(), names: Vec::new(), constructors: HashMap::new(), prelude: HashMap::new() };
-    for pkg in &analysis.packages {
+    for pkg in numbering_order(analysis) {
         for e in &pkg.enums {
             if pkg.name == kachel_std::PRELUDE_PATH || pkg.name == kachel_std::STYLE_PATH {
                 table.prelude.insert(e.name.clone(), (program.enums.len(), e.global));

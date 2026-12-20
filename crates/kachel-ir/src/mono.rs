@@ -64,7 +64,8 @@ pub struct MonoProgram {
     pub instances: Vec<Instance>,
     /// The number of top-level `let` globals.
     pub global_count: usize,
-    /// The initializers that run, in order: (global index, instance). A source (ADR 0027) has none.
+    /// The initializers that run, in order: (global index, instance). A source (ADR 0027) has none, and neither has an
+    /// embedded let that no made body reads (see `monomorphize`).
     pub inits: Vec<(usize, usize)>,
     /// The entries given to `monomorphize`, in order: (function, instance). An entry has no parameters.
     pub entries: Vec<(FnId, usize)>,
@@ -104,6 +105,7 @@ impl MonoProgram {
 /// Monomorphizes what is reached from the initializers (without the sources), the components and `entries`.
 pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
     let (dynamic, polymorphic_recursion) = dynamic_functions(program);
+    let read_globals = globals_of_dynamic(program, &dynamic);
     let mut mono = Mono {
         program,
         instances: Vec::new(),
@@ -111,6 +113,7 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         keys: HashMap::new(),
         queue: Vec::new(),
         dynamic,
+        read_globals,
         refused: None,
         file: String::new(),
         outer: BTreeSet::new(),
@@ -119,11 +122,13 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
     };
     let root =
         |mono: &mut Mono, function: FnId| mono.instance(function, &Subst::new(), program.functions[function].body.span);
-    let inits = program
-        .inits
+    // The initializers that are not sources, in order. An embedded let (see `is_embedded_let`) is made only when a made
+    // body reads its global, so a program that does not use it pays nothing for it.
+    let lets: Vec<(usize, FnId)> =
+        program.inits.iter().filter(|(global, _)| program.source_of(*global).is_none()).copied().collect();
+    let mut made: Vec<Option<usize>> = lets
         .iter()
-        .filter(|(global, _)| program.source_of(*global).is_none())
-        .map(|(global, function)| (*global, root(&mut mono, *function)))
+        .map(|(_, function)| (!is_embedded_let(program, *function)).then(|| root(&mut mono, *function)))
         .collect();
     // A generic component has no instance of its own: each use site makes the instance its props select (70-D).
     let entries = entries
@@ -137,7 +142,25 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         .filter(|component| !is_generic_component(program, component.function))
         .map(|component| (component.name.clone(), root(&mut mono, component.function)))
         .collect();
-    mono.drain();
+    // Make the bodies, then the embedded initializers of the globals they read, until no new one is read.
+    loop {
+        mono.drain();
+        let mut made_more = false;
+        for (slot, (global, function)) in made.iter_mut().zip(&lets) {
+            if slot.is_none() && is_embedded_let(program, *function) && mono.read_globals.contains(global) {
+                *slot = Some(root(&mut mono, *function));
+                made_more = true;
+            }
+        }
+        if !made_more {
+            break;
+        }
+    }
+    let inits = lets
+        .iter()
+        .zip(made)
+        .filter_map(|((global, _), instance)| instance.map(|instance| (*global, instance)))
+        .collect();
     let component_instances = (0..mono.instances.len())
         .filter(|&id| program.components.iter().any(|c| c.function == mono.instances[id].function))
         .collect();
@@ -154,6 +177,42 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         polymorphic_recursion,
         program: Rc::new(program.clone()),
     }
+}
+
+/// Whether the initializer `function` is the top-level let of an embedded standard package. The name of such a let starts
+/// with the path of its package (`kachel/style.slate_800`, `std/str.…`); see `load.rs`, which embeds these paths.
+fn is_embedded_let(program: &Program, function: FnId) -> bool {
+    let name = &program.functions[function].name;
+    name.starts_with("std/") || name.starts_with("kachel/")
+}
+
+/// The globals that the functions reached from the dynamic ones read. The interpreter runs a dynamic function on the whole
+/// program, and mono makes no instance of it, so its reads are taken syntactically: every function it names (a call, a
+/// use as a value, a lambda it creates, an interpreted call) is followed, and each global read in those bodies counts.
+fn globals_of_dynamic(program: &Program, dynamic: &BTreeSet<FnId>) -> BTreeSet<usize> {
+    let mut globals = BTreeSet::new();
+    let mut seen: BTreeSet<FnId> = dynamic.clone();
+    let mut todo: Vec<FnId> = dynamic.iter().copied().collect();
+    while let Some(function) = todo.pop() {
+        let mut stack: Vec<&Expr> = vec![&program.functions[function].body];
+        while let Some(e) = stack.pop() {
+            match &e.kind {
+                ExprKind::Global(global) => {
+                    globals.insert(*global);
+                }
+                ExprKind::Function(callee)
+                | ExprKind::Lambda { func: callee, .. }
+                | ExprKind::InterpCall { function: callee, .. } => {
+                    if seen.insert(*callee) {
+                        todo.push(*callee);
+                    }
+                }
+                _ => {}
+            }
+            stack.extend(children(e));
+        }
+    }
+    globals
 }
 
 /// The dynamic components of `program` (ADR 0050, point 1), and the first call that grows a type in one of them. The
@@ -330,6 +389,8 @@ struct Mono<'p> {
     queue: Vec<usize>,
     /// The functions that are dynamic components: they run on the interpreter, so they have no instance (ADR 0050).
     dynamic: BTreeSet<FnId>,
+    /// The globals that a made body reads (see `map_children`): an embedded let is made only when its global is read.
+    read_globals: BTreeSet<usize>,
     /// The first use that makes an instance the JIT cannot run (see `Refused`).
     refused: Option<Refused>,
     /// The file of the instance whose body is being made, for `Refused`.
@@ -613,11 +674,14 @@ impl<'p> Mono<'p> {
             | K::Bool(_)
             | K::Unit
             | K::Local(_)
-            | K::Global(_)
             | K::Builtin(_)
             | K::Signal(_)
             | K::Instance(_)
             | K::LambdaInstance { .. } => kind.clone(),
+            K::Global(global) => {
+                self.read_globals.insert(*global);
+                kind.clone()
+            }
             K::Function(_) | K::Lambda { .. } | K::Call { .. } | K::InterpCall { .. } => {
                 unreachable!("rewrite handles functions, lambdas and calls")
             }

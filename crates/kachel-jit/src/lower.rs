@@ -341,17 +341,20 @@ pub(crate) fn cross_check(
 }
 
 /// The layout of the globals: each global takes the words of its initializer's value. A source (no initializer) takes
-/// one word that nothing reads.
+/// one word that nothing reads. A global with no initializer that is not a source is an embedded let that nothing reads
+/// (see `monomorphize`): it takes no word.
 pub(crate) fn global_layout(mono: &MonoProgram) -> Result<GlobalLayout, JitError> {
     let mut init: Vec<Option<FnId>> = vec![None; mono.global_count];
     for (global, fid) in &mono.inits {
         init[*global] = Some(*fid);
     }
     let mut layout = GlobalLayout::default();
-    for slot in init {
+    for (global, slot) in init.into_iter().enumerate() {
         layout.base.push(layout.words);
         let Some(fid) = slot else {
-            layout.words += 1;
+            if mono.source_of(global).is_some() {
+                layout.words += 1;
+            }
             continue;
         };
         let function = &mono.instances[fid].func;

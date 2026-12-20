@@ -158,9 +158,7 @@ fn mutually_recursive_generic_functions_get_finitely_many_instances() {
         "mutual",
         "fn ping(x, n)\n  if n == 0 then x else pong(x, n - 1) end\nend\n\nfn pong(x, n)\n  if n == 0 then x else ping(x, n - 1) end\nend\n\npub fn main()\n  print(ping(1, 3))\n  print(ping(\"a\", 2))\nend\n",
     );
-    // The always-loaded kachel/style package adds its own instances; only the user's are asserted here.
-    let mut names: Vec<&str> =
-        mono.instances.iter().map(|i| i.name.as_str()).filter(|n| !n.starts_with("kachel/")).collect();
+    let mut names: Vec<&str> = mono.instances.iter().map(|i| i.name.as_str()).collect();
     names.sort();
     assert_eq!(names, ["main", "ping[int]", "ping[string]", "pong[int]", "pong[string]"]);
 }
