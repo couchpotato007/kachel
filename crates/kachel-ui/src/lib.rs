@@ -386,18 +386,17 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32)) 
     }
 }
 
-/// Paints the tree in order (SPEC 10.5): a box and a button fill their bounds, a text draws its line at its bounds, a
-/// button centres its label, and an error node shows its line on the red background.
+/// Paints the tree in order (SPEC 10.5): every built-in element first fills its computed background (`bg`), a text draws
+/// its line at its bounds, a button centres its label, and an error node shows its line on the red background.
 pub fn paint(node: &Node, painter: &mut Painter) {
     let b = node.bounds;
     match &node.kind {
-        Kind::Text { text, size, .. } => painter.text(text, b.x, b.y, *size, computed(node).color),
-        Kind::Box { radius, .. } => {
-            let background = computed(node).background;
-            if background[3] > 0 {
-                painter.rect(b.x, b.y, b.w, b.h, *radius, background);
-            }
+        Kind::Text { text, size, .. } => {
+            fill_background(node, painter, 0.0);
+            painter.text(text, b.x, b.y, *size, computed(node).color)
         }
+        Kind::Box { radius, .. } => fill_background(node, painter, *radius),
+        Kind::Row { .. } | Kind::Column { .. } => fill_background(node, painter, 0.0),
         Kind::Button { text, active, active_background, radius, size, .. } => {
             // A `bg` utility replaces the active background too, until modifiers come (M4-08).
             let folded = style::of(node).expect("a button has a style");
@@ -413,10 +412,19 @@ pub fn paint(node: &Node, painter: &mut Painter) {
             painter.rect(b.x, b.y, b.w, b.h, 0.0, ERROR_BACKGROUND);
             centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE, WHITE);
         }
-        Kind::Row { .. } | Kind::Column { .. } | Kind::Component { .. } => {}
+        Kind::Component { .. } => {}
     }
     for child in &node.children {
         paint(child, painter);
+    }
+}
+
+/// Fills the bounds of `node` with its computed background, with corners of `radius` (none when the color is transparent).
+fn fill_background(node: &Node, painter: &mut Painter, radius: f32) {
+    let background = computed(node).background;
+    if background[3] > 0 {
+        let b = node.bounds;
+        painter.rect(b.x, b.y, b.w, b.h, radius, background);
     }
 }
 
