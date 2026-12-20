@@ -369,7 +369,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Unit => Ok(Out::Unit),
             ExprKind::Local(slot) => self.local(*slot, e),
             ExprKind::Global(global) => self.global(*global, e),
-            ExprKind::Call { callee, args } => self.call(e, callee, args),
+            ExprKind::Call { callee, args, .. } => self.call(e, callee, args),
             ExprKind::Neg(x) => self.neg(e, x),
             ExprKind::Not(x) => self.not(e, x),
             ExprKind::Binary { op, lhs, rhs } => self.binary(e, *op, lhs, rhs),

@@ -117,7 +117,7 @@ pub fn lower(analysis: &Analysis) -> Program {
 
 /// The source that an initializer reads, if its body is a call of a zero-argument intrinsic that is a source.
 fn source_initializer(functions: &[Function], init: FnId) -> Option<Native> {
-    let ExprKind::Call { callee, args } = &functions[init].body.kind else {
+    let ExprKind::Call { callee, args, .. } = &functions[init].body.kind else {
         return None;
     };
     let ExprKind::Function(intrinsic) = &callee.kind else {
@@ -478,7 +478,7 @@ impl<'a> Lowerer<'a> {
                 self.signal_ids.extend(record_binds(pattern));
             }
         }
-        let body = self.block(&f.body);
+        let body = self.block(&f.body, true);
         let ctx = self.ctxs.pop().expect("one frame per item");
         Function {
             name: f.name.name.clone(),
@@ -493,7 +493,7 @@ impl<'a> Lowerer<'a> {
 
     /// The function of a `test` block: no parameters, and the body is its value (checked to be `()`).
     fn test_body(mut self, test: &kachel_syntax::ast::TestItem) -> Function {
-        let body = self.block(&test.body);
+        let body = self.block(&test.body, true);
         let ctx = self.ctxs.pop().expect("one frame per test");
         Function {
             name: format!("test \"{}\"", test.name),
@@ -508,7 +508,7 @@ impl<'a> Lowerer<'a> {
 
     /// The function of the default of a component prop: no parameters, and the value of the expression.
     fn default_item(mut self, value: &AExpr) -> Function {
-        let body = self.expr(value);
+        let body = self.expr_in(value, true);
         let ctx = self.ctxs.pop().expect("one frame per default");
         Function {
             name: String::new(),
@@ -522,7 +522,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn initializer(mut self, l: &LetItem) -> Function {
-        let body = self.expr(&l.value);
+        let body = self.expr_in(&l.value, true);
         let name = match &l.pattern {
             Pattern::Bind { name, .. } => name.name.clone(),
             _ => "_".to_string(),
@@ -809,7 +809,9 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn block(&mut self, b: &Block) -> Expr {
+    /// The block `b`; `in_tail` says whether the block is in tail position (SPEC 7), which makes its last expression a tail
+    /// position too. The statements are never in tail position, except the operand of `return`.
+    fn block(&mut self, b: &Block, in_tail: bool) -> Expr {
         let ty = self.ty(b.id);
         let span = self.span(&b.span);
         let mut stmts = Vec::new();
@@ -872,7 +874,7 @@ impl<'a> Lowerer<'a> {
                 AStmt::Continue { .. } => stmts.push(Stmt::Continue),
                 AStmt::Return { value, span } => {
                     let v = match value {
-                        Some(x) => self.expr(x),
+                        Some(x) => self.expr_in(x, true),
                         None => Expr {
                             ty: Ty::Unit,
                             span: self.span(span),
@@ -882,7 +884,7 @@ impl<'a> Lowerer<'a> {
                     stmts.push(Stmt::Return(v));
                 }
                 AStmt::Expr(x) => {
-                    let v = self.expr(x);
+                    let v = self.expr_in(x, in_tail && i + 1 == n);
                     if i + 1 == n {
                         tail = Some(Box::new(v));
                     } else {
@@ -906,7 +908,7 @@ impl<'a> Lowerer<'a> {
         for p in params {
             self.bind(p.id);
         }
-        let body = self.block(body);
+        let body = self.block(body, true);
         let ctx = self.ctxs.pop().expect("the lambda's frame");
         // The captured bindings are slots of the creating frame, which is now the innermost one.
         let outer = self.top();
@@ -960,10 +962,10 @@ impl<'a> Lowerer<'a> {
     }
 
     /// One arm of a `match`: its pattern (which binds first), its guard and its body.
-    fn arm(&mut self, a: &AArm) -> Arm {
+    fn arm(&mut self, a: &AArm, tail: bool) -> Arm {
         let pat = self.match_pat(&a.pattern);
         let guard = a.guard.as_ref().map(|g| self.expr(g));
-        let body = self.expr(&a.body);
+        let body = self.expr_in(&a.body, tail);
         Arm { pat, guard, body }
     }
 
@@ -1337,6 +1339,13 @@ impl<'a> Lowerer<'a> {
     }
 
     fn expr(&mut self, e: &AExpr) -> Expr {
+        self.expr_in(e, false)
+    }
+
+    /// The expression `e`; `tail` says whether it is in tail position (SPEC 7). Only the positions that SPEC 7 names pass
+    /// `true`: a function body, the tail of a block, the branches of an `if`, the arms of a `match`, the operand of
+    /// `return`. Every other sub-expression is lowered by `expr`, which is never a tail position.
+    fn expr_in(&mut self, e: &AExpr, tail: bool) -> Expr {
         let ty = self.expr_ty(e);
         let span = self.span(&e.span);
         let kind = match &e.kind {
@@ -1369,7 +1378,7 @@ impl<'a> Lowerer<'a> {
                 ExprKind::For {
                     pat,
                     iter,
-                    body: Box::new(self.block(body)),
+                    body: Box::new(self.block(body, false)),
                 }
             }
             AKind::Element { entries, .. } => self.element(e, entries),
@@ -1445,6 +1454,7 @@ impl<'a> Lowerer<'a> {
                 _ => ExprKind::Call {
                     callee: Box::new(self.expr(callee)),
                     args: args.iter().map(|a| self.expr(a)).collect(),
+                    tail,
                 },
             },
             AKind::Try { operand, .. } => {
@@ -1464,7 +1474,7 @@ impl<'a> Lowerer<'a> {
             }
             AKind::Match { scrutinee, arms } => ExprKind::Match {
                 scrutinee: Box::new(self.expr(scrutinee)),
-                arms: arms.iter().map(|a| self.arm(a)).collect(),
+                arms: arms.iter().map(|a| self.arm(a, tail)).collect(),
             },
             AKind::Unary { op, operand, .. } => {
                 let operand = Box::new(self.expr(operand));
@@ -1480,9 +1490,9 @@ impl<'a> Lowerer<'a> {
             },
             AKind::If { cond, then, els, .. } => {
                 let cond = Box::new(self.expr(cond));
-                let then = Box::new(self.block(then));
+                let then = Box::new(self.block(then, tail));
                 let els = match els {
-                    Some(e) => Box::new(self.expr(e)),
+                    Some(e) => Box::new(self.expr_in(e, tail)),
                     None => Box::new(Expr {
                         ty: Ty::Unit,
                         span: span.clone(),
@@ -1493,9 +1503,9 @@ impl<'a> Lowerer<'a> {
             }
             AKind::While { cond, body } => ExprKind::While {
                 cond: Box::new(self.expr(cond)),
-                body: Box::new(self.block(body)),
+                body: Box::new(self.block(body, false)),
             },
-            AKind::Block(b) => return self.block(b),
+            AKind::Block(b) => return self.block(b, tail),
         };
         Expr { ty, span, kind }
     }

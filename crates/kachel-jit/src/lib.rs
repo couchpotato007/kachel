@@ -162,6 +162,7 @@ mod tests {
             ExprKind::Call {
                 callee: Box::new(callee),
                 args: vec![arg],
+                tail: false,
             },
         )
     }
@@ -173,6 +174,7 @@ mod tests {
             ExprKind::Call {
                 callee: Box::new(callee),
                 args,
+                tail: false,
             },
         )
     }

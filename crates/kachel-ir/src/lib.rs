@@ -16,6 +16,8 @@ mod watch;
 #[cfg(test)]
 mod leak_tests;
 #[cfg(test)]
+mod lower_tests;
+#[cfg(test)]
 mod verify_tests;
 
 use std::rc::Rc;
@@ -195,9 +197,12 @@ pub enum ExprKind {
         native: Native,
         args: Vec<Expr>,
     },
+    /// A call of a function, a closure or a built-in. `tail` is set when the call is in tail position (SPEC 7, decided
+    /// once by the lowering): a tail call of a Kachel function or closure does not grow the stack. Built-ins ignore it.
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,
+        tail: bool,
     },
     /// A tuple of values, in order.
     Tuple(Vec<Expr>),

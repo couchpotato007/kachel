@@ -1114,7 +1114,7 @@ impl<'a> Machine<'a> {
     /// Evaluates `ExprKind::Call`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
     /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
     fn eval_call(&mut self, e: &Expr, locals: &mut Vec<Owned>) -> Result<Owned, Flow> {
-        let ExprKind::Call { callee, args } = &e.kind else {
+        let ExprKind::Call { callee, args, .. } = &e.kind else {
             unreachable!("`eval_call` is called for its kind only")
         };
         // A function or a built-in named by the call is called without making its value (ADR 0036, G5).
@@ -1557,7 +1557,7 @@ impl<'a> Machine<'a> {
     /// For `xs = append(xs, v)` on the variable `slot`: the value `v`, evaluated first, if the assignment has
     /// that form. The array is then taken out of the variable and grown in place.
     fn append_to_self(&mut self, slot: usize, value: &Expr, locals: &mut Vec<Owned>) -> Result<Option<Owned>, Flow> {
-        let ExprKind::Call { callee, args } = &value.kind else {
+        let ExprKind::Call { callee, args, .. } = &value.kind else {
             return Ok(None);
         };
         let is_append = matches!(callee.kind, ExprKind::Builtin(Builtin::Append));

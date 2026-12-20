@@ -86,7 +86,7 @@ fn ty_vars(ty: &Ty, out: &mut BTreeSet<u32>) {
 }
 
 /// The expressions directly inside `e` (a lambda's body is reached through the program, not here).
-fn children(e: &Expr) -> Vec<&Expr> {
+pub(crate) fn children(e: &Expr) -> Vec<&Expr> {
     match &e.kind {
         ExprKind::Str(parts) => parts
             .iter()
@@ -95,7 +95,7 @@ fn children(e: &Expr) -> Vec<&Expr> {
                 StrPart::Text(_) => None,
             })
             .collect(),
-        ExprKind::Call { callee, args } => std::iter::once(&**callee).chain(args).collect(),
+        ExprKind::Call { callee, args, .. } => std::iter::once(&**callee).chain(args).collect(),
         ExprKind::Native { args, .. } | ExprKind::Tuple(args) | ExprKind::Array(args) | ExprKind::Variant { args, .. } => {
             args.iter().collect()
         }
@@ -136,7 +136,7 @@ fn children(e: &Expr) -> Vec<&Expr> {
     }
 }
 
-fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
+pub(crate) fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
     match s {
         Stmt::Let { value, .. } | Stmt::Assign { value, .. } | Stmt::WriteState { value, .. } | Stmt::Update { value, .. } => {
             vec![value]
