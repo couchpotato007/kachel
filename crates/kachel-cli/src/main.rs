@@ -355,11 +355,18 @@ fn default_backend(flag: Option<Backend>) -> (Backend, bool) {
 /// The warning W0011 of a run that falls back to the interpreter (ADR 0059, point 2): the construct the JIT refused, at its
 /// location. It goes to stderr, as text or as a JSON line with `--json`, so that the stdout of the program stays as it is.
 fn fallback_warning(error: kachel_jit::JitError, json: bool) {
-    let kachel_jit::JitError::Unsupported { what, file, span } = error else {
-        unreachable!("only an unsupported construct falls back")
-    };
-    let report = Report {
-        diagnostics: vec![Diagnostic {
+    let report = fallback_report(error);
+    if json {
+        eprintln!("{}", report_to_json(&report));
+    } else {
+        eprint!("{}", report_to_text(&report));
+    }
+}
+
+/// The report of a run that falls back: W0011 for the construct the JIT refused, or E0026 when the JIT panicked instead.
+fn fallback_report(error: kachel_jit::JitError) -> Report {
+    let diagnostic = match error {
+        kachel_jit::JitError::Unsupported { what, file, span } => Diagnostic {
             code: "W0011".into(),
             severity: Severity::Warning,
             message: format!("the JIT does not compile {what} yet; this run uses the interpreter"),
@@ -368,30 +375,44 @@ fn fallback_warning(error: kachel_jit::JitError, json: bool) {
             labels: vec![],
             notes: vec![],
             fixes: vec![],
-        }],
-        files_checked: 0,
+        },
+        kachel_jit::JitError::Panic(panic) => unexpected_jit_panic(panic),
     };
-    if json {
-        eprintln!("{}", report_to_json(&report));
-    } else {
-        eprint!("{}", report_to_text(&report));
+    Report { diagnostics: vec![diagnostic], files_checked: 0 }
+}
+
+/// The E0026 diagnostic for a JIT panic where only a refusal was expected (ADR 0059): a bug in kachel. The location is
+/// the panic's.
+fn unexpected_jit_panic(panic: Panic) -> Diagnostic {
+    Diagnostic {
+        code: "E0026".into(),
+        severity: Severity::Error,
+        message: format!(
+            "internal error: the JIT returned a panic where only a refusal was expected: {}",
+            panic.message
+        ),
+        file: panic.file,
+        span: panic.span,
+        labels: vec![],
+        notes: vec![],
+        fixes: vec![],
     }
 }
 
 /// The diagnostic E0017 for a construct the JIT does not compile yet (the location is the construct).
 fn jit_unsupported(error: kachel_jit::JitError) -> Diagnostic {
-    let kachel_jit::JitError::Unsupported { what, file, span } = error else {
-        unreachable!("only an unsupported construct is reported as E0017")
-    };
-    Diagnostic {
-        code: "E0017".into(),
-        severity: Severity::Error,
-        message: format!("{what} is not yet supported by the JIT; `--backend=interp` runs the program"),
-        file,
-        span,
-        labels: vec![],
-        notes: vec![],
-        fixes: vec![],
+    match error {
+        kachel_jit::JitError::Unsupported { what, file, span } => Diagnostic {
+            code: "E0017".into(),
+            severity: Severity::Error,
+            message: format!("{what} is not yet supported by the JIT; `--backend=interp` runs the program"),
+            file,
+            span,
+            labels: vec![],
+            notes: vec![],
+            fixes: vec![],
+        },
+        kachel_jit::JitError::Panic(panic) => unexpected_jit_panic(panic),
     }
 }
 
@@ -2546,6 +2567,49 @@ fn explain(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn jit_panic() -> kachel_jit::JitError {
+        let at = Pos { line: 3, col: 5 };
+        kachel_jit::JitError::Panic(Panic {
+            code: "E0505",
+            message: "lowering broke".into(),
+            file: "lib.kl".into(),
+            span: Span { start: at, end: at },
+            stack: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn a_jit_panic_where_a_refusal_is_expected_is_the_internal_error_e0026() {
+        let diagnostic = jit_unsupported(jit_panic());
+        assert_eq!(diagnostic.code, "E0026");
+        assert_eq!(diagnostic.severity, Severity::Error);
+        assert_eq!(
+            diagnostic.message,
+            "internal error: the JIT returned a panic where only a refusal was expected: lowering broke"
+        );
+        assert_eq!((diagnostic.file.as_str(), diagnostic.span.start.line), ("lib.kl", 3));
+    }
+
+    #[test]
+    fn a_jit_panic_on_a_fallback_run_is_reported_as_e0026_and_not_as_w0011() {
+        let report = fallback_report(jit_panic());
+        let codes: Vec<&str> = report.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, ["E0026"]);
+    }
+
+    #[test]
+    fn a_refused_construct_on_a_fallback_run_is_still_the_w0011_warning() {
+        let at = Pos { line: 1, col: 1 };
+        let refusal = kachel_jit::JitError::Unsupported {
+            what: "a closure".into(),
+            file: "main.kl".into(),
+            span: Span { start: at, end: at },
+        };
+        let report = fallback_report(refusal);
+        assert_eq!(report.diagnostics[0].code, "W0011");
+        assert_eq!(report.diagnostics[0].severity, Severity::Warning);
+    }
 
     #[test]
     fn a_panic_of_an_earlier_generation_is_kept_when_the_last_one_ends_otherwise() {

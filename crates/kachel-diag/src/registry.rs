@@ -2473,7 +2473,9 @@ E0026: internal error
 
 A state that kachel should never reach: a bug in kachel itself, not in the program. The command stops with exit code 70
 and prints the message. One example is a run with `KACHEL_LEAK_CHECK=1` that ends with a heap object still alive
-(ADR 0054, point 6). Such a run is not caused by a mistake in the program, so no change to the program fixes it.
+(ADR 0054, point 6). Another is the JIT returning a panic where only a refusal is expected (ADR 0059): the run then goes
+on with the interpreter, and the message is printed. Such a run is not caused by a mistake in the program, so no change
+to the program fixes it.
 
 Wrong: the program is correct, and the run still ends with E0026 (`KACHEL_LEAK_CHECK=1 kachel run main.kl`).
 
