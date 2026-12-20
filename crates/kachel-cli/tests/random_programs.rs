@@ -163,6 +163,42 @@ fn covers_arrays_and_maps() {
 }
 
 #[test]
+fn covers_functions_closures_and_option() {
+    let covered = covered();
+    for construct in [
+        "fn_def",
+        "fn_call",
+        "lambda",
+        "closure_call",
+        "option_some",
+        "option_none",
+        "match_option",
+        "try",
+        "map_get",
+    ] {
+        assert!(covered.contains(construct), "the generator never writes `{construct}` in 200 seeds");
+    }
+}
+
+#[test]
+fn covers_recursion_and_loops() {
+    let covered = covered();
+    for construct in [
+        "tail_recursion",
+        "mutual_recursion",
+        "while",
+        "for_range",
+        "for_array",
+        "for_map",
+        "if",
+        "break",
+        "continue",
+    ] {
+        assert!(covered.contains(construct), "the generator never writes `{construct}` in 200 seeds");
+    }
+}
+
+#[test]
 fn covers_enums_and_match() {
     let covered = covered();
     for construct in ["enum_def", "enum_payload", "enum_value", "match", "match_variant", "match_payload", "match_int", "match_guard"] {
