@@ -226,7 +226,7 @@ evaluation, so it goes with M3-08); and the re-export in `lib.rs`.
 
 ## Interpreter (M3-08)
 Status: proposed (decided by Claude, for review). Binding decisions from `0058-interpreter-decisions.md`. **Partial:**
-steps 1 and 2 are in; the evaluator still runs on `Value` (steps 3 to 5 are open, see the end of this section).
+steps 1 and 2 are in, and step 3 up to G5; G6 is open (see the end of this section).
 
 - **Function types in the IR.** `Function.ty` is the function's type in the variables its body uses. `EnumDef` keeps
   the enum's type parameters (`params`) and the payload types of each variant (`variants: (name, Vec<Ty>)`). Sema exports
@@ -310,7 +310,26 @@ steps 1 and 2 are in; the evaluator still runs on `Value` (steps 3 to 5 are open
   in `jit_unsupported.txt` (the JIT has no arrays of this kind); `kachel-cli/tests/array_growth.rs` times 100 000
   appends (under 2 s; about 0.4 s in a debug build). Golden suite: 10.07 s before G4, 9.36 s after (one run each).
 
-**Open (M3-08 not finished):** the evaluator on `Owned` (G5 of `0058-step3-plan.md`), the removal of the native bridge
-and of `natives::call`'s `Value` arguments, the `// M3-08:` points, and the leak test (G6), and the final measurement.
-Until then `Value` and `rt_conv` are used by the interpreter as in M3-07, with the words of `Value::Rt` at the
-boundaries.
+- **G5 (closures and function values).** A lambda is a closure object whose instance word (after the code word) is the
+  id of `(func, σ)`, with σ the creating frame's substitution as G2 keeps it. A top-level function used as a value is a
+  closure with an empty environment and the instance its call would make (`callee_subst_in` on its type). A built-in
+  used as a value has the code word `BUILTIN_BASE + index` and the reserved instance `rt::NO_INSTANCE`. `closure_new`
+  keeps its three-argument form (it gives `NO_INSTANCE`); `closure_with_instance` is the interpreter's. A call of a
+  function or a built-in named by the call makes no value. Any other callee is read from its words (`rt_conv::named_of`):
+  the instance gives the function and σ, `Owned::captures` the environment. `RtCtx::call` runs a closure object the same
+  way; a built-in callback gets the parameter types the native passed. Closures read from words (sources, signals, the
+  UI tree) take their σ from the instance table. Closure expressions of bindings, regions and memos are built as words
+  (`eval_owned`), and a captured local is kept as words (`capture`); a signal captured by a closure is read by its
+  handle (`signal_of`). Deviations: (1) the notes' `sort_by(xs, min)` does not type-check: `sort_by` takes
+  `fn(a, a) -> bool` and `min` returns `a`, and no built-in has the callback's shape. The callback path for built-ins
+  is implemented but has no golden case. The golden `run/builtin_value_words` covers built-ins as values (a local, and an
+  argument of a lambda). (2) The lowering of a closure of a binding or a region (`Lowerer::closure`) types its lambda as a
+  function type; it was `unit`, and a closure value now needs its words. (3) A closure keeps the whole σ of its frame
+  (as in G2), not the variables its body uses. (4) The interpreter no longer makes `Value::Function` or `Value::Builtin`;
+  they stay for the legacy conversions until G6. (5) Golden case `run/builtin_value_words`, listed in
+  `jit_unsupported.txt` (the JIT has no built-ins as values). The golden suite took 9.74 s before G5 and 9.61 s after
+  (one run each).
+
+**Open (M3-08 not finished):** the removal of the native bridge and of `natives::call`'s `Value` arguments, the
+`// M3-08:` points, and the leak test (G6), and the final measurement. Until then `Value` and `rt_conv` are used by the
+interpreter as in M3-07, with the words of `Value::Rt` at the boundaries.
