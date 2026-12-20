@@ -92,8 +92,8 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
 - User check on real niri (2026-12-20, at 56e8fa6, CPU renderer): sample bar idle VmRSS 19.5 MB, 0.0 % CPU idle, clicks
   and hot reload work.
 - #96 (M4-09) implemented: `wl_pointer` enter/motion/leave/left button feed the same session path as `pointer`
-  (ADR 0032 amendment), tested on headless sway; golden `steps` lines that must fail start with `! `. Waiting for the
-  user's hover check on niri.
+  (ADR 0032 amendment), tested on headless sway; golden `steps` lines that must fail start with `! `. User check on
+  niri (0b20c2c): hover, leave and click work; VmRSS 18.8 MB, CPU at most 0.6 % while moving the pointer, 0.0 % idle.
 - Next: #97 (wgpu headless).
 
 ## M3 done
