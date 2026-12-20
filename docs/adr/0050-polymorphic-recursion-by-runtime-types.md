@@ -43,7 +43,7 @@ runs a `dyn Trait`: one compiled body, and the type behind a value described at 
 
 ## Implementation
 
-Status of M3-25 (#81): partly done, stopped at a green commit after step 2 of the ticket. The JIT still refuses
+Status of M3-25 (#81): partly done, stopped at a green commit after point 1 of 81-C (8d58c06). The JIT still refuses
 polymorphic recursion with E0017, so the acceptance of #81 does not hold yet.
 
 Done:
@@ -60,10 +60,18 @@ Done:
   interns the `TypeInfo` of a constructor applied to argument infos; `box_words` and `unbox_words` convert a value of a
   given `TypeInfo` to one uniform word and back (the value itself for one word, zero for no words, else a boxed object).
 
-Not done (what is left of M3-25):
-- Mono still makes one instance per concrete type argument for a dynamic function, so the growing recursion is still
-  refused at depth 32. Next: one instance per dynamic function with its variables as `Ty::Var` in the instance's type
-  and body (its substitution is the identity), keyed by the function alone.
+- **One instance per dynamic function (81-C, point 1, commit 8d58c06).** `instance` gives a dynamic instance the identity
+  substitution over the variables of the function (`vars_of`), so its types keep `Ty::Var` (`close_in` replaces
+  `subst::close` in a dynamic body) and it is keyed by the function alone. A call that is not closed (its type arguments
+  still have a variable of the caller, as in `wrap(n - 1, (x, n))`) makes a dynamic instance too, so a non-dynamic callee
+  that dynamic code calls at an open type gets an identity instance as well. The dynamic dump shows `f[_]` (the type's
+  `Display` of a variable), one instance for each function.
+- **The JIT refuses dynamic code as a whole for now.** `MonoProgram::dynamic_call` is the first call that makes a
+  dynamic instance, preferably an open one (the growing recursion, with the span of golden `run/backend_*_unsupported`).
+  `compile` refuses with the E0017 text of the depth refusal, so the E0017 fixtures keep their goldens; the test-only
+  switch of point 5 is not needed until dynamic code compiles.
+
+Not done (what is left of M3-25, 81-C points 2 to 7 and 81-D):
 - The JIT compiles such instances: hidden `TypeInfo` parameters (one per variable, in `type_args` order), one uniform word
   for each parameter or result whose type has a variable, and a call from concrete code that boxes its arguments. The
   `TypeInfo` of an expression type with variables is built at run time (`type_info_applied`) from the frame's infos.
