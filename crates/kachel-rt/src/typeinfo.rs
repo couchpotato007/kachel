@@ -34,9 +34,20 @@ pub struct EnumDecl {
     pub variants: Vec<(String, usize)>,
 }
 
+/// The payload types of an enum of the program (M3-08 G6): its type parameters, and the types of each variant's payload
+/// (by tag) in those parameters. Installed with `install_enum_types`; the runtime retypes an enum value with them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnumTypes {
+    pub id: usize,
+    pub params: Vec<u32>,
+    pub variants: Vec<Vec<Ty>>,
+}
+
 #[derive(Default)]
 struct Table {
     enums: HashMap<usize, Vec<(String, usize)>>,
+    /// The payload types of the enums that have them (see `install_enum_types`), by enum id.
+    enum_types: HashMap<usize, (Vec<u32>, Vec<Vec<Ty>>)>,
     /// The id of the prelude's `Option`, which JSON encodes as `null` or its item (ADR 0020).
     option: Option<usize>,
     /// Keyed by the type itself (M3-08): hashing a type is cheap, formatting it is not.
@@ -52,9 +63,24 @@ pub fn install_enums(enums: &[EnumDecl]) {
     TABLE.with(|t| {
         let mut t = t.borrow_mut();
         t.enums = enums.iter().map(|e| (e.id, e.variants.clone())).collect();
+        t.enum_types.clear();
         t.option = None;
         t.types.clear();
     });
+}
+
+/// Installs the payload types of the enums of the program for this thread (after `install_enums`). An enum without them
+/// keeps its words when it is retyped (see `Owned::retype`).
+pub fn install_enum_types(enums: &[EnumTypes]) {
+    TABLE.with(|t| {
+        let mut t = t.borrow_mut();
+        t.enum_types = enums.iter().map(|e| (e.id, (e.params.clone(), e.variants.clone()))).collect();
+    });
+}
+
+/// The type parameters and the payload types of the installed enum `id`, if they are installed (see `install_enum_types`).
+pub fn enum_types(id: usize) -> Option<(Vec<u32>, Vec<Vec<Ty>>)> {
+    TABLE.with(|t| t.borrow().enum_types.get(&id).cloned())
 }
 
 /// Marks the installed enum `id` as the prelude's `Option`. A user enum of the same name is not it.

@@ -128,6 +128,37 @@ fn payload_reads_the_parts_of_a_variant_and_is_empty_for_a_fieldless_one() {
     assert_eq!(live_objects(), start, "the parts and the variant release their strings");
 }
 
+#[test]
+fn retype_gives_an_enum_payload_the_type_of_the_use() {
+    use crate::build::variant;
+    use crate::typeinfo::{install_enum_types, install_enums, EnumDecl, EnumTypes};
+    install_enums(&[EnumDecl { id: 9, variants: vec![("None".to_string(), 0), ("Some".to_string(), 1)] }]);
+    install_enum_types(&[EnumTypes { id: 9, params: vec![0], variants: vec![Vec::new(), vec![Ty::Var(0)]] }]);
+    let unit_array = Ty::Array(Box::new(Ty::Unit));
+    let int_array_ty = Ty::Array(Box::new(Ty::Int));
+    let generic = Ty::Enum { id: 9, name: "Option".to_string(), args: vec![unit_array.clone()] };
+    let used = Ty::Enum { id: 9, name: "Option".to_string(), args: vec![int_array_ty.clone()] };
+    let start = live_objects();
+    {
+        // `Some([])` as a generalised value: its payload is an empty array of unit.
+        let arr_info = type_info(&unit_array);
+        let empty = Owned::new(crate::build::array(arr_info, Vec::new()), arr_info);
+        let mask = arr_info.layout().ptrs().to_vec();
+        let some = Owned::new(variant(type_info(&generic), 1, vec![(unit_array.clone(), mask)], &empty.into_words()), type_info(&generic));
+        let retyped = some.retype(&used);
+        assert_eq!(retyped.info().ty(), &used);
+        assert_eq!(retyped.tag(), 1);
+        let parts = retyped.payload();
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].info().ty(), &int_array_ty);
+        assert_eq!(parts[0].array_len(), 0);
+        let none = Owned::new(variant(type_info(&generic), 0, Vec::new(), &[]), type_info(&generic)).retype(&used);
+        assert_eq!(none.tag(), 0);
+        assert!(none.payload().is_empty());
+    }
+    assert_eq!(live_objects(), start, "the retyped value releases what the generalised one held");
+}
+
 fn int_array(values: &[i64]) -> Owned {
     let ty = Ty::Array(Box::new(Ty::Int));
     let info = type_info(&ty);

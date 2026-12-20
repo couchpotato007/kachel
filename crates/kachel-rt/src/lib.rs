@@ -22,7 +22,9 @@ pub use heap::{
 };
 pub use layout::{Decls, Layout, UNBOXED_WORDS};
 pub use owned::{release_pointers, share_words, OutOfBounds, Owned, Step};
-pub use typeinfo::{install_enums, install_option, is_option, type_info, type_info_with, EnumDecl, TypeInfo};
+pub use typeinfo::{
+    install_enum_types, install_enums, install_option, is_option, type_info, type_info_with, EnumDecl, EnumTypes, TypeInfo,
+};
 
 #[cfg(test)]
 mod layout_tests;

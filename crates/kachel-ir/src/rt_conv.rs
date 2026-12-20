@@ -419,6 +419,16 @@ pub fn install(program: &Program) {
         })
         .collect();
     rt::install_enums(&enums);
+    let types: Vec<rt::EnumTypes> = program
+        .enums
+        .iter()
+        .map(|e| rt::EnumTypes {
+            id: e.id,
+            params: e.params.clone(),
+            variants: e.variants.iter().map(|(_, payload)| payload.clone()).collect(),
+        })
+        .collect();
+    rt::install_enum_types(&types);
     if let Some(option) = program.enums.iter().find(|d| d.prelude && d.name == "Option") {
         rt::install_option(option.id);
     }

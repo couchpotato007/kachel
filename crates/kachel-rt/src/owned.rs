@@ -5,9 +5,10 @@ use kachel_sema::Ty;
 use crate::build;
 use crate::heap::{
     array_copy, array_len, array_new, array_push, array_set, array_words, boxed_set, boxed_words, closure_env, descriptor_of,
-    is_unique, map_entries, map_new, release, retain, variant_payload, variant_tag,
+    is_unique, map_entries, map_new, release, retain, variant_payload, variant_tag, Part,
 };
-use crate::typeinfo::{type_info, Installed, TypeInfo};
+use crate::subst::{self, Subst};
+use crate::typeinfo::{enum_types, type_info, Installed, TypeInfo};
 use crate::value_ops;
 use crate::Layout;
 
@@ -348,9 +349,9 @@ impl Owned {
     }
 
     /// The value of `self` at the type `ty`. A generalised value (`let nothing = []`) is one value for every type its uses
-    /// give it: its empty arrays and maps are rebuilt empty with the element types of `ty`, and tuples and records part by
-    /// part. Any other value keeps its words under the new type, so enums (whose payload types are not known here) keep
-    /// their words. A non-empty array or map of another element type is a bug.
+    /// give it: its empty arrays and maps are rebuilt empty with the element types of `ty`, and tuples, records and enum
+    /// payloads part by part (an enum's payload types come from `install_enum_types`). Any other value keeps its words
+    /// under the new type. A non-empty array or map of another element type is a bug.
     pub fn retype(self, ty: &Ty) -> Owned {
         if self.info.ty() == ty {
             return self;
@@ -377,8 +378,27 @@ impl Owned {
                 };
                 Owned::new(words, info)
             }
+            Ty::Enum { id, args, .. } if info.layout().ptrs().iter().any(|p| *p) => match enum_types(*id) {
+                Some((params, variants)) => self.retype_variant(info, &params, &variants, args),
+                None => Owned::new(self.into_words(), info),
+            },
             _ => Owned::new(self.into_words(), info),
         }
+    }
+
+    /// This enum value at the enum type `info` with the arguments `args`: its payload parts take the types the arguments
+    /// give their payload types in `variants` (by tag, in the parameters `params`), and the variant object is rebuilt.
+    fn retype_variant(self, info: &'static TypeInfo, params: &[u32], variants: &[Vec<Ty>], args: &[Ty]) -> Owned {
+        let s: Subst = params.iter().copied().zip(args.iter().cloned()).collect();
+        let tag = self.tag();
+        let targets: Vec<Ty> = variants[tag as usize].iter().map(|t| subst::apply(t, &s)).collect();
+        let mut payload: Vec<Part> = Vec::with_capacity(targets.len());
+        let mut words: Vec<u64> = Vec::new();
+        for (part, target) in self.payload().into_iter().zip(&targets) {
+            payload.push((target.clone(), type_info(target).layout().ptrs().to_vec()));
+            words.extend(part.retype(target).into_words());
+        }
+        Owned::new(build::variant(info, tag, payload, &words), info)
     }
 
     /// The element type of an array value.
