@@ -4,7 +4,8 @@ use kachel_sema::Ty;
 
 use crate::build;
 use crate::heap::{
-    array_len, array_words, boxed_set, boxed_words, descriptor_of, is_unique, release, retain, variant_payload, variant_tag,
+    array_copy, array_len, array_push, array_set, array_words, boxed_set, boxed_words, descriptor_of, is_unique, map_entries,
+    release, retain, variant_payload, variant_tag,
 };
 use crate::typeinfo::{type_info, Installed, TypeInfo};
 use crate::value_ops;
@@ -163,6 +164,191 @@ impl Owned {
             self.words[0]
         }
     }
+
+    /// The number of elements of an array value.
+    pub fn array_len(&self) -> usize {
+        // SAFETY: the one word of an array value is a live array object that `self` keeps alive.
+        unsafe { array_len(self.words[0]) }
+    }
+
+    /// Element `i` of an array value, owning its own references. `i` must be below `array_len`.
+    pub fn element(&self, i: usize) -> Owned {
+        let info = self.elem_info();
+        let w = info.layout().words();
+        // SAFETY: the array object is live while `self` is, and `i` is below its length (the caller checks it).
+        let all = unsafe { array_words(self.words[0]) };
+        share(&all[i * w..(i + 1) * w], info)
+    }
+
+    /// The bounds of a range value: its first integer and the integer it stops before.
+    pub fn range(&self) -> (i64, i64) {
+        assert!(matches!(resolve(self.info.ty()), Ty::Range), "kachel-rt: a value of {} is not a range", self.info.ty());
+        (self.words[0] as i64, self.words[1] as i64)
+    }
+
+    /// The number of entries of a map value.
+    pub fn map_len(&self) -> usize {
+        // SAFETY: the one word of a map value is a live map object that `self` keeps alive.
+        unsafe { map_entries(self.words[0]) }.len()
+    }
+
+    /// Entry `n` of a map value, as the tuple of its key and its value (each owning its own references). `n` must be
+    /// below `map_len`. Entries are in insertion order.
+    pub fn map_item(&self, n: usize) -> Owned {
+        let Ty::Map(key_ty, value_ty) = resolve(self.info.ty()) else {
+            panic!("kachel-rt: a value of {} is not a map", self.info.ty());
+        };
+        let (key_info, value_info) = (type_info(key_ty), type_info(value_ty));
+        // SAFETY: the map object is live while `self` is, and `n` is below its entry count.
+        let (key_words, value_words) = unsafe { &map_entries(self.words[0])[n] };
+        let key = share(key_words, key_info);
+        let value = share(value_words, value_info);
+        let info = type_info(&Ty::Tuple(vec![key_ty.as_ref().clone(), value_ty.as_ref().clone()]));
+        Owned::new(build::tuple(info, vec![key.into_words(), value.into_words()]), info)
+    }
+
+    /// The array with `item` appended. An unshared array grows in place; a shared one is copied first, and the other
+    /// holders keep the old elements.
+    pub fn push(self, item: Owned) -> Owned {
+        let info = self.info;
+        assert_eq!(item.info().ty(), self.elem_info().ty(), "kachel-rt: an element has another type");
+        let p = self.words[0];
+        let words = item.into_words();
+        // SAFETY: `p` is the live array that `self` keeps alive; a unique array has no other holder to see the change.
+        if unsafe { is_unique(p) } {
+            unsafe { array_push(p, &words) };
+            return self;
+        }
+        // SAFETY: `p` is live; the copy takes the references the copy's elements hold.
+        let copy = unsafe { array_copy(p) };
+        drop(self);
+        unsafe { array_push(copy, &words) };
+        Owned::new(vec![copy], info)
+    }
+
+    /// Checks that `path` names existing elements from this value: an index below the length of its array. Fields need no
+    /// check (sema checks the labels). The value is not changed.
+    pub fn check_path(&self, path: &[Step]) -> Result<(), OutOfBounds> {
+        let Some((step, rest)) = path.split_first() else {
+            return Ok(());
+        };
+        match *step {
+            Step::Field(label) => self.field(label).check_path(rest),
+            Step::Index(i) => {
+                let len = self.array_len();
+                match usize::try_from(i) {
+                    Ok(index) if index < len => self.element(index).check_path(rest),
+                    _ => Err(OutOfBounds { index: i, len }),
+                }
+            }
+        }
+    }
+
+    /// This value with the part that `path` names replaced by `value`. The path is checked first (`check_path`). Each
+    /// container on the path is made unique (copied when shared), and the part under it is moved out, changed, and
+    /// moved back, so an unshared object is changed in place at every level.
+    pub fn set_path(self, path: &[Step], value: Owned) -> Owned {
+        let Some((step, rest)) = path.split_first() else {
+            return value;
+        };
+        match *step {
+            Step::Field(label) => {
+                let mut record = self.make_unique();
+                let (offset, field) = locate(record.info.ty(), index_of(record.info.ty(), label));
+                let n = field.layout().words();
+                // The part takes over the record's references to its words; the record gets them back below.
+                let part = Owned::new(record.body()[offset..offset + n].to_vec(), field);
+                let words = part.set_path(rest, value).into_words();
+                record.put_body(offset, &words);
+                record
+            }
+            Step::Index(i) => {
+                let array = self.make_unique();
+                let index = usize::try_from(i).expect("kachel-rt: set_path is given a checked index");
+                let info = array.elem_info();
+                let w = info.layout().words();
+                // SAFETY: `array` is live and `index` is checked to be below its length.
+                let all = unsafe { array_words(array.words[0]) };
+                let part = Owned::new(all[index * w..(index + 1) * w].to_vec(), info);
+                let words = part.set_path(rest, value).into_words();
+                // SAFETY: as above; the references of the old element were moved into `part` and released with it.
+                unsafe { array_set(array.words[0], index, &words) };
+                array
+            }
+        }
+    }
+
+    /// `self` as an object nobody else holds: an array or boxed aggregate with one reference is kept, and a shared one
+    /// is copied, its parts sharing their references with the original. An inline value is its own.
+    fn make_unique(self) -> Owned {
+        let info = self.info;
+        if matches!(resolve(info.ty()), Ty::Array(_)) {
+            // SAFETY: the one word of an array value is a live array object that `self` keeps alive.
+            if unsafe { is_unique(self.words[0]) } {
+                return self;
+            }
+            // SAFETY: as above; the copy takes the references its elements hold.
+            let copy = unsafe { array_copy(self.words[0]) };
+            drop(self);
+            return Owned::new(vec![copy], info);
+        }
+        if !Layout::is_boxed_aggregate(info.ty(), &Installed) {
+            return self;
+        }
+        // SAFETY: a boxed aggregate's one word is a live object that `self` keeps alive.
+        if unsafe { is_unique(self.words[0]) } {
+            return self;
+        }
+        let words = self.copy_aggregate();
+        drop(self);
+        Owned::new(words, info)
+    }
+
+    /// The words of a new object holding this tuple's or record's parts, each sharing its references with `self`.
+    fn copy_aggregate(&self) -> Vec<u64> {
+        let info = self.info;
+        let parts = self.parts();
+        match resolve(info.ty()) {
+            Ty::Tuple(_) => build::tuple(info, parts.into_iter().map(Owned::into_words).collect()),
+            _ => {
+                let fields: Vec<(&str, Vec<u64>)> = labels(info.ty()).into_iter().zip(parts.into_iter().map(Owned::into_words)).collect();
+                build::record(info, fields)
+            }
+        }
+    }
+
+    /// Overwrites the words of the body of this boxed aggregate or inline value from `offset` with `words`. The caller has
+    /// taken the words it replaces, so they are not released here.
+    fn put_body(&mut self, offset: usize, words: &[u64]) {
+        if Layout::is_boxed_aggregate(self.info.ty(), &Installed) {
+            // SAFETY: a boxed aggregate's one word is a live object that `self` keeps alive, unique by `make_unique`.
+            unsafe { boxed_set(self.words[0], offset, words) };
+        } else {
+            self.words[offset..offset + words.len()].copy_from_slice(words);
+        }
+    }
+
+    /// The element type of an array value.
+    fn elem_info(&self) -> &'static TypeInfo {
+        let Ty::Array(elem) = resolve(self.info.ty()) else {
+            panic!("kachel-rt: a value of {} is not an array", self.info.ty());
+        };
+        type_info(elem)
+    }
+}
+
+/// One step of a path into a value, for `Owned::set_path`: a field by its label, or an element by its index.
+#[derive(Debug, Clone, Copy)]
+pub enum Step<'a> {
+    Field(&'a str),
+    Index(i64),
+}
+
+/// An index outside its array: the index and the length of the array (E0503 in the interpreter).
+#[derive(Debug, PartialEq, Eq)]
+pub struct OutOfBounds {
+    pub index: i64,
+    pub len: usize,
 }
 
 /// A value of `info` whose words are borrowed from another value: its pointer words gain a reference of their own.

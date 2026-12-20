@@ -6,6 +6,7 @@ use kachel_sema::Ty;
 
 use crate::build::{record, tuple};
 use crate::heap::{str_get, str_new};
+use crate::Step;
 use crate::typeinfo::type_info;
 use crate::{live_objects, Owned};
 
@@ -125,4 +126,134 @@ fn payload_reads_the_parts_of_a_variant_and_is_empty_for_a_fieldless_one() {
         assert!(none.payload().is_empty());
     }
     assert_eq!(live_objects(), start, "the parts and the variant release their strings");
+}
+
+fn int_array(values: &[i64]) -> Owned {
+    let ty = Ty::Array(Box::new(Ty::Int));
+    let info = type_info(&ty);
+    let elems = values.iter().map(|v| vec![*v as u64]).collect();
+    Owned::new(crate::build::array(info, elems), info)
+}
+
+fn ints_of(array: &Owned) -> Vec<i64> {
+    (0..array.array_len()).map(|i| array.element(i).words()[0] as i64).collect()
+}
+
+#[test]
+fn push_grows_an_unshared_array_in_place() {
+    let start = live_objects();
+    {
+        let mut a = int_array(&[]);
+        let p = a.words()[0];
+        for i in 0..100 {
+            a = a.push(int(i));
+        }
+        assert_eq!(a.words()[0], p, "an unshared array keeps its object");
+        assert_eq!(ints_of(&a), (0..100).collect::<Vec<i64>>());
+    }
+    assert_eq!(live_objects(), start);
+}
+
+#[test]
+fn push_copies_a_shared_array_and_keeps_the_old_elements() {
+    let start = live_objects();
+    {
+        let a = int_array(&[1, 2]);
+        let b = a.clone();
+        let grown = b.push(int(3));
+        assert_ne!(grown.words()[0], a.words()[0]);
+        assert_eq!(ints_of(&a), vec![1, 2]);
+        assert_eq!(ints_of(&grown), vec![1, 2, 3]);
+    }
+    assert_eq!(live_objects(), start);
+}
+
+#[test]
+fn a_hundred_thousand_pushes_take_linear_time() {
+    let started = std::time::Instant::now();
+    let mut a = int_array(&[]);
+    for i in 0..100_000 {
+        a = a.push(int(i));
+    }
+    assert_eq!(a.array_len(), 100_000);
+    assert_eq!(a.element(99_999).words()[0], 99_999);
+    assert!(started.elapsed().as_secs_f64() < 2.0, "100 000 pushes took {:?}", started.elapsed());
+}
+
+#[test]
+fn set_path_changes_an_element_in_place_when_unshared() {
+    let start = live_objects();
+    {
+        let a = int_array(&[1, 2, 3]);
+        let p = a.words()[0];
+        let a = a.set_path(&[Step::Index(1)], int(9));
+        assert_eq!(a.words()[0], p);
+        assert_eq!(ints_of(&a), vec![1, 9, 3]);
+    }
+    assert_eq!(live_objects(), start);
+}
+
+#[test]
+fn set_path_copies_a_shared_array_first() {
+    let start = live_objects();
+    {
+        let a = int_array(&[1, 2, 3]);
+        let b = a.clone();
+        let b = b.set_path(&[Step::Index(0)], int(7));
+        assert_eq!(ints_of(&a), vec![1, 2, 3]);
+        assert_eq!(ints_of(&b), vec![7, 2, 3]);
+    }
+    assert_eq!(live_objects(), start);
+}
+
+#[test]
+fn set_path_reaches_a_field_of_an_element() {
+    let start = live_objects();
+    {
+        let rec_ty = five_ints();
+        let rec_info = type_info(&rec_ty);
+        let elem_ty = Ty::Array(Box::new(rec_ty.clone()));
+        let elems: Vec<Vec<u64>> = (0..2)
+            .map(|k| {
+                let fields = ["a", "b", "c", "d", "e"].into_iter().map(|n| (n, vec![k])).collect();
+                record(rec_info, fields)
+            })
+            .collect();
+        let arr = Owned::new(crate::build::array(type_info(&elem_ty), elems), type_info(&elem_ty));
+        let updated = arr.set_path(&[Step::Index(1), Step::Field("c")], int(42));
+        assert_eq!(updated.element(1).field("c").words(), &[42]);
+        assert_eq!(updated.element(1).field("a").words(), &[1]);
+        assert_eq!(updated.element(0).field("c").words(), &[0]);
+    }
+    assert_eq!(live_objects(), start);
+}
+
+#[test]
+fn check_path_reports_an_index_outside_the_array() {
+    let a = int_array(&[1, 2]);
+    assert!(a.check_path(&[Step::Index(1)]).is_ok());
+    assert_eq!(a.check_path(&[Step::Index(2)]), Err(crate::OutOfBounds { index: 2, len: 2 }));
+    assert_eq!(a.check_path(&[Step::Index(-1)]), Err(crate::OutOfBounds { index: -1, len: 2 }));
+}
+
+#[test]
+fn map_item_gives_the_key_and_the_value_of_an_entry() {
+    let start = live_objects();
+    {
+        let ty = Ty::Map(Box::new(Ty::Int), Box::new(Ty::Str));
+        let entries = vec![(vec![5], vec![str_new("five")]), (vec![6], vec![str_new("six")])];
+        let m = Owned::new(vec![crate::heap::map_new((Ty::Int, vec![false]), (Ty::Str, vec![true]), entries)], type_info(&ty));
+        assert_eq!(m.map_len(), 2);
+        let item = m.map_item(1);
+        assert_eq!(item.info().ty(), &Ty::Tuple(vec![Ty::Int, Ty::Str]));
+        assert_eq!(item.item(0).words(), &[6]);
+        assert_eq!(unsafe { str_get(item.item(1).words()[0]) }, "six");
+    }
+    assert_eq!(live_objects(), start);
+}
+
+#[test]
+fn range_gives_its_bounds() {
+    let r = Owned::new(vec![3, 7], type_info(&Ty::Range));
+    assert_eq!(r.range(), (3, 7));
 }

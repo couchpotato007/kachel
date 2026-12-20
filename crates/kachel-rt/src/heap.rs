@@ -332,6 +332,64 @@ pub unsafe fn array_words<'a>(p: u64) -> &'a [u64] {
     std::slice::from_raw_parts(word(p, ARRAY_BUF) as *const u64, len * w)
 }
 
+/// A new array object with the elements of the array `p`, each element sharing its references: the copy takes a new
+/// reference to each heap pointer word.
+///
+/// # Safety
+/// `p` must be a live array object of this runtime.
+pub unsafe fn array_copy(p: u64) -> u64 {
+    let desc = descriptor_of(p);
+    let (elem, mask) = (desc.parts()[0].clone(), desc.masks()[0].clone());
+    let words = array_words(p).to_vec();
+    if !mask.is_empty() {
+        for (i, word) in words.iter().enumerate() {
+            if mask[i % mask.len()] {
+                retain(*word);
+            }
+        }
+    }
+    array_new(elem, mask, array_len(p), words)
+}
+
+/// Appends one element, whose words are `words`, to the array `p`. A full buffer is replaced by one of twice the
+/// capacity (at least 4), and the old buffer is freed with its capacity. The array takes the references in `words`.
+///
+/// # Safety
+/// `p` must be a live array object of this runtime, and the caller owns the references the element's words hold.
+pub unsafe fn array_push(p: u64, words: &[u64]) {
+    let w = descriptor_of(p).flat().len();
+    assert_eq!(words.len(), w, "kachel-rt: an element has the wrong words");
+    let len = word(p, ARRAY_LEN) as usize;
+    let cap = word(p, ARRAY_CAP) as usize;
+    if len == cap {
+        let new_cap = (cap * 2).max(4);
+        let old = word(p, ARRAY_BUF) as *mut u64;
+        let mut grown = vec![0u64; new_cap * w];
+        grown[..len * w].copy_from_slice(std::slice::from_raw_parts(old, len * w));
+        // The elements moved to the new buffer; the old one is freed without releasing them.
+        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(old, cap * w)));
+        let buf = Box::leak(grown.into_boxed_slice()).as_mut_ptr() as u64;
+        set_word(p, ARRAY_BUF, buf);
+        set_word(p, ARRAY_CAP, new_cap as u64);
+    }
+    let buf = word(p, ARRAY_BUF) as *mut u64;
+    std::ptr::copy_nonoverlapping(words.as_ptr(), buf.add(len * w), w);
+    set_word(p, ARRAY_LEN, (len + 1) as u64);
+}
+
+/// Overwrites element `i` of the array `p` with the words `words`.
+///
+/// # Safety
+/// `p` must be a live array object of this runtime with more than `i` elements. The caller has released the references
+/// the replaced element held, and owns those the new words hold.
+pub unsafe fn array_set(p: u64, i: usize, words: &[u64]) {
+    let w = descriptor_of(p).flat().len();
+    assert!(i < array_len(p), "kachel-rt: element {i} is out of the array");
+    assert_eq!(words.len(), w, "kachel-rt: an element has the wrong words");
+    let buf = word(p, ARRAY_BUF) as *mut u64;
+    std::ptr::copy_nonoverlapping(words.as_ptr(), buf.add(i * w), w);
+}
+
 /// A new map object with the given entries in insertion order. The map takes the references in the entries.
 pub fn map_new(key: Part, value: Part, entries: Vec<MapEntry>) -> u64 {
     let desc = intern(ObjKind::Map, vec![key.0, value.0], vec![key.1, value.1]);

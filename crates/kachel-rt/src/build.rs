@@ -4,7 +4,7 @@
 
 use kachel_sema::Ty;
 
-use crate::heap::{boxed_new, variant_new, Part};
+use crate::heap::{array_new, boxed_new, variant_new, Part};
 use crate::layout::Layout;
 use crate::typeinfo::{enum_variants, type_info, Installed, TypeInfo};
 
@@ -26,6 +26,25 @@ pub fn tuple(info: &TypeInfo, items: Vec<Vec<u64>>) -> Vec<u64> {
         words.extend(item);
     }
     aggregate(info, parts, words)
+}
+
+/// The value of the array type of `info` from its elements' words, in order: one pointer to a new array object, which
+/// takes over the references the elements hold.
+///
+/// Panics when `info` is not an array, or an element has the wrong number of words.
+pub fn array(info: &TypeInfo, elems: Vec<Vec<u64>>) -> Vec<u64> {
+    let Ty::Array(elem) = unalias(info.ty()) else {
+        panic!("kachel-rt: array is given a type that is not an array")
+    };
+    let elem_info = type_info(elem);
+    let w = elem_info.layout().words();
+    let len = elems.len();
+    let mut words: Vec<u64> = Vec::with_capacity(len * w);
+    for item in elems {
+        assert_eq!(item.len(), w, "kachel-rt: an array element has the wrong words");
+        words.extend(item);
+    }
+    vec![array_new(elem.as_ref().clone(), elem_info.layout().ptrs().to_vec(), len, words)]
 }
 
 /// The value of the closed record type of `info` from its fields, given by label in any order. The result holds the
