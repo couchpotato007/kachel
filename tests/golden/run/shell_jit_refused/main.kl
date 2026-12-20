@@ -1,7 +1,0 @@
-component Hello()
-  Text { text = "hi" }
-end
-
-pub fn main()
-  print(1)
-end

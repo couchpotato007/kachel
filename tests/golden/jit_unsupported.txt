@@ -1,27 +1,4 @@
 # Golden cases the JIT does not pass yet (M3-01). One case path relative to tests/golden/ per line.
 # A listed case that starts to match fails the golden test until its line is removed.
-run/niri_action_missing
-run/niri_action_negative_id
-run/niri_focus_window
-run/niri_no_backend
-run/niri_socket_missing
 # pending user decision: polymorphic recursion (ADR 0044)
 run/polymorphic_recursion_annotated
-run/proc_errors
-run/proc_lines_empty_argv
-run/proc_lines_restart_fake
-run/proc_run_source
-run/proc_spawn_basic
-run/proc_spawn_options
-run/time_after_fake
-run/time_after_real
-run/time_callback_panic_fake
-run/time_chain_fake
-run/time_now_zero
-run/time_show_fake
-shell/bar_unknown_output
-shell/bar_zero_height
-shell/each_output_no_backend
-shell/headless_snapshot
-shell/text_size_zero
-# M2 services, M3-20 (#70): the JIT refuses the time and niri natives and sources until then

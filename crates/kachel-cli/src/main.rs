@@ -218,31 +218,33 @@ fn run_command(args: &[String]) -> ExitCode {
     // A run with a display shows its bars there (ADR 0032); `--headless` renders them offscreen. Without a display a bar is
     // refused with E0016 when the program asks for one.
     let display = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty());
-    let outcome = on_big_stack(move || {
+    let outcome = on_stack(render_stack(backend), move || {
         let program = lower(&analysis);
         let main = program.main?;
-        if backend != Backend::Interp {
-            if let Some(diagnostic) = shell_refusal(&program) {
-                return Some(RunEnd::Driver(Box::new(diagnostic)));
-            }
-        }
-        if backend == Backend::Jit {
-            return Some(run_main_jit(&program, main));
-        }
         if backend == Backend::Both {
+            // `both` runs `main` alone, without the event loop (ADR 0040): a shell program is refused until its event loop
+            // runs on both backends (M3-20, 70-C).
+            if let Some(component) = program.components.first() {
+                let function = &program.functions[component.function];
+                return Some(RunEnd::Driver(Box::new(jit_unsupported(kachel_jit::JitError::Unsupported {
+                    what: "the event loop (a shell program) with `--backend=both`".into(),
+                    file: function.file.clone(),
+                    span: function.body.span,
+                }))));
+            }
             return Some(run_main_both(&program, main, &run.project, run.json));
         }
         let stdout = std::io::stdout();
         let mut out = BufWriter::new(stdout.lock());
         let end = if headless {
-            run_shell(program, &mut out, &run, Headless::default())
+            run_shell(program, &mut out, &run, Headless::default(), backend)
         } else if display {
             match WaylandBackend::connect() {
-                Ok(backend) => run_shell(program, &mut out, &run, backend),
+                Ok(shell_backend) => run_shell(program, &mut out, &run, shell_backend, backend),
                 Err(message) => RunEnd::Display(message),
             }
         } else {
-            run_shell(program, &mut out, &run, NoDisplay)
+            run_shell(program, &mut out, &run, NoDisplay, backend)
         };
         let _ = out.flush();
         Some(end)
@@ -315,35 +317,6 @@ enum Backend {
     Interp,
     Jit,
     Both,
-}
-
-/// Runs `main` with the JIT, without the event loop and without a shell: the components of a shell program are compiled, but
-/// they run only in a session, which `run` on the JIT does not use until M3-20.
-/// A construct the JIT does not compile is reported as E0017 before any output.
-fn run_main_jit(program: &Program, main: FnId) -> RunEnd {
-    let stdout = std::io::stdout();
-    let mut out = BufWriter::new(stdout.lock());
-    let mono = kachel_ir::monomorphize(program, &[main]);
-    let result = kachel_jit::run_entry(&mono, main, &mut out);
-    let _ = out.flush();
-    match result {
-        Ok(()) => RunEnd::Done(Vec::new(), 0),
-        Err(kachel_jit::JitError::Panic(panic)) => RunEnd::Panic(panic),
-        Err(unsupported) => RunEnd::Driver(Box::new(jit_unsupported(unsupported))),
-    }
-}
-
-/// The refusal of `kachel run` on the JIT or both backends of a shell program (until M3-20, #70): its components start the
-/// shell and the event loop, which the JIT does not run yet, so the program is refused before anything runs. E0017 is at the
-/// first component, the declaration that starts the shell.
-fn shell_refusal(program: &Program) -> Option<Diagnostic> {
-    let component = program.components.first()?;
-    let function = &program.functions[component.function];
-    Some(jit_unsupported(kachel_jit::JitError::Unsupported {
-        what: "the event loop (a shell program)".into(),
-        file: function.file.clone(),
-        span: function.body.span,
-    }))
 }
 
 /// The diagnostic E0017 for a construct the JIT does not compile yet (the location is the construct).
@@ -639,7 +612,7 @@ fn reload_check(path: String) -> Check {
 
 /// Runs the program on a shell whose surfaces are presented on `backend` (SPEC 10.4, ADR 0030, ADR 0032). A reload (ADR 0034)
 /// starts a new generation of the program on the same backend, with what the last one kept.
-fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &ShellRun, backend: B) -> RunEnd {
+fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &ShellRun, backend: B, engine: Backend) -> RunEnd {
     let mut program = program;
     let mut backend = backend;
     let mut carry = None;
@@ -647,7 +620,7 @@ fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &She
     let mut refused = 0;
     loop {
         let main = program.main.expect("a checked program has a main");
-        match run_generation(&program, main, out, run, carry.take(), backend) {
+        match run_generation(&program, main, out, run, carry.take(), backend, engine) {
             Generation::Done(RunEnd::Done(last, count)) => {
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
@@ -692,12 +665,29 @@ fn run_generation<B: SurfaceBackend>(
     run: &ShellRun,
     carry: Option<Carry>,
     backend: B,
+    engine: Backend,
 ) -> Generation<B> {
     let fakes = match fakes_of(run) {
         Ok(fakes) => fakes,
         Err(diagnostic) => return Generation::Done(RunEnd::Driver(diagnostic)),
     };
-    let mut runtime = match Runtime::with_niri(program, out, fakes.clock, fakes.niri) {
+    // The code of the session runs on the engine of `--backend` (ADR 0049): the JIT compiles `main` and the components,
+    // which are the entries of the session (its event handlers are closures of these functions).
+    let runtime = match engine {
+        Backend::Jit => {
+            let entries: Vec<FnId> = std::iter::once(main).chain(component_entries(program)).collect();
+            let mono = kachel_ir::monomorphize(program, &entries);
+            let compiled = match kachel_jit::Compiled::compile_session(&mono) {
+                Ok(compiled) => compiled,
+                Err(unsupported) => return Generation::Done(RunEnd::Driver(Box::new(jit_unsupported(unsupported)))),
+            };
+            Runtime::with_evaluator(program, fakes.clock, fakes.niri, move |state| {
+                Box::new(kachel_jit::JitEvaluator::new(compiled, program, out, state))
+            })
+        }
+        Backend::Interp | Backend::Both => Runtime::with_niri(program, out, fakes.clock, fakes.niri),
+    };
+    let mut runtime = match runtime {
         Ok(runtime) => runtime,
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };

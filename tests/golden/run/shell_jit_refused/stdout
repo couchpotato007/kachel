@@ -1,1 +1,0 @@
-main.kl:2:3: error[E0017]: the event loop (a shell program) is not yet supported by the JIT; `--backend=interp` runs the program
