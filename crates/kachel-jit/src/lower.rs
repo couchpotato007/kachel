@@ -467,7 +467,7 @@ impl<'p> Unit<'p> {
             let flags = MemFlagsData::trusted();
             b.ins().call(retain_ref, &[closure]);
             let mut entry_args = vec![ctx, closure];
-            let mut word = 0;
+            let mut word: usize = 0;
             for param in params {
                 let Some(t) = machine_type(param, file, span)? else {
                     continue;
@@ -808,6 +808,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Global(global) => self.global(*global, e),
             ExprKind::Call { callee, args, tail } => self.call(e, callee, args, *tail),
             ExprKind::LambdaInstance { instance, captures } => self.lambda_value(e, *instance, captures),
+            ExprKind::Instance(instance) => self.function_value(*instance),
+            ExprKind::Builtin(builtin) => self.builtin_value(e, *builtin),
             ExprKind::Native { native, args } => self.native_expr(e, *native, args),
             ExprKind::Str(parts) => self.string(parts),
             ExprKind::Neg(x) => self.neg(e, x),
@@ -1054,6 +1056,27 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             env.push((ty.clone(), vec![counted(ty)]));
         }
         let object = self.closure_new(mono.instances[instance].function as u64, env, &words, code)?;
+        Ok(Out::Value(object))
+    }
+
+    /// A function item used as a value (ADR 0011: a top-level function is a closure with an empty environment): its
+    /// closure object, whose entry is the item's wrapper.
+    fn function_value(&mut self, instance: usize) -> Result<Out, JitError> {
+        let mono = self.unit.mono;
+        let code = self.unit.item_code(instance)?;
+        let object = self.closure_new(mono.instances[instance].function as u64, Vec::new(), &[], code)?;
+        Ok(Out::Value(object))
+    }
+
+    /// A built-in used as a value (ADR 0036, "Callbacks"): its closure object, whose entry is a wrapper for the type it is
+    /// used at. A built-in that runs in the JIT as a native is supported; the others are not compiled yet. Its function
+    /// word is `u64::MAX`, as a built-in has no function of the program.
+    fn builtin_value(&mut self, e: &Expr, builtin: Builtin) -> Result<Out, JitError> {
+        if !runs_on_words(builtin) {
+            return Err(self.unsupported(&format!("the built-in `{}` used as a value", builtin.name()), &e.span));
+        }
+        let code = self.unit.builtin_code(builtin, &e.ty, &e.span)?;
+        let object = self.closure_new(u64::MAX, Vec::new(), &[], code)?;
         Ok(Out::Value(object))
     }
 

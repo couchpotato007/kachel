@@ -101,7 +101,7 @@ impl Compiled {
     fn run_here(&self, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
         let mut globals = vec![0i64; self.global_count];
         let mut ctx = JitCtx {
-            rt: RtCtx::default(),
+            rt: RtCtx { call: Some(runtime::kachel_jit_call_hook), ..RtCtx::default() },
             globals: globals.as_mut_ptr(),
             out,
             tables: &self.tables,
@@ -1047,6 +1047,100 @@ mod tests {
         assert_eq!(panic.code, "E0502");
         let frames: Vec<&str> = panic.stack.iter().map(|f| f.function.as_str()).collect();
         assert_eq!(frames, ["<lambda>", "main"]);
+    }
+
+    #[test]
+    fn a_top_level_function_used_as_a_value_is_called_through_it() {
+        // fn add(a, b) a + b end; let f = add; print(f(2, 3))
+        let fn_ty = Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int));
+        let add = function("add", 2, Ty::Int, binary(BinOp::Add, Ty::Int, local(0, Ty::Int), local(1, Ty::Int)));
+        let body = block(
+            vec![
+                Stmt::Let { slot: 0, value: expr(fn_ty.clone(), ExprKind::Function(1)) },
+                Stmt::Expr(print(call_value(local(0, fn_ty), Ty::Int, vec![int(2), int(3)], false))),
+            ],
+            None,
+        );
+        let main = Function { slots: 1, ..function("main", 0, Ty::Unit, body) };
+        let out = agree(&program(vec![main, add], 0));
+        assert_eq!(out.as_deref(), Ok("5\n"));
+    }
+
+    #[test]
+    fn a_built_in_used_as_a_value_is_called_through_it() {
+        // let f = min; print(f(4, 2)); print(apply(max, 3)) with apply(h, a) = h(a, 10)
+        let int2_ty = Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int));
+        // fn apply(h, a) h(a, 10) end, with h of type fn(int, int) -> int (a tail call through the value)
+        let apply_body = call_value(local(0, int2_ty.clone()), Ty::Int, vec![local(1, Ty::Int), int(10)], true);
+        let apply = Function {
+            name: "apply".into(),
+            file: "t.kl".into(),
+            ty: Ty::Fn(vec![int2_ty.clone(), Ty::Int], Box::new(Ty::Int)),
+            params: 2,
+            slots: 2,
+            captures: Vec::new(),
+            capture_tys: Vec::new(),
+            body: apply_body,
+        };
+        let body = block(
+            vec![
+                Stmt::Let { slot: 0, value: expr(int2_ty.clone(), ExprKind::Builtin(Builtin::Min)) },
+                Stmt::Expr(print(call_value(local(0, int2_ty.clone()), Ty::Int, vec![int(4), int(2)], false))),
+                Stmt::Expr(print(call(1, Ty::Int, vec![expr(int2_ty, ExprKind::Builtin(Builtin::Max)), int(3)]))),
+            ],
+            None,
+        );
+        let main = Function { slots: 1, ..function("main", 0, Ty::Unit, body) };
+        let out = agree(&program(vec![main, apply], 0));
+        assert_eq!(out.as_deref(), Ok("2\n10\n"));
+    }
+
+    #[test]
+    fn a_closure_called_from_rust_runs_through_the_runtimes_callback() {
+        // An initializer makes `fn(a: int, b: int): int a / b end`; Rust calls it as a native does (`RtCtx::call`).
+        let fn_ty = Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int));
+        let divide = lambda_function(2, Vec::new(), Vec::new(), 2, binary(BinOp::Div, Ty::Int, local(0, Ty::Int), local(1, Ty::Int)));
+        let init = function("divide", 0, fn_ty.clone(), lambda_value(1, fn_ty, Vec::new()));
+        let program = Program {
+            functions: vec![init, divide],
+            global_count: 1,
+            inits: vec![(0, 0)],
+            main: None,
+            enums: Vec::new(),
+            tests: Vec::new(),
+            components: Vec::new(),
+            sources: Vec::new(),
+        };
+        let mono = kachel_ir::monomorphize(&program, &[]);
+        let compiled = Compiled::compile(&mono).expect("the program compiles");
+        let shim = compiled.inits[0].1;
+        let mut globals = vec![0i64; compiled.global_count];
+        let mut out = Vec::new();
+        let mut ctx = JitCtx {
+            rt: RtCtx { call: Some(runtime::kachel_jit_call_hook), ..RtCtx::default() },
+            globals: globals.as_mut_ptr(),
+            out: &mut out,
+            tables: &compiled.tables,
+            pending: None,
+            plus_one: false,
+            depth: 0,
+        };
+        let ctx_ptr = &mut ctx as *mut JitCtx<'_> as *mut u8;
+        let closure = call_shim(shim, ctx_ptr) as u64;
+        let int = kachel_rt::type_info(&Ty::Int);
+        let sig = [int, int, int];
+        let mut ret = [0u64];
+        // SAFETY: the context is the run's, `closure` a live closure object of it, and the words match `sig`.
+        let code = unsafe { kachel_rt::call_closure(&mut ctx.rt, closure, &sig, &[7, 2], &mut ret) };
+        assert_eq!(code, kachel_rt::OK);
+        assert_eq!(ret[0], 3, "7 / 2");
+        // SAFETY: as above.
+        let code = unsafe { kachel_rt::call_closure(&mut ctx.rt, closure, &sig, &[1, 0], &mut ret) };
+        assert_eq!(code, kachel_rt::PANIC, "division by zero in the closure");
+        let panic = ctx.take_panic();
+        assert_eq!(panic.code, "E0502");
+        let frames: Vec<&str> = panic.stack.iter().map(|f| f.function.as_str()).collect();
+        assert_eq!(frames, ["<lambda>"], "the panic keeps the closure's frame");
     }
 
 }

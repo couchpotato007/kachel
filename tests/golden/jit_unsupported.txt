@@ -11,7 +11,6 @@ run/array_words
 run/assert_fail
 run/assert_json
 run/async_prelude
-run/builtin_value_words
 run/builtins_sort_min_max
 run/compare_structural
 run/conversions
@@ -44,7 +43,6 @@ run/niri_action_negative_id
 run/niri_focus_window
 run/niri_no_backend
 run/niri_socket_missing
-run/num_default
 run/panic_json
 run/pipe_arrays
 run/place_assign

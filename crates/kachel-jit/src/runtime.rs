@@ -125,8 +125,19 @@ pub(crate) extern "C" fn kachel_jit_native_panic(ctx: *mut u8, site: u32) {
     // SAFETY: as in `kachel_jit_panic`.
     let ctx = unsafe { context(ctx) };
     let site = &ctx.tables.sites[site as usize];
-    let raised = ctx.rt.panic.take().expect("a native that returns PANIC has set its panic");
     let span = site.span;
+    if let Some(panic) = ctx.pending.as_mut() {
+        // A closure that the native called panicked: its panic, with its own stack, stays the pending one, and this call
+        // site adds its frame to it (as `kachel_jit_push_frame` does for a call of a Kachel function).
+        ctx.rt.panic = None;
+        panic.stack.push(Frame {
+            function: site.function.clone(),
+            file: site.file.clone(),
+            span,
+        });
+        return;
+    }
+    let raised = ctx.rt.panic.take().expect("a native that returns PANIC has set its panic");
     ctx.pending = Some(Panic {
         code: raised.code,
         message: raised.message,
@@ -157,6 +168,26 @@ pub(crate) extern "C" fn kachel_jit_push_frame(ctx: *mut u8, frame: u32) {
         file: site.file.clone(),
         span: site.span,
     });
+}
+
+/// The callback of `RtCtx::call` (ADR 0036, "Callbacks"): calls the closure `closure` (borrowed) from a native through its
+/// adapter (ADR 0044, Part B), with the argument words `args` (borrowed) and the room `ret` for the result. Returns the
+/// adapter's code: `OK`, or `PANIC` with the closure's panic pending in the context (its stack is kept).
+///
+/// # Safety
+/// `ctx` is the `RtCtx` of the running context (the first field of a `JitCtx`), and `closure` a live closure object of
+/// this run, which the adapter in its instance word belongs to.
+pub(crate) unsafe extern "C" fn kachel_jit_call_hook(
+    ctx: *mut kachel_rt::RtCtx,
+    closure: u64,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
+    // SAFETY: the instance word of a JIT closure is the address of its adapter (`kachel_jit_closure_new`).
+    let adapter: extern "C" fn(*mut u8, u64, *const u64, *mut u64) -> u32 =
+        unsafe { std::mem::transmute(kachel_rt::closure_instance(closure) as *const u8) };
+    adapter(ctx as *mut u8, closure, args, ret)
 }
 
 /// `print` of an int: the number and a line break, as the interpreter writes it.
