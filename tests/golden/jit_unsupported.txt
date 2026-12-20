@@ -39,7 +39,6 @@ run/json_round_trip
 run/lambda_local_var
 run/lambda_panic
 run/local_polymorphism
-run/loops
 run/map_ops
 run/match_guards
 run/match_literals
@@ -93,7 +92,6 @@ run/time_show_fake
 run/try_option
 run/try_result
 run/tuples
-run/var_compound
 shell/bar_unknown_output
 shell/bar_zero_height
 shell/each_output_no_backend
@@ -103,8 +101,6 @@ test/json_mixed
 test/project_json
 test/sample_shell
 test/text_all
-run/nontail_loop_overflow # M3-10: while loops are not in the JIT yet
 run/nontail_try_overflow # M3-10: try and Option print are not in the JIT yet
 run/tail_closure_deep # M3-10: lambdas are not in the JIT yet (M3-12)
 run/tail_match_deep # M3-10: match is not in the JIT yet
-run/tail_while_return_deep # M3-10: while loops are not in the JIT yet

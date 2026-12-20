@@ -335,6 +335,8 @@ struct FnCompiler<'c, 'p, 'f> {
     pending: Vec<Value>,
     /// The tail calls: each block takes the arguments, releases the owned slots and makes the call (`finish_exits`).
     tails: Vec<(Block, FuncId)>,
+    /// The loops being compiled, innermost last: the block of the condition (`continue`) and the exit (`break`).
+    loops: Vec<(Block, Block)>,
 }
 
 impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
@@ -365,6 +367,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             owned: Vec::new(),
             pending: Vec::new(),
             tails: Vec::new(),
+            loops: Vec::new(),
         };
         let mut next = 1;
         for (slot, param) in declared.params.iter().enumerate() {
@@ -436,6 +439,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Binary { op, lhs, rhs } => self.binary(e, *op, lhs, rhs),
             ExprKind::If { cond, then, els } => self.if_(e, cond, then, els),
             ExprKind::Block { stmts, tail } => self.block(&e.span, stmts, tail.as_deref()),
+            ExprKind::While { cond, body } => self.while_loop(cond, body),
             other => Err(self.unsupported(&describe(other), &e.span)),
         }
     }
@@ -582,6 +586,54 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         }
     }
 
+    /// `while cond do body end`: the header tests the condition, the body jumps back to it, and `break` and `continue`
+    /// jump to the exit and to the header. Its value is unit.
+    fn while_loop(&mut self, cond: &Expr, body: &Expr) -> Result<Out, JitError> {
+        let header = self.b.create_block();
+        self.b.ins().jump(header, &[]);
+        self.b.switch_to_block(header);
+        let Some(condition) = self.value(cond)? else {
+            // The condition leaves the function (or the loop), so the header is done and no exit is needed.
+            self.b.seal_block(header);
+            return Ok(Out::Diverged);
+        };
+        let body_block = self.b.create_block();
+        let exit = self.b.create_block();
+        self.b.ins().brif(condition, body_block, &[], exit, &[]);
+
+        self.b.switch_to_block(body_block);
+        self.loops.push((header, exit));
+        let out = self.expr(body)?;
+        self.loops.pop();
+        match out {
+            Out::Value(v) => {
+                self.release_if_string(&body.ty, v);
+                self.b.ins().jump(header, &[]);
+            }
+            Out::Unit => {
+                self.b.ins().jump(header, &[]);
+            }
+            Out::Diverged => {}
+        }
+        // Every edge into the header is known now.
+        self.b.seal_block(header);
+        self.b.switch_to_block(exit);
+        Ok(Out::Unit)
+    }
+
+    /// `slot = value` for a `var`: the value replaces the one the slot holds, which a string releases.
+    fn assign_slot(&mut self, slot: usize, value: &Expr, v: Value) -> Result<(), JitError> {
+        let t = machine_type(&value.ty, &self.function.file, &value.span)?.expect("a value has a machine type");
+        let var = self.var(slot, t);
+        if unaliased(&value.ty) == &Ty::Str {
+            let old = self.b.use_var(var);
+            self.release_string(old);
+            self.own(slot, &value.ty);
+        }
+        self.b.def_var(var, v);
+        Ok(())
+    }
+
     /// The zero of machine type `t`.
     fn zero(&mut self, t: types::Type) -> Value {
         if t == types::F64 {
@@ -594,10 +646,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// Returns a dummy result from the current function: a panic path has no value to give.
     fn return_dummy(&mut self) {
         self.release_pending();
-        let dummy = match self.ret {
-            Some(t) => Some(self.zero(t)),
-            None => None,
-        };
+        let dummy = self.ret.map(|t| self.zero(t));
         self.jump_exit(dummy);
     }
 
@@ -697,7 +746,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             Ty::Int => (self.unit.print_int_fn, vec![self.ctx, value]),
             Ty::Bool => (self.unit.print_bool_fn, vec![self.ctx, value]),
             _ => {
-                let bits = self.to_word(value);
+                let bits = self.as_word(value);
                 let info = self.info_of(&arg.ty);
                 let ptr = self.unit.ptr;
                 let id = self.unit.helper("kachel_jit_print_word", &[ptr, ptr, types::I64], None);
@@ -717,7 +766,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     }
 
     /// The word of a machine value: a float as its bits, a bool widened to 0 or 1.
-    fn to_word(&mut self, value: Value) -> Value {
+    fn as_word(&mut self, value: Value) -> Value {
         match self.b.func.dfg.value_type(value) {
             t if t == types::F64 => self.b.ins().bitcast(types::I64, MemFlagsData::new(), value),
             t if t == types::I8 => self.b.ins().uextend(types::I64, value),
@@ -1011,6 +1060,23 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                     }
                     return Ok(Out::Diverged);
                 }
+                Stmt::Assign { slot, value } => match self.expr(value)? {
+                    Out::Value(v) => self.assign_slot(*slot, value, v)?,
+                    Out::Unit => {}
+                    Out::Diverged => return Ok(Out::Diverged),
+                },
+                Stmt::Break => {
+                    let &(_, exit) = self.loops.last().expect("sema checks that break is in a loop");
+                    self.release_pending();
+                    self.b.ins().jump(exit, &[]);
+                    return Ok(Out::Diverged);
+                }
+                Stmt::Continue => {
+                    let &(header, _) = self.loops.last().expect("sema checks that continue is in a loop");
+                    self.release_pending();
+                    self.b.ins().jump(header, &[]);
+                    return Ok(Out::Diverged);
+                }
                 other => return Err(self.unsupported(&describe_stmt(other), span)),
             }
         }
@@ -1088,7 +1154,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         ));
         let ptr = self.unit.ptr;
         for (i, value) in values.iter().enumerate() {
-            let word = self.to_word(*value);
+            let word = self.as_word(*value);
             self.b.ins().stack_store(ptr, word, args_slot, (8 * i) as i32);
         }
         let ret_slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));

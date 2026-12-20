@@ -796,6 +796,110 @@ mod tests {
         assert_eq!(delta, 0, "the compiled program leaves objects alive");
     }
 
+    fn assign(slot: usize, value: Expr) -> Stmt {
+        Stmt::Assign { slot, value }
+    }
+
+    fn while_loop(cond: Expr, body: Expr) -> Expr {
+        expr(
+            Ty::Unit,
+            ExprKind::While {
+                cond: Box::new(cond),
+                body: Box::new(body),
+            },
+        )
+    }
+
+    fn if_then(cond: Expr, then: Expr) -> Expr {
+        let els = expr(Ty::Unit, ExprKind::Unit);
+        expr(
+            Ty::Unit,
+            ExprKind::If {
+                cond: Box::new(cond),
+                then: Box::new(then),
+                els: Box::new(els),
+            },
+        )
+    }
+
+    #[test]
+    fn while_with_var_break_and_continue_agrees_with_the_interpreter() {
+        // var i = 0; var sum = 0; while i < 10 { i = i + 1; if i % 2 == 0 { continue }; if i > 7 { break }; sum = sum + i }
+        // print(sum), print(i)
+        let i = || local(0, Ty::Int);
+        let sum = || local(1, Ty::Int);
+        let body = block(
+            vec![
+                assign(0, binary(BinOp::Add, Ty::Int, i(), int(1))),
+                Stmt::Expr(if_then(
+                    binary(BinOp::Eq, Ty::Bool, binary(BinOp::Rem, Ty::Int, i(), int(2)), int(0)),
+                    block(vec![Stmt::Continue], None),
+                )),
+                Stmt::Expr(if_then(
+                    binary(BinOp::Gt, Ty::Bool, i(), int(7)),
+                    block(vec![Stmt::Break], None),
+                )),
+                assign(1, binary(BinOp::Add, Ty::Int, sum(), i())),
+            ],
+            None,
+        );
+        let main = block(
+            vec![
+                Stmt::Let { slot: 0, value: int(0) },
+                Stmt::Let { slot: 1, value: int(0) },
+                Stmt::Expr(while_loop(binary(BinOp::Lt, Ty::Bool, i(), int(10)), body)),
+                Stmt::Expr(print(sum())),
+                Stmt::Expr(print(i())),
+            ],
+            None,
+        );
+        let main = Function { slots: 2, ..function("main", 0, Ty::Unit, main) };
+        let out = agree(&program(vec![main], 0));
+        assert_eq!(out.as_deref(), Ok("16\n9\n"));
+    }
+
+    #[test]
+    fn a_float_loop_and_a_loop_that_reassigns_strings_agree_and_release_every_string() {
+        // var f = 1.0; var steps = 0; while f < 100.0 { f = f * 3.0; steps = steps + 1 }; print(f), print(steps)
+        // var s = "a"; var n = 0; while n < 4 { s = s .. "b"; n = n + 1 }; print(s)
+        let body = block(
+            vec![
+                assign(0, binary(BinOp::Mul, Ty::Float, local(0, Ty::Float), float(3.0))),
+                assign(1, binary(BinOp::Add, Ty::Int, local(1, Ty::Int), int(1))),
+            ],
+            None,
+        );
+        let text_loop = block(
+            vec![
+                assign(2, concat(local(2, Ty::Str), text("b"))),
+                assign(3, binary(BinOp::Add, Ty::Int, local(3, Ty::Int), int(1))),
+            ],
+            None,
+        );
+        let main = block(
+            vec![
+                Stmt::Let { slot: 0, value: float(1.0) },
+                Stmt::Let { slot: 1, value: int(0) },
+                Stmt::Expr(while_loop(binary(BinOp::Lt, Ty::Bool, local(0, Ty::Float), float(100.0)), body)),
+                Stmt::Expr(print(local(0, Ty::Float))),
+                Stmt::Expr(print(local(1, Ty::Int))),
+                Stmt::Let { slot: 2, value: text("a") },
+                Stmt::Let { slot: 3, value: int(0) },
+                Stmt::Expr(while_loop(binary(BinOp::Lt, Ty::Bool, local(3, Ty::Int), int(4)), text_loop)),
+                Stmt::Expr(print(local(2, Ty::Str))),
+            ],
+            None,
+        );
+        let main = Function { slots: 4, ..function("main", 0, Ty::Unit, main) };
+        let program = program(vec![main], 0);
+        let expected = "243.0\n5\nabbbb\n";
+        assert_eq!(agree(&program).as_deref(), Ok(expected));
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert_eq!(outcome.as_deref(), Ok(expected));
+        assert_eq!(live_in_run, 0, "the loop leaves objects alive");
+        assert_eq!(delta, 0, "the compiled program leaves objects alive");
+    }
+
     #[test]
     fn min_and_max_agree_with_the_interpreter() {
         // print(min(3, 5)), print(max(3, 5)), print(min(nan, 1.0)), print(max(1.0, nan)), print(min(-0.0, 0.0)),
