@@ -202,10 +202,10 @@ fn globals_of_dynamic(program: &Program, dynamic: &BTreeSet<FnId>) -> BTreeSet<u
                 }
                 ExprKind::Function(callee)
                 | ExprKind::Lambda { func: callee, .. }
-                | ExprKind::InterpCall { function: callee, .. } => {
-                    if seen.insert(*callee) {
-                        todo.push(*callee);
-                    }
+                | ExprKind::InterpCall { function: callee, .. }
+                    if seen.insert(*callee) =>
+                {
+                    todo.push(*callee);
                 }
                 _ => {}
             }
