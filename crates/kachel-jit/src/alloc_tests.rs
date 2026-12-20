@@ -117,10 +117,9 @@ fn a_loop_of_record_updates_computes_the_last_value() {
     assert_eq!(out, "1000\n");
 }
 
-/// (c) A loop of 1000 `{p with x = ...}` on a boxed record. Expected by 67-B: no allocation per iteration (the unshared
-/// record is updated in place). Today every iteration allocates one object, so this test is ignored until 67-B.
+/// (c) A loop of 1000 `{p with x = ...}` on a boxed record. The unshared record is updated in place (ADR 0054, point 5),
+/// so no iteration allocates.
 #[test]
-#[ignore = "67-B: reuse"]
 fn a_loop_of_record_updates_on_an_unshared_record_allocates_nothing() {
     const N: usize = 1000;
     let (_, allocated_without) = output_and_allocations("record_loop_none", &record_update_program(0));

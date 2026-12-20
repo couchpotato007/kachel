@@ -343,3 +343,26 @@ end
     let out = run_source("moves", source).expect("the program does not panic");
     assert_eq!(out, "abab\nx\nxy\nxyy\nxyyy\nu\nu\n");
 }
+
+#[test]
+fn record_updates_in_place_replace_the_old_fields_and_copy_a_shared_record() {
+    // Each update of the unshared record replaces the string field `a`, which reads the record first: the old string is
+    // released, and the record is kept. After `q = p` the record is shared, so the update copies it and `q` keeps `b`.
+    let source = "\
+pub fn main()
+  var p = {a = \"one\", b = \"two\"}
+  var i = 0
+  while i < 3 do
+    p = {p with a = \"{p.a}{i}\"}
+    i = i + 1
+  end
+  let q = p
+  p = {p with b = \"shared\"}
+  print(p.a)
+  print(p.b)
+  print(q.b)
+end
+";
+    let out = run_source("record_in_place", source).expect("the program does not panic");
+    assert_eq!(out, "one012\nshared\ntwo\n");
+}

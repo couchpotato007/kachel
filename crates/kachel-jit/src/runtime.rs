@@ -428,6 +428,23 @@ pub(crate) extern "C" fn kachel_jit_boxed_new(ctx: *mut u8, site: u32, words: *c
     kachel_rt::boxed_new(parts, words)
 }
 
+/// Whether the boxed object `p` is unshared, so that a record update of it may write in place (ADR 0054, point 5).
+pub(crate) extern "C" fn kachel_jit_is_unique(p: u64) -> u8 {
+    // SAFETY: the code passes the base of a record update, a live boxed object whose reference it owns.
+    u8::from(unsafe { kachel_rt::is_unique(p) })
+}
+
+/// Overwrites the `count` words at `words` in the body of the boxed object `p`, from item word `at` on. The code
+/// released the words that are replaced and moved the new ones in (`kachel_rt::boxed_set`).
+pub(crate) extern "C" fn kachel_jit_boxed_set(p: u64, at: u32, words: *const u64, count: u32) {
+    // SAFETY: `p` is the unshared boxed object of an in-place record update, and the code stored the `count` words in a
+    // stack slot for this call.
+    unsafe {
+        let words = words_of(words, count as usize);
+        kachel_rt::boxed_set(p, at as usize, words);
+    }
+}
+
 /// `json.decode` of site `site` on the text `text` (a string word the code keeps; the helper only reads it): the
 /// `Result` the call gives, as the interpreter builds it (`kachel_ir::decode_with`). Returns the result, owned by the
 /// caller. A decode error is an `Err` value, not a panic.

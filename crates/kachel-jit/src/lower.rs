@@ -382,6 +382,8 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_order", runtime::kachel_jit_order as *const u8);
         builder.symbol("kachel_jit_closure_new", runtime::kachel_jit_closure_new as *const u8);
         builder.symbol("kachel_jit_boxed_new", runtime::kachel_jit_boxed_new as *const u8);
+        builder.symbol("kachel_jit_is_unique", runtime::kachel_jit_is_unique as *const u8);
+        builder.symbol("kachel_jit_boxed_set", runtime::kachel_jit_boxed_set as *const u8);
         builder.symbol("kachel_jit_json_decode", runtime::kachel_jit_json_decode as *const u8);
         builder.symbol("kachel_jit_variant_new", runtime::kachel_jit_variant_new as *const u8);
         builder.symbol("kachel_jit_equal_words", runtime::kachel_jit_equal_words as *const u8);
@@ -3174,20 +3176,88 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         };
         self.pending.truncate(mark);
         let old = self.fields_of(&base.ty, &base_words)?;
+        // A boxed base that the expression owns (a move of a local, or a temporary) is updated in place when no other
+        // reference to it exists (ADR 0054, point 5). A base that is still held elsewhere is copied, as is an unboxed one.
+        let owned_base = match base.kind {
+            ExprKind::Local(_) => self.plan.read(base) == Read::Move,
+            _ => true,
+        };
+        if !owned_base || !is_boxed(&base.ty, &self.file, &self.span)? {
+            let words = self.copy_record(&e.span, &e.ty, &base.ty, &base_words, &old, updated)?;
+            return Ok(Out::Value(words));
+        }
+        let object = base_words[0];
+        let ptr = self.unit.ptr;
+        let is_unique = self.unit.helper("kachel_jit_is_unique", &[types::I64], Some(types::I8));
+        let is_unique = self.unit.module.declare_func_in_func(is_unique, self.b.func);
+        let inst = self.b.ins().call(is_unique, &[object]);
+        let unique = self.b.inst_results(inst)[0];
+        let in_place = self.b.create_block();
+        let copy = self.b.create_block();
+        let merge = self.b.create_block();
+        self.b.append_block_param(merge, types::I64);
+        self.b.ins().brif(unique, in_place, &[], copy, &[]);
+
+        // In place: the replaced fields' words are released, and the new ones are stored into the object, which is kept.
+        self.b.switch_to_block(in_place);
+        self.b.seal_block(in_place);
+        let mut starts = Vec::with_capacity(old.len());
+        let mut at = 0;
+        for item in item_types(&base.ty) {
+            starts.push(at);
+            at += leaves(&item, &self.file, &self.span)?.len();
+        }
+        let set = self.unit.helper("kachel_jit_boxed_set", &[ptr, types::I64, ptr, types::I32], None);
+        let set = self.unit.module.declare_func_in_func(set, self.b.func);
+        let item_tys = item_types(&base.ty);
+        for (index, words) in &updated {
+            self.release_values(&item_tys[*index], &old[*index]);
+            if words.is_empty() {
+                continue;
+            }
+            let stored = self.words_slot(words);
+            let count = self.b.ins().iconst(types::I32, words.len() as i64);
+            let first = self.b.ins().iconst(types::I64, starts[*index] as i64);
+            self.b.ins().call(set, &[object, first, stored, count]);
+        }
+        self.b.ins().jump(merge, &[BlockArg::Value(object)]);
+
+        // Copied: the unchanged fields are retained for the copy, and the base is released.
+        self.b.switch_to_block(copy);
+        self.b.seal_block(copy);
+        let words = self.copy_record(&e.span, &e.ty, &base.ty, &base_words, &old, updated)?;
+        self.b.ins().jump(merge, &[BlockArg::Value(words[0])]);
+
+        self.b.switch_to_block(merge);
+        self.b.seal_block(merge);
+        Ok(Out::Value(vec![self.b.block_params(merge)[0]]))
+    }
+
+    /// The copy of a record `base_words` (of type `base_ty`, with the words `old` of its items) with the fields `updated`
+    /// replaced: the unchanged items are retained for the copy, the base is released, and the new record's words are
+    /// returned (ADR 0054: the copy path of `update`).
+    fn copy_record(
+        &mut self,
+        span: &Span,
+        ty: &Ty,
+        base_ty: &Ty,
+        base_words: &[Value],
+        old: &[Vec<Value>],
+        mut updated: Vec<(usize, Vec<Value>)>,
+    ) -> Result<Vec<Value>, JitError> {
         let mut parts = Vec::with_capacity(old.len());
-        for (index, ty) in item_types(&base.ty).iter().enumerate() {
+        for (index, item) in item_types(base_ty).iter().enumerate() {
             match updated.iter().position(|(at, _)| *at == index) {
                 Some(at) => parts.push(std::mem::take(&mut updated[at].1)),
                 None => {
                     let kept = old[index].clone();
-                    self.retain_values(ty, &kept);
+                    self.retain_values(item, &kept);
                     parts.push(kept);
                 }
             }
         }
-        self.release_values(&base.ty, &base_words);
-        let words = self.aggregate(&e.span, &e.ty, parts)?;
-        Ok(Out::Value(words))
+        self.release_values(base_ty, base_words);
+        self.aggregate(span, ty, parts)
     }
 
     /// The field or item `index` of `base`: its words are retained (a new reference), and the base is released.
