@@ -42,3 +42,15 @@ fn mutual_tail_recursion_of_depth_one_million_runs_on_both_backends() {
     assert_eq!(run_on("interp", "parity", PARITY), "true\nfalse\n");
     assert_eq!(run_on("jit", "parity", PARITY), "true\nfalse\n");
 }
+
+/// Mutual recursion where `odd` passes a local it owns (a string made in its frame) to `even`: `even`'s parameter is owned
+/// by the component (ADR 0054, point 4), so the tail calls stay tail calls at depth 10 000 000 (no call that keeps a
+/// frame). `odd` does not read its own parameter, so nothing else makes `even`'s parameter owned.
+const OWNED_PARITY: &str = "fn even(n: int, s: string): int\n  if n == 0 then 1 else odd(n - 1, s) end\nend\n\nfn odd(n: int, s: string): int\n  let t = \"x\"\n  if n == 0 then 0 else even(n - 1, t) end\nend\n\npub fn main()\n  print(even(10000000, \"x\"))\n  print(odd(10000000, \"x\"))\nend\n";
+
+#[test]
+#[ignore = "large: run with --release -- --ignored"]
+fn mutual_tail_recursion_with_an_owned_argument_of_depth_ten_million_runs_on_both_backends() {
+    assert_eq!(run_on("interp", "owned_parity", OWNED_PARITY), "1\n0\n");
+    assert_eq!(run_on("jit", "owned_parity", OWNED_PARITY), "1\n0\n");
+}

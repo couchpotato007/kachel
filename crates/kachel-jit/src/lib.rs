@@ -68,12 +68,16 @@ pub struct LowInstance {
     pub function: String,
     /// The name of the instance, with its type arguments.
     pub name: String,
-    /// The slots of the parameters: the frame owns them.
+    /// The slots of the parameters, in order.
     pub params: Vec<usize>,
+    /// The parameters the function borrows (a subset of `params`): the caller keeps their references (ADR 0054, point 4).
+    /// The other parameters are owned, uncounted ones included.
+    pub borrowed: Vec<usize>,
     /// The slots the frame owns, released when the function leaves.
     pub drops: Vec<usize>,
-    /// The body with the reference counts: `dup sN` or `move sN` at each read of a local, `reuse` at a record update
-    /// whose base is reused when unshared, `tail` at a tail call.
+    /// The body with the reference counts: `dup sN`, `move sN` or `borrow sN` at each read of a local, `reuse` at a record
+    /// update whose base is reused when unshared, `tail` at a tail call, and `tail call` at a tail call that the lowering
+    /// makes an ordinary call (it passes a borrowed parameter a value the frame releases).
     pub body: Vec<String>,
 }
 
@@ -81,11 +85,15 @@ pub struct LowInstance {
 /// compiled or run: the plan of each instance is computed from its body (`rc::RcPlan`).
 pub fn dump_low(mono: &MonoProgram) -> Vec<LowInstance> {
     use kachel_ir::{Expr, ExprKind};
+    let sigs = lower::borrow_table(mono);
     mono.instances
         .iter()
-        .map(|instance| {
+        .enumerate()
+        .map(|(index, instance)| {
             let func = &instance.func;
-            let plan = rc::RcPlan::for_body(&func.body, func.slots, func.params, &func.captures);
+            let borrowed_params = &sigs[index];
+            let plan = rc::RcPlan::for_body_with(&func.body, func.slots, func.params, &func.captures, borrowed_params, &sigs);
+            let is_borrowed_param = |slot: usize| slot < func.params && borrowed_params.get(slot) == Some(&true);
             let note = |e: &Expr| -> Option<String> {
                 match &e.kind {
                     ExprKind::Local(slot) => Some(match plan.read(e) {
@@ -93,7 +101,21 @@ pub fn dump_low(mono: &MonoProgram) -> Vec<LowInstance> {
                         rc::Read::Move => format!("move s{slot}"),
                         rc::Read::Borrow => format!("borrow s{slot}"),
                     }),
-                    ExprKind::Call { tail: true, .. } => Some("tail".to_string()),
+                    // A tail call of a Kachel function whose borrowed parameter gets a value the frame releases is an
+                    // ordinary call (`lower::direct_call`); any other is a jump.
+                    ExprKind::Call { callee, args, tail: true } => {
+                        let fallback = match callee.kind {
+                            ExprKind::Instance(callee) if !mono.instances[callee].func.file.is_empty() => {
+                                args.iter().enumerate().any(|(i, arg)| {
+                                    let borrowed = sigs[callee].get(i) == Some(&true);
+                                    let kept = matches!(arg.kind, ExprKind::Local(slot) if is_borrowed_param(slot) && plan.read(arg) == rc::Read::Borrow);
+                                    borrowed && !kept
+                                })
+                            }
+                            _ => false,
+                        };
+                        Some(if fallback { "tail call" } else { "tail" }.to_string())
+                    }
                     ExprKind::RecordUpdate { base, .. } => {
                         let owned_base = match base.kind {
                             ExprKind::Local(_) => plan.read(base) == rc::Read::Move,
@@ -109,6 +131,7 @@ pub fn dump_low(mono: &MonoProgram) -> Vec<LowInstance> {
                 function: func.name.clone(),
                 name: instance.name.clone(),
                 params: (0..func.params).collect(),
+                borrowed: (0..func.params).filter(|slot| borrowed_params.get(*slot) == Some(&true)).collect(),
                 drops: plan.owned_slots().to_vec(),
                 body: kachel_ir::body_lines_with(&func.body, &note),
             }

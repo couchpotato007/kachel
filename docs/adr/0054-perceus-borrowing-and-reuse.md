@@ -74,3 +74,50 @@ are emitted while mono IR is lowered to Cranelift IR.
   - The dump marks reads of uncounted values too (`int`), where a move has no effect. The array argument of an
     in-place `xs = append(xs, v)` is shown as a read, though the lowering does not read it (it is used in place).
   - The `dump` lists the instances of the mono program, not the subset the JIT compiles (the same as `--stage=mono`).
+
+## 67-C (implemented)
+- **Borrowed reads (point 1).** `rc::Read::Borrow`: a local that its consumer only looks at is read without a retain, and
+  the consumer does not release it. Consumers: the base of a field, tuple item or index; both operands of a comparison
+  (numeric, string, structural); the arguments of a native and of a built-in that runs on words; the arguments of a call
+  to a borrowed parameter; a local match scrutinee. The lowering asks `borrowed` (lower.rs) for these operands; an operand
+  the plan does not borrow is evaluated as an owned value and released by the consumer. A borrowed slot stays live
+  through its whole consumer; a borrowed operand duplicates when a sibling operand assigns its slot. A match scrutinee is
+  borrowed when no arm or guard assigns its slot, and the arms keep the slot live, so an arm that reads it duplicates.
+- **Parameter inference (point 2).** `rc::borrow_signatures` works per strongly connected component of the call graph
+  (`keys::strongly_connected_components`), callees first. Each component starts with all counted parameters borrowed.
+  A parameter becomes owned when a read of it is not a borrow, or the body assigns it, or a tail call of a member of
+  the component passes it a value the frame owns. The owned flags only grow. Uncounted parameters are never borrowed;
+  in the dump they are listed as `owned`. Closure entries (`<lambda>`, `<closure>`) own all their parameters (their
+  callers are closures; the name is how they are told apart in the IR).
+- **Calling convention (point 4).** A borrowed parameter is not owned by the callee (`bind_params` per parameter). A
+  direct call passes a borrowed argument without a reference; a temporary is released after the call, before the panic
+  check. The shim of an entry (Rust calls, component instances) retains only the arguments the callee owns. An item
+  wrapper (a function item used as a value) releases the arguments its item borrows, so it makes an ordinary call when the
+  item borrows one (a deviation: a chain of calls through such a value does not stay a tail call). `CachedFn` records the
+  borrow flags; a debug assertion checks them against the table when cached code is called. The borrow table derives
+  from the bodies and the callees, as the instance keys do, so the keys stay valid.
+- **Tail calls (point 3).** A tail call passes a borrowed parameter a value the frame owns (an owned local, a temporary,
+  a captured value) only when the component makes that parameter owned; within a component this is the fixpoint. Across
+  components the call is an ordinary call, then the releases, then the return of the callee's value; its depth is not
+  counted (as the interpreter's replaced frame) and the caller's frame is not added to a panic's trace (golden
+  `run/tail_borrow_trace`, both backends). A passed-on borrowed parameter stays a jump.
+- **Dump.** `params: s0 borrowed, s1 owned`; `borrow sN`; `tail call` for a tail call that is an ordinary call. The JSON
+  of `dump --stage=low` has a `borrowed` list.
+- **Tests.** rc.rs unit tests for the plan and the inference; `alloc_tests`: a loop of comparisons, a loop of calls of a
+  borrowing function, a loop that reads an element and calls a borrowing helper, all with no reference added (`retains()`,
+  new in kachel-rt); a borrowing function used as a value (leak check); goldens `run/tail_borrow_chain`,
+  `run/tail_borrow_trace`, `dump/low_borrow`, `dump/low_owned_param`, `dump/low_tail_owned`, `dump/low_tail_call`;
+  `tail_calls_large::mutual_tail_recursion_with_an_owned_argument_of_depth_ten_million`. The re-blessed goldens are
+  `dump/low_json` (the new `borrowed` field) and the comparison dumps (`dup` became `borrow`).
+- **Numbers.** `a_loop_of_calls_to_a_borrowing_function_adds_no_reference` (1 000 calls of `same(x, y)` on two string
+  locals): before, 2 000 references added; after, 0. Comparison loop (1 000 iterations of `a == b`): before 2 000; after 0.
+  The loop of 1 000 `{p with x}` updates allocates 0 objects (as 67-B).
+- **Mutation check.** Disabling the in-component constraint (`rc.rs`, `borrow_signatures`) fails the rc unit test
+  `a_tail_call_in_a_component_with_an_owned_argument_makes_the_callee_parameter_owned` and the golden
+  `dump/low_tail_owned`. It does not change any result: the lowering's fallback call keeps the program correct, so only
+  the guaranteed tail property is lost. That loss is not observable at run time with a 512 MiB program stack (the
+  fallback adds one frame per two steps, and a depth of ten million did not overflow), so the unit test and the dump
+  golden are the only detectors.
+- **Open.** Service arguments (`service_call`) are borrowed in the plan but the lowering still retains them, then releases
+  them: one extra reference per argument, no leak. Converting `service_call` removes it. Interpreter-call arguments,
+  closure calls, `print`, conversions, and `assert` arguments are owned (no borrowing).

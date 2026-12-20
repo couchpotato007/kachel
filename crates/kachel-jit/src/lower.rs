@@ -494,6 +494,8 @@ impl<'p> Unit<'p> {
             return Ok(Callee::Local(declared.id));
         }
         if let Some(code) = self.cached.get(&self.keys[fid]) {
+            // The borrow flags of cached code follow from its key, so they are the flags this compilation computes.
+            debug_assert!(code.borrowed == self.sigs[fid], "cached code of {fid} has other borrow flags than its body");
             self.deps.push(Arc::clone(&code.unit));
             return Ok(Callee::Cached(code.clone()));
         }

@@ -122,6 +122,7 @@ impl RcPlan {
     /// The plan of `body`, the body of a function with `slots` local slots, of which the first `params` are its
     /// parameters, and whose captured slots are `captures` (a lambda's; empty for a function item). Every parameter is
     /// owned, and no callee borrows (the plan of an instance with no borrowed parameters).
+    #[cfg(test)]
     pub(crate) fn for_body(body: &Expr, slots: usize, params: usize, captures: &[usize]) -> RcPlan {
         RcPlan::for_body_with(body, slots, params, captures, &[], &[])
     }

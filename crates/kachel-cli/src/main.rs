@@ -2476,11 +2476,22 @@ fn print_low(instances: Vec<kachel_jit::LowInstance>, function: Option<String>, 
             list.iter().map(|slot| format!("s{slot}{mode}")).collect::<Vec<_>>().join(", ")
         }
     };
+    // The parameters, each `borrowed` or `owned` (ADR 0054, point 4).
+    let params_text = |i: &kachel_jit::LowInstance| -> String {
+        if i.params.is_empty() {
+            return "none".to_string();
+        }
+        i.params
+            .iter()
+            .map(|slot| format!("s{slot} {}", if i.borrowed.contains(slot) { "borrowed" } else { "owned" }))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     if json {
         let entries: Vec<serde_json::Value> = kept
             .iter()
             .map(|i| {
-                serde_json::json!({"name": i.name, "params": i.params, "drops": i.drops, "body": i.body.join("\n")})
+                serde_json::json!({"name": i.name, "params": i.params, "borrowed": i.borrowed, "drops": i.drops, "body": i.body.join("\n")})
             })
             .collect();
         let value = serde_json::json!({"stage": "low", "instances": entries});
@@ -2492,7 +2503,7 @@ fn print_low(instances: Vec<kachel_jit::LowInstance>, function: Option<String>, 
                 format!(
                     "; instance {}\n; params: {}\n{}\n; exit: drop {}\n",
                     i.name,
-                    slots(&i.params, " owned"),
+                    params_text(i),
                     i.body.join("\n"),
                     slots(&i.drops, "")
                 )

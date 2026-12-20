@@ -1,0 +1,20 @@
+; instance main
+; params: none
+block : ()
+  call tail=true : () ; tail
+    builtin print : fn(bool) -> ()
+    call tail=false : bool
+      instance 1 : fn(string, string) -> bool
+      string : string
+        text "x"
+      string : string
+        text "x"
+; exit: drop none
+
+; instance same
+; params: s0 borrowed, s1 borrowed
+block : bool
+  binary Eq : bool
+    local 0 : string ; borrow s0
+    local 1 : string ; borrow s1
+; exit: drop none
