@@ -31,7 +31,7 @@ use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
 use kachel_rt::subst;
 use kachel_rt::{NativeFn, Part, TypeInfo, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, CLOSURE_FUNC, UNBOXED_WORDS, VARIANT_BODY, VARIANT_TAG};
-use kachel_ir::{builtin_signature, native_type_args, runs_on_words, Arm, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, Function, Literal, MatchPat, MonoProgram, Native, PathStep, RefusalKind, Stmt, StrPart, Ty};
+use kachel_ir::{builtin_signature, native_type_args, runs_on_words, Arm, BinOp, Builtin, Child, DecodeEnums, ElementKind, Expr, ExprKind, FnId, Function, JsonSchema, Literal, MatchPat, MonoProgram, Native, PathStep, RefusalKind, Stmt, StrPart, Ty};
 use std::collections::HashMap;
 use std::mem::offset_of;
 use std::rc::Rc;
@@ -327,6 +327,7 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_order", runtime::kachel_jit_order as *const u8);
         builder.symbol("kachel_jit_closure_new", runtime::kachel_jit_closure_new as *const u8);
         builder.symbol("kachel_jit_boxed_new", runtime::kachel_jit_boxed_new as *const u8);
+        builder.symbol("kachel_jit_json_decode", runtime::kachel_jit_json_decode as *const u8);
         builder.symbol("kachel_jit_variant_new", runtime::kachel_jit_variant_new as *const u8);
         builder.symbol("kachel_jit_equal_words", runtime::kachel_jit_equal_words as *const u8);
         builder.symbol("kachel_jit_order_words", runtime::kachel_jit_order_words as *const u8);
@@ -1162,6 +1163,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Instance(instance) => self.function_value(*instance),
             ExprKind::Builtin(builtin) => self.builtin_value(e, *builtin),
             ExprKind::Native { native, args, tys } => self.native_expr(e, *native, args, tys),
+            ExprKind::JsonDecode { schema, arg } => self.json_decode(schema, arg),
             ExprKind::Str(parts) => self.string(parts),
             ExprKind::Tuple(items) => self.tuple(e, items),
             ExprKind::Record(fields) => self.record(e, fields),
@@ -2235,6 +2237,31 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         }
     }
 
+    /// `json.decode` (ADR 0020): the `Result` of decoding the text of `arg` into the type `schema` describes. The schema
+    /// and the prelude enums go to a table of the code; the helper reads the text and builds the result (the same words as
+    /// the interpreter's `decode_with`). The text is released after the call, as the arguments of a native are.
+    fn json_decode(&mut self, schema: &JsonSchema, arg: &Expr) -> Result<Out, JitError> {
+        let mark = self.pending.len();
+        let Some(text) = self.values(arg)? else {
+            self.pending.truncate(mark);
+            return Ok(Out::Diverged);
+        };
+        self.hold(&arg.ty, &text);
+        self.pending.truncate(mark);
+        let site = self.unit.tables.json.len() as u32;
+        let enums = DecodeEnums::of(&self.unit.mono.enums);
+        self.unit.tables.json.push(runtime::JsonSite { schema: schema.clone(), enums });
+        let site_id = self.b.ins().iconst(types::I32, i64::from(site));
+        let ptr = self.unit.ptr;
+        let id = self.unit.helper("kachel_jit_json_decode", &[ptr, types::I32, types::I64], Some(types::I64));
+        let decode = self.unit.module.declare_func_in_func(id, self.b.func);
+        // The argument is a string (sema checks it): one word.
+        let inst = self.b.ins().call(decode, &[self.ctx, site_id, text[0]]);
+        let result = self.b.inst_results(inst)[0];
+        self.release_values(&arg.ty, &text);
+        Ok(Out::Value(vec![result]))
+    }
+
     /// A call of a native of the standard library (`std/math` and the float natives, `std/str`). Its signature is the one
     /// the call gives: the argument types as parameters and the type of the call as the result.
     fn native_expr(&mut self, e: &Expr, native: Native, args: &[Expr], tys: &[Ty]) -> Result<Out, JitError> {
@@ -3303,7 +3330,6 @@ fn describe(kind: &ExprKind) -> String {
         ExprKind::Variant { .. } => "an enum variant",
         ExprKind::Try { .. } => "`try`",
         ExprKind::Assert { .. } => "`assert`",
-        ExprKind::JsonDecode { .. } => "`json.decode`",
         ExprKind::Match { .. } => "`match`",
         ExprKind::Signal(_) => "a signal",
         ExprKind::NewState { .. } => "`state`",

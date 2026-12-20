@@ -218,3 +218,75 @@ end
     let functions: Vec<&str> = panic.stack.iter().map(|f| f.function.as_str()).collect();
     assert_eq!(functions, ["main"]);
 }
+
+#[test]
+fn regex_values_in_loops_release_every_object() {
+    // Each iteration compiles a pattern, so the regex objects are made and released inside the loop; the error path
+    // makes an `Err` whose message is a string.
+    let source = r#"
+import "std/re"
+import "std/result"
+
+pub fn main()
+  var hits = 0
+  var errors = 0
+  for i in range(0, 20) do
+    let single = result.unwrap(re.compile("^n\\d$"))
+    if re.is_match(single, "n{i}") then
+      hits = hits + 1
+    end
+    if result.is_err(re.compile("(")) then
+      errors = errors + 1
+    end
+  end
+  print(hits)
+  print(errors)
+  let pair = result.unwrap(re.compile("(\\w)=(\\d+)"))
+  print(re.captures(pair, "k=7"))
+  print(re.replace(pair, "a=1 b=2", "$2=$\{1}"))
+end
+"#;
+    assert_eq!(
+        run_source("regex_loop", source).expect("no panic"),
+        "10\n20\nSome([Some(\"k=7\"), Some(\"k\"), Some(\"7\")])\n1=a 2=b\n"
+    );
+}
+
+#[test]
+fn decoded_json_in_loops_releases_every_object_and_every_decode_error() {
+    // Every fifth text is invalid for the record: its decode is an `Err` (a message string), the others an `Ok` record
+    // with an array and an option. The texts and the results are released each iteration.
+    let source = r#"
+import "std/json"
+import "std/result"
+
+type Item = {id: int, tags: [string], note: Option[string]}
+
+pub fn main()
+  var ok = 0
+  var failed = 0
+  for i in range(0, 20) do
+    var text = "\{\"id\": {i}, \"tags\": [\"a\", \"b\"]}"
+    if i % 5 == 0 then
+      text = "\{\"id\": \"x\", \"tags\": []}"
+    end
+    let decoded: Result[Item, string] = json.decode(text)
+    if result.is_ok(decoded) then
+      ok = ok + 1
+    else
+      failed = failed + 1
+    end
+  end
+  print(ok)
+  print(failed)
+  let last: Result[Item, string] = json.decode("\{\"id\": 7, \"tags\": [\"z\"]}")
+  print(last)
+  let bad: Result[Item, string] = json.decode("\{\"id\": \"x\", \"tags\": []}")
+  print(bad)
+end
+"#;
+    assert_eq!(
+        run_source("json_loop", source).expect("no panic"),
+        "16\n4\nOk({id = 7, note = None, tags = [\"z\"]})\nErr(\"$.id: expected int, got string\")\n"
+    );
+}

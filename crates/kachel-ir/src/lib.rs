@@ -34,7 +34,7 @@ pub use interp::{run, Declared, ElementValue, Evaluator, Frame, Panic, Region, S
 pub use kachel_rt::Owned;
 pub use words::{element_or_region, function_of, owned_int, owned_record, owned_signal, owned_unit, signal_of, text_of, ElementOrRegion};
 pub use signal::NodeId;
-pub use json::{decode_props, decode_value, to_json_value};
+pub use json::{decode_props, decode_value, decode_with, to_json_value, DecodeEnums};
 pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
 pub use signature::{builtin_signature, native_type_args, native_type_tys, runs_on_words};
 pub use words::install_enum_defs;

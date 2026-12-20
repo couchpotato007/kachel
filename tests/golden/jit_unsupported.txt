@@ -1,7 +1,5 @@
 # Golden cases the JIT does not pass yet (M3-01). One case path relative to tests/golden/ per line.
 # A listed case that starts to match fails the golden test until its line is removed.
-run/json_decode_errors
-run/json_round_trip
 run/niri_action_missing
 run/niri_action_negative_id
 run/niri_focus_window

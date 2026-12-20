@@ -78,6 +78,14 @@ pub(crate) struct Tables {
     pub updates: Vec<UpdateSite>,
     /// The elements and the children of branches (`kachel_jit_element`, `kachel_jit_children`), by site.
     pub elements: Vec<ElementSite>,
+    /// The `json.decode` calls, by site (`kachel_jit_json_decode`): the schema of the decoded type and the prelude enums.
+    pub json: Vec<JsonSite>,
+}
+
+/// The site of a `json.decode` call: the schema of the type it expects, and the prelude enums of the program.
+pub(crate) struct JsonSite {
+    pub schema: kachel_ir::JsonSchema,
+    pub enums: kachel_ir::DecodeEnums,
 }
 
 /// The site of an element (`ExprKind::Element`) or of the children of a branch or item (`ExprKind::Children`): the kind
@@ -381,6 +389,19 @@ pub(crate) extern "C" fn kachel_jit_boxed_new(ctx: *mut u8, site: u32, words: *c
     // SAFETY: the code stored the site's words in a stack slot for this call.
     let words = unsafe { words_of(words, count) };
     kachel_rt::boxed_new(parts, words)
+}
+
+/// `json.decode` of site `site` on the text `text` (a string word the code keeps; the helper only reads it): the
+/// `Result` the call gives, as the interpreter builds it (`kachel_ir::decode_with`). Returns the result, owned by the
+/// caller. A decode error is an `Err` value, not a panic.
+pub(crate) extern "C" fn kachel_jit_json_decode(ctx: *mut u8, site: u32, text: u64) -> u64 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let site = &ctx.tables().json[site as usize];
+    // SAFETY: the code passes a string word it holds for the duration of the call: a live string object.
+    let text = unsafe { kachel_rt::str_get(text) };
+    let result = kachel_ir::decode_with(&site.enums, &site.schema, text);
+    result.into_words()[0]
 }
 
 /// Makes the closure object of site `site`: its environment is the `env` words (owned by the object: the code retained

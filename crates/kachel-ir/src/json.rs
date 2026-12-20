@@ -3,7 +3,7 @@
 //! runtime layout; the interpreter converts them at the call. The error says where the text does not fit.
 
 use crate::words;
-use crate::{Component, JsonSchema, JsonShape, Program};
+use crate::{Component, EnumDef, JsonSchema, JsonShape, Program};
 use kachel_rt::build::{record, tuple, variant};
 use kachel_rt::{array_new, map_new, str_new, type_info, MapEntry, Owned, Part};
 use kachel_sema::Ty;
@@ -23,7 +23,12 @@ pub fn to_json_value(v: &Owned) -> Json {
 /// the JSON path of the first mismatch (`$.workspaces[2].id: expected int, got string`), or the position of invalid JSON
 /// text. The words are owned; the interpreter converts them to its values.
 pub fn decode(program: &Program, schema: &JsonSchema, text: &str) -> Owned {
-    let decoder = Decoder::new(program, schema);
+    decode_with(&DecodeEnums::of(&program.enums), schema, text)
+}
+
+/// `decode` with the prelude enums given (the JIT's `json.decode` calls it with the enums of its program).
+pub fn decode_with(enums: &DecodeEnums, schema: &JsonSchema, text: &str) -> Owned {
+    let decoder = Decoder::new(enums, schema);
     let root = decoder.ty_of(&schema.root);
     let (result_id, ok, err) = decoder.result;
     let ty = Ty::Enum { id: result_id, name: "Result".to_string(), args: vec![root.clone(), Ty::Str] };
@@ -51,7 +56,7 @@ pub fn decode_props(program: &Program, component: &Component, text: &str) -> Res
     let JsonShape::Record(fields) = &schema.root else {
         unreachable!("the schema of a component's props is a record");
     };
-    let decoder = Decoder::new(program, schema);
+    let decoder = Decoder::new(&DecodeEnums::of(&program.enums), schema);
     let mut out = Vec::with_capacity(component.props.len());
     for prop in &component.props {
         let shape = fields
@@ -76,7 +81,7 @@ pub fn decode_props(program: &Program, component: &Component, text: &str) -> Res
 pub fn decode_value(program: &Program, schema: &JsonSchema, text: &str) -> Result<Owned, String> {
     words::install(program);
     let json: Json = serde_json::from_str(text).map_err(invalid_json)?;
-    let decoder = Decoder::new(program, schema);
+    let decoder = Decoder::new(&DecodeEnums::of(&program.enums), schema);
     decoder.value(&schema.root, &json, "$")
 }
 
@@ -92,17 +97,44 @@ pub(crate) fn prelude_id(program: &Program, name: &str) -> usize {
 
 /// The enum index and the tag of a variant of a prelude enum.
 pub(crate) fn prelude_variant(program: &Program, enum_name: &str, variant: &str) -> (usize, usize) {
-    let id = program
-        .enums
+    prelude_variant_in(&program.enums, enum_name, variant)
+}
+
+/// `prelude_variant` over the enum table of a program (the JIT's `MonoProgram` has the same table).
+fn prelude_variant_in(enums: &[EnumDef], enum_name: &str, variant: &str) -> (usize, usize) {
+    let id = enums
         .iter()
         .position(|d| d.prelude && d.name == enum_name)
         .expect("the prelude declares Option and Result");
-    let tag = program.enums[id]
+    let tag = enums[id]
         .variants
         .iter()
         .position(|(name, _)| name == variant)
         .expect("the prelude variant exists");
     (id, tag)
+}
+
+/// The prelude enums a `json.decode` builds its values of: `Option` (`Some`, `None`) and `Result` (`Ok`, `Err`), by
+/// their global ids and tags (ADR 0020). The interpreter takes them from the program; the JIT takes them once, at
+/// compile time, so both build the same words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeEnums {
+    option: (usize, usize, usize),
+    result: (usize, usize, usize),
+}
+
+impl DecodeEnums {
+    /// The prelude enums of the enum table `enums`.
+    pub fn of(enums: &[EnumDef]) -> Self {
+        let (option_index, some) = prelude_variant_in(enums, "Option", "Some");
+        let (_, none) = prelude_variant_in(enums, "Option", "None");
+        let (result_index, ok) = prelude_variant_in(enums, "Result", "Ok");
+        let (_, err) = prelude_variant_in(enums, "Result", "Err");
+        DecodeEnums {
+            option: (enums[option_index].id, some, none),
+            result: (enums[result_index].id, ok, err),
+        }
+    }
 }
 
 /// The props decoded by `decode_props`: each name with its value, or `None` for a default the caller computes.
@@ -136,15 +168,11 @@ struct Decoder<'a> {
 type Decoded = Result<Owned, String>;
 
 impl<'a> Decoder<'a> {
-    fn new(program: &'a Program, schema: &'a JsonSchema) -> Self {
-        let (option_index, some) = prelude_variant(program, "Option", "Some");
-        let (_, none) = prelude_variant(program, "Option", "None");
-        let (result_index, ok) = prelude_variant(program, "Result", "Ok");
-        let (_, err) = prelude_variant(program, "Result", "Err");
+    fn new(enums: &DecodeEnums, schema: &'a JsonSchema) -> Self {
         Decoder {
             schema,
-            option: (program.enums[option_index].id, some, none),
-            result: (program.enums[result_index].id, ok, err),
+            option: enums.option,
+            result: enums.result,
         }
     }
 
