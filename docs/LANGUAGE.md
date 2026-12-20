@@ -985,10 +985,17 @@ A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first s
 - A component keeps its `state` by value if its path (`Bar/Counter`, `[key]` for a `for` item), name and type are
   unchanged: the printed type and every enum the type reaches (its name, its variants and their payload types) must
   match, so an enum that gains or renames a variant resets the states that hold it. Records, arrays, maps and regexes
-  are kept. A state whose type reaches a closure, an element or a signal starts over. Errors keep the running version
-  and go to stderr.
-- `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms"}` (`ms`: the time of the
-  last reload, `null` before the first); `--no-reload` turns it off.
+  are kept. A state whose type reaches an element or a signal starts over. A closure in state is kept on the JIT
+  (`--backend=jit`): its code stays loaded while the state holds it, so the closure of the old generation keeps running
+  until the state is replaced, even when its function was edited. The interpreter starts such a state over. Errors keep
+  the running version and go to stderr.
+- The JIT keeps its compiled code across reloads: a reload compiles only the functions whose keys are new or changed
+  (`reload.status` `"compiled"`).
+- The fake clock and the fake niri (`--fake`) go on across a reload: the virtual time and the scripted events continue.
+- `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms", "compiled"}` (`ms`: the
+  time of the last reload, from the debounce to the start of the new `main`; `compiled`: the instances the last reload
+  compiled on the JIT, `null` on the interpreter and before the first reload); both are `null` before the first reload.
+  `--no-reload` turns the reload off.
 
 ## Queries (`kachel query`)
 

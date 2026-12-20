@@ -76,3 +76,37 @@ Deviations from points 3 and 4, for review:
   decoded from JSON; the layouts are asserted equal.
 - The inspector shows a value that reaches a closure or a regex as the string `<type>`: the JSON encoder stopped the
   shell on a regex state, so `tree` and `state.get` now stay safe with such a state.
+
+## 71-C (implemented)
+Points 5 to 8 are built as decided. What was built:
+- `kachel-jit`: each compilation's module is a `CodeUnit` (`unit.rs`), held by `Arc` by its cache entries, its `Compiled`,
+  the units it calls and the closures pinned to it. `Drop` frees the module (`JITModule::free_memory`). The cache drops the
+  entries whose key the new program lacks before it compiles. `JitCache::live_units()`, `Compiled::compile_session_with`.
+  `Compiled::pin_closures` and `can_adopt` answer the two hooks.
+- `kachel-rt`: `closure_pin`, `closure_pinned` and `for_each_closure` (`pin.rs`); freeing a closure drops its tokens.
+- `kachel-ir`: `Evaluator::hold_code` (default: nothing) and `Evaluator::can_adopt` (default: false when the value reaches a
+  closure); `Session` passes them on. `kachel-ui`: `carry_out` holds the code of each carried value and no longer drops
+  function types (only elements and signals are never carried); `carry_into` adopts a value only when the evaluator says so.
+- `kachel-cli`: one `JitCache` for the whole run; `reload.status` gets `"compiled"` (on the JIT, the instances the last
+  reload compiled; `null` on the interpreter and before the first reload).
+
+Deviations, for review:
+- `can_adopt` compares the first word of each global (the base layout the cache also checks), not the word count of the
+  whole globals array. The code only reads globals at their bases.
+- `pin_closures` skips a closure that is pinned already. A state that is carried through several reloads keeps one pin
+  per object, not one per reload.
+- The interpreter's `can_adopt` default is the 71-B rule (no adoption of a value that reaches a closure); the JIT answers
+  for its closures only (code unit with the current layout and no interpreter call site, which includes dependencies).
+- `"compiled"` has no first-compile value: the status is `null` before the first reload, as the ticket says. The first
+  compilation of `examples/bar` compiles 45 instances (measured once with a temporary print); the test asserts that a
+  one-line edit compiles at most 10, a constant, because the test cannot read the first count.
+- Open limit: a closure whose last reference is released while its own code runs (inside its call) would free its unit
+  under the running code. I found no path that reaches it (a closure that runs is held by its caller until the call
+  returns), but nothing in the runtime guards it.
+
+Measured (this container, `examples/bar`, one reload, `--nocapture`): the JIT reload took 64 ms (217 ms before 71-C; the
+ADR's 100 ms goal is met here, not asserted); the interpreter 18 ms (41 ms before). A comment-only edit compiles 0
+instances; a one-line edit of the bar's clock format compiles 6.
+
+Mutation check: with `closure_pin` removed from `pin_closures`, `a_pinned_closure_keeps_the_unit_of_its_code_alive_until_it_is_released`
+fails at the `live_units` assertion after `A` is dropped (2 expected, 1 found); restored and green again.
