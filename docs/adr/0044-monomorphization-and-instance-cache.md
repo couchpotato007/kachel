@@ -53,3 +53,73 @@ section) makes the mono IR and compiles it; Part B (closures and the cache) gets
   JIT to shells, and the element reference then needs an instance).
 - `json.decode` and `state` keep the schema and type text of the generic function. Their instances in generic
   functions are not recomputed. The JIT refuses both until its later tickets.
+
+## Part B: closures, function values and the instance cache
+
+Part B covers the same status as the whole ADR: proposed, decided by Claude, for review. The decisions of the ticket are
+kept as written unless a point below says "Deviation".
+
+12. **Closure objects.** A lambda value, a function item used as a value and a built-in used as a value are closure
+    objects of the ADR 0036 layout: header, the closure entry in the code word (`CLOSURE_CODE`), the instance word, the
+    environment from word `CLOSURE_ENV`. A lambda captures by value: each captured word is copied and retained when the
+    closure is made. A function item has an empty environment. A built-in used as a value gets one wrapper per concrete
+    type it is used at.
+13. **Entry and adapter.** The closure entry is a tail-convention function `(ctx, closure, params...) -> result` that
+    reads its environment from the object. The instance word holds the address of an *adapter*, a SystemV function
+    `(ctx, closure, args, ret) -> u32` that retains the closure and its counted arguments, calls the entry, stores the
+    result word and returns the context's panic flag.
+    *Deviation:* the decided design stored an index into a per-compilation instance table. The table would need an owner
+    shared with the cache, and the adapter address is what the callback needs, so the table is not built.
+    The `RtCtx::call` hook (`kachel_jit_call_hook`) runs a closure through its adapter, so natives such as `sort_by` call
+    Kachel closures. A panic in the callback stays the run's pending panic with its own stack; the call site of the native
+    adds its frame (`kachel_jit_native_panic`).
+14. **Calls through function values.** `call_indirect` on the code word, and `return_call_indirect` in tail position
+    (ADR 0042): 100 000 closure tail calls run in constant stack. *Deviation:* adapters do not count depth (E0506); the
+    depth check stays at the calling site, as for direct calls. Intrinsics are called with an ordinary call, in the
+    item wrappers too, as the interpreter does.
+15. **Ownership and leaks.** Closure objects are reference-counted (ADR 0043). Parameters are owned by the callee. A
+    closure held by a global is released when the run ends. The leak tests with closures cover a closure that captures
+    strings and is called in a loop, a closure that panics in a frame holding closures and strings, and a closure held
+    by a global. A mutation check removed the retain of a captured value and, separately, the release of the closure
+    object: each made the leak tests fail.
+16. **Instance keys.** Each instance has a 64-bit key (`std::hash::DefaultHasher`, deterministic in one build): the hash of
+    its function (name, file, parameters, types, body with spans, captures) and its type arguments, and the keys of the
+    instances it refers to. Mutually recursive instances (a strongly connected component of the reference graph, Tarjan)
+    hash all their members together, and each member's key is that hash with its position. The code is `keys.rs`.
+    *Limit:* the body text contains instance indices, so a change that adds or removes instances renumbers the later
+    ones and misses the cache for their callers. This is conservative: a miss recompiles, and a hit is always the same
+    code.
+17. **The cache.** `JitCache` keeps, per key, the address of the compiled code, its Cranelift signature and the modules
+    that own the code. A compilation declares and compiles only the instances whose key is missing. A call of a cached
+    instance goes by its absolute address: `iconst` and `call_indirect`, or `return_call_indirect` in tail position.
+    *Deviation:* the decided design named `JITBuilder::symbol_lookup_fn` and `kinst_<key>` names. The address is known
+    when the callee is compiled, so no symbol resolution is needed.
+    The panic-site, frame, closure, type-argument and literal tables are one append-only table shared by the cache and
+    all compilations, because cached code refers to their indices. The table owns the string literals, which are released
+    when the last compilation drops it. Lambdas are not cached: they are compiled with the function that creates them.
+    The roots (initializers and entries) are cached like any function; only their shims are made per compilation.
+18. **Counting.** `Compiled::compiled_instances()` counts the functions and lambdas that a compilation compiled. Shims are
+    not counted. The tests (`kachel-jit`, `cache` tests) check: an unchanged program compiles 0 instances after 4 on the
+    first compile; changing `helper` compiles `helper`, its caller `mid` and the root `main` (3), not the unrelated `other`;
+    changing only `main` compiles 1 and calls the cached callees by address.
+19. **Not wired into the CLI.** `kachel run` compiles once, so the CLI keeps no cache yet. Hot reload (M3-21) keeps one
+    `JitCache` across reloads. `dump_clif` compiles with an empty cache.
+20. **Let-polymorphic lambdas are refused.** `let pair_id = fn(x) x end`, read at `int` and at `string`: the checker closes
+    the lambda's type, so the instance made from it has `unit` parameters, and the first read at another type crashed
+    the JIT. Monomorphization now finds a `let`-bound lambda whose slot is read at another type than the lambda's, and
+    refuses the program (`RefusalKind::PolymorphicLocal`, E0017 "a local function of a polymorphic type"). The
+    interpreter runs it. Running it on the JIT needs an instance per use (a closure of the lambda made at each use with
+    that use's substitution), or the checker keeping the type variable on the lambda; neither is done. `run/local_polymorphism`
+    stays in `jit_unsupported.txt`.
+21. **Interpolated units.** `"{()}"` shows as `()` on the JIT, as on the interpreter. The JIT used to hit an `unreachable!`
+    here. `run/string_escapes` passes.
+22. **The list.** `jit_unsupported.txt` went from 101 to 92 case lines: `run/closure_capture`, `run/higher_order`,
+    `run/lambda_local_var`, `run/lambda_panic`, `run/pipe_parenthesised_call`, `run/tail_closure_deep`,
+    `run/builtin_value_words`, `run/num_default` and `run/string_escapes` pass on the JIT. The rest are blocked by records,
+    arrays, tuples, enums, `Option`, maps, standard library natives, `for` loops and shell components, and by point 20.
+
+## Known gaps after Part B
+- A closure's function word is the instance index of the compilation that made it. A cached function keeps the closures it
+  makes with the index of its original compilation. Nothing compares that word across compilations, but check it before
+  hot reload relies on it.
+- Let-polymorphic lambdas are refused rather than run (point 20).
