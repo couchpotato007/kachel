@@ -1735,8 +1735,8 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
     })
 }
 
-/// The stages `kachel dump --stage=STAGE` knows; `mono` and `low` come with M3-12 and M3-17 (E0019 until then).
-const DUMP_STAGES: &str = "clif";
+/// The stages `kachel dump --stage=STAGE` knows; `low` comes with M3-17 (E0019 until then).
+const DUMP_STAGES: &str = "clif, mono";
 
 /// `kachel dump --stage=STAGE [--function NAME] [--json] PATH` (SPEC 11.3, ADR 0041): the IR of the program at one stage.
 /// `clif` is the Cranelift IR of each function the JIT compiles from `main`, in compile order. The text is per function, a
@@ -1769,8 +1769,8 @@ fn dump_command(args: &[String]) -> ExitCode {
         files_checked: 0,
     };
     match stage.as_deref() {
-        Some("clif") => {}
-        Some(name @ ("mono" | "low")) => {
+        Some("clif" | "mono") => {}
+        Some(name @ "low") => {
             let message = format!("stage `{name}` is not available yet; the stages are: {DUMP_STAGES}");
             report.diagnostics.push(driver_error("E0019", message, path));
             print_report(&report, json);
@@ -1799,6 +1799,31 @@ fn dump_command(args: &[String]) -> ExitCode {
     if report.has_errors() {
         print_report(&report, json);
         return ExitCode::from(1);
+    }
+    if stage.as_deref() == Some("mono") {
+        // The instances hold reference-counted nodes, so they are rendered on the thread that makes them.
+        let dumped = on_big_stack(move || {
+            let program = lower(&analysis);
+            let main = program.main?;
+            let mono = kachel_ir::monomorphize(&program, &[main]);
+            Some(
+                mono.instances
+                    .iter()
+                    .map(|instance| DumpedInstance {
+                        function: instance.func.name.clone(),
+                        name: instance.name.clone(),
+                        type_args: instance.type_args.iter().map(|t| t.to_string()).collect(),
+                        body: kachel_ir::body_lines(&instance.func.body),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let Some(instances) = dumped else {
+            report.diagnostics.push(missing_main(path));
+            print_report(&report, json);
+            return ExitCode::from(1);
+        };
+        return print_mono(instances, function, path, json, &mut report);
     }
     // The JIT compiles the program on a thread with a large stack, as `run` does.
     let compiled = on_big_stack(move || {
@@ -1852,6 +1877,49 @@ fn dump_command(args: &[String]) -> ExitCode {
     } else {
         let text: Vec<String> = functions.iter().map(|f| format!("; function {}\n{}", f.name, f.clif)).collect();
         print!("{}", text.join("\n"));
+    }
+    ExitCode::SUCCESS
+}
+
+/// One instance for `kachel dump --stage=mono`: its source function, its name, its type arguments and its body as lines.
+struct DumpedInstance {
+    function: String,
+    name: String,
+    type_args: Vec<String>,
+    body: Vec<String>,
+}
+
+/// Prints the instances of `kachel dump --stage=mono` (ADR 0044), those of `--function NAME` only when it is given. The
+/// text is one block per instance, `; instance NAME` and its body, a blank line between blocks; the JSON is one line with an
+/// `instances` array whose bodies are strings of lines.
+fn print_mono(instances: Vec<DumpedInstance>, function: Option<String>, path: &str, json: bool, report: &mut Report) -> ExitCode {
+    let kept: Vec<&DumpedInstance> = match &function {
+        None => instances.iter().collect(),
+        Some(name) => instances.iter().filter(|i| &i.function == name).collect(),
+    };
+    if kept.is_empty() {
+        let mut names: Vec<&str> = Vec::new();
+        for i in &instances {
+            if !names.contains(&i.function.as_str()) {
+                names.push(&i.function);
+            }
+        }
+        let name = function.unwrap_or_default();
+        let message = format!("no compiled function named `{name}`; the compiled functions are: {}", names.join(", "));
+        report.diagnostics.push(driver_error("E0020", message, path));
+        print_report(report, json);
+        return ExitCode::from(1);
+    }
+    if json {
+        let entries: Vec<serde_json::Value> = kept
+            .iter()
+            .map(|i| serde_json::json!({"name": i.name, "type_args": i.type_args, "body": i.body.join("\n")}))
+            .collect();
+        let value = serde_json::json!({"stage": "mono", "instances": entries});
+        println!("{}", serde_json::to_string(&value).expect("the dump is JSON"));
+    } else {
+        let blocks: Vec<String> = kept.iter().map(|i| format!("; instance {}\n{}\n", i.name, i.body.join("\n"))).collect();
+        print!("{}", blocks.join("\n"));
     }
     ExitCode::SUCCESS
 }

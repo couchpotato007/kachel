@@ -514,3 +514,224 @@ fn child_exprs(c: &Child) -> Vec<&Expr> {
         Child::Each { items, key, body, .. } => vec![&**items, &**key, &**body],
     }
 }
+
+/// The body of an instance as text for `kachel dump --stage=mono` (ADR 0044): one expression or statement per line, two
+/// spaces of indentation per level, each expression as `head : type`. It is for reading, not for parsing.
+pub fn body_lines(body: &Expr) -> Vec<String> {
+    let mut out = Vec::new();
+    expr_lines(body, 0, &mut out);
+    out
+}
+
+fn line(out: &mut Vec<String>, depth: usize, text: String) {
+    out.push(format!("{}{text}", "  ".repeat(depth)));
+}
+
+fn expr_lines(e: &Expr, depth: usize, out: &mut Vec<String>) {
+    line(out, depth, format!("{} : {}", head(&e.kind), e.ty));
+    kind_lines(&e.kind, depth + 1, out);
+}
+
+/// What an expression is, without its children.
+fn head(kind: &ExprKind) -> String {
+    match kind {
+        ExprKind::Int(n) => format!("int {n}"),
+        ExprKind::Float(f) => format!("float {f:?}"),
+        ExprKind::Length(px) => format!("length {px:?}"),
+        ExprKind::Duration(ms) => format!("duration {ms}ms"),
+        ExprKind::Color(rgba) => format!("color {rgba:?}"),
+        ExprKind::Str(_) => "string".to_string(),
+        ExprKind::Bool(b) => format!("bool {b}"),
+        ExprKind::Unit => "unit".to_string(),
+        ExprKind::Local(slot) => format!("local {slot}"),
+        ExprKind::Global(global) => format!("global {global}"),
+        ExprKind::Function(function) => format!("function {function}"),
+        ExprKind::Instance(instance) => format!("instance {instance}"),
+        ExprKind::Lambda { func, captures } => format!("lambda {func} captures {captures:?}"),
+        ExprKind::LambdaInstance { instance, captures } => format!("lambda instance {instance} captures {captures:?}"),
+        ExprKind::Builtin(builtin) => format!("builtin {}", builtin.name()),
+        ExprKind::Native { native, .. } => format!("native {native:?}"),
+        ExprKind::Call { tail, .. } => format!("call tail={tail}"),
+        ExprKind::Tuple(_) => "tuple".to_string(),
+        ExprKind::Array(_) => "array".to_string(),
+        ExprKind::Index { .. } => "index".to_string(),
+        ExprKind::For { pat, .. } => format!("for {pat:?}"),
+        ExprKind::Record(fields) => format!("record {}", labels(fields.iter().map(|(l, _)| l))),
+        ExprKind::RecordUpdate { fields, .. } => format!("record update {}", labels(fields.iter().map(|(l, _)| l))),
+        ExprKind::Field { label, .. } => format!("field {label}"),
+        ExprKind::TupleItem { index, .. } => format!("tuple item {index}"),
+        ExprKind::Neg(_) => "neg".to_string(),
+        ExprKind::Not(_) => "not".to_string(),
+        ExprKind::Binary { op, .. } => format!("binary {op:?}"),
+        ExprKind::If { .. } => "if".to_string(),
+        ExprKind::While { .. } => "while".to_string(),
+        ExprKind::Block { .. } => "block".to_string(),
+        ExprKind::Variant { enum_id, tag, .. } => format!("variant enum {enum_id} tag {tag}"),
+        ExprKind::Try { ok_tag, .. } => format!("try ok_tag {ok_tag}"),
+        ExprKind::Assert { text, .. } => format!("assert {text:?}"),
+        ExprKind::JsonDecode { .. } => "json.decode".to_string(),
+        ExprKind::Match { .. } => "match".to_string(),
+        ExprKind::Element { kind, .. } => format!("element {kind:?}"),
+        ExprKind::Children(_) => "children".to_string(),
+        ExprKind::Signal(slot) => format!("signal {slot}"),
+        ExprKind::NewState { name, .. } => format!("state {name}"),
+        ExprKind::NewDerived { name, .. } => format!("derived {name}"),
+    }
+}
+
+fn labels<'a>(labels: impl Iterator<Item = &'a std::rc::Rc<str>>) -> String {
+    let names: Vec<&str> = labels.map(|l| &**l).collect();
+    format!("{{{}}}", names.join(", "))
+}
+
+/// The children of an expression, each as lines of its own, in source order.
+fn kind_lines(kind: &ExprKind, depth: usize, out: &mut Vec<String>) {
+    match kind {
+        ExprKind::Str(parts) => {
+            for part in parts {
+                match part {
+                    StrPart::Text(text) => line(out, depth, format!("text {text:?}")),
+                    StrPart::Expr(x) => expr_lines(x, depth, out),
+                }
+            }
+        }
+        ExprKind::Call { callee, args, .. } => {
+            expr_lines(callee, depth, out);
+            args.iter().for_each(|a| expr_lines(a, depth, out));
+        }
+        ExprKind::Native { args, .. } | ExprKind::Tuple(args) | ExprKind::Array(args) | ExprKind::Variant { args, .. } => {
+            args.iter().for_each(|a| expr_lines(a, depth, out));
+        }
+        ExprKind::Index { base, index } => {
+            expr_lines(base, depth, out);
+            expr_lines(index, depth, out);
+        }
+        ExprKind::For { iter, body, .. } => {
+            expr_lines(iter, depth, out);
+            expr_lines(body, depth, out);
+        }
+        ExprKind::Record(fields) => fields_lines(fields, depth, out),
+        ExprKind::RecordUpdate { base, fields } => {
+            expr_lines(base, depth, out);
+            fields_lines(fields, depth, out);
+        }
+        ExprKind::Field { base, .. } | ExprKind::TupleItem { base, .. } => expr_lines(base, depth, out),
+        ExprKind::Neg(x) | ExprKind::Not(x) => expr_lines(x, depth, out),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            expr_lines(lhs, depth, out);
+            expr_lines(rhs, depth, out);
+        }
+        ExprKind::If { cond, then, els } => {
+            expr_lines(cond, depth, out);
+            expr_lines(then, depth, out);
+            expr_lines(els, depth, out);
+        }
+        ExprKind::While { cond, body } => {
+            expr_lines(cond, depth, out);
+            expr_lines(body, depth, out);
+        }
+        ExprKind::Block { stmts, tail } => {
+            stmts.iter().for_each(|st| stmt_lines(st, depth, out));
+            if let Some(t) = tail {
+                expr_lines(t, depth, out);
+            }
+        }
+        ExprKind::Try { operand, .. } => expr_lines(operand, depth, out),
+        ExprKind::Assert { cond, .. } => expr_lines(cond, depth, out),
+        ExprKind::JsonDecode { arg, .. } => expr_lines(arg, depth, out),
+        ExprKind::Match { scrutinee, arms } => {
+            expr_lines(scrutinee, depth, out);
+            for arm in arms {
+                line(out, depth, format!("arm {:?}", arm.pat));
+                if let Some(guard) = &arm.guard {
+                    line(out, depth + 1, "guard".to_string());
+                    expr_lines(guard, depth + 2, out);
+                }
+                expr_lines(&arm.body, depth + 1, out);
+            }
+        }
+        ExprKind::Element { props, children, .. } => {
+            fields_lines(props, depth, out);
+            children.iter().for_each(|c| child_lines(c, depth, out));
+        }
+        ExprKind::Children(children) => children.iter().for_each(|c| child_lines(c, depth, out)),
+        ExprKind::NewState { value, .. } => expr_lines(value, depth, out),
+        ExprKind::NewDerived { thunk, .. } => expr_lines(thunk, depth, out),
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Length(_)
+        | ExprKind::Duration(_)
+        | ExprKind::Color(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Unit
+        | ExprKind::Local(_)
+        | ExprKind::Global(_)
+        | ExprKind::Function(_)
+        | ExprKind::Instance(_)
+        | ExprKind::Lambda { .. }
+        | ExprKind::LambdaInstance { .. }
+        | ExprKind::Builtin(_)
+        | ExprKind::Signal(_) => {}
+    }
+}
+
+fn fields_lines(fields: &[(std::rc::Rc<str>, Expr)], depth: usize, out: &mut Vec<String>) {
+    for (label, x) in fields {
+        line(out, depth, format!("{label} ="));
+        expr_lines(x, depth + 1, out);
+    }
+}
+
+fn stmt_lines(st: &Stmt, depth: usize, out: &mut Vec<String>) {
+    match st {
+        Stmt::Let { slot, value } => {
+            line(out, depth, format!("let {slot} ="));
+            expr_lines(value, depth + 1, out);
+        }
+        Stmt::Assign { slot, value } => {
+            line(out, depth, format!("set {slot} ="));
+            expr_lines(value, depth + 1, out);
+        }
+        Stmt::WriteState { slot, value, name, .. } => {
+            line(out, depth, format!("write state {slot} {name} ="));
+            expr_lines(value, depth + 1, out);
+        }
+        Stmt::Update { slot, root, path, value, .. } => {
+            line(out, depth, format!("update {slot} {path:?} : {root} ="));
+            expr_lines(value, depth + 1, out);
+        }
+        Stmt::Expr(e) => expr_lines(e, depth, out),
+        Stmt::Return(e) => {
+            line(out, depth, "return".to_string());
+            expr_lines(e, depth + 1, out);
+        }
+        Stmt::Break => line(out, depth, "break".to_string()),
+        Stmt::Continue => line(out, depth, "continue".to_string()),
+    }
+}
+
+fn child_lines(c: &Child, depth: usize, out: &mut Vec<String>) {
+    match c {
+        Child::One(e) => expr_lines(e, depth, out),
+        Child::Select { select, branches } => {
+            line(out, depth, "select".to_string());
+            expr_lines(select, depth + 1, out);
+            for (i, branch) in branches.iter().enumerate() {
+                line(out, depth, format!("branch {i}"));
+                expr_lines(branch, depth + 1, out);
+            }
+        }
+        Child::Each {
+            items,
+            key,
+            body,
+            in_place,
+            ..
+        } => {
+            line(out, depth, format!("each in_place={in_place}"));
+            expr_lines(items, depth + 1, out);
+            expr_lines(key, depth + 1, out);
+            expr_lines(body, depth + 1, out);
+        }
+    }
+}

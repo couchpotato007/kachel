@@ -362,9 +362,10 @@ Corrected: run the program with the interpreter, and file the program with the o
 E0019: unknown stage
 
 `kachel dump PATH --stage=STAGE` prints the IR of the program at one stage (ADR 0041). `--stage` is required. The stage
-`clif` exists: the Cranelift IR that the JIT makes of each function. This error means that `--stage` is missing or names
-no stage, or that it names a stage that is not available yet: `mono` and `low` come later, with the tickets M3-12 and
-M3-17. The message lists the stages that exist.
+`clif` is the Cranelift IR that the JIT makes of each function; the stage `mono` is the program after monomorphization,
+one instance per function and concrete type arguments (ADR 0044). This error means that `--stage` is missing or names
+no stage, or that it names a stage that is not available yet: `low` comes later, with the ticket M3-17. The message
+lists the stages that exist.
 
 Wrong: a stage that does not exist.
 

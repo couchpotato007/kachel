@@ -1,0 +1,1 @@
+dump --stage=mono --json --function id generic.kl
