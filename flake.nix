@@ -30,7 +30,15 @@
             pkgs.grim
             # Profiler for the JIT (ADR 0057, 83-A): `perf record` / `perf report` on `kachel run`.
             pkgs.perf
+            # Vulkan loader and tools for the wgpu renderer (ADR 0037); vulkaninfo checks the ICD below.
+            pkgs.vulkan-loader
+            pkgs.vulkan-tools
           ];
+          # wgpu dlopens libvulkan and libwayland at run time.
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.vulkan-loader pkgs.wayland pkgs.libxkbcommon ];
+          # Mesa's lavapipe, pinned by flake.lock, for headless wgpu (ADR 0037). Do NOT set VK_ICD_FILENAMES
+          # globally: the real GPU driver must stay the default; headless callers set it to this value.
+          KACHEL_LAVAPIPE_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
           # Build output goes to disk, not the RAM-backed /tmp; 2 cores, so 2 jobs.
           CARGO_BUILD_JOBS = "2";
           shellHook = ''
