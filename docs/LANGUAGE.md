@@ -52,14 +52,13 @@ true
 -7
 ```
 
-Integers are `int` (64-bit signed): `42`, `1_000`, `0xff`, `0b1010`. Operators are `+ - * / %` and unary `-`;
-`/` truncates toward zero and `%` has the sign of the dividend. Comparisons `== != < <= > >=` need two values of one
-type. `and`, `or` and `not` work on `bool` and short-circuit. `print` writes a value and a newline. `return` leaves
-the function (only inside a function).
+Integers are `int` (64-bit): `42`, `1_000`, `0xff`, `0b1010`. Operators are `+ - * / %` and unary `-`; `/` truncates
+toward zero and `%` has the sign of the dividend. Comparisons `== != < <= > >=` need values of one type. `and`, `or` and
+`not` work on `bool` and short-circuit. `print` writes a value and a newline. `return` leaves the function (in functions
+only).
 
-Integer overflow (`E0501`) and division by zero (`E0502`) panic at run time: the output so far stays on stdout, the
-panic goes to stderr with location and call stack, and the exit code is 101 (`--json`: see Option, Result, pipes,
-panics and tests).
+Integer overflow (`E0501`) and division by zero (`E0502`) panic at run time: earlier output stays on stdout, the panic
+goes to stderr with location and stack, exit code 101 (`--json`: see Option, Result, pipes, panics and tests).
 
 ## Floats and strings
 
@@ -252,8 +251,7 @@ as `fn(a, a) -> a where num a` (see Constraints).
 ## Packages
 
 A package is a directory; its `.kl` files share one namespace (no import needed between them, in any order). A single
-file given on the command line is a package of its own. `kachel check DIR` checks every package below `DIR`;
-`kachel run DIR` runs its `pub fn main()`.
+file is its own package. `kachel check DIR` checks all packages below `DIR`; `kachel run DIR` runs its `pub fn main()`.
 
 An item is `pub` (importers can use it), unmodified (the whole package can use it), or `local` (only its file; another
 file gets `E0209`). Using a non-`pub` item of another package is `E0208`; an item name used twice is `E0202`. A `---`
@@ -264,8 +262,8 @@ comment above an item is its doc comment (`query symbols` shows it).
 is the standard library; other paths are relative to the project root (the command-line directory, or the file's
 directory). An unknown path is `E0207`, an import cycle `E0205`, a name imported twice in one file `E0212`.
 
-An imported name used without its qualifier is `E0201`, a missing item is `E0210`, and an import name used as a value,
-or `.` after a local, is `E0211`:
+An unqualified import is `E0201`, a missing item is `E0210`, and an import used as a value, or `.` after a local, is
+`E0211`:
 
 ```kachel error=E0201
 import "std/math"
@@ -385,10 +383,9 @@ Rect(2.0, 3.0)
 your own package shadows a prelude variant of the same name.
 
 `match` gives the value of the first arm that matches. An arm is a pattern, an optional `if` guard and `=>` with one
-expression; patterns are `_`, a name (binds), an int, string or bool literal, a tuple, a record, or a variant with a
-sub-pattern per field (a float literal is `E0404`). All arms have one type. The match must cover every value (`E0401`,
-with a missing value such as `Rect(_, _)` in the message); infinite types need a `_` or name arm, and guarded arms
-do not count.
+expression; patterns are `_`, a name (binds), an int, string or bool literal, a tuple, a record, or a variant with
+sub-patterns (a float literal is `E0404`). All arms have one type. The match must cover every value (`E0401`, with a
+missing value such as `Rect(_, _)`); infinite types need a `_` or name arm, and guarded arms do not count.
 
 ```kachel run
 fn classify(n: int): string
@@ -581,10 +578,9 @@ touches `pub` functions; `--dry-run --json` lists the edits without writing.
 ## Arrays, ranges, maps and `for`
 
 `[a]` is an array (`[1, 2, 3]`, or `[]` whose element type comes from its use). `xs[i]` is the element at the 0-based
-index `i`; an index below 0 or at least `len(xs)` panics with `E0503`. Built-ins: `len(xs)`, `append(xs, v)` (a new
-array), and `range(a, b)`, the `Range` of ints from `a` up to, not including, `b`. Arrays compare with `==`, order
-lexicographically with `<`, are hashable when their elements are, and show as `[1, 2]`. A `Range` compares with `==` but
-is not ordered; it shows as `range(0, 3)`.
+index `i`; an index outside `0..len(xs)` panics with `E0503`. Built-ins: `len(xs)`, `append(xs, v)` (a new array), and
+`range(a, b)`: the ints `a` to `b`, excluding `b`. Arrays compare with `==`, order lexicographically with `<`, are
+hashable when their elements are, and show as `[1, 2]`. A `Range` compares with `==` only; it shows as `range(0, 3)`.
 
 `Map[k, v]` maps keys to values; keys need `hash` (a `float` key is `E0310`). Build one with `std/map`; there is no
 literal. Maps are equal when their keys and values match, in any order; they are not ordered. A map shows as
@@ -670,8 +666,7 @@ None
 ```
 
 `x |> f(a)` is `f(x, a)`; `x |> e` for other `e` is `e(x)`. `|>` binds loosest: `2 + 3 |> add(1)` is `add(2 + 3, 1)`.
-A parenthesised call is not a call here: `x |> (f(a))` is `(f(a))(x)`. A wrong piped value is reported at the value on
-the left.
+A parenthesised call is not a call: `x |> (f(a))` is `(f(a))(x)`. A wrong piped value is reported at its left side.
 
 ```kachel run
 import "std/array"
@@ -693,7 +688,15 @@ end
 
 `assert(cond)` panics with `E0504` (`assertion failed: cond`) when `cond` is false; `panic(msg)` panics with `E0505`.
 A panic stops `kachel run` with exit code 101; `--json` prints one line of JSON with code, message, location and stack.
-A call stack deeper than 20 000 frames panics with `E0506`.
+**Tail calls.** A call in tail position does not grow the stack: a function's body, a block's tail, an `if` branch, a
+`match` arm, a `return` operand or `x |> f(...)` there. Calls in loops, operands, arguments, conditions and `try` are not.
+A tail call replaces its caller's frame, which is then not in a trace. Other calls are limited to 20 000 frames (`E0506`).
+
+```kachel check
+fn down(n: int): int
+  if n == 0 then 0 else down(n - 1) end
+end
+```
 
 A `test "name" ... end` block is not a function. `kachel test [--json] [--filter TEXT] [PATH]` runs each test whose name
 contains `TEXT`, alone, with its output captured; it prints `PASS`/`FAIL name` and `N passed, M failed`, and exits 1 when
@@ -959,10 +962,8 @@ The sample shell `examples/bar` (a bar per output with workspaces and a clock) i
 ## Inspector (`kachel inspect`)
 
 A shell answers requests on a socket (SPEC 11.2, ADR 0031, ADR 0032), opened with its first surface at
-`$XDG_RUNTIME_DIR/kachel/PID.sock` or at `--inspect-socket`.
-
-A session of the sample bar (`examples/bar`) is the golden `tests/golden/inspect/sample_bar`: its `cmd` starts the
-shell, its `steps` file runs the requests one per line.
+`$XDG_RUNTIME_DIR/kachel/PID.sock` or at `--inspect-socket`. The golden `tests/golden/inspect/sample_bar` is a session of
+the sample bar (`examples/bar`): its `cmd` starts the shell, its `steps` file runs the requests one per line.
 
 - `kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]`: without a socket the only
   one in the directory is used (`E0011` if none, `E0012` if several). A value is JSON, else a string.
