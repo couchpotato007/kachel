@@ -180,7 +180,8 @@ struct EnumTable {
     /// The function of each variant with a payload, by (index of its enum, tag). A variant without a payload is
     /// a value; it has no function.
     constructors: HashMap<(usize, usize), FnId>,
-    /// The prelude's enums by name: the index in `Program::enums` and the global item id (SPEC 8).
+    /// The enums that the built-ins name, by name: the prelude's and those of `kachel/style` (SPEC 8, ADR 0033). The index
+    /// in `Program::enums` and the global item id.
     prelude: HashMap<String, (usize, usize)>,
 }
 
@@ -208,7 +209,7 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
         EnumTable { index: HashMap::new(), names: Vec::new(), constructors: HashMap::new(), prelude: HashMap::new() };
     for pkg in &analysis.packages {
         for e in &pkg.enums {
-            if pkg.name == kachel_std::PRELUDE_PATH {
+            if pkg.name == kachel_std::PRELUDE_PATH || pkg.name == kachel_std::STYLE_PATH {
                 table.prelude.insert(e.name.clone(), (program.enums.len(), e.global));
             }
             table.index.insert(e.global, program.enums.len());
@@ -1197,6 +1198,7 @@ impl<'a> Lowerer<'a> {
                     PropTy::Color => Ty::Color,
                     PropTy::Length => Ty::Length,
                     PropTy::Align => self.align_ty(),
+                    PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                 };
                 let fill = match spec.fill {
@@ -1206,6 +1208,7 @@ impl<'a> Lowerer<'a> {
                     PropFill::Length(x) => Fill::Default(ExprKind::Length(x)),
                     PropFill::Bool(b) => Fill::Default(ExprKind::Bool(b)),
                     PropFill::Align(variant) => Fill::Default(self.align_variant(variant)),
+                    PropFill::EmptyArray => Fill::Default(ExprKind::Array(Vec::new())),
                 };
                 (spec.name, ty, fill)
             })
@@ -1216,6 +1219,12 @@ impl<'a> Lowerer<'a> {
     fn align_ty(&self) -> Ty {
         let (_, global) = self.enums.prelude_enum("Align");
         Ty::Enum { id: global, name: "Align".into(), args: Vec::new() }
+    }
+
+    /// The type `Style` of `kachel/style` (ADR 0033), which the `style` property of every element has.
+    fn style_ty(&self) -> Ty {
+        let (_, global) = self.enums.prelude_enum("Style");
+        Ty::Enum { id: global, name: "Style".into(), args: Vec::new() }
     }
 
     /// A variant of the prelude's `Align`, as a value.

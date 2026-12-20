@@ -2221,6 +2221,34 @@ Corrected:
 ",
     },
     CodeInfo {
+        code: "E0514",
+        title: "a negative step of the spacing scale",
+        explain: "\
+E0514: the step of the spacing scale must be >= 0, found -1
+
+A spacing utility of `kachel/style` takes a step of the 4px scale: `s.p(2)` is 8px (ADR 0033). A step is a whole number
+of at least 0, so the call with a negative step panics, when it is made. The panic is reported like any other (exit code
+101). Use `_px` for a length that is not on the scale.
+
+Wrong: the step is negative.
+
+    import \"kachel/style\" as s
+
+    pub fn main()
+      print(s.p(-1))
+    end
+
+Corrected: use a step of 0 or more, or a free length.
+
+    import \"kachel/style\" as s
+
+    pub fn main()
+      print(s.p(1))
+      print(s.p_px(1px))
+    end
+",
+    },
+    CodeInfo {
         code: "W0002",
         title: "a service has no backend",
         explain: "\

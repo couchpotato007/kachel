@@ -27,6 +27,8 @@ pub enum PropTy {
     Length,
     Align,
     Handler,
+    /// `[Style]`: the utilities of the `style` property, a list of the type `Style` of `kachel/style` (ADR 0033).
+    Styles,
 }
 
 /// How a prop is filled in when it is left out (SPEC 10.1). A value is the default of the prop; `Align` names a variant
@@ -41,6 +43,8 @@ pub enum PropFill {
     Length(f64),
     Bool(bool),
     Align(&'static str),
+    /// The empty list (`style`).
+    EmptyArray,
 }
 
 /// One prop of a built-in element: its name, its type and how it is filled in.
@@ -52,16 +56,17 @@ pub struct PropSpec {
 }
 
 /// The props of `Text`, in declaration order.
-static TEXT_PROPS: [PropSpec; 5] = [
+static TEXT_PROPS: [PropSpec; 6] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Color(TEXT_COLOR) },
     PropSpec { name: "size", ty: PropTy::Length, fill: PropFill::Length(TEXT_SIZE) },
+    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
 ];
 
 /// The props of `Button`, in declaration order.
-static BUTTON_PROPS: [PropSpec; 11] = [
+static BUTTON_PROPS: [PropSpec; 12] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "active", ty: PropTy::Bool, fill: PropFill::Bool(false) },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
@@ -71,34 +76,38 @@ static BUTTON_PROPS: [PropSpec; 11] = [
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Length(BUTTON_PADDING) },
     PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Length(BUTTON_RADIUS) },
     PropSpec { name: "size", ty: PropTy::Length, fill: PropFill::Length(TEXT_SIZE) },
+    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
 ];
 
 /// The props of `Row`, in declaration order.
-static ROW_PROPS: [PropSpec; 5] = [
+static ROW_PROPS: [PropSpec; 6] = [
     PropSpec { name: "spacing", ty: PropTy::Length, fill: PropFill::Length(0.0) },
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Length(0.0) },
     PropSpec { name: "align", ty: PropTy::Align, fill: PropFill::Align("Center") },
+    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
 ];
 
 /// The props of `Column`, in declaration order.
-static COLUMN_PROPS: [PropSpec; 5] = [
+static COLUMN_PROPS: [PropSpec; 6] = [
     PropSpec { name: "spacing", ty: PropTy::Length, fill: PropFill::Length(0.0) },
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Length(0.0) },
     PropSpec { name: "align", ty: PropTy::Align, fill: PropFill::Align("Start") },
+    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
 ];
 
 /// The props of `Box`, in declaration order.
-static BOX_PROPS: [PropSpec; 6] = [
+static BOX_PROPS: [PropSpec; 7] = [
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Length(0.0) },
     PropSpec { name: "background", ty: PropTy::Color, fill: PropFill::Color([0, 0, 0, 0]) },
     PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Length(0.0) },
     PropSpec { name: "align", ty: PropTy::Align, fill: PropFill::Align("Start") },
+    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
 ];

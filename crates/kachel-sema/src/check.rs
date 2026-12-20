@@ -207,6 +207,8 @@ pub(crate) struct PackageIn<'a> {
     pub exports: &'a [Option<Export>],
     /// The index in `exports` of the prelude, whose enums and variants every package sees (SPEC 8).
     pub prelude: Option<usize>,
+    /// The index in `exports` of `kachel/style`, whose `Style` is the type of the `style` property (ADR 0033).
+    pub style: Option<usize>,
     /// The global id of the package's first item.
     pub base: usize,
     pub intrinsics: &'a [IntrinsicIn],
@@ -724,6 +726,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         int_lits: Vec::new(),
         own_enums: Vec::new(),
         prelude: input.prelude,
+        style: input.style,
         sigs: HashMap::from([(BOOL, vec![("false".to_string(), 0), ("true".to_string(), 0)])]),
         type_env: Vec::new(),
         aliases: Vec::new(),
@@ -1159,6 +1162,8 @@ struct Checker<'a> {
     own_enums: Vec<EnumExport>,
     /// The index in `exports` of the prelude.
     prelude: Option<usize>,
+    /// The index in `exports` of `kachel/style`.
+    style: Option<usize>,
     /// The constructors of every enum a pattern has named, by global id (for exhaustiveness).
     sigs: HashMap<usize, Sig>,
     /// The type parameters in scope while the payload of an enum is annotated: name and type variable.
@@ -1566,6 +1571,11 @@ impl<'a> Checker<'a> {
 
     fn prelude_export(&self) -> Option<&Export> {
         self.prelude.and_then(|p| self.exports[p].as_ref())
+    }
+
+    /// The export of `kachel/style`, which every package has the type `Style` of (ADR 0033).
+    fn style_export(&self) -> Option<&Export> {
+        self.style.and_then(|p| self.exports[p].as_ref())
     }
 
     /// The enum a name refers to in a type or a qualified variant: a package enum, else a prelude enum.
@@ -2520,12 +2530,15 @@ impl<'a> Checker<'a> {
                     PropTy::Color => Ty::Color,
                     PropTy::Length => Ty::Length,
                     PropTy::Align => self.align_ty(),
+                    PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                 };
                 let fill = match spec.fill {
                     Fill::Required => PropFill::Required,
                     Fill::Optional => PropFill::Optional,
-                    Fill::Color(_) | Fill::Length(_) | Fill::Bool(_) | Fill::Align(_) => PropFill::Default,
+                    Fill::Color(_) | Fill::Length(_) | Fill::Bool(_) | Fill::Align(_) | Fill::EmptyArray => {
+                        PropFill::Default
+                    }
                 };
                 (spec.name.to_string(), ty, fill)
             })
@@ -2535,6 +2548,13 @@ impl<'a> Checker<'a> {
     /// The type `Align` of the prelude (SPEC 10.1).
     fn align_ty(&self) -> Ty {
         let en = self.prelude_enum("Align").expect("the prelude declares Align");
+        Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
+    }
+
+    /// The type `Style` of `kachel/style`: one utility, the item of the `style` property (ADR 0033).
+    fn style_ty(&self) -> Ty {
+        let en = self.style_export().and_then(|s| s.enums.iter().find(|e| e.name == "Style")).cloned();
+        let en = en.expect("kachel/style declares Style");
         Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
     }
 

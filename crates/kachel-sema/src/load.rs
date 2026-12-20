@@ -273,6 +273,8 @@ pub fn load(args: &[Arg], std_roots: &[&str]) -> io::Result<Loaded> {
     let mut loader = Loader { packages: Vec::new(), by_key: HashMap::new(), unreadable: Vec::new() };
     // The prelude comes first, so that it is checked before every package that uses it (SPEC 8).
     loader.add_std(kachel_std::PRELUDE_PATH);
+    // `kachel/style` is loaded with every program too: the `style` property of an element has its type (ADR 0033).
+    loader.add_std(kachel_std::STYLE_PATH);
     let mut roots = Vec::new();
     for path in std_roots {
         roots.extend(loader.add_std(path));
