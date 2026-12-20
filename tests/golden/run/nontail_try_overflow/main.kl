@@ -1,0 +1,8 @@
+fn down(n: int): Option[int]
+  let v = try down(n + 1)
+  Some(v)
+end
+
+pub fn main()
+  print(down(0))
+end

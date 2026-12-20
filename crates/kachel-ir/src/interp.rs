@@ -88,9 +88,20 @@ pub(crate) enum Flow {
     /// `break` and `continue` unwind to the innermost loop. Sema keeps them inside a loop body.
     Break,
     Continue,
+    /// A call in tail position of a Kachel function or closure (SPEC 7): the function-call loop of `invoke` runs it in
+    /// the frame of its caller, instead of a new frame.
+    TailCall(Box<TailCall>),
     /// Boxed: a panic is rare, and the size of `Flow` is the size of every `Result` the evaluator returns, which
     /// decides how much stack one call of the program takes.
     Panic(Box<Panic>),
+}
+
+/// A call in tail position, evaluated: the callee, its arguments, its substitution and its captured values.
+pub(crate) struct TailCall {
+    func: FnId,
+    args: Vec<Owned>,
+    subst: Subst,
+    env: Vec<Owned>,
 }
 
 /// A call frame: the function, its instance (the id of `(function, σ)`, see `kachel_rt::subst::instance`) and its
@@ -626,7 +637,7 @@ impl Machine<'_> {
 fn into_panic(flow: Flow) -> Panic {
     match flow {
         Flow::Panic(p) => *p,
-        Flow::Return(_) | Flow::Break | Flow::Continue => {
+        Flow::Return(_) | Flow::TailCall(_) | Flow::Break | Flow::Continue => {
             unreachable!("a return or a jump cannot leave its function")
         }
     }
@@ -640,7 +651,8 @@ impl<'a> Machine<'a> {
     }
 
     /// Calls function `id` with the substitution `subst` of its type variables (empty for a monomorphic function); `env`
-    /// are the values a lambda captured (empty for a function of the program).
+    /// are the values a lambda captured (empty for a function of the program). The tail calls of the function run in
+    /// this call's place: a tail call replaces its caller's frame, so the stack does not grow (SPEC 7).
     pub(crate) fn invoke(
         &mut self,
         id: FnId,
@@ -653,19 +665,22 @@ impl<'a> Machine<'a> {
         if self.stack.len() >= MAX_DEPTH {
             return Err(self.overflow(call_span));
         }
-        let function = &program.functions[id];
-        let mut locals = args;
-        locals.resize(function.slots, words::owned_unit());
-        for (value, &slot) in env.iter().zip(&function.captures) {
-            locals[slot] = value.clone();
-        }
-        let instance = subst::instance(id, &subst);
-        self.stack.push(CallFrame { func: id, instance, subst });
-        let result = self.eval(&function.body, &mut locals);
-        self.stack.pop();
+        let mut function = id;
+        let mut step = self.run_frame(id, args, subst, env);
+        let result = loop {
+            match step {
+                Err(Flow::TailCall(next)) => {
+                    let TailCall { func, args, subst, env } = *next;
+                    function = func;
+                    step = self.run_frame(func, args, subst, &env);
+                }
+                other => break other,
+            }
+        };
+        let function = &program.functions[function];
         match result {
             Ok(v) | Err(Flow::Return(v)) => Ok(v),
-            Err(Flow::Break | Flow::Continue) => unreachable!("sema keeps jumps inside a loop"),
+            Err(Flow::Break | Flow::Continue | Flow::TailCall(_)) => unreachable!("sema keeps jumps inside a loop"),
             Err(Flow::Panic(mut panic)) => {
                 if let (Some(caller), Some(span)) = (self.stack.last().map(|frame| frame.func), call_span) {
                     let caller = &program.functions[caller];
@@ -685,6 +700,22 @@ impl<'a> Machine<'a> {
                 Err(Flow::Panic(panic))
             }
         }
+    }
+
+    /// Runs the body of function `id` in a new frame with `args` (and the captures `env`), and pops the frame again. The
+    /// result is the body's result: a tail call of the body comes back as `Flow::TailCall`.
+    fn run_frame(&mut self, id: FnId, args: Vec<Owned>, subst: Subst, env: &[Owned]) -> Result<Owned, Flow> {
+        let function = &self.program.functions[id];
+        let mut locals = args;
+        locals.resize(function.slots, words::owned_unit());
+        for (value, &slot) in env.iter().zip(&function.captures) {
+            locals[slot] = value.clone();
+        }
+        let instance = subst::instance(id, &subst);
+        self.stack.push(CallFrame { func: id, instance, subst });
+        let result = self.eval(&function.body, &mut locals);
+        self.stack.pop();
+        result
     }
 
     /// The call at `call_span` in the current function would exceed `MAX_DEPTH` (E0506). The current function is frame 0;
@@ -1114,7 +1145,7 @@ impl<'a> Machine<'a> {
     /// Evaluates `ExprKind::Call`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
     /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
     fn eval_call(&mut self, e: &Expr, locals: &mut Vec<Owned>) -> Result<Owned, Flow> {
-        let ExprKind::Call { callee, args, .. } = &e.kind else {
+        let ExprKind::Call { callee, args, tail } = &e.kind else {
             unreachable!("`eval_call` is called for its kind only")
         };
         // A function or a built-in named by the call is called without making its value (ADR 0036, G5).
@@ -1135,6 +1166,17 @@ impl<'a> Machine<'a> {
                 let mut values = Vec::with_capacity(args.len());
                 for a in args {
                     values.push(self.eval(a, locals)?);
+                }
+                // An intrinsic has no source location and no frame of its own to replace: it is called as an ordinary call
+                // (its panic is reported at the call, M1 ticket #13), so only the functions of the program are tail-called.
+                if *tail && !self.program.functions[func].file.is_empty() {
+                    // The caller's `invoke` runs the call in its own frame (SPEC 7).
+                    return Err(Flow::TailCall(Box::new(TailCall {
+                        func,
+                        args: values,
+                        subst,
+                        env,
+                    })));
                 }
                 self.invoke(func, values, subst, &env, Some(e.span))
             }

@@ -1,0 +1,10 @@
+fn countdown(n: int): int
+  match n
+    0 => 0
+    _ => countdown(n - 1)
+  end
+end
+
+pub fn main()
+  print(countdown(100000))
+end

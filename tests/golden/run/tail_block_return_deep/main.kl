@@ -1,0 +1,21 @@
+fn block_tail(n: int): int
+  if n == 0 then
+    0
+  else
+    let m = n - 1
+    block_tail(m)
+  end
+end
+
+fn return_down(n: int): int
+  if n == 0 then
+    return 0
+  end
+  let m = n - 1
+  return return_down(m)
+end
+
+pub fn main()
+  print(block_tail(100000))
+  print(return_down(100000))
+end

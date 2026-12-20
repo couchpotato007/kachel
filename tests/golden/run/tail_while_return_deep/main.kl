@@ -1,0 +1,10 @@
+fn in_loop(n: int): int
+  while n > 0 do
+    return in_loop(n - 1)
+  end
+  n
+end
+
+pub fn main()
+  print(in_loop(100000))
+end
