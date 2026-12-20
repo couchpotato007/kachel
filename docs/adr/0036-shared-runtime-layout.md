@@ -242,6 +242,19 @@ steps 1 and 2 are in; the evaluator still runs on `Value` (steps 3 to 5 are open
   instance table `instance(func, σ) -> id` / `instance_of(id)`. Unit-tested. The interpreter does not use them yet.
 - **Timing.** The golden suite took 9.7 s before the ticket and 10.1 s after steps 1 and 2 (release not involved).
 
-**Open (M3-08 not finished):** the evaluator on `Owned` (step 3), the removal of the native bridge, the `// M3-08:`
-points, `append_to_self` and the leak test (step 4), and the final measurement (step 5). Until then `Value` and
-`rt_conv` are used by the interpreter as in M3-07.
+- **G0 (expand-contract, `0058-step3-plan.md`).** Added `Value::Rt(Owned)` and `Machine::legacy`, which reads it into
+  the old variant at the concrete type. Every evaluation result that a site destructures goes through `eval_value`
+  (which is `legacy` of `eval`), `Stmt::Update` reads its root through `legacy`, and `rt_conv` takes `Value::Rt` in
+  `to_rt` (the words, as they are) and `infer_holes` (the type of the words). Call frames are `CallFrame { func,
+  instance, subst }`; a top-level call matches the callee's type against the caller's concrete callee type
+  (`callee_subst_in`). Nothing produces `Value::Rt` yet, so the goldens do not move.
+  Deviations: `concrete` and `legacy` are free functions over a frame (`concrete_in`, `legacy_in`) with `Machine`
+  wrappers only where used, so that the tests need no machine; `Stmt::Update` gained the root's type (`root`); the cache
+  of `concrete` waits for its first hot consumer (G1); a closure runs with an empty substitution until G5; the inner
+  levels of an update are not normalised (G0 never makes a container of `Rt` values); a signal slot is read as it is (it
+  holds a `NodeId`); `callee_subst_in` binds nothing when a type is not a function type (the hand-built IR of the
+  `kachel-jit` tests gives calls the type `unit`, sema never does).
+
+**Open (M3-08 not finished):** the evaluator on `Owned` (G1 to G5 of `0058-step3-plan.md`), the removal of the native
+bridge, the `// M3-08:` points, `append_to_self` and the leak test (G6), and the final measurement. Until then `Value`
+and `rt_conv` are used by the interpreter as in M3-07, with the words of `Value::Rt` at the boundaries.
