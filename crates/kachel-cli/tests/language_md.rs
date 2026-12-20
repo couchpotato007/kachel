@@ -25,8 +25,8 @@ fn codes_of(json: &str) -> Vec<String> {
     codes
 }
 
-// Line budget: 1000 lines (ADR 0061); the package reference is in `kachel doc`.
-const LANGUAGE_MD_LINE_BUDGET: usize = 1000;
+// Line budget: 1100 lines (ADR 0061); the package reference is in `kachel doc`.
+const LANGUAGE_MD_LINE_BUDGET: usize = 1100;
 
 #[test]
 fn language_md_stays_within_its_line_budget() {

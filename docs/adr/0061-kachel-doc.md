@@ -19,7 +19,9 @@ the API of one package at a time. `kachel query symbols` already reads the `---`
    them (`kachel run` plus `output`, as in LANGUAGE.md) run on both backends (`tests/doc_examples.rs`). Examples that
    need a `--fake` file stay in LANGUAGE.md.
 4. **LANGUAGE.md** explains the language and the concepts, and points to `kachel doc PKG` for each package. Its budget
-   is 1000 lines again, checked by `tests/language_md.rs`. This supersedes the 1200 of the ADR 0059 amendment.
+   is 1100 lines, checked by `tests/language_md.rs`; this supersedes the 1200 of the ADR 0059 amendment. Moving the
+   package lists out saved only about 40 lines (996 after #101), and the M4 style, flex, modifier and pointer sections
+   need room, so 1000 would only be reached by cutting checked examples of language rules.
 5. `kachel/style` documents its utilities, modifiers and palette as doc comments, so that `kachel doc kachel/style` is
    their reference.
 

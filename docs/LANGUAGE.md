@@ -786,6 +786,30 @@ puts its children one after another. A component that panics while built shows a
 component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in the
 std/json mapping; omitted props take their defaults.
 
+## Styles (`kachel/style`)
+
+`import "kachel/style" as s` gives typed utilities for the `style: [Style]` prop of every element (ADR 0033, ADR 0062;
+reference: `kachel doc kachel/style`). Spacing (`p px py pt pr pb pl`, `m*` likewise, `gap`) takes steps of a 4px
+scale, so `s.p(2)` is 8px; `_px` forms take a `Length` (`s.p_px(7px)`); a negative step panics (`E0514`). `s.bg(c)` and
+`s.fg(c)` set background and text color. The palette is Tailwind v3's (`s.slate_800`, `s.white`, `s.transparent`):
+ordinary `Color` values. Later utilities win; the scene JSON lists each node's `style` with `overridden` marks and its
+`computed` values. Styles are values: bundle them in `let`s and combine them with `array.concat`.
+
+```kachel run
+import "kachel/style" as s
+import "std/array"
+
+let card = [s.p(2), s.bg(s.slate_800)]
+
+pub fn main()
+  print(array.concat(card, [s.gap(1)]))
+end
+```
+
+```output
+[P(Steps(2)), Bg(#1e293b), Gap(Steps(1))]
+```
+
 ## State, derived values and bindings
 
 A component body may declare `state` and `derived` (ADR 0024). A `state` is written by a lambda of the body (an
