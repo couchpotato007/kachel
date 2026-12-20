@@ -8,8 +8,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use kachel_diag::{report_to_json, report_to_text, Report};
-use kachel_ir::Program;
-use serde_json::Value as Json;
+use kachel_ir::{Owned, Program};
 
 use crate::shell::{SurfaceDesc, SurfaceId};
 
@@ -19,15 +18,15 @@ pub const QUIET_MS: i64 = 100;
 /// The check of a project: the program if it has no errors, else the report of its diagnostics.
 pub type Check = Box<dyn FnMut() -> Result<Program, Report>>;
 
-/// A `state` that the next generation keeps (ADR 0034): the instance it belongs to (its path and component), the name
-/// and the printed type of the state, and its value in JSON.
+/// A `state` that the next generation keeps (ADR 0034, ADR 0053 point 3): the instance it belongs to (its path and
+/// component), the name of the state, the fingerprint of its type (`kachel_ir::fingerprint`), and its value.
 #[derive(Debug, Clone)]
 pub struct CarriedState {
     pub path: String,
     pub component: String,
     pub name: String,
-    pub ty: String,
-    pub value: Json,
+    pub fingerprint: String,
+    pub value: Owned,
 }
 
 /// A surface that the next generation may reuse (ADR 0034): its id in the backend, what it was opened with, and its frames.

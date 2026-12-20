@@ -226,9 +226,14 @@ fn an_edit_of_a_text_shows_in_the_next_tree(backend: &str) {
 
 /// A bar with a `Counter` (whose state line is `state`) and a text `label` below it.
 fn counter_bar(label: &str, state: &str) -> String {
+    state_bar("", state, label)
+}
+
+/// As `counter_bar`, with `top` (imports and declarations) before the components.
+fn state_bar(top: &str, state: &str, label: &str) -> String {
     bar(
         &format!(
-            "component Counter()\n  {state}\n  Text {{ text = \"counter\" }}\nend\n\n\
+            "{top}component Counter()\n  {state}\n  Text {{ text = \"counter\" }}\nend\n\n\
              component Bar()\n  Column {{\n    Counter {{}},\n    Text {{ text = \"{label}\" }},\n  }}\nend\n"
         ),
         "Bar {}",
@@ -281,6 +286,89 @@ fn a_state_is_reset_when_its_type_changes(backend: &str) {
     shell.reload_after(&counter_bar("one", "state count = \"start\""));
 
     assert_eq!(shell.state("Bar/Counter", "count"), json!("start"), "the new type starts from its initializer");
+}
+
+/// A bar whose `Matcher` has a state `matcher`, the compiled `pattern` (a `Result`), and shows whether it matches "xaax".
+fn regex_bar(pattern: &str) -> String {
+    bar(
+        &format!(
+            "import \"std/re\"\nimport \"std/result\"\n\n\
+             component Matcher()\n  state matcher = re.compile(\"{pattern}\")\n  \
+             Text {{ text = if result.unwrap_or(result.map(matcher, fn(r: Regex): bool re.is_match(r, \"xaax\") end), false) then \"match\" else \"no match\" end }}\n\
+             end\n\ncomponent Bar()\n  Matcher {{}}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+/// A regex is a value like any other: a `state` that holds one keeps it across a reload, and its initializer is not run
+/// again (ADR 0053, point 3). A regex has no JSON form, so the text shows what it matches.
+fn a_regex_in_state_survives_a_reload(backend: &str) {
+    let dir = scratch("state_regex", backend);
+    let shell = Shell::start(&dir, &regex_bar("a+"), backend);
+    assert_eq!(shell.texts(), vec!["match".to_string()], "the initializer compiled the pattern");
+
+    shell.reload_after(&regex_bar("b+"));
+
+    assert_eq!(shell.texts(), vec!["match".to_string()], "the regex is kept: the new initializer is not run");
+}
+
+/// Records and arrays are carried by value too: the values set in the old generation are the values of the new one.
+fn records_and_arrays_in_state_survive_a_reload(backend: &str) {
+    let dir = scratch("state_records", backend);
+    let state = "state point = {x = 1, y = 2}\n  state items = [1, 2]";
+    let shell = Shell::start(&dir, &state_bar("", state, "one"), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "point", "value": {"x": 5, "y": 6}}));
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "items", "value": [7, 8, 9]}));
+
+    shell.reload_after(&state_bar("", "state point = {x = 0, y = 0}\n  state items = [0]", "two"));
+
+    assert_eq!(shell.state("Bar/Counter", "point"), json!({"x": 5, "y": 6}), "the record is kept");
+    assert_eq!(shell.state("Bar/Counter", "items"), json!([7, 8, 9]), "the array is kept");
+}
+
+/// An enum value is kept while its enum is unchanged, and it is reset when a variant is added or renamed (ADR 0053,
+/// point 3: the fingerprint names the variants).
+fn an_enum_in_state_is_reset_when_its_variants_change(backend: &str) {
+    let dir = scratch("state_enum", backend);
+    let enum_on_off = "enum Mode\n  On\n  Off\nend\n\n";
+    let shell = Shell::start(&dir, &state_bar(enum_on_off, "state mode = On", "one"), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "mode", "value": "Off"}));
+
+    shell.reload_after(&state_bar(enum_on_off, "state mode = On", "two"));
+    assert_eq!(shell.state("Bar/Counter", "mode"), json!("Off"), "the enum is unchanged: the value is kept");
+
+    let enum_added = "enum Mode\n  On\n  Off\n  Auto\nend\n\n";
+    shell.reload_after(&state_bar(enum_added, "state mode = On", "three"));
+    assert_eq!(shell.state("Bar/Counter", "mode"), json!("On"), "a variant was added: the state starts again");
+
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "mode", "value": "Auto"}));
+    let enum_renamed = "enum Mode\n  On\n  Idle\n  Auto\nend\n\n";
+    shell.reload_after(&state_bar(enum_renamed, "state mode = On", "four"));
+    assert_eq!(shell.state("Bar/Counter", "mode"), json!("On"), "a variant was renamed: the state starts again");
+}
+
+/// A closure in state is not carried on the interpreter (ADR 0053, point 4), so the new initializer runs. The JIT resets
+/// it too in 71-B; 71-C carries it with its code.
+fn a_closure_in_state_is_reset_on_reload(backend: &str) {
+    let dir = scratch("state_closure", backend);
+    let shell = Shell::start(&dir, &closure_bar("old"), backend);
+    assert_eq!(shell.texts(), vec!["old".to_string()], "the closure is the initializer");
+
+    shell.reload_after(&closure_bar("new"));
+
+    assert_eq!(shell.texts(), vec!["new".to_string()], "the state starts again with the new closure");
+}
+
+/// A bar whose `Greeter` has a state `greet`, a closure that returns `greeting`, and shows what it returns.
+fn closure_bar(greeting: &str) -> String {
+    bar(
+        &format!(
+            "component Greeter()\n  state greet = fn(): string \"{greeting}\" end\n  Text {{ text = greet() }}\nend\n\n\
+             component Bar()\n  Greeter {{}}\nend\n"
+        ),
+        "Bar {}",
+    )
 }
 
 fn an_edit_with_a_type_error_keeps_the_old_tree_and_reports_the_diagnostic(backend: &str) {
@@ -368,6 +456,10 @@ on_both_backends!(
     a_bar_is_reused_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_state_is_reset_when_its_type_changes,
+    a_regex_in_state_survives_a_reload,
+    records_and_arrays_in_state_survive_a_reload,
+    an_enum_in_state_is_reset_when_its_variants_change,
+    a_closure_in_state_is_reset_on_reload,
     an_edit_with_a_type_error_keeps_the_old_tree_and_reports_the_diagnostic,
     virtual_time_goes_on_across_a_reload,
     a_reload_of_one_file_of_the_example_bar_is_fast,

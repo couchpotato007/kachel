@@ -101,6 +101,7 @@ pub fn install_enum_defs(enums: &[EnumDef]) {
         .iter()
         .map(|e| rt::EnumTypes {
             id: e.id,
+            name: e.name.clone(),
             params: e.params.clone(),
             variants: e.variants.iter().map(|(_, payload)| payload.clone()).collect(),
         })

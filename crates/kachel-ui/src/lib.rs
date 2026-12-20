@@ -466,6 +466,12 @@ fn scene_value(value: &Owned) -> Json {
     if matches!(value.info().ty(), Ty::Fn(..)) {
         return Json::Bool(true);
     }
+    // A value that reaches a closure or a regex has no JSON form: it is shown by its type, not encoded (the encoder
+    // would stop the shell).
+    let reach = kachel_ir::reach(value.info().ty());
+    if reach.closure || reach.regex {
+        return Json::String(format!("<{}>", value.info().ty()));
+    }
     to_json_value(value)
 }
 

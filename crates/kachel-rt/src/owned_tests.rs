@@ -133,7 +133,7 @@ fn retype_gives_an_enum_payload_the_type_of_the_use() {
     use crate::build::variant;
     use crate::typeinfo::{install_enum_types, install_enums, EnumDecl, EnumTypes};
     install_enums(&[EnumDecl { id: 9, variants: vec![("None".to_string(), 0), ("Some".to_string(), 1)] }]);
-    install_enum_types(&[EnumTypes { id: 9, params: vec![0], variants: vec![Vec::new(), vec![Ty::Var(0)]] }]);
+    install_enum_types(&[EnumTypes { id: 9, name: "Option".to_string(), params: vec![0], variants: vec![Vec::new(), vec![Ty::Var(0)]] }]);
     let unit_array = Ty::Array(Box::new(Ty::Unit));
     let int_array_ty = Ty::Array(Box::new(Ty::Int));
     let generic = Ty::Enum { id: 9, name: "Option".to_string(), args: vec![unit_array.clone()] };

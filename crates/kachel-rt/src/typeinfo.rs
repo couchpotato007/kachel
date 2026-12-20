@@ -34,11 +34,12 @@ pub struct EnumDecl {
     pub variants: Vec<(String, usize)>,
 }
 
-/// The payload types of an enum of the program (M3-08 G6): its type parameters, and the types of each variant's payload
-/// (by tag) in those parameters. Installed with `install_enum_types`; the runtime retypes an enum value with them.
+/// The payload types of an enum of the program (M3-08 G6): its name, its type parameters, and the types of each variant's
+/// payload (by tag) in those parameters. Installed with `install_enum_types`; the runtime retypes an enum value with them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnumTypes {
     pub id: usize,
+    pub name: String,
     pub params: Vec<u32>,
     pub variants: Vec<Vec<Ty>>,
 }
@@ -48,6 +49,8 @@ struct Table {
     enums: HashMap<usize, Vec<(String, usize)>>,
     /// The payload types of the enums that have them (see `install_enum_types`), by enum id.
     enum_types: HashMap<usize, (Vec<u32>, Vec<Vec<Ty>>)>,
+    /// The names of the enums whose types are installed, by enum id (for `fingerprint`).
+    enum_names: HashMap<usize, String>,
     /// The id of the prelude's `Option`, which JSON encodes as `null` or its item (ADR 0020).
     option: Option<usize>,
     /// Keyed by the type itself (M3-08): hashing a type is cheap, formatting it is not.
@@ -64,6 +67,7 @@ pub fn install_enums(enums: &[EnumDecl]) {
         let mut t = t.borrow_mut();
         t.enums = enums.iter().map(|e| (e.id, e.variants.clone())).collect();
         t.enum_types.clear();
+        t.enum_names.clear();
         t.option = None;
         t.types.clear();
     });
@@ -75,7 +79,13 @@ pub fn install_enum_types(enums: &[EnumTypes]) {
     TABLE.with(|t| {
         let mut t = t.borrow_mut();
         t.enum_types = enums.iter().map(|e| (e.id, (e.params.clone(), e.variants.clone()))).collect();
+        t.enum_names = enums.iter().map(|e| (e.id, e.name.clone())).collect();
     });
+}
+
+/// The name of the installed enum `id`, if its types are installed (see `install_enum_types`).
+pub fn enum_name(id: usize) -> Option<String> {
+    TABLE.with(|t| t.borrow().enum_names.get(&id).cloned())
 }
 
 /// The type parameters and the payload types of the installed enum `id`, if they are installed (see `install_enum_types`).
@@ -110,6 +120,88 @@ impl Decls for Installed {
                 .is_some_and(|variants| variants.iter().any(|(_, arity)| *arity > 0))
         })
     }
+}
+
+/// What a type reaches (ADR 0053, points 3 and 4): the ids of the enums it names, through its arguments and through the
+/// payloads of those enums, and whether it reaches a closure, an element or a signal, or a regex. Uses the installed enums.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Reach {
+    pub enums: Vec<usize>,
+    pub closure: bool,
+    /// An `Element` or a `Signal`: a handle to the runtime, which a reload never keeps.
+    pub element: bool,
+    pub regex: bool,
+}
+
+impl Reach {
+    /// Whether a value of the type is carried to the next generation: it reaches no closure and no element or signal.
+    pub fn carriable(&self) -> bool {
+        !self.closure && !self.element
+    }
+}
+
+/// What `ty` reaches (see `Reach`).
+pub fn reach(ty: &Ty) -> Reach {
+    let mut out = Reach::default();
+    visit(ty, &mut out);
+    out
+}
+
+fn visit(ty: &Ty, out: &mut Reach) {
+    match ty {
+        Ty::Fn(..) => out.closure = true,
+        Ty::Element | Ty::Signal => out.element = true,
+        Ty::Regex => out.regex = true,
+        Ty::Tuple(items) => items.iter().for_each(|t| visit(t, out)),
+        Ty::Record(fields, _) => fields.iter().for_each(|(_, t)| visit(t, out)),
+        Ty::Array(item) => visit(item, out),
+        Ty::Map(k, v) => {
+            visit(k, out);
+            visit(v, out);
+        }
+        Ty::Alias { ty, .. } => visit(ty, out),
+        Ty::Enum { id, args, .. } => {
+            args.iter().for_each(|t| visit(t, out));
+            if !out.enums.contains(id) {
+                out.enums.push(*id);
+                if let Some((_, variants)) = enum_types(*id) {
+                    variants.iter().flatten().for_each(|t| visit(t, out));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The fingerprint of a state's type (ADR 0053, point 3): the printed type, then one line per enum the type reaches, with
+/// its name, its variants and the payload types of each (the lines sorted). A state is kept only if its fingerprint is
+/// unchanged, so an enum whose variants changed does not keep its values.
+pub fn fingerprint(printed: &str, ty: &Ty) -> String {
+    let mut lines: Vec<String> = reach(ty).enums.iter().map(|id| enum_line(*id)).collect();
+    lines.sort();
+    let mut out = printed.to_string();
+    for line in lines {
+        out.push('\n');
+        out.push_str(&line);
+    }
+    out
+}
+
+fn enum_line(id: usize) -> String {
+    let name = enum_name(id).unwrap_or_else(|| format!("enum #{id}"));
+    let Some((_, payloads)) = enum_types(id) else {
+        return name;
+    };
+    let variants: Vec<String> = payloads
+        .iter()
+        .enumerate()
+        .map(|(tag, payload)| {
+            let variant = enum_variants(id).and_then(|v| v.get(tag).map(|(n, _)| n.clone())).unwrap_or_default();
+            let types: Vec<String> = payload.iter().map(|t| t.to_string()).collect();
+            format!("{variant}({})", types.join(", "))
+        })
+        .collect();
+    format!("{name} = {}", variants.join(" | "))
 }
 
 /// The interned information of the concrete type `ty`, with the enums of the installed program. Panics when `ty` has no

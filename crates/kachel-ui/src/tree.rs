@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use kachel_diag::Span;
 use kachel_ir::{
-    element_or_region, owned_int, owned_record, owned_signal, owned_unit, signal_of, to_json_value, Component, ElementKind,
+    element_or_region, owned_int, owned_record, owned_signal, owned_unit, signal_of, Component, ElementKind,
     ElementOrRegion, ElementValue, JsonSchema, NodeId, Owned, Panic, Program, Region, Runtime, Session,
 };
 
@@ -926,8 +926,8 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.carried = states;
     }
 
-    /// The states of the instances of the tree, in JSON, for the next generation (ADR 0034): the states with a JSON form,
-    /// and those that no instance has taken yet.
+    /// The states of the instances of the tree, by value, for the next generation (ADR 0034, ADR 0053 points 3 and 4): the
+    /// states whose type is carriable, and those that no instance has taken yet.
     pub fn carry_out(&self) -> Vec<CarriedState> {
         let paths = self.paths();
         let mut out = Vec::new();
@@ -935,19 +935,24 @@ impl<'s, 'a> Tree<'s, 'a> {
             if !data.alive || paths[scope].is_empty() {
                 continue;
             }
-            for (name, id, derived, schema, ty) in &data.declared {
-                let (false, Some(_), Some(ty)) = (*derived, schema, ty) else {
+            for (name, id, derived, _, ty) in &data.declared {
+                let (false, Some(printed)) = (*derived, ty) else {
                     continue;
                 };
                 let Ok(value) = self.session_ref().peek(*id) else {
                     continue;
                 };
+                // 71-C: a closure is carried with its code (ADR 0053, point 7). Until then it is initialised anew, as on the
+                // interpreter (ADR 0053, point 4).
+                if !kachel_ir::reach(value.info().ty()).carriable() {
+                    continue;
+                }
                 out.push(CarriedState {
                     path: paths[scope].clone(),
                     component: data.component.clone(),
                     name: name.to_string(),
-                    ty: ty.clone(),
-                    value: to_json_value(&value),
+                    fingerprint: kachel_ir::fingerprint(printed, value.info().ty()),
+                    value,
                 });
             }
         }
@@ -956,8 +961,9 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// Gives the states the previous generation kept to the instances built from `from` on: a state is taken by the
-    /// instance at the same path, of the same component, with the same name and printed type (ADR 0034). Its value is
-    /// decoded with the new schema; a value that does not decode leaves the initializer.
+    /// instance at the same path, of the same component, with the same name and the same fingerprint of its type (ADR 0034,
+    /// ADR 0053 point 3). The words of the kept value get the type information of the new state, which is the one the
+    /// cell holds now; the layouts are equal because the fingerprints are.
     fn carry_into(&mut self, from: usize) {
         if self.carried.is_empty() {
             return;
@@ -969,20 +975,24 @@ impl<'s, 'a> Tree<'s, 'a> {
             }
             let component = self.scopes[scope].component.clone();
             let declared = self.scopes[scope].declared.clone();
-            for (name, id, derived, schema, ty) in declared {
-                let (false, Some(schema), Some(ty)) = (derived, schema, ty) else {
+            for (name, id, derived, _, ty) in declared {
+                let (false, Some(printed)) = (derived, ty) else {
                     continue;
                 };
+                let Ok(current) = self.session_ref().peek(id) else {
+                    continue;
+                };
+                let info = current.info();
+                let fingerprint = kachel_ir::fingerprint(&printed, info.ty());
                 let at = self.carried.iter().position(|c| {
-                    c.path == paths[scope] && c.component == component && c.name.as_str() == &*name && c.ty == ty
+                    c.path == paths[scope] && c.component == component && c.name.as_str() == &*name && c.fingerprint == fingerprint
                 });
                 let Some(at) = at else {
                     continue;
                 };
                 let kept = self.carried.remove(at);
-                if let Ok(value) = kachel_ir::decode_value(self.program, &schema, &kept.value.to_string()) {
-                    self.session().write(id, value);
-                }
+                assert_eq!(kept.value.layout(), info.layout(), "kachel-ui: a carried state has another layout");
+                self.session().write(id, Owned::new(kept.value.into_words(), info));
             }
         }
     }
@@ -1211,7 +1221,7 @@ fn selection(pair: &Owned) -> (usize, Owned) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kachel_ir::{Clock, Fake, Runtime};
+    use kachel_ir::{to_json_value, Clock, Fake, Runtime};
     use kachel_sema::{analyze, Arg};
 
     /// A `for` whose items change: the item with a kept key keeps its instance and its signal, and only the bindings that
