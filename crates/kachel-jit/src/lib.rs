@@ -8,6 +8,7 @@
 
 mod keys;
 mod lower;
+mod rc;
 mod runtime;
 mod unit;
 
