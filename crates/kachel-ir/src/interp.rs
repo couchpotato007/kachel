@@ -1031,7 +1031,9 @@ impl<'a> Machine<'a> {
         let Value::Str(text) = self.eval(arg, locals)? else {
             unreachable!("sema checks that json.decode takes a string")
         };
-        Ok(crate::json::decode(self.program, schema, &text))
+        // M3-07: the decoded words become the interpreter's value here, at the call.
+        let owned = crate::json::decode(self.program, schema, &text);
+        Ok(crate::rt_conv::from_rt(&owned, &e.ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}")))
     }
 
     /// Evaluates `ExprKind::Native`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1054,10 +1056,7 @@ impl<'a> Machine<'a> {
                     Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) | Native::Re(_) => {
                         unreachable!("kachel-rt runs {native:?}")
                     }
-                    Native::Json(op) => match op {
-                        kachel_std::JsonOp::Encode => Value::Str(crate::json::encode(self.program, &values[0]).into()),
-                        kachel_std::JsonOp::Decode => unreachable!("json.decode is lowered with the type its call expects"),
-                    },
+                    Native::Json(_) => unreachable!("kachel-rt runs json.encode; json.decode is lowered with its type"),
                     Native::Time(op) => self.time_op(*op, values, e.span)?,
                     Native::Proc(op) => self.proc_op(*op, values, e.span)?,
                     Native::Niri(op) => self.niri_native(*op, values, e.span)?,

@@ -1,117 +1,44 @@
-//! `std/json` at run time (M2 ticket #22, ADR 0020). `encode` works from the value alone. `decode` follows the
-//! schema the checker recorded for the call, and reports the JSON path of the first mismatch.
+//! `std/json` at run time (M2 ticket #22, ADR 0020; M3-06, ADR 0036 "Services (M3-06)"). `encode` is the native of
+//! `kachel-rt`. `decode` follows the schema the checker recorded for the call and builds the words of the result on the
+//! runtime layout; the interpreter converts them at the call. The error says where the text does not fit.
 
-use crate::interp::{Key, Value};
+use crate::interp::Value;
+use crate::rt_conv;
 use crate::{Component, JsonSchema, JsonShape, Program};
-use indexmap::IndexMap;
-use serde_json::{Map, Number, Value as Json};
+use kachel_rt::build::{record, tuple, variant};
+use kachel_rt::{array_new, map_new, str_new, type_info, MapEntry, Owned, Part};
+use kachel_sema::Ty;
+use serde_json::Value as Json;
 use std::rc::Rc;
 
-/// The compact JSON text of a value of a `serde` type (no whitespace).
-pub fn encode(program: &Program, v: &Value) -> String {
-    serde_json::to_string(&to_json(program, v)).expect("a JSON value always prints")
-}
-
-/// Whether a value is `None`: an absent record field when it is encoded.
-fn is_none(program: &Program, v: &Value) -> bool {
-    matches!(v, Value::Variant { enum_id, payload, .. } if is_prelude(program, *enum_id, "Option") && payload.is_empty())
-}
-
-fn is_prelude(program: &Program, enum_id: usize, name: &str) -> bool {
-    let def = &program.enums[enum_id];
-    def.prelude && def.name == name
-}
-
-fn to_json(program: &Program, v: &Value) -> Json {
-    match v {
-        Value::Signal(_) | Value::Region(_) => Json::Null,
-        Value::Int(n) | Value::Duration(n) | Value::Time(n) => Json::Number((*n).into()),
-        Value::Float(x) | Value::Length(x) => Number::from_f64(*x).map_or(Json::Null, Json::Number),
-        Value::Color([r, g, b, a]) => Json::String(format!("#{r:02x}{g:02x}{b:02x}{a:02x}")),
-        Value::Str(s) => Json::String(s.to_string()),
-        Value::Bool(b) => Json::Bool(*b),
-        Value::Unit => Json::Null,
-        Value::Tuple(items) => Json::Array(items.iter().map(|i| to_json(program, i)).collect()),
-        Value::Array(items) => Json::Array(items.iter().map(|i| to_json(program, i)).collect()),
-        Value::Record(fields) => {
-            let mut map = Map::new();
-            for (label, field) in fields.iter() {
-                if !is_none(program, field) {
-                    map.insert(label.to_string(), to_json(program, field));
-                }
-            }
-            Json::Object(map)
-        }
-        Value::Map(entries) => {
-            let mut map = Map::new();
-            for (key, value) in entries.iter() {
-                let Value::Str(k) = &key.0 else {
-                    unreachable!("sema allows only string keys in a serde map")
-                };
-                map.insert(k.to_string(), to_json(program, value));
-            }
-            Json::Object(map)
-        }
-        Value::Variant { enum_id, tag, payload } => {
-            // `Option`: `None` is null and `Some(x)` is `x` (ADR 0020). Other enums are externally tagged.
-            if is_prelude(program, *enum_id, "Option") {
-                return match payload.first() {
-                    Some(x) => to_json(program, x),
-                    None => Json::Null,
-                };
-            }
-            let name = program.enums[*enum_id].variants[*tag].0.clone();
-            match payload.len() {
-                0 => Json::String(name),
-                1 => tagged(name, to_json(program, &payload[0])),
-                _ => tagged(name, Json::Array(payload.iter().map(|p| to_json(program, p)).collect())),
-            }
-        }
-        Value::Function(_) | Value::Closure(_) | Value::Builtin(_) | Value::Range(..) | Value::Regex(_) => {
-            unreachable!("sema rejects functions, ranges and regexes for serde")
-        }
-        Value::Element(_) => unreachable!("sema rejects elements for serde"),
-    }
-}
-
-/// The JSON value of a value of a `serde` type, as `encode` prints it (used by the scene JSON of `kachel render`).
+/// `to_json_value` is the JSON value of a value of a `serde` type, as `encode` prints it (the scene JSON of `kachel
+/// render`). A signal or a region is `null`.
 pub fn to_json_value(program: &Program, v: &Value) -> Json {
-    to_json(program, v)
-}
-
-fn tagged(name: String, payload: Json) -> Json {
-    let mut map = Map::new();
-    map.insert(name, payload);
-    Json::Object(map)
-}
-
-/// `json.decode`: `Ok(value)`, or `Err(message)` with the JSON path of the first mismatch (`$.workspaces[2].id:
-/// expected int, got string`), or the position of invalid JSON text.
-pub fn decode(program: &Program, schema: &JsonSchema, text: &str) -> Value {
-    let result = match serde_json::from_str::<Json>(text) {
-        Ok(json) => Decoder::new(program, schema).value(&schema.root, &json, "$"),
-        Err(e) => {
-            // serde_json ends its message with the position; the position is written here in the same way.
-            let full = e.to_string();
-            let reason = full.rsplit_once(" at line").map_or(full.as_str(), |(reason, _)| reason);
-            Err(format!("$: invalid JSON at line {} column {}: {reason}", e.line(), e.column()))
-        }
-    };
-    let (enum_id, tag, payload) = match result {
-        Ok(v) => {
-            let (id, tag) = prelude_variant(program, "Result", "Ok");
-            (id, tag, v)
-        }
-        Err(message) => {
-            let (id, tag) = prelude_variant(program, "Result", "Err");
-            (id, tag, Value::Str(message.into()))
-        }
-    };
-    Value::Variant {
-        enum_id,
-        tag,
-        payload: Rc::from(vec![payload]),
+    if matches!(v, Value::Signal(_) | Value::Region(_)) {
+        return Json::Null;
     }
+    // The entry points below run outside a session (the CLI), so they install the program's enums themselves.
+    rt_conv::install(program);
+    let ty = rt_conv::fill_holes(&rt_conv::infer_holes(v, program).unwrap_or_else(unsupported));
+    let owned = rt_conv::to_rt(v, &ty, program).unwrap_or_else(unsupported);
+    kachel_rt::natives::json::to_json(&ty, owned.words())
+}
+
+/// `json.decode`: the `Result[T, string]` of decoding `text` as the type of `schema`: `Ok(value)`, or `Err(message)` with
+/// the JSON path of the first mismatch (`$.workspaces[2].id: expected int, got string`), or the position of invalid JSON
+/// text. The words are owned; the interpreter converts them to its values.
+pub fn decode(program: &Program, schema: &JsonSchema, text: &str) -> Owned {
+    let decoder = Decoder::new(program, schema);
+    let root = decoder.ty_of(&schema.root);
+    let (result_id, ok, err) = decoder.result;
+    let ty = Ty::Enum { id: result_id, name: "Result".to_string(), args: vec![root.clone(), Ty::Str] };
+    let info = type_info(&ty);
+    let parsed = serde_json::from_str::<Json>(text).map_err(invalid_json);
+    let words = match parsed.and_then(|json| decoder.value(&schema.root, &json, "$")) {
+        Ok(value) => variant(info, ok as u64, vec![part_of(&root)], &value.into_words()),
+        Err(message) => variant(info, err as u64, vec![part_of(&Ty::Str)], &[str_new(&message)]),
+    };
+    Owned::new(words, info.layout().clone())
 }
 
 /// The props of a component decoded from the JSON text of `kachel render --props` (SPEC 10.1, ADR 0020): one entry
@@ -121,11 +48,8 @@ pub fn decode_props(program: &Program, component: &Component, text: &str) -> Res
     let Some(schema) = &component.schema else {
         return Err(format!("the props of `{}` cannot be decoded from JSON", component.name));
     };
-    let json: Json = serde_json::from_str(text).map_err(|e| {
-        let full = e.to_string();
-        let reason = full.rsplit_once(" at line").map_or(full.as_str(), |(reason, _)| reason);
-        format!("$: invalid JSON at line {} column {}: {reason}", e.line(), e.column())
-    })?;
+    rt_conv::install(program);
+    let json: Json = serde_json::from_str(text).map_err(invalid_json)?;
     let Json::Object(object) = &json else {
         return Err(mismatch("$", "object", &json));
     };
@@ -141,7 +65,10 @@ pub fn decode_props(program: &Program, component: &Component, text: &str) -> Res
             .map(|(_, shape)| shape)
             .expect("the schema has every prop of the component");
         let value = match object.get(&*prop.name) {
-            Some(x) => Some(decoder.value(shape, x, &format!("$.{}", prop.name))?),
+            Some(x) => {
+                let owned = decoder.value(shape, x, &format!("$.{}", prop.name))?;
+                Some(to_value(program, &owned, &decoder.ty_of(shape)))
+            }
             None if prop.default.is_some() => None,
             None => return Err(format!("$: missing field {}", prop.name)),
         };
@@ -153,12 +80,11 @@ pub fn decode_props(program: &Program, component: &Component, text: &str) -> Res
 /// The value of a JSON text decoded into the type `schema` describes (the std/json mapping, ADR 0020). `--state` uses it
 /// for the value of a `state`. The error says where the text does not fit.
 pub fn decode_value(program: &Program, schema: &JsonSchema, text: &str) -> Result<Value, String> {
-    let json: Json = serde_json::from_str(text).map_err(|e| {
-        let full = e.to_string();
-        let reason = full.rsplit_once(" at line").map_or(full.as_str(), |(reason, _)| reason);
-        format!("$: invalid JSON at line {} column {}: {reason}", e.line(), e.column())
-    })?;
-    Decoder::new(program, schema).value(&schema.root, &json, "$")
+    rt_conv::install(program);
+    let json: Json = serde_json::from_str(text).map_err(invalid_json)?;
+    let decoder = Decoder::new(program, schema);
+    let owned = decoder.value(&schema.root, &json, "$")?;
+    Ok(to_value(program, &owned, &decoder.ty_of(&schema.root)))
 }
 
 /// The enum index and the tag of a variant of a prelude enum.
@@ -176,53 +102,120 @@ pub(crate) fn prelude_variant(program: &Program, enum_name: &str, variant: &str)
     (id, tag)
 }
 
-struct Decoder<'a> {
-    program: &'a Program,
-    schema: &'a JsonSchema,
-    /// The enum index and the tags of `Some` and `None`.
-    option: (usize, usize, usize),
-}
-
-/// A decoded value, or the message of the first mismatch.
-type Decoded = Result<Value, String>;
-
 /// The props decoded by `decode_props`: each name with its value, or `None` for a default the caller computes.
 type PropValues = Vec<(Rc<str>, Option<Value>)>;
 
+/// The message of invalid JSON text: serde_json ends its message with the position; the position is written here in the
+/// same way.
+fn invalid_json(e: serde_json::Error) -> String {
+    let full = e.to_string();
+    let reason = full.rsplit_once(" at line").map_or(full.as_str(), |(reason, _)| reason);
+    format!("$: invalid JSON at line {} column {}: {reason}", e.line(), e.column())
+}
+
+/// A value of the decoded words, as the interpreter's value.
+fn to_value(program: &Program, owned: &Owned, ty: &Ty) -> Value {
+    rt_conv::from_rt(owned, ty, program).unwrap_or_else(unsupported)
+}
+
+/// A value the layout does not cover is an internal error (as in `natives`).
+fn unsupported<T, E: std::fmt::Display>(e: E) -> T {
+    panic!("internal error: {e}")
+}
+
+/// A part of a value: its type and its pointer mask.
+fn part_of(ty: &Ty) -> Part {
+    (ty.clone(), type_info(ty).layout().ptrs().to_vec())
+}
+
+/// The decoder of one schema. It builds the words of each value on the layout of its type, which it derives from the
+/// shape (`ty_of`): a record's fields are in label order, as the checker sorts them.
+struct Decoder<'a> {
+    schema: &'a JsonSchema,
+    /// The global id of `Option`, and the tags of `Some` and `None`.
+    option: (usize, usize, usize),
+    /// The global id of `Result`, and the tags of `Ok` and `Err`.
+    result: (usize, usize, usize),
+}
+
+/// A decoded value, or the message of the first mismatch.
+type Decoded = Result<Owned, String>;
+
 impl<'a> Decoder<'a> {
     fn new(program: &'a Program, schema: &'a JsonSchema) -> Self {
-        let (id, some) = prelude_variant(program, "Option", "Some");
+        let (option_index, some) = prelude_variant(program, "Option", "Some");
         let (_, none) = prelude_variant(program, "Option", "None");
+        let (result_index, ok) = prelude_variant(program, "Result", "Ok");
+        let (_, err) = prelude_variant(program, "Result", "Err");
         Decoder {
-            program,
             schema,
-            option: (id, some, none),
+            option: (program.enums[option_index].id, some, none),
+            result: (program.enums[result_index].id, ok, err),
+        }
+    }
+
+    /// The type of a shape. A generic enum has no arguments here: its layout depends on its id only.
+    fn ty_of(&self, shape: &JsonShape) -> Ty {
+        match shape {
+            JsonShape::Int => Ty::Int,
+            JsonShape::Float => Ty::Float,
+            JsonShape::Length => Ty::Length,
+            JsonShape::Time => Ty::Time,
+            JsonShape::Duration => Ty::Duration,
+            JsonShape::Color => Ty::Color,
+            JsonShape::Bool => Ty::Bool,
+            JsonShape::Str => Ty::Str,
+            JsonShape::Unit => Ty::Unit,
+            JsonShape::Tuple(shapes) => Ty::Tuple(shapes.iter().map(|s| self.ty_of(s)).collect()),
+            JsonShape::Record(fields) => {
+                Ty::Record(fields.iter().map(|(label, s)| (label.clone(), self.ty_of(s))).collect(), None)
+            }
+            JsonShape::Array(item) => Ty::Array(Box::new(self.ty_of(item))),
+            JsonShape::Map(item) => Ty::Map(Box::new(Ty::Str), Box::new(self.ty_of(item))),
+            JsonShape::Option(inner) => {
+                Ty::Enum { id: self.option.0, name: "Option".to_string(), args: vec![self.ty_of(inner)] }
+            }
+            JsonShape::Enum(index) => {
+                let decl = &self.schema.enums[*index];
+                Ty::Enum { id: decl.id, name: decl.name.clone(), args: Vec::new() }
+            }
         }
     }
 
     fn value(&self, shape: &JsonShape, json: &Json, path: &str) -> Decoded {
+        let ty = self.ty_of(shape);
+        let words = self.words(shape, &ty, json, path)?;
+        Ok(Owned::new(words, type_info(&ty).layout().clone()))
+    }
+
+    /// The words of the value of `shape` (of type `ty`) read from `json`.
+    fn words(&self, shape: &JsonShape, ty: &Ty, json: &Json, path: &str) -> Result<Vec<u64>, String> {
         match shape {
-            JsonShape::Int => as_int(json).map(Value::Int).ok_or_else(|| mismatch(path, "int", json)),
-            JsonShape::Float => as_float(json).map(Value::Float).ok_or_else(|| mismatch(path, "float", json)),
-            JsonShape::Length => as_float(json).map(Value::Length).ok_or_else(|| mismatch(path, "Length", json)),
-            JsonShape::Time => as_int(json).map(Value::Time).ok_or_else(|| mismatch(path, "int (milliseconds)", json)),
+            JsonShape::Int => as_int(json).map(|n| vec![n as u64]).ok_or_else(|| mismatch(path, "int", json)),
+            JsonShape::Float => as_float(json).map(|x| vec![x.to_bits()]).ok_or_else(|| mismatch(path, "float", json)),
+            JsonShape::Length => {
+                as_float(json).map(|x| vec![x.to_bits()]).ok_or_else(|| mismatch(path, "Length", json))
+            }
+            JsonShape::Time => {
+                as_int(json).map(|n| vec![n as u64]).ok_or_else(|| mismatch(path, "int (milliseconds)", json))
+            }
             JsonShape::Duration => {
-                as_int(json).map(Value::Duration).ok_or_else(|| mismatch(path, "int (milliseconds)", json))
+                as_int(json).map(|n| vec![n as u64]).ok_or_else(|| mismatch(path, "int (milliseconds)", json))
             }
             JsonShape::Color => match json.as_str().and_then(parse_color) {
-                Some(rgba) => Ok(Value::Color(rgba)),
+                Some(rgba) => Ok(vec![u64::from(u32::from_le_bytes(rgba))]),
                 None => Err(mismatch(path, "color (#rrggbb or #rrggbbaa)", json)),
             },
             JsonShape::Bool => match json {
-                Json::Bool(b) => Ok(Value::Bool(*b)),
+                Json::Bool(b) => Ok(vec![u64::from(*b)]),
                 _ => Err(mismatch(path, "bool", json)),
             },
             JsonShape::Str => match json {
-                Json::String(s) => Ok(Value::Str(s.as_str().into())),
+                Json::String(s) => Ok(vec![str_new(s)]),
                 _ => Err(mismatch(path, "string", json)),
             },
             JsonShape::Unit => match json {
-                Json::Null => Ok(Value::Unit),
+                Json::Null => Ok(Vec::new()),
                 _ => Err(mismatch(path, "null", json)),
             },
             JsonShape::Tuple(shapes) => {
@@ -233,73 +226,67 @@ impl<'a> Decoder<'a> {
                     return Err(format!("{path}: expected {} items, got {}", shapes.len(), items.len()));
                 }
                 let values = self.items(shapes, items, path)?;
-                Ok(Value::Tuple(Rc::from(values)))
+                Ok(tuple(type_info(ty), values.into_iter().map(Owned::into_words).collect()))
             }
             JsonShape::Array(item) => {
                 let Json::Array(items) = json else {
                     return Err(mismatch(path, "array", json));
                 };
-                let mut values = Vec::with_capacity(items.len());
+                let mut words = Vec::new();
                 for (i, x) in items.iter().enumerate() {
-                    values.push(self.value(item, x, &format!("{path}[{i}]"))?);
+                    words.extend(self.value(item, x, &format!("{path}[{i}]"))?.into_words());
                 }
-                Ok(Value::Array(Rc::new(values)))
+                let elem = self.ty_of(item);
+                let mask = type_info(&elem).layout().ptrs().to_vec();
+                Ok(vec![array_new(elem, mask, items.len(), words)])
             }
             JsonShape::Map(item) => {
                 let Json::Object(object) = json else {
                     return Err(mismatch(path, "object", json));
                 };
-                let mut entries = IndexMap::new();
+                let mut entries: Vec<MapEntry> = Vec::with_capacity(object.len());
                 for (k, x) in object.iter() {
                     let v = self.value(item, x, &format!("{path}.{k}"))?;
-                    entries.insert(Key(Value::Str(k.as_str().into())), v);
+                    entries.push((vec![str_new(k)], v.into_words()));
                 }
-                Ok(Value::Map(Rc::new(entries)))
+                Ok(vec![map_new(part_of(&Ty::Str), part_of(&self.ty_of(item)), entries)])
             }
             JsonShape::Record(fields) => {
                 let Json::Object(object) = json else {
                     return Err(mismatch(path, "object", json));
                 };
-                let mut values = Vec::with_capacity(fields.len());
+                let mut labelled: Vec<(&str, Vec<u64>)> = Vec::with_capacity(fields.len());
                 for (label, field) in fields {
                     let child = format!("{path}.{label}");
-                    let value = match object.get(label) {
-                        Some(x) => self.value(field, x, &child)?,
+                    let words = match object.get(label) {
+                        Some(x) => self.value(field, x, &child)?.into_words(),
                         // A missing `Option` field is `None`; any other missing field is a mismatch.
-                        None if matches!(field, JsonShape::Option(_)) => self.none(),
+                        None if matches!(field, JsonShape::Option(_)) => self.none(&self.ty_of(field)),
                         None => return Err(format!("{path}: missing field {label}")),
                     };
-                    values.push((Rc::from(label.as_str()), value));
+                    labelled.push((label.as_str(), words));
                 }
-                Ok(Value::Record(Rc::new(values)))
+                Ok(record(type_info(ty), labelled))
             }
             JsonShape::Option(inner) => match json {
-                Json::Null => Ok(self.none()),
+                Json::Null => Ok(self.none(ty)),
                 _ => {
                     let v = self.value(inner, json, path)?;
-                    let (enum_id, tag, _) = self.option;
-                    Ok(Value::Variant {
-                        enum_id,
-                        tag,
-                        payload: Rc::from(vec![v]),
-                    })
+                    let part = part_of(&self.ty_of(inner));
+                    Ok(variant(type_info(ty), self.option.1 as u64, vec![part], &v.into_words()))
                 }
             },
-            JsonShape::Enum(index) => self.enum_value(*index, json, path),
+            JsonShape::Enum(index) => self.enum_words(*index, ty, json, path),
         }
     }
 
-    fn none(&self) -> Value {
-        let (enum_id, _, tag) = self.option;
-        Value::Variant {
-            enum_id,
-            tag,
-            payload: Rc::from(Vec::new()),
-        }
+    /// `None` of the option type `ty`.
+    fn none(&self, ty: &Ty) -> Vec<u64> {
+        variant(type_info(ty), self.option.2 as u64, Vec::new(), &[])
     }
 
-    /// Decodes the items of a tuple, each with its shape.
-    fn items(&self, shapes: &[JsonShape], items: &[Json], path: &str) -> Result<Vec<Value>, String> {
+    /// Decodes the items of a tuple or of a variant's payload, each with its shape.
+    fn items(&self, shapes: &[JsonShape], items: &[Json], path: &str) -> Result<Vec<Owned>, String> {
         shapes
             .iter()
             .zip(items)
@@ -310,22 +297,13 @@ impl<'a> Decoder<'a> {
 
     /// An enum (ADR 0020): a variant without payload is its name as a string; one with payload is an object
     /// with the name as its only key, and the payload (one value, or an array for several).
-    fn enum_value(&self, index: usize, json: &Json, path: &str) -> Decoded {
+    fn enum_words(&self, index: usize, ty: &Ty, json: &Json, path: &str) -> Result<Vec<u64>, String> {
         let shape = &self.schema.enums[index];
-        let enum_id = self
-            .program
-            .enums
-            .iter()
-            .position(|d| d.id == shape.id)
-            .expect("every enum of a schema is in the program");
+        let info = type_info(ty);
         let expected = format!("a variant of {}", shape.name);
         match json {
             Json::String(name) => match shape.variants.iter().position(|(n, _)| n == name) {
-                Some(tag) if shape.variants[tag].1.is_empty() => Ok(Value::Variant {
-                    enum_id,
-                    tag,
-                    payload: Rc::from(Vec::new()),
-                }),
+                Some(tag) if shape.variants[tag].1.is_empty() => Ok(variant(info, tag as u64, Vec::new(), &[])),
                 _ => Err(format!("{path}: expected {expected}, got string \"{name}\"")),
             },
             Json::Object(object) if object.len() == 1 => {
@@ -335,17 +313,15 @@ impl<'a> Decoder<'a> {
                 };
                 let child = format!("{path}.{name}");
                 let shapes = &shape.variants[tag].1;
-                let payload = match (shapes.len(), body) {
+                let values = match (shapes.len(), body) {
                     (0, _) => return Err(format!("{path}: expected {expected}, got object with key \"{name}\"")),
                     (1, _) => vec![self.value(&shapes[0], body, &child)?],
                     (n, Json::Array(items)) if items.len() == n => self.items(shapes, items, &child)?,
                     (n, _) => return Err(mismatch(&child, &format!("array of {n}"), body)),
                 };
-                Ok(Value::Variant {
-                    enum_id,
-                    tag,
-                    payload: Rc::from(payload),
-                })
+                let parts = shapes.iter().map(|s| part_of(&self.ty_of(s))).collect();
+                let words: Vec<u64> = values.into_iter().flat_map(Owned::into_words).collect();
+                Ok(variant(info, tag as u64, parts, &words))
             }
             _ => Err(mismatch(path, &expected, json)),
         }
