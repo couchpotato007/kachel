@@ -7,6 +7,7 @@ run/annotation_open_row
 run/append_copy
 run/arrays_basic
 run/array_value_let
+run/array_words
 run/assert_fail
 run/assert_json
 run/async_prelude
