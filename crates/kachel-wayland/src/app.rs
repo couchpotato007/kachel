@@ -2,7 +2,7 @@
 //! the pointer (ADR 0032). The handlers only record what happened; the shell applies it between two iterations of the loop
 //! (`BackendEvent`, `SurfaceBackend::take_events`).
 
-use kachel_ui::{BackendEvent, SurfaceId};
+use kachel_ui::{BackendEvent, PointerAction, SurfaceId};
 use niri_ipc::{LogicalOutput, Output};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputInfo, OutputState};
@@ -256,16 +256,19 @@ impl PointerHandler for App {
         _: &wl_pointer::WlPointer,
         events: &[PointerEvent],
     ) {
+        // In order: the shell applies them in this order (ADR 0032). Other buttons and axis events are ignored.
         for event in events {
-            let PointerEventKind::Press { button, .. } = &event.kind else {
-                continue;
+            let action = match &event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => PointerAction::Move,
+                PointerEventKind::Press { button, .. } if *button == BTN_LEFT => PointerAction::Down,
+                PointerEventKind::Release { button, .. } if *button == BTN_LEFT => PointerAction::Up,
+                PointerEventKind::Leave { .. } => PointerAction::Leave,
+                _ => continue,
             };
-            if *button != BTN_LEFT {
-                continue;
-            }
             if let Some(bar) = self.bars.iter().find(|bar| bar.layer.wl_surface() == &event.surface) {
-                self.events.push(BackendEvent::Click {
+                self.events.push(BackendEvent::Pointer {
                     surface: bar.id,
+                    action,
                     x: event.position.0 as f32,
                     y: event.position.1 as f32,
                 });

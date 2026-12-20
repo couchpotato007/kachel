@@ -16,7 +16,7 @@ use kachel_ir::{Owned, Panic, Runtime, Ty, ROOT_OWNER};
 use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
-use crate::shell::{Open, SurfaceBackend, SurfaceId};
+use crate::shell::{Open, PointerAction, SurfaceBackend, SurfaceId};
 use crate::style::{self, ModifierKind};
 use crate::{named_values, Bounds, Node, Shell, StateError};
 
@@ -340,13 +340,13 @@ fn restyles(node: &Node, path: &str, before: &Pointer, after: &Pointer) -> bool 
 
 /// The point of a `pointer` request: the centre of the `node` named, or the `x` and `y` given. None when neither is given,
 /// which is an error for `move` only (`down` and `up` then act at the last position).
-fn pointer_position(params: &Json, root: &Node, action: &str) -> Result<Option<(f32, f32)>, RpcError> {
+fn pointer_position(params: &Json, root: &Node, action: PointerAction) -> Result<Option<(f32, f32)>, RpcError> {
     if let Some(path) = params.get("node") {
         let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
         let b = node_at(root, path)?.bounds;
         return Ok(Some((b.x + b.w / 2.0, b.y + b.h / 2.0)));
     }
-    if params.get("x").is_some() || params.get("y").is_some() || action == "move" {
+    if params.get("x").is_some() || params.get("y").is_some() || action == PointerAction::Move {
         return Ok(Some((num_param(params, "x")? as f32, num_param(params, "y")? as f32)));
     }
     Ok(None)
@@ -492,25 +492,66 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Ok(json!({"png": base64(&png), "w": image.width(), "h": image.height()}))
     }
 
-    /// A click of the backend at (x, y) of the open surface `id` (ADR 0032): runs the handler of the topmost node there, then
-    /// settles and renders. A point with no handler does nothing; a panic is reported and the run goes on.
-    pub(crate) fn click_surface(&mut self, id: SurfaceId, x: f32, y: f32) {
-        let Some(root) = self
-            .open
-            .iter()
-            .find(|open| open.id == id)
-            .and_then(|open| open.last.as_ref())
-            .map(|(node, _)| node.clone())
-        else {
+    /// A pointer event of the backend on the open surface `id` (ADR 0032, SPEC 11.4): the same as a `pointer` request at
+    /// that point, and as the shell does for each of them in order. A surface that has no frame yet, or is not open, does
+    /// nothing; a panic in a handler is reported and the run goes on.
+    pub(crate) fn pointer_event(&mut self, id: SurfaceId, action: PointerAction, x: f32, y: f32) {
+        let Some(index) = self.open.iter().position(|open| open.id == id) else {
             return;
         };
-        let mut found = None;
-        hit(&root, "0", x, y, &mut found);
-        if let Some((_, value)) = found {
-            let _ = self.run_handler(&value);
-            self.tree.settle();
-            self.frame();
+        let at = (action != PointerAction::Leave).then_some((x, y));
+        let _ = self.drive_pointer(index, action, at);
+    }
+
+    /// Feeds one pointer action into the open surface at `index` (SPEC 11.4, ADR 0033 point 5): the hover and the pressed
+    /// node follow it. `at` is the point in logical pixels, or None to keep the last one (`down` and `up`). `up` over the
+    /// pressed node runs its handler, so a click is a `down` and an `up`. The result is the new pointer state, the damage
+    /// is marked, and the handler's error is returned. The caller settles and renders.
+    fn drive_pointer(
+        &mut self,
+        index: usize,
+        action: PointerAction,
+        at: Option<(f32, f32)>,
+    ) -> Result<(Pointer, Option<String>), RpcError> {
+        let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
+        let before = self.open[index].pointer.clone();
+        let mut pointer = before.clone();
+        let mut clicked = None;
+        let mut handler_to_run = None;
+        match action {
+            PointerAction::Leave => pointer = Pointer::default(),
+            PointerAction::Move | PointerAction::Down | PointerAction::Up => {
+                if let Some((x, y)) = at {
+                    pointer.at = Some((x, y));
+                    pointer.hovered = pointed_at(&root, x, y);
+                }
+                match action {
+                    PointerAction::Down => pointer.pressed = pointer.at.and_then(|(x, y)| pressed_at(&root, x, y)),
+                    PointerAction::Up => {
+                        if let Some(path) = pointer.pressed.take() {
+                            if let (Ok(node), Some((x, y))) = (node_at(&root, &path), pointer.at) {
+                                if contains(node.bounds, x, y) {
+                                    if let Some(value) = handler(node) {
+                                        handler_to_run = Some(value);
+                                        clicked = Some(path);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
+        let scope = self.open[index].scope;
+        if restyles(&root, "0", &before, &pointer) {
+            self.tree.damage(scope);
+        }
+        self.open[index].pointer = pointer.clone();
+        if let Some(value) = handler_to_run {
+            self.run_handler(&value)?;
+        }
+        Ok((pointer, clicked))
     }
 
     /// `click {surface, x, y}` or `{surface, node}`: runs the handler of the topmost node at the point, or of the node
@@ -546,43 +587,21 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if !matches!(action, "move" | "down" | "up" | "leave") {
             return Err(invalid(format!("unknown pointer action `{action}`")));
         }
-        let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
-        let before = self.open[index].pointer.clone();
-        let mut pointer = before.clone();
-        let mut clicked = None;
-        let mut handler_to_run = None;
-        if action == "leave" {
-            pointer = Pointer::default();
-        } else {
-            if let Some((x, y)) = pointer_position(params, &root, action)? {
-                pointer.at = Some((x, y));
-                pointer.hovered = pointed_at(&root, x, y);
+        let action = match action {
+            "move" => PointerAction::Move,
+            "down" => PointerAction::Down,
+            "up" => PointerAction::Up,
+            _ => PointerAction::Leave,
+        };
+        let at = match action {
+            PointerAction::Leave => None,
+            _ => {
+                let root =
+                    self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
+                pointer_position(params, &root, action)?
             }
-            match action {
-                "down" => pointer.pressed = pointer.at.and_then(|(x, y)| pressed_at(&root, x, y)),
-                "up" => {
-                    if let Some(path) = pointer.pressed.take() {
-                        if let (Ok(node), Some((x, y))) = (node_at(&root, &path), pointer.at) {
-                            if contains(node.bounds, x, y) {
-                                if let Some(value) = handler(node) {
-                                    handler_to_run = Some(value);
-                                    clicked = Some(path);
-                                }
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        let scope = self.open[index].scope;
-        if restyles(&root, "0", &before, &pointer) {
-            self.tree.damage(scope);
-        }
-        self.open[index].pointer = pointer.clone();
-        if let Some(value) = handler_to_run {
-            self.run_handler(&value)?;
-        }
+        };
+        let (pointer, clicked) = self.drive_pointer(index, action, at)?;
         Ok(json!({"hovered": pointer.hovered, "pressed": pointer.pressed, "clicked": clicked}))
     }
 

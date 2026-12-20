@@ -33,13 +33,27 @@ pub struct SurfaceDesc {
     pub scale: f32,
 }
 
+/// A pointer action on a surface (SPEC 11.4): the `action` of a `pointer` request and of `BackendEvent::Pointer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerAction {
+    /// The pointer moved onto the surface or over it: the hover follows it.
+    Move,
+    /// The left button was pressed: the node under the pointer becomes pressed.
+    Down,
+    /// The left button was released: over the pressed node, its `on_click` runs.
+    Up,
+    /// The pointer left the surface: nothing is hovered or pressed.
+    Leave,
+}
+
 /// What a backend reports between two iterations of the loop, in order (ADR 0032). The shell applies it.
 #[derive(Debug)]
 pub enum BackendEvent {
     /// The outputs are now these, by name, as niri describes them.
     Outputs(BTreeMap<String, niri_ipc::Output>),
-    /// The left button was pressed at (x, y), in logical pixels of the surface: the `on_click` there runs (ADR 0031).
-    Click { surface: SurfaceId, x: f32, y: f32 },
+    /// The pointer did `action` at (x, y), in logical pixels of the surface (SPEC 11.4). `x` and `y` are not used by
+    /// `Leave`. The shell feeds it into the same session entry points as a `pointer` request.
+    Pointer { surface: SurfaceId, action: PointerAction, x: f32, y: f32 },
 }
 
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
@@ -318,9 +332,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         for event in events {
             match event {
                 BackendEvent::Outputs(outputs) => self.tree.runtime().set_outputs(outputs),
-                BackendEvent::Click { surface, x, y } => {
-                    self.click_surface(surface, x, y);
-                }
+                BackendEvent::Pointer { surface, action, x, y } => self.pointer_event(surface, action, x, y),
             }
         }
         self.tree.settle();
