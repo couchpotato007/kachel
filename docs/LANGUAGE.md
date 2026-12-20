@@ -862,7 +862,7 @@ Every element also takes `width` and `height: Length` (else the size comes from 
 `align` is the cross axis; `Align` is the prelude enum `Start | Center | End`. There is no main-axis alignment: a Row
 puts its children one after another. A component that panics while built shows an `Error` node (ADR 0023).
 
-`kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]` draws one
+`kachel render PATH --component NAME [--backend=interp|jit|both] [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]` draws one
 component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in the
 std/json mapping; omitted props take their defaults.
 
