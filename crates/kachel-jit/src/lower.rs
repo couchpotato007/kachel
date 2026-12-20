@@ -20,7 +20,9 @@ mod collections;
 
 use crate::runtime::{self, ChildSite, ClosureSite, ElementSite, FrameSite, JitCtx, PanicSite, SignalSite, Tables};
 use crate::keys::{closure_word, instance_keys};
+use crate::unit::CodeUnit;
 use crate::{JitCache, JitError};
+use std::sync::Arc;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, SigRef, StackSlot, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
 use cranelift_codegen::isa::CallConv;
@@ -53,6 +55,14 @@ pub(crate) struct Entry {
 /// What lowering produces: the module that owns the code, the tables of the panic sites, and the addresses of the shims.
 pub(crate) struct Product {
     pub module: JITModule,
+    /// The code of the functions this compilation made, by instance key: the address and the signature (ADR 0044, Part B).
+    pub compiled: Vec<(u64, usize, Signature)>,
+    /// The addresses of the closure entries and adapters the module defines.
+    pub closures: Vec<usize>,
+    /// The units of the cached code this module calls (ADR 0053, point 6).
+    pub deps: Vec<Arc<CodeUnit>>,
+    /// Whether the module calls the interpreter (an interpreter call site, ADR 0050), its own or a dependency's.
+    pub interp: bool,
     /// The initializers that run, in order: (global index, the shim of the function that computes it).
     pub inits: Vec<(usize, *const u8)>,
     /// The entry point of each given entry, by the function of the program (the initializers are not in it).
@@ -99,6 +109,8 @@ struct Declared {
 pub(crate) struct CachedFn {
     pub addr: usize,
     pub signature: Signature,
+    /// The unit that owns the code (ADR 0053, point 6): the code is alive while the cache or a pin holds the unit.
+    pub unit: Arc<CodeUnit>,
 }
 
 /// A function to call: declared in this module, or cached (called by its absolute address).
@@ -166,6 +178,11 @@ struct Unit<'p> {
     /// The functions this compilation made, and the number of instances it compiled (functions and lambdas).
     compiled: Vec<CompiledFn>,
     compiled_count: usize,
+    /// The closure entries and adapters this module defines (`Product::closures`).
+    closure_ids: Vec<FuncId>,
+    /// The units of the cached code the module calls, and whether it calls the interpreter (`Product::deps`, `interp`).
+    deps: Vec<Arc<CodeUnit>>,
+    interp: bool,
     /// The first word of each global in the globals array (`GlobalLayout::base`).
     global_base: Vec<usize>,
     /// Whether the code runs in a session (`Compiled::compile_session`): a service call is compiled only then (E0017).
@@ -201,6 +218,11 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -
             return Err(unsupported(what, &call.file, &call.span));
         }
     }
+    // The cache keeps the code of the instances the new program has (ADR 0053, point 5): the others are dropped before the
+    // compilation. Their units stay alive while a pin or a unit that calls them holds them.
+    let keys = instance_keys(mono);
+    let wanted: std::collections::HashSet<u64> = keys.iter().copied().collect();
+    cache.code.retain(|key, _| wanted.contains(key));
     let globals = global_layout(mono)?;
     // The code of an instance reads the globals at their words, so cached code is only valid while the globals it was
     // compiled with keep their words. A global that is new (past the old ones) is read by no cached code.
@@ -221,14 +243,18 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -
     // The tables are taken out of the cache while this compilation runs, and put back whatever happens: the code in
     // the cache refers to their indices and owns their literals.
     let tables = std::mem::take(&mut *cache.tables.borrow_mut());
-    let mut unit = Unit::new(mono, instance_keys(mono), cache.code.clone(), tables, session);
+    let mut unit = Unit::new(mono, keys, cache.code.clone(), tables, session);
     unit.global_base = globals.base.clone();
     let outcome = unit.lower_roots(&roots);
     *cache.tables.borrow_mut() = std::mem::take(&mut unit.tables);
     let (inits, shims, instance_shims, compiled) = outcome?;
-    cache.code.extend(compiled);
+    let closures = unit.closure_ids.iter().map(|id| unit.module.get_finalized_function(*id) as usize).collect();
     Ok(Product {
         module: unit.module,
+        compiled,
+        closures,
+        deps: unit.deps,
+        interp: unit.interp,
         inits,
         shims,
         instance_shims,
@@ -271,7 +297,7 @@ impl<'p> Unit<'p> {
     fn lower_roots(
         &mut self,
         roots: &[FnId],
-    ) -> Result<(Vec<(usize, *const u8)>, HashMap<FnId, Entry>, HashMap<usize, Entry>, Vec<(u64, CachedFn)>), JitError> {
+    ) -> Result<(Vec<(usize, *const u8)>, HashMap<FnId, Entry>, HashMap<usize, Entry>, Vec<(u64, usize, Signature)>), JitError> {
         for &root in roots {
             self.declare_root(root)?;
         }
@@ -304,13 +330,7 @@ impl<'p> Unit<'p> {
         let compiled = self
             .compiled
             .iter()
-            .map(|c| {
-                let code = CachedFn {
-                    addr: self.module.get_finalized_function(c.id) as usize,
-                    signature: c.signature.clone(),
-                };
-                (self.keys[c.fid], code)
-            })
+            .map(|c| (self.keys[c.fid], self.module.get_finalized_function(c.id) as usize, c.signature.clone()))
             .collect();
         Ok((inits, shims, instance_shims, compiled))
     }
@@ -386,6 +406,9 @@ impl<'p> Unit<'p> {
             cached,
             compiled: Vec::new(),
             compiled_count: 0,
+            closure_ids: Vec::new(),
+            deps: Vec::new(),
+            interp: false,
             funcs: HashMap::new(),
             pending: Vec::new(),
             pending_closures: Vec::new(),
@@ -460,6 +483,7 @@ impl<'p> Unit<'p> {
             return Ok(Callee::Local(declared.id));
         }
         if let Some(code) = self.cached.get(&self.keys[fid]) {
+            self.deps.push(Arc::clone(&code.unit));
             return Ok(Callee::Cached(code.clone()));
         }
         Ok(Callee::Local(self.declare(fid, params, ret, file, span)?))
@@ -677,6 +701,7 @@ impl<'p> Unit<'p> {
             .declare_function(name, Linkage::Local, &signature)
             .unwrap_or_else(|e| panic!("the JIT cannot declare {name}: {e}"));
         let adapter = self.adapter(entry, params, file, span, name)?;
+        self.closure_ids.extend([entry, adapter]);
         let code = ClosureCode { entry, adapter };
         self.closures.insert(key, code);
         self.pending_closures.push((entry, job));
@@ -2416,6 +2441,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let args_addr = self.b.ins().stack_addr(ptr, args_slot, 0);
         let (out_slot, out_addr) = self.out_words(ret.len());
 
+        self.unit.interp = true;
         let site = self.unit.tables.interps.len() as u32;
         self.unit.tables.interps.push(runtime::InterpSite {
             program: Rc::clone(&self.unit.mono.program),

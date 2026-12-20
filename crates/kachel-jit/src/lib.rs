@@ -9,19 +9,21 @@
 mod keys;
 mod lower;
 mod runtime;
+mod unit;
 
 use kachel_diag::Span;
 use kachel_ir::signal::Host;
 use kachel_ir::services::ServiceHost;
 use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, Program, SessionState, Ty};
 use keys::{closure_word, instance_keys};
-use lower::Entry;
+use lower::{CachedFn, Entry};
 use runtime::{JitCtx, Tables};
-use cranelift_jit::JITModule;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Write;
 use std::rc::Rc;
+use std::sync::{Arc, Weak};
+use unit::CodeUnit;
 
 /// Why the JIT did not run a program: a runtime panic of the program, or a construct it does not compile yet.
 #[derive(Debug)]
@@ -60,9 +62,12 @@ pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
 
 /// A compiled program: the initializers and every function reached from them and from the entries of the mono program.
 pub struct Compiled {
-    /// The modules that own the machine code: this program's, and those of the cache it was compiled with (a cached
-    /// instance's code is in an earlier one). The shims below point into them.
-    _modules: Vec<Rc<JITModule>>,
+    /// The unit of this compilation, which owns its machine code. The shims below point into it, and the units it calls
+    /// are kept alive by it (`CodeUnit::_deps`).
+    _unit: Arc<CodeUnit>,
+    /// The units the cache has made, weakly (`JitCache::live_units`), shared with the cache: a closure finds the unit of
+    /// its code here (`unit_defining`).
+    units: Rc<RefCell<Vec<Weak<CodeUnit>>>>,
     /// The tables the code refers to. The cache shares them: the code of a cached instance refers to their indices.
     tables: Rc<RefCell<Tables>>,
     /// The instances the last compilation compiled, not the cached ones.
@@ -102,10 +107,24 @@ fn closure_functions(mono: &MonoProgram) -> HashMap<u64, FnId> {
 #[derive(Default)]
 pub struct JitCache {
     pub(crate) tables: Rc<RefCell<Tables>>,
-    pub(crate) code: HashMap<u64, lower::CachedFn>,
+    pub(crate) code: HashMap<u64, CachedFn>,
     /// The first word of each global the code was compiled with: cached code reads the globals at these words.
     pub(crate) globals: Vec<usize>,
-    modules: Vec<Rc<JITModule>>,
+    /// The units the cache's compilations made (weak): a unit lives while the cache entries, a `Compiled` or a pin hold it.
+    units: Rc<RefCell<Vec<Weak<CodeUnit>>>>,
+}
+
+impl JitCache {
+    /// The number of code units that are still alive: those of the cache, of the compiled programs and of the pinned
+    /// closures (ADR 0053, points 6 and 7).
+    pub fn live_units(&self) -> usize {
+        self.units.borrow().iter().filter(|unit| unit.strong_count() > 0).count()
+    }
+}
+
+/// The unit that owns the code at `address`, among the units of `units` that are alive.
+fn unit_defining(units: &RefCell<Vec<Weak<CodeUnit>>>, address: usize) -> Option<Arc<CodeUnit>> {
+    units.borrow().iter().filter_map(Weak::upgrade).find(|unit| unit.defines_closure(address))
 }
 
 impl Compiled {
@@ -120,6 +139,12 @@ impl Compiled {
         Compiled::compile_in(mono, &mut JitCache::default(), true)
     }
 
+    /// Compiles `mono` for a session like `compile_session`, with `cache`: a reload of a session compiles only the instances
+    /// the cache does not have (ADR 0053, point 5). The number of instances compiled is `compiled_instances`.
+    pub fn compile_session_with(mono: &MonoProgram, cache: &mut JitCache) -> Result<Compiled, JitError> {
+        Compiled::compile_in(mono, cache, true)
+    }
+
     /// Compiles like `compile`, with `cache`: an instance whose key the cache has (ADR 0044, Part B) is not compiled
     /// again, and the instances compiled here are added to the cache.
     pub fn compile_with(mono: &MonoProgram, cache: &mut JitCache) -> Result<Compiled, JitError> {
@@ -128,10 +153,21 @@ impl Compiled {
 
     fn compile_in(mono: &MonoProgram, cache: &mut JitCache, session: bool) -> Result<Compiled, JitError> {
         let product = lower::compile(mono, cache, session)?;
-        cache.modules.push(Rc::new(product.module));
+        // An interpreter call site is in the unit, or in a unit it calls (ADR 0050).
+        let interp = product.interp || product.deps.iter().any(|dep| dep.interp);
+        let unit = Arc::new(CodeUnit::new(product.module, product.closures, product.globals.base.clone(), interp, product.deps));
+        for (key, addr, signature) in product.compiled {
+            cache.code.insert(key, CachedFn { addr, signature, unit: Arc::clone(&unit) });
+        }
+        {
+            let mut units = cache.units.borrow_mut();
+            units.retain(|weak| weak.strong_count() > 0);
+            units.push(Arc::downgrade(&unit));
+        }
         Ok(Compiled {
             counted_globals: product.globals.counted,
-            _modules: cache.modules.clone(),
+            _unit: unit,
+            units: Rc::clone(&cache.units),
             tables: Rc::clone(&cache.tables),
             compiled_instances: product.compiled_instances,
             global_words: product.globals.words,
@@ -148,6 +184,42 @@ impl Compiled {
     /// The number of instances the compilation of this program compiled: its functions and lambdas, not the cached ones.
     pub fn compiled_instances(&self) -> usize {
         self.compiled_instances
+    }
+
+    /// Pins each closure object reachable from `words` (a value of the type `info`) to the unit of its code, unless it is
+    /// pinned already (ADR 0053, point 7): the code stays alive while the closure does. The closures of a value that is
+    /// carried to the next generation are pinned here, before the generation's runtime is dropped.
+    pub(crate) fn pin_closures(&self, words: &[u64], info: &kachel_rt::TypeInfo) {
+        // SAFETY: `words` are the words of a live value of `info` (the caller holds it), so the closures are live.
+        unsafe {
+            kachel_rt::for_each_closure(words, info, |closure| {
+                if kachel_rt::closure_pinned(closure) {
+                    return;
+                }
+                // SAFETY: `closure` is a live closure object reached from the value.
+                let code = kachel_rt::closure_code(closure) as usize;
+                let unit = unit_defining(&self.units, code).expect("a closure's code is in a unit of its compilations");
+                kachel_rt::closure_pin(closure, Box::new(unit));
+            });
+        }
+    }
+
+    /// Whether the value `words` of the type `info` can be adopted by this program (ADR 0053, point 8): each closure it
+    /// reaches has code that was compiled with this program's globals layout, and no interpreter call site.
+    pub(crate) fn can_adopt(&self, words: &[u64], info: &kachel_rt::TypeInfo) -> bool {
+        let mut adoptable = true;
+        // SAFETY: `words` are the words of a live value of `info` (the caller holds it), so the closures are live.
+        unsafe {
+            kachel_rt::for_each_closure(words, info, |closure| {
+                // SAFETY: `closure` is a live closure object reached from the value.
+                let code = kachel_rt::closure_code(closure) as usize;
+                adoptable &= match unit_defining(&self.units, code) {
+                    Some(unit) => !unit.interp && unit.globals == self.global_base,
+                    None => false,
+                };
+            });
+        }
+        adoptable
     }
 
     /// Runs the initializers, then the entry `entry` (one of the entries given to `compile`), writing the program output
@@ -2073,5 +2145,59 @@ mod tests {
         assert_eq!(outcome.as_deref(), Ok(expected.as_str()));
         assert_eq!(live_in_run, 0, "the run leaves objects alive");
         assert_eq!(delta, 0, "the compiled program leaves objects alive");
+    }
+
+    /// The program of the initializer `divide`, which makes the lambda `fn(a, b) a OP b` (function 1); the initializer is
+    /// function 0 and sets the one global.
+    fn op_program(op: BinOp) -> Program {
+        let fn_ty = Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int));
+        let lam = lambda_function(2, Vec::new(), Vec::new(), 2, binary(op, Ty::Int, local(0, Ty::Int), local(1, Ty::Int)));
+        let init = function("divide", 0, fn_ty.clone(), lambda_value(1, fn_ty, Vec::new()));
+        Program {
+            functions: vec![init, lam],
+            global_count: 1,
+            inits: vec![(0, 0)],
+            main: None,
+            enums: Vec::new(),
+            tests: Vec::new(),
+            components: Vec::new(),
+            sources: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_pinned_closure_keeps_the_unit_of_its_code_alive_until_it_is_released() {
+        // ADR 0053, points 6 and 7: the closure is made by A's code. B changes the lambda, so A's entries leave the cache;
+        // the closure still runs A's code, and A's unit is freed only when the closure is released.
+        let fn_ty = Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int));
+        let mut cache = JitCache::default();
+        let mono_a = kachel_ir::monomorphize(&op_program(BinOp::Div), &[]);
+        let a = Compiled::compile_with(&mono_a, &mut cache).expect("A compiles");
+        let mut globals = vec![0i64; a.global_words];
+        let mut out = Vec::new();
+        let mut ctx = JitCtx::new(a.tables.as_ptr(), globals.as_mut_ptr(), &mut out, false, std::ptr::null_mut(), None);
+        let mut value = [0u64; 1];
+        call_shim(a.inits[0].1, &mut ctx, std::ptr::null(), value.as_mut_ptr());
+        let closure = value[0];
+        a.pin_closures(&value, kachel_rt::type_info(&fn_ty));
+        assert_eq!(cache.live_units(), 1, "A's unit");
+
+        let mono_b = kachel_ir::monomorphize(&op_program(BinOp::Mul), &[]);
+        let _b = Compiled::compile_with(&mono_b, &mut cache).expect("B compiles");
+        assert_eq!(cache.live_units(), 2, "A's unit, kept by the pinned closure, and B's");
+
+        drop(a);
+        assert_eq!(cache.live_units(), 2, "the pinned closure keeps A's unit after A is dropped");
+        let sig = [kachel_rt::type_info(&Ty::Int), kachel_rt::type_info(&Ty::Int), kachel_rt::type_info(&Ty::Int)];
+        let mut ret = [0u64];
+        // SAFETY: the context is the run's, `closure` is a live closure object of it (we hold its reference), and the
+        // words match `sig`.
+        let code = unsafe { kachel_rt::call_closure(&mut ctx.rt, closure, &sig, &[7, 2], &mut ret) };
+        assert_eq!(code, kachel_rt::OK);
+        assert_eq!(ret[0], 3, "the old code runs: 7 / 2");
+
+        // SAFETY: the reference the initializer gave us is released once.
+        unsafe { kachel_rt::release(closure) };
+        assert_eq!(cache.live_units(), 1, "the released closure frees A's unit; B's stays");
     }
 }
