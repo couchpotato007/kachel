@@ -336,6 +336,12 @@ pub fn fill_holes(ty: &Ty) -> Ty {
     }
 }
 
+/// The interpreter's value of the owned words `owned` of type `ty`. For the entries that still hold `Value`s (signal cells,
+/// the arguments of callbacks; until M3-07), this is the one conversion they use.
+pub fn value_of(owned: &Owned, ty: &Ty, program: &Program) -> Value {
+    from_rt(owned, ty, program).unwrap_or_else(|err| panic!("internal error: {err}"))
+}
+
 /// Installs the enums of `program` for the runtime of this thread: the layouts and `show` of `kachel-rt` need them.
 pub fn install(program: &Program) {
     let enums: Vec<rt::EnumDecl> = program

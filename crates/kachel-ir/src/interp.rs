@@ -1802,7 +1802,9 @@ impl<'a> Machine<'a> {
                     return Err(flow);
                 }
                 let callback = args.pop().expect("five arguments");
-                let spec = process::spec(&args);
+                let spec = process::spec(&self.spec_args(&args));
+                let fn_ty = Ty::Fn(vec![process::result_ty(self.program)], Box::new(Ty::Unit));
+                let callback = crate::rt_conv::to_rt(&callback, &fn_ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}"));
                 self.sched.borrow_mut().open_proc(ProcKind::Spawn { callback, span }, spec);
                 Ok(Value::Unit)
             }
@@ -1811,9 +1813,11 @@ impl<'a> Machine<'a> {
                 let cell = match self.open_source(&args, span) {
                     Some(cell) => cell,
                     None => {
-                        let cell = self.signals.clone().cell(process::pending(self.program));
+                        let pending = process::pending(self.program);
+                        let pending = crate::rt_conv::value_of(&pending, &process::async_ty(self.program), self.program);
+                        let cell = self.signals.clone().cell(pending);
                         self.record_source(args.clone(), span, name, cell);
-                        let spec = process::spec(&args);
+                        let spec = process::spec(&self.spec_args(&args));
                         self.sched.borrow_mut().open_proc(ProcKind::Run { cell }, spec);
                         cell
                     }
@@ -1824,7 +1828,7 @@ impl<'a> Machine<'a> {
                 let Value::Int(keep) = args[4] else {
                     unreachable!("sema checks that keep is an int")
                 };
-                let spec = process::spec(&args);
+                let spec = process::spec(&self.spec_args(&args));
                 if spec.argv.is_empty() {
                     let message = "`proc.lines` needs a command, but its argv is empty";
                     return Err(self.fail("E0512", message, span));
@@ -1849,6 +1853,15 @@ impl<'a> Machine<'a> {
                 self.read_source(cell)
             }
         }
+    }
+
+    /// The leading four arguments of a `*_raw` call on the runtime layout (`process::arg_types`), for `process::spec`.
+    fn spec_args(&self, args: &[Value]) -> Vec<kachel_rt::Owned> {
+        process::arg_types()
+            .iter()
+            .zip(args)
+            .map(|(ty, v)| crate::rt_conv::to_rt(v, ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}")))
+            .collect()
     }
 
     /// The text of a value as `show` gives it, from the runtime's `show` (ADR 0036).

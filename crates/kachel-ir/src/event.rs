@@ -31,7 +31,7 @@ use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::signal::NodeId;
 use crate::watch::FileWatch;
 use crate::{FnId, Program, Value};
-use kachel_rt::{time, Owned};
+use kachel_rt::{array_new, str_new, time, type_info, Owned};
 use kachel_sema::Ty;
 
 use crate::rt_conv;
@@ -123,8 +123,9 @@ pub(crate) struct ProcEntry {
 pub(crate) enum ProcKind {
     /// `proc.run`: the cell holds `Pending`, then `Done(result)`.
     Run { cell: NodeId },
-    /// `proc.spawn`: the callback is called with the result, at `span` (the call of `proc.spawn`).
-    Spawn { callback: Value, span: Span },
+    /// `proc.spawn`: the callback (a closure on the runtime layout) is called with the result, at `span` (the call of
+    /// `proc.spawn`).
+    Spawn { callback: Owned, span: Span },
     /// `proc.lines`: the cell holds the last `keep` lines, which are kept in `lines`. `credits` limits the lines waiting in the loop.
     Lines {
         cell: NodeId,
@@ -872,7 +873,13 @@ impl<'a> Runtime<'a> {
                     lines.pop_front();
                 }
                 credits.give();
-                let value = Value::Array(Rc::new(lines.iter().map(|l| Value::Str(l.clone())).collect()));
+                let items: Vec<u64> = lines.iter().map(|l| str_new(l)).collect();
+                let array = Ty::Array(Box::new(Ty::Str));
+                let owned = Owned::new(
+                    vec![array_new(Ty::Str, vec![true], items.len(), items)],
+                    type_info(&array).layout().clone(),
+                );
+                let value = rt_conv::value_of(&owned, &array, self.program);
                 let cell = *cell;
                 drop(sched);
                 self.session.write(cell, value);
@@ -884,13 +891,19 @@ impl<'a> Runtime<'a> {
                         let cell = *cell;
                         sched.procs.remove(&id);
                         drop(sched);
-                        self.session.write(cell, process::done(self.program, outcome));
+                        let done = process::done(self.program, outcome);
+                        let value = rt_conv::value_of(&done, &process::async_ty(self.program), self.program);
+                        self.session.write(cell, value);
                     }
                     ProcKind::Spawn { callback, span } => {
                         let (callback, span) = (callback.clone(), *span);
                         sched.procs.remove(&id);
                         drop(sched);
-                        let arg = process::result_value(self.program, outcome);
+                        let result = process::result_of(self.program, outcome);
+                        let result_ty = process::result_ty(self.program);
+                        let arg = rt_conv::value_of(&result, &result_ty, self.program);
+                        let fn_ty = Ty::Fn(vec![result_ty], Box::new(Ty::Unit));
+                        let callback = rt_conv::value_of(&callback, &fn_ty, self.program);
                         if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![arg], span) {
                             self.sched.borrow_mut().panics.push(panic);
                         }
