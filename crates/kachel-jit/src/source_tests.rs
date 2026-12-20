@@ -3,7 +3,7 @@
 //! arrays, and a panic in a loop body. Each run must leave no object alive that it did not find (plain reference
 //! counting, ADR 0043). The expected output is what the interpreter prints for the same program.
 
-use crate::{run_entry, JitError};
+use crate::{on_program_stack, Compiled};
 use kachel_ir::{lower, monomorphize, Panic};
 use kachel_rt::live_objects;
 use kachel_sema::{analyze, Arg};
@@ -22,15 +22,22 @@ fn run_source(name: &str, source: &str) -> Result<String, Panic> {
     let mono = monomorphize(&program, &[main]);
     let _ = std::fs::remove_dir_all(&dir);
 
-    let before = live_objects();
-    let mut out: Vec<u8> = Vec::new();
-    let result = run_entry(&mono, main, &mut out);
-    assert_eq!(live_objects(), before, "the run of `{name}` leaves objects alive");
-    match result {
-        Ok(()) => Ok(String::from_utf8(out).expect("the output is text")),
-        Err(JitError::Panic(panic)) => Err(panic),
+    // The counter of live objects is per thread (kachel-rt), and the run happens on its own program thread, so the
+    // objects of the run are counted there; the compiled program's literals are counted on this thread once it is dropped.
+    let caller_start = live_objects();
+    let compiled = match Compiled::compile(&mono) {
+        Ok(compiled) => compiled,
         Err(other) => panic!("the JIT refuses `{name}`: {other:?}"),
-    }
+    };
+    let mut out: Vec<u8> = Vec::new();
+    let (result, live_in_run) = on_program_stack(|| {
+        let result = compiled.run_here(main, &mut out);
+        (result, live_objects())
+    });
+    drop(compiled);
+    assert_eq!(live_in_run, 0, "the run of `{name}` leaves objects alive");
+    assert_eq!(live_objects(), caller_start, "the compiled program of `{name}` leaves objects alive");
+    result.map(|()| String::from_utf8(out).expect("the output is text"))
 }
 
 #[test]
