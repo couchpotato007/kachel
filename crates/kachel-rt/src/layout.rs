@@ -27,7 +27,7 @@ impl Layout {
 
     /// The layout of the concrete type `ty`.
     ///
-    /// Panics on a type variable, an open record row, or `Element`: those have no layout, and reaching one is a bug.
+    /// Panics on a type variable or an open record row: those have no layout, and reaching one is a bug.
     pub fn of(ty: &Ty, decls: &dyn Decls) -> Layout {
         Layout { ptrs: ptrs_of(ty, decls) }
     }
@@ -66,7 +66,8 @@ fn ptrs_of(ty: &Ty, decls: &dyn Decls) -> Vec<bool> {
         Ty::Record(fields, None) => aggregate(fields.iter().map(|(_, t)| t), decls),
         Ty::Record(_, Some(_)) => panic!("kachel-rt: a record with an open row has no layout (a type variable is a bug)"),
         Ty::Var(_) => panic!("kachel-rt: a type variable has no layout (a type variable is a bug)"),
-        Ty::Element => panic!("kachel-rt: Element has no layout yet"),
+        // An element or a control-flow region is an opaque object (ADR 0036, "Signals and UI").
+        Ty::Element => vec![true],
     }
 }
 

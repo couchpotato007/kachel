@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 use kachel_rt::{self as rt, Decls, Layout, Owned, Part};
 use kachel_sema::Ty;
 
-use crate::interp::{Closure, Key, Value};
+use crate::interp::{Closure, ElementValue, Key, Region, Value};
 use crate::signal::NodeId;
 use kachel_rt::natives::re::Compiled;
 use crate::{Builtin, EnumDef, Program};
@@ -187,9 +187,9 @@ fn write(value: &Value, ty: &Ty, program: &Program, out: &mut Out) -> Result<(),
             let index = Builtin::ALL.iter().position(|x| x == b).expect("every built-in is in Builtin::ALL");
             out.ptr(rt::closure_new(BUILTIN_BASE + index as u64, Vec::new(), &[]));
         }
-        Value::Element(_) => return unsupported("an element"),
+        Value::Element(element) => out.ptr(rt::opaque_new(Box::new((**element).clone()))),
         Value::Signal(id) => out.word(id.to_word()),
-        Value::Region(_) => return unsupported("a control-flow region"),
+        Value::Region(region) => out.ptr(rt::opaque_new(Box::new((**region).clone()))),
     }
     Ok(())
 }
@@ -306,9 +306,8 @@ pub fn infer_holes(value: &Value, program: &Program) -> Result<Ty, Unsupported> 
             Ty::Map(Box::new(best(keys)), Box::new(best(vals)))
         }
         Value::Builtin(_) => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
-        Value::Element(_) => return unsupported("an element"),
+        Value::Element(_) | Value::Region(_) => Ty::Element,
         Value::Signal(_) => Ty::Signal,
-        Value::Region(_) => return unsupported("a control-flow region"),
     })
 }
 
@@ -494,10 +493,91 @@ fn read(ty: &Ty, words: &[u64], pos: &mut usize, program: &Program) -> Result<Va
         }
         Ty::Signal => Value::Signal(NodeId::from_word(next(words, pos))),
         Ty::Var(_) => return unsupported("a type variable"),
-        Ty::Element => return unsupported("an element"),
+        Ty::Element => {
+            let p = next(words, pos);
+            // SAFETY: as for `Str`: the opaque object is live while the owned value is.
+            let any = unsafe { rt::opaque_get(p) };
+            if let Some(element) = any.downcast_ref::<ElementValue>() {
+                Value::Element(Rc::new(element.clone()))
+            } else if let Some(region) = any.downcast_ref::<Region>() {
+                Value::Region(Rc::new(region.clone()))
+            } else {
+                return unsupported("an opaque object that is neither an element nor a region");
+            }
+        }
         Ty::Record(_, Some(_)) => return unsupported("a record with an open row"),
         Ty::Alias { .. } => unreachable!("resolve removes aliases"),
     })
+}
+
+/// What a word of type `Element` holds: an element description, or a control-flow region (ADR 0036, "Signals and UI").
+pub enum ElementOrRegion<'a> {
+    Element(&'a ElementValue),
+    Region(&'a Region),
+}
+
+/// The element or region that `owned` holds (of type `Element`). Panics for any other type.
+pub fn element_or_region(owned: &Owned) -> ElementOrRegion<'_> {
+    assert!(matches!(owned.info().ty(), Ty::Element), "kachel-ir: a value of {} is not an element", owned.info().ty());
+    // SAFETY: the object is live while `owned` holds its reference, and the borrow does not outlive `owned`.
+    let any = unsafe { rt::opaque_get(owned.words()[0]) };
+    if let Some(element) = any.downcast_ref::<ElementValue>() {
+        ElementOrRegion::Element(element)
+    } else if let Some(region) = any.downcast_ref::<Region>() {
+        ElementOrRegion::Region(region)
+    } else {
+        panic!("kachel-ir: an opaque object of type Element is neither an element nor a region")
+    }
+}
+
+/// The signal that the word of `owned` (of type `Signal`) names.
+pub fn signal_of(owned: &Owned) -> NodeId {
+    assert!(matches!(owned.info().ty(), Ty::Signal), "kachel-ir: a value of {} is not a signal", owned.info().ty());
+    NodeId::from_word(owned.words()[0])
+}
+
+/// The unit value.
+pub fn owned_unit() -> Owned {
+    Owned::new(Vec::new(), rt::type_info(&Ty::Unit))
+}
+
+/// The int `n`.
+pub fn owned_int(n: i64) -> Owned {
+    Owned::new(vec![n as u64], rt::type_info(&Ty::Int))
+}
+
+/// The signal handle of `id`, a word of type `Signal`.
+pub fn owned_signal(id: NodeId) -> Owned {
+    Owned::new(vec![id.to_word()], rt::type_info(&Ty::Signal))
+}
+
+/// A record of the given fields, in any order: its labels are sorted, as the checker sorts a record type's fields.
+pub fn owned_record(mut fields: Vec<(Rc<str>, Owned)>) -> Owned {
+    fields.sort_by(|a, b| a.0.cmp(&b.0));
+    let ty = Ty::Record(fields.iter().map(|(label, value)| (label.to_string(), value.info().ty().clone())).collect(), None);
+    let info = rt::type_info(&ty);
+    let parts: Vec<(String, Vec<u64>)> = fields.into_iter().map(|(label, value)| (label.to_string(), value.into_words())).collect();
+    let words = rt::build::record(info, parts.iter().map(|(label, words)| (label.as_str(), words.clone())).collect());
+    Owned::new(words, info)
+}
+
+/// The text of a string value.
+pub fn text_of(owned: &Owned) -> Option<&str> {
+    match owned.info().ty() {
+        // SAFETY: a string word is a live string object that `owned` keeps alive, and the borrow lasts as long as `owned`.
+        Ty::Str => Some(unsafe { rt::str_get(owned.words()[0]) }),
+        _ => None,
+    }
+}
+
+/// The function of a function value (a closure or a function of the program), if `owned` is one. A built-in has none.
+pub fn function_of(owned: &Owned) -> Option<usize> {
+    if !matches!(owned.info().ty(), Ty::Fn(..)) {
+        return None;
+    }
+    // SAFETY: a function word is a live closure object that `owned` keeps alive.
+    let func = unsafe { rt::closure_func(owned.words()[0]) };
+    (func < BUILTIN_BASE).then_some(func as usize)
 }
 
 #[cfg(test)]

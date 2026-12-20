@@ -8,7 +8,10 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use kachel_diag::Span;
-use kachel_ir::{Component, ElementKind, ElementValue, JsonSchema, NodeId, Panic, Program, Region, Runtime, Session, Value};
+use kachel_ir::{
+    element_or_region, owned_int, owned_record, owned_signal, owned_unit, signal_of, to_json_value, Component, ElementKind,
+    ElementOrRegion, ElementValue, JsonSchema, NodeId, Owned, Panic, Program, Region, Runtime, Session,
+};
 
 use crate::{builtin_kind, Bounds, Kind, Node, Scope as NodeScope};
 
@@ -18,7 +21,7 @@ type Idx = usize;
 /// The values of named signals (`state` or `derived`), by name.
 use crate::reload::CarriedState;
 
-pub(crate) type NamedValues = Vec<(Rc<str>, Value)>;
+pub(crate) type NamedValues = Vec<(Rc<str>, Owned)>;
 
 /// Where the value of a binding goes when it changes (see `Tree::settle`).
 #[derive(Debug, Clone, Copy)]
@@ -45,7 +48,7 @@ enum Source {
     /// The binding of the element that sets the prop, owned by the scope of that element.
     Binding { id: NodeId, owner: usize },
     /// A plain value: the props given to the root (`--props`).
-    Value(Value),
+    Value(Owned),
 }
 
 /// A `state` or `derived` declaration of a body: its name, its signal, whether it is derived, the schema of a state, and
@@ -73,8 +76,8 @@ struct ScopeData {
 /// One item of a `for` region, or the branch of an `if` or `match` (its key is then the index): its children, and the
 /// signals made for it.
 struct Group {
-    key: Value,
-    item: Value,
+    key: Owned,
+    item: Owned,
     /// The cell that holds the item, when the body reads the item as a signal (ADR 0028).
     cell: Option<NodeId>,
     children: Vec<Idx>,
@@ -176,7 +179,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// Builds the tree of the root component, with the props given (`None` for a prop left out, which takes its default).
-    pub fn build_root(&mut self, component: &Component, given: Vec<(Rc<str>, Option<Value>)>) {
+    pub fn build_root(&mut self, component: &Component, given: Vec<(Rc<str>, Option<Owned>)>) {
         let sources = given
             .into_iter()
             .filter_map(|(name, value)| value.map(|v| (name, Source::Value(v))))
@@ -362,26 +365,24 @@ impl<'s, 'a> Tree<'s, 'a> {
                     },
                 );
             }
-            record.push((prop.name.clone(), Value::Signal(cell)));
+            record.push((prop.name.clone(), owned_signal(cell)));
             props.push((prop.name.clone(), cell));
         }
-        record.sort_by(|a, b| a.0.cmp(&b.0));
         self.scopes[scope].props = props;
-        let arg = Value::Record(Rc::new(record));
+        let arg = owned_record(record);
         let body = self.session().call(scope, component.function, vec![arg])?;
         self.child(&body, scope)
     }
 
     /// A child of an element or of a body: an element, or a region.
-    fn child(&mut self, value: &Value, scope: usize) -> Result<Idx, Panic> {
-        match value {
-            Value::Element(element) => self.element(element, scope),
-            Value::Region(region) => self.region(region, scope),
-            other => unreachable!("a child is an element or a region, found {other:?}"),
+    fn child(&mut self, value: &Owned, scope: usize) -> Result<Idx, Panic> {
+        match element_or_region(value) {
+            ElementOrRegion::Element(element) => self.element(element, scope),
+            ElementOrRegion::Region(region) => self.region(region, scope),
         }
     }
 
-    fn element(&mut self, element: &Rc<ElementValue>, scope: usize) -> Result<Idx, Panic> {
+    fn element(&mut self, element: &ElementValue, scope: usize) -> Result<Idx, Panic> {
         if let ElementKind::Component(function) = element.kind {
             let program = self.program;
             let def = program
@@ -391,29 +392,25 @@ impl<'s, 'a> Tree<'s, 'a> {
                 .expect("a component element names a component of the program");
             let mut sources = Vec::with_capacity(element.props.len());
             for (label, value) in &element.props {
-                let Value::Signal(id) = value else {
-                    unreachable!("an element prop is a binding")
-                };
+                let id = signal_of(value);
                 // A prop that panics belongs to the body that set it.
-                self.session().peek(*id)?;
-                sources.push((label.clone(), Source::Binding { id: *id, owner: scope }));
+                self.session().peek(id)?;
+                sources.push((label.clone(), Source::Binding { id, owner: scope }));
             }
             return Ok(self.instance(def, sources, self.scopes[scope].surface));
         }
         let mut props = Vec::with_capacity(element.props.len());
         for (label, value) in &element.props {
-            let Value::Signal(id) = value else {
-                unreachable!("an element prop is a binding")
-            };
-            self.session().peek(*id)?;
+            let id = signal_of(value);
+            self.session().peek(id)?;
             self.owners.insert(
-                *id,
+                id,
                 Owner {
                     scope,
                     target: Target::Prop,
                 },
             );
-            props.push((label.clone(), *id));
+            props.push((label.clone(), id));
         }
         let mut children = Vec::with_capacity(element.children.len());
         for child in &element.children {
@@ -426,20 +423,20 @@ impl<'s, 'a> Tree<'s, 'a> {
         }))
     }
 
-    fn region(&mut self, region: &Rc<Region>, scope: usize) -> Result<Idx, Panic> {
-        let (signal, is_select) = match &**region {
+    fn region(&mut self, region: &Region, scope: usize) -> Result<Idx, Panic> {
+        let (signal, is_select) = match region {
             Region::Select { select, .. } => (*select, true),
             Region::Each { items, .. } => (*items, false),
         };
         let idx = self.alloc(Entry::Region {
             scope,
-            region: region.clone(),
+            region: Rc::new(region.clone()),
             groups: Vec::new(),
             ids: vec![signal],
         });
         let target = if is_select { Target::Select(idx) } else { Target::Items(idx) };
         self.owners.insert(signal, Owner { scope, target });
-        let built = match &**region {
+        let built = match region {
             Region::Select {
                 select,
                 branches,
@@ -468,24 +465,24 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// The branch that a selector gives, built now: its key is the index, its item the value the branch binds.
-    fn select_group(&mut self, select: NodeId, branches: &[Value], span: Span, scope: usize) -> Result<Group, Panic> {
+    fn select_group(&mut self, select: NodeId, branches: &[Owned], span: Span, scope: usize) -> Result<Group, Panic> {
         let (index, value) = selection(&self.session().peek(select)?);
-        self.group(&branches[index], vec![value.clone()], span, Value::Int(index as i64), value, scope)
+        self.group(&branches[index], vec![value.clone()], span, owned_int(index as i64), value, scope)
     }
 
     /// The items of a `for`, each built now. Two items with the same key are E0508.
     fn each_groups(
         &mut self,
         items: NodeId,
-        key: &Value,
-        body: &Value,
+        key: &Owned,
+        body: &Owned,
         key_span: Span,
         span: Span,
         scope: usize,
         in_place: bool,
     ) -> Result<Vec<Group>, Panic> {
         let source = self.session().peek(items)?;
-        let mut keyed: Vec<(Value, Value)> = Vec::new();
+        let mut keyed: Vec<(Owned, Owned)> = Vec::new();
         for item in self.session().items(&source) {
             let k = self.session().call_closure(scope, key, vec![item.clone()], key_span)?;
             if keyed.iter().any(|(other, _)| *other == k) {
@@ -503,9 +500,9 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// One item of a `for`: built with its key as the context of its instances.
     fn item_group(
         &mut self,
-        body: &Value,
-        item: Value,
-        key: Value,
+        body: &Owned,
+        item: Owned,
+        key: Owned,
         span: Span,
         scope: usize,
         in_place: bool,
@@ -522,10 +519,10 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// An item whose body reads it as a signal: its cell is made first, and the group owns it. A failure releases it.
-    fn signal_group(&mut self, body: &Value, item: Value, key: Value, span: Span, scope: usize) -> Result<Group, Panic> {
+    fn signal_group(&mut self, body: &Owned, item: Owned, key: Owned, span: Span, scope: usize) -> Result<Group, Panic> {
         let mark = self.session().made_mark();
         let cell = self.session().new_cell(item.clone());
-        match self.group(body, vec![Value::Signal(cell)], span, key, item, scope) {
+        match self.group(body, vec![owned_signal(cell)], span, key, item, scope) {
             Ok(mut group) => {
                 group.owned.push(cell);
                 group.cell = Some(cell);
@@ -541,11 +538,11 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// A group: the children that a closure gives, with the signals made for them. A failure releases what was made.
     fn group(
         &mut self,
-        closure: &Value,
-        args: Vec<Value>,
+        closure: &Owned,
+        args: Vec<Owned>,
         span: Span,
-        key: Value,
-        item: Value,
+        key: Owned,
+        item: Owned,
         scope: usize,
     ) -> Result<Group, Panic> {
         let mark = self.session().made_mark();
@@ -556,11 +553,9 @@ impl<'s, 'a> Tree<'s, 'a> {
                 return Err(panic);
             }
         };
-        let Value::Array(list) = kids else {
-            unreachable!("the children of a branch or item are an array")
-        };
+        let list = kids.elements();
         let mut children = Vec::with_capacity(list.len());
-        for child in list.iter() {
+        for child in &list {
             match self.child(child, scope) {
                 Ok(idx) => children.push(idx),
                 Err(panic) => {
@@ -649,14 +644,14 @@ impl<'s, 'a> Tree<'s, 'a> {
             Entry::Region { groups, .. } => groups.first().map(|g| (g.key.clone(), g.item.clone())),
             _ => unreachable!("a region entry"),
         };
-        if current == Some((Value::Int(index as i64), value.clone())) {
+        if current == Some((owned_int(index as i64), value.clone())) {
             return Ok(());
         }
         let old = self.take_groups(idx);
         for group in old {
             self.destroy_group(group);
         }
-        let group = self.group(&branches[index], vec![value.clone()], *span, Value::Int(index as i64), value, scope)?;
+        let group = self.group(&branches[index], vec![value.clone()], *span, owned_int(index as i64), value, scope)?;
         self.set_groups(idx, vec![group]);
         Ok(())
     }
@@ -677,7 +672,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             unreachable!("an items binding belongs to a for region")
         };
         let source = self.session().peek(*items)?;
-        let mut keyed: Vec<(Value, Value)> = Vec::new();
+        let mut keyed: Vec<(Owned, Owned)> = Vec::new();
         for item in self.session().items(&source) {
             let k = self.session().call_closure(scope, key, vec![item.clone()], *key_span)?;
             if keyed.iter().any(|(other, _)| *other == k) {
@@ -869,7 +864,10 @@ impl<'s, 'a> Tree<'s, 'a> {
 
     /// Adds the surface of a `shell.bar` whose root is `element` (ADR 0030). The root is built in a scope of its own, which
     /// owns the signals of the element. The surface has damage at once. Returns the surface: the index of its scope.
-    pub fn add_surface(&mut self, element: &Rc<ElementValue>) -> usize {
+    pub fn add_surface(&mut self, element: &Owned) -> usize {
+        let ElementOrRegion::Element(element) = element_or_region(element) else {
+            unreachable!("a surface's root is an element")
+        };
         let surface = self.scopes.len();
         self.scopes.push(ScopeData {
             component: String::new(),
@@ -936,7 +934,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     component: data.component.clone(),
                     name: name.to_string(),
                     ty: ty.clone(),
-                    value: kachel_ir::to_json_value(self.program, &value),
+                    value: to_json_value(&value),
                 });
             }
         }
@@ -1022,9 +1020,9 @@ impl<'s, 'a> Tree<'s, 'a> {
             Entry::Element {
                 kind, props, children, ..
             } => {
-                let values: Vec<(Rc<str>, Value)> = props
+                let values: Vec<(Rc<str>, Owned)> = props
                     .iter()
-                    .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or(Value::Unit)))
+                    .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or_else(|_| owned_unit())))
                     .collect();
                 let mut kids = Vec::new();
                 for child in children {
@@ -1041,12 +1039,12 @@ impl<'s, 'a> Tree<'s, 'a> {
             Entry::Instance { scope } => {
                 let data = &self.scopes[*scope];
                 let path = paths[*scope].clone();
-                let values: Vec<(Rc<str>, Value)> = data
+                let values: Vec<(Rc<str>, Owned)> = data
                     .props
                     .iter()
-                    .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or(Value::Unit)))
+                    .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or_else(|_| owned_unit())))
                     .collect();
-                let signals = |derived: bool| -> Vec<(Rc<str>, Value)> {
+                let signals = |derived: bool| -> Vec<(Rc<str>, Owned)> {
                     data.declared
                         .iter()
                         .filter(|(_, _, d, _, _)| *d == derived)
@@ -1189,14 +1187,12 @@ impl<'s, 'a> Tree<'s, 'a> {
 }
 
 /// The index and value of a region's selection: the pair `(index, value)` the selector gives.
-fn selection(pair: &Value) -> (usize, Value) {
-    let Value::Tuple(items) = pair else {
-        unreachable!("a selector gives a pair")
-    };
-    let Value::Int(index) = items[0] else {
-        unreachable!("the index is an int")
-    };
-    (index as usize, items[1].clone())
+fn selection(pair: &Owned) -> (usize, Owned) {
+    let mut items = pair.parts();
+    assert_eq!(items.len(), 2, "a selector gives a pair");
+    let value = items.pop().expect("the value of the pair");
+    let index = items.pop().expect("the index of the pair");
+    (index.words()[0] as usize, value)
 }
 
 #[cfg(test)]

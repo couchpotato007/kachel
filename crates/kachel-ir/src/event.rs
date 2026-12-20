@@ -789,7 +789,7 @@ impl<'a> Runtime<'a> {
             match action {
                 Action::Tick { cell, interval } => self.tick(cell, interval),
                 Action::Once { callback, span } => {
-                    if let Err(panic) = self.session.call_owned(ROOT_OWNER, &callback, Vec::new(), span) {
+                    if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, Vec::new(), span) {
                         self.sched.borrow_mut().panics.push(panic);
                     }
                 }
@@ -874,7 +874,7 @@ impl<'a> Runtime<'a> {
                 let owned = Owned::new(vec![array_new(Ty::Str, vec![true], items.len(), items)], type_info(&array));
                 let cell = *cell;
                 drop(sched);
-                self.session.write_owned(cell, owned);
+                self.session.write(cell, owned);
             }
             ProcEvent::Done(outcome) => {
                 entry.child = None;
@@ -884,14 +884,14 @@ impl<'a> Runtime<'a> {
                         sched.procs.remove(&id);
                         drop(sched);
                         let done = process::done(self.program, outcome);
-                        self.session.write_owned(cell, done);
+                        self.session.write(cell, done);
                     }
                     ProcKind::Spawn { callback, span } => {
                         let (callback, span) = (callback.clone(), *span);
                         sched.procs.remove(&id);
                         drop(sched);
                         let arg = process::result_of(self.program, outcome);
-                        if let Err(panic) = self.session.call_owned(ROOT_OWNER, &callback, vec![arg], span) {
+                        if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![arg], span) {
                             self.sched.borrow_mut().panics.push(panic);
                         }
                     }
@@ -916,7 +916,7 @@ impl<'a> Runtime<'a> {
         }
         let now = self.sched.borrow().now_ms();
         let start = now - now.rem_euclid(interval);
-        self.session.write_owned(cell, Owned::new(vec![start as u64], type_info(&Ty::Time)));
+        self.session.write(cell, Owned::new(vec![start as u64], type_info(&Ty::Time)));
         let delay = start.saturating_add(interval).saturating_sub(now);
         self.sched
             .borrow_mut()
@@ -947,7 +947,13 @@ pub fn run_program(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Value;
+    fn time(ms: i64) -> Owned {
+        Owned::new(vec![ms as u64], type_info(&Ty::Time))
+    }
+
+    fn unit() -> Owned {
+        Owned::new(Vec::new(), type_info(&Ty::Unit))
+    }
 
     /// A program with no functions: the loop is tested without any code of the program.
     fn empty_program() -> Program {
@@ -985,14 +991,14 @@ mod tests {
         let program = empty_program();
         let mut out = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, fake(0, 2_500)).expect("a runtime");
-        let cell = runtime.session().new_cell(Value::Time(-1));
+        let cell = runtime.session().new_cell(time(-1));
         runtime
             .sched
             .borrow_mut()
             .schedule(1_000, Action::Tick { cell, interval: 1_000 });
         runtime.run_loop();
         // The ticks at 1000 and 2000 ran; the next one, at 3000, is after `until`, so the loop stopped.
-        assert_eq!(runtime.session().peek(cell).expect("a value"), Value::Time(2_000));
+        assert_eq!(runtime.session().peek(cell).expect("a value"), time(2_000));
         assert_eq!(runtime.sched.borrow().now, 2_000);
         assert_eq!(runtime.sched.borrow().pending.len(), 1);
     }
@@ -1064,7 +1070,7 @@ mod tests {
         let program = empty_program();
         let mut out = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, fake(0, 10_000)).expect("a runtime");
-        let cell = runtime.session().new_cell(Value::Unit);
+        let cell = runtime.session().new_cell(unit());
         // The marker is unique to this test process, so a process left over from another run is not taken for this one.
         let marker = format!("sleep 1000.{}", std::process::id());
         let spec = Spec {
@@ -1090,14 +1096,14 @@ mod tests {
         let program = empty_program();
         let mut out = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, fake(0, 60_000)).expect("a runtime");
-        let cell = runtime.session().new_cell(Value::Time(-1));
+        let cell = runtime.session().new_cell(time(-1));
         runtime
             .sched
             .borrow_mut()
             .schedule(1_000, Action::Tick { cell, interval: 1_000 });
         runtime.sched.borrow_mut().cancel_where(|a| matches!(a, Action::Tick { .. }));
         runtime.run_loop();
-        assert_eq!(runtime.session().peek(cell).expect("a value"), Value::Time(-1));
+        assert_eq!(runtime.session().peek(cell).expect("a value"), time(-1));
     }
 
     #[test]

@@ -2,12 +2,11 @@
 //! outputs of niri. The runtime only queues what the program asks for: the UI (`kachel-ui`) takes the events, builds the
 //! trees of the surfaces and presents them. A surface that is open keeps the loop running.
 
-use std::rc::Rc;
 
 use kachel_diag::Span;
 
 use crate::event::Sched;
-use crate::{ElementValue, Value};
+use crate::Owned;
 
 /// The edge a surface is anchored to: the prelude enum `Anchor` (SPEC 10.6). Left and Right come with vertical bars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +36,7 @@ pub struct SurfaceRequest {
     pub width: f64,
     pub height: f64,
     pub scale: f64,
-    pub root: Rc<ElementValue>,
+    pub root: Owned,
 }
 
 /// A change of the surfaces that the UI makes, in order: a surface to open, or one to close (SPEC 10.4).
@@ -49,7 +48,7 @@ pub enum SurfaceEvent {
 
 /// A call of `shell.each_output`: its callback, the span of the call (for panics), and the outputs it has been called for.
 pub(crate) struct Watcher {
-    pub callback: Value,
+    pub callback: Owned,
     pub span: Span,
     pub known: Vec<String>,
 }
@@ -81,7 +80,7 @@ impl Sched {
     /// `shell.bar`: asks for a surface on `output`, `height` logical pixels tall and anchored to `anchor`. A height below
     /// 1px gives W0009 and no surface, and so does an output that niri does not list (W0007). Without a UI to take surfaces
     /// it gives E0016 (W0008 before ADR 0032). Returns whether it was queued.
-    pub(crate) fn open_surface(&mut self, output: &str, anchor: Anchor, height: f64, root: Rc<ElementValue>) -> bool {
+    pub(crate) fn open_surface(&mut self, output: &str, anchor: Anchor, height: f64, root: Owned) -> bool {
         if height < 1.0 {
             eprintln!("warning[W0009]: shell.bar: height {height}px is less than 1px; the bar is not opened");
             return false;

@@ -70,14 +70,14 @@ pub enum Region {
     /// `if` or `match`: `select` is the binding of `(index, value)`; `branches[index]` gives the children of the branch.
     Select {
         select: NodeId,
-        branches: Vec<Value>,
+        branches: Vec<Owned>,
         span: Span,
     },
     /// `for`: `items` is the binding of the items; `key` and `body` are closures of one item.
     Each {
         items: NodeId,
-        key: Value,
-        body: Value,
+        key: Owned,
+        body: Owned,
         key_span: Span,
         span: Span,
         in_place: bool,
@@ -104,8 +104,10 @@ fn value_eq() -> EqFn<Owned> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElementValue {
     pub kind: ElementKind,
-    pub props: Vec<(Rc<str>, Value)>,
-    pub children: Vec<Value>,
+    /// Each prop is a signal handle (a binding of the element).
+    pub props: Vec<(Rc<str>, Owned)>,
+    /// Each child is an element or a region, as words (see `rt_conv::element_or_region`).
+    pub children: Vec<Owned>,
 }
 
 /// A map key: a value compared and hashed structurally. Sema allows only keys with `hash`, so a float or a
@@ -364,20 +366,23 @@ impl<'a> Session<'a> {
     }
 
     /// Calls function `func` with `args`, as a computation of `owner` (a component's body, or `ROOT_OWNER`).
-    pub fn call(&mut self, owner: usize, func: FnId, args: Vec<Value>) -> Result<Value, Panic> {
+    pub fn call(&mut self, owner: usize, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic> {
+        let args: Vec<Value> = args.iter().map(|arg| self.machine.value_of(arg)).collect();
         let saved = std::mem::replace(&mut self.machine.owner, owner);
         let result = self.machine.call(func, args, None).map_err(into_panic);
         self.machine.owner = saved;
-        result
+        result.map(|value| self.machine.owned(&value))
     }
 
     /// Calls a closure value of the program (the thunk of a binding, or a branch or item of a region) with `args`, as a
     /// computation of `owner`. `span` is where the UI calls it, for the stack of a panic.
-    pub fn call_closure(&mut self, owner: usize, f: &Value, args: Vec<Value>, span: Span) -> Result<Value, Panic> {
+    pub fn call_closure(&mut self, owner: usize, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+        let f = self.machine.value_of(f);
+        let args: Vec<Value> = args.iter().map(|arg| self.machine.value_of(arg)).collect();
         let saved = std::mem::replace(&mut self.machine.owner, owner);
-        let result = self.machine.call_closure(f, args, span);
+        let result = self.machine.call_closure(&f, args, span);
         self.machine.owner = saved;
-        result
+        result.map(|value| self.machine.owned(&value))
     }
 
     /// Destroys the sources that `owner` opened: their timers are cancelled and their cells released (a scope that is
@@ -432,35 +437,21 @@ impl<'a> Session<'a> {
     }
 
     /// The outcome a signal holds now, without refreshing it: its value, or the panic of its computation.
-    pub fn peek(&self, id: NodeId) -> Result<Value, Panic> {
-        self.machine.signals.peek(id).map(|owned| self.machine.value_of(&owned))
+    pub fn peek(&self, id: NodeId) -> Result<Owned, Panic> {
+        self.machine.signals.peek(id)
     }
 
     /// A new cell holding `value`, made by the UI (the prop of a component instance). It is logged like the cells of the
     /// program, so that the instance that owns it can release it.
-    pub fn new_cell(&mut self, value: Value) -> NodeId {
-        let owned = self.machine.owned(&value);
-        let id = self.machine.signals.cell(owned);
+    pub fn new_cell(&mut self, value: Owned) -> NodeId {
+        let id = self.machine.signals.cell(value);
         self.machine.made.push((id, None));
         id
     }
 
     /// Stores a value in a cell (a prop, or a `state` written by the UI). Its readers run at the next `flush`.
-    pub fn write(&self, id: NodeId, value: Value) {
-        self.write_owned(id, self.machine.owned(&value))
-    }
-
-    /// Stores runtime words in a cell (the sources of the event loop write them). Its readers run at the next `flush`.
-    pub(crate) fn write_owned(&self, id: NodeId, owned: Owned) {
-        self.machine.signals.write(id, owned)
-    }
-
-    /// Calls a callback of the program that is held as runtime words (the callbacks of `time.after` and `proc.spawn`), as a
-    /// computation of `owner`, with the arguments as words. The result is dropped.
-    pub(crate) fn call_owned(&mut self, owner: usize, callback: &Owned, args: Vec<Owned>, span: Span) -> Result<(), Panic> {
-        let callback = self.machine.value_of(callback);
-        let args = args.iter().map(|arg| self.machine.value_of(arg)).collect();
-        self.call_closure(owner, &callback, args, span).map(|_| ())
+    pub fn write(&self, id: NodeId, value: Owned) {
+        self.machine.signals.write(id, value)
     }
 
     /// Starts a transaction of writes (ADR 0031): until `commit_writes` or `rollback_writes`, the writes are logged.
@@ -510,18 +501,20 @@ impl<'a> Session<'a> {
     }
 
     /// The items of an array, a range or a map (its pairs), in order: what a `for` region iterates over.
-    pub fn items(&self, source: &Value) -> Vec<Value> {
-        (0..count_of(source)).map(|n| item_at(source, n)).collect()
+    pub fn items(&self, source: &Owned) -> Vec<Owned> {
+        let source = self.machine.value_of(source);
+        (0..count_of(&source)).map(|n| self.machine.owned(&item_at(&source, n))).collect()
     }
 
     /// The text of a value as a string interpolation shows it: the key of an item, in a component path.
-    pub fn show(&self, value: &Value) -> String {
-        self.machine.show(value)
+    pub fn show(&self, value: &Owned) -> String {
+        self.machine.show(&self.machine.value_of(value))
     }
 
     /// The panic of a `for` whose items share a key (E0508): at the key closure's span, from its function.
-    pub fn duplicate_key(&self, key: &Value, span: Span) -> Panic {
-        let function = match key {
+    pub fn duplicate_key(&self, key: &Owned, span: Span) -> Panic {
+        let key = self.machine.value_of(key);
+        let function = match &key {
             Value::Closure(c) => c.func,
             Value::Function(id) => *id,
             other => unreachable!("a key is a closure, found {other:?}"),
@@ -783,10 +776,11 @@ impl<'a> Machine<'a> {
         for (label, x) in props {
             let thunk = self.eval(x, locals)?;
             let id = self.binding(&thunk, x.span);
-            values.push((label.clone(), Value::Signal(id)));
+            values.push((label.clone(), self.owned(&Value::Signal(id))));
         }
         let mut kids = Vec::with_capacity(children.len());
         self.children(children, locals, &mut kids)?;
+        let kids = kids.iter().map(|kid| self.owned(kid)).collect();
         Ok(Value::Element(Rc::new(ElementValue {
             kind: *kind,
             props: values,
@@ -893,7 +887,8 @@ impl<'a> Machine<'a> {
                     let select_id = self.binding(&thunk, select.span);
                     let mut closures = Vec::with_capacity(branches.len());
                     for b in branches {
-                        closures.push(self.eval(b, locals)?);
+                        let closure = self.eval(b, locals)?;
+                        closures.push(self.owned(&closure));
                     }
                     Value::Region(Rc::new(Region::Select {
                         select: select_id,
@@ -911,7 +906,9 @@ impl<'a> Machine<'a> {
                     let thunk = self.eval(items, locals)?;
                     let items_id = self.binding(&thunk, items.span);
                     let key = self.eval(key, locals)?;
+                    let key = self.owned(&key);
                     let body = self.eval(body, locals)?;
+                    let body = self.owned(&body);
                     Value::Region(Rc::new(Region::Each {
                         items: items_id,
                         key,
@@ -1767,6 +1764,7 @@ impl<'a> Machine<'a> {
                 };
                 let output = text(&args.pop().expect("one argument")).to_string();
                 let anchor = Anchor::from_tag(tag as usize);
+                let root = self.owned(&Value::Element(root));
                 self.sched.borrow_mut().open_surface(&output, anchor, height, root);
                 Ok(Value::Unit)
             }
@@ -1775,6 +1773,7 @@ impl<'a> Machine<'a> {
                     return Err(flow);
                 }
                 let callback = args.pop().expect("one argument");
+                let callback = self.owned(&callback);
                 self.sched.borrow_mut().surfaces.watchers.push(Watcher {
                     callback,
                     span,
@@ -1827,6 +1826,7 @@ impl<'a> Machine<'a> {
                 // The name is known before the callback runs, so that a call that reenters the check does not call it again.
                 self.sched.borrow_mut().surfaces.watchers[index].known.push(name.clone());
                 let saved = self.sched.borrow_mut().surfaces.group.replace(name.clone());
+                let callback = self.value_of(&callback);
                 let result = self.call_closure(&callback, vec![record], span);
                 self.sched.borrow_mut().surfaces.group = saved;
                 if let Err(panic) = result {

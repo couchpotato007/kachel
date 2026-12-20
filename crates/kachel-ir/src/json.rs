@@ -2,7 +2,6 @@
 //! `kachel-rt`. `decode` follows the schema the checker recorded for the call and builds the words of the result on the
 //! runtime layout; the interpreter converts them at the call. The error says where the text does not fit.
 
-use crate::interp::Value;
 use crate::rt_conv;
 use crate::{Component, JsonSchema, JsonShape, Program};
 use kachel_rt::build::{record, tuple, variant};
@@ -13,15 +12,11 @@ use std::rc::Rc;
 
 /// `to_json_value` is the JSON value of a value of a `serde` type, as `encode` prints it (the scene JSON of `kachel
 /// render`). A signal or a region is `null`.
-pub fn to_json_value(program: &Program, v: &Value) -> Json {
-    if matches!(v, Value::Signal(_) | Value::Region(_)) {
+pub fn to_json_value(v: &Owned) -> Json {
+    if matches!(v.info().ty(), Ty::Signal | Ty::Element) {
         return Json::Null;
     }
-    // The entry points below run outside a session (the CLI), so they install the program's enums themselves.
-    rt_conv::install(program);
-    let ty = rt_conv::fill_holes(&rt_conv::infer_holes(v, program).unwrap_or_else(unsupported));
-    let owned = rt_conv::to_rt(v, &ty, program).unwrap_or_else(unsupported);
-    kachel_rt::natives::json::to_json(&ty, owned.words())
+    kachel_rt::natives::json::to_json(v.info().ty(), v.words())
 }
 
 /// `json.decode`: the `Result[T, string]` of decoding `text` as the type of `schema`: `Ok(value)`, or `Err(message)` with
@@ -66,8 +61,7 @@ pub fn decode_props(program: &Program, component: &Component, text: &str) -> Res
             .expect("the schema has every prop of the component");
         let value = match object.get(&*prop.name) {
             Some(x) => {
-                let owned = decoder.value(shape, x, &format!("$.{}", prop.name))?;
-                Some(to_value(program, &owned, &decoder.ty_of(shape)))
+                Some(decoder.value(shape, x, &format!("$.{}", prop.name))?)
             }
             None if prop.default.is_some() => None,
             None => return Err(format!("$: missing field {}", prop.name)),
@@ -79,12 +73,11 @@ pub fn decode_props(program: &Program, component: &Component, text: &str) -> Res
 
 /// The value of a JSON text decoded into the type `schema` describes (the std/json mapping, ADR 0020). `--state` uses it
 /// for the value of a `state`. The error says where the text does not fit.
-pub fn decode_value(program: &Program, schema: &JsonSchema, text: &str) -> Result<Value, String> {
+pub fn decode_value(program: &Program, schema: &JsonSchema, text: &str) -> Result<Owned, String> {
     rt_conv::install(program);
     let json: Json = serde_json::from_str(text).map_err(invalid_json)?;
     let decoder = Decoder::new(program, schema);
-    let owned = decoder.value(&schema.root, &json, "$")?;
-    Ok(to_value(program, &owned, &decoder.ty_of(&schema.root)))
+    decoder.value(&schema.root, &json, "$")
 }
 
 /// The global id of a prelude enum, the id a `Ty::Enum` of it carries (`Option`, `Result`, `Async`).
@@ -113,7 +106,7 @@ pub(crate) fn prelude_variant(program: &Program, enum_name: &str, variant: &str)
 }
 
 /// The props decoded by `decode_props`: each name with its value, or `None` for a default the caller computes.
-type PropValues = Vec<(Rc<str>, Option<Value>)>;
+type PropValues = Vec<(Rc<str>, Option<Owned>)>;
 
 /// The message of invalid JSON text: serde_json ends its message with the position; the position is written here in the
 /// same way.
@@ -123,15 +116,6 @@ fn invalid_json(e: serde_json::Error) -> String {
     format!("$: invalid JSON at line {} column {}: {reason}", e.line(), e.column())
 }
 
-/// A value of the decoded words, as the interpreter's value.
-fn to_value(program: &Program, owned: &Owned, ty: &Ty) -> Value {
-    rt_conv::from_rt(owned, ty, program).unwrap_or_else(unsupported)
-}
-
-/// A value the layout does not cover is an internal error (as in `natives`).
-fn unsupported<T, E: std::fmt::Display>(e: E) -> T {
-    panic!("internal error: {e}")
-}
 
 /// A part of a value: its type and its pointer mask.
 fn part_of(ty: &Ty) -> Part {

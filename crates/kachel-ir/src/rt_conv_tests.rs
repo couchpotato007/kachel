@@ -2,7 +2,7 @@
 //! After each round trip the live-object counter is back at its start.
 
 use super::{from_rt, to_rt, ProgramDecls};
-use crate::interp::{Closure, Key, Value};
+use crate::interp::{Closure, ElementValue, Key, Value};
 use kachel_rt::natives::re::Compiled;
 use crate::{EnumDef, Program};
 use indexmap::IndexMap;
@@ -259,4 +259,28 @@ fn a_signal_handle_is_one_unboxed_word_and_round_trips() {
     assert_eq!(from_rt(&owned, &Ty::Signal, &prog).expect("the word reads back"), value);
     assert_eq!(super::infer(&value, &prog).expect("a signal has a type"), Ty::Signal);
     check(value, Ty::Signal);
+}
+
+#[test]
+fn an_element_is_an_opaque_object_with_its_props_and_children() {
+    // M3-07: an element and a region are opaque objects of type `Element`, one pointer word each (ADR 0036).
+    let prog = program();
+    let start = kachel_rt::live_objects();
+    let spacing = to_rt(&Value::Length(4.0), &Ty::Length, &prog).expect("a length converts");
+    let child = ElementValue { kind: crate::ElementKind::Text, props: Vec::new(), children: Vec::new() };
+    let child = Value::Element(Rc::new(child));
+    let child = to_rt(&child, &Ty::Element, &prog).expect("an element converts");
+    let element = ElementValue {
+        kind: crate::ElementKind::Row,
+        props: vec![(Rc::from("spacing"), spacing)],
+        children: vec![child],
+    };
+    let value = Value::Element(Rc::new(element));
+    let owned = to_rt(&value, &Ty::Element, &prog).expect("an element converts");
+    assert_eq!(owned.layout(), &Layout::from_ptrs(vec![true]));
+    assert!(matches!(super::element_or_region(&owned), super::ElementOrRegion::Element(e) if e.children.len() == 1));
+    let back = from_rt(&owned, &Ty::Element, &prog).expect("the element reads back");
+    assert_eq!(back, value);
+    drop((owned, back, value));
+    assert_eq!(kachel_rt::live_objects(), start, "no heap object is left after the round trip");
 }

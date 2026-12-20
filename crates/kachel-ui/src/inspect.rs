@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use kachel_diag::{report_to_json, Span};
-use kachel_ir::{Panic, Program, Runtime, Value, ROOT_OWNER};
+use kachel_ir::{function_of, Owned, Panic, Program, Runtime, Ty, ROOT_OWNER};
 use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
@@ -257,17 +257,17 @@ fn node_at<'n>(root: &'n Node, path: &str) -> Result<&'n Node, RpcError> {
 }
 
 /// The handler of a node: its `on_click`, if the element has one (a closure or a named function).
-fn handler(node: &Node) -> Option<Value> {
+fn handler(node: &Node) -> Option<Owned> {
     node.props
         .iter()
         .find(|(label, _)| &**label == "on_click")
         .map(|(_, value)| value.clone())
-        .filter(|value| matches!(value, Value::Closure(_) | Value::Function(_)))
+        .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
 }
 
 /// The topmost node at (x, y) that has a handler, as its index path. Paint order is the tree's pre-order, so the last match
 /// is the topmost one (ADR 0031).
-fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Value)>) {
+fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Owned)>) {
     let b = node.bounds;
     if let Some(value) = handler(node) {
         if x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h {
@@ -280,12 +280,9 @@ fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Valu
 }
 
 /// Where a handler is written in the program, for the stack of a panic.
-fn handler_span(program: &Program, handler: &Value) -> Span {
-    match handler {
-        Value::Closure(closure) => program.functions[closure.func].body.span,
-        Value::Function(func) => program.functions[*func].body.span,
-        _ => unreachable!("a handler is a closure or a function"),
-    }
+fn handler_span(program: &Program, handler: &Owned) -> Span {
+    let func = function_of(handler).expect("a handler is a closure or a function");
+    program.functions[func].body.span
 }
 
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
@@ -403,8 +400,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let path = str_param(params, "path")?;
         let (state, derived) = self.tree.state_of(path).map_err(state_error)?;
         Ok(json!({
-            "state": named_values(self.program, &state),
-            "derived": named_values(self.program, &derived),
+            "state": named_values(&state),
+            "derived": named_values(&derived),
         }))
     }
 
@@ -480,7 +477,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Runs a handler as a transaction (ADR 0009, ADR 0031): if it panics, its writes to state are undone, the panic is
     /// reported, and the error goes back to the client. Actions it has already made are not undone.
-    fn run_handler(&mut self, value: &Value) -> Result<(), RpcError> {
+    fn run_handler(&mut self, value: &Owned) -> Result<(), RpcError> {
         let span = handler_span(self.program, value);
         let session = self.tree.runtime().session();
         session.begin_writes();
