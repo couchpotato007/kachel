@@ -8,7 +8,8 @@
 //! The value of an expression is `Out`: a machine value, unit (no value), or diverged (the control flow left the
 //! function, by `return` or a panic path, so the code after it is not emitted).
 
-use crate::runtime::{self, FrameSite, PanicSite, Tables};
+use crate::runtime::{self, FrameSite, JitCtx, PanicSite, Tables};
+use kachel_ir::MAX_DEPTH;
 use crate::JitError;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{types, AbiParam, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, TrapCode, UserFuncName, Value};
@@ -109,6 +110,8 @@ impl<'p> Unit<'p> {
     fn new(program: &'p Program) -> Unit<'p> {
         let mut flags = settings::builder();
         flags.set("opt_level", "speed").expect("`opt_level` is a setting of Cranelift");
+        // Cranelift's x86_64 tail calls rely on frame pointers (ADR 0039, point 4).
+        flags.set("preserve_frame_pointers", "true").expect("`preserve_frame_pointers` is a setting of Cranelift");
         let isa = cranelift_native::builder()
             .expect("the host architecture is supported by Cranelift")
             .finish(settings::Flags::new(flags))
@@ -369,7 +372,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Unit => Ok(Out::Unit),
             ExprKind::Local(slot) => self.local(*slot, e),
             ExprKind::Global(global) => self.global(*global, e),
-            ExprKind::Call { callee, args, .. } => self.call(e, callee, args),
+            ExprKind::Call { callee, args, tail } => self.call(e, callee, args, *tail),
             ExprKind::Neg(x) => self.neg(e, x),
             ExprKind::Not(x) => self.not(e, x),
             ExprKind::Binary { op, lhs, rhs } => self.binary(e, *op, lhs, rhs),
@@ -410,19 +413,22 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         Ok(Out::Value(value))
     }
 
-    fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Result<Out, JitError> {
+    fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr], tail: bool) -> Result<Out, JitError> {
         match &callee.kind {
-            ExprKind::Function(fid) => self.direct_call(e, *fid, args),
+            ExprKind::Function(fid) => self.direct_call(e, *fid, args, tail),
             ExprKind::Builtin(Builtin::Print) => self.print(e, args),
             ExprKind::Builtin(builtin) => Err(self.unsupported(&format!("the built-in `{}`", builtin.name()), &e.span)),
             _ => Err(self.unsupported("a call of a value (a closure or a function held in a variable)", &e.span)),
         }
     }
 
-    /// A call of a top-level function. Its arguments are evaluated first, in order.
-    fn direct_call(&mut self, e: &Expr, fid: FnId, args: &[Expr]) -> Result<Out, JitError> {
+    /// A call of a top-level function. Its arguments are evaluated first, in order. A call in tail position of a Kachel
+    /// function is `return_call` (ADR 0039, point 4): it replaces this frame, so it is not counted in the depth and has
+    /// no frame of its own in a trace (SPEC 7). Intrinsics are called as ordinary calls, as in the interpreter.
+    fn direct_call(&mut self, e: &Expr, fid: FnId, args: &[Expr], tail: bool) -> Result<Out, JitError> {
         let program = self.unit.program;
         let callee = &program.functions[fid];
+        let intrinsic = callee.file.is_empty();
         let mut values = vec![self.ctx];
         let mut arg_types = Vec::with_capacity(args.len());
         for arg in args {
@@ -437,8 +443,26 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             .unit
             .callee(fid, &arg_types, &e.ty, &self.function.file, &e.span)?;
         let callee_ref: FuncRef = self.unit.module.declare_func_in_func(id, self.b.func);
+        if tail && !intrinsic {
+            // The callee's panic flag is seen by our caller, which is the one that checks it after its own call.
+            self.b.ins().return_call(callee_ref, &values);
+            return Ok(Out::Diverged);
+        }
+        // The depth check of a non-tail call (ADR 0035, point 7): the call would be the frame number `depth + 1` of the
+        // stack, and the interpreter panics before pushing a frame when the stack already holds MAX_DEPTH frames.
+        let depth_offset = std::mem::offset_of!(JitCtx<'static>, depth) as i32;
+        let flags = MemFlagsData::trusted();
+        let depth = self.b.ins().load(types::I64, flags, self.ctx, depth_offset);
+        let deeper = self.b.ins().iadd_imm_s(depth, 1);
+        self.b.ins().store(flags, deeper, self.ctx, depth_offset);
+        let too_deep = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, deeper, MAX_DEPTH as i64);
+        self.trap_if(too_deep, "E0506", &format!("stack overflow (depth {MAX_DEPTH})"), &e.span);
+
         let inst = self.b.ins().call(callee_ref, &values);
         let results = self.b.inst_results(inst).to_vec();
+        let depth = self.b.ins().load(types::I64, flags, self.ctx, depth_offset);
+        let back = self.b.ins().iadd_imm_s(depth, -1);
+        self.b.ins().store(flags, back, self.ctx, depth_offset);
 
         let frame = self.unit.tables.frames.len() as u32;
         self.unit.tables.frames.push(FrameSite {
@@ -447,7 +471,6 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             span: e.span,
             callee_intrinsic: callee.file.is_empty(),
         });
-        let flags = MemFlagsData::trusted();
         let flag = self.b.ins().load(types::I8, flags, self.ctx, 0);
         let propagate = self.b.create_block();
         self.b.set_cold_block(propagate);

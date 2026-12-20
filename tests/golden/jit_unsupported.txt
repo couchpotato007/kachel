@@ -76,7 +76,6 @@ run/recursive_eq
 run/sample_shell
 run/show_collections
 run/show_nested
-run/stack_overflow_json
 run/std_array
 run/std_array_slice_json
 run/std_map
@@ -113,10 +112,8 @@ test/json_mixed
 test/project_json
 test/sample_shell
 test/text_all
-run/nontail_argument_overflow # M3-10: no depth counter yet (step 3)
 run/nontail_loop_overflow # M3-10: while loops are not in the JIT yet
 run/nontail_try_overflow # M3-10: try and Option print are not in the JIT yet
 run/tail_closure_deep # M3-10: lambdas are not in the JIT yet (M3-12)
 run/tail_match_deep # M3-10: match is not in the JIT yet
-run/tail_trace # M3-10: tail calls in the JIT come in step 3
 run/tail_while_return_deep # M3-10: while loops are not in the JIT yet

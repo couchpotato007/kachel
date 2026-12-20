@@ -51,6 +51,9 @@ pub(crate) struct JitCtx<'a> {
     /// writes the number plus one. It makes the JIT differ from the interpreter on purpose, so that the golden tests of
     /// `--backend=both` (ADR 0040) can show a mismatch. Never set outside the test environment.
     pub plus_one: bool,
+    /// The number of non-tail calls that are active (the frames of the stack, less the one of the function that runs).
+    /// Each non-tail call site adds one before the call and removes it after (ADR 0035, point 7). Starts at 0 per run.
+    pub depth: i64,
 }
 
 impl JitCtx<'_> {

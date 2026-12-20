@@ -91,6 +91,12 @@ impl Compiled {
     /// Runs the initializers, then the entry `entry` (one of the entries given to `compile`), writing the program output
     /// to `out`. Each run starts with fresh globals.
     pub fn run(&self, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
+        // Program code runs on its own stack, large enough for MAX_DEPTH frames (ADR 0035, point 7).
+        on_program_stack(|| self.run_here(entry, out)).map_err(kachel_ir::shorten_overflow)
+    }
+
+    /// `run`, on the thread that calls it.
+    fn run_here(&self, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
         let mut globals = vec![0i64; self.global_count];
         let mut ctx = JitCtx {
             panicking: 0,
@@ -99,6 +105,7 @@ impl Compiled {
             tables: &self.tables,
             pending: None,
             plus_one: self.plus_one,
+            depth: 0,
         };
         let ctx_ptr = &mut ctx as *mut JitCtx<'_> as *mut u8;
         let globals_ptr = ctx.globals;
@@ -117,6 +124,33 @@ impl Compiled {
         }
         Ok(())
     }
+}
+
+/// The stack of program code: reserved by the thread, committed by the OS as it is used.
+const PROGRAM_STACK: usize = 64 << 20;
+
+/// Runs `work` on a thread with a stack of `PROGRAM_STACK` bytes and waits for it. The caller is blocked meanwhile, so
+/// the work may use what it borrows; a panic of the work (a bug, not a Kachel panic) is resumed on the caller's thread.
+fn on_program_stack<T: Send>(work: impl FnOnce() -> T) -> T {
+    /// Moves the borrowed work into the thread. The thread is joined before `on_program_stack` returns, so nothing the
+    /// work borrows is used by two threads at once.
+    struct Borrowed<F>(F);
+    // SAFETY: see the type's comment; the work is run once, on the spawned thread, while the caller waits.
+    unsafe impl<F> Send for Borrowed<F> {}
+    let work = Borrowed(work);
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new()
+            .stack_size(PROGRAM_STACK)
+            .spawn_scoped(scope, move || {
+                let work = work;
+                (work.0)()
+            })
+            .expect("a thread with a program stack");
+        match thread.join() {
+            Ok(value) => value,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    })
 }
 
 /// Calls the entry shim `shim` with the context. The shim returns the value of the function as an `i64` (0 for unit).

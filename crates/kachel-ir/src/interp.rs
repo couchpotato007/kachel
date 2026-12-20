@@ -540,7 +540,8 @@ impl<'a> Session<'a> {
 
 /// A stack overflow keeps the innermost `KEPT_INNER` frames and the outermost one; one frame in between says how many
 /// were left out, and carries the location of the last of them (the call that was left out last).
-pub(crate) fn shorten_overflow(mut panic: Panic) -> Panic {
+/// Shared by the interpreter and the JIT (ADR 0035, point 7).
+pub fn shorten_overflow(mut panic: Panic) -> Panic {
     let n = panic.stack.len();
     if panic.code != "E0506" || n <= KEPT_INNER + 1 {
         return panic;
