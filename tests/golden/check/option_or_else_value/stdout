@@ -1,0 +1,1 @@
+main.kl:4:33: error[E0301]: expected fn() -> Option[int], found Option[int]

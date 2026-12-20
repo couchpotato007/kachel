@@ -1,0 +1,12 @@
+import "std/option"
+
+fn fallback(): Option[int]
+  print("fallback")
+  Some(2)
+end
+
+pub fn main()
+  print(option.or_else(Some(1), fallback))
+  print(option.or_else(None, fallback))
+  print(option.or_else(None, fn() None end))
+end

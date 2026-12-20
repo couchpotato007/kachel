@@ -762,7 +762,7 @@ end
 `xs |> array.map(f)` works. String indexes and lengths count Unicode scalar values (`std/str` has `len` for strings; the
 built-in `len` is for arrays). `where` names the constraint of a type variable. Each line is one module's functions.
 Panics: `slice` (E0503) for a range out of bounds or `start > end`; `unwrap` of `None` or `Err` (E0505); `abs` of the
-smallest int (E0501). Wrapping functions never panic. `or_else` is named so because `or` is a keyword.
+smallest int (E0501). Wrapping functions never panic.
 
 ```text
 built-ins   sort(xs: [a]): [a] where ord a; min(a, b), max(a, b): a where ord a
@@ -788,7 +788,7 @@ std/map     new(): Map[k, v]; from(pairs: [(k, v)]); get(m, key): Option[v]; get
             entries(m): [(k, v)]. All need `hash k`; the map is the first argument.
 std/option  is_some, is_none(o): bool; unwrap(o): a (E0505 on None); unwrap_or(o, default: a): a;
             map(o, f: fn(a) -> b): Option[b]; and_then(o, f: fn(a) -> Option[b]): Option[b];
-            or_else(o, other: Option[a]): Option[a]; to_result(o, err: e): Result[a, e]
+            or_else(o, f: fn() -> Option[a]): Option[a] (f runs only for None); to_result(o, err: e): Result[a, e]
 std/result  is_ok, is_err(r): bool; unwrap(r): a (E0505 on Err); unwrap_or(r, default: a): a;
             map(r, f: fn(a) -> b): Result[b, e]; map_err(r, f: fn(e) -> g): Result[a, g];
             and_then(r, f: fn(a) -> Result[b, e]): Result[b, e]; ok(r): Option[a]; err(r): Option[e]
