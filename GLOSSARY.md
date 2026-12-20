@@ -12,6 +12,8 @@
   (Wayland or headless).
 - **Headless**: running or rendering a shell without a compositor, a GPU or the host's services, with fake services
   and offscreen surfaces; everything an agent needs works this way.
+- **Modifier**: a style wrapper that applies its utilities only while the element is in an interaction state, such as
+  `hover(...)` or `pressed(...)`. Not "variant", which means an enum variant.
 - **Oracle**: the interpreter in its role as the reference that the JIT's results are compared against.
 - **Package**: a directory of source files sharing one namespace; the unit of import.
 - **Project root**: the directory a project is run or checked from; non-standard import paths are relative to it.
@@ -24,4 +26,8 @@
 - **Source**: a reactive value or event stream offered by a service (for example the list of niri workspaces); real or
   fake, recordable.
 - **State**: a reactive mutable cell owned by a scope.
+- **Style**: the list of utilities an element takes in its `style` property; later utilities win over earlier ones.
 - **Surface**: a Wayland surface of the shell (layer-shell bar or panel, popup, session-lock surface).
+- **Token**: a named design value of the built-in scales (a spacing step, a palette color such as `slate_800`, a radius
+  step), used instead of free numbers.
+- **Utility**: one typed styling value, such as `p(2)` or `bg(slate_800)`, named after its Tailwind counterpart.

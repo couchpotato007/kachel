@@ -24,3 +24,17 @@ paths to maintain. GPU output is not byte-identical across drivers, and the deve
 ## Consequences
 - The devshell gains Mesa with lavapipe (larger download and build).
 - All PNG goldens are re-blessed once, together with the style migration of ADR 0033 (same milestone).
+
+## Amendment (2026-12-20, decided by the user in the M4 grilling session)
+- **tiny-skia during the switch.** tiny-skia stays until the wgpu renderer is complete, as a check of the port: a test
+  renders every PNG golden on both renderers and compares them within a tolerance. At the end of M4 tiny-skia is removed
+  as decided above; it is not kept as a permanent pixel oracle, because every later paint feature (shadows, gradients,
+  blur, motion) would have to be written twice, and SDF and path antialiasing differ by more than a strict tolerance.
+- **How wgpu draws** is decided by a spike at the start of M4 (as ADR 0018 did in M2): (A) a small own pipeline (SDF
+  quads for rounded rectangles and borders) with glyphon for text (keeps cosmic-text), the favourite, against (B) vello.
+  Criteria: build time and size in the devshell, byte-identical output across runs on the pinned lavapipe, idle memory
+  on real niri, text quality. The result is a new ADR.
+- **Determinism fallback.** If the spike shows that lavapipe is not byte-identical across runs, PNG goldens compare with
+  at most 1 LSB difference per channel, recorded as a further amendment.
+- **Idle budget.** Idle VmRSS of the sample bar under 40 MB on real niri with a GPU, 0.0 % CPU when idle, and no frame
+  drawn without a change (measured with `scripts/idle-memory.sh`).

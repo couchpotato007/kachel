@@ -1,6 +1,6 @@
 # 0053: Hot reload on the JIT (M3-21, #71)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0034 (amended) and ADR 0035 point 10 ask for: state handed to the next generation by value, closures and regexes
@@ -65,7 +65,7 @@ Facts that shape the decision:
   not reuse a pinned closure object without releasing its pins.
 
 ## 71-B (implemented)
-Deviations from points 3 and 4, for review:
+Deviations from points 3 and 4 (accepted by the user 2026-12-20):
 - The fingerprint is computed at run time (`kachel_rt::fingerprint`) from the printed type given by the checker and the
   enums installed for the running generation (`EnumTypes` now carries the enum's name). It is taken when a state is
   handed on (`carry_out`) and when the next generation takes it (`carry_into`), each with the tables of its own
@@ -90,7 +90,7 @@ Points 5 to 8 are built as decided. What was built:
 - `kachel-cli`: one `JitCache` for the whole run; `reload.status` gets `"compiled"` (on the JIT, the instances the last
   reload compiled; `null` on the interpreter and before the first reload).
 
-Deviations, for review:
+Deviations (accepted by the user 2026-12-20):
 - `can_adopt` compares the first word of each global (the base layout the cache also checks), not the word count of the
   whole globals array. The code only reads globals at their bases.
 - `pin_closures` skips a closure that is pinned already. A state that is carried through several reloads keeps one pin

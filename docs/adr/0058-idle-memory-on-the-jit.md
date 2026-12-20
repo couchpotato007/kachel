@@ -1,6 +1,6 @@
 # 0058: Idle memory of a shell on the JIT (M3-30, #84)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0035 point 11: the idle memory of a shell on the JIT is not above the interpreter's. The sample bar idles at

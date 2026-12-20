@@ -1,6 +1,6 @@
 # 0055: Random program generator (M3-18, #68)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 SPEC 11.3 makes the interpreter the oracle of the JIT. Hand-written goldens cover the constructs one by one; #68 asks

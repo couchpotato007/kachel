@@ -49,6 +49,16 @@ effect system; agent tools in every milestone.
 Reviewed and accepted by the user (2026-12-19). They are recorded in `docs/SPEC.md` and the ADRs. Arithmetic with
 units and single-line strings are on the list of the validation shell (SPEC 14).
 
+## M4 specified
+M4 "Styles and GPU" was settled with the user in a grilling session (2026-12-20): spec issue #87, tickets #88–#100
+(M4-01 to M4-13, milestone M4, native "blocked by" dependencies), integration branch `m4-styles-gpu` from `main`.
+Decisions: ADR 0033 accepted (`kachel/style` imported as `s`, Tailwind v4 names, v3 palette, 4px scale, modifiers
+`hover`/`pressed`, `Row`/`Column` stay the flex containers, old style props removed), ADR 0037 amendment (renderer spike,
+tiny-skia only as a cross-check during the switch, 1 LSB fallback, idle budget under 40 MB), SPEC 11.4 (inspector
+`pointer`) and 11.5 (`find` and revisions with MCP in M5). ADRs 0039–0059 and the Claude details of 0035, 0036 and 0050
+were accepted by the user in the same session. Research on the rune UI framework: `.scratch/recherche.md`.
+Next: M4-01 (#88), the renderer spike, and M4-02 (#89), both unblocked.
+
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
 
@@ -107,8 +117,8 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
      `Child::Each.in_place` removed, CLIF text built only for `dump`.
    - `tests/golden/jit_unsupported.txt` and the LANGUAGE.md `JIT_SKIPPED` list are empty: every golden case runs on
      both backends.
-   - **M3 is done** (#34 closed, 2026-12-20). Known gaps are in the closing comment of #34. Next: merge `m3-speed` into
-     `main` (PR, user decision), then the M4 spec ("Styles and GPU", ADR 0033 draft, ADR 0037).
+   - **M3 is done** (#34 closed, 2026-12-20). Known gaps are in the closing comment of #34. `m3-speed` is merged into `main`
+     (PR #86).
    - Tests started from a niri or Wayland session: every CLI test removes `NIRI_SOCKET` and `WAYLAND_DISPLAY`
      (`tests/common::kachel()`), as the golden harness does.
    - Work orders and measurements outside the repo: `/home/dev/.cache/kachel-m3-notes/`.

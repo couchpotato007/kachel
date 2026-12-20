@@ -1,6 +1,6 @@
 # 0039: The JIT crate, its calling convention and the panic flag (M3-01)
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0035 decides that a Cranelift JIT runs the whole language and that its panics look exactly like the interpreter's.

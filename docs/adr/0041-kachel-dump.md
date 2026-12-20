@@ -1,6 +1,6 @@
 # 0041: kachel dump, its output and its codes (M3-03)
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 SPEC 11.3 asks for `kachel dump PATH --stage=STAGE [--function NAME] [--json]`, so that an agent can see what the JIT

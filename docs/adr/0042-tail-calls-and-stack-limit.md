@@ -1,6 +1,6 @@
 # 0042: Tail calls and the stack limit in both backends (M3-10)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0035 points 6 and 7 and SPEC 7 ("Tail calls") make tail calls guaranteed in every backend and fix the stack limit

@@ -1,6 +1,6 @@
 # 0048: The M1 language on the JIT (M3-16)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADRs 0043–0047 brought strings, natives, tuples, records, enums, `match`, `try`, arrays, ranges, maps and `for` to the

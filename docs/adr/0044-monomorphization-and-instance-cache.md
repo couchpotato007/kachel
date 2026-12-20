@@ -1,6 +1,6 @@
 # 0044: Monomorphization, the mono IR and the instance cache (M3-12)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0035 decides that every polymorphic function is monomorphized before it is compiled, and that a compiled instance
@@ -56,7 +56,7 @@ section) makes the mono IR and compiles it; Part B (closures and the cache) gets
 
 ## Part B: closures, function values and the instance cache
 
-Part B covers the same status as the whole ADR: proposed, decided by Claude, for review. The decisions of the ticket are
+Part B covers the same status as the whole ADR: accepted (proposed by Claude, accepted by the user 2026-12-20). The decisions of the ticket are
 kept as written unless a point below says "Deviation".
 
 12. **Closure objects.** A lambda value, a function item used as a value and a built-in used as a value are closure
@@ -124,7 +124,7 @@ kept as written unless a point below says "Deviation".
 
 ## Part C: let-polymorphic locals, stable keys, closure words
 
-Part C follows Part B and is decided by Claude, for review (`proposed`). Ticket and notes: #62, the decisions note of M3-12.
+Part C follows Part B and is decided by Claude, accepted by the user 2026-12-20. Ticket and notes: #62, the decisions note of M3-12.
 
 23. **Let-polymorphic locals are copied per use type.** A `let` whose value is pure (a literal, a function or built-in
     item, a lambda, a read of a local, or a tuple, array, record or variant of those) and has type variables of its own

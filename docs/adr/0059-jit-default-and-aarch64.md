@@ -1,6 +1,6 @@
 # 0059: The JIT as the default backend, its refusals, and aarch64 (M3-24, #74)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 SPEC 11.3 makes `jit` the default backend of `run`, `test`, `render` and headless runs, and the interpreter the oracle,

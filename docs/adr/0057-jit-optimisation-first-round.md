@@ -1,6 +1,6 @@
 # 0057: First round of JIT optimisation (M3-23, #73)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0035 point 11 sets the goals: fib, n-body and array loops within 2× of C `-O2`; the sample bar compiles in under
@@ -53,7 +53,7 @@ Profiling only; no compiled code changed. The devshell has `perf` (`nix develop 
   of assembly), a different algorithm from the Kachel program, which makes both calls; the JIT does no such
   interprocedural rewrite (ADR 0035 does not ask for one). With the input read from a `volatile` (so it is not folded):
   C `-O2` 88 ms, C `-O1` (both calls kept) 205 ms, the JIT ~332 ms: 3.8× of `-O2`, 1.6× of `-O1`.
-  **Decision (for review):** the goal "within 2× of C" is measured for fib against the C reference compiled with `-O1`,
+  **Decision (accepted by the user 2026-12-20):** the goal "within 2× of C" is measured for fib against the C reference compiled with `-O1`,
   the optimisation level at which the C code still makes both calls; the `-O2` ratio is reported next to it. For
   n-body and arrays the references stay at `-O2` (their C code keeps the algorithm). The C references read their
   sizes through a `volatile`, so no input is folded at compile time.
