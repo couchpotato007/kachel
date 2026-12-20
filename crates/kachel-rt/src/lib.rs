@@ -9,6 +9,7 @@ mod heap;
 mod layout;
 mod owned;
 pub mod natives;
+pub mod subst;
 pub mod time;
 pub mod typeinfo;
 pub mod value_ops;
@@ -29,3 +30,5 @@ mod layout_tests;
 mod build_tests;
 #[cfg(test)]
 mod heap_tests;
+#[cfg(test)]
+mod subst_tests;

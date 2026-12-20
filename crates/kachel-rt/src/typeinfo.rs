@@ -39,8 +39,8 @@ struct Table {
     enums: HashMap<usize, Vec<(String, usize)>>,
     /// The id of the prelude's `Option`, which JSON encodes as `null` or its item (ADR 0020).
     option: Option<usize>,
-    /// Keyed by the `Debug` text of the type, which is unique for a type.
-    types: HashMap<String, &'static TypeInfo>,
+    /// Keyed by the type itself (M3-08): hashing a type is cheap, formatting it is not.
+    types: HashMap<Ty, &'static TypeInfo>,
 }
 
 thread_local! {
@@ -95,11 +95,10 @@ pub fn type_info(ty: &Ty) -> &'static TypeInfo {
 /// The interned information of the concrete type `ty`, whose layout takes its enum facts from `decls`. The enum facts of
 /// one program do not change within a run, so every caller gives the same answer for one type.
 pub fn type_info_with(ty: &Ty, decls: &dyn Decls) -> &'static TypeInfo {
-    let key = format!("{ty:?}");
-    if let Some(found) = TABLE.with(|t| t.borrow().types.get(&key).copied()) {
+    if let Some(found) = TABLE.with(|t| t.borrow().types.get(ty).copied()) {
         return found;
     }
     let info: &'static TypeInfo = Box::leak(Box::new(TypeInfo { ty: ty.clone(), layout: Layout::of(ty, decls) }));
-    TABLE.with(|t| t.borrow_mut().types.insert(key, info));
+    TABLE.with(|t| t.borrow_mut().types.insert(ty.clone(), info));
     info
 }
