@@ -483,7 +483,10 @@ and a golden test.
   on both and reports the first difference (output, panic or exit code) as a diagnostic with a stable code and an
   `explain` text, showing both sides.
 - `kachel dump PATH --stage=mono|low|clif [--function NAME]`: the program after that stage, as text or with `--json`,
-  so that an agent can see what the JIT made of its code.
+  so that an agent can see what the JIT made of its code. `--stage=low` shows the reference counting plan of each
+  instance (ADR 0054): its parameters `owned` or `borrowed`, `dup`/`move`/`borrow` at each read of a local, `drop` of the
+  owned slots at exits, `drop_reuse` at a `match` with a reuse arm and `reuse` at the constructor it builds, `reuse` at
+  an in-place record update, and `tail`/`tail call` at tail calls.
 - `kachel bench PATH [--runs n] [--backend b]`: runs `main` of every program in PATH (a file or a directory of
   benchmark programs; no new syntax) n times and reports, with `--json`,
   `{"benches": [{"name", "backend", "runs", "compile_ms", "run_ms": {"min", "median"}}]}`. The repo keeps C references

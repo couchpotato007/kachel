@@ -121,3 +121,39 @@ are emitted while mono IR is lowered to Cranelift IR.
 - **Open.** Service arguments (`service_call`) are borrowed in the plan but the lowering still retains them, then releases
   them: one extra reference per argument, no leak. Converting `service_call` removes it. Interpreter-call arguments,
   closure calls, `print`, conversions, and `assert` arguments are owned (no borrowing).
+
+## 67-D (implemented)
+- **Item wrappers (point 1).** A function item used as a value whose instance borrows a parameter is called through an
+  owned variant of the instance (`lower::owned_variant`): the same body with every parameter owned, compiled once per
+  unit and not cached. Its own recursive calls go to the variant (`FnCompiler::variant`, `sig_view`); the wrapper
+  tail-calls it, so recursion through the value keeps its tail calls. Limit: a mutual cycle that goes through the value
+  and passes the variant's (now owned) parameter on to a borrowing callee makes an ordinary call there (the fallback of
+  67-C), so that cycle is not a guaranteed tail call. Tests: release `recursion_through_a_borrowing_function_value_of_
+  depth_sixty_million_on_the_jit` (it overflowed the stack before the change; depth ten million fits either way, so the
+  ten-million test is kept as the acceptance test and cannot tell the two apart), golden `run/tail_item_borrow`.
+- **Closure entries (point 2).** `Function` has no structural marker for lambdas and synthetic closures (`captures`
+  is empty for a lambda without captures), so `is_closure_function` keeps the name test (`<lambda>`, `<closure>`).
+- **Reuse arms (point 3).** `rc::RcPlan` decides a reuse arm: an arm of a `match` on a local that no arm reads or
+  assigns and that is dead after the match, whose value (directly or as the last expression of its block) is a
+  variant, record or tuple literal that the lowering's shape check accepts (`lower::reuse_fits`: same kind and same
+  number of object words; the pattern's tag gives the scrutinee's words). The scrutinee is then read as a move (or a
+  duplicate of a borrowed parameter), and the parameter inference counts it as an owning position. Lowering: at the
+  arm, after the guard, `kachel_rt::drop_reuse` releases the object's fields when it is unique and returns it as a
+  token, else releases one reference and returns 0; the constructor builds in the token (`variant_new_at`,
+  `boxed_new_at`; 0 allocates as before). The token is a `Pending::Token` until the constructor takes it, so a return,
+  a panic, a loop exit or an arm whose value is not the constructor frees it (`free_token`).
+- **Bindings of reuse arms are owned.** `store_slot` already makes a pattern binding a frame-owned reference (released at
+  exit), so the plan marks the bindings of a reuse arm as owned: they can move into the constructor or the recursive
+  call. Without this, `Cons(h + 1, inc(t))` duplicates `t`, the cell is shared at the next level, and every cell is
+  allocated. Other arms keep their bindings as duplicates (67-B).
+- **Dump.** `drop_reuse sN` at the `match`, `reuse` at the constructor. Goldens: `dump/low_match_reuse`,
+  `run/match_reuse`, `run/match_reuse_exits` (a reuse arm that returns early, and a shared scrutinee), `run/
+  tail_item_borrow`. SPEC 11.3 describes the `low` annotations (`LANGUAGE.md` documents no `dump` stage).
+- **Numbers.** `mapping_a_unique_list_of_ten_thousand_cells_allocates_nothing`: the recursive map of a unique list of
+  10 000 cells allocates 0 (with the bindings still duplicated, measured during the work: 10 000). `mapping_a_shared_list_allocates_each_cell_and_keeps_the_alias`: a shared
+  list allocates 10 001 (a cell per element and the `Nil` at the end, which is an object because the enum has payloads),
+  and the alias keeps its old values.
+- **Mutation check.** `drop_reuse` made to always release and return 0: `mapping_a_unique_list_...` fails (10 001
+  allocations instead of 0). Restored.
+- **Open.** The interpreter is unchanged. Reuse happens only for a constructor that is the arm's value. A `Nil` of an enum
+  with payloads is an object: a unique list reuses it at the end, a shared one allocates it.
