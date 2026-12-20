@@ -175,4 +175,29 @@ mod tests {
         rgba_to_argb8888_in_place(&mut px);
         assert_eq!(px, [0x30, 0x20, 0x10, 0x40, 0xcc, 0xbb, 0xaa, 0xff]);
     }
+
+    /// A 3x2 PNG filled with one colour, and the same with the red of the pixel (2, 1) changed.
+    fn pngs() -> (Vec<u8>, Vec<u8>) {
+        let mut a = Pixmap::new(3, 2).expect("a pixmap");
+        a.fill(tiny_skia::Color::from_rgba8(10, 20, 30, 255));
+        let mut b = a.clone();
+        b.data_mut()[(3 + 2) * 4] = 99;
+        (a.encode_png().expect("a PNG"), b.encode_png().expect("a PNG"))
+    }
+
+    #[test]
+    fn first_pixel_difference_names_the_pixel_that_differs() {
+        let (a, b) = pngs();
+        assert_eq!(
+            first_pixel_difference(&a, &b),
+            Some(PixelDifference { x: 2, y: 1, interp: [10, 20, 30, 255], jit: [99, 20, 30, 255] })
+        );
+    }
+
+    #[test]
+    fn first_pixel_difference_is_none_for_equal_pixels_and_for_files_that_do_not_decode() {
+        let (a, _) = pngs();
+        assert_eq!(first_pixel_difference(&a, &a), None, "the same pixels");
+        assert_eq!(first_pixel_difference(&a, b"not a png"), None, "a file that does not decode");
+    }
 }
