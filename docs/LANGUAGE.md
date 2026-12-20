@@ -779,8 +779,8 @@ end
 | `Button` | `text: string` (required), `active = false`, `on_click: fn() -> ()` (optional), `color = #ffffff`, `background = #333333`, `active_background = #5e81ac`, `padding = 4px`, `radius = 4px`, `size = 14px` | none |
 
 Every element also takes `width` and `height: Length` (else the content sets the size; a root fills the surface).
-`align` is the cross axis; `Align` is the prelude enum `Start | Center | End`. There is no main-axis alignment: a Row
-puts its children one after another. A component that panics while built shows an `Error` node (ADR 0023).
+`align` is the cross axis; `Align` is the prelude enum `Start | Center | End`. Main-axis alignment is `s.justify_*` (Styles).
+A component that panics while built shows an `Error` node (ADR 0023).
 
 `kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]` draws one
 component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in the
@@ -792,7 +792,11 @@ std/json mapping; omitted props take their defaults.
 reference: `kachel doc kachel/style`). Spacing (`p px py pt pr pb pl`, `m*` likewise, `gap`) takes steps of a 4px
 scale, so `s.p(2)` is 8px; `_px` forms take a `Length` (`s.p_px(7px)`); a negative step panics (`E0514`). `s.bg(c)` and
 `s.fg(c)` set background and text color. The palette is Tailwind v3's (`s.slate_800`, `s.white`, `s.transparent`):
-ordinary `Color` values. Later utilities win; the scene JSON lists each node's `style` with `overridden` marks and its
+ordinary `Color` values. Layout: `s.justify_start|center|end|between` set the main axis of a `Row`, `Column` or `Box`,
+`s.items_start|center|end` the cross axis (`align` is its start value). `s.grow`, `s.grow_0`, `s.shrink`, `s.shrink_0`
+set the flex factors of a child; a `Box` with `s.grow` is a spacer. Sizes `s.w`, `s.h`, `s.min_w`, `s.min_h`, `s.max_w`,
+`s.max_h` take steps or `_px` lengths (`s.max_w_px(20px)`). Containers in the scene JSON show `direction`, `gap`,
+`justify`, `items`. Later utilities win; the scene JSON lists each node's `style` with `overridden` marks and its
 `computed` values. Styles are values: bundle them in `let`s and combine them with `array.concat`.
 
 ```kachel run
