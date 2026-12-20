@@ -24,6 +24,7 @@ that they need no change of the ABI.
    the error is temporary (M3-24) and that `--backend=interp` runs the program.
 3. **Value representation.** `int` is an `i64`, `bool` an `i8` holding 0 or 1, and `()` has no value: a function that
    returns unit has no Cranelift result. Globals live in an array of `i64` in the context (a bool is stored as 0 or 1).
+   M3-11 adds `float` (an `f64`) and `string` (an `i64` word): see ADR 0043.
 4. **Calling convention.** Every compiled Kachel function uses Cranelift's `tail` calling convention and takes the
    context pointer as its hidden first parameter, followed by its non-unit parameters. Rust never calls a `tail`
    function: for each entry point (each initializer, `main`, each test) the module generates a shim with the default
