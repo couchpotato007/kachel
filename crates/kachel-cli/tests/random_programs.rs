@@ -126,3 +126,17 @@ fn many_seeds() {
     }
     assert!(failures.is_empty(), "{} of {count} seeds failed:\n{}", failures.len(), failures.join("\n"));
 }
+
+/// The constructs the generator writes over the first 200 seeds (ADR 0055, point 2). Each construct has a test that
+/// asserts it here, so a generator that stops writing one fails the suite.
+fn covered() -> std::collections::BTreeSet<&'static str> {
+    (0..200).flat_map(|seed| gen::generate(seed).constructs).collect()
+}
+
+#[test]
+fn covers_records() {
+    let covered = covered();
+    for construct in ["record_literal", "record_field", "record_with"] {
+        assert!(covered.contains(construct), "the generator never writes `{construct}` in 200 seeds");
+    }
+}

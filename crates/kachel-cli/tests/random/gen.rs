@@ -40,23 +40,31 @@ impl Rng {
     }
 }
 
-/// The types of the generated programs.
+/// The field names of the generated records.
+const FIELDS: [&str; 5] = ["a", "b", "x", "y", "label"];
+
+/// The types of the generated programs. A record type has scalar fields only.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ty {
     Int,
     Float,
     Str,
     Bool,
+    Record(Vec<(String, Ty)>),
 }
 
 impl Ty {
     /// The type as written in Kachel.
-    fn render(&self) -> &'static str {
+    fn render(&self) -> String {
         match self {
-            Ty::Int => "int",
-            Ty::Float => "float",
-            Ty::Str => "string",
-            Ty::Bool => "bool",
+            Ty::Int => "int".into(),
+            Ty::Float => "float".into(),
+            Ty::Str => "string".into(),
+            Ty::Bool => "bool".into(),
+            Ty::Record(fields) => {
+                let fields: Vec<String> = fields.iter().map(|(name, ty)| format!("{name}: {}", ty.render())).collect();
+                format!("{{{}}}", fields.join(", "))
+            }
         }
     }
 }
@@ -87,6 +95,12 @@ pub enum Expr {
     Not(Box<Expr>),
     /// `float(a)`.
     FloatOf(Box<Expr>),
+    /// `{a = 1, x = "s"}`: the fields in declaration order.
+    Record(Vec<(String, Expr)>),
+    /// `(a).name`.
+    Field(Box<Expr>, String),
+    /// `{a with name = value}`.
+    With(Box<Expr>, String, Box<Expr>),
 }
 
 /// A statement of a block.
@@ -145,6 +159,12 @@ fn render_expr(expr: &Expr) -> String {
         Expr::Neg(a) => format!("(-{})", render_expr(a)),
         Expr::Not(a) => format!("(not {})", render_expr(a)),
         Expr::FloatOf(a) => format!("float({})", render_expr(a)),
+        Expr::Record(fields) => {
+            let fields: Vec<String> = fields.iter().map(|(name, e)| format!("{name} = {}", render_expr(e))).collect();
+            format!("{{{}}}", fields.join(", "))
+        }
+        Expr::Field(a, name) => format!("({}).{name}", render_expr(a)),
+        Expr::With(a, name, value) => format!("{{{} with {name} = {}}}", render_expr(a), render_expr(value)),
     }
 }
 
@@ -170,7 +190,18 @@ impl Gen {
         if depth == 0 || self.rng.chance(35) {
             return self.leaf(ty);
         }
+        if let Ty::Record(fields) = ty {
+            if self.rng.chance(40) {
+                return self.with(ty, depth);
+            }
+            let fields = fields.clone();
+            return self.record_literal(&fields, depth - 1);
+        }
+        if self.rng.chance(15) {
+            return self.field(ty, depth);
+        }
         match ty {
+            Ty::Record(_) => unreachable!("records are handled above"),
             Ty::Int => match self.rng.below(3) {
                 0 => {
                     self.constructs.insert("int_arith");
@@ -267,7 +298,54 @@ impl Gen {
                 self.constructs.insert("bool");
                 Expr::Bool(self.rng.chance(50))
             }
+            Ty::Record(fields) => {
+                let fields = fields.clone();
+                self.record_literal(&fields, 0)
+            }
         }
+    }
+
+    /// A record literal of `fields`, each field an expression of its type.
+    fn record_literal(&mut self, fields: &[(String, Ty)], depth: u32) -> Expr {
+        self.constructs.insert("record_literal");
+        let values = fields.iter().map(|(name, ty)| (name.clone(), self.expr(ty, depth))).collect();
+        Expr::Record(values)
+    }
+
+    /// `{record with name = value}` for a record type `ty`.
+    fn with(&mut self, ty: &Ty, depth: u32) -> Expr {
+        self.constructs.insert("record_with");
+        let Ty::Record(fields) = ty else { unreachable!("with takes a record type") };
+        let (name, field_ty) = self.rng.pick(fields).clone();
+        let base = self.expr(ty, depth - 1);
+        let value = self.expr(&field_ty, depth - 1);
+        Expr::With(Box::new(base), name, Box::new(value))
+    }
+
+    /// `(record).name` of a scalar type `ty`, the record having one more field.
+    fn field(&mut self, ty: &Ty, depth: u32) -> Expr {
+        self.constructs.insert("record_field");
+        let start = self.rng.below(FIELDS.len() as u64) as usize;
+        let name = FIELDS[start].to_string();
+        let other = FIELDS[(start + 1) % FIELDS.len()].to_string();
+        let other_ty = self.scalar();
+        let record = Ty::Record(vec![(name.clone(), ty.clone()), (other, other_ty)]);
+        Expr::Field(Box::new(self.expr(&record, depth - 1)), name)
+    }
+
+    fn scalar(&mut self) -> Ty {
+        self.rng.pick(&[Ty::Int, Ty::Float, Ty::Str, Ty::Bool]).clone()
+    }
+
+    /// A type for a `let`: a scalar, or a record of two or three scalar fields.
+    fn any_ty(&mut self) -> Ty {
+        if self.rng.chance(30) {
+            let start = self.rng.below(FIELDS.len() as u64) as usize;
+            let n = 2 + self.rng.below(2) as usize;
+            let fields = (0..n).map(|i| (FIELDS[(start + i) % FIELDS.len()].to_string(), self.scalar())).collect();
+            return Ty::Record(fields);
+        }
+        self.scalar()
     }
 }
 
@@ -277,7 +355,7 @@ pub fn generate(seed: u64) -> Program {
     let mut gen = Gen { rng: Rng::new(seed), scope: Vec::new(), constructs: BTreeSet::new(), next_name: 0 };
     let mut module = Module::default();
     for _ in 0..(3 + gen.rng.below(10)) {
-        let ty = gen.rng.pick(&[Ty::Int, Ty::Float, Ty::Str, Ty::Bool]).clone();
+        let ty = gen.any_ty();
         let value = gen.expr(&ty, 3);
         if gen.rng.chance(60) {
             gen.constructs.insert("let");
