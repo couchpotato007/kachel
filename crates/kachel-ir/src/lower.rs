@@ -1523,7 +1523,7 @@ fn take_prop<'b>(given: &mut Vec<(Rc<str>, Src<'b>)>, name: &str) -> Option<Src<
 /// a prop as its signal (SPEC 10.2, ADR 0036 "Interpreter (M3-08)", G6).
 fn props_signal_ty(ty: &Ty) -> Ty {
     match ty {
-        Ty::Record(fields, rest) => Ty::Record(fields.iter().map(|(label, _)| (label.clone(), Ty::Signal)).collect(), rest.clone()),
+        Ty::Record(fields, rest) => Ty::Record(fields.iter().map(|(label, _)| (label.clone(), Ty::Signal)).collect(), *rest),
         other => other.clone(),
     }
 }
