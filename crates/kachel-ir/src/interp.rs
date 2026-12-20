@@ -286,8 +286,16 @@ pub(crate) struct Machine<'a> {
     globals: Vec<Option<Owned>>,
     /// The call frames being run, innermost last.
     stack: Vec<CallFrame>,
-    /// The signals of the program: cells, memos and bindings (SPEC 10.2). They hold the words of the runtime layout (ADR
-    /// 0036, "Signals and UI"), which the interpreter reads and writes as they are.
+    /// The state the session keeps (ADR 0049): the signals, the clock and the sources.
+    st: SessionState,
+}
+
+/// The state a session keeps across calls (ADR 0049): the signals of the program (SPEC 10.2), the event loop, the scope
+/// that owns the signals made now, and the sources. An evaluator reads and writes it; the session and the UI reach it
+/// through `Evaluator::state`.
+pub struct SessionState {
+    /// The signals of the program: cells, memos and bindings. They hold the words of the runtime layout (ADR 0036,
+    /// "Signals and UI"), which the interpreter reads and writes as they are.
     signals: Signals<Owned, Panic>,
     /// Every signal made so far, in order, with its declaration if it is a `state` or `derived` value. The UI takes the
     /// ones made by a closure from the position before the call.
@@ -299,6 +307,30 @@ pub(crate) struct Machine<'a> {
     owner: usize,
     /// The sources opened so far (`time.now`), in order. A source is open until its owner is released.
     sources: Vec<Source>,
+}
+
+impl SessionState {
+    fn new(sched: Rc<RefCell<Sched>>) -> SessionState {
+        SessionState { signals: Signals::new(), made: Vec::new(), sched, owner: ROOT_OWNER, sources: Vec::new() }
+    }
+}
+
+/// What a session needs from program code (ADR 0049). The interpreter implements it here; the JIT implements it in
+/// `kachel-jit`, and both keep the state of the session in `state`.
+pub trait Evaluator: Host<Owned, Panic> {
+    /// The state the session keeps: its signals, clock and sources.
+    fn state(&self) -> &SessionState;
+    fn state_mut(&mut self) -> &mut SessionState;
+    /// Sets the top-level lets, in initialisation order (a source is read at each use, not set once, ADR 0027).
+    fn run_initializers(&mut self) -> Result<(), Panic>;
+    /// Calls function `func` with `args` (the words of its parameters).
+    fn call_function(&mut self, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic>;
+    /// Calls a closure value with `args`; `span` is where the caller calls it, for the stack of a panic.
+    fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic>;
+    /// Calls the `each_output` callbacks for the outputs that appeared, and closes the surfaces of those that went.
+    fn check_outputs(&mut self);
+    /// The value of a niri source now (ADR 0027).
+    fn niri_value(&mut self, op: NiriOp) -> Owned;
 }
 
 /// The owner of the signals of `main` and of the handlers: the program itself, which lives until the run ends.
@@ -316,15 +348,53 @@ struct Source {
     niri: Option<NiriOp>,
 }
 
+impl<'a> Evaluator for Machine<'a> {
+    fn state(&self) -> &SessionState {
+        &self.st
+    }
+
+    fn state_mut(&mut self) -> &mut SessionState {
+        &mut self.st
+    }
+
+    fn run_initializers(&mut self) -> Result<(), Panic> {
+        for &(global, init) in &self.program.inits {
+            // A source is read at each use, not set once (ADR 0027).
+            if self.program.source_of(global).is_some() {
+                continue;
+            }
+            let value = Machine::call(self, init, Vec::new(), None).map_err(into_panic)?;
+            self.globals[global] = Some(value);
+        }
+        Ok(())
+    }
+
+    fn call_function(&mut self, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic> {
+        Machine::call(self, func, args, None).map_err(into_panic)
+    }
+
+    fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+        Machine::call_closure(self, f, args, span)
+    }
+
+    fn check_outputs(&mut self) {
+        Machine::check_outputs(self)
+    }
+
+    fn niri_value(&mut self, op: NiriOp) -> Owned {
+        Machine::niri_value(self, op)
+    }
+}
+
 impl<'a> Host<Owned, Panic> for Machine<'a> {
     fn run_thunk(&mut self, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
         self.call_closure(thunk, Vec::new(), span)
     }
 
     fn run_thunk_in(&mut self, owner: usize, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
-        let saved = std::mem::replace(&mut self.owner, owner);
+        let saved = std::mem::replace(&mut self.st.owner, owner);
         let result = self.run_thunk(thunk, span);
-        self.owner = saved;
+        self.st.owner = saved;
         result
     }
 }
@@ -343,82 +413,80 @@ pub fn run(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), Pa
 }
 
 /// A program whose top-level lets are set, which the caller can call function by function (the runtime of
-/// `kachel render`, which runs component bodies to build a tree). Program output goes to `out`.
+/// `kachel render`, which runs component bodies to build a tree). Program output goes to `out`. The code runs in an
+/// evaluator (ADR 0049): the interpreter here, or the JIT.
 pub struct Session<'a> {
-    machine: Machine<'a>,
+    program: &'a Program,
+    evaluator: Box<dyn Evaluator + 'a>,
 }
 
 impl<'a> Session<'a> {
-    /// Sets the top-level lets, in initialisation order, on the event loop `sched`.
+    /// Sets the top-level lets, in initialisation order, on the event loop `sched`, with the interpreter.
     pub(crate) fn new(program: &'a Program, out: &'a mut dyn Write, sched: Rc<RefCell<Sched>>) -> Result<Session<'a>, Panic> {
         crate::words::install(program);
         kachel_rt::time::install_zone(sched.borrow().zone());
-        let mut machine = Machine {
-            signals: Signals::new(),
-            made: Vec::new(),
+        let machine = Machine {
             program,
             out,
             globals: vec![None; program.global_count],
             stack: Vec::new(),
-            sched,
-            owner: ROOT_OWNER,
-            sources: Vec::new(),
+            st: SessionState::new(sched),
         };
-        for &(global, init) in &program.inits {
-            // A source is read at each use, not set once (ADR 0027).
-            if program.source_of(global).is_some() {
-                continue;
-            }
-            let value = machine.call(init, Vec::new(), None).map_err(into_panic)?;
-            machine.globals[global] = Some(value);
-        }
-        Ok(Session { machine })
+        Session::with_evaluator(program, Box::new(machine))
+    }
+
+    /// A session whose top-level lets are set by `evaluator` (ADR 0049).
+    pub fn with_evaluator(program: &'a Program, mut evaluator: Box<dyn Evaluator + 'a>) -> Result<Session<'a>, Panic> {
+        evaluator.run_initializers()?;
+        Ok(Session { program, evaluator })
     }
 
     /// Calls function `func` with `args`, as a computation of `owner` (a component's body, or `ROOT_OWNER`).
     pub fn call(&mut self, owner: usize, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic> {
         // The arguments are words: a props record keeps the signal of each prop in its fields (ADR 0036, G6).
-        let saved = std::mem::replace(&mut self.machine.owner, owner);
-        let result = self.machine.call(func, args, None).map_err(into_panic);
-        self.machine.owner = saved;
+        let saved = std::mem::replace(&mut self.evaluator.state_mut().owner, owner);
+        let result = self.evaluator.call_function(func, args);
+        self.evaluator.state_mut().owner = saved;
         result
     }
 
     /// Calls a closure value of the program (the thunk of a binding, or a branch or item of a region) with `args`, as a
     /// computation of `owner`. `span` is where the UI calls it, for the stack of a panic.
     pub fn call_closure(&mut self, owner: usize, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
-        let saved = std::mem::replace(&mut self.machine.owner, owner);
-        let result = self.machine.call_closure(f, args, span);
-        self.machine.owner = saved;
+        let saved = std::mem::replace(&mut self.evaluator.state_mut().owner, owner);
+        let result = self.evaluator.call_closure(f, args, span);
+        self.evaluator.state_mut().owner = saved;
         result
     }
 
     /// Destroys the sources that `owner` opened: their timers are cancelled and their cells released (a scope that is
     /// gone takes its sources with it, SPEC 9.1).
     pub fn release_owner(&mut self, owner: usize) {
-        let cells: Vec<NodeId> = self.machine.sources.iter().filter(|s| s.owner == owner).map(|s| s.cell).collect();
+        let state = self.evaluator.state_mut();
+        let cells: Vec<NodeId> = state.sources.iter().filter(|s| s.owner == owner).map(|s| s.cell).collect();
         if cells.is_empty() {
             return;
         }
-        self.machine.sources.retain(|s| s.owner != owner);
-        self.machine.sched.borrow_mut().release_cells(&cells);
-        self.machine.signals.release(&cells);
+        state.sources.retain(|s| s.owner != owner);
+        state.sched.borrow_mut().release_cells(&cells);
+        state.signals.release(&cells);
     }
 
     /// The number of timers that are scheduled and not yet handled (the loop waits for them, SPEC 7).
     pub fn pending_timers(&self) -> usize {
-        self.machine.sched.borrow().pending_count()
+        self.evaluator.state().sched.borrow().pending_count()
     }
 
     /// The number of open processes (SPEC 9.3): one-shot runs and callbacks until they finish, and `lines` sources until
     /// their owner is released.
     pub fn open_procs(&self) -> usize {
-        self.machine.sched.borrow().open_proc_count()
+        self.evaluator.state().sched.borrow().open_proc_count()
     }
 
     /// The open sources: their cell, the owner, and the name the scene shows (`time.now(1s)`, with `source` before it).
     pub fn sources(&self) -> Vec<(NodeId, usize, String)> {
-        self.machine
+        self.evaluator
+            .state()
             .sources
             .iter()
             .map(|s| (s.cell, s.owner, s.name.clone()))
@@ -427,85 +495,87 @@ impl<'a> Session<'a> {
 
     /// Calls the `each_output` callbacks for the outputs that appeared, and closes the surfaces of those that went (ADR 0030).
     pub(crate) fn check_outputs(&mut self) {
-        self.machine.check_outputs();
+        self.evaluator.check_outputs();
     }
 
     /// Writes the niri sources that are open again, after an event of the service changed its state (ADR 0027).
     pub(crate) fn refresh_niri(&mut self) {
         let cells: Vec<(NodeId, NiriOp)> = self
-            .machine
+            .evaluator
+            .state()
             .sources
             .iter()
             .filter_map(|s| s.niri.map(|op| (s.cell, op)))
             .collect();
         for (cell, op) in cells {
-            let value = self.machine.niri_value(op);
-            self.machine.signals.write(cell, value);
+            let value = self.evaluator.niri_value(op);
+            self.evaluator.state().signals.write(cell, value);
         }
     }
 
     /// The outcome a signal holds now, without refreshing it: its value, or the panic of its computation.
     pub fn peek(&self, id: NodeId) -> Result<Owned, Panic> {
-        self.machine.signals.peek(id)
+        self.evaluator.state().signals.peek(id)
     }
 
     /// A new cell holding `value`, made by the UI (the prop of a component instance). It is logged like the cells of the
     /// program, so that the instance that owns it can release it.
     pub fn new_cell(&mut self, value: Owned) -> NodeId {
-        let id = self.machine.signals.cell(value);
-        self.machine.made.push((id, None));
+        let state = self.evaluator.state_mut();
+        let id = state.signals.cell(value);
+        state.made.push((id, None));
         id
     }
 
     /// Stores a value in a cell (a prop, or a `state` written by the UI). Its readers run at the next `flush`.
     pub fn write(&self, id: NodeId, value: Owned) {
-        self.machine.signals.write(id, value)
+        self.evaluator.state().signals.write(id, value)
     }
 
     /// Starts a transaction of writes (ADR 0031): until `commit_writes` or `rollback_writes`, the writes are logged.
     pub fn begin_writes(&mut self) {
-        self.machine.signals.begin_journal();
+        self.evaluator.state().signals.begin_journal();
     }
 
     /// Ends the transaction: its writes stay.
     pub fn commit_writes(&mut self) {
-        self.machine.signals.commit_journal();
+        self.evaluator.state().signals.commit_journal();
     }
 
     /// Ends the transaction and undoes its writes (a handler that panics changes nothing, ADR 0009).
     pub fn rollback_writes(&mut self) {
-        self.machine.signals.rollback_journal();
+        self.evaluator.state().signals.rollback_journal();
     }
 
     /// Refreshes the signals that changed, and gives the bindings whose outcome changed, in the order they ran.
     pub fn flush(&mut self) -> Vec<NodeId> {
-        let sig = self.machine.signals.clone();
-        sig.flush(&mut self.machine)
+        let sig = self.evaluator.state().signals.clone();
+        sig.flush(&mut *self.evaluator)
     }
 
     /// Destroys signals that are no longer needed, e.g. the ones of a scope that is gone.
     pub fn release(&mut self, ids: &[NodeId]) {
-        self.machine.signals.release(ids)
+        self.evaluator.state().signals.release(ids)
     }
 
     /// Whether a signal is still alive.
     pub fn is_live(&self, id: NodeId) -> bool {
-        self.machine.signals.is_live(id)
+        self.evaluator.state().signals.is_live(id)
     }
 
     /// The dependencies a binding or memo read on its last run.
     pub fn deps(&self, id: NodeId) -> Vec<NodeId> {
-        self.machine.signals.deps(id)
+        self.evaluator.state().signals.deps(id)
     }
 
     /// How many signals have been made so far: a mark for `made_since`.
     pub fn made_mark(&self) -> usize {
-        self.machine.made.len()
+        self.evaluator.state().made.len()
     }
 
     /// The signals made since `mark`, in order, with their declaration if they are a `state` or `derived` value.
     pub fn made_since(&self, mark: usize) -> Vec<(NodeId, Option<Declared>)> {
-        self.machine.made[mark..].to_vec()
+        self.evaluator.state().made[mark..].to_vec()
     }
 
     /// The items of an array, a range or a map (its pairs), in order: what a `for` region iterates over.
@@ -523,7 +593,7 @@ impl<'a> Session<'a> {
         let Some(function) = words::function_of(key) else {
             unreachable!("a key is a closure")
         };
-        let f = &self.machine.program.functions[function];
+        let f = &self.program.functions[function];
         Panic {
             code: "E0508",
             message: "two items of a `for` in an element have the same key".to_string(),
@@ -852,12 +922,12 @@ impl<'a> Machine<'a> {
 
     /// Makes a binding of the closure `thunk`: its value is the closure's, and it is recomputed when what it read changes.
     fn binding(&mut self, thunk: Owned, span: Span) -> NodeId {
-        let sig = self.signals.clone();
-        let owner = self.owner;
+        let sig = self.st.signals.clone();
+        let owner = self.st.owner;
         let id = sig.binding(self, span, Some(value_eq()), move |_sig, cx| {
             cx.run_thunk_in(owner, &thunk, span)
         });
-        self.made.push((id, None));
+        self.st.made.push((id, None));
         id
     }
 
@@ -885,7 +955,7 @@ impl<'a> Machine<'a> {
     /// Evaluates `ExprKind::Signal`, called by `eval`: a tracked read of the signal in the slot.
     fn eval_signal(&mut self, slot: usize, locals: &mut Vec<Owned>) -> Result<Owned, Flow> {
         let id = signal_of(&locals[slot]);
-        let sig = self.signals.clone();
+        let sig = self.st.signals.clone();
         let owned = sig.read(self, id).map_err(|p| Flow::Panic(Box::new(p)))?;
         Ok(owned)
     }
@@ -896,8 +966,8 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_new_state` is called for its kind only")
         };
         let owned = self.eval_owned(value, locals)?;
-        let id = self.signals.clone().cell(owned);
-        self.made.push((
+        let id = self.st.signals.clone().cell(owned);
+        self.st.made.push((
             id,
             Some(Declared {
                 name: name.clone(),
@@ -916,12 +986,12 @@ impl<'a> Machine<'a> {
         };
         let closure = self.eval_owned(thunk, locals)?;
         let span = e.span;
-        let sig = self.signals.clone();
-        let owner = self.owner;
+        let sig = self.st.signals.clone();
+        let owner = self.st.owner;
         let id = sig.memo(self, span, Some(value_eq()), move |_sig, cx| {
             cx.run_thunk_in(owner, &closure, span)
         });
-        self.made.push((
+        self.st.made.push((
             id,
             Some(Declared {
                 name: name.clone(),
@@ -1468,7 +1538,7 @@ impl<'a> Machine<'a> {
                                     *span,
                                 ));
                             }
-                            self.signals.clone().write(id, owned);
+                            self.st.signals.clone().write(id, owned);
                         }
                         Stmt::Assign { slot, value } => {
                             // `xs = append(xs, v)` takes the array out of its variable, so that it is
@@ -1639,7 +1709,7 @@ impl<'a> Machine<'a> {
                 }
                 let delay = args[0].words()[0] as i64;
                 let callback = args.pop().expect("two arguments");
-                self.sched.borrow_mut().schedule(delay, Action::Once { callback, span });
+                self.st.sched.borrow_mut().schedule(delay, Action::Once { callback, span });
                 Ok(words::owned_unit())
             }
         }
@@ -1653,14 +1723,14 @@ impl<'a> Machine<'a> {
         if let Some(cell) = self.open_source(&args, span) {
             return cell;
         }
-        let now = self.sched.borrow().now_ms();
+        let now = self.st.sched.borrow().now_ms();
         let start = now - now.rem_euclid(interval);
         let owned = word_of(Ty::Time, start as u64);
-        let cell = self.signals.clone().cell(owned);
+        let cell = self.st.signals.clone().cell(owned);
         let name = format!("source time.now({})", show_of(&args[0]));
         self.record_source(args.to_vec(), span, name, cell);
         let delay = start.saturating_add(interval).saturating_sub(now);
-        self.sched.borrow_mut().schedule(delay, Action::Tick { cell, interval });
+        self.st.sched.borrow_mut().schedule(delay, Action::Tick { cell, interval });
         cell
     }
 
@@ -1668,17 +1738,17 @@ impl<'a> Machine<'a> {
     /// the owner, the call site and the arguments.
     fn open_source(&self, args: &[Owned], span: Span) -> Option<NodeId> {
         let site = (self.stack.last().expect("code runs inside a function").func, span);
-        self.sources
+        self.st.sources
             .iter()
-            .find(|s| s.owner == self.owner && s.site == Some(site) && s.args.as_slice() == args)
+            .find(|s| s.owner == self.st.owner && s.site == Some(site) && s.args.as_slice() == args)
             .map(|s| s.cell)
     }
 
     /// Records a source that was just opened by the call at `span`, owned by the current owner.
     fn record_source(&mut self, args: Vec<Owned>, span: Span, name: String, cell: NodeId) {
         let site = (self.stack.last().expect("code runs inside a function").func, span);
-        let owner = self.owner;
-        self.sources.push(Source {
+        let owner = self.st.owner;
+        self.st.sources.push(Source {
             owner,
             site: Some(site),
             args,
@@ -1690,7 +1760,7 @@ impl<'a> Machine<'a> {
 
     /// A tracked read of a source's cell: reading it makes the binding depend on the source (SPEC 9.2).
     fn read_source(&mut self, cell: NodeId) -> Result<Owned, Flow> {
-        let sig = self.signals.clone();
+        let sig = self.st.signals.clone();
         sig.read(self, cell).map_err(|p| Flow::Panic(Box::new(p)))
     }
 
@@ -1705,20 +1775,20 @@ impl<'a> Machine<'a> {
     /// The value of a niri source now, from the service (ADR 0027).
     fn niri_value(&mut self, op: NiriOp) -> Owned {
         let program = self.program;
-        self.sched.borrow_mut().niri_value(program, op)
+        self.st.sched.borrow_mut().niri_value(program, op)
     }
 
     /// A read of a niri source (ADR 0027): the cell of the source that the owner opened, which is opened now if it is not
     /// open yet. Its identity is the owner and the operation, and the service writes it when its state changes.
     fn niri_source(&mut self, op: NiriOp) -> Result<Owned, Flow> {
-        let cell = match self.sources.iter().find(|s| s.owner == self.owner && s.niri == Some(op)) {
+        let cell = match self.st.sources.iter().find(|s| s.owner == self.st.owner && s.niri == Some(op)) {
             Some(source) => source.cell,
             None => {
                 let owned = self.niri_value(op);
-                let cell = self.signals.clone().cell(owned);
+                let cell = self.st.signals.clone().cell(owned);
                 let name = format!("source niri.{}", niri_source_name(op));
-                self.sources.push(Source {
-                    owner: self.owner,
+                self.st.sources.push(Source {
+                    owner: self.st.owner,
                     site: None,
                     args: Vec::new(),
                     cell,
@@ -1756,9 +1826,9 @@ impl<'a> Machine<'a> {
             },
             _ => NiriAction::FocusWindow { id },
         };
-        let events = self.sched.borrow_mut().niri_act(action);
+        let events = self.st.sched.borrow_mut().niri_act(action);
         for event in events {
-            self.sched.borrow_mut().schedule(0, Action::Niri(event));
+            self.st.sched.borrow_mut().schedule(0, Action::Niri(event));
         }
         Ok(words::owned_unit())
     }
@@ -1775,7 +1845,7 @@ impl<'a> Machine<'a> {
                 let tag = args.pop().expect("two arguments").words()[0] as i64;
                 let output = text(&args.pop().expect("one argument")).to_string();
                 let anchor = Anchor::from_tag(tag as usize);
-                self.sched.borrow_mut().open_surface(&output, anchor, height, root);
+                self.st.sched.borrow_mut().open_surface(&output, anchor, height, root);
                 Ok(words::owned_unit())
             }
             ShellOp::EachOutput => {
@@ -1783,7 +1853,7 @@ impl<'a> Machine<'a> {
                     return Err(flow);
                 }
                 let callback = args.pop().expect("one argument");
-                self.sched.borrow_mut().surfaces.watchers.push(Watcher {
+                self.st.sched.borrow_mut().surfaces.watchers.push(Watcher {
                     callback,
                     span,
                     known: Vec::new(),
@@ -1798,15 +1868,15 @@ impl<'a> Machine<'a> {
     /// the group of that output. The surfaces of an output that is gone are closed and the output is forgotten, so that it
     /// is called again if it comes back. A callback that panics is reported and the others still run (ADR 0009, ADR 0030).
     pub(crate) fn check_outputs(&mut self) {
-        let watchers = self.sched.borrow().surfaces.watchers.len();
+        let watchers = self.st.sched.borrow().surfaces.watchers.len();
         for index in 0..watchers {
             let names: Vec<String> = {
-                let mut sched = self.sched.borrow_mut();
+                let mut sched = self.st.sched.borrow_mut();
                 sched.niri_start();
                 sched.niri.output_names()
             };
             let gone: Vec<String> = {
-                let sched = self.sched.borrow();
+                let sched = self.st.sched.borrow();
                 sched.surfaces.watchers[index]
                     .known
                     .iter()
@@ -1815,29 +1885,29 @@ impl<'a> Machine<'a> {
                     .collect()
             };
             for name in gone {
-                let mut sched = self.sched.borrow_mut();
+                let mut sched = self.st.sched.borrow_mut();
                 sched.surfaces.watchers[index].known.retain(|known| *known != name);
                 sched.close_group(&name);
             }
             for name in names {
                 let (callback, span, fresh) = {
-                    let sched = self.sched.borrow();
+                    let sched = self.st.sched.borrow();
                     let watcher = &sched.surfaces.watchers[index];
                     (watcher.callback.clone(), watcher.span, !watcher.known.contains(&name))
                 };
                 if !fresh {
                     continue;
                 }
-                let Some(record) = self.sched.borrow().niri.output_record(&name) else {
+                let Some(record) = self.st.sched.borrow().niri.output_record(&name) else {
                     continue;
                 };
                 // The name is known before the callback runs, so that a call that reenters the check does not call it again.
-                self.sched.borrow_mut().surfaces.watchers[index].known.push(name.clone());
-                let saved = self.sched.borrow_mut().surfaces.group.replace(name.clone());
+                self.st.sched.borrow_mut().surfaces.watchers[index].known.push(name.clone());
+                let saved = self.st.sched.borrow_mut().surfaces.group.replace(name.clone());
                 let result = self.call_closure(&callback, vec![record], span);
-                self.sched.borrow_mut().surfaces.group = saved;
+                self.st.sched.borrow_mut().surfaces.group = saved;
                 if let Err(panic) = result {
-                    self.sched.borrow_mut().panics.push(panic);
+                    self.st.sched.borrow_mut().panics.push(panic);
                 }
             }
         }
@@ -1853,7 +1923,7 @@ impl<'a> Machine<'a> {
                 }
                 let callback = args.pop().expect("five arguments");
                 let spec = process::spec(&spec_args(&args));
-                self.sched.borrow_mut().open_proc(ProcKind::Spawn { callback, span }, spec);
+                self.st.sched.borrow_mut().open_proc(ProcKind::Spawn { callback, span }, spec);
                 Ok(words::owned_unit())
             }
             ProcOp::Run => {
@@ -1863,10 +1933,10 @@ impl<'a> Machine<'a> {
                     Some(cell) => cell,
                     None => {
                         let pending = process::pending(self.program);
-                        let cell = self.signals.clone().cell(pending);
+                        let cell = self.st.signals.clone().cell(pending);
                         self.record_source(owned_args, span, name, cell);
                         let spec = process::spec(&spec_args(&args));
-                        self.sched.borrow_mut().open_proc(ProcKind::Run { cell }, spec);
+                        self.st.sched.borrow_mut().open_proc(ProcKind::Run { cell }, spec);
                         cell
                     }
                 };
@@ -1885,7 +1955,7 @@ impl<'a> Machine<'a> {
                     None => {
                         let info = rt::type_info(&Ty::Array(Box::new(Ty::Str)));
                         let owned = Owned::new(rt::build::array(info, Vec::new()), info);
-                        let cell = self.signals.clone().cell(owned);
+                        let cell = self.st.signals.clone().cell(owned);
                         let name = format!("source proc.lines({})", show_nested_of(&args[0]));
                         self.record_source(owned_args, span, name, cell);
                         let keep = usize::try_from(keep).unwrap_or(0);
@@ -1895,7 +1965,7 @@ impl<'a> Machine<'a> {
                             lines: std::collections::VecDeque::new(),
                             credits: process::Credits::new(process::LINE_CAPACITY),
                         };
-                        self.sched.borrow_mut().open_proc(kind, spec);
+                        self.st.sched.borrow_mut().open_proc(kind, spec);
                         cell
                     }
                 };

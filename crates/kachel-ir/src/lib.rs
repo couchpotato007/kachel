@@ -29,7 +29,7 @@ use std::rc::Rc;
 pub use event::{parse_fake_time, run_program, Clock, Fake, Runtime};
 pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Scripted};
 pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
-pub use interp::{run, Declared, ElementValue, Frame, Panic, Region, Session, ROOT_OWNER};
+pub use interp::{run, Declared, ElementValue, Evaluator, Frame, Panic, Region, Session, SessionState, ROOT_OWNER};
 pub use kachel_rt::Owned;
 pub use words::{element_or_region, function_of, owned_int, owned_record, owned_signal, owned_unit, signal_of, text_of, ElementOrRegion};
 pub use signal::NodeId;
