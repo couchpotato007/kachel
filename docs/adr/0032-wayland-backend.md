@@ -68,7 +68,7 @@ none).
 - Goldens: `shell/each_output_no_backend` expects E0016 and exit 1; `inspect/socket_needs_headless` is renamed
   `inspect/socket_without_bar` (no bar, exit 0); the fixture sockets of `inspect/several_sockets` are named `a.sock` and `b.sock`,
   because numeric names are checked against `/proc`. The golden harness removes `WAYLAND_DISPLAY`, as it removes `NIRI_SOCKET`.
-- Open: fractional and changing scale, keyboard input, cursor shape and hover, a reserved exclusive zone checked on niri. The
+- Open: fractional and changing scale, keyboard input, cursor shape (hover: amendment below), a reserved exclusive zone checked on niri. The
   acceptance items on niri (bar per output, click, idle CPU, output plug and unplug) wait for a check on niri.
 
 ## Amendment (2026-12-20, M4-09, decided by Claude, for review)
