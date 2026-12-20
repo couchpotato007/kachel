@@ -222,10 +222,12 @@ impl Compiled {
     }
 }
 
-/// The stack of program code: reserved by the thread, committed by the OS as it is used.
 /// The stack of a thread that runs program code (ADR 0035, point 7). The CLI runs a whole runtime on a thread of this size
-/// for both backends (ADR 0049), so that a session of either backend has the frames of `MAX_DEPTH`.
-pub const PROGRAM_STACK: usize = 64 << 20;
+/// for both backends (ADR 0049), so that a session of either backend has the frames of `MAX_DEPTH`. It is the stack of the
+/// interpreter too (512 MiB): a dynamic function that the JIT runs on the interpreter (ADR 0050, Amendment) needs the
+/// interpreter's frames under the compiled ones, which 64 MiB did not hold at 19000 frames. The stack is reserved, and the
+/// OS commits what is used.
+pub const PROGRAM_STACK: usize = 512 << 20;
 
 /// Runs `work` on a thread with a stack of `PROGRAM_STACK` bytes and waits for it. The caller is blocked meanwhile, so
 /// the work may use what it borrows; a panic of the work (a bug, not a Kachel panic) is resumed on the caller's thread.
@@ -397,6 +399,9 @@ impl Drop for JitEvaluator<'_> {
         self.with_code(|compiled, _, globals| compiled.release_globals(globals));
     }
 }
+
+#[cfg(test)]
+mod interp_call_tests;
 
 #[cfg(test)]
 mod session_tests;

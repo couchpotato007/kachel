@@ -1,0 +1,4 @@
+panic[E0505]: bottom ("s", 1)
+  at wrap (main.kl:4:18)
+  at middle (main.kl:13:5)
+  at main (main.kl:17:9)

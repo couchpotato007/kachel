@@ -1240,7 +1240,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Local(slot) => self.local(*slot, e),
             ExprKind::Global(global) => self.global(*global, e),
             ExprKind::Call { callee, args, tail } => self.call(e, callee, args, *tail),
-            ExprKind::InterpCall { function, subst, args } => self.interp_call(e, *function, subst, args),
+            ExprKind::InterpCall { function, subst, args, tail } => self.interp_call(e, *function, subst, args, *tail),
             ExprKind::LambdaInstance { instance, captures } => self.lambda_value(e, *instance, captures),
             ExprKind::Instance(instance) => self.function_value(*instance),
             ExprKind::Builtin(builtin) => self.builtin_value(e, *builtin),
@@ -2369,7 +2369,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// A call of a dynamic function (ADR 0050, Amendment): the interpreter runs it with the substitution of the call, in
     /// the output and the session of this run (`kachel_jit_interp_call`). The arguments are borrowed words, as for a service
     /// call, and are released after it. The call is a frame of its own: a panic of the interpreter gets this call's frame.
-    fn interp_call(&mut self, e: &Expr, function: FnId, subst: &kachel_rt::subst::Subst, args: &[Expr]) -> Result<Out, JitError> {
+    fn interp_call(&mut self, e: &Expr, function: FnId, subst: &kachel_rt::subst::Subst, args: &[Expr], tail: bool) -> Result<Out, JitError> {
         for arg in args {
             if crosses_to_interp(&arg.ty) {
                 return Err(self.unsupported("a function, signal or element passed to a dynamic function (not shared with the interpreter yet)", &arg.span));
@@ -2428,7 +2428,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let site_id = self.b.ins().iconst(types::I32, i64::from(site));
         let id = self.unit.helper("kachel_jit_interp_call", &[ptr, types::I32, ptr, ptr], Some(types::I32));
         let interp = self.unit.module.declare_func_in_func(id, self.b.func);
-        self.b.ins().call(interp, &[self.ctx, site_id, args_addr, out_addr]);
+        let inst = self.b.ins().call(interp, &[self.ctx, site_id, args_addr, out_addr]);
+        let flag = self.b.inst_results(inst)[0];
         self.leave_depth();
         for (value_words, ty) in values.iter().zip(&arg_tys) {
             self.release_values(ty, value_words);
@@ -2437,6 +2438,11 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         for (i, leaf) in ret.iter().enumerate() {
             let raw = self.b.ins().stack_load(ptr, types::I64, out_slot, (8 * i) as i32);
             results.push(from_word(&mut self.b, raw, leaf.t));
+        }
+        if tail {
+            // A tail call replaces the frame of its caller (SPEC 7), so the caller adds no frame to a panic.
+            self.propagate_panic(flag);
+            return Ok(out_of(&e.ty, results));
         }
         // The panic flag is set when the interpreter panicked: the call's frame is added, and the function returns.
         self.after_call(e, false, &results)

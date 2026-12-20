@@ -241,6 +241,8 @@ pub enum ExprKind {
         function: FnId,
         subst: kachel_rt::subst::Subst,
         args: Vec<Expr>,
+        /// The call is in tail position (SPEC 7): a panic of the function has no frame of the caller.
+        tail: bool,
     },
     /// A tuple of values, in order.
     Tuple(Vec<Expr>),

@@ -500,6 +500,12 @@ pub struct DetachedSession {
     state: SessionState,
 }
 
+impl Default for DetachedSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DetachedSession {
     /// An empty session with the real clock.
     pub fn new() -> DetachedSession {

@@ -182,7 +182,7 @@ fn dynamic_functions(program: &Program) -> (BTreeSet<FnId>, Option<Refused>) {
                         kind: RefusalKind::PolymorphicRecursion,
                         function: program.functions[*to].name.clone(),
                         file: program.functions[from].file.clone(),
-                        span: span.clone(),
+                        span: *span,
                     });
                 }
             }
@@ -208,7 +208,7 @@ fn dynamic_functions(program: &Program) -> (BTreeSet<FnId>, Option<Refused>) {
 /// a type variable of the caller, the span of the item). A call of a lambda or a closure is no edge: it is not a function item.
 fn call_edges(program: &Program, e: &Expr, out: &mut Vec<(FnId, bool, Span)>) {
     if let ExprKind::Function(callee) = &e.kind {
-        out.push((*callee, grows(program, *callee, &e.ty), e.span.clone()));
+        out.push((*callee, grows(program, *callee, &e.ty), e.span));
     }
     if let ExprKind::Lambda { func, .. } = &e.kind {
         call_edges(program, &program.functions[*func].body, out);
@@ -533,30 +533,30 @@ impl<'p> Mono<'p> {
             ExprKind::Block { stmts, tail } => self.block(stmts, tail.as_deref(), s),
             // A dynamic function used as a value has no instance to be one (ADR 0050): the JIT refuses the program.
             ExprKind::Function(function) if self.dynamic.contains(function) => {
-                self.refuse(RefusalKind::DynamicUse, self.program.functions[*function].name.clone(), e.span.clone());
+                self.refuse(RefusalKind::DynamicUse, self.program.functions[*function].name.clone(), e.span);
                 ExprKind::Unit
             }
-            ExprKind::Function(function) => ExprKind::Instance(self.instance(*function, &self.item_match(*function, &ty), e.span.clone())),
+            ExprKind::Function(function) => ExprKind::Instance(self.instance(*function, &self.item_match(*function, &ty), e.span)),
             ExprKind::Lambda { func, captures } => ExprKind::LambdaInstance {
                 instance: self.instance(*func, s, e.span),
                 captures: captures.clone(),
             },
             // A call of a dynamic function runs on the interpreter with the substitution the call makes (ADR 0050).
-            ExprKind::Call { callee, args, .. } if matches!(&callee.kind, ExprKind::Function(f) if self.dynamic.contains(f)) => {
+            ExprKind::Call { callee, args, tail } if matches!(&callee.kind, ExprKind::Function(f) if self.dynamic.contains(f)) => {
                 let ExprKind::Function(function) = &callee.kind else { unreachable!("the guard names a function item") };
                 let callee_ty = subst::close(&callee.ty, s);
                 let subst = self.closed_subst(*function, &self.item_match(*function, &callee_ty));
                 let args = args.iter().map(|a| self.rewrite(a, s)).collect();
-                ExprKind::InterpCall { function: *function, subst, args }
+                ExprKind::InterpCall { function: *function, subst, args, tail: *tail }
             }
             ExprKind::Call { callee, args, tail } => {
                 let callee = match &callee.kind {
                     ExprKind::Function(function) => {
                         let callee_ty = subst::close(&callee.ty, s);
                         Expr {
-                            kind: ExprKind::Instance(self.instance(*function, &self.item_match(*function, &callee_ty), callee.span.clone())),
+                            kind: ExprKind::Instance(self.instance(*function, &self.item_match(*function, &callee_ty), callee.span)),
                             ty: callee_ty,
-                            span: callee.span.clone(),
+                            span: callee.span,
                         }
                     }
                     _ => self.rewrite(callee, s),
@@ -1296,7 +1296,11 @@ fn for_each_child_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
                 }
             }
         }
-        ExprKind::InterpCall { args, .. } => args.iter_mut().for_each(|a| f(a)),
+        ExprKind::InterpCall { args, .. } => {
+            for a in args {
+                f(a);
+            }
+        }
         ExprKind::Call { callee, args, .. } => {
             f(callee);
             for a in args {
