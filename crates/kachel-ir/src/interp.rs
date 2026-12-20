@@ -1426,10 +1426,13 @@ impl<'a> Machine<'a> {
         let ExprKind::Array(items) = &e.kind else {
             unreachable!("`eval_array` is called for its kind only")
         };
-        let mut elems = Vec::with_capacity(items.len());
+        // The items stay owned until the array is built: a panic in a later item drops the earlier ones, which releases
+        // them (into_words would give up their references without releasing them).
+        let mut owned = Vec::with_capacity(items.len());
         for x in items {
-            elems.push(self.eval_owned(x, locals)?.into_words());
+            owned.push(self.eval_owned(x, locals)?);
         }
+        let elems: Vec<Vec<u64>> = owned.into_iter().map(Owned::into_words).collect();
         let info = self.info_of(&e.ty);
         Ok(Owned::new(rt::build::array(info, elems), info))
     }
