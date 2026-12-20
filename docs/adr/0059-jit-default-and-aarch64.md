@@ -1,0 +1,33 @@
+# 0059: The JIT as the default backend, its refusals, and aarch64 (M3-24, #74)
+
+Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+
+## Context
+SPEC 11.3 makes `jit` the default backend of `run`, `test`, `render` and headless runs, and the interpreter the oracle,
+not a user feature. The JIT still refuses two constructs with E0017 (`kachel-jit` lower.rs, `RefusalKind`): a dynamic
+function (polymorphic recursion, ADR 0050) used as a value, a component or a root, and a polymorphic local that a
+lambda captures. With `jit` as the default, a program using one of them would stop with E0017 where it ran before.
+ADR 0035 point 12 names aarch64 as a target; #74 asks for code generation of the whole golden suite for aarch64,
+without running it.
+
+## Decision
+1. **Default.** Without `--backend`, `run`, `test`, `render`, `bench` and headless runs use the JIT.
+   `tests/golden/jit_unsupported.txt` and the `JIT_SKIPPED` list of the LANGUAGE.md test are removed (both are empty).
+2. **Refusals fall back.** When no `--backend` was given and the JIT refuses the program with E0017, the run goes on
+   on the interpreter and prints the warning **W0011** "the JIT does not compile <construct> yet; this run uses the
+   interpreter" at the construct (text and `--json`, with an `explain` text and a golden). With an explicit
+   `--backend=jit` the refusal stays E0017. For a shell the choice is made per generation (a reload that removes the
+   construct goes back to the JIT). LANGUAGE.md names the two constructs in a short "Limits" note, without
+   documenting `--backend=interp`.
+3. **aarch64.** The lowering becomes generic over `cranelift_module::Module` (the JIT keeps `JITModule`); a test
+   lowers the mono program of every golden case that runs a program (the `run/`, `test/` and `render/` cases) for the
+   aarch64 ISA through `cranelift_object::ObjectModule` (new dependency `cranelift-object`, same version as the other
+   Cranelift crates, and the `arm64` ISA feature of `cranelift-codegen` if it is not on) and asserts that every case
+   compiles without error. Nothing is linked or run. A construct that fails only on aarch64 is fixed or reported.
+4. **LANGUAGE.md** gets what M3 changes for authors: tail calls (guaranteed, also through function values), the stack
+   limit (E0506), `kachel dump` and `kachel bench`, under its line budget, every block checked on both backends.
+
+## Consequences
+- The JIT's E0017 is only seen with `--backend=jit`; W0011 tells an agent which construct keeps a program on the
+  interpreter.
+- The known gaps (the two refusals, the speed goal of #85) are listed in the closing comment of #34.
