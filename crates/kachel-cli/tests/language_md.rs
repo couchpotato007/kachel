@@ -2,6 +2,7 @@
 //! The convention is written at the top of that file. Each checked block is written to its own file
 //! under `CARGO_TARGET_TMPDIR` and run with the `kachel` binary; all failing blocks are reported. A `kachel run`
 //! block runs on the default backend (the JIT, ADR 0059) and on the interpreter, which must print the same (ADR 0048).
+//! A `kachel run fake=NAME` block also gets `--fake NAME=FILE`, where FILE is the nearest preceding `json fake=NAME` block.
 
 mod common;
 
@@ -92,12 +93,30 @@ fn language_md_code_blocks_hold() {
             }
             Some("run") => {
                 let output_block = blocks.get(i + 1).filter(|b| b.info == "output");
+                // `fake=NAME` gives `--fake NAME=FILE`, where FILE is written from the nearest preceding `json fake=NAME`
+                // block. The file lives next to the block files, so the example needs no file of its own.
+                let mut run_args: Vec<String> = vec!["run".into()];
+                for name in words.iter().filter_map(|w| w.strip_prefix("fake=")) {
+                    let info = format!("json fake={name}");
+                    match blocks[..i].iter().rev().find(|b| b.info == info) {
+                        Some(json) => {
+                            let path = dir.join(format!("language_md_fake_{name}_{}.json", block.line));
+                            fs::write(&path, &json.body).expect("write fake file");
+                            run_args.extend(["--fake".into(), format!("{name}={}", path.display())]);
+                        }
+                        None => {
+                            failures.push(fail(format!("`fake={name}` needs a `json fake={name}` block before it")))
+                        }
+                    }
+                }
+                let run_args: Vec<&str> = run_args.iter().map(String::as_str).collect();
+                let interp_args: Vec<&str> = run_args.iter().copied().chain(["--backend=interp"]).collect();
                 match output_block {
                     None => failures.push(fail("`kachel run` must be followed directly by an `output` block".into())),
                     Some(expected) => {
                         // The default backend is the JIT (ADR 0059); the same block on the interpreter (ADR 0048) must
                         // print the same and exit the same way.
-                        let (code, stdout) = kachel(&["run"], &file);
+                        let (code, stdout) = kachel(&run_args, &file);
                         if code != 0 {
                             failures.push(fail(format!("`kachel run` exits with {code}")));
                         } else if stdout != expected.body {
@@ -106,7 +125,7 @@ fn language_md_code_blocks_hold() {
                                 expected.body
                             )));
                         }
-                        let (code, stdout) = kachel(&["run", "--backend=interp"], &file);
+                        let (code, stdout) = kachel(&interp_args, &file);
                         if code != 0 {
                             failures.push(fail(format!("`kachel run --backend=interp` exits with {code}")));
                         } else if stdout != expected.body {
