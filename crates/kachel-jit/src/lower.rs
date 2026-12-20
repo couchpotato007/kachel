@@ -685,7 +685,8 @@ impl<'p> Unit<'p> {
                     next += count;
                 }
                 let type_args = native_type_args(&sig_params, &sig_ret, &arg_tys, &ret);
-                compiler.native_values(&span, &ret, native, type_args, &args, &arg_tys)?
+                let owned = vec![true; args.len()];
+                compiler.native_values(&span, &ret, native, type_args, &args, &arg_tys, &owned)?
             };
             compiler.finish(out);
         }
@@ -1251,6 +1252,20 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             Some(_) => unreachable!("sema checks that an operand is a single word here"),
             None => Ok(None),
         }
+    }
+
+    /// The words of `e` for a consumer that only looks at them (ADR 0054, 67-C point 1). A local the plan borrows gives its
+    /// words as they are: no reference is added, and the consumer must not release them (`false`). Any other expression
+    /// is evaluated as an owned value, which the consumer releases (`true`). The consumer holds such words as it holds any
+    /// temporary (`hold`) when it evaluates more operands. `None` when the control flow left before it.
+    fn borrowed(&mut self, e: &Expr) -> Result<Option<(Vec<Value>, bool)>, JitError> {
+        if let ExprKind::Local(slot) = e.kind {
+            if self.plan.read(e) == Read::Borrow {
+                let leaves = leaves(&e.ty, &self.file, &e.span)?;
+                return Ok(Some((self.use_slot(slot, &leaves), false)));
+            }
+        }
+        Ok(self.values(e)?.map(|words| (words, true)))
     }
 
     /// The words of `e`: `None` when the control flow left before it.
@@ -2090,17 +2105,29 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             }
         }
         let mark = self.pending.len();
-        let Some(l) = self.value(lhs)? else {
+        let Some((lw, l_release)) = self.borrowed(lhs)? else {
             return Ok(Out::Diverged);
         };
-        self.hold(&lhs.ty, &[l]);
-        let Some(r) = self.value(rhs)? else {
+        let l = lw[0];
+        if l_release {
+            self.hold(&lhs.ty, &[l]);
+        }
+        let Some((rw, r_release)) = self.borrowed(rhs)? else {
             self.pending.truncate(mark);
             return Ok(Out::Diverged);
         };
+        let r = rw[0];
         self.pending.truncate(mark);
         if unaliased(&lhs.ty) == &Ty::Str {
-            return Ok(Out::Value(vec![self.string_comparison(op, l, r)]));
+            let result = self.string_comparison(op, l, r);
+            // The operands are only looked at: an owned one is released here, a borrowed one is left to its slot.
+            if l_release {
+                self.release_string(l);
+            }
+            if r_release {
+                self.release_string(r);
+            }
+            return Ok(Out::Value(vec![result]));
         }
         if self.b.func.dfg.value_type(l) == types::F64 {
             return Ok(Out::Value(vec![self.float_binary(op, l, r)]));
@@ -2134,14 +2161,17 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     }
 
     /// A comparison of two tuples, records or enums (ADR 0015 order, `value_ops::eq` and `order` on the words under the
-    /// operand's type). Both operands are owned and released here, as the string comparison does.
+    /// operand's type). The operands are borrowed (`borrowed`): an owned one is released here, as the string comparison's
+    /// operands are.
     fn structural(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Result<Out, JitError> {
         let mark = self.pending.len();
-        let Some(l) = self.values(lhs)? else {
+        let Some((l, l_release)) = self.borrowed(lhs)? else {
             return Ok(Out::Diverged);
         };
-        self.hold(&lhs.ty, &l);
-        let Some(r) = self.values(rhs)? else {
+        if l_release {
+            self.hold(&lhs.ty, &l);
+        }
+        let Some((r, r_release)) = self.borrowed(rhs)? else {
             self.pending.truncate(mark);
             return Ok(Out::Diverged);
         };
@@ -2174,8 +2204,12 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 }
             }
         };
-        self.release_values(&lhs.ty, &l);
-        self.release_values(&rhs.ty, &r);
+        if l_release {
+            self.release_values(&lhs.ty, &l);
+        }
+        if r_release {
+            self.release_values(&rhs.ty, &r);
+        }
         Ok(Out::Value(vec![result]))
     }
 
@@ -2597,18 +2631,21 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     ) -> Result<Out, JitError> {
         let mut values: Vec<Vec<Value>> = Vec::with_capacity(args.len());
         let mut arg_tys = Vec::with_capacity(args.len());
+        let mut release = Vec::with_capacity(args.len());
         let mark = self.pending.len();
         for arg in args {
             leaves(&arg.ty, &self.file, &arg.span)?;
             arg_tys.push(arg.ty.clone());
-            match self.expr(arg)? {
-                Out::Value(words) => {
-                    self.hold(&arg.ty, &words);
+            // A native borrows its arguments: a borrowed local is not retained, and an owned one is released after the call.
+            match self.borrowed(arg)? {
+                Some((words, owned)) => {
+                    if owned {
+                        self.hold(&arg.ty, &words);
+                    }
+                    release.push(owned);
                     values.push(words);
                 }
-                // A unit argument has no words (`show(())`).
-                Out::Unit => values.push(Vec::new()),
-                Out::Diverged => {
+                None => {
                     self.pending.truncate(mark);
                     return Ok(Out::Diverged);
                 }
@@ -2621,14 +2658,15 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             Some(tys) if !tys.is_empty() => tys.iter().map(kachel_rt::type_info).collect(),
             _ => native_type_args(sig_params, sig_ret, &arg_tys, &e.ty),
         };
-        self.native_values(&e.span, &e.ty, native, type_args, &values, &arg_tys)
+        self.native_values(&e.span, &e.ty, native, type_args, &values, &arg_tys, &release)
     }
 
     /// The call of a native with argument values (`native_call` after the arguments are evaluated). The result is owned
     /// by the caller; the arguments are borrowed by the native, so the counted words of the owned ones are released after
     /// the call, on the panic path too. The native's panic becomes the pending panic at `span` (`kachel_jit_native_panic`),
     /// as the interpreter reports it (`Machine::fail`). `ret_ty` is the type of the call; `args` holds the words of each
-    /// argument, of the type in `arg_tys`.
+    /// argument, of the type in `arg_tys`. `release` says which arguments the caller owns (and so the call releases);
+    /// a borrowed argument is left to its slot.
     #[allow(clippy::too_many_arguments)]
     fn native_values(
         &mut self,
@@ -2638,6 +2676,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         type_args: Vec<&'static TypeInfo>,
         args: &[Vec<Value>],
         arg_tys: &[Ty],
+        release: &[bool],
     ) -> Result<Out, JitError> {
         let ret = leaves(ret_ty, &self.file, span)?;
         let type_args = type_args.into_boxed_slice();
@@ -2678,8 +2717,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let ret_addr = self.b.ins().stack_addr(ptr, ret_slot, 0);
         let inst = self.b.ins().call_indirect(sig_ref, function, &[self.ctx, tys, args_addr, ret_addr]);
         let code = self.b.inst_results(inst)[0];
-        for (values, ty) in args.iter().zip(arg_tys) {
-            self.release_values(ty, values);
+        for ((values, ty), owned) in args.iter().zip(arg_tys).zip(release) {
+            if *owned {
+                self.release_values(ty, values);
+            }
         }
         let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, code, 0);
         self.native_panic_if(failed, span);
@@ -2766,7 +2807,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let native = kachel_rt::natives::builtin_fn(Builtin::Show).expect("show is a native");
         let arg_tys = [x.ty.clone()];
         let type_args = native_type_args(&params, &ret, &arg_tys, &Ty::Str);
-        match self.native_values(&x.span, &Ty::Str, native, type_args, &[values], &arg_tys)? {
+        match self.native_values(&x.span, &Ty::Str, native, type_args, &[values], &arg_tys, &[true])? {
             Out::Value(v) => Ok(v[0]),
             Out::Unit | Out::Diverged => unreachable!("show returns a string"),
         }
@@ -2798,8 +2839,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         Ok(Out::Value(vec![self.concat_values(l, r)]))
     }
 
-    /// A comparison of two strings (both owned, released here): `==` and `!=` by `value_ops::eq`, the others by the order of
-    /// `value_ops::order` (bytes of the text, SPEC 6.5), as the interpreter compares them.
+    /// A comparison of two strings: `==` and `!=` by `value_ops::eq`, the others by the order of `value_ops::order` (bytes
+    /// of the text, SPEC 6.5), as the interpreter compares them. The operands are borrowed: the caller releases them.
     fn string_comparison(&mut self, op: BinOp, l: Value, r: Value) -> Value {
         let info = self.info_of(&Ty::Str);
         let result = match op {
@@ -2827,8 +2868,6 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 }
             }
         };
-        self.release_string(l);
-        self.release_string(r);
         result
     }
 
@@ -2943,11 +2982,13 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// the chosen arm's value is ready. Sema checks that a match is exhaustive, so no arm falling through is a bug: it
     /// traps.
     fn match_(&mut self, e: &Expr, scrutinee: &Expr, arms: &[Arm]) -> Result<Out, JitError> {
-        let Some(values) = self.values(scrutinee)? else {
+        let Some((values, release)) = self.borrowed(scrutinee)? else {
             return Ok(Out::Diverged);
         };
         let mark = self.pending.len();
-        self.hold(&scrutinee.ty, &values);
+        if release {
+            self.hold(&scrutinee.ty, &values);
+        }
         let result = leaves(&e.ty, &self.file, &e.span)?;
         let merge = self.b.create_block();
         for leaf in &result {
@@ -2973,13 +3014,17 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             }
             match self.expr(&arm.body)? {
                 Out::Value(words) => {
-                    self.release_values(&scrutinee.ty, &values);
+                    if release {
+                        self.release_values(&scrutinee.ty, &values);
+                    }
                     let args: Vec<BlockArg> = words.iter().map(|v| BlockArg::Value(*v)).collect();
                     self.b.ins().jump(merge, &args);
                     reached = true;
                 }
                 Out::Unit => {
-                    self.release_values(&scrutinee.ty, &values);
+                    if release {
+                        self.release_values(&scrutinee.ty, &values);
+                    }
                     self.b.ins().jump(merge, &[]);
                     reached = true;
                 }
@@ -3262,13 +3307,15 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
 
     /// The field or item `index` of `base`: its words are retained (a new reference), and the base is released.
     fn project(&mut self, e: &Expr, base: &Expr, index: usize) -> Result<Out, JitError> {
-        let Some(base_words) = self.values(base)? else {
+        let Some((base_words, release)) = self.borrowed(base)? else {
             return Ok(Out::Diverged);
         };
         let field = self.fields_of(&base.ty, &base_words)?.swap_remove(index);
         let item = item_types(&base.ty).swap_remove(index);
         self.retain_values(&item, &field);
-        self.release_values(&base.ty, &base_words);
+        if release {
+            self.release_values(&base.ty, &base_words);
+        }
         Ok(out_of(&e.ty, field))
     }
 

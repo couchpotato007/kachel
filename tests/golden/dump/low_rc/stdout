@@ -17,7 +17,7 @@ block : ()
     int 0 : int
   while : ()
     binary Lt : bool
-      local 2 : int ; dup s2
+      local 2 : int ; borrow s2
       int 3 : int
     block : ()
       call tail=false : ()

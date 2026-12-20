@@ -21,7 +21,7 @@ block : ()
     int 0 : int
   while : ()
     binary Lt : bool
-      local 1 : int ; dup s1
+      local 1 : int ; borrow s1
       int 3 : int
     block : ()
       set 0 =
@@ -30,7 +30,7 @@ block : ()
           x =
             binary Add : int
               field x : int
-                local 0 : {a: string, b: string, c: string, d: string, x: int} ; dup s0
+                local 0 : {a: string, b: string, c: string, d: string, x: int} ; borrow s0
               int 1 : int
       set 1 =
         binary Add : int
@@ -39,5 +39,5 @@ block : ()
   call tail=true : () ; tail
     builtin print : fn(int) -> ()
     field x : int
-      local 0 : {a: string, b: string, c: string, d: string, x: int} ; move s0
+      local 0 : {a: string, b: string, c: string, d: string, x: int} ; borrow s0
 ; exit: drop s0, s1

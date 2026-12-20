@@ -5,12 +5,12 @@
 
 use crate::{on_program_stack, Compiled};
 use kachel_ir::{lower, monomorphize, Panic};
-use kachel_rt::{allocations, live_objects};
+use kachel_rt::{allocations, live_objects, retains};
 use kachel_sema::{analyze, Arg};
 
-/// Compiles `source` (a `main.kl`), runs it on the JIT, and returns its output and the number of heap objects the run
-/// allocated. The run must leave no object alive that it did not find.
-fn run_counting(name: &str, source: &str) -> (Result<String, Panic>, u64) {
+/// Compiles `source` (a `main.kl`), runs it on the JIT, and returns its output, the number of heap objects the run
+/// allocated, and the number of references it added (`retains`). The run must leave no object alive that it did not find.
+fn run_counting(name: &str, source: &str) -> (Result<String, Panic>, u64, u64) {
     let dir = std::env::temp_dir().join(format!("kachel-jit-alloc-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     let path = dir.join("main.kl");
@@ -25,21 +25,58 @@ fn run_counting(name: &str, source: &str) -> (Result<String, Panic>, u64) {
     let caller_start = live_objects();
     let compiled = Compiled::compile(&mono).unwrap_or_else(|other| panic!("the JIT refuses `{name}`: {other:?}"));
     let mut out: Vec<u8> = Vec::new();
-    let (result, allocated, live_in_run) = on_program_stack(|| {
+    let (result, allocated, retained, live_in_run) = on_program_stack(|| {
         let before = allocations();
+        let before_retains = retains();
         let result = compiled.run_here(main, &mut out);
-        (result, allocations() - before, live_objects())
+        (result, allocations() - before, retains() - before_retains, live_objects())
     });
     drop(compiled);
     assert_eq!(live_in_run, 0, "the run of `{name}` leaves objects alive");
     assert_eq!(live_objects(), caller_start, "the compiled program of `{name}` leaves objects alive");
-    (result.map(|()| String::from_utf8(out).expect("the output is text")), allocated)
+    (result.map(|()| String::from_utf8(out).expect("the output is text")), allocated, retained)
 }
 
 /// The output of a run that must succeed, and the objects it allocated.
 fn output_and_allocations(name: &str, source: &str) -> (String, u64) {
-    let (result, allocated) = run_counting(name, source);
+    let (result, allocated, _) = run_counting(name, source);
     (result.expect("the program does not panic"), allocated)
+}
+
+/// The output of a run that must succeed, and the references it added.
+fn output_and_retains(name: &str, source: &str) -> (String, u64) {
+    let (result, _, retained) = run_counting(name, source);
+    (result.expect("the program does not panic"), retained)
+}
+
+/// A loop of `n` comparisons of two string locals (`a == b`): the operands are only looked at, so the loop adds no
+/// reference to the strings (ADR 0054, 67-C point 1).
+fn string_comparison_program(n: usize) -> String {
+    format!(
+        "pub fn main()\n\
+         \x20 let a = \"x\"\n\
+         \x20 let b = \"x\"\n\
+         \x20 var same = 0\n\
+         \x20 var i = 0\n\
+         \x20 while i < {n} do\n\
+         \x20   if a == b then same = same + 1 end\n\
+         \x20   i = i + 1\n\
+         \x20 end\n\
+         \x20 print(same)\n\
+         end\n"
+    )
+}
+
+/// (67-C, step 1) A loop that compares two string locals adds no reference per iteration: a comparison borrows its
+/// operands. The count is the difference between the run with the loop and the run without it.
+#[test]
+fn a_loop_of_string_comparisons_of_locals_adds_no_reference() {
+    const N: usize = 1000;
+    let (out_without, retained_without) = output_and_retains("compare_none", &string_comparison_program(0));
+    assert_eq!(out_without, "0\n");
+    let (out_with, retained_with) = output_and_retains("compare_all", &string_comparison_program(N));
+    assert_eq!(out_with, format!("{N}\n"), "the strings are equal");
+    assert_eq!(retained_with - retained_without, 0, "the comparisons add references");
 }
 
 /// `n` appends to an unshared array, then `writes` element writes `xs[i] = i + 1` (from index 0), then the output.

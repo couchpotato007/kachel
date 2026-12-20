@@ -91,6 +91,7 @@ pub fn dump_low(mono: &MonoProgram) -> Vec<LowInstance> {
                     ExprKind::Local(slot) => Some(match plan.read(e) {
                         rc::Read::Dup => format!("dup s{slot}"),
                         rc::Read::Move => format!("move s{slot}"),
+                        rc::Read::Borrow => format!("borrow s{slot}"),
                     }),
                     ExprKind::Call { tail: true, .. } => Some("tail".to_string()),
                     ExprKind::RecordUpdate { base, .. } => {

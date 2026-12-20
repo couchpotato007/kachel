@@ -20,7 +20,7 @@ pub use ctx::{call_closure, CallHook, NativeFn, RtCtx, RtPanic, OK, PANIC};
 pub use heap::{
     array_copy, array_len, array_new, array_push, array_words, boxed_new, boxed_set, boxed_words, closure_code, closure_env,
     closure_func, closure_instance, closure_new, closure_set_code, closure_with_instance, descriptor_of, is_unique, kind_of,
-    allocations, live_objects, live_objects_total, map_entries, map_new, opaque_get, opaque_new, release, retain, str_get, str_new, variant_new,
+    allocations, live_objects, live_objects_total, map_entries, retains, map_new, opaque_get, opaque_new, release, retain, str_get, str_new, variant_new,
     variant_payload, variant_tag, Descriptor, ARRAY_BUF, ARRAY_LEN,
     MapEntry, ObjKind, Part, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, CLOSURE_FUNC, NO_INSTANCE, VARIANT_BODY, VARIANT_TAG,
 };

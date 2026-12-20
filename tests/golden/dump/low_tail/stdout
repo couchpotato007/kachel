@@ -14,7 +14,7 @@ block : ()
 block : int
   if : int
     binary Eq : bool
-      local 0 : int ; dup s0
+      local 0 : int ; borrow s0
       int 0 : int
     block : int
       local 1 : int ; move s1

@@ -107,6 +107,7 @@ pub type MapEntry = (Vec<u64>, Vec<u64>);
 thread_local! {
     static LIVE: Cell<usize> = const { Cell::new(0) };
     static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+    static RETAINS: Cell<u64> = const { Cell::new(0) };
     static DESCRIPTORS: RefCell<Vec<&'static Descriptor>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -121,6 +122,12 @@ pub fn live_objects() -> usize {
 /// The number of heap objects allocated on this thread so far (monotonic; frees do not count).
 pub fn allocations() -> u64 {
     ALLOCATIONS.with(|c| c.get())
+}
+
+/// The number of references added to heap objects on this thread so far (monotonic; releases do not count). Used by the
+/// JIT tests of the borrowed reads (ADR 0054, 67-C).
+pub fn retains() -> u64 {
+    RETAINS.with(|c| c.get())
 }
 
 /// The number of heap objects allocated and not yet freed, over all threads.
@@ -216,6 +223,7 @@ unsafe fn body<'a>(p: u64, from: usize) -> &'a [u64] {
 pub unsafe fn retain(p: u64) {
     let h = p as *mut Header;
     (*h).rc += 1;
+    RETAINS.with(|c| c.set(c.get() + 1));
 }
 
 /// Drops one reference to the object `p`, freeing it and releasing what it holds when none is left.

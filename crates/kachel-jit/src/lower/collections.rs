@@ -97,10 +97,12 @@ impl FnCompiler<'_, '_, '_> {
     /// words are loaded and retained, and the base is released.
     pub(super) fn index(&mut self, e: &Expr, base: &Expr, index: &Expr) -> Result<Out, JitError> {
         let mark = self.pending.len();
-        let Some(base_words) = self.values(base)? else {
+        let Some((base_words, release)) = self.borrowed(base)? else {
             return Ok(Out::Diverged);
         };
-        self.hold(&base.ty, &base_words);
+        if release {
+            self.hold(&base.ty, &base_words);
+        }
         let Some(i) = self.value(index)? else {
             self.pending.truncate(mark);
             return Ok(Out::Diverged);
@@ -122,7 +124,9 @@ impl FnCompiler<'_, '_, '_> {
             values.push(from_word(&mut self.b, raw, leaf.t));
         }
         self.retain_values(&elem, &values);
-        self.release_values(&base.ty, &base_words);
+        if release {
+            self.release_values(&base.ty, &base_words);
+        }
         Ok(out_of(&e.ty, values))
     }
 

@@ -12,7 +12,7 @@
 //! every slot live, so the reads before it are `Dup`. Only the slots the frame owns can move: the parameters and the
 //! slots of `let`s, not the captured ones (their copies are the closure's business) and not the bindings of patterns.
 
-use kachel_ir::{Arm, BinOp, Expr, ExprKind, PathStep, Stmt, StrPart};
+use kachel_ir::{runs_on_words, Arm, BinOp, Expr, ExprKind, PathStep, Stmt, StrPart};
 use std::collections::HashMap;
 
 /// How a read of a local is compiled.
@@ -22,6 +22,9 @@ pub(crate) enum Read {
     Dup,
     /// The read is the slot's last use: it takes over the slot's reference, and the slot is cleared.
     Move,
+    /// The read is a borrow (ADR 0054, 67-C point 1): the consumer only looks at the value, so the read neither retains
+    /// nor clears the slot, and the consumer does not release the words. The slot keeps them for the whole consumer.
+    Borrow,
 }
 
 /// The reads of one body, by the address of the `Expr` that reads.
@@ -203,6 +206,11 @@ fn writes(e: &Expr, slot: usize) -> bool {
     }
 }
 
+/// Whether an arm assigns slot `slot`, in its guard or its body.
+fn arm_writes(arm: &Arm, slot: usize) -> bool {
+    writes(&arm.body, slot) || arm.guard.as_ref().is_some_and(|guard| writes(guard, slot))
+}
+
 /// The live slots of a loop being analysed: where `break` and `continue` go.
 struct LoopCtx {
     exit: Live,
@@ -365,6 +373,19 @@ impl Analysis {
                 union(&mut join, &after);
                 self.live(lhs, join)
             }
+            ExprKind::Field { base, .. } | ExprKind::TupleItem { base, .. } => self.consumer(&[(base, true)], after),
+            ExprKind::Index { base, index } => self.consumer(&[(base, true), (index, false)], after),
+            ExprKind::Binary { op: BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, lhs, rhs } => {
+                self.consumer(&[(lhs, true), (rhs, true)], after)
+            }
+            ExprKind::Native { args, .. } => {
+                let items: Vec<(&Expr, bool)> = args.iter().map(|a| (a, true)).collect();
+                self.consumer(&items, after)
+            }
+            ExprKind::Call { callee, args, .. } if matches!(callee.kind, ExprKind::Builtin(b) if runs_on_words(b)) => {
+                let items: Vec<(&Expr, bool)> = args.iter().map(|a| (a, true)).collect();
+                self.consumer(&items, after)
+            }
             ExprKind::RecordUpdate { base, fields } => {
                 // The base is read after the new fields when it is a local that the fields do not assign (so the base is
                 // its last use, and the fields' own reads are `Dup`). Otherwise the base is read first.
@@ -379,11 +400,29 @@ impl Analysis {
                 }
             }
             ExprKind::Match { scrutinee, arms } => {
+                // A local scrutinee is borrowed when no arm assigns its slot: the arms (and their guards) run while the
+                // scrutinee's words are looked at, so the slot is live through them and no arm moves it. Otherwise the
+                // scrutinee is an owned value, as before.
+                let borrowed = match scrutinee.kind {
+                    ExprKind::Local(slot) if !arms.iter().any(|arm| arm_writes(arm, slot)) => Some(slot),
+                    _ => None,
+                };
+                let mut arms_after = after;
+                if let Some(slot) = borrowed {
+                    Self::set(&mut arms_after, slot);
+                }
                 let mut next = vec![false; self.slots];
                 for arm in arms.iter().rev() {
-                    next = self.arm(arm, after.clone(), next);
+                    next = self.arm(arm, arms_after.clone(), next);
                 }
-                self.live(scrutinee, next)
+                match borrowed {
+                    Some(slot) => {
+                        self.reads.insert(addr(scrutinee), Read::Borrow);
+                        Self::set(&mut next, slot);
+                        next
+                    }
+                    None => self.live(scrutinee, next),
+                }
             }
             ExprKind::While { cond, body } => {
                 let exit = after;
@@ -428,6 +467,37 @@ impl Analysis {
         }
     }
 
+    /// The live slots before a consumer whose operands `items` are evaluated in order, given the live slots `after` it.
+    /// Each item is `(expression, borrows)`: a local operand that the consumer only looks at (`borrows`) is a `Borrow`,
+    /// unless a sibling operand assigns its slot (then it duplicates). The slot of a borrowed operand stays live through
+    /// the whole consumer, so no sibling moves it away. Other operands are walked as usual.
+    fn consumer(&mut self, items: &[(&Expr, bool)], after: Live) -> Live {
+        // The slot of each borrowing local operand, and whether the read borrows (no sibling assigns the slot).
+        let mut borrowed = vec![false; items.len()];
+        let mut consumer_after = after;
+        for (i, &(item, borrows)) in items.iter().enumerate() {
+            if let (ExprKind::Local(slot), true) = (&item.kind, borrows) {
+                let written = items.iter().enumerate().any(|(j, &(other, _))| j != i && writes(other, *slot));
+                if !written {
+                    borrowed[i] = true;
+                    Self::set(&mut consumer_after, *slot);
+                }
+            }
+        }
+        let mut live = consumer_after;
+        for (i, &(item, borrows)) in items.iter().enumerate().rev() {
+            match item.kind {
+                ExprKind::Local(slot) if borrows => {
+                    let kind = if borrowed[i] { Read::Borrow } else { Read::Dup };
+                    self.reads.insert(addr(item), kind);
+                    Self::set(&mut live, slot);
+                }
+                _ => live = self.live(item, live),
+            }
+        }
+        live
+    }
+
     /// The live slots before an arm of a `match`, given the live slots `after` the whole `match` and `next`, the live
     /// slots of the arms after it (where a failed pattern or guard goes).
     fn arm(&mut self, arm: &Arm, after: Live, next: Live) -> Live {
@@ -468,6 +538,10 @@ mod tests {
 
     fn tuple(items: Vec<Expr>) -> Expr {
         e(Ty::Tuple(vec![Ty::Str; items.len()]), ExprKind::Tuple(items))
+    }
+
+    fn comparison(lhs: Expr, rhs: Expr) -> Expr {
+        e(Ty::Bool, ExprKind::Binary { op: BinOp::Eq, lhs: Box::new(lhs), rhs: Box::new(rhs) })
     }
 
     fn expr_stmt(x: Expr) -> Stmt {
@@ -630,23 +704,25 @@ mod tests {
         assert_eq!(reads(&plan, items), vec![Read::Dup]);
     }
 
-    /// The right operand of `&&` may not run, so the left one, which the right one reads, is not moved.
+    /// The operands of `&&` are comparisons, so both reads of the slot are borrows: neither moves the slot, and the
+    /// right operand (which may not run) does not change what the left one reads.
     #[test]
-    fn the_left_operand_of_and_is_not_moved_when_the_right_one_reads_the_slot() {
-        let lhs = e(Ty::Bool, ExprKind::Binary { op: BinOp::Eq, lhs: Box::new(local(0)), rhs: Box::new(text()) });
-        let rhs = e(Ty::Bool, ExprKind::Binary { op: BinOp::Eq, lhs: Box::new(local(0)), rhs: Box::new(text()) });
+    fn the_operands_of_and_are_borrowed_when_they_are_comparisons() {
+        let lhs = comparison(local(0), text());
+        let rhs = comparison(local(0), text());
         let body = e(Ty::Bool, ExprKind::Binary { op: BinOp::And, lhs: Box::new(lhs), rhs: Box::new(rhs) });
         let plan = RcPlan::for_body(&body, 1, 1, &[]);
         let ExprKind::Binary { lhs, rhs, .. } = &body.kind else { unreachable!() };
         let ExprKind::Binary { lhs: left_read, .. } = &lhs.kind else { unreachable!() };
         let ExprKind::Binary { lhs: right_read, .. } = &rhs.kind else { unreachable!() };
-        assert_eq!(plan.read(left_read), Read::Dup);
-        assert_eq!(plan.read(right_read), Read::Move);
+        assert_eq!(plan.read(left_read), Read::Borrow);
+        assert_eq!(plan.read(right_read), Read::Borrow);
     }
 
-    /// A `match` on a local whose arm reads the local again: the scrutinee dups, the read in the arm moves.
+    /// A `match` on a local whose arm reads the local again: the scrutinee is borrowed (its words serve the arms), so
+    /// the arm's read duplicates (the arms are in the scope of the borrow).
     #[test]
-    fn a_match_scrutinee_dups_when_an_arm_reads_the_slot() {
+    fn a_match_scrutinee_is_borrowed_and_an_arm_reading_the_slot_dups() {
         let body = e(
             Ty::Str,
             ExprKind::Match {
@@ -656,8 +732,52 @@ mod tests {
         );
         let plan = RcPlan::for_body(&body, 2, 2, &[]);
         let ExprKind::Match { scrutinee, arms } = &body.kind else { unreachable!() };
-        assert_eq!(plan.read(scrutinee), Read::Dup);
-        assert_eq!(plan.read(&arms[0].body), Read::Move);
+        assert_eq!(plan.read(scrutinee), Read::Borrow);
+        assert_eq!(plan.read(&arms[0].body), Read::Dup);
+    }
+
+    /// A field projection looks at its base: the base is borrowed, not moved.
+    #[test]
+    fn a_field_base_read_is_borrowed() {
+        let body = e(Ty::Int, ExprKind::Field { base: Box::new(local(0)), label: "x".into() });
+        let plan = RcPlan::for_body(&body, 1, 1, &[]);
+        let ExprKind::Field { base, .. } = &body.kind else { unreachable!() };
+        assert_eq!(plan.read(base), Read::Borrow);
+    }
+
+    /// Both operands of a comparison are borrowed: a comparison never moves its operands.
+    #[test]
+    fn both_operands_of_a_comparison_are_borrowed() {
+        let body = comparison(local(0), local(0));
+        let plan = RcPlan::for_body(&body, 1, 1, &[]);
+        let ExprKind::Binary { lhs, rhs, .. } = &body.kind else { unreachable!() };
+        assert_eq!(plan.read(lhs), Read::Borrow);
+        assert_eq!(plan.read(rhs), Read::Borrow);
+    }
+
+    /// A borrowed operand keeps its slot for the operands after it: a later operand that reads the slot duplicates.
+    #[test]
+    fn a_read_after_a_borrowed_operand_of_the_same_comparison_dups() {
+        let body = comparison(local(0), tuple(vec![local(0)]));
+        let plan = RcPlan::for_body(&body, 1, 1, &[]);
+        let ExprKind::Binary { lhs, rhs, .. } = &body.kind else { unreachable!() };
+        let ExprKind::Tuple(items) = &rhs.kind else { unreachable!() };
+        assert_eq!(plan.read(lhs), Read::Borrow);
+        assert_eq!(plan.read(&items[0]), Read::Dup);
+    }
+
+    /// A borrowed operand whose slot a later operand assigns is not borrowed: the assignment would release the words the
+    /// comparison still looks at, so the read duplicates.
+    #[test]
+    fn a_borrowed_operand_dups_when_a_later_operand_assigns_its_slot() {
+        let assigning = e(
+            Ty::Str,
+            ExprKind::Block { stmts: vec![Stmt::Assign { slot: 0, value: text() }], tail: Some(Box::new(text())) },
+        );
+        let body = comparison(local(0), assigning);
+        let plan = RcPlan::for_body(&body, 1, 1, &[]);
+        let ExprKind::Binary { lhs, .. } = &body.kind else { unreachable!() };
+        assert_eq!(plan.read(lhs), Read::Dup);
     }
 
     /// A record update of a local whose field reads the local: the field reads dup, and the base moves.
@@ -675,7 +795,7 @@ mod tests {
         let ExprKind::RecordUpdate { base, fields } = &value.kind else { unreachable!() };
         assert_eq!(plan.read(base), Read::Move);
         let ExprKind::Field { base: field_base, .. } = &fields[0].1.kind else { unreachable!() };
-        assert_eq!(plan.read(field_base), Read::Dup);
+        assert_eq!(plan.read(field_base), Read::Borrow);
     }
 
     /// A kind the walk does not model keeps every slot live: the reads before it duplicate.
