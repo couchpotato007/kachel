@@ -4,6 +4,9 @@
 - **Binding**: a property expression in an element that reads state, a derived value or a source; re-evaluated when
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
 - **Component**: a named, reusable piece of UI that takes props and produces an element tree, with its own scope.
+- **Computed style**: the values an element uses after its utilities are folded in order (padding, margin, gap,
+  background, color), with the old style props as the start values; what layout and paint read, and what the scene
+  JSON shows under `computed` (ADR 0033).
 - **Constraint**: one of the built-in, closed set `num eq ord hash show serde` on a type variable. Not user-extensible.
 - **Derived value**: a named value computed from state and sources, recomputed when they change.
 - **Element**: a node of a UI tree, `Name { props, children }`.
