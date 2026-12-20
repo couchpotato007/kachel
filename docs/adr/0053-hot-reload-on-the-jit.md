@@ -63,3 +63,16 @@ Facts that shape the decision:
 - Known limits: a carried closure whose function is gone from the new program has no `FnId` there, so
   `body_span` gives `None` for it and it cannot be used as a component or a `for` key; the in-place reuse of #67 must
   not reuse a pinned closure object without releasing its pins.
+
+## 71-B (implemented)
+Deviations from points 3 and 4, for review:
+- The fingerprint is computed at run time (`kachel_rt::fingerprint`) from the printed type given by the checker and the
+  enums installed for the running generation (`EnumTypes` now carries the enum's name). It is taken when a state is
+  handed on (`carry_out`) and when the next generation takes it (`carry_into`), each with the tables of its own
+  generation. The checker and the IR are unchanged.
+- "Reaches a closure" is decided on the type, not on the value: a state whose type contains a function type (even an
+  empty array of one) starts over on both backends. 71-C changes only the JIT side.
+- The state is rewrapped with the type information of the cell's current value (the new initializer's value), not
+  decoded from JSON; the layouts are asserted equal.
+- The inspector shows a value that reaches a closure or a regex as the string `<type>`: the JSON encoder stopped the
+  shell on a regex state, so `tree` and `state.get` now stay safe with such a state.

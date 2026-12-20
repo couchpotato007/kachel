@@ -982,9 +982,13 @@ the sample bar (`examples/bar`): its `cmd` starts the shell, its `steps` file ru
 A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the
 `.kl` files and checks them again 100 ms after the last change.
 - No errors: `main` runs again in a new generation; a bar on the same output and anchor is the same surface.
-- A component keeps its `state` if its path (`Bar/Counter`, `[key]` for a `for` item), name, state name and printed type
-  are unchanged; otherwise the state starts over. Errors keep the running version and go to stderr.
-- `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics"}`; `--no-reload` turns it off.
+- A component keeps its `state` by value if its path (`Bar/Counter`, `[key]` for a `for` item), name and type are
+  unchanged: the printed type and every enum the type reaches (its name, its variants and their payload types) must
+  match, so an enum that gains or renames a variant resets the states that hold it. Records, arrays, maps and regexes
+  are kept. A state whose type reaches a closure, an element or a signal starts over. Errors keep the running version
+  and go to stderr.
+- `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms"}` (`ms`: the time of the
+  last reload, `null` before the first); `--no-reload` turns it off.
 
 ## Queries (`kachel query`)
 
