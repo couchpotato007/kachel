@@ -215,7 +215,7 @@ fn call_shim(shim: *const u8, ctx: *mut u8, out: *mut i64) {
 mod tests {
     //! Programs built as IR, run on the JIT and on the interpreter: the output and the panic must agree.
     use super::*;
-    use kachel_ir::{BinOp, Builtin, Expr, ExprKind, FnId, Function, MonoProgram, Native, Program, Stmt, StrPart, Ty};
+    use kachel_ir::{Arm, BinOp, Builtin, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, MonoProgram, Native, Program, Stmt, StrPart, Ty};
     use kachel_std::StrOp;
 
     fn span() -> Span {
@@ -1657,5 +1657,231 @@ mod tests {
         drop(tables);
         drop(compiled);
         assert_eq!(kachel_rt::live_objects(), caller_start, "the call leaves objects alive");
+    }
+
+    /// `enum Node` (id 0): `Leaf`, `Pair(string, int)` and `Box(big record)`. A payload variant makes every value a pointer
+    /// (ADR 0036), fieldless `Leaf` included.
+    fn node_enum() -> EnumDef {
+        EnumDef {
+            name: "Node".into(),
+            id: 0,
+            prelude: false,
+            params: Vec::new(),
+            variants: vec![
+                ("Leaf".into(), Vec::new()),
+                ("Pair".into(), vec![Ty::Str, Ty::Int]),
+                ("Box".into(), vec![big_ty()]),
+            ],
+        }
+    }
+
+    /// `enum Option[a]` (the prelude's, id 1): `None` and `Some(a)`, with the parameter variable 7.
+    fn option_enum() -> EnumDef {
+        EnumDef {
+            name: "Option".into(),
+            id: 1,
+            prelude: true,
+            params: vec![7],
+            variants: vec![("None".into(), Vec::new()), ("Some".into(), vec![Ty::Var(7)])],
+        }
+    }
+
+    fn node_ty() -> Ty {
+        Ty::Enum { id: 0, name: "Node".into(), args: Vec::new() }
+    }
+
+    fn option_of(item: Ty) -> Ty {
+        Ty::Enum { id: 1, name: "Option".into(), args: vec![item] }
+    }
+
+    fn variant_of(ty: Ty, enum_id: usize, tag: usize, args: Vec<Expr>) -> Expr {
+        expr(ty, ExprKind::Variant { enum_id, tag, args })
+    }
+
+    fn variant_pat(enum_id: usize, tag: usize, args: Vec<MatchPat>) -> MatchPat {
+        MatchPat::Variant { enum_id, tag, args }
+    }
+
+    fn arm(pat: MatchPat, guard: Option<Expr>, body: Expr) -> Arm {
+        Arm { pat, guard, body }
+    }
+
+    fn matched(ty: Ty, scrutinee: Expr, arms: Vec<Arm>) -> Expr {
+        expr(ty, ExprKind::Match { scrutinee: Box::new(scrutinee), arms })
+    }
+
+    /// `fn describe(n: Node): string`: the arms in order. A `Leaf`; a `Pair` whose number is above 1 (a guard, and bindings
+    /// the guard reads); any other `Pair` (its guard failed, so the bindings above must not matter); a `Box` by its field
+    /// `b` (a record pattern).
+    fn describe_function() -> Function {
+        let body = matched(
+            Ty::Str,
+            local(0, node_ty()),
+            vec![
+                arm(variant_pat(0, 0, Vec::new()), None, text("leaf")),
+                arm(
+                    variant_pat(0, 1, vec![MatchPat::Bind(1), MatchPat::Bind(2)]),
+                    Some(binary(BinOp::Gt, Ty::Bool, local(2, Ty::Int), int(1))),
+                    concat(text("pair "), local(1, Ty::Str)),
+                ),
+                arm(variant_pat(0, 1, vec![MatchPat::Wild, MatchPat::Wild]), None, text("other pair")),
+                arm(
+                    variant_pat(0, 2, vec![MatchPat::Record(vec![("b".into(), MatchPat::Bind(3))])]),
+                    None,
+                    local(3, Ty::Str),
+                ),
+            ],
+        );
+        let mut function = function("describe", 1, Ty::Str, body);
+        function.ty = Ty::Fn(vec![node_ty()], Box::new(Ty::Str));
+        function.slots = 4;
+        function
+    }
+
+    /// `fn boom(n: Node): string`: a `Box` whose `b` is sliced past its end (E0503), in an arm; anything else is "ok".
+    fn boom_function() -> Function {
+        let slice = str_native(StrOp::Slice, Ty::Str, vec![local(1, Ty::Str), int(1), int(99)]);
+        let body = matched(
+            Ty::Str,
+            local(0, node_ty()),
+            vec![
+                arm(variant_pat(0, 2, vec![MatchPat::Record(vec![("b".into(), MatchPat::Bind(1))])]), None, slice),
+                arm(MatchPat::Wild, None, text("ok")),
+            ],
+        );
+        let mut function = function("boom", 1, Ty::Str, body);
+        function.ty = Ty::Fn(vec![node_ty()], Box::new(Ty::Str));
+        function.slots = 2;
+        function
+    }
+
+    /// `fn plus_one(o: Option[int]): Option[int] = Some(try o + 1)`: `None` comes back unchanged (`try` returns it).
+    fn plus_one_function() -> Function {
+        let option = option_of(Ty::Int);
+        let carried = expr(Ty::Int, ExprKind::Try { operand: Box::new(local(0, option.clone())), ok_tag: 1 });
+        let body = variant_of(option.clone(), 1, 1, vec![binary(BinOp::Add, Ty::Int, carried, int(1))]);
+        let mut function = function("plus_one", 1, option.clone(), body);
+        function.ty = Ty::Fn(vec![option.clone()], Box::new(option));
+        function.slots = 1;
+        function
+    }
+
+    fn pair_of(text_item: &str, number: i64) -> Expr {
+        variant_of(node_ty(), 0, 1, vec![text(text_item), int(number)])
+    }
+
+    /// Enums with payloads on the JIT: construction, guards and bindings, a record pattern, a nested tuple pattern, and
+    /// the structural `==` and `<` of enums (ADR 0015). The output is checked against the interpreter.
+    fn nodes_program() -> Program {
+        let body = block(
+            vec![
+                Stmt::Let { slot: 0, value: pair_of("x", 1) },
+                Stmt::Let { slot: 1, value: pair_of("y", 2) },
+                Stmt::Let { slot: 2, value: variant_of(node_ty(), 0, 2, vec![big_of(1, "bb")]) },
+                Stmt::Let { slot: 3, value: variant_of(node_ty(), 0, 0, Vec::new()) },
+                Stmt::Expr(print(call(1, Ty::Str, vec![local(0, node_ty())]))),
+                Stmt::Expr(print(call(1, Ty::Str, vec![local(1, node_ty())]))),
+                Stmt::Expr(print(call(1, Ty::Str, vec![local(2, node_ty())]))),
+                Stmt::Expr(print(call(1, Ty::Str, vec![local(3, node_ty())]))),
+                Stmt::Expr(print(binary(BinOp::Eq, Ty::Bool, local(0, node_ty()), pair_of("x", 1)))),
+                Stmt::Expr(print(binary(BinOp::Lt, Ty::Bool, local(0, node_ty()), local(1, node_ty())))),
+                Stmt::Expr(print(binary(BinOp::Lt, Ty::Bool, local(3, node_ty()), local(0, node_ty())))),
+                Stmt::Expr(print(matched(
+                    Ty::Str,
+                    tuple_of(vec![local(3, node_ty()), local(1, node_ty())]),
+                    vec![
+                        arm(
+                            MatchPat::Tuple(vec![
+                                variant_pat(0, 0, Vec::new()),
+                                variant_pat(0, 1, vec![MatchPat::Bind(4), MatchPat::Wild]),
+                            ]),
+                            None,
+                            local(4, Ty::Str),
+                        ),
+                        arm(MatchPat::Wild, None, text("no")),
+                    ],
+                ))),
+            ],
+            None,
+        );
+        let main = Function { slots: 5, ..function("main", 0, Ty::Unit, body) };
+        Program { enums: vec![node_enum(), option_enum()], ..program(vec![main, describe_function()], 0) }
+    }
+
+    #[test]
+    fn enum_values_and_matches_agree_with_the_interpreter_and_release_their_objects() {
+        let program = nodes_program();
+        let expected = agree(&program).expect("the interpreter runs the program");
+        assert_eq!(expected, "other pair\npair y\nbb\nleaf\ntrue\ntrue\ntrue\ny\n", "the arms are taken in order");
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert_eq!(outcome.as_deref(), Ok(expected.as_str()));
+        assert_eq!(live_in_run, 0, "the run leaves objects alive");
+        assert_eq!(delta, 0, "the compiled program leaves objects alive");
+    }
+
+    #[test]
+    fn a_try_that_returns_none_and_one_that_carries_its_payload_agree_with_the_interpreter() {
+        let option = option_of(Ty::Int);
+        let body = block(
+            vec![
+                Stmt::Expr(print(call(1, option.clone(), vec![variant_of(option.clone(), 1, 1, vec![int(3)])]))),
+                Stmt::Expr(print(call(1, option.clone(), vec![variant_of(option.clone(), 1, 0, Vec::new())]))),
+            ],
+            None,
+        );
+        let main = Function { slots: 0, ..function("main", 0, Ty::Unit, body) };
+        let program = Program { enums: vec![node_enum(), option_enum()], ..program(vec![main, plus_one_function()], 0) };
+        let expected = agree(&program).expect("the interpreter runs the program");
+        assert_eq!(expected, "Some(4)\nNone\n");
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert_eq!(outcome.as_deref(), Ok(expected.as_str()));
+        assert_eq!(live_in_run, 0, "the run leaves objects alive");
+        assert_eq!(delta, 0, "the compiled program leaves objects alive");
+    }
+
+    #[test]
+    fn a_panic_in_a_match_arm_releases_the_objects_of_the_frames() {
+        // print(boom(Pair)) prints "ok"; print(boom(Box with \"abc\")) slices past the end inside the arm.
+        let big = variant_of(node_ty(), 0, 2, vec![big_of(2, "abc")]);
+        let body = block(
+            vec![
+                Stmt::Let { slot: 0, value: big },
+                Stmt::Expr(print(call(1, Ty::Str, vec![pair_of("x", 1)]))),
+                Stmt::Expr(print(call(1, Ty::Str, vec![local(0, node_ty())]))),
+            ],
+            None,
+        );
+        let main = Function { slots: 1, ..function("main", 0, Ty::Unit, body) };
+        let program = Program { enums: vec![node_enum(), option_enum()], ..program(vec![main, boom_function()], 0) };
+        let panic = agree(&program).expect_err("the slice is out of range");
+        assert_eq!(panic.code, "E0503");
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert!(outcome.is_err(), "the run panics");
+        assert_eq!(live_in_run, 0, "the panic leaves objects alive");
+        assert_eq!(delta, 0, "the compiled program leaves objects alive");
+    }
+
+    #[test]
+    fn min_and_max_of_enums_and_tuples_agree_with_the_interpreter() {
+        // `min` and `max` take the structural order of ADR 0015: the variant's declaration order, then its payload.
+        let pair = |text_item: &str, number: i64| pair_of(text_item, number);
+        let tuples = |a: i64, b: &str| tuple_of(vec![int(a), text(b)]);
+        let body = block(
+            vec![
+                Stmt::Expr(print(builtin_call(Builtin::Min, node_ty(), vec![pair("y", 2), pair("x", 1)]))),
+                Stmt::Expr(print(builtin_call(Builtin::Max, node_ty(), vec![pair("y", 2), variant_of(node_ty(), 0, 0, Vec::new())]))),
+                Stmt::Expr(print(builtin_call(Builtin::Min, Ty::Tuple(vec![Ty::Int, Ty::Str]), vec![tuples(2, "a"), tuples(1, "z")]))),
+                Stmt::Expr(print(builtin_call(Builtin::Max, Ty::Tuple(vec![Ty::Int, Ty::Str]), vec![tuples(2, "a"), tuples(2, "b")]))),
+            ],
+            None,
+        );
+        let main = Function { slots: 0, ..function("main", 0, Ty::Unit, body) };
+        let program = Program { enums: vec![node_enum(), option_enum()], ..program(vec![main], 0) };
+        let expected = agree(&program).expect("the interpreter runs the program");
+        assert_eq!(expected.lines().count(), 4, "one line per print: {expected}");
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert_eq!(outcome.as_deref(), Ok(expected.as_str()));
+        assert_eq!(live_in_run, 0, "the run leaves objects alive");
+        assert_eq!(delta, 0, "the compiled program leaves objects alive");
     }
 }

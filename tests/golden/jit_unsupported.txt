@@ -9,15 +9,11 @@ run/assert_json
 run/builtins_sort_min_max
 run/compare_structural
 run/conversions
-run/enum_generic_tree
-run/enum_qualified_pkg
-run/enum_shape
 run/field_assign
 run/for_full_range
 run/for_loops
 run/for_map_order
 run/for_unannotated_param
-run/generic_enum_words
 run/generic_global_enum_words
 run/hash_keys
 run/index_panic_json
@@ -25,9 +21,6 @@ run/index_panic_negative
 run/json_decode_errors
 run/json_round_trip
 run/map_ops
-run/match_guards
-run/match_literals
-run/match_redundant_arm
 run/niri_action_missing
 run/niri_action_negative_id
 run/niri_focus_window
@@ -62,8 +55,6 @@ run/time_callback_panic_fake
 run/time_chain_fake
 run/time_now_zero
 run/time_show_fake
-run/try_option
-run/try_result
 shell/bar_unknown_output
 shell/bar_zero_height
 shell/each_output_no_backend
@@ -73,5 +64,3 @@ test/json_mixed
 test/project_json
 test/sample_shell
 test/text_all
-run/nontail_try_overflow # M3-10: try and Option print are not in the JIT yet
-run/tail_match_deep # M3-10: match is not in the JIT yet

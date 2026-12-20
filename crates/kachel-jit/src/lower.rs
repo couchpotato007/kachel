@@ -28,8 +28,8 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
 use kachel_rt::subst;
-use kachel_rt::{NativeFn, Part, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, UNBOXED_WORDS};
-use kachel_ir::{builtin_signature, native_type_args, runs_on_words, BinOp, Builtin, Expr, ExprKind, FnId, Function, MonoProgram, Native, RefusalKind, Stmt, StrPart, Ty};
+use kachel_rt::{NativeFn, Part, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, UNBOXED_WORDS, VARIANT_BODY, VARIANT_TAG};
+use kachel_ir::{builtin_signature, native_type_args, runs_on_words, Arm, BinOp, Builtin, Expr, ExprKind, FnId, Function, Literal, MatchPat, MonoProgram, Native, RefusalKind, Stmt, StrPart, Ty};
 use std::collections::HashMap;
 use std::mem::offset_of;
 use std::rc::Rc;
@@ -1102,6 +1102,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Block { stmts, tail } => self.block(&e.span, stmts, tail.as_deref()),
             ExprKind::While { cond, body } => self.while_loop(cond, body),
             ExprKind::Variant { enum_id, tag, args } => self.variant(e, *enum_id, *tag, args),
+            ExprKind::Match { scrutinee, arms } => self.match_(e, scrutinee, arms),
+            ExprKind::Try { operand, ok_tag } => self.try_(e, operand, *ok_tag),
             other => Err(self.unsupported(&describe(other), &e.span)),
         }
     }
@@ -2337,6 +2339,196 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// The index in `MonoProgram::enums` of the enum with global id `id` (a `Ty::Enum` names its enum by the id).
     fn enum_index(&self, id: usize) -> usize {
         self.unit.mono.enums.iter().position(|d| d.id == id).expect("sema checks that an enum type is declared")
+    }
+
+    /// Whether enum `index` has a variant with a payload: then its value is a pointer to a variant object, else its tag.
+    fn has_payload(&self, index: usize) -> bool {
+        self.unit.mono.enums[index].variants.iter().any(|(_, payload)| !payload.is_empty())
+    }
+
+    /// The tag of a value of enum `index` with words `values`: the object's tag word, or the value itself (fieldless).
+    fn tag_of(&mut self, index: usize, values: &[Value]) -> Value {
+        if self.has_payload(index) {
+            self.b.ins().load(types::I64, MemFlagsData::trusted(), values[0], (8 * VARIANT_TAG) as i32)
+        } else {
+            values[0]
+        }
+    }
+
+    /// The words of a payload part of type `ty` at word `offset` of the variant object `object` (read after the tag
+    /// test, since another variant's payload may be shorter). The words are borrowed.
+    fn payload_words(&mut self, object: Value, offset: usize, ty: &Ty) -> Result<Vec<Value>, JitError> {
+        let leaves = leaves(ty, &self.file, &self.span)?;
+        let mut values = Vec::with_capacity(leaves.len());
+        for (i, leaf) in leaves.iter().enumerate() {
+            let at = i32::try_from(8 * (VARIANT_BODY + offset + i)).expect("a variant has fewer words than fit an i32 offset");
+            let raw = self.b.ins().load(types::I64, MemFlagsData::trusted(), object, at);
+            values.push(from_word(&mut self.b, raw, leaf.t));
+        }
+        Ok(values)
+    }
+
+    /// `match`: the arms are tested in source order, each as a chain of tests that falls through to the next arm (ADR
+    /// 0046). The scrutinee is held while the arms run; a binding retains what it binds, and the scrutinee is released when
+    /// the chosen arm's value is ready. Sema checks that a match is exhaustive, so no arm falling through is a bug: it
+    /// traps.
+    fn match_(&mut self, e: &Expr, scrutinee: &Expr, arms: &[Arm]) -> Result<Out, JitError> {
+        let Some(values) = self.values(scrutinee)? else {
+            return Ok(Out::Diverged);
+        };
+        let mark = self.pending.len();
+        self.hold(&scrutinee.ty, &values);
+        let result = leaves(&e.ty, &self.file, &e.span)?;
+        let merge = self.b.create_block();
+        for leaf in &result {
+            self.b.append_block_param(merge, leaf.t);
+        }
+        let mut reached = false;
+        for arm in arms {
+            let next = self.b.create_block();
+            self.pattern(&arm.pat, &scrutinee.ty, &values, next)?;
+            if let Some(guard) = &arm.guard {
+                match self.value(guard)? {
+                    Some(passed) => {
+                        let body = self.b.create_block();
+                        self.b.ins().brif(passed, body, &[], next, &[]);
+                        self.b.switch_to_block(body);
+                    }
+                    // The guard left the function: the arm's body is not reached.
+                    None => {
+                        self.b.switch_to_block(next);
+                        continue;
+                    }
+                }
+            }
+            match self.expr(&arm.body)? {
+                Out::Value(words) => {
+                    self.release_values(&scrutinee.ty, &values);
+                    let args: Vec<BlockArg> = words.iter().map(|v| BlockArg::Value(*v)).collect();
+                    self.b.ins().jump(merge, &args);
+                    reached = true;
+                }
+                Out::Unit => {
+                    self.release_values(&scrutinee.ty, &values);
+                    self.b.ins().jump(merge, &[]);
+                    reached = true;
+                }
+                Out::Diverged => {}
+            }
+            self.b.switch_to_block(next);
+        }
+        self.pending.truncate(mark);
+        // The last arm's failure: no arm matched (sema checks exhaustiveness, so this is not reached).
+        self.b.ins().trap(TrapCode::unwrap_user(1));
+        self.b.switch_to_block(merge);
+        if !reached {
+            // Every arm left the function: the merge block has no predecessor, so it gets a trap.
+            self.b.ins().trap(TrapCode::unwrap_user(1));
+            return Ok(Out::Diverged);
+        }
+        let values = self.b.block_params(merge).to_vec();
+        Ok(out_of(&e.ty, values))
+    }
+
+    /// The test of `pat` against the words `values` of a value of type `ty`: control continues in the current block when
+    /// the pattern matches, binding what it names, and goes to `fail` otherwise (ADR 0046).
+    fn pattern(&mut self, pat: &MatchPat, ty: &Ty, values: &[Value], fail: Block) -> Result<(), JitError> {
+        match pat {
+            MatchPat::Wild => {}
+            MatchPat::Bind(slot) => {
+                self.retain_values(ty, values);
+                self.store_slot(*slot, ty, values)?;
+            }
+            MatchPat::Lit(lit) => {
+                let same = self.literal_test(lit, values);
+                self.test(same, fail);
+            }
+            MatchPat::Tuple(pats) => {
+                let items = self.fields_of(ty, values)?;
+                for ((p, item_ty), item) in pats.iter().zip(item_types(ty)).zip(&items) {
+                    self.pattern(p, &item_ty, item, fail)?;
+                }
+            }
+            MatchPat::Record(fields) => {
+                let items = self.fields_of(ty, values)?;
+                let types = item_types(ty);
+                for (label, p) in fields {
+                    let index = field_index(ty, label);
+                    self.pattern(p, &types[index], &items[index], fail)?;
+                }
+            }
+            MatchPat::Variant { enum_id, tag, args } => {
+                let tag_word = self.tag_of(*enum_id, values);
+                let same = self.b.ins().icmp_imm_s(IntCC::Equal, tag_word, *tag as i64);
+                self.test(same, fail);
+                let Ty::Enum { args: ty_args, .. } = unaliased(ty) else {
+                    unreachable!("sema checks that a variant pattern matches an enum")
+                };
+                let payload = self.variant_payload(*enum_id, ty_args, *tag);
+                let mut offset = 0;
+                for (p, part) in args.iter().zip(&payload) {
+                    let words = if self.has_payload(*enum_id) { self.payload_words(values[0], offset, part)? } else { Vec::new() };
+                    offset += leaves(part, &self.file, &self.span)?.len();
+                    self.pattern(p, part, &words, fail)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Continues in a new block when `cond` holds, and branches to `fail` otherwise.
+    fn test(&mut self, cond: Value, fail: Block) {
+        let pass = self.b.create_block();
+        self.b.ins().brif(cond, pass, &[], fail, &[]);
+        self.b.switch_to_block(pass);
+    }
+
+    /// Whether the words `values` (of a value of the literal's type) are the literal: an int or a bool by its word, a string
+    /// by `value_ops::eq` (`kachel_jit_equal`), borrowed on both sides.
+    fn literal_test(&mut self, lit: &Literal, values: &[Value]) -> Value {
+        match lit {
+            Literal::Int(n) => self.b.ins().icmp_imm_s(IntCC::Equal, values[0], *n),
+            Literal::Bool(b) => self.b.ins().icmp_imm_s(IntCC::Equal, values[0], i64::from(*b)),
+            Literal::Str(text) => {
+                let object = kachel_rt::str_new(text);
+                self.unit.tables.literals.push(object);
+                let literal = self.b.ins().iconst(types::I64, object as i64);
+                let info = self.info_of(&Ty::Str);
+                let id = self.unit.helper("kachel_jit_equal", &[self.unit.ptr, types::I64, types::I64], Some(types::I8));
+                let equal = self.unit.module.declare_func_in_func(id, self.b.func);
+                let inst = self.b.ins().call(equal, &[info, values[0], literal]);
+                self.b.inst_results(inst)[0]
+            }
+        }
+    }
+
+    /// `try operand` (SPEC 7): the payload of the variant `ok_tag`, or the operand itself returned from the function (`None`
+    /// or `Err`, which has the function's return type with the same words).
+    fn try_(&mut self, e: &Expr, operand: &Expr, ok_tag: usize) -> Result<Out, JitError> {
+        let Some(values) = self.values(operand)? else {
+            return Ok(Out::Diverged);
+        };
+        let Ty::Enum { id, args, .. } = unaliased(&operand.ty) else {
+            unreachable!("sema checks that `try` takes an enum")
+        };
+        let index = self.enum_index(*id);
+        let tag = self.tag_of(index, &values);
+        let ok = self.b.ins().icmp_imm_s(IntCC::Equal, tag, ok_tag as i64);
+        let carried = self.b.create_block();
+        let returned = self.b.create_block();
+        self.b.ins().brif(ok, carried, &[], returned, &[]);
+
+        self.b.switch_to_block(returned);
+        self.release_pending();
+        self.jump_exit(&values);
+
+        self.b.switch_to_block(carried);
+        let payload = self.variant_payload(index, args, ok_tag);
+        let part = payload.first().cloned().unwrap_or(Ty::Unit);
+        let words = if self.has_payload(index) { self.payload_words(values[0], 0, &part)? } else { Vec::new() };
+        self.retain_values(&part, &words);
+        self.release_values(&operand.ty, &values);
+        Ok(out_of(&e.ty, words))
     }
 
     /// A record literal: its fields are evaluated in source order, and the aggregate takes them in label order.

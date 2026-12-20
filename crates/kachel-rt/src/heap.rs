@@ -90,8 +90,9 @@ pub const CLOSURE_CODE: usize = 2;
 const CLOSURE_FUNC: usize = 3;
 const CLOSURE_INSTANCE: usize = 4;
 pub const CLOSURE_ENV: usize = 5;
-const TAG: usize = 2;
-const VARIANT_BODY: usize = 3;
+/// The word of a variant object's tag, and the first word of its payload (the JIT reads both by these offsets).
+pub const VARIANT_TAG: usize = 2;
+pub const VARIANT_BODY: usize = 3;
 pub const BOXED_BODY: usize = 2;
 const OPAQUE_BOX: usize = 2;
 const OPAQUE_WORDS: usize = 3;
@@ -420,7 +421,7 @@ pub fn variant_new(payload: Vec<Part>, tag: u64, words: &[u64]) -> u64 {
     assert_eq!(words.len(), desc.flat().len(), "kachel-rt: payload words do not match the payload layout");
     let p = alloc(ObjKind::Variant, desc, VARIANT_BODY + words.len());
     // SAFETY: the tag word is inside the object.
-    unsafe { set_word(p, TAG, tag) };
+    unsafe { set_word(p, VARIANT_TAG, tag) };
     fill(p, VARIANT_BODY, words);
     p
 }
@@ -430,7 +431,7 @@ pub fn variant_new(payload: Vec<Part>, tag: u64, words: &[u64]) -> u64 {
 /// # Safety
 /// `p` must be a live variant object of this runtime.
 pub unsafe fn variant_tag(p: u64) -> u64 {
-    word(p, TAG)
+    word(p, VARIANT_TAG)
 }
 
 /// The payload words of the variant object `p`.
