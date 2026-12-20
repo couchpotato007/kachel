@@ -1,0 +1,12 @@
+import "kachel/style" as s
+
+component Bg()
+  Column { style = [s.p(1), s.bg(s.red_500)],
+    Row { style = [s.p(1), s.bg(s.blue_500)],
+      Text { text = "row", style = [s.bg(s.green_500), s.fg(s.white)] },
+    },
+    Column { style = [s.p(1), s.bg(s.amber_500)],
+      Text { text = "column", style = [s.bg(s.slate_900), s.fg(s.white)] },
+    },
+  }
+end
