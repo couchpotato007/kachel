@@ -1,0 +1,13 @@
+kachel/niri   The niri compositor: outputs, workspaces, windows and the focus actions.
+kachel/shell  The surfaces of a shell: bars on the outputs, anchored to an edge.
+std/array     Functions on arrays: lookups, transforms, folds, sorting and sums.
+std/json      Encoding and decoding of `serde` values as JSON.
+std/map       The operations of `Map[k, v]`: lookups, updates, and the keys and values in insertion order.
+std/math      Constants and functions on numbers: `pi`, `e`, the float functions, `abs`, `clamp` and the wrapping integer arithmetic.
+std/option    Functions on the prelude's `Option`.
+std/prelude   The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async` and `Anchor`.
+std/proc      Processes: run a command as a source (`run`, `lines`) or as an action (`spawn`).
+std/re        Regular expressions in the dialect of the Rust `regex` crate (ADR 0021).
+std/result    Functions on the prelude's `Result`.
+std/str       Functions on strings.
+std/time      The current time and its formatting.

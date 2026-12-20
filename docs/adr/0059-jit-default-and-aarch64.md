@@ -38,3 +38,4 @@ without running it.
 ## Amendment (2026-12-20, decided by Claude, for review)
 The line budget of `docs/LANGUAGE.md` is 1200 lines, checked by `crates/kachel-cli/tests/language_md.rs`; it was raised from about
 1000 because the M2 examples and `kachel/style` need room.
+Superseded the same day by ADR 0061: with the package reference in `kachel doc`, the budget is 1000 lines again.

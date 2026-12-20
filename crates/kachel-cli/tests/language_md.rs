@@ -6,45 +6,11 @@
 
 mod common;
 
+use common::{blocks, kachel_on, run_on_both_backends};
 use std::fs;
 use std::path::Path;
 
 const LANGUAGE_MD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/LANGUAGE.md");
-
-/// One fenced code block: its opening line (1-based), its info string and its body.
-struct Block {
-    line: usize,
-    info: String,
-    body: String,
-}
-
-impl Block {}
-
-fn blocks(text: &str) -> Vec<Block> {
-    let mut blocks = Vec::new();
-    let mut lines = text.lines().enumerate();
-    while let Some((index, line)) = lines.next() {
-        let Some(info) = line.strip_prefix("```") else {
-            continue;
-        };
-        let mut body = String::new();
-        for (_, body_line) in lines.by_ref() {
-            if body_line.trim_end() == "```" {
-                break;
-            }
-            body.push_str(body_line);
-            body.push('\n');
-        }
-        blocks.push(Block { line: index + 1, info: info.trim().to_string(), body });
-    }
-    blocks
-}
-
-/// Runs `kachel ARGS FILE`, returning (exit code, stdout).
-fn kachel(args: &[&str], file: &Path) -> (i32, String) {
-    let output = common::kachel().args(args).arg(file).output().expect("kachel runs");
-    (output.status.code().unwrap_or(-1), String::from_utf8_lossy(&output.stdout).into_owned())
-}
 
 /// The codes of the diagnostics in `kachel check --json` output, sorted.
 fn codes_of(json: &str) -> Vec<String> {
@@ -59,8 +25,8 @@ fn codes_of(json: &str) -> Vec<String> {
     codes
 }
 
-// Line budget (ADR 0059 amendment, M4-02): 1200 lines, raised from about 1000 for the M4 style docs.
-const LANGUAGE_MD_LINE_BUDGET: usize = 1200;
+// Line budget: 1000 lines (ADR 0061); the package reference is in `kachel doc`.
+const LANGUAGE_MD_LINE_BUDGET: usize = 1000;
 
 #[test]
 fn language_md_stays_within_its_line_budget() {
@@ -90,7 +56,7 @@ fn language_md_code_blocks_hold() {
 
         match words.get(1).copied() {
             Some("check") => {
-                let (code, stdout) = kachel(&["check"], &file);
+                let (code, stdout) = kachel_on(&["check"], &file);
                 if code != 0 || !stdout.is_empty() {
                     failures.push(fail(format!("`kachel check` should be clean, got:\n{stdout}")));
                 }
@@ -98,7 +64,7 @@ fn language_md_code_blocks_hold() {
             Some(mode) if mode.starts_with("error=") => {
                 let mut expected: Vec<String> = mode["error=".len()..].split(',').map(str::to_string).collect();
                 expected.sort();
-                let (_, stdout) = kachel(&["check", "--json"], &file);
+                let (_, stdout) = kachel_on(&["check", "--json"], &file);
                 let actual = codes_of(&stdout);
                 if actual != expected {
                     failures.push(fail(format!("expected codes {expected:?}, got {actual:?}")));
@@ -123,29 +89,11 @@ fn language_md_code_blocks_hold() {
                     }
                 }
                 let run_args: Vec<&str> = run_args.iter().map(String::as_str).collect();
-                let interp_args: Vec<&str> = run_args.iter().copied().chain(["--backend=interp"]).collect();
                 match output_block {
                     None => failures.push(fail("`kachel run` must be followed directly by an `output` block".into())),
                     Some(expected) => {
-                        // The default backend is the JIT (ADR 0059); the same block on the interpreter (ADR 0048) must
-                        // print the same and exit the same way.
-                        let (code, stdout) = kachel(&run_args, &file);
-                        if code != 0 {
-                            failures.push(fail(format!("`kachel run` exits with {code}")));
-                        } else if stdout != expected.body {
-                            failures.push(fail(format!(
-                                "output differs:\n--- expected\n{}--- actual\n{stdout}",
-                                expected.body
-                            )));
-                        }
-                        let (code, stdout) = kachel(&interp_args, &file);
-                        if code != 0 {
-                            failures.push(fail(format!("`kachel run --backend=interp` exits with {code}")));
-                        } else if stdout != expected.body {
-                            failures.push(fail(format!(
-                                "interpreter output differs:\n--- expected\n{}--- actual\n{stdout}",
-                                expected.body
-                            )));
+                        for problem in run_on_both_backends(&run_args, &file, &expected.body) {
+                            failures.push(fail(problem));
                         }
                     }
                 }

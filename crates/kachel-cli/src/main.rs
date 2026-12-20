@@ -22,7 +22,7 @@ mod bench;
 mod inspect;
 mod leak;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n       kachel doc [PKG[.NAME]] [--json]\n";
 
 fn main() -> ExitCode {
     let code = dispatch();
@@ -49,6 +49,7 @@ fn dispatch() -> ExitCode {
         Some("bench") => bench::bench_command(&args[1..]),
         Some("explain") => explain(&args[1..]),
         Some("query") => query_command(&args[1..]),
+        Some("doc") => doc_command(&args[1..]),
         Some("inspect") => inspect::inspect_command(&args[1..]),
         _ => usage_error(),
     }
@@ -2251,6 +2252,142 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
             })
             .collect()
     })
+}
+
+/// `kachel doc [PKG[.NAME]] [--json]` (ADR 0061): the reference of the embedded packages, built on their doc comments.
+/// Without an argument it lists the packages with the first sentence of their doc; `PKG` prints the package doc and
+/// every `pub` item (its signature and doc); `PKG.NAME` prints that item. Unknown packages and items are E0027.
+fn doc_command(args: &[String]) -> ExitCode {
+    let Some((json, operands)) = split_flags(args) else {
+        return usage_error();
+    };
+    match operands.as_slice() {
+        [] => doc_list(json),
+        [target] => doc_target(target, json),
+        _ => usage_error(),
+    }
+}
+
+/// The analysis of one embedded package and what it imports.
+fn analyze_embedded(package: &str) -> Result<Analysis, ExitCode> {
+    analyze_std(package).map_err(|e| {
+        eprintln!("error[E0023]: cannot read a project directory: {e}");
+        ExitCode::from(1)
+    })
+}
+
+/// The first sentence of a package doc: its lines joined by spaces, up to the first `.` that ends a word.
+fn summary_of(doc: &str) -> String {
+    let flat = doc.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+    let end = flat
+        .char_indices()
+        .find(|&(i, c)| c == '.' && flat[i + 1..].chars().next().is_none_or(char::is_whitespace))
+        .map_or(flat.len(), |(i, _)| i + 1);
+    flat[..end].to_string()
+}
+
+#[derive(Serialize)]
+struct PackageSummary {
+    name: String,
+    summary: String,
+}
+
+#[derive(Serialize)]
+struct PackageList {
+    packages: Vec<PackageSummary>,
+}
+
+/// `kachel doc`: one line per embedded package, `NAME  SUMMARY`, sorted by name.
+fn doc_list(json: bool) -> ExitCode {
+    let mut packages = Vec::new();
+    for package in kachel_std::PACKAGES {
+        let analysis = match analyze_embedded(package.path) {
+            Ok(analysis) => analysis,
+            Err(code) => return code,
+        };
+        let doc = Query::new(&analysis).package_doc(package.path).unwrap_or_default();
+        packages.push(PackageSummary { name: package.path.to_string(), summary: summary_of(&doc) });
+    }
+    packages.sort_by(|a, b| a.name.cmp(&b.name));
+    let width = packages.iter().map(|p| p.name.len()).max().unwrap_or(0) + 2;
+    print_answer(&PackageList { packages }, json, |out| {
+        out.packages.iter().map(|p| format!("{:<width$}{}\n", p.name, p.summary)).collect()
+    })
+}
+
+/// The text of one item: its signature line, then its doc indented by two spaces. Empty doc lines stay empty.
+fn item_text(item: &Symbol) -> String {
+    let signature = item
+        .signature
+        .clone()
+        .unwrap_or_else(|| format!("{} {}: {}", item.kind, item.name, item.ty.clone().unwrap_or_default()));
+    let mut out = format!("{signature}\n");
+    for line in item.doc.as_deref().unwrap_or("").lines() {
+        if line.is_empty() {
+            out.push('\n');
+        } else {
+            out.push_str(&format!("  {line}\n"));
+        }
+    }
+    out
+}
+
+#[derive(Serialize)]
+struct PackageDoc<'a> {
+    package: &'a str,
+    doc: &'a str,
+    items: &'a [Symbol],
+}
+
+#[derive(Serialize)]
+struct ItemDoc<'a> {
+    package: &'a str,
+    item: &'a Symbol,
+}
+
+/// `kachel doc PKG` or `kachel doc PKG.NAME`.
+fn doc_target(target: &str, json: bool) -> ExitCode {
+    let (package, name) = match target.split_once('.') {
+        Some((package, name)) => (package, Some(name)),
+        None => (target, None),
+    };
+    let unknown =
+        || query_failed(vec![query_error("E0027", "no such package or item for kachel doc".into(), target)], json);
+    if !kachel_std::PACKAGES.iter().any(|p| p.path == package) {
+        return unknown();
+    }
+    let analysis = match analyze_embedded(package) {
+        Ok(analysis) => analysis,
+        Err(code) => return code,
+    };
+    let query = Query::new(&analysis);
+    let doc = query.package_doc(package).unwrap_or_default();
+    // The `pub` items in source order; enum variants are part of their enum and have no doc of their own.
+    let items: Vec<Symbol> = query
+        .symbols(&|path: &str| path == package)
+        .into_iter()
+        .filter(|s| s.visibility == "pub" && s.kind != "variant")
+        .collect();
+    match name {
+        None => {
+            let mut text = String::new();
+            let mut lines = doc.lines();
+            text.push_str(&format!("{package}: {}\n", lines.next().unwrap_or("")));
+            for line in lines {
+                text.push_str(&format!("{line}\n"));
+            }
+            text.push('\n');
+            for item in &items {
+                text.push_str(&item_text(item));
+                text.push('\n');
+            }
+            print_answer(&PackageDoc { package, doc: &doc, items: &items }, json, |_| text)
+        }
+        Some(name) => match items.iter().find(|s| s.name == name) {
+            Some(item) => print_answer(&ItemDoc { package, item }, json, |_| item_text(item)),
+            None => unknown(),
+        },
+    }
 }
 
 /// The stages `kachel dump --stage=STAGE` knows (ADR 0041, ADR 0044, ADR 0054).

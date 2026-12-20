@@ -2484,6 +2484,23 @@ Corrected: report the program and the command to the kachel repository. Until it
 ",
     },
     CodeInfo {
+        code: "E0027",
+        title: "no such package or item for kachel doc",
+        explain: "\
+E0027: no such package or item for kachel doc
+
+`kachel doc PKG` and `kachel doc PKG.NAME` take the import path of an embedded package (`std/...` or `kachel/...`, as
+`kachel doc` lists them) and, after the dot, the name of a `pub` item of that package. The command stops with exit code 1
+when the package is not embedded or the package has no `pub` item of that name. Enum variants are not items: they are
+part of their enum.
+
+Wrong: `kachel doc std/strings` (no such package), or `kachel doc std/proc.spawnn` (no such item).
+
+Corrected: `kachel doc` lists the packages; `kachel doc std/proc` lists the items of one package, and then its names can be
+used as `kachel doc std/proc.spawn`.
+",
+    },
+    CodeInfo {
         code: "W0012",
         title: "the aarch64 cross check failed",
         explain: "\

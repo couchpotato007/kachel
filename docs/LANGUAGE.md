@@ -13,6 +13,9 @@ Code blocks in this file are checked by crates/kachel-cli/tests/language_md.rs.
 
 The compact reference for Kachel: what the compiler accepts today.
 
+**Package reference.** `kachel doc` lists the embedded packages, `kachel doc PKG` one package's functions, types and
+enums, and `kachel doc PKG.NAME` one item; each takes `--json`. This file explains the language and its concepts.
+
 **Diagnostics.** Every diagnostic has a stable code, a span (1-based lines, Unicode-scalar columns), labels and
 notes; some carry machine-applicable fixes. `kachel check --json` reports all errors of a project in one run.
 `kachel explain CODE` gives the rule behind a code with a wrong and a corrected example. Code ranges: `E00xx`
@@ -671,35 +674,8 @@ built-in `len` for arrays). `where` gives a type variable's constraint. Panics: 
 bounds or `start > end`; `unwrap` of `None` or `Err` (E0505); `abs` of the smallest int (E0501). Wrapping functions
 never panic.
 
-```text
-built-ins   sort(xs: [a]): [a] where ord a; min(a, b), max(a, b): a where ord a
-std/str     len, is_empty(s), contains(s, sub), starts_with(s, p), ends_with(s, p): bool;
-            find(s, sub): Option[int]; slice(s, start: int, end: int): string; split(s, sep), lines(s): [string];
-            join(parts: [string], sep): string; trim, trim_start, trim_end, upper, lower(s): string;
-            replace(s, from, to), repeat(s, n: int): string; chars(s): [string];
-            parse_int(s): Option[int]; parse_float(s): Option[float]
-std/math    pi, e, inf, nan: float; sqrt, floor, ceil, round, trunc, fabs, sin, cos, tan, exp, ln, log10(x: float): float;
-            pow(x, y: float): float; atan2(y, x: float): float; abs(x: int): int; clamp(x, lo, hi: a): a where ord a;
-            is_nan, is_finite(x: float): bool; wrapping_add, wrapping_sub, wrapping_mul(a, b: int): int
-std/array   get(xs, i: int): Option[a]; set(xs, i, v): [a] (E0503 out of bounds); insert(xs, i, v): [a] (i may equal
-            the length); remove(xs, i): [a] (E0503); repeat(v, n: int): [a]; map(xs, f: fn(a) -> b): [b];
-            filter(xs, pred): [a]; fold(xs, init: b, f: fn(b, a) -> b): b; find(xs, pred): Option[a];
-            any, all(xs, pred): bool; contains(xs, x): bool where eq a; index_of(xs, x): Option[int] where eq a;
-            first, last(xs): Option[a]; reverse(xs): [a]; concat(xs, ys): [a]; slice(xs, start, end): [a];
-            take, drop(xs, n: int): [a]; enumerate(xs): [(int, a)]; zip(xs, ys): [(a, b)];
-            sort_by(xs, less: fn(a, a) -> bool): [a]; min, max(xs): Option[a] where ord a; sum(xs: [int]): int;
-            sum_float(xs: [float]): float
-std/map     new(): Map[k, v]; from(pairs: [(k, v)]); get(m, key): Option[v]; get_or(m, key, default: v): v;
-            has(m, key): bool; insert(m, key, value): Map[k, v]; remove(m, key): Map[k, v];
-            update(m, key, f: fn(Option[v]) -> v): Map[k, v]; len(m): int; keys(m): [k]; values(m): [v];
-            entries(m): [(k, v)]. All need `hash k`; the map is the first argument.
-std/option  is_some, is_none(o): bool; unwrap(o): a (E0505 on None); unwrap_or(o, default: a): a;
-            map(o, f: fn(a) -> b): Option[b]; and_then(o, f: fn(a) -> Option[b]): Option[b];
-            or_else(o, f: fn() -> Option[a]): Option[a] (f runs only for None); to_result(o, err: e): Result[a, e]
-std/result  is_ok, is_err(r): bool; unwrap(r): a (E0505 on Err); unwrap_or(r, default: a): a;
-            map(r, f: fn(a) -> b): Result[b, e]; map_err(r, f: fn(e) -> g): Result[a, g];
-            and_then(r, f: fn(a) -> Result[b, e]): Result[b, e]; ok(r): Option[a]; err(r): Option[e]
-```
+`sort(xs: [a]): [a] where ord a` and `min(a, b)`, `max(a, b): a where ord a` are built-ins.
+Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option` and `std/result`.
 
 ## std/json and serde
 
@@ -727,17 +703,7 @@ end
 Ok({hint = None, id = 2})
 ```
 
-```kachel error=E0310
-import "std/json"
-
-fn twice(n: int): int
-  n * 2
-end
-
-pub fn main()
-  print(json.encode(twice))
-end
-```
+Reference: `kachel doc std/json`.
 
 ## std/re
 
@@ -758,6 +724,7 @@ end
 ```output
 Some(map{"active": "yes", "ssid": "Home WiFi", "signal": "78"})
 ```
+Reference: `kachel doc std/re`.
 
 ## Components, elements and kachel render
 
@@ -850,10 +817,6 @@ component, then child instances (`Counter/Badge[0]`). A missing state or a value
 site and owner; reading it is tracked like a `state` (ADR 0025).
 
 `Time` is a built-in type: UTC milliseconds since the epoch, shown as RFC 3339.
-- `time.now(interval: Duration): Time`: a source aligned to multiples of the interval; zero or less panics (`E0511`).
-- `time.format(t: Time, fmt: string): string`: strftime in the zone of `TZ` or `--fake time`; a bad format gives
-  `<invalid format>`.
-- `time.after(d: Duration, callback: fn() -> ()): ()`: runs the callback once, as a handler; not in a binding (`E0510`).
 
 ```kachel run
 import "std/time"
@@ -873,17 +836,11 @@ A run ends when `main` has returned and no timer is pending; a live source keeps
 `run` and `render`) replaces the clock with `{"start", "tz", "until"}` (RFC 3339 times, IANA zone; `tz` defaults to UTC,
 `until` to start plus 60s); the loop jumps from timer to timer and stops after `until`. A panic in a callback aborts
 only that callback and is reported; the exit code is 101.
+Reference: `kachel doc std/time`.
 
 ## Processes (`std/proc`)
 
 A command is an argv array, never a shell string (`["sh", "-c", s]` runs a shell line; SPEC 9.3, ADR 0026).
-- `proc.Options = {stdin, env: [(string, string)], cwd}`; `proc.defaults` is empty stdin, no extra env, the current dir.
-- `proc.Output = {stdout, stderr, status}`: `status` is the exit code, or `-N` for signal N; a non-zero status is `Ok`.
-- `proc.run(argv, opts): Async[Result[Output, string]]`: a source, `Pending` until the process exits.
-- `proc.spawn(argv, opts, callback): ()`: an action; the callback runs as a handler; not in a binding (`E0510`).
-- `proc.lines(argv, opts, keep): [string]`: the last `keep` stdout lines; an exited process restarts after 1s, doubling
-  to 30s. An empty argv panics (`E0512`).
-- `Err` texts: `proc: NAME: OS error` (missing program), `proc: empty command`, or non-UTF-8 output.
 
 ```kachel run
 import "std/proc"
@@ -906,18 +863,12 @@ started
 ```
 
 Under `--fake time` the clock waits while a child runs; children still running at the end are killed.
+Reference: `kachel doc std/proc`.
 
 ## kachel/niri
 
 `import "kachel/niri"` is the niri compositor (SPEC 9.4, ADR 0027). Types follow niri's IPC; outputs are in their logical
 layout; disabled outputs are not listed.
-- `niri.Output = {name, make, model, x, y, width, height, scale}`: `niri.outputs`, by name.
-- `niri.Workspace = {id, idx, name: Option[string], output: Option[string], is_active, is_focused, is_urgent,
-  active_window_id: Option[int]}`: `niri.workspaces`, by output, then index.
-- `niri.Window = {id, title, app_id: Option[string], pid: Option[int], workspace_id: Option[int], is_focused,
-  is_floating, is_urgent}`: `niri.windows`, by id; `niri.focused_window: Option[niri.Window]`. These are sources, read
-  without parentheses and tracked like a `state`.
-- `niri.focus_workspace(id: int): ()` and `niri.focus_window(id: int): ()`: actions; not in a binding (`E0510`).
 
 Without `--fake niri=FILE` the state comes from the niri socket `$NIRI_SOCKET` (ADR 0029): its event stream, and actions
 on a connection of their own. Without the variable there is no backend (`W0002`): the sources are empty and actions do
@@ -951,15 +902,11 @@ end
 ```output
 2
 ```
+Reference: `kachel doc kachel/niri`.
 
 ## Shells: `shell.bar` and `--headless`
 
 `import "kachel/shell"` opens surfaces (SPEC 10.6, ADR 0030). `Anchor` is a prelude enum: `Top` or `Bottom`.
-- `shell.Options = {output: string, anchor: Anchor, height: Length}`.
-- `shell.bar(opts, root: Element): ()`: an action; a bar as wide as the output and `height` tall, its root built in a
-  scope of its own. An output that niri does not list gives `W0007`, a height below 1px `W0009`; neither opens a bar. Not in a binding (`E0510`).
-- `shell.each_output(f: fn(niri.Output) -> ()): ()`: calls `f` for each output and again when one appears; the surfaces
-  opened for an output close when it disappears.
 - An open surface keeps the run alive; a finite run needs `--fake time=FILE` with `until`. Without a Wayland display
   `shell.bar` gives `E0016` and no bar, and the run exits with code 1.
 - `kachel run DIR` shows the bars on `$WAYLAND_DISPLAY` (layer-shell, ADR 0032); a click runs its `on_click`.
@@ -969,6 +916,7 @@ end
 
 The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
 `kachel check examples/bar` is clean.
+Reference: `kachel doc kachel/shell`.
 
 ## Inspector (`kachel inspect`)
 

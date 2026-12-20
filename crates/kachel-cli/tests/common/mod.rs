@@ -31,3 +31,62 @@ pub fn case_env(command: &mut std::process::Command, case_dir: &std::path::Path)
         }
     }
 }
+
+/// One fenced code block of a Markdown text (or of a doc comment): its opening line (1-based), its info string and its
+/// body.
+#[allow(dead_code)]
+pub struct Block {
+    pub line: usize,
+    pub info: String,
+    pub body: String,
+}
+
+/// The fenced code blocks of `text`, in order. A block that is never closed runs to the end of the text.
+#[allow(dead_code)]
+pub fn blocks(text: &str) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut lines = text.lines().enumerate();
+    while let Some((index, line)) = lines.next() {
+        let Some(info) = line.trim_start().strip_prefix("```") else {
+            continue;
+        };
+        let mut body = String::new();
+        for (_, body_line) in lines.by_ref() {
+            if body_line.trim_end() == "```" {
+                break;
+            }
+            body.push_str(body_line);
+            body.push('\n');
+        }
+        blocks.push(Block { line: index + 1, info: info.trim().to_string(), body });
+    }
+    blocks
+}
+
+/// Runs `kachel ARGS FILE`, returning (exit code, stdout).
+#[allow(dead_code)]
+pub fn kachel_on(args: &[&str], file: &std::path::Path) -> (i32, String) {
+    let output = kachel().args(args).arg(file).output().expect("kachel runs");
+    (output.status.code().unwrap_or(-1), String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Runs `kachel ARGS FILE` (a `run` with its flags) on the JIT, the default backend (ADR 0059), and on the interpreter
+/// (ADR 0048). Both must exit 0 and print `expected`. Returns one message for each run that does not.
+#[allow(dead_code)]
+pub fn run_on_both_backends(args: &[&str], file: &std::path::Path, expected: &str) -> Vec<String> {
+    let interp_args: Vec<&str> = args.iter().copied().chain(["--backend=interp"]).collect();
+    let mut problems = Vec::new();
+    let (code, stdout) = kachel_on(args, file);
+    if code != 0 {
+        problems.push(format!("`kachel run` exits with {code}"));
+    } else if stdout != expected {
+        problems.push(format!("output differs:\n--- expected\n{expected}--- actual\n{stdout}"));
+    }
+    let (code, stdout) = kachel_on(&interp_args, file);
+    if code != 0 {
+        problems.push(format!("`kachel run --backend=interp` exits with {code}"));
+    } else if stdout != expected {
+        problems.push(format!("interpreter output differs:\n--- expected\n{expected}--- actual\n{stdout}"));
+    }
+    problems
+}

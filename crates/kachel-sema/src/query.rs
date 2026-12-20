@@ -122,6 +122,10 @@ pub struct Symbol {
     pub file: Option<String>,
     pub span: Option<Span>,
     pub doc: Option<String>,
+    /// The signature line as the source writes it (`fn run(argv: [string]): ...`, `type Options = {...}`). Not part of
+    /// the JSON of `symbols`; `kachel doc` prints it.
+    #[serde(skip)]
+    pub signature: Option<String>,
 }
 
 /// The index of an analysis: every occurrence of a name, every expression and pattern with its type, and the
@@ -229,6 +233,19 @@ impl<'a> Query<'a> {
         Some(References { symbol, references })
     }
 
+    /// The package doc of the package with the import path `package`: the doc block of its file named after the
+    /// package (`std/proc` has `proc.kl`), or of its first file. `None` if the package is unknown or has no such block.
+    pub fn package_doc(&self, package: &str) -> Option<String> {
+        let pkg = self.analysis.packages.iter().find(|p| p.name == package)?;
+        let stem = package.rsplit('/').next().unwrap_or(package);
+        let file = pkg
+            .files
+            .iter()
+            .find(|f| Path::new(&f.path).file_stem().and_then(|s| s.to_str()) == Some(stem))
+            .or_else(|| pkg.files.first())?;
+        file_package_doc(&file.text)
+    }
+
     /// `symbols`: the top-level items and tests of every package whose import path `include` accepts, in package
     /// (by import path), file and position order. The intrinsics of a standard package come last.
     pub fn symbols(&self, include: &dyn Fn(&str) -> bool) -> Vec<Symbol> {
@@ -245,6 +262,7 @@ impl<'a> Query<'a> {
                     let ty_text = texts.items.get(local).and_then(|t| t.ty.clone());
                     let symbol =
                         |name: &str, kind: &'static str, vis: &Visibility, ty: Option<String>, span: Range<usize>| {
+                            let signature = signature_of(&file.text, span.start, kind, ty.as_deref());
                             Symbol {
                                 name: name.to_string(),
                                 package: pkg.name.clone(),
@@ -254,6 +272,7 @@ impl<'a> Query<'a> {
                                 file: Some(file.path.clone()),
                                 span: Some(span_of(&file.text, span.clone())),
                                 doc: doc_above(&file.text, span.start),
+                                signature,
                             }
                         };
                     match item {
@@ -304,6 +323,7 @@ impl<'a> Query<'a> {
                             file: Some(file.path.clone()),
                             span: Some(span_of(&file.text, test.span.clone())),
                             doc: doc_above(&file.text, test.span.start),
+                            signature: None,
                         },
                     ));
                 }
@@ -320,6 +340,7 @@ impl<'a> Query<'a> {
                     file: None,
                     span: None,
                     doc: Some(intrinsic.doc.to_string()),
+                    signature: None,
                 });
             }
         }
@@ -632,8 +653,7 @@ fn doc_above(text: &str, start: usize) -> Option<String> {
         if !line.starts_with("---") {
             break;
         }
-        let body = line.strip_prefix("--- ").or_else(|| line.strip_prefix("---")).unwrap_or("");
-        lines.push(body.to_string());
+        lines.push(doc_text(line).to_string());
         line_start = prev_start;
     }
     if lines.is_empty() {
@@ -642,6 +662,43 @@ fn doc_above(text: &str, start: usize) -> Option<String> {
         lines.reverse();
         Some(lines.join("\n"))
     }
+}
+
+/// The text of a `---` line: the line without its marker and the space after it.
+fn doc_text(line: &str) -> &str {
+    line.strip_prefix("--- ").or_else(|| line.strip_prefix("---")).unwrap_or("")
+}
+
+/// The signature line of an item at byte offset `start`: its source line from the keyword on, without the value of a
+/// `let`. An enum's signature is its head (`enum Option[a]`, the type text). Variants and intrinsics have none.
+fn signature_of(text: &str, start: usize, kind: &str, ty: Option<&str>) -> Option<String> {
+    match kind {
+        "enum" => ty.map(str::to_string),
+        "fn" | "let" | "type" => {
+            let line = text.get(start..)?.lines().next()?.trim_end();
+            let line = if kind == "let" { line.split(" = ").next().unwrap_or(line) } else { line };
+            Some(line.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The package doc of one file (SPEC 11.1, `kachel doc`): the first block of `---` lines that is followed by a blank
+/// line and not by an item, so it is not the doc of the item below it. Its text is the lines joined with `\n`.
+pub fn file_package_doc(text: &str) -> Option<String> {
+    let mut block: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("---") {
+            block.push(doc_text(trimmed));
+        } else {
+            if !block.is_empty() && trimmed.is_empty() {
+                return Some(block.join("\n"));
+            }
+            block.clear();
+        }
+    }
+    None
 }
 
 /// Parses a `FILE:LINE:COL` argument. The line and the column are positive numbers; the file is everything before
@@ -697,4 +754,31 @@ pub fn offset_of(file: &str, text: &str, pos: Pos) -> Result<usize, Diagnostic> 
     }
     let within = line.char_indices().nth(pos.col - 1).map_or(line.len(), |(i, _)| i);
     Ok(start + within)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{file_package_doc, signature_of};
+
+    #[test]
+    fn package_doc_is_the_block_followed_by_a_blank_line_and_not_the_doc_of_an_item() {
+        let text = "-- maintainer header\n\n--- The package.\n--- Second line.\n\n--- Item doc.\npub fn f(): int\n";
+        assert_eq!(file_package_doc(text).as_deref(), Some("The package.\nSecond line."));
+    }
+
+    #[test]
+    fn a_doc_block_directly_above_an_item_is_not_a_package_doc() {
+        let text = "--- Item doc.\npub fn f(): int\n  1\nend\n";
+        assert_eq!(file_package_doc(text), None);
+    }
+
+    #[test]
+    fn a_let_signature_leaves_out_its_value_and_a_fn_signature_is_its_line() {
+        let text = "let defaults: Options = {stdin = \"\"}\nfn run(argv: [string]): int\n";
+        assert_eq!(signature_of(text, 0, "let", None).as_deref(), Some("let defaults: Options"));
+        assert_eq!(
+            signature_of(text, text.find("fn run").unwrap(), "fn", None).as_deref(),
+            Some("fn run(argv: [string]): int")
+        );
+    }
 }

@@ -1,2 +1,6 @@
 -- std/json (SPEC 8, M2 ticket #22): encoding and decoding of `serde` values. Both functions are native (see the
 -- intrinsic table in `kachel-std/src/lib.rs`). The mapping of types to JSON is in ADR 0020.
+
+--- Encoding and decoding of `serde` values as JSON. The mapping of types to JSON is in ADR 0020.
+--- `decode` takes the type it returns from the expected type, which must be known.
+

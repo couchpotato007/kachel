@@ -1,0 +1,3 @@
+fn spawn(argv: [string], opts: Options, callback: fn(Result[Output, string]) -> ()): ()
+  An action: starts `argv` now and calls `callback` with its result as a handler when it exits. Not allowed in a binding
+  or `derived` value (E0510).

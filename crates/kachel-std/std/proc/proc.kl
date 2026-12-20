@@ -2,10 +2,14 @@
 -- The `*_raw` functions are native (see the intrinsic table in `kachel-std/src/lib.rs`); the functions here give them
 -- their public types.
 
+--- Processes: run a command as a source (`run`, `lines`) or as an action (`spawn`).
+--- A command is an argv array, never a shell string. An `Err` text is `proc: NAME: OS error` for a missing program, `proc: empty command`, or a non-UTF-8 output.
+
 --- The options of a process: its stdin text, environment entries added to the inherited ones, and working directory.
 pub type Options = {stdin: string, env: [(string, string)], cwd: string}
 
 --- The result of a finished process: its stdout and stderr as text, and its status (the exit code, or -N for signal N).
+--- A non-zero status is still `Ok`: the process ran, and its status says how it ended.
 pub type Output = {stdout: string, stderr: string, status: int}
 
 --- The default options: empty stdin, no extra environment, and the current directory (an empty cwd).
@@ -16,12 +20,14 @@ pub fn run(argv: [string], opts: Options): Async[Result[Output, string]]
   run_raw(argv, opts.stdin, opts.env, opts.cwd)
 end
 
---- An action: starts `argv` now and calls `callback` with its result as a handler when it exits.
+--- An action: starts `argv` now and calls `callback` with its result as a handler when it exits. Not allowed in a binding
+--- or `derived` value (E0510).
 pub fn spawn(argv: [string], opts: Options, callback: fn(Result[Output, string]) -> ()): ()
   spawn_raw(argv, opts.stdin, opts.env, opts.cwd, callback)
 end
 
---- A source of the last `keep` stdout lines of `argv`, oldest first. The process is restarted with backoff when it exits.
+--- A source of the last `keep` stdout lines of `argv`, oldest first. The process is restarted when it exits: after 1s, then
+--- doubling up to 30s. An empty `argv` panics (E0512).
 pub fn lines(argv: [string], opts: Options, keep: int): [string]
   lines_raw(argv, opts.stdin, opts.env, opts.cwd, keep)
 end

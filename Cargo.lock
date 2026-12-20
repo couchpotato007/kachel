@@ -646,6 +646,7 @@ dependencies = [
  "kachel-render",
  "kachel-rt",
  "kachel-sema",
+ "kachel-std",
  "kachel-syntax",
  "kachel-ui",
  "kachel-wayland",

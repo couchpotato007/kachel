@@ -10,3 +10,4 @@ usage: kachel check [--json] PATH...
        kachel explain CODE
        kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]
        kachel query symbols PATH [--json] [--root DIR]
+       kachel doc [PKG[.NAME]] [--json]

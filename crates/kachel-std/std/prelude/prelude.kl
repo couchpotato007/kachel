@@ -1,28 +1,33 @@
 -- The prelude: visible in every package without an import (SPEC 8, ADR 0014).
 
+--- The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async` and `Anchor`.
+
+--- An optional value: `Some(a)` holds one, `None` holds none.
 pub enum Option[a]
   Some(a)
   None
 end
 
+--- The outcome of a computation that can fail: `Ok(a)` holds the value, `Err(e)` the error.
 pub enum Result[a, e]
   Ok(a)
   Err(e)
 end
 
+--- Where an element sits along an axis: at the `Start`, at the `Center` or at the `End`.
 pub enum Align
   Start
   Center
   End
 end
 
--- The value of a source that is not known yet (SPEC 9.2, ADR 0025): `Pending` until the result arrives, then `Done`.
+--- The value of a source that is not known yet (SPEC 9.2, ADR 0025): `Pending` until the result arrives, then `Done`.
 pub enum Async[a]
   Pending
   Done(a)
 end
 
--- The edge a shell surface is anchored to (SPEC 10.6, ADR 0030). Left and Right come with vertical bars.
+--- The edge a shell surface is anchored to (SPEC 10.6, ADR 0030). Left and Right come with vertical bars.
 pub enum Anchor
   Top
   Bottom
