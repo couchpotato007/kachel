@@ -67,3 +67,9 @@ exist; this ADR fixes what the socket adds to them.
   the background with `{socket}` for its socket; each step line is a `kachel` command with `{socket}`; the transcript is
   compared, and the shell is killed at the end, also on failure.
 - `fake.log` needs the recorded actions in memory, so the fake niri keeps them in addition to `--fake-log`.
+
+## Amendment (2026-12-20, M4-08, decided by Claude, for review)
+`pointer {surface, x, y | node, action}` with `action` `move|down|up|leave` drives the hover and pressed state of a
+surface (SPEC 11.4, ADR 0033 point 5) and returns the hovered paths, the pressed path and the clicked path. `up` over the
+pressed node runs its handler as `click` does. `click` stays: a press and release on its target that does not move the
+pointer. Scene nodes carry `hovered` and `pressed`.

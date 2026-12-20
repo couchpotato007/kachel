@@ -42,3 +42,10 @@ and what the scene JSON shows.
 - Users could construct variants directly (`s.P(s.Steps(2))`). This is allowed but not documented; the functions are
   the documented way.
 - M4-05 and M4-06 append variants. M4-08 adds the modifiers as variants that wrap a list.
+
+## Amendment (2026-12-20, M4-08, decided by Claude, for review)
+The modifiers are the variants `Hover([Style])` and `Pressed([Style])` (appended, as the consequences say), with the
+functions `hover(styles: [Style])` and `pressed(styles: [Style])`: a list, not one `Style`. The fold flattens a list
+while its modifier applies (the node's hovered or pressed state holds, and every modifier around it applies). The scene
+shows a modifier as `{"utility": "hover", "active": bool, "styles": [...], "overridden": …}`; `active` is false when the
+state does not hold or an enclosing modifier does not apply, and the entries inside are then not folded.

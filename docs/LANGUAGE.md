@@ -813,6 +813,9 @@ Borders take pixels, not steps: `s.border` is 1px, `s.border_0`, `s.border_2`, `
 paints the element and its children at half strength; outside 0 to 100 it panics (`E0515`). The text color (`fg`), the text
 size and the font weight pass from a parent to its children when the child does not set them; without a utility above,
 the root defaults (white, 14px, 400) apply. `inherited` in the scene JSON lists the values that came from a utility.
+`s.hover([...])` and `s.pressed([...])` take a list of utilities that apply while the pointer is over the element, or
+presses it; they fold in place (a later utility still wins) and may nest. Program code cannot read this state: the
+inspector drives it (`pointer`), and the scene JSON shows each node's `hovered` and `pressed`.
 
 ```kachel run
 import "kachel/style" as s
@@ -975,6 +978,9 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   surface root), then child indices: `0/0/2` is the third child of the root's first child.
 - `click surface=NAME x=X y=Y` or `node=P`: runs the `on_click` of the topmost node at the point (logical pixels), or of
   the node. A panicking handler has its state writes undone and is reported; its actions stay.
+- `pointer surface=NAME x=X y=Y` or `node=P`, `action=move|down|up|leave`: drives the hover and pressed state of a
+  surface; `up` over the pressed node runs its handler as `click` does. The result lists the hovered paths and the
+  pressed and clicked paths.
 - `fake.log service=niri`: the actions the fake niri recorded so far. `time.advance ms=N`: moves a fake clock (`E0014`
   with a real one). With `--inspect-socket` the fake clock moves only this way, and the run ends when killed.
 

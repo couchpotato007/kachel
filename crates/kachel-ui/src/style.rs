@@ -453,9 +453,8 @@ pub fn fold(start: Computed, items: &[Item], parent: Inherit, state: State) -> F
     let mut leaves = Vec::new();
     flatten(items, state, true, &mut leaves);
     let masks: Vec<u32> = leaves.iter().map(|a| writes(a.spec.written)).collect();
-    let overridden: Vec<bool> = (0..masks.len())
-        .map(|i| masks[i] & !masks[i + 1..].iter().fold(0, |acc, m| acc | m) == 0)
-        .collect();
+    let overridden: Vec<bool> =
+        (0..masks.len()).map(|i| masks[i] & !masks[i + 1..].iter().fold(0, |acc, m| acc | m) == 0).collect();
     let written = masks.iter().fold(0, |acc, m| acc | m);
     let mut computed = start;
     let mut inherited = Vec::new();
@@ -517,7 +516,13 @@ fn entries_of(items: &[Item], state: State, live: bool, overridden: &[bool], nex
                     *next += 1;
                     overridden[*next - 1]
                 };
-                Entry { variant: a.spec.variant, written: a.written(), overridden: over, active: None, styles: Vec::new() }
+                Entry {
+                    variant: a.spec.variant,
+                    written: a.written(),
+                    overridden: over,
+                    active: None,
+                    styles: Vec::new(),
+                }
             }
             Item::Modifier(m) => {
                 let on = live && m.kind.holds(state);
