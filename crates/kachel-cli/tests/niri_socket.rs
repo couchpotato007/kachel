@@ -307,15 +307,17 @@ fn events_that_cannot_be_applied_are_skipped_with_a_warning() {
 
 /// The Workspaces component of the render golden (`tests/golden/render/niri_unknown_event`).
 const COMPONENT: &str = r#"import "kachel/niri"
+import "kachel/style" as s
 import "std/array"
 
 component Workspaces({output})
-  Row { spacing = 6px,
+  Row { style = [s.gap_px(6px)],
     for ws in niri.workspaces |> array.filter(fn(w) w.output == output end) key ws.id do
       Button {
         text = "{ws.idx}",
         active = ws.is_focused,
         on_click = fn() niri.focus_workspace(ws.id) end,
+        style = if ws.is_focused then [s.p(1), s.rounded_sm, s.bg(#5e81ac), s.fg(#ffffff)] else [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff)] end,
       }
     end,
   }

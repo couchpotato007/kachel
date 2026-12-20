@@ -152,7 +152,9 @@ fn a_call_of_a_polymorphic_function_gets_the_matched_substitution() {
 /// so that a read of a prop's field takes the words of the signal and not a value of the prop's type.
 #[test]
 fn a_props_record_has_the_signal_of_each_prop_in_its_fields() {
-    let program = compile("component Label({text, size = 14px})\n  Text { text = text, size = size }\nend\n\npub fn main()\n  print(1)\nend\n");
+    let program = compile(
+        "import \"kachel/style\" as s\n\ncomponent Label({text, size = 14px})\n  Text { text = text, style = [s.text_px(size)] }\nend\n\npub fn main()\n  print(1)\nend\n",
+    );
     let label = function_named(&program, "Label");
     let Ty::Fn(params, _) = &label.ty else { panic!("a component is a function of its props record") };
     let Ty::Record(fields, None) = &params[0] else {

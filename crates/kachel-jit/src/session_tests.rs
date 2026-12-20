@@ -452,7 +452,9 @@ fn a_session_of_signals_gives_back_every_object_it_made_on_the_thread_that_ran_i
 // of a component that panics while it is built. A session builds the tree of a component through the UI tree
 // (`kachel_ui::Tree`), on the JIT and on the interpreter, and the two element trees must be the same.
 
-const COMPONENT_SOURCE: &str = r#"component Badge({label = "", n = 0})
+const COMPONENT_SOURCE: &str = r#"import "kachel/style" as s
+
+component Badge({label = "", n = 0})
   Text { text = "{label}: {n}" }
 end
 
@@ -465,7 +467,7 @@ component Panel({start = 1})
   state count = start
   derived even = count % 2 == 0
   derived shown = [count, count + 1]
-  Column { spacing = 4px,
+  Column { style = [s.gap(1)],
     Badge { label = "count", n = count },
     Badge { n = 9 },
     if even then
@@ -619,9 +621,11 @@ fn a_component_tree_on_the_jit_gives_back_every_object_it_made() {
 
 /// A component whose button writes its state and then panics: the writes of a handler that panics are discarded
 /// (ADR 0009, ADR 0031), as the interpreter discards them.
-const CLICKER_SOURCE: &str = r#"component Clicker()
+const CLICKER_SOURCE: &str = r#"import "kachel/style" as s
+
+component Clicker()
   state n = 0
-  Row { spacing = 6px,
+  Row { style = [s.gap_px(6px)],
     Button { text = "ok", on_click = fn() n = n + 1 end },
     Button { text = "boom", on_click = fn()
       n = n + 100

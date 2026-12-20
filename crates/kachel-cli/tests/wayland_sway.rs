@@ -35,17 +35,19 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A bar with a text and a button; the text shows the clicks of the button (its state, ADR 0024).
 const SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
 
 -- One bar per output: its name and the clicks of its button.
 component Bar({output})
   state clicks = 0
-  Row { spacing = 6px,
-    Text { text = \"{output} {clicks}\", size = 16px },
+  Row { style = [s.gap_px(6px)],
+    Text { text = \"{output} {clicks}\", style = [s.text_px(16px)] },
     Button {
       text = \"+\",
       on_click = fn()
         clicks = clicks + 1
       end,
+      style = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff)],
     },
   }
 end

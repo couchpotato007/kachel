@@ -1,7 +1,7 @@
 //! The `style` property of the built-in elements (ADR 0033, M4 ticket #91). The list of utilities of an element is folded,
-//! in order (later wins), into the computed values that layout and paint use; the old style props (`padding`, `spacing`,
-//! `background`, `color`) are the start values. The scene JSON shows the utilities as written, each with `overridden`
-//! when a later one wins, and the computed values.
+//! in order (later wins), into the computed values that layout and paint use. The start values are the defaults of the
+//! CSS-like model: nothing is padded, margined, colored or sized, and the inherited values come from the parent. The scene
+//! JSON shows the utilities as written, each with `overridden` when a later one wins, and the computed values.
 
 use std::rc::Rc;
 
@@ -163,7 +163,7 @@ pub const NONE: Computed = Computed {
     margin: [0.0; 4],
     gap: 0.0,
     background: [0; 4],
-    color: [0; 4],
+    color: DEFAULT_COLOR,
     justify: Justify::Start,
     items: Align::Start,
     grow: 0.0,
@@ -178,12 +178,15 @@ pub const NONE: Computed = Computed {
     border_color: None,
     radius: 0.0,
     text_size: DEFAULT_TEXT_SIZE,
-    font_weight: 400,
+    font_weight: DEFAULT_FONT_WEIGHT,
     opacity: 1.0,
 };
 
-/// The text size of an element that sets none: the default of the `size` prop (SPEC 10.1).
+/// The values an element has when neither it nor an ancestor sets them (the root defaults of the inherited fields): white
+/// text, 14px, weight 400.
+const DEFAULT_COLOR: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 const DEFAULT_TEXT_SIZE: f32 = 14.0;
+const DEFAULT_FONT_WEIGHT: i64 = 400;
 
 /// The computed values of an element: the padding and the margin as `[top, right, bottom, left]`, the gap between the
 /// children, the background and the text color (RGBA), the main-axis `justify` and cross-axis `items` of a flex
@@ -227,13 +230,32 @@ pub struct Entry {
     pub overridden: bool,
 }
 
-/// The values a parent passes to its children (ADR 0033, point 8): the text color, text size and font weight, each only
-/// when the parent's value came from a utility (its own or one it inherited). `None` is no value to inherit.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+/// An inherited value and whether it came from a utility (its own or one it inherited). A value that does not come from a
+/// utility is the root default, which is not listed as inherited.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Passed<T> {
+    pub value: T,
+    pub utility: bool,
+}
+
+/// The values a parent passes to its children (ADR 0033, point 8): the text color, text size and font weight. A child
+/// takes each one it does not write itself: the parent's computed value, or the root default when nothing sets it.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Inherit {
-    pub color: Option<[u8; 4]>,
-    pub text_size: Option<f32>,
-    pub font_weight: Option<i64>,
+    pub color: Passed<[u8; 4]>,
+    pub text_size: Passed<f32>,
+    pub font_weight: Passed<i64>,
+}
+
+impl Default for Inherit {
+    /// The root defaults, which no utility sets.
+    fn default() -> Self {
+        Inherit {
+            color: Passed { value: DEFAULT_COLOR, utility: false },
+            text_size: Passed { value: DEFAULT_TEXT_SIZE, utility: false },
+            font_weight: Passed { value: DEFAULT_FONT_WEIGHT, utility: false },
+        }
+    }
 }
 
 /// The folded style of one element: its entries, its computed values, the names of the values it inherited from its
@@ -371,17 +393,23 @@ pub fn fold(start: Computed, applied: &[Applied], parent: Inherit) -> Folded {
     let written = masks.iter().fold(0, |acc, m| acc | m);
     let mut computed = start;
     let mut inherited = Vec::new();
-    if let (0, Some(color)) = (written & COLOR, parent.color) {
-        computed.color = color;
-        inherited.push("color");
+    if written & COLOR == 0 {
+        computed.color = parent.color.value;
+        if parent.color.utility {
+            inherited.push("color");
+        }
     }
-    if let (0, Some(size)) = (written & TEXT_SIZE, parent.text_size) {
-        computed.text_size = size;
-        inherited.push("text_size");
+    if written & TEXT_SIZE == 0 {
+        computed.text_size = parent.text_size.value;
+        if parent.text_size.utility {
+            inherited.push("text_size");
+        }
     }
-    if let (0, Some(weight)) = (written & FONT_WEIGHT, parent.font_weight) {
-        computed.font_weight = weight;
-        inherited.push("font_weight");
+    if written & FONT_WEIGHT == 0 {
+        computed.font_weight = parent.font_weight.value;
+        if parent.font_weight.utility {
+            inherited.push("font_weight");
+        }
     }
     for a in applied {
         apply(&mut computed, a);
@@ -396,9 +424,9 @@ pub fn fold(start: Computed, applied: &[Applied], parent: Inherit) -> Folded {
         .collect();
     let passes = |bit: u32, name: &'static str| written & bit != 0 || inherited.contains(&name);
     let inherit = Inherit {
-        color: passes(COLOR, "color").then_some(computed.color),
-        text_size: passes(TEXT_SIZE, "text_size").then_some(computed.text_size),
-        font_weight: passes(FONT_WEIGHT, "font_weight").then_some(computed.font_weight),
+        color: Passed { value: computed.color, utility: passes(COLOR, "color") },
+        text_size: Passed { value: computed.text_size, utility: passes(TEXT_SIZE, "text_size") },
+        font_weight: Passed { value: computed.font_weight, utility: passes(FONT_WEIGHT, "font_weight") },
     };
     Folded { entries, computed, inherited, inherit }
 }
@@ -515,18 +543,22 @@ fn applied_one(value: &Owned) -> Option<Applied> {
     Some(Applied { spec, value })
 }
 
-/// The start values of an element: its old style props (SPEC 10.1), before the utilities of its `style` list. The
-/// alignment is the old `align` prop, the flex factors are what the layout passed to taffy before M4-05 (grow 0,
-/// shrink 1), and the sizes are the old `width` and `height` props.
+/// The start values of an element, before the utilities of its `style` list: nothing is padded, margined, backgrounded or
+/// rounded, the flex factors are the defaults of taffy (grow 0, shrink 1), the sizes are the `width` and `height` props,
+/// and the inherited values are the root defaults (the parent's values are folded in later). A `Row` centers its children
+/// across its cross axis, the other elements start them.
 fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
-    const NONE: [u8; 4] = [0, 0, 0, 0];
-    let all = |x: f32| [x, x, x, x];
-    let plain = |padding: f32, gap: f32, background: [u8; 4], color: [u8; 4], items: Align| Computed {
-        padding: all(padding),
+    let items = match kind {
+        Kind::Row => Align::Center,
+        Kind::Component { .. } | Kind::Error { .. } => return None,
+        _ => Align::Start,
+    };
+    Some(Computed {
+        padding: [0.0; 4],
         margin: [0.0; 4],
-        gap,
-        background,
-        color,
+        gap: 0.0,
+        background: [0; 4],
+        color: DEFAULT_COLOR,
         justify: Justify::Start,
         items,
         grow: 0.0,
@@ -541,26 +573,9 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         border_color: None,
         radius: 0.0,
         text_size: DEFAULT_TEXT_SIZE,
-        font_weight: 400,
+        font_weight: DEFAULT_FONT_WEIGHT,
         opacity: 1.0,
-    };
-    match kind {
-        Kind::Text { color, size, .. } => {
-            Some(Computed { text_size: *size, ..plain(0.0, 0.0, NONE, *color, Align::Start) })
-        }
-        Kind::Row { spacing, padding, align } | Kind::Column { spacing, padding, align } => {
-            Some(plain(*padding, *spacing, NONE, NONE, *align))
-        }
-        Kind::Box { padding, background, align, radius } => {
-            Some(Computed { radius: *radius, ..plain(*padding, 0.0, *background, NONE, *align) })
-        }
-        Kind::Button { padding, background, color, radius, size, .. } => Some(Computed {
-            radius: *radius,
-            text_size: *size,
-            ..plain(*padding, 0.0, *background, *color, Align::Start)
-        }),
-        Kind::Component { .. } | Kind::Error { .. } => None,
-    }
+    })
 }
 
 /// The folded style of a built-in element under `parent`, or `None` for a component and an error node, which have none.
@@ -571,11 +586,6 @@ pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
         None => Vec::new(),
     };
     Some(fold(start, &applied, parent))
-}
-
-/// Whether the list of a folded style has a background utility (`bg`), which replaces a button's active background.
-pub fn has_background(folded: &Folded) -> bool {
-    folded.entries.iter().any(|e| e.variant == "Bg")
 }
 
 /// The `#rrggbbaa` text of a color.
@@ -799,28 +809,31 @@ mod tests {
     fn children_inherit_color_text_size_and_weight_from_utilities() {
         let parent = fold0(NONE, &[app("fg", Value::Color([1, 2, 3, 4])), app("text", Value::Pixels(14.0))]);
         assert_eq!(parent.inherited, Vec::<&str>::new());
-        assert_eq!(parent.inherit.color, Some([1, 2, 3, 4]));
-        assert_eq!(parent.inherit.text_size, Some(14.0));
-        assert_eq!(parent.inherit.font_weight, None, "the parent sets no weight");
+        assert_eq!(parent.inherit.color, Passed { value: [1, 2, 3, 4], utility: true });
+        assert_eq!(parent.inherit.text_size, Passed { value: 14.0, utility: true });
+        assert_eq!(parent.inherit.font_weight, Passed { value: 400, utility: false }, "the parent sets no weight");
         let child = fold(NONE, &[], parent.inherit);
         assert_eq!(child.computed.color, [1, 2, 3, 4]);
         assert_eq!(child.computed.text_size, 14.0);
         assert_eq!(child.inherited, vec!["color", "text_size"]);
-        assert_eq!(child.inherit.font_weight, None, "a child without a weight passes none on");
+        assert_eq!(
+            child.inherit.font_weight,
+            Passed { value: 400, utility: false },
+            "a child without a weight passes none on"
+        );
         let own = fold(NONE, &[app("fg", Value::Color([5, 6, 7, 8]))], parent.inherit);
         assert_eq!(own.computed.color, [5, 6, 7, 8]);
         assert_eq!(own.inherited, vec!["text_size"]);
     }
 
-    /// A value that a parent takes from its own props (no utility) is not passed on: the child keeps its own value.
+    /// A root default is passed on as the parent's computed value, but it is not listed as inherited: no utility sets it.
     #[test]
-    fn a_value_without_a_utility_is_not_inherited() {
-        let start = Computed { color: [9, 9, 9, 255], text_size: 20.0, ..NONE };
-        let parent = fold(NONE, &[], Inherit::default());
+    fn a_root_default_is_passed_on_but_not_listed_as_inherited() {
+        let parent = fold0(NONE, &[]);
         assert_eq!(parent.inherit, Inherit::default());
-        let child = fold(start, &[], parent.inherit);
-        assert_eq!(child.computed.color, [9, 9, 9, 255]);
-        assert_eq!(child.computed.text_size, 20.0);
+        let child = fold(NONE, &[], parent.inherit);
+        assert_eq!(child.computed.color, [0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(child.computed.text_size, 14.0);
         assert!(child.inherited.is_empty());
     }
 

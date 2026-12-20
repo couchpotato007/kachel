@@ -1203,19 +1203,14 @@ impl<'a> Lowerer<'a> {
                 let ty = match spec.ty {
                     PropTy::Str => Ty::Str,
                     PropTy::Bool => Ty::Bool,
-                    PropTy::Color => Ty::Color,
                     PropTy::Length => Ty::Length,
-                    PropTy::Align => self.align_ty(),
                     PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                 };
                 let fill = match spec.fill {
                     PropFill::Required => Fill::Required,
                     PropFill::Optional => Fill::Optional,
-                    PropFill::Color(c) => Fill::Default(ExprKind::Color(c)),
-                    PropFill::Length(x) => Fill::Default(ExprKind::Length(x)),
                     PropFill::Bool(b) => Fill::Default(ExprKind::Bool(b)),
-                    PropFill::Align(variant) => Fill::Default(self.align_variant(variant)),
                     PropFill::EmptyArray => Fill::Default(ExprKind::Array(Vec::new())),
                 };
                 (spec.name, ty, fill)
@@ -1223,26 +1218,10 @@ impl<'a> Lowerer<'a> {
             .collect()
     }
 
-    /// The type `Align` of the prelude (SPEC 10.1).
-    fn align_ty(&self) -> Ty {
-        let (_, global) = self.enums.prelude_enum("Align");
-        Ty::Enum { id: global, name: "Align".into(), args: Vec::new() }
-    }
-
     /// The type `Style` of `kachel/style` (ADR 0033), which the `style` property of every element has.
     fn style_ty(&self) -> Ty {
         let (_, global) = self.enums.prelude_enum("Style");
         Ty::Enum { id: global, name: "Style".into(), args: Vec::new() }
-    }
-
-    /// A variant of the prelude's `Align`, as a value.
-    fn align_variant(&self, variant: &str) -> ExprKind {
-        let (index, _) = self.enums.prelude_enum("Align");
-        let tag = self.enums.names[index]
-            .iter()
-            .position(|name| name == variant)
-            .expect("the prelude's Align has the variant");
-        ExprKind::Variant { enum_id: index, tag, args: Vec::new() }
     }
 
     fn expr(&mut self, e: &AExpr) -> Expr {

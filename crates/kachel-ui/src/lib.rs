@@ -33,7 +33,7 @@ pub struct Scope {
     pub derived: Vec<(Rc<str>, Owned)>,
 }
 
-/// How the children of a flex container line up across its cross axis (`align`, SPEC 10.1).
+/// How the children of a flex container line up across its cross axis (`items`, the `style` utilities `items_*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
     Start,
@@ -41,28 +41,20 @@ pub enum Align {
     End,
 }
 
-/// What a node of the instance tree is. The colors are RGBA and the lengths are logical pixels.
+/// What a node of the instance tree is. The look of an element is its `style` (ADR 0033), not a field here.
 #[derive(Debug, Clone)]
 pub enum Kind {
     /// `Text`: one line of text.
-    Text { text: String, color: [u8; 4], size: f32 },
-    /// `Row`: children in a row, with `spacing` between them and `padding` on every side.
-    Row { spacing: f32, padding: f32, align: Align },
-    /// `Column`: children in a column, with `spacing` between them and `padding` on every side.
-    Column { spacing: f32, padding: f32, align: Align },
-    /// `Box`: children in a column with no spacing, on a background with rounded corners.
-    Box { padding: f32, background: [u8; 4], radius: f32, align: Align },
-    /// `Button`: a label on a background, `active_background` when `active`. It has no children.
-    Button {
-        text: String,
-        active: bool,
-        color: [u8; 4],
-        background: [u8; 4],
-        active_background: [u8; 4],
-        padding: f32,
-        radius: f32,
-        size: f32,
-    },
+    Text { text: String },
+    /// `Row`: children in a row.
+    Row,
+    /// `Column`: children in a column.
+    Column,
+    /// `Box`: children in a column.
+    Box,
+    /// `Button`: a label. It has no look of its own: `active` is semantic, and a style that depends on it is a reactive
+    /// `style` list. It has no children.
+    Button { text: String, active: bool },
     /// A component instance. Its only child is the element the component returned.
     Component { scope: Scope },
     /// A component that panicked while it was built: its subtree is replaced by this node (ADR 0009 point 5, ADR 0023).
@@ -101,52 +93,19 @@ const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 /// table (`kachel_sema::elements`), so a label read here that the table lacks fails the suite. Test-only: `builtin_kind`
 /// spells the labels out, because its `Kind` fields are typed.
 #[cfg(test)]
-const TEXT_LABELS: &[&str] = &["text", "color", "size"];
+const TEXT_LABELS: &[&str] = &["text"];
 #[cfg(test)]
-const ROW_LABELS: &[&str] = &["spacing", "padding", "align"];
-#[cfg(test)]
-const COLUMN_LABELS: &[&str] = &["spacing", "padding", "align"];
-#[cfg(test)]
-const BOX_LABELS: &[&str] = &["padding", "background", "radius", "align"];
-#[cfg(test)]
-const BUTTON_LABELS: &[&str] =
-    &["text", "active", "color", "background", "active_background", "padding", "radius", "size"];
+const BUTTON_LABELS: &[&str] = &["text", "active"];
 
 /// The kind of a built-in element with its props (SPEC 10.1). Sema gives every prop a value: the defaults are in the
 /// lowered element. A component is not built-in.
 fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
     match kind {
-        ElementKind::Text => Kind::Text {
-            text: text_prop(props, "text"),
-            color: color_prop(props, "color"),
-            size: length_prop(props, "size"),
-        },
-        ElementKind::Row => Kind::Row {
-            spacing: length_prop(props, "spacing"),
-            padding: length_prop(props, "padding"),
-            align: align_prop(props, "align"),
-        },
-        ElementKind::Column => Kind::Column {
-            spacing: length_prop(props, "spacing"),
-            padding: length_prop(props, "padding"),
-            align: align_prop(props, "align"),
-        },
-        ElementKind::Box => Kind::Box {
-            padding: length_prop(props, "padding"),
-            background: color_prop(props, "background"),
-            radius: length_prop(props, "radius"),
-            align: align_prop(props, "align"),
-        },
-        ElementKind::Button => Kind::Button {
-            text: text_prop(props, "text"),
-            active: bool_prop(props, "active"),
-            color: color_prop(props, "color"),
-            background: color_prop(props, "background"),
-            active_background: color_prop(props, "active_background"),
-            padding: length_prop(props, "padding"),
-            radius: length_prop(props, "radius"),
-            size: length_prop(props, "size"),
-        },
+        ElementKind::Text => Kind::Text { text: text_prop(props, "text") },
+        ElementKind::Row => Kind::Row,
+        ElementKind::Column => Kind::Column,
+        ElementKind::Box => Kind::Box,
+        ElementKind::Button => Kind::Button { text: text_prop(props, "text"), active: bool_prop(props, "active") },
         ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => {
             unreachable!("a component is built by its instance")
         }
@@ -165,33 +124,12 @@ pub(crate) fn opt_length(props: &[(Rc<str>, Owned)], label: &str) -> Option<f32>
     }
 }
 
-/// A `Length` prop in logical pixels (0 if the element does not have it).
-fn length_prop(props: &[(Rc<str>, Owned)], label: &str) -> f32 {
-    opt_length(props, label).unwrap_or(0.0)
-}
-
-fn color_prop(props: &[(Rc<str>, Owned)], label: &str) -> [u8; 4] {
-    match prop(props, label) {
-        Some(value) if matches!(value.info().ty(), Ty::Color) => (value.words()[0] as u32).to_le_bytes(),
-        _ => [0, 0, 0, 0],
-    }
-}
-
 fn text_prop(props: &[(Rc<str>, Owned)], label: &str) -> String {
     prop(props, label).and_then(text_of).map_or_else(String::new, str::to_string)
 }
 
 fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
     matches!(prop(props, label), Some(value) if matches!(value.info().ty(), Ty::Bool) && value.words()[0] != 0)
-}
-
-/// An `Align` prop: the variant of the prelude enum by its tag (Start, Center, End in declaration order).
-fn align_prop(props: &[(Rc<str>, Owned)], label: &str) -> Align {
-    match prop(props, label).map(Owned::tag) {
-        Some(0) => Align::Start,
-        Some(2) => Align::End,
-        _ => Align::Center,
-    }
 }
 
 /// The props of a component instance: one value per prop, sorted by label, as the props record of the component is. A
@@ -320,15 +258,15 @@ fn add(node: &Node, tree: &mut TaffyTree<()>, fs: &mut FontSystem, surface: (f32
             let content = text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE, 400);
             tree.new_leaf(leaf_style(&style::NONE, root, surface, content)).expect("taffy leaf")
         }
-        Kind::Row { .. } => {
+        Kind::Row => {
             let style = container(&computed(node), FlexDirection::Row, root, surface);
             add_children(node, style, tree, fs, surface)
         }
-        Kind::Column { .. } => {
+        Kind::Column => {
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, surface)
         }
-        Kind::Box { .. } => {
+        Kind::Box => {
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, surface)
         }
@@ -435,13 +373,9 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
             paint_box(node, painter, &c, opacity);
             painter.text(text, b.x, b.y, c.text_size, c.font_weight, scaled(c.color, opacity));
         }
-        Kind::Box { .. } | Kind::Row { .. } | Kind::Column { .. } => paint_box(node, painter, &c, opacity),
-        Kind::Button { text, active, active_background, .. } => {
-            // A `bg` utility replaces the active background too, until modifiers come (M4-08).
-            let has_background = node.folded.as_ref().is_some_and(style::has_background);
-            let fill = if *active && !has_background { *active_background } else { c.background };
-            painter.rect(b.x, b.y, b.w, b.h, c.radius, scaled(fill, opacity));
-            draw_border(node, painter, &c, opacity);
+        Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity),
+        Kind::Button { text, .. } => {
+            paint_box(node, painter, &c, opacity);
             centred_text(painter, b, text, c.text_size, c.font_weight, scaled(c.color, opacity));
         }
         Kind::Error { component, code, .. } => {
@@ -499,9 +433,9 @@ pub fn scene(root: &Node, width: u32, height: u32, scale: f32) -> Json {
 fn node_json(node: &Node) -> Json {
     let (kind, component) = match &node.kind {
         Kind::Text { .. } => ("Text".to_string(), false),
-        Kind::Row { .. } => ("Row".to_string(), false),
-        Kind::Column { .. } => ("Column".to_string(), false),
-        Kind::Box { .. } => ("Box".to_string(), false),
+        Kind::Row => ("Row".to_string(), false),
+        Kind::Column => ("Column".to_string(), false),
+        Kind::Box => ("Box".to_string(), false),
         Kind::Button { .. } => ("Button".to_string(), false),
         Kind::Component { scope } => (scope.component.clone(), true),
         Kind::Error { .. } => ("Error".to_string(), false),
@@ -557,8 +491,8 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     out.insert("padding".into(), json!(c.padding));
     out.insert("margin".into(), json!(c.margin));
     let direction = match kind {
-        Kind::Row { .. } => Some("row"),
-        Kind::Column { .. } | Kind::Box { .. } => Some("column"),
+        Kind::Row => Some("row"),
+        Kind::Column | Kind::Box => Some("column"),
         _ => None,
     };
     if direction.is_some() {
@@ -712,13 +646,7 @@ mod tests {
 
     #[test]
     fn builtin_labels_are_element_props() {
-        let cases: [(ElementRef, &[&str]); 5] = [
-            (ElementRef::Text, TEXT_LABELS),
-            (ElementRef::Row, ROW_LABELS),
-            (ElementRef::Column, COLUMN_LABELS),
-            (ElementRef::Box, BOX_LABELS),
-            (ElementRef::Button, BUTTON_LABELS),
-        ];
+        let cases: [(ElementRef, &[&str]); 2] = [(ElementRef::Text, TEXT_LABELS), (ElementRef::Button, BUTTON_LABELS)];
         for (element, labels) in cases {
             let names: Vec<&str> = element_props(element).iter().map(|spec| spec.name).collect();
             for label in labels {

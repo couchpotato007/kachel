@@ -2527,28 +2527,18 @@ impl<'a> Checker<'a> {
                 let ty = match spec.ty {
                     PropTy::Str => Ty::Str,
                     PropTy::Bool => Ty::Bool,
-                    PropTy::Color => Ty::Color,
                     PropTy::Length => Ty::Length,
-                    PropTy::Align => self.align_ty(),
                     PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                 };
                 let fill = match spec.fill {
                     Fill::Required => PropFill::Required,
                     Fill::Optional => PropFill::Optional,
-                    Fill::Color(_) | Fill::Length(_) | Fill::Bool(_) | Fill::Align(_) | Fill::EmptyArray => {
-                        PropFill::Default
-                    }
+                    Fill::Bool(_) | Fill::EmptyArray => PropFill::Default,
                 };
                 (spec.name.to_string(), ty, fill)
             })
             .collect()
-    }
-
-    /// The type `Align` of the prelude (SPEC 10.1).
-    fn align_ty(&self) -> Ty {
-        let en = self.prelude_enum("Align").expect("the prelude declares Align");
-        Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
     }
 
     /// The type `Style` of `kachel/style`: one utility, the item of the `style` property (ADR 0033).

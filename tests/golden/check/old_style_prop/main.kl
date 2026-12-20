@@ -1,0 +1,3 @@
+component Old()
+  Box { padding = 4px, Text { text = "hi" } }
+end
