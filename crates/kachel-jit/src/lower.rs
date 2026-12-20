@@ -27,6 +27,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
+use kachel_rt::subst;
 use kachel_rt::{NativeFn, Part, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, UNBOXED_WORDS};
 use kachel_ir::{builtin_signature, native_type_args, runs_on_words, BinOp, Builtin, Expr, ExprKind, FnId, Function, MonoProgram, Native, RefusalKind, Stmt, StrPart, Ty};
 use std::collections::HashMap;
@@ -155,6 +156,8 @@ struct Unit<'p> {
 /// `cache` has is not compiled again: its code is called by its absolute address (ADR 0044, Part B). The instances
 /// compiled here are added to the cache.
 pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache) -> Result<Product, JitError> {
+    // The layouts of the enums are read from the installed declarations (`leaves`), so they are installed first.
+    kachel_ir::install_enum_defs(&mono.enums);
     if let Some(refused) = &mono.refused {
         let what = match refused.kind {
             RefusalKind::PolymorphicRecursion => {
@@ -302,6 +305,9 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_order", runtime::kachel_jit_order as *const u8);
         builder.symbol("kachel_jit_closure_new", runtime::kachel_jit_closure_new as *const u8);
         builder.symbol("kachel_jit_boxed_new", runtime::kachel_jit_boxed_new as *const u8);
+        builder.symbol("kachel_jit_variant_new", runtime::kachel_jit_variant_new as *const u8);
+        builder.symbol("kachel_jit_equal_words", runtime::kachel_jit_equal_words as *const u8);
+        builder.symbol("kachel_jit_order_words", runtime::kachel_jit_order_words as *const u8);
         let mut module = JITModule::new(builder);
         let ptr = module.target_config().pointer_type();
         let panic_fn = declare_import(&mut module, "kachel_jit_panic", &[ptr, types::I32]);
@@ -746,6 +752,12 @@ pub(crate) fn leaves(ty: &Ty, file: &str, span: &Span) -> Result<Vec<Leaf>, JitE
                 Ok(inline)
             }
         }
+        // An enum is one word: a tag when no variant has a payload, else a pointer to the variant object (ADR 0036). The
+        // layout of the installed program says which (`compile` installs the enums).
+        Ty::Enum { .. } => {
+            let counted = kachel_rt::type_info(unaliased(ty)).layout().ptrs()[0];
+            Ok(vec![Leaf { t: types::I64, counted }])
+        }
         other => match machine_repr(other) {
             Some(Some(t)) => Ok(vec![Leaf { t, counted: counted(other) }]),
             Some(None) => Ok(Vec::new()),
@@ -1089,6 +1101,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::If { cond, then, els } => self.if_(e, cond, then, els),
             ExprKind::Block { stmts, tail } => self.block(&e.span, stmts, tail.as_deref()),
             ExprKind::While { cond, body } => self.while_loop(cond, body),
+            ExprKind::Variant { enum_id, tag, args } => self.variant(e, *enum_id, *tag, args),
             other => Err(self.unsupported(&describe(other), &e.span)),
         }
     }
@@ -1717,6 +1730,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             BinOp::And => return self.logical(true, lhs, rhs),
             BinOp::Or => return self.logical(false, lhs, rhs),
             BinOp::Concat => return self.concat(lhs, rhs),
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge if is_structural(&lhs.ty) => {
+                return self.structural(op, lhs, rhs);
+            }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let t = machine_type(&lhs.ty, &self.file, &e.span)?;
                 if t != Some(types::I64) && t != Some(types::I8) && t != Some(types::F64) {
@@ -1771,6 +1787,52 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             BinOp::Ge => self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, l, r),
             BinOp::Concat | BinOp::And | BinOp::Or => unreachable!("handled above"),
         };
+        Ok(Out::Value(vec![result]))
+    }
+
+    /// A comparison of two tuples, records or enums (ADR 0015 order, `value_ops::eq` and `order` on the words under the
+    /// operand's type). Both operands are owned and released here, as the string comparison does.
+    fn structural(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Result<Out, JitError> {
+        let mark = self.pending.len();
+        let Some(l) = self.values(lhs)? else {
+            return Ok(Out::Diverged);
+        };
+        self.hold(&lhs.ty, &l);
+        let Some(r) = self.values(rhs)? else {
+            self.pending.truncate(mark);
+            return Ok(Out::Diverged);
+        };
+        self.pending.truncate(mark);
+        let info = self.info_of(&lhs.ty);
+        let (left, right) = (self.words_slot(&l), self.words_slot(&r));
+        let ptr = self.unit.ptr;
+        let result = match op {
+            BinOp::Eq | BinOp::Ne => {
+                let id = self.unit.helper("kachel_jit_equal_words", &[ptr, ptr, ptr], Some(types::I8));
+                let equal = self.unit.module.declare_func_in_func(id, self.b.func);
+                let inst = self.b.ins().call(equal, &[info, left, right]);
+                let same = self.b.inst_results(inst)[0];
+                if op == BinOp::Eq {
+                    same
+                } else {
+                    self.b.ins().bxor_imm_u(same, 1)
+                }
+            }
+            _ => {
+                let id = self.unit.helper("kachel_jit_order_words", &[ptr, ptr, ptr], Some(types::I8));
+                let order = self.unit.module.declare_func_in_func(id, self.b.func);
+                let inst = self.b.ins().call(order, &[info, left, right]);
+                let o = self.b.inst_results(inst)[0];
+                match op {
+                    BinOp::Lt => self.b.ins().icmp_imm_s(IntCC::Equal, o, -1),
+                    BinOp::Le => self.b.ins().icmp_imm_s(IntCC::NotEqual, o, 1),
+                    BinOp::Gt => self.b.ins().icmp_imm_s(IntCC::Equal, o, 1),
+                    _ => self.b.ins().icmp_imm_s(IntCC::NotEqual, o, -1),
+                }
+            }
+        };
+        self.release_values(&lhs.ty, &l);
+        self.release_values(&rhs.ty, &r);
         Ok(Out::Value(vec![result]))
     }
 
@@ -2221,6 +2283,62 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         Ok(Out::Value(words))
     }
 
+    /// A variant of enum `index` (an index into `MonoProgram::enums`), with its payload in order. A fieldless enum is its
+    /// tag; otherwise the payload's words move into a new variant object (ADR 0036, "Heap objects").
+    fn variant(&mut self, e: &Expr, index: usize, tag: usize, args: &[Expr]) -> Result<Out, JitError> {
+        if !self.unit.mono.enums[index].variants.iter().any(|(_, payload)| !payload.is_empty()) {
+            return Ok(Out::Value(vec![self.b.ins().iconst(types::I64, tag as i64)]));
+        }
+        let Ty::Enum { args: ty_args, .. } = unaliased(&e.ty) else {
+            unreachable!("sema types a variant as its enum")
+        };
+        let payload = self.variant_payload(index, ty_args, tag);
+        let mark = self.pending.len();
+        let mut parts = Vec::with_capacity(args.len());
+        for arg in args {
+            match self.expr(arg)? {
+                Out::Value(words) => {
+                    self.hold(&arg.ty, &words);
+                    parts.push(words);
+                }
+                Out::Unit => parts.push(Vec::new()),
+                Out::Diverged => {
+                    self.pending.truncate(mark);
+                    return Ok(Out::Diverged);
+                }
+            }
+        }
+        self.pending.truncate(mark);
+        let mut site_parts: Vec<Part> = Vec::with_capacity(payload.len());
+        for ty in &payload {
+            let flags = leaves(ty, &self.file, &e.span)?.iter().map(|l| l.counted).collect();
+            site_parts.push((ty.clone(), flags));
+        }
+        let flat: Vec<Value> = parts.into_iter().flatten().collect();
+        let site = self.unit.tables.variants.len() as u32;
+        self.unit.tables.variants.push((tag as u64, site_parts));
+        let words = self.words_slot(&flat);
+        let ptr = self.unit.ptr;
+        let site_id = self.b.ins().iconst(types::I32, i64::from(site));
+        let id = self.unit.helper("kachel_jit_variant_new", &[ptr, types::I32, ptr], Some(types::I64));
+        let make = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(make, &[self.ctx, site_id, words]);
+        Ok(Out::Value(vec![self.b.inst_results(inst)[0]]))
+    }
+
+    /// The payload types of variant `tag` of enum `index` at the type arguments `args` (concrete): the enum's payload types
+    /// with its parameters replaced (the instance's substitution, ADR 0044).
+    fn variant_payload(&self, index: usize, args: &[Ty], tag: usize) -> Vec<Ty> {
+        let def = &self.unit.mono.enums[index];
+        let s: subst::Subst = def.params.iter().copied().zip(args.iter().cloned()).collect();
+        def.variants[tag].1.iter().map(|t| subst::close(t, &s)).collect()
+    }
+
+    /// The index in `MonoProgram::enums` of the enum with global id `id` (a `Ty::Enum` names its enum by the id).
+    fn enum_index(&self, id: usize) -> usize {
+        self.unit.mono.enums.iter().position(|d| d.id == id).expect("sema checks that an enum type is declared")
+    }
+
     /// A record literal: its fields are evaluated in source order, and the aggregate takes them in label order.
     fn record(&mut self, e: &Expr, fields: &[(Rc<str>, Expr)]) -> Result<Out, JitError> {
         let mark = self.pending.len();
@@ -2405,6 +2523,11 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
 
         self.b.switch_to_block(cont);
     }
+}
+
+/// Whether a comparison of values of `ty` is structural (a tuple, a record or an enum), not a machine comparison.
+fn is_structural(ty: &Ty) -> bool {
+    matches!(unaliased(ty), Ty::Tuple(_) | Ty::Record(_, None) | Ty::Enum { .. })
 }
 
 /// The type behind any aliases.

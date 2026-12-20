@@ -49,6 +49,8 @@ pub(crate) struct Tables {
     /// The type arguments of each native call site (`kachel_ir::native_type_args`), one boxed slice per site. The boxes
     /// do not move, so the code can embed their addresses.
     pub type_args: Vec<Box<[&'static TypeInfo]>>,
+    /// The tag and the payload parts of each variant object (`kachel_jit_variant_new`), one per variant expression.
+    pub variants: Vec<(u64, Vec<kachel_rt::Part>)>,
     /// The string objects of the literals, one reference each, owned by the tables: a read of a literal retains it, and
     /// dropping the tables releases the objects (see `Drop for Tables`).
     pub literals: Vec<u64>,
@@ -310,6 +312,40 @@ pub(crate) extern "C" fn kachel_jit_order(info: *const TypeInfo, a: u64, b: u64)
     // SAFETY: as in `kachel_jit_equal`.
     let info = unsafe { &*info };
     match value_ops::order(info.ty(), &[a], &[b]) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
+/// Makes the variant object of site `site` from its `words`: the code moved their references into the object, so none is
+/// retained here. Returns the object, owned by the caller.
+pub(crate) extern "C" fn kachel_jit_variant_new(ctx: *mut u8, site: u32, words: *const u64) -> u64 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let (tag, parts) = ctx.tables.variants[site as usize].clone();
+    let count: usize = parts.iter().map(|part| part.1.len()).sum();
+    // SAFETY: the code stored the site's words in a stack slot for this call.
+    let words = unsafe { words_of(words, count) };
+    kachel_rt::variant_new(parts, tag, words)
+}
+
+/// `==` of two values of the type `info` whose words are at `a` and `b` (both borrowed): 1 when equal, else 0.
+pub(crate) extern "C" fn kachel_jit_equal_words(info: *const TypeInfo, a: *const u64, b: *const u64) -> i8 {
+    // SAFETY: `info` is an interned type of the run; the words are stored in stack slots of the caller for this call.
+    let info = unsafe { &*info };
+    let n = info.layout().words();
+    let (a, b) = unsafe { (words_of(a, n), words_of(b, n)) };
+    i8::from(value_ops::eq(info.ty(), a, b))
+}
+
+/// The order of two values of the type `info` whose words are at `a` and `b` (both borrowed): -1, 0 or 1.
+pub(crate) extern "C" fn kachel_jit_order_words(info: *const TypeInfo, a: *const u64, b: *const u64) -> i8 {
+    // SAFETY: as in `kachel_jit_equal_words`.
+    let info = unsafe { &*info };
+    let n = info.layout().words();
+    let (a, b) = unsafe { (words_of(a, n), words_of(b, n)) };
+    match value_ops::order(info.ty(), a, b) {
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,
         std::cmp::Ordering::Greater => 1,

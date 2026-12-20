@@ -8,7 +8,7 @@
 //! interpreter does, `kachel_rt::subst`). A lambda is an instance of its creating instance's substitution. A variable
 //! that no match binds is `unit`, as in the interpreter.
 
-use crate::{Arm, Child, Expr, ExprKind, FnId, Function, Native, Program, Stmt, StrPart, Ty};
+use crate::{Arm, Child, EnumDef, Expr, ExprKind, FnId, Function, Native, Program, Stmt, StrPart, Ty};
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use std::collections::{BTreeSet, HashMap};
@@ -66,6 +66,8 @@ pub struct MonoProgram {
     pub components: Vec<(String, usize)>,
     /// The top-level lets that are sources (ADR 0027): a read of the global is a read of the source.
     pub sources: Vec<(usize, Native)>,
+    /// The enums of the program, as `Program::enums` (a variant expression names one by its index here).
+    pub enums: Vec<EnumDef>,
     /// Set when the program has a polymorphic recursion that grows its types (see `Refused`). Its instances are not
     /// complete: a compiler must not use the program.
     pub refused: Option<Refused>,
@@ -118,6 +120,7 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         entries,
         components,
         sources: program.sources.clone(),
+        enums: program.enums.clone(),
         refused: mono.refused,
     }
 }

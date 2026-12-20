@@ -6,16 +6,13 @@ run/array_value_let
 run/array_words
 run/assert_fail
 run/assert_json
-run/async_prelude
 run/builtins_sort_min_max
 run/compare_structural
 run/conversions
-run/enum_first_class
 run/enum_generic_tree
 run/enum_qualified_pkg
 run/enum_shape
 run/field_assign
-run/float_equality
 run/for_full_range
 run/for_loops
 run/for_map_order
@@ -48,10 +45,8 @@ run/proc_spawn_basic
 run/proc_spawn_options
 run/re_basic
 run/re_captures
-run/recursive_eq
 run/sample_shell
 run/show_collections
-run/show_nested
 run/std_array
 run/std_array_slice_json
 run/std_map

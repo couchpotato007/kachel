@@ -75,6 +75,8 @@ pub struct Compiled {
     plus_one: bool,
     /// The words of the globals that hold reference-counted objects: the run releases them when it ends.
     counted_globals: Vec<usize>,
+    /// The enums of the program, installed on the thread that runs the code (the runtime's layouts need them there).
+    enums: Vec<kachel_ir::EnumDef>,
 }
 
 /// The compiled code that outlives one compilation (ADR 0044, Part B): the code of each instance by its key, the tables
@@ -110,6 +112,7 @@ impl Compiled {
             inits: product.inits,
             shims: product.shims,
             plus_one: std::env::var("KACHEL_JIT_FAULT").is_ok_and(|fault| fault == "print_plus_one"),
+            enums: mono.enums.clone(),
         })
     }
 
@@ -127,6 +130,7 @@ impl Compiled {
 
     /// `run`, on the thread that calls it.
     fn run_here(&self, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
+        kachel_ir::install_enum_defs(&self.enums);
         let mut globals = vec![0i64; self.global_words];
         let tables = self.tables.borrow();
         let mut ctx = JitCtx {

@@ -10,7 +10,7 @@ use kachel_sema::Ty;
 
 use crate::interp::{ElementValue, Region};
 use crate::signal::NodeId;
-use crate::{Builtin, Program};
+use crate::{Builtin, EnumDef, Program};
 
 /// A built-in used as a value is a closure whose function id is this base plus the built-in's index in `Builtin::ALL`:
 /// function ids of the program are far below it.
@@ -83,17 +83,21 @@ pub fn has_hole(ty: &Ty) -> bool {
 
 /// Installs the enums of `program` for the runtime of this thread: the layouts and `show` of `kachel-rt` need them.
 pub fn install(program: &Program) {
-    let enums: Vec<rt::EnumDecl> = program
-        .enums
+    install_enum_defs(&program.enums);
+}
+
+/// Installs the enum declarations `enums` for the runtime of this thread (see `install`). The JIT installs the enums of
+/// its mono program this way, on the thread that compiles and on the one that runs the code.
+pub fn install_enum_defs(enums: &[EnumDef]) {
+    let decls: Vec<rt::EnumDecl> = enums
         .iter()
         .map(|e| rt::EnumDecl {
             id: e.id,
             variants: e.variants.iter().map(|(name, payload)| (name.clone(), payload.len())).collect(),
         })
         .collect();
-    rt::install_enums(&enums);
-    let types: Vec<rt::EnumTypes> = program
-        .enums
+    rt::install_enums(&decls);
+    let types: Vec<rt::EnumTypes> = enums
         .iter()
         .map(|e| rt::EnumTypes {
             id: e.id,
@@ -102,7 +106,7 @@ pub fn install(program: &Program) {
         })
         .collect();
     rt::install_enum_types(&types);
-    if let Some(option) = program.enums.iter().find(|d| d.prelude && d.name == "Option") {
+    if let Some(option) = enums.iter().find(|d| d.prelude && d.name == "Option") {
         rt::install_option(option.id);
     }
 }
