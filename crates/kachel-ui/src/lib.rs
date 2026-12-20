@@ -133,7 +133,7 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
             radius: length_prop(props, "radius"),
             size: length_prop(props, "size"),
         },
-        ElementKind::Component(_) => unreachable!("a component is built by its instance"),
+        ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => unreachable!("a component is built by its instance"),
     }
 }
 
@@ -504,10 +504,12 @@ pub struct Options {
 /// Renders `component` with the props given (`None` for a prop left out, which takes its default) and the `states` set
 /// in order, on a surface of `width` x `height` logical pixels, with `options`. The runtime is built by `runtime` from the
 /// program, so that the caller chooses the evaluator and its output (ADR 0049). A panic of the program's own initialisation
-/// is returned as it is; a panic inside a component is reported in `Rendered::panics`.
+/// is returned as it is; a panic inside a component is reported in `Rendered::panics`. `instance` is the instance of
+/// `component` of a monomorphized program (70-D), `None` on the interpreter.
 pub fn render<'a>(
     program: &'a Program,
     component: &Component,
+    instance: Option<usize>,
     given: Vec<(Rc<str>, Option<Owned>)>,
     states: &[StateInput],
     (width, height): (u32, u32),
@@ -517,7 +519,7 @@ pub fn render<'a>(
     let Options { scale, background, run } = options;
     let mut runtime = runtime(program).map_err(RenderError::Panic)?;
     let mut tree = Tree::new(&mut runtime, program);
-    tree.build_root(component, given);
+    tree.build_root_as(component, instance, given);
     for input in states {
         tree.set_state(&input.path, &input.name, &input.json).map_err(RenderError::State)?;
     }

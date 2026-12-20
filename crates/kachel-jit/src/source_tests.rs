@@ -3,8 +3,8 @@
 //! arrays, and a panic in a loop body. Each run must leave no object alive that it did not find (plain reference
 //! counting, ADR 0043). The expected output is what the interpreter prints for the same program.
 
-use crate::{on_program_stack, Compiled};
-use kachel_ir::{lower, monomorphize, Panic};
+use crate::{on_program_stack, Compiled, JitError};
+use kachel_ir::{lower, monomorphize, Panic, Ty};
 use kachel_rt::live_objects;
 use kachel_sema::{analyze, Arg};
 
@@ -289,4 +289,28 @@ end
         run_source("json_loop", source).expect("no panic"),
         "16\n4\nOk({id = 7, note = None, tags = [\"z\"]})\nErr(\"$.id: expected int, got string\")\n"
     );
+}
+
+#[test]
+fn an_instance_with_an_open_type_variable_is_refused_and_never_compiled_as_unit() {
+    // Monomorphization closes the variables of an instance to `unit` (the interpreter's rule), so an open variable can
+    // only reach the JIT from a broken mono program: the JIT refuses it (E0017) and does not compile it as `unit` (70-D).
+    let source = "pub fn main()\n  print(1)\nend\n";
+    let dir = std::env::temp_dir().join(format!("kachel-jit-open-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let path = dir.join("main.kl");
+    std::fs::write(&path, source).expect("the program can be written");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path }]).expect("the program can be read");
+    assert!(analysis.diagnostics.is_empty(), "the program has diagnostics");
+    let program = lower(&analysis);
+    let main = program.main.expect("the program has a main");
+    let mut mono = monomorphize(&program, &[main]);
+    let _ = std::fs::remove_dir_all(&dir);
+    let instance = mono.entry(main).expect("main has an instance");
+    mono.instances[instance].func.body.ty = Ty::Var(9);
+    match Compiled::compile(&mono) {
+        Err(JitError::Unsupported { what, .. }) => assert_eq!(what, "an unresolved type in main", "the refusal names the function"),
+        Ok(_) => panic!("the JIT compiled an open type variable"),
+        Err(other) => panic!("the JIT must refuse an open type variable, got {other:?}"),
+    }
 }

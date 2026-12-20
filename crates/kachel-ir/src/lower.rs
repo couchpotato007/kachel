@@ -76,6 +76,7 @@ pub fn lower(analysis: &Analysis) -> Program {
                             });
                             table.push((label(&prop.name.name), default));
                         }
+                        let prop_tys = prop_types(f.body.stmts.first(), &pkg.model.types);
                         program.components.push(Component {
                             name: f.name.name.clone(),
                             function: g,
@@ -84,6 +85,11 @@ pub fn lower(analysis: &Analysis) -> Program {
                                 .map(|(name, default)| Prop {
                                     name: name.clone(),
                                     default: default.as_ref().map(|(function, _)| *function),
+                                    ty: prop_tys
+                                        .iter()
+                                        .find(|(label, _)| label == name)
+                                        .map(|(_, ty)| ty.clone())
+                                        .expect("a prop of a component is bound by its body's first let"),
                                 })
                                 .collect(),
                             schema: pkg.model.components.get(&g).cloned(),
@@ -1590,6 +1596,25 @@ fn props_signal_ty(ty: &Ty) -> Ty {
         Ty::Record(fields, rest) => Ty::Record(fields.iter().map(|(label, _)| (label.clone(), Ty::Signal)).collect(), *rest),
         other => other.clone(),
     }
+}
+
+/// The type of each prop of a component, as its body binds it: the body's first `let` is the record of the props (SPEC 10.2),
+/// and each field's binding has the type sema gave it, with the component's type variables (70-D).
+fn prop_types(first: Option<&AStmt>, types: &[Ty]) -> Vec<(Rc<str>, Ty)> {
+    let Some(AStmt::Let {
+        pattern: Pattern::Record { fields, .. },
+        ..
+    }) = first
+    else {
+        return Vec::new();
+    };
+    fields
+        .iter()
+        .filter_map(|field| match &field.pattern {
+            Pattern::Bind { id, .. } => Some((label(&field.name.name), types[id.0 as usize].clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The bindings of the fields of a record pattern: the props of a component (SPEC 10.2).

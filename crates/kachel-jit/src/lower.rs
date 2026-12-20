@@ -53,6 +53,8 @@ pub(crate) struct Product {
     pub inits: Vec<(usize, *const u8)>,
     /// The entry point of each given entry, by the function of the program (the initializers are not in it).
     pub shims: HashMap<FnId, Entry>,
+    /// The entry point of each component instance of the mono program (`MonoProgram::component_instances`), by instance.
+    pub instance_shims: HashMap<usize, Entry>,
     /// The Kachel name and the Cranelift IR text of each compiled function, in the order they were compiled (shims excluded).
     pub clif: Vec<(String, String)>,
     /// The functions and lambdas compiled here (not the cached ones).
@@ -197,6 +199,7 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -
         .iter()
         .map(|(_, f)| *f)
         .chain(mono.entries.iter().map(|(_, f)| *f))
+        .chain(mono.component_instances.iter().copied())
         .collect();
 
     // The tables are taken out of the cache while this compilation runs, and put back whatever happens: the code in
@@ -206,12 +209,13 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -
     unit.global_base = globals.base.clone();
     let outcome = unit.lower_roots(&roots);
     *cache.tables.borrow_mut() = std::mem::take(&mut unit.tables);
-    let (inits, shims, compiled) = outcome?;
+    let (inits, shims, instance_shims, compiled) = outcome?;
     cache.code.extend(compiled);
     Ok(Product {
         module: unit.module,
         inits,
         shims,
+        instance_shims,
         clif: unit.clif,
         compiled_instances: unit.compiled_count,
         globals,
@@ -251,7 +255,7 @@ impl<'p> Unit<'p> {
     fn lower_roots(
         &mut self,
         roots: &[FnId],
-    ) -> Result<(Vec<(usize, *const u8)>, HashMap<FnId, Entry>, Vec<(u64, CachedFn)>), JitError> {
+    ) -> Result<(Vec<(usize, *const u8)>, HashMap<FnId, Entry>, HashMap<usize, Entry>, Vec<(u64, CachedFn)>), JitError> {
         for &root in roots {
             self.declare_root(root)?;
         }
@@ -273,14 +277,13 @@ impl<'p> Unit<'p> {
             .collect();
         let mut shims = HashMap::new();
         for (f, i) in &mono.entries {
-            let function = &mono.instances[*i].func;
-            let (file, span) = (&function.file, &function.body.span);
-            let (params, _) = fn_type(&function.ty, file, span)?;
-            let arg_words = params.iter().map(|param| leaves(param, file, span).map(|l| l.len())).sum::<Result<usize, JitError>>()?;
-            let ret = function.body.ty.clone();
-            let ret_words = leaves(&ret, file, span)?.len();
             let shim = self.module.get_finalized_function(shim_ids[i]);
-            shims.insert(*f, Entry { shim, arg_words, ret_words, ret });
+            shims.insert(*f, self.entry_of(*i, shim)?);
+        }
+        let mut instance_shims = HashMap::new();
+        for &i in &mono.component_instances {
+            let shim = self.module.get_finalized_function(shim_ids[&i]);
+            instance_shims.insert(i, self.entry_of(i, shim)?);
         }
         let compiled = self
             .compiled
@@ -293,7 +296,18 @@ impl<'p> Unit<'p> {
                 (self.keys[c.fid], code)
             })
             .collect();
-        Ok((inits, shims, compiled))
+        Ok((inits, shims, instance_shims, compiled))
+    }
+
+    /// The entry of instance `instance` whose shim is `shim`: the words of its parameters and of its value.
+    fn entry_of(&self, instance: usize, shim: *const u8) -> Result<Entry, JitError> {
+        let function = &self.mono.instances[instance].func;
+        let (file, span) = (&function.file, &function.body.span);
+        let (params, _) = fn_type(&function.ty, file, span)?;
+        let arg_words = params.iter().map(|param| leaves(param, file, span).map(|l| l.len())).sum::<Result<usize, JitError>>()?;
+        let ret = function.body.ty.clone();
+        let ret_words = leaves(&ret, file, span)?.len();
+        Ok(Entry { shim, arg_words, ret_words, ret })
     }
 
     fn new(mono: &'p MonoProgram, keys: Vec<u64>, cached: HashMap<u64, CachedFn>, tables: Tables, session: bool) -> Unit<'p> {
@@ -405,6 +419,11 @@ impl<'p> Unit<'p> {
     }
 
     fn declare(&mut self, fid: FnId, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<FuncId, JitError> {
+        // Monomorphization closes every instance; an open variable left here is a broken program, and it is refused, never
+        // compiled as `unit` (70-D).
+        if params.iter().any(kachel_rt::subst::has_var) || kachel_rt::subst::has_var(ret) {
+            return Err(unsupported(format!("an unresolved type in {}", self.mono.instances[fid].func.name), file, span));
+        }
         let signature = self.signature(params, ret, file, span)?;
         let name = format!("kachel_{fid}_{}", self.mono.instances[fid].func.name);
         let id = self

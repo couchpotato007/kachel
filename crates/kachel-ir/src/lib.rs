@@ -90,11 +90,14 @@ pub struct Component {
     pub schema: Option<JsonSchema>,
 }
 
-/// One prop of a component: its name and, if it is optional, the function that computes its default (no parameters).
+/// One prop of a component: its name, if it is optional the function that computes its default (no parameters), and its
+/// type as the component's body sees it. The function's props record holds the signal of each prop (ADR 0036), so this
+/// type is the only place a generic prop's variables show (70-D): mono matches them against the use site's prop.
 #[derive(Debug, Clone)]
 pub struct Prop {
     pub name: Rc<str>,
     pub default: Option<FnId>,
+    pub ty: Ty,
 }
 
 /// What an element builds (SPEC 10.1): a built-in, or a component by its function.
@@ -106,6 +109,9 @@ pub enum ElementKind {
     Box,
     Button,
     Component(FnId),
+    /// A component element of a monomorphized program (70-D): the instance (`MonoProgram::instances`) that the use site's
+    /// props select, with the component's function. The interpreter's IR never has one; the session calls the instance.
+    ComponentInstance { function: FnId, instance: usize },
 }
 
 /// One child of an element, in order (SPEC 10.1). Control flow is a reactive region (SPEC 10.2): the interpreter gives a

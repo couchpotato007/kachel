@@ -319,6 +319,9 @@ pub trait Evaluator: ServiceHost {
     fn run_initializers(&mut self) -> Result<(), Panic>;
     /// Calls function `func` with `args` (the words of its parameters).
     fn call_function(&mut self, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic>;
+    /// Calls the component instance `instance` (a monomorphized program's, `ElementKind::ComponentInstance`) with `args`.
+    /// The interpreter has no instances: its components are called by function (`call_function`).
+    fn call_instance(&mut self, instance: usize, args: Vec<Owned>) -> Result<Owned, Panic>;
     /// The program function of a function value (a closure object or a function of the program), `None` for a built-in.
     /// The interpreter reads it from the closure object; the JIT keeps its own function words (ADR 0049).
     fn function_of(&self, f: &Owned) -> Option<FnId> {
@@ -358,6 +361,10 @@ impl<'a> Evaluator for Machine<'a> {
 
     fn call_function(&mut self, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic> {
         Machine::call(self, func, args, None).map_err(into_panic)
+    }
+
+    fn call_instance(&mut self, instance: usize, _args: Vec<Owned>) -> Result<Owned, Panic> {
+        unreachable!("the interpreter has no component instance {instance}: its program is not monomorphized")
     }
 }
 
@@ -407,6 +414,18 @@ impl<'a> Session<'a> {
         // The arguments are words: a props record keeps the signal of each prop in its fields (ADR 0036, G6).
         let saved = std::mem::replace(&mut self.evaluator.state_mut().owner, owner);
         let result = self.evaluator.call_function(func, args);
+        self.evaluator.state_mut().owner = saved;
+        result
+    }
+
+    /// Calls the body of component `function` as a computation of `owner`: its instance `instance` when the program is
+    /// monomorphized (70-D), else the function.
+    pub fn call_component(&mut self, owner: usize, function: FnId, instance: Option<usize>, args: Vec<Owned>) -> Result<Owned, Panic> {
+        let Some(instance) = instance else {
+            return self.call(owner, function, args);
+        };
+        let saved = std::mem::replace(&mut self.evaluator.state_mut().owner, owner);
+        let result = self.evaluator.call_instance(instance, args);
         self.evaluator.state_mut().owner = saved;
         result
     }

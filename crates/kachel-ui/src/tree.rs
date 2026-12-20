@@ -180,11 +180,17 @@ impl<'s, 'a> Tree<'s, 'a> {
 
     /// Builds the tree of the root component, with the props given (`None` for a prop left out, which takes its default).
     pub fn build_root(&mut self, component: &Component, given: Vec<(Rc<str>, Option<Owned>)>) {
+        self.build_root_as(component, None, given);
+    }
+
+    /// `build_root` for the component instance `instance` of a monomorphized program (70-D), or for the component's function
+    /// when `None` (the interpreter, and a component without type variables).
+    pub fn build_root_as(&mut self, component: &Component, instance: Option<usize>, given: Vec<(Rc<str>, Option<Owned>)>) {
         let sources = given
             .into_iter()
             .filter_map(|(name, value)| value.map(|v| (name, Source::Given(v))))
             .collect();
-        self.root = self.instance(component, sources, usize::MAX);
+        self.root = self.instance(component, instance, sources, usize::MAX);
         self.settle();
     }
 
@@ -288,8 +294,9 @@ impl<'s, 'a> Tree<'s, 'a> {
     // ----- building ---------------------------------------------------------------------------------------------
 
     /// The instance of `component` with the props of `sources`. Its body runs here, once. A panic while its props or its
-    /// body are computed replaces the instance with an error node (ADR 0023).
-    fn instance(&mut self, component: &Component, sources: Vec<(Rc<str>, Source)>, surface: usize) -> Idx {
+    /// body are computed replaces the instance with an error node (ADR 0023). `instance` is the component instance the
+    /// session calls (70-D), `None` for the component's function.
+    fn instance(&mut self, component: &Component, instance: Option<usize>, sources: Vec<(Rc<str>, Source)>, surface: usize) -> Idx {
         let scope = self.scopes.len();
         self.scopes.push(ScopeData {
             component: component.name.to_string(),
@@ -302,7 +309,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             surface,
         });
         let mark = self.session().made_mark();
-        match self.body(component, sources, scope) {
+        match self.body(component, instance, sources, scope) {
             Ok(root) => {
                 let mut claimed = Vec::new();
                 self.owned_by(root, &mut claimed);
@@ -337,7 +344,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// The body of an instance: its props become cells, then the body runs. Returns the root of its tree.
-    fn body(&mut self, component: &Component, mut sources: Vec<(Rc<str>, Source)>, scope: usize) -> Result<Idx, Panic> {
+    fn body(&mut self, component: &Component, instance: Option<usize>, mut sources: Vec<(Rc<str>, Source)>, scope: usize) -> Result<Idx, Panic> {
         let mut record = Vec::with_capacity(component.props.len());
         let mut props = Vec::with_capacity(component.props.len());
         for prop in &component.props {
@@ -370,7 +377,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         }
         self.scopes[scope].props = props;
         let arg = owned_record(record);
-        let body = self.session().call(scope, component.function, vec![arg])?;
+        let body = self.session().call_component(scope, component.function, instance, vec![arg])?;
         self.child(&body, scope)
     }
 
@@ -383,7 +390,12 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     fn element(&mut self, element: &ElementValue, scope: usize) -> Result<Idx, Panic> {
-        if let ElementKind::Component(function) = element.kind {
+        let used = match element.kind {
+            ElementKind::Component(function) => Some((function, None)),
+            ElementKind::ComponentInstance { function, instance } => Some((function, Some(instance))),
+            _ => None,
+        };
+        if let Some((function, instance)) = used {
             let program = self.program;
             let def = program
                 .components
@@ -397,7 +409,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 self.session().peek(id)?;
                 sources.push((label.clone(), Source::Binding { id, owner: scope }));
             }
-            return Ok(self.instance(def, sources, self.scopes[scope].surface));
+            return Ok(self.instance(def, instance, sources, self.scopes[scope].surface));
         }
         let mut props = Vec::with_capacity(element.props.len());
         for (label, value) in &element.props {
@@ -884,7 +896,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             Err(panic) => {
                 self.panics.push(panic.clone());
                 let component = match element.kind {
-                    ElementKind::Component(function) => self
+                    ElementKind::Component(function) | ElementKind::ComponentInstance { function, .. } => self
                         .program
                         .components
                         .iter()

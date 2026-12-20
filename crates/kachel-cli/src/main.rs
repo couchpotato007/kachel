@@ -1190,8 +1190,22 @@ fn render_run(analysis: Analysis, request: RenderRequest, backend: Backend, json
         return ExitCode::from(1);
     }
     let mut compiled = None;
+    let mut instance = None;
     if backend != Backend::Interp {
         let mono = kachel_ir::monomorphize(&program, &component_entries(&program));
+        // The JIT calls the component by its instance (70-D). A generic component has none until a use site makes one.
+        let root = component_of(&analysis, &program, &request).unwrap_or_else(|_| unreachable!("prepare checked the component"));
+        match mono.entry(root.function) {
+            Some(found) => instance = Some(found),
+            None => {
+                let what = format!("a render of the generic component `{}`, which has no use site", root.name);
+                let span = kachel_diag::span_of("", 0..0);
+                let error = kachel_jit::JitError::Unsupported { what, file: request.path.clone(), span };
+                report.diagnostics.push(jit_unsupported(error));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+        }
         match kachel_jit::Compiled::compile_session(&mono) {
             Ok(code) => compiled = Some(code),
             Err(unsupported) => {
@@ -1202,11 +1216,11 @@ fn render_run(analysis: Analysis, request: RenderRequest, backend: Backend, json
         }
     }
     match backend {
-        Backend::Interp => finish(attempt(&analysis, &program, &request, None), &request, json, report),
-        Backend::Jit => finish(attempt(&analysis, &program, &request, compiled), &request, json, report),
+        Backend::Interp => finish(attempt(&analysis, &program, &request, None, None), &request, json, report),
+        Backend::Jit => finish(attempt(&analysis, &program, &request, compiled, instance), &request, json, report),
         Backend::Both => {
-            let interp = attempt(&analysis, &program, &request, None);
-            let jit = attempt(&analysis, &program, &request, compiled);
+            let interp = attempt(&analysis, &program, &request, None, None);
+            let jit = attempt(&analysis, &program, &request, compiled, instance);
             let (shown_interp, shown_jit) = (shown(&interp, json), shown(&jit, json));
             match render_difference(&shown_interp, &shown_jit) {
                 None => finish(interp, &request, json, report),
@@ -1241,10 +1255,17 @@ struct Attempt {
     outcome: RenderOutcome,
 }
 
-/// Renders once: on the interpreter when `compiled` is `None`, otherwise on the JIT with the compiled program.
-fn attempt(analysis: &Analysis, program: &Program, request: &RenderRequest, compiled: Option<kachel_jit::Compiled>) -> Attempt {
+/// Renders once: on the interpreter when `compiled` is `None`, otherwise on the JIT with the compiled program and the
+/// instance of the component (`instance`).
+fn attempt(
+    analysis: &Analysis,
+    program: &Program,
+    request: &RenderRequest,
+    compiled: Option<kachel_jit::Compiled>,
+    instance: Option<usize>,
+) -> Attempt {
     let mut output = Vec::new();
-    let outcome = render_once(analysis, program, request, compiled, &mut output);
+    let outcome = render_once(analysis, program, request, compiled, instance, &mut output);
     Attempt { output, outcome }
 }
 
@@ -1253,6 +1274,7 @@ fn render_once(
     program: &Program,
     request: &RenderRequest,
     compiled: Option<kachel_jit::Compiled>,
+    instance: Option<usize>,
     output: &mut Vec<u8>,
 ) -> RenderOutcome {
     let component = match component_of(analysis, program, request) {
@@ -1274,10 +1296,10 @@ fn render_once(
     };
     let (clock, niri) = (fakes.clock, fakes.niri);
     let rendered = match compiled {
-        None => kachel_ui::render(program, component, given, &request.states, request.size, options, move |program| {
+        None => kachel_ui::render(program, component, instance, given, &request.states, request.size, options, move |program| {
             Runtime::with_niri(program, output, clock, niri)
         }),
-        Some(compiled) => kachel_ui::render(program, component, given, &request.states, request.size, options, move |program| {
+        Some(compiled) => kachel_ui::render(program, component, instance, given, &request.states, request.size, options, move |program| {
             Runtime::with_evaluator(program, clock, niri, move |state| Box::new(kachel_jit::JitEvaluator::new(compiled, program, output, state)))
         }),
     };

@@ -1,0 +1,13 @@
+-- A prop without a type annotation is generic (SPEC 6.2): each use site gives its type (ADR 0044). `Show` only
+-- interpolates its prop, so its instance is made by the site, not by the component alone (70-D).
+component Show({v})
+  Text { text = "value {v}" }
+end
+
+component Pair()
+  Column {
+    Show { v = 1 },
+    Show { v = "two" },
+    Show { v = true },
+  }
+end

@@ -74,6 +74,8 @@ pub struct Compiled {
     inits: Vec<(usize, *const u8)>,
     /// The entry point of each entry given to `compile`, by function.
     shims: HashMap<FnId, Entry>,
+    /// The entry point of each component instance of the program, by instance (`MonoProgram::component_instances`).
+    instance_shims: HashMap<usize, Entry>,
     /// The test-only fault switch of `KACHEL_JIT_FAULT=print_plus_one` (see `runtime::JitCtx::plus_one`), read at compile time.
     plus_one: bool,
     /// The words of the globals that hold reference-counted objects: the run releases them when it ends.
@@ -136,6 +138,7 @@ impl Compiled {
             global_base: product.globals.base,
             inits: product.inits,
             shims: product.shims,
+            instance_shims: product.instance_shims,
             plus_one: std::env::var("KACHEL_JIT_FAULT").is_ok_and(|fault| fault == "print_plus_one"),
             enums: mono.enums.clone(),
             functions: closure_functions(mono),
@@ -171,6 +174,11 @@ impl Compiled {
     /// The entry point of `func`, one of the entries given to `compile`.
     fn entry(&self, func: FnId) -> &Entry {
         self.shims.get(&func).expect("the function was given to compile as an entry")
+    }
+
+    /// The entry point of component instance `instance` of the program (see `instance_shims`).
+    fn instance_entry(&self, instance: usize) -> &Entry {
+        self.instance_shims.get(&instance).expect("the instance is a component instance of the program")
     }
 
     /// Runs the initializers in order, each into its global (a global whose initializer did not run holds 0). The first
@@ -348,6 +356,13 @@ impl<'a> Evaluator for JitEvaluator<'a> {
 
     fn call_function(&mut self, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic> {
         let entry = self.compiled.entry(func).clone();
+        let words = words_of(&args);
+        let result = self.with_code(|compiled, ctx, _| compiled.call_entry(ctx, &entry, &words))?;
+        Ok(Owned::new(result, kachel_rt::type_info(&entry.ret)))
+    }
+
+    fn call_instance(&mut self, instance: usize, args: Vec<Owned>) -> Result<Owned, Panic> {
+        let entry = self.compiled.instance_entry(instance).clone();
         let words = words_of(&args);
         let result = self.with_code(|compiled, ctx, _| compiled.call_entry(ctx, &entry, &words))?;
         Ok(Owned::new(result, kachel_rt::type_info(&entry.ret)))

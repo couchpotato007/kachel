@@ -8,7 +8,8 @@
 //! interpreter does, `kachel_rt::subst`). A lambda is an instance of its creating instance's substitution. A variable
 //! that no match binds is `unit`, as in the interpreter.
 
-use crate::{Arm, Child, EnumDef, Expr, ExprKind, FnId, Function, Native, Program, Stmt, StrPart, Ty};
+use crate::{Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, Native, Program, Stmt, StrPart, Ty};
+use std::rc::Rc;
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use std::collections::{BTreeSet, HashMap};
@@ -62,8 +63,12 @@ pub struct MonoProgram {
     pub inits: Vec<(usize, usize)>,
     /// The entries given to `monomorphize`, in order: (function, instance). An entry has no parameters.
     pub entries: Vec<(FnId, usize)>,
-    /// The components of the program: (name, instance of the component's function).
+    /// The components of the program without type variables: (name, instance of the component's function). A generic
+    /// component has no entry here (70-D): its instances are the use sites' (`component_instances`).
     pub components: Vec<(String, usize)>,
+    /// Every instance of a component's function: the ones the use sites make (`ElementKind::ComponentInstance`) and the
+    /// ones of `components`, in the order they were made. A session calls these by instance.
+    pub component_instances: Vec<usize>,
     /// The top-level lets that are sources (ADR 0027): a read of the global is a read of the source.
     pub sources: Vec<(usize, Native)>,
     /// The enums of the program, as `Program::enums` (a variant expression names one by its index here).
@@ -106,22 +111,46 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         .filter(|(global, _)| program.source_of(*global).is_none())
         .map(|(global, function)| (*global, root(&mut mono, *function)))
         .collect();
-    let entries = entries.iter().map(|function| (*function, root(&mut mono, *function))).collect();
+    // A generic component has no instance of its own: each use site makes the instance its props select (70-D).
+    let entries = entries
+        .iter()
+        .filter(|function| !is_generic_component(program, **function))
+        .map(|function| (*function, root(&mut mono, *function)))
+        .collect();
     let components = program
         .components
         .iter()
+        .filter(|component| !is_generic_component(program, component.function))
         .map(|component| (component.name.clone(), root(&mut mono, component.function)))
         .collect();
     mono.drain();
+    let component_instances = (0..mono.instances.len())
+        .filter(|&id| program.components.iter().any(|c| c.function == mono.instances[id].function))
+        .collect();
     MonoProgram {
         instances: mono.instances,
         global_count: program.global_count,
         inits,
         entries,
         components,
+        component_instances,
         sources: program.sources.clone(),
         enums: program.enums.clone(),
         refused: mono.refused,
+    }
+}
+
+/// Whether `function` is a component with type variables in its props record (SPEC 6.2): it has no instance until a use
+/// site gives its variables (70-D).
+fn is_generic_component(program: &Program, function: FnId) -> bool {
+    component_at(program, function).is_some() && !props_vars(program, function).is_empty()
+}
+
+/// The type of a prop value at a use site: a prop is a closure of no parameters, so its type is the closure's result.
+fn prop_value_ty(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Fn(params, ret) if params.is_empty() => (**ret).clone(),
+        other => other.clone(),
     }
 }
 
@@ -154,7 +183,7 @@ impl<'p> Mono<'p> {
     fn instance(&mut self, function: FnId, s: &Subst, at: Span) -> usize {
         let program = self.program;
         let mut subst = Subst::new();
-        for var in vars_of(program, function) {
+        for var in vars_of(program, function, s) {
             let ty = s.get(&var).map(|t| subst::close(t, &Subst::new())).unwrap_or(Ty::Unit);
             subst.insert(var, ty);
         }
@@ -364,9 +393,47 @@ impl<'p> Mono<'p> {
                     tail: *tail,
                 }
             }
+            ExprKind::Element {
+                kind: ElementKind::Component(function),
+                props,
+                children,
+            } => {
+                // A component use is a call: its props select the instance (70-D).
+                let props = self.fields(props, s);
+                let instance = self.component_instance(*function, &props, e.span);
+                ExprKind::Element {
+                    kind: ElementKind::ComponentInstance {
+                        function: *function,
+                        instance,
+                    },
+                    props,
+                    children: children.iter().map(|c| self.child(c, s)).collect(),
+                }
+            }
             other => self.map_children(other, &e.ty, &ty, s),
         };
         Expr { ty, span: e.span, kind }
+    }
+
+    /// The instance of component `function` used with `props` (already rewritten, so their types are concrete). The
+    /// variables of the component's props record are matched against the types of the props the use sets; a prop left out
+    /// takes its default, and the variables only that default has stay `unit` (see `instance`).
+    fn component_instance(&mut self, function: FnId, props: &[(Rc<str>, Expr)], at: Span) -> usize {
+        let program = self.program;
+        let component = component_at(program, function).expect("a use of a component names a component");
+        let pattern = Ty::Record(
+            component
+                .props
+                .iter()
+                .filter(|prop| props.iter().any(|(label, _)| **label == *prop.name))
+                .map(|prop| (prop.name.to_string(), prop.ty.clone()))
+                .collect(),
+            None,
+        );
+        let site = Ty::Record(props.iter().map(|(label, x)| (label.to_string(), prop_value_ty(&x.ty))).collect(), None);
+        let mut s = Subst::new();
+        let matched = subst::matches(&pattern, &site, &mut s);
+        debug_assert!(matched, "the props of a use of `{}` match its props (sema)", component.name);        self.instance(function, &s, at)
     }
 
     /// `kind` with its child expressions rewritten. Every kind that holds no function or lambda is copied as it is.
@@ -587,10 +654,35 @@ fn ty_depth(ty: &Ty) -> usize {
 /// The variables of a function's instances: those of its type, ascending. The checker puts the variables of a body in the
 /// type of its function, except those of a `let` it generalises (SPEC 6.2): `split_let` gives those to the copies of
 /// the `let`, so an instance of the function does not bind them (its name stays `main`, not `main[()]`).
-fn vars_of(program: &Program, function: FnId) -> BTreeSet<u32> {
+/// The variables of the instances of `function` under `s`: the variables of its type and of its props (`props_vars`), and
+/// those of its body that `s` binds. A body variable that only the body shows is not one of them: a let-polymorphic local
+/// is copied per use (`split_let`), and the body of an ordinary function has no other. A lambda's body can show a variable
+/// of its creating instance, which `s` binds (a prop's closure, 70-D).
+fn vars_of(program: &Program, function: FnId, s: &Subst) -> BTreeSet<u32> {
+    let mut out = props_vars(program, function);
+    let mut body = BTreeSet::new();
+    body_vars(program, &program.functions[function].body, &mut body);
+    out.extend(body.into_iter().filter(|v| s.contains_key(v)));
+    out
+}
+
+/// The variables of a component's props (SPEC 6.2): those of its function type, and those of its props' types. The
+/// props record holds the signal of each prop, so the function type does not show the props' variables (70-D).
+fn props_vars(program: &Program, function: FnId) -> BTreeSet<u32> {
     let mut out = BTreeSet::new();
     ty_vars(&program.functions[function].ty, &mut out);
+    if let Some(component) = component_at(program, function) {
+        for prop in &component.props {
+            ty_vars(&prop.ty, &mut out);
+        }
+    }
     out
+}
+
+
+/// The component whose function is `function`, if it is one.
+fn component_at(program: &Program, function: FnId) -> Option<&Component> {
+    program.components.iter().find(|c| c.function == function)
 }
 
 /// The variables of a type, row tails included.
@@ -622,9 +714,9 @@ pub(crate) fn ty_vars(ty: &Ty, out: &mut BTreeSet<u32>) {
     }
 }
 
-/// Every variable of the body `e`, and of the lambdas it creates (their bodies share the variables of the function).
-/// Only the checker's invariant test looks at them: instances take the variables of their type (`vars_of`).
-#[cfg(test)]
+/// Every variable of the body `e`, and of the lambdas it creates (their bodies share the variables of the function). For an
+/// ordinary function these are variables of its type (the checker's invariant, `verify_tests`); a component's prop closure
+/// has one its props record does not show (70-D), so an instance takes these variables (`vars_of`).
 pub(crate) fn body_vars(program: &Program, e: &Expr, out: &mut BTreeSet<u32>) {
     ty_vars(&e.ty, out);
     if let ExprKind::Lambda { func, .. } = &e.kind {
