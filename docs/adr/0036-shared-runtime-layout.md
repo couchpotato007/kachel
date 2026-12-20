@@ -292,6 +292,25 @@ steps 1 and 2 are in; the evaluator still runs on `Value` (steps 3 to 5 are open
   (the JIT has no strings yet). The golden suite took 8.8 s before G3 and 10.2 s after (one run each; the machine is
   noisy).
 
-**Open (M3-08 not finished):** the evaluator on `Owned` (G4 and G5 of `0058-step3-plan.md`), the removal of the native
-bridge, the `// M3-08:` points, `append_to_self` and the leak test (G6), and the final measurement. Until then `Value`
-and `rt_conv` are used by the interpreter as in M3-07, with the words of `Value::Rt` at the boundaries.
+- **G4 (arrays, ranges, maps, `for`, indexing, updates, `append`).** Array literals are built by `rt::build::array`;
+  an index reads the element's words after the E0503 check. `for` iterates the words of an array (`Owned::element`), of a
+  range (its two words) or of a map (`Owned::map_item`, the key and value tuple). Natives and built-ins keep their result
+  as words, and take their type variables from the concrete types of the call (the argument expressions and the call),
+  not from the values: an empty container has no value to infer its type from. `Stmt::Update` runs `Owned::set_path`: the
+  path is checked first (E0503, before anything changes), then each container is made unique (copied when shared), and
+  the part under it is moved out, changed and moved back, so an unshared object changes in place at every level.
+  `xs = append(xs, v)` grows the array with `Owned::push` (doubling; a buffer is freed with its capacity). `json.decode`
+  returns its words. Deviations: (1) `append_to_self` is kept: its shape test (the assignment to the array's own
+  variable) is what gives the array one reference, and no liveness analysis exists to do it otherwise; it no longer
+  copies. (2) A generalised global (`let nothing = []`) is read at the type of its use (`Owned::retype`: empty arrays and
+  maps are rebuilt, tuples and records part by part). Enums keep their words, since the runtime does not know their
+  payload types: a generalised `Some([])` read at another element type fails on `append` (an assertion, not a wrong
+  value). (3) Layouts close the variables that no argument or result fixes to unit (`closed_of`, as `subst::close`
+  does); `concrete_in` keeps the type as it is, as the step-1 tests require. (4) Golden case `run/array_words`, listed
+  in `jit_unsupported.txt` (the JIT has no arrays of this kind); `kachel-cli/tests/array_growth.rs` times 100 000
+  appends (under 2 s; about 0.4 s in a debug build). Golden suite: 10.07 s before G4, 9.36 s after (one run each).
+
+**Open (M3-08 not finished):** the evaluator on `Owned` (G5 of `0058-step3-plan.md`), the removal of the native bridge
+and of `natives::call`'s `Value` arguments, the `// M3-08:` points, and the leak test (G6), and the final measurement.
+Until then `Value` and `rt_conv` are used by the interpreter as in M3-07, with the words of `Value::Rt` at the
+boundaries.
