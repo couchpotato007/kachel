@@ -697,6 +697,7 @@ dependencies = [
  "kachel-sema",
  "kachel-std",
  "regex",
+ "serde_json",
 ]
 
 [[package]]

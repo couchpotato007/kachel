@@ -3,7 +3,7 @@
 
 use kachel_sema::Ty;
 
-use crate::build::{record, tag_of, variant};
+use crate::build::{record, tag_of, tuple, variant};
 use crate::heap::{boxed_words, str_get, str_new, variant_payload, variant_tag};
 use crate::typeinfo::{install_enums, type_info, EnumDecl};
 use crate::{live_objects, Owned};
@@ -62,6 +62,25 @@ fn record_fields_keep_their_pointer_words() {
         assert_eq!(unsafe { str_get(owned.words()[1]) }, "hi");
     }
     assert_eq!(live_objects(), start, "dropping the record releases its string");
+}
+
+#[test]
+fn small_tuple_is_its_items_in_order_and_a_wide_one_is_boxed() {
+    install();
+    let start = live_objects();
+    {
+        let small = Ty::Tuple(vec![Ty::Int, Ty::Bool]);
+        let info = type_info(&small);
+        assert_eq!(tuple(info, vec![vec![4], vec![1]]), vec![4, 1]);
+        let wide = Ty::Tuple(vec![Ty::Int; 5]);
+        let info = type_info(&wide);
+        let words = tuple(info, (1..=5).map(|n| vec![n]).collect());
+        assert_eq!(words.len(), 1);
+        let owned = Owned::new(words, info.layout().clone());
+        // SAFETY: the boxed tuple is live until `owned` is dropped.
+        assert_eq!(unsafe { boxed_words(owned.words()[0]) }, &[1, 2, 3, 4, 5]);
+    }
+    assert_eq!(live_objects(), start);
 }
 
 #[test]

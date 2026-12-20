@@ -8,3 +8,4 @@ kachel-sema = { path = "../kachel-sema" }
 chrono = { workspace = true }
 kachel-std = { path = "../kachel-std" }
 regex = { workspace = true }
+serde_json = { version = "1", features = ["preserve_order"] }
