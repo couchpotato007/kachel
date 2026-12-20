@@ -330,6 +330,13 @@ steps 1 and 2 are in, and step 3 up to G5; G6 is open (see the end of this secti
   `jit_unsupported.txt` (the JIT has no built-ins as values). The golden suite took 9.74 s before G5 and 9.61 s after
   (one run each).
 
+- **G6 step 2 (props and enum payloads).** The props record of a component is typed with `Ty::Signal` in each field, in
+  the component's function type and in the reads of its `<props>` parameter (`Lowerer::expr_ty`); a call of a function
+  from the session passes its words (no `value_of`), so a prop is read from the record's words. The UI tree already
+  builds the record with signal words, so it is unchanged. A generalised enum value is retyped at its use: the runtime
+  gets the payload types of each enum (`install_enum_types`) and rebuilds the variant with them (`Owned::retype_variant`).
+  Golden case `run/generic_global_enum_words` (listed in `jit_unsupported.txt`), unit tests in `kachel-rt` and `kachel-ir`.
+
 **Open (M3-08 not finished):** the removal of the native bridge and of `natives::call`'s `Value` arguments, the
 `// M3-08:` points, and the leak test (G6), and the final measurement. Until then `Value` and `rt_conv` are used by the
 interpreter as in M3-07, with the words of `Value::Rt` at the boundaries.
