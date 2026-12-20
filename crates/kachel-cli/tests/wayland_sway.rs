@@ -1,7 +1,7 @@
 //! The Wayland backend against headless sway (ADR 0032, M2 #30). `sway` and `grim` must be on PATH, as in the devshell; without
 //! them the test prints why it does nothing. The test starts sway with `WLR_BACKENDS=headless WLR_RENDERER=pixman`, runs a shell
-//! on its display, and checks that the bar is on the output (grim), that a pointer click reaches the bar's button, and that a
-//! created output gets a bar that closes when the output is unplugged. Every wait has a timeout, and every process is killed on
+//! on its display, and checks that the bar is on the output (grim), that the pointer hovers and presses the bar's button and
+//! that a click reaches it, and that a created output gets a bar that closes when the output is unplugged. Every wait has a timeout, and every process is killed on
 //! the way out, also when the test fails.
 
 use std::fs;
@@ -47,7 +47,7 @@ component Bar({output})
       on_click = fn()
         clicks = clicks + 1
       end,
-      style = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff)],
+      style = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)]), s.pressed([s.bg(#64748b)])],
     },
   }
 end
@@ -248,10 +248,15 @@ impl VirtualPointer {
         self.flush();
     }
 
-    /// A press and a release of the left button.
-    fn click(&mut self) {
+    /// A press of the left button.
+    fn press(&mut self) {
         self.pointer.button(0, BTN_LEFT, wl_pointer::ButtonState::Pressed);
         self.pointer.frame();
+        self.flush();
+    }
+
+    /// A release of the left button.
+    fn release(&mut self) {
         self.pointer.button(0, BTN_LEFT, wl_pointer::ButtonState::Released);
         self.pointer.frame();
         self.flush();
@@ -302,6 +307,13 @@ fn bar_text(surfaces: &Json, bar: &str) -> Option<String> {
     let root = &surfaces[bar]["root"];
     let text = find_node(root, "Text")?;
     text["props"]["text"].as_str().map(str::to_string)
+}
+
+/// The `hovered` and `pressed` flags of the Button of `bar-HEADLESS-1`, as the inspector shows them; None while not drawn.
+fn button_state(socket: &Path) -> Option<(bool, bool)> {
+    let surfaces = try_surfaces(socket)?;
+    let button = find_node(&surfaces["bar-HEADLESS-1"]["root"], "Button")?;
+    Some((button["hovered"].as_bool()?, button["pressed"].as_bool()?))
 }
 
 /// A PPM (P6) image: its size and its RGB bytes.
@@ -399,10 +411,24 @@ fn bars_on_each_output(backend: &str) {
     pointer.move_to(x as u32, y as u32, OUTPUT_SIZE);
     // The pointer enters the bar before the button is pressed: the press needs the enter to be handled first.
     sleep(Duration::from_millis(300));
-    pointer.click();
+    // Over the button it is hovered (ADR 0033), not pressed.
+    wait_for("the button to be hovered", || button_state(&socket) == Some((true, false)));
+    // A press presses it; its release unpresses it and runs its on_click, which the bar shows (ADR 0032).
+    pointer.press();
+    wait_for("the button to be pressed", || button_state(&socket) == Some((true, true)));
+    pointer.release();
     wait_for("the click to count", || {
         try_surfaces(&socket).and_then(|s| bar_text(&s, "bar-HEADLESS-1")).as_deref() == Some("HEADLESS-1 1")
     });
+    assert_eq!(
+        button_state(&socket),
+        Some((true, false)),
+        "the release unpresses the button; the pointer is still over it"
+    );
+    // Off the bar is a leave: nothing is hovered or pressed any more.
+    pointer.move_to(400, 300, OUTPUT_SIZE);
+    wait_for("the button to be left", || button_state(&socket) == Some((false, false)));
+    assert_eq!(surfaces(&socket)["bar-HEADLESS-1"]["root"]["hovered"], false, "the bar itself is not hovered either");
 
     // A created output gets a bar; unplugging it closes the bar and leaves the other one (SPEC 10.6).
     sway.msg(&["create_output"]);
