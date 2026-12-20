@@ -129,7 +129,7 @@ fn maps_round_trip_in_insertion_order() {
 #[test]
 fn a_closure_with_its_environment_round_trips() {
     let big = Value::Tuple(Rc::from(vec![Value::Int(1), Value::Int(2), Value::Int(3), Value::Int(4), str_value("x")]));
-    let closure = Value::Closure(Rc::new(Closure { func: 3, env: vec![Value::Int(5), str_value("x"), big] }));
+    let closure = Value::Closure(Rc::new(Closure { func: 3, env: vec![Value::Int(5), str_value("x"), big], subst: Default::default() }));
     let ty = Ty::Fn(vec![Ty::Int], Box::new(Ty::Int));
     let back = round_trip(&closure, &ty);
     let (Value::Closure(a), Value::Closure(b)) = (&closure, &back) else {

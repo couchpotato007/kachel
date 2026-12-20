@@ -444,7 +444,7 @@ fn read(ty: &Ty, words: &[u64], pos: &mut usize, program: &Program) -> Result<Va
                 return Ok(Value::Builtin(Builtin::ALL[(func - BUILTIN_BASE) as usize]));
             }
             let env = read_seq(parts, env_words, &mut 0, program)?;
-            Value::Closure(Rc::new(Closure { func: func as usize, env }))
+            Value::Closure(Rc::new(Closure { func: func as usize, env, subst: Default::default() }))
         }
         Ty::Array(elem) => {
             let p = next(words, pos);

@@ -212,6 +212,9 @@ fn hash_value<H: Hasher>(v: &Value, state: &mut H) {
 pub struct Closure {
     pub func: FnId,
     pub env: Vec<Value>,
+    /// The substitution of the frame that made the lambda: its body's types are in that frame's variables (ADR 0036,
+    /// "Interpreter (M3-08)", G2). A closure read from words has none.
+    pub subst: Subst,
 }
 
 impl PartialEq for Closure {
@@ -1015,7 +1018,7 @@ impl<'a> Machine<'a> {
     /// span of the call for the stack.
     pub(crate) fn call_closure(&mut self, f: &Value, args: Vec<Value>, span: Span) -> Result<Value, Panic> {
         let result = match f {
-            Value::Closure(c) => self.invoke(c.func, args, Subst::new(), Some(&**c), Some(span)),
+            Value::Closure(c) => self.invoke(c.func, args, c.subst.clone(), Some(&**c), Some(span)),
             Value::Function(id) => self.invoke(*id, args, Subst::new(), None, Some(span)),
             other => unreachable!("sema checks that a closure is called, found {other:?}"),
         };
@@ -1182,6 +1185,7 @@ impl<'a> Machine<'a> {
                 Value::Closure(Rc::new(Closure {
                     func: *func,
                     env,
+                    subst: self.frame().subst.clone(),
                 }))
             })
     }
@@ -1338,7 +1342,7 @@ impl<'a> Machine<'a> {
                     // A closure's variables are those of its enclosing function: its substitution is captured with it
                     // when closures get instance ids (M3-08 group G5). Until then a closure runs with an empty one.
                     Value::Closure(c) => {
-                        return self.invoke(c.func, values, Subst::new(), Some(&*c), Some(e.span));
+                        return self.invoke(c.func, values, c.subst.clone(), Some(&*c), Some(e.span));
                     }
                     Value::Builtin(b) => self.builtin(b, values, &e.span)?,
                     other => unreachable!("sema checks that callees are functions, found {other:?}"),
