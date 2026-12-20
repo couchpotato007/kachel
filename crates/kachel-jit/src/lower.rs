@@ -643,9 +643,16 @@ impl<'p> Unit<'p> {
         let mono = self.mono;
         let function = &mono.instances[instance].func;
         let (params, ret) = fn_type(&function.ty, &function.file, &function.body.span)?;
-        let direct = self.callee(instance, &params, &ret, &function.file, &function.body.span)?;
-        let signature = self.closure_signature(&params, &ret, &function.file, &function.body.span)?;
         let borrowed = self.sigs[instance].clone();
+        let intrinsic = function.file.is_empty();
+        // An item that borrows a parameter is called through its owned variant, so that the wrapper keeps the tail call
+        // (ADR 0054, 67-D point 1). An intrinsic has no frame and keeps the ordinary call below.
+        let direct = if !intrinsic && borrowed.iter().any(|b| *b) {
+            Callee::Local(self.owned_variant(instance, &params, &ret, &function.file, &function.body.span)?)
+        } else {
+            self.callee(instance, &params, &ret, &function.file, &function.body.span)?
+        };
+        let signature = self.closure_signature(&params, &ret, &function.file, &function.body.span)?;
         let mut cl = self.module.make_context();
         cl.func.signature = signature;
         let mut builder_ctx = FunctionBuilderContext::new();
@@ -655,9 +662,9 @@ impl<'p> Unit<'p> {
             compiler.release_string(values[1]);
             let mut args = vec![values[0]];
             args.extend_from_slice(&values[2..]);
-            // The closure entry owns its arguments; the item may borrow some of them. Then the wrapper makes an ordinary
+            // The closure entry owns its arguments. An intrinsic may borrow some of them: then the wrapper makes an ordinary
             // call and releases those arguments after it, as the entry's caller expects (ADR 0054, point 4).
-            if function.file.is_empty() || borrowed.iter().any(|b| *b) {
+            if intrinsic {
                 // An intrinsic has no frame of its own and is called as an ordinary call (ADR 0042, point 2).
                 let inst = compiler.invoke(&direct, &args);
                 let results = compiler.b.inst_results(inst).to_vec();
@@ -670,6 +677,42 @@ impl<'p> Unit<'p> {
         }
         self.define(id, cl, &function.name);
         Ok(())
+    }
+
+    /// The owned variant of instance `instance` (ADR 0054, 67-D point 1): the same body with every parameter owned, so
+    /// that a closure entry can tail-call it with the arguments it owns. Only an instance used as a value that borrows a
+    /// parameter gets one. Its own recursive calls go to the variant (`direct_call`), and its signature is the instance's,
+    /// since the conventions do not change the Cranelift signature. The variant is not cached: it is compiled once per unit,
+    /// with its wrapper.
+    fn owned_variant(&mut self, instance: usize, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<FuncId, JitError> {
+        let mono = self.mono;
+        let function = &mono.instances[instance].func;
+        let mut view: Vec<Vec<bool>> = (*self.sigs).clone();
+        view[instance] = vec![false; view[instance].len()];
+        let view = Rc::new(view);
+        let signature = self.signature(params, ret, file, span)?;
+        let name = format!("kachel_owned_{instance}_{}", function.name);
+        let id = self
+            .module
+            .declare_function(&name, Linkage::Local, &signature)
+            .unwrap_or_else(|e| panic!("the JIT cannot declare {name}: {e}"));
+        let mut cl = self.module.make_context();
+        cl.func.signature = signature;
+        cl.func.name = UserFuncName::user(0, id.as_u32());
+        let mut builder_ctx = FunctionBuilderContext::new();
+        {
+            let owned = vec![false; params.len()];
+            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &owned, &view);
+            let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
+            let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, ret, &function.body.span, Some(mono.instances[instance].function))?;
+            compiler.variant = Some((instance, id));
+            compiler.sig_view = Some(view);
+            compiler.bind_params(params, 1, &owned)?;
+            compiler.finish_body(&function.body, plan)?;
+        }
+        self.clif.push((function.name.clone(), cl.func.to_string()));
+        self.define(id, cl, &name);
+        Ok(id)
     }
 
     /// The closure entry of a built-in used as a value at the function type `ty`: it releases the closure and calls the
@@ -1163,6 +1206,11 @@ struct FnCompiler<'c, 'p, 'f> {
     plan: RcPlan,
     /// Per slot: whether the slot is a borrowed parameter (`bind_params`). The frame does not own such a value.
     borrowed_params: Vec<bool>,
+    /// For the owned variant of an instance (`owned_variant`): the instance and the variant's Cranelift id. Its own calls
+    /// go to the variant, which owns its parameters.
+    variant: Option<(FnId, FuncId)>,
+    /// The borrow signatures this body follows, when they differ from the unit's (the variant's own signature is owned).
+    sig_view: Option<Rc<Vec<Vec<bool>>>>,
 }
 
 impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
@@ -1205,6 +1253,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             loops: Vec::new(),
             plan: RcPlan::default(),
             borrowed_params: Vec::new(),
+            variant: None,
+            sig_view: None,
         })
     }
 
@@ -1232,6 +1282,11 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// Whether slot `slot` is a borrowed parameter of this function: the frame does not own its value.
     fn is_borrowed_param(&self, slot: usize) -> bool {
         self.borrowed_params.get(slot) == Some(&true)
+    }
+
+    /// The borrow signatures this body follows: the unit's, or the variant's own (`owned_variant`).
+    fn sigs_view(&self) -> Rc<Vec<Vec<bool>>> {
+        self.sig_view.clone().unwrap_or_else(|| Rc::clone(&self.unit.sigs))
     }
 
     /// The closure object of a closure entry (the second incoming value): the entry owns it, and releases it when it
@@ -1491,7 +1546,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span));
             }
         }
-        let sigs = Rc::clone(&self.unit.sigs);
+        let sigs = self.sigs_view();
         let mut values = vec![self.ctx];
         let mut arg_types = Vec::with_capacity(args.len());
         let mark = self.pending.len();
@@ -1529,7 +1584,11 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 }
             }
         }
-        let target = self.unit.callee(fid, &arg_types, &e.ty, &self.file, &e.span)?;
+        let target = match self.variant {
+            // A call of the instance of an owned variant goes to the variant (ADR 0054, 67-D point 1).
+            Some((instance, id)) if instance == fid => Callee::Local(id),
+            _ => self.unit.callee(fid, &arg_types, &e.ty, &self.file, &e.span)?,
+        };
         // A local callee is referenced here, before the depth check, as it always was: the numbering of the references
         // in the CLIF of a dump follows this order.
         let callee_ref: Option<FuncRef> = match &target {

@@ -54,3 +54,24 @@ fn mutual_tail_recursion_with_an_owned_argument_of_depth_ten_million_runs_on_bot
     assert_eq!(run_on("interp", "owned_parity", OWNED_PARITY), "1\n0\n");
     assert_eq!(run_on("jit", "owned_parity", OWNED_PARITY), "1\n0\n");
 }
+
+/// A borrowing function used as a value (ADR 0054, 67-C point 4; 67-D point 1): `count` only reads its string parameter,
+/// so it borrows it, and it is passed on as a function value. Each step tail-calls `apply`, which tail-calls the value.
+/// The value's entry keeps the tail call, so the depth is 10 000 000 on both backends.
+const ITEM_BORROW: &str = "fn size(s: string): int\n  if s == \"a\" then 1 else 2 end\nend\n\nfn count(n: int, s: string): int\n  if n == 0 then size(s) else apply(count, n - 1, \"b\") end\nend\n\nfn apply(f: fn(int, string) -> int, n: int, t: string): int\n  f(n, t)\nend\n\npub fn main()\n  print(count(10000000, \"a\"))\nend\n";
+
+#[test]
+#[ignore = "large: run with --release -- --ignored"]
+fn recursion_through_a_borrowing_function_value_of_depth_ten_million_runs_on_both_backends() {
+    assert_eq!(run_on("interp", "item_borrow", ITEM_BORROW), "2\n");
+    assert_eq!(run_on("jit", "item_borrow", ITEM_BORROW), "2\n");
+}
+
+/// The same recursion at depth 60 000 000 on the JIT only. The depth of 10 000 000 fits the program stack even when each
+/// step keeps a frame (the wrapper's frame is small), so this depth is the one that tells a tail call from a kept frame.
+#[test]
+#[ignore = "large: run with --release -- --ignored"]
+fn recursion_through_a_borrowing_function_value_of_depth_sixty_million_runs_on_the_jit() {
+    let program = ITEM_BORROW.replace("10000000", "60000000");
+    assert_eq!(run_on("jit", "item_borrow_60m", &program), "2\n");
+}
