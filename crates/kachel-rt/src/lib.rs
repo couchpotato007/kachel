@@ -8,6 +8,7 @@ mod ctx;
 mod heap;
 mod layout;
 mod owned;
+pub mod pin;
 pub mod natives;
 pub mod subst;
 pub mod time;
@@ -23,6 +24,7 @@ pub use heap::{
     variant_payload, variant_tag, Descriptor, ARRAY_BUF, ARRAY_LEN,
     MapEntry, ObjKind, Part, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, CLOSURE_FUNC, NO_INSTANCE, VARIANT_BODY, VARIANT_TAG,
 };
+pub use pin::{closure_pin, closure_pinned, for_each_closure};
 pub use layout::{Decls, Layout, UNBOXED_WORDS};
 pub use owned::{release_pointers, share_words, OutOfBounds, Owned, Step};
 pub use typeinfo::{
@@ -38,6 +40,8 @@ mod build_tests;
 mod heap_tests;
 #[cfg(test)]
 mod owned_tests;
+#[cfg(test)]
+mod pin_tests;
 #[cfg(test)]
 mod subst_tests;
 #[cfg(test)]

@@ -233,7 +233,12 @@ unsafe fn release_words(words: &[u64], mask: &[bool]) {
 unsafe fn free_object(p: u64) {
     let desc = descriptor_of(p);
     let total = object_words(p);
-    match kind_of(p) {
+    let kind = kind_of(p);
+    if kind == ObjKind::Closure {
+        // The tokens of the pins (ADR 0053, point 7) go with the closure.
+        crate::pin::unpin(p);
+    }
+    match kind {
         ObjKind::Str => {}
         ObjKind::Array => {
             let len = word(p, ARRAY_LEN) as usize;
