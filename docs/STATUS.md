@@ -92,13 +92,16 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
    - #73 first round (ADR 0057): inline array writes and record stores. Release medians, JIT / C: arrays 4.2×, fib
      3.8×, n-body 4.9× (benchmarks rescaled to 80–90 ms of C). Bar compile 17 ms, reload 64 ms (both asserted with a
      10× margin). The 2× goal moved to #83 (M3-29, profiling with `perf`), idle memory to #84 (M3-30).
+   - #83: `perf` in the devshell, `KACHEL_PERF_MAP=1`, `KACHEL_CODE_DUMP=DIR` (ADR 0057). The user loosened the M3 speed
+     goal (ADR 0035 amendment): n-body and arrays at most 6× of C `-O2` (now 5.1× and 4.1×), fib at most 2× of C `-O1`
+     (now 1.76×). The 2× goal for n-body and arrays is #85 (later, not M3).
    - `tests/golden/jit_unsupported.txt` and the LANGUAGE.md `JIT_SKIPPED` list are empty: every golden case runs on
      both backends.
    - Carried, open: idle VmRSS of the sample bar is 19.0–19.2 MB on the JIT against 15.0–15.2 MB on the interpreter,
      and #59's goal (not above 14.4 MB) is missed too: both are on #73. Still refused on the JIT (`RefusalKind::
      DynamicUse`): a polymorphically recursive function as a value or component, or passing functions/signals/
      elements to one: #74 decides.
-   - Next, one ticket at a time (one cargo process): #83 (2× of C), #84 (idle memory), then #74 completion (JIT default,
+   - Next, one ticket at a time (one cargo process): #84 (idle memory), then #74 completion (JIT default,
      aarch64, language reference). At the end: review the branch (inline or a Haiku agent, not the `code-review`
      skill), fix in one implementer, close #34, and remove the agent worktrees under `.claude/worktrees/` with their
      `worktree-agent-*` branches (some are locked: `git worktree remove -f -f`).

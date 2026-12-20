@@ -43,3 +43,10 @@ would have to be ported, and because animations (M5) need it.
 - Tail calls change the semantics for the interpreter too; programs that hit E0506 through deep tail recursion now run.
 - New agent interfaces (ADR 0010): `kachel dump`, `kachel bench`, `--backend`, and a diagnostic for a backend
   mismatch (SPEC 11.3).
+
+## Amendment (2026-12-20, decided by the user): the speed goal of M3
+After the optimisation rounds of #73 and #83 (ADR 0057) the JIT runs the array loops at 4.1× and n-body at 5.1× of C
+`-O2`, and fib at 1.76× of C `-O1` (at `-O2` gcc turns fib's two recursive calls into one call and a loop). The user
+loosened point 11 for M3: n-body and the array loops must not be above 6× of C `-O2`, fib not above 2× of C `-O1`
+(its `-O2` ratio is reported). The 2× goal for n-body and arrays is kept as later work (#85); the profile of ADR 0057 (spills around calls, the array header reloaded at each access)
+is its starting point. The compile, reload and memory goals are unchanged.
