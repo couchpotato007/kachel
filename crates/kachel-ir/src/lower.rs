@@ -255,6 +255,7 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
                 params: arity,
                 slots: arity,
                 captures: Vec::new(),
+                capture_tys: Vec::new(),
                 body: Expr {
                     // The enum's type: the variant is built at it (ADR 0036, "Interpreter (M3-08)", G3).
                     ty: enum_ty.clone(),
@@ -384,6 +385,7 @@ fn intrinsic_function(pkg: &CheckedPackage, intrinsic: &CheckedIntrinsic) -> Fun
         params: params.len(),
         slots: params.len(),
         captures: Vec::new(),
+        capture_tys: Vec::new(),
         body: Expr {
             ty: (**ret).clone(),
             span,
@@ -403,6 +405,7 @@ fn placeholder(file: &str) -> Function {
         params: 0,
         slots: 0,
         captures: Vec::new(),
+        capture_tys: Vec::new(),
         body: Expr {
             ty: Ty::Unit,
             span: Span {
@@ -487,6 +490,7 @@ impl<'a> Lowerer<'a> {
             params: f.params.len(),
             slots: ctx.next_slot,
             captures: Vec::new(),
+            capture_tys: Vec::new(),
             body,
         }
     }
@@ -502,6 +506,7 @@ impl<'a> Lowerer<'a> {
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
+            capture_tys: Vec::new(),
             body,
         }
     }
@@ -517,6 +522,7 @@ impl<'a> Lowerer<'a> {
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
+            capture_tys: Vec::new(),
             body,
         }
     }
@@ -535,6 +541,7 @@ impl<'a> Lowerer<'a> {
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
+            capture_tys: Vec::new(),
             body,
         }
     }
@@ -914,9 +921,11 @@ impl<'a> Lowerer<'a> {
         let outer = self.top();
         let mut captures = Vec::new();
         let mut inner = Vec::new();
+        let mut capture_tys = Vec::new();
         for (id, slot) in &ctx.captures {
             captures.push(self.local_slot(*id, outer));
             inner.push(*slot);
+            capture_tys.push(self.ty(*id));
         }
         self.functions[func] = Function {
             name: "<lambda>".to_string(),
@@ -925,6 +934,7 @@ impl<'a> Lowerer<'a> {
             params: params.len(),
             slots: ctx.next_slot,
             captures: inner,
+            capture_tys,
             body,
         };
         ExprKind::Lambda { func, captures }
@@ -983,9 +993,11 @@ impl<'a> Lowerer<'a> {
         let outer = self.top();
         let mut captures = Vec::new();
         let mut inner = Vec::new();
+        let mut capture_tys = Vec::new();
         for (id, slot) in &ctx.captures {
             captures.push(self.local_slot(*id, outer));
             inner.push(*slot);
+            capture_tys.push(self.ty(*id));
         }
         // A closure is a function value (ADR 0036, G5): its type is a function type whose parameters are not shown.
         let ty = Ty::Fn(vec![Ty::Unit; params], Box::new(body.ty.clone()));
@@ -996,6 +1008,7 @@ impl<'a> Lowerer<'a> {
             params,
             slots: ctx.next_slot,
             captures: inner,
+            capture_tys,
             body,
         };
         Expr {

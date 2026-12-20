@@ -165,6 +165,9 @@ pub struct Function {
     /// For a lambda: the slots that hold its captured values, in the order of the closure's
     /// environment. Empty for a function item.
     pub captures: Vec<usize>,
+    /// For a lambda: the type of each captured value, in the order of `captures` (the binding's type; a unit value has
+    /// no words). Empty for a function item.
+    pub capture_tys: Vec<Ty>,
     pub body: Expr,
 }
 

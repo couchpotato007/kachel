@@ -148,6 +148,21 @@ fn a_lambda_in_a_generic_function_is_an_instance_of_its_creating_instance() {
 }
 
 #[test]
+fn a_lambda_records_the_concrete_types_of_its_captures() {
+    let (_, mono) = mono(
+        "capture-types",
+        "fn adder(n)\n  fn(x) x + n end\nend\n\npub fn main()\n  let f = adder(1)\n  print(f(2))\n  let g = adder(1.5)\n  print(g(2.0))\nend\n",
+    );
+    let lambdas: Vec<_> = mono.instances.iter().filter(|i| !i.func.captures.is_empty()).collect();
+    let mut tys: Vec<Ty> = lambdas.iter().flat_map(|l| l.func.capture_tys.iter().cloned()).collect();
+    tys.sort_by_key(|t| format!("{t}"));
+    assert_eq!(tys, vec![Ty::Float, Ty::Int], "one capture type per capture, each concrete");
+    for lambda in &lambdas {
+        assert_eq!(lambda.func.capture_tys.len(), lambda.func.captures.len());
+    }
+}
+
+#[test]
 fn mutually_recursive_generic_functions_get_finitely_many_instances() {
     let (_, mono) = mono(
         "mutual",

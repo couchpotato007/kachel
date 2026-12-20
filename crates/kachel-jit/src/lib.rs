@@ -257,6 +257,7 @@ mod tests {
             params,
             slots: params,
             captures: Vec::new(),
+            capture_tys: Vec::new(),
             body,
         }
     }
@@ -639,6 +640,7 @@ mod tests {
             params: params.len(),
             slots,
             captures: Vec::new(),
+            capture_tys: Vec::new(),
             body,
         }
     }

@@ -194,6 +194,7 @@ impl<'p> Mono<'p> {
             let body = self.rewrite(&func.body, &s);
             let ty = subst::close(&func.ty, &s);
             self.instances[id].func.ty = ty;
+            self.instances[id].func.capture_tys = func.capture_tys.iter().map(|t| subst::close(t, &s)).collect();
             self.instances[id].func.body = body;
         }
     }
