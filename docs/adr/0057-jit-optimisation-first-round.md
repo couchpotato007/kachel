@@ -57,3 +57,14 @@ Profiling only; no compiled code changed. The devshell has `perf` (`nix develop 
   the optimisation level at which the C code still makes both calls; the `-O2` ratio is reported next to it. For
   n-body and arrays the references stay at `-O2` (their C code keeps the algorithm). The C references read their
   sizes through a `volatile`, so no input is folded at compile time.
+
+## 83-C (measured, not kept)
+Writes restructured as "make unique in a cold call, then one store after the join" (branch
+`worktree-agent-a6a926c3b2b1ea56a`, 49d31cc) measured about 8 % slower on arrays and n-body (release medians: arrays
+342 → 374 ms, n-body 419 → 447 ms) and are not merged. The 83-B reading was partly wrong: of the two `vdivsd` left in
+n-body's `main`, one is the energy loop's; the pair loop divides once. The hot spots now sit after that division and at
+spills to the stack: live float values are spilled around the call of `std/math.sqrt` (every float register is
+caller-saved), and each array access reloads the array's header through its slot. Kept from 83-C: guard tests for
+writes after a copy, the C references read their sizes through `volatile`s, and `bench_compare` builds fib at `-O2` and
+`-O1`. Numbers after this round (release medians, JIT / C): arrays 342 / 84 ms (4.1×), n-body 419 / 82 ms (5.1×), fib
+355 / 89 ms (4.0× of `-O2`) and 355 / 201 ms (1.76× of `-O1`).
