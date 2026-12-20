@@ -799,6 +799,14 @@ set the flex factors of a child; a `Box` with `s.grow` is a spacer. Sizes `s.w`,
 `justify`, `items`. Later utilities win; the scene JSON lists each node's `style` with `overridden` marks and its
 `computed` values. Styles are values: bundle them in `let`s and combine them with `array.concat`.
 
+Borders take pixels, not steps: `s.border` is 1px, `s.border_0`, `s.border_2`, `s.border_4` and `s.border_8` the widths,
+`s.border_x` (`border_y`, `border_t`, `border_r`, `border_b`, `border_l`) one or two sides, `s.border_px(3px)` a free width.
+`s.border_color(c)` sets the color; without it the border has the text color of the element. `s.rounded_xs` to
+`s.rounded_full` are Tailwind v4's radii (`s.rounded_px(5px)` is free). `s.text_xs` to `s.text_3xl` set the font size;
+`s.font_normal`, `s.font_medium`, `s.font_semibold` and `s.font_bold` the weight (from 600 the bold face). `s.opacity(50)`
+paints the element and its children at half strength; outside 0 to 100 it panics (`E0515`). Only the text color (`fg`),
+the text size and the font weight pass from a parent to its children (`inherited` in the scene JSON).
+
 ```kachel run
 import "kachel/style" as s
 import "std/array"

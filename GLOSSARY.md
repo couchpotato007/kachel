@@ -15,6 +15,8 @@
   (Wayland or headless).
 - **Headless**: running or rendering a shell without a compositor, a GPU or the host's services, with fake services
   and offscreen surfaces; everything an agent needs works this way.
+- **Inherited value**: a computed value a child takes from its parent: the text color, text size or font weight, when
+  the parent's value came from a utility (its own or one it inherited). Listed as `inherited` in the scene JSON (ADR 0033).
 - **Modifier**: a style wrapper that applies its utilities only while the element is in an interaction state, such as
   `hover(...)` or `pressed(...)`. Not "variant", which means an enum variant.
 - **Oracle**: the interpreter in its role as the reference that the JIT's results are compared against.
