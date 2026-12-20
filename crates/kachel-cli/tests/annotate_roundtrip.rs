@@ -64,33 +64,30 @@ fn successful_run_cases() -> Vec<PathBuf> {
     cases
 }
 
-/// Runs the round trip for one case; returns the problems found (empty when it holds).
-fn round_trip(case: &Path) -> Vec<String> {
-    let name = case.file_name().expect("a case has a name").to_string_lossy().into_owned();
-    let work = copy_case(case, &name);
-    let target = target_of(&work);
-    let mut problems = Vec::new();
-
-    let before = kachel(&work, &["check", &target]);
+/// The check half of the round trip for `target` in `work`: `check` is clean before and after `annotate`, and a
+/// second `annotate` finds nothing to write. Appends the problems found to `problems`; returns false when
+/// `annotate` itself fails.
+fn annotate_and_check(work: &Path, target: &str, problems: &mut Vec<String>) -> bool {
+    let before = kachel(work, &["check", target]);
     let before_text = String::from_utf8_lossy(&before.stdout).into_owned();
 
-    let annotated = kachel(&work, &["annotate", &target]);
+    let annotated = kachel(work, &["annotate", target]);
     if exit_code(&annotated) != 0 {
         problems.push(format!(
             "annotate exits {}: {}",
             exit_code(&annotated),
             String::from_utf8_lossy(&annotated.stdout)
         ));
-        return problems;
+        return false;
     }
 
-    let after = kachel(&work, &["check", &target]);
+    let after = kachel(work, &["check", target]);
     let after_text = String::from_utf8_lossy(&after.stdout).into_owned();
     if exit_code(&after) != 0 || after_text != before_text {
         problems.push(format!("check after annotate differs:\n{after_text}\n--- before:\n{before_text}"));
     }
 
-    let dry = kachel(&work, &["annotate", "--dry-run", "--json", &target]);
+    let dry = kachel(work, &["annotate", "--dry-run", "--json", target]);
     let functions = serde_json::from_slice::<serde_json::Value>(&dry.stdout)
         .ok()
         .and_then(|v| v["functions"].as_u64());
@@ -99,6 +96,18 @@ fn round_trip(case: &Path) -> Vec<String> {
             "annotate --dry-run --json after annotating reports {:?} functions",
             functions
         ));
+    }
+    true
+}
+
+/// Runs the round trip for one case; returns the problems found (empty when it holds).
+fn round_trip(case: &Path) -> Vec<String> {
+    let name = case.file_name().expect("a case has a name").to_string_lossy().into_owned();
+    let work = copy_case(case, &name);
+    let target = target_of(&work);
+    let mut problems = Vec::new();
+    if !annotate_and_check(&work, &target, &mut problems) {
+        return problems;
     }
 
     // The case's own command runs the program, so that its flags (such as `--fake time=FILE`) apply as in the golden run.
@@ -161,4 +170,76 @@ fn writing_mode_annotates_the_file() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "annotated 1 functions in 1 files\n");
     let text = fs::read_to_string(work.join(&target)).expect("the case file");
     assert!(text.contains(": ()"), "the unit return type is written: {text}");
+}
+
+/// Source cases for components (ticket #82): each is written as `case.kl` and goes through the check half of the
+/// round trip. `annotate` must leave a component header without a return type and write only valid source.
+const COMPONENT_CASES: &[(&str, &str)] = &[
+    ("no_props", "component Hello()\n  Text { text = \"hi\" }\nend\n"),
+    ("typed_props", "component Hello({text}: {text: string})\n  Text { text }\nend\n"),
+    ("untyped_props", "component Hello({text})\n  Text { text }\nend\n"),
+    (
+        "props_defaults",
+        "component Label({text = \"default\", color = #00ff00, size = 20px})\n  Text { text, color, size }\nend\n",
+    ),
+    (
+        "props_default_none",
+        "component Opt({v = None})\n  Column { match v\n    Some(_) => Text { text = \"some\" }\n    None => Text { text = \"none\" }\n  end, }\nend\n",
+    ),
+    ("props_default_int", "component Sized({size = 12})\n  Text { text = \"{size}\" }\nend\n"),
+    (
+        "destructured_props",
+        "component Pair({left, right = \"r\"})\n  Row { Text { text = left }, Text { text = right } }\nend\n",
+    ),
+    (
+        "state_and_derived",
+        "component Counter({start = 0})\n  state count = start\n  derived doubled = count * 2\n  Column {\n    Text { text = \"{count} x 2 = {doubled}\" },\n    Button { text = \"up\", on_click = fn() count = count + 1 end },\n  }\nend\n",
+    ),
+    (
+        "control_flow_children",
+        "component Tabs({names = [\"a\", \"b\"], on = 1})\n  Row { spacing = 4px,\n    if on == 1 then\n      Text { text = \"first\" },\n    else\n      Text { text = \"other\" },\n    end,\n    for n in names key n do\n      Button { text = n },\n    end,\n    match on\n      1 => Text { text = \"one\" }\n      _ => Text { text = \"more\" }\n    end,\n  }\nend\n",
+    ),
+    (
+        "calls_component",
+        "component Hello({text})\n  Text { text }\nend\n\ncomponent Outer()\n  Column { Hello { text = \"a\" }, Hello { text = \"b\" } }\nend\n",
+    ),
+    (
+        "functions_and_components",
+        "fn double(x)\n  x * 2\nend\n\ncomponent Doubled({n = 1})\n  let d = double(n)\n  Text { text = \"{d}\" }\nend\n",
+    ),
+    (
+        "body_locals_and_lambdas",
+        "component Locals()\n  let k = fn(y) y + 1 end\n  let n = k(2)\n  var c = 0\n  Text { text = \"{n} {c}\" }\nend\n",
+    ),
+];
+
+/// Every component case: `check` is clean after `annotate`, a second `annotate` writes nothing, and no component
+/// header gets a return type (`): T` after the parameter list).
+#[test]
+fn component_cases_check_after_annotate() {
+    let mut failures = Vec::new();
+    for (name, source) in COMPONENT_CASES {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("annotate_components").join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create case directory");
+        fs::write(dir.join("case.kl"), source).expect("write case");
+        let mut problems = Vec::new();
+        if annotate_and_check(&dir, "case.kl", &mut problems) {
+            let text = fs::read_to_string(dir.join("case.kl")).expect("the case file");
+            for line in text.lines().filter(|l| l.starts_with("component ")) {
+                if line.contains("): ") {
+                    problems.push(format!("a component header got a return type: {line}"));
+                }
+            }
+        }
+        if !problems.is_empty() {
+            failures.push(format!("case {name}:\n  {}", problems.join("\n  ")));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} component case(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
 }

@@ -3727,7 +3727,14 @@ impl<'a> Checker<'a> {
             let Item::Fn(f) = items[i] else {
                 continue;
             };
-            let missing: Vec<usize> = (0..f.params.len()).filter(|&k| f.params[k].ty.is_none()).collect();
+            // A component without props has no props type to write (`component Name()`, ADR 0022).
+            let no_props = f.component.as_ref().is_some_and(|c| c.props.is_empty());
+            let missing: Vec<usize> = if no_props {
+                Vec::new()
+            } else {
+                (0..f.params.len()).filter(|&k| f.params[k].ty.is_none()).collect()
+            };
+            // A component's `ret` is `Element`, implied by the header: it never gets a return type.
             if missing.is_empty() && f.ret.is_some() {
                 continue;
             }
@@ -3763,9 +3770,19 @@ impl<'a> Checker<'a> {
                     clauses.push(format!("{} {}", kind.text(), namer.name_of(v)));
                 }
             }
+            // The grammar has no `where` clause for a component, so its props type is written only without constraints.
+            if f.component.is_some() && !clauses.is_empty() {
+                continue;
+            }
             let mut edits = Vec::new();
             for (text, &k) in texts.iter().zip(&missing) {
-                edits.push((f.params[k].name.span.end, format!(": {text}")));
+                // A component's props type goes after the `}` of its props, before the `)` that `params_end` ends.
+                let at = if f.component.is_some() {
+                    f.params_end - 1
+                } else {
+                    f.params[k].name.span.end
+                };
+                edits.push((at, format!(": {text}")));
             }
             if let Some(text) = ret_text {
                 edits.push((f.params_end, format!(": {text}")));
