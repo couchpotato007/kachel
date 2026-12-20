@@ -438,6 +438,61 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     );
 }
 
+/// The fake niri of the scripted test: one workspace, which a scripted event makes active at 2 s on the fake clock.
+const NIRI_FAKE: &str = r#"{
+  "outputs": {"HEADLESS-1": {"name": "HEADLESS-1", "make": "Acme", "model": "One", "modes": [], "current_mode": null,
+    "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
+    "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}},
+  "workspaces": [{"id": 3, "idx": 1, "name": null, "output": "DP-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null}],
+  "windows": [],
+  "events": [{"after_ms": 2000, "event": {"WorkspacesChanged": {"workspaces": [{"id": 3, "idx": 1, "name": null, "output": "DP-1", "is_urgent": false, "is_active": true, "is_focused": false, "active_window_id": null}]}}}]
+}"#;
+
+/// A bar that shows whether its workspace is active, and that focuses the workspace 500 ms after `main` runs.
+const NIRI_BAR: &str = r#"import "kachel/shell"
+import "kachel/niri"
+import "std/time"
+
+component Bar()
+  Text { text = show(niri.workspaces[0].is_active) }
+end
+
+pub fn main()
+  time.after(500ms, fn()
+    niri.focus_workspace(3)
+  end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The scripted events of the fake niri and its fake log go on across a reload (ADR 0053, point 1): the event due after
+/// the reload arrives in the new generation, and the log keeps the action of the old one.
+fn scripted_niri_events_and_the_fake_log_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("niri_across", backend);
+    fs::write(dir.join("fake.json"), NIRI_FAKE).expect("the fake niri file is written");
+    let shell = Shell::start_with(&dir, NIRI_BAR, backend, &["--fake", "niri=fake.json"]);
+    assert_eq!(shell.texts(), vec!["false".to_string()], "the workspace is not active yet");
+
+    shell.call("time.advance", json!({"ms": 1000}));
+    let before = shell.call("fake.log", json!({"service": "niri"}));
+    assert_eq!(before.as_array().map(Vec::len), Some(1), "the focus of the first generation is logged: {before}");
+
+    shell.reload_after(&format!("{NIRI_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    shell.call("time.advance", json!({"ms": 2500}));
+
+    assert_eq!(shell.texts(), vec!["true".to_string()], "the scripted event that was due after the reload arrived");
+    let after = shell.call("fake.log", json!({"service": "niri"}));
+    assert_eq!(
+        after,
+        json!([
+            {"FocusWorkspace": {"reference": {"Id": 3}}},
+            {"FocusWorkspace": {"reference": {"Id": 3}}}
+        ]),
+        "the log of the first generation goes on with the actions of the second"
+    );
+}
+
 /// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
 macro_rules! on_both_backends {
     ($($test:ident),* $(,)?) => {
@@ -463,4 +518,5 @@ on_both_backends!(
     an_edit_with_a_type_error_keeps_the_old_tree_and_reports_the_diagnostic,
     virtual_time_goes_on_across_a_reload,
     a_reload_of_one_file_of_the_example_bar_is_fast,
+    scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
 );
