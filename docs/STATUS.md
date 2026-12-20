@@ -81,6 +81,8 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
    - #67 Perceus (ADR 0054): RC plan per instance (`kachel-jit/src/rc.rs`): moves at last uses, borrowed reads and
      parameters (per SCC, with a tail-call rule), in-place `{p with}` and constructor reuse in `match`;
      `kachel dump --stage=low`; the golden suite runs with `KACHEL_LEAK_CHECK=1` on both backends.
+   - #68 random program generator (ADR 0055): `crates/kachel-cli/tests/random_programs.rs`, 64 seeds in the default
+     suite, `KACHEL_RANDOM_SEEDS=N` on demand (10 000 seeds pass in release). It found two leaks, both fixed with goldens.
    - `tests/golden/jit_unsupported.txt` and the LANGUAGE.md `JIT_SKIPPED` list are empty: every golden case runs on
      both backends.
    - Carried, open: idle VmRSS of the sample bar is 19.0–19.2 MB on the JIT against 15.0–15.2 MB on the interpreter,
