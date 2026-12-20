@@ -9,10 +9,11 @@ use crate::{proc as process, BinOp, Builtin, Child, ElementKind, Expr, ExprKind,
 use indexmap::IndexMap;
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
-use kachel_rt::Owned;
+use kachel_rt::{self as rt, value_ops, Owned};
 use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::cell::RefCell;
 
 use std::hash::{Hash, Hasher};
@@ -270,11 +271,85 @@ pub(crate) struct CallFrame {
 /// The concrete type of `ty` in the frame `frame`: the frame's substitution applied to it. A monomorphic frame has an empty
 /// substitution, and `ty` is used as it is (see `Machine::concrete`).
 pub(crate) fn concrete_in(frame: &CallFrame, ty: &Ty) -> Ty {
+    concrete_of(frame, ty).into_owned()
+}
+
+/// `concrete_in` without a copy when the frame is monomorphic (the fast path: `ty` is borrowed as it is).
+pub(crate) fn concrete_of<'t>(frame: &CallFrame, ty: &'t Ty) -> Cow<'t, Ty> {
     if frame.subst.is_empty() {
-        ty.clone()
+        Cow::Borrowed(ty)
     } else {
-        subst::close(ty, &frame.subst)
+        Cow::Owned(subst::close(ty, &frame.subst))
     }
+}
+
+/// A failure of a word-level operator (see `arith_words`); the machine reports it at the operator's span.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ArithError {
+    Overflow,
+    DivZero,
+}
+
+/// The scalar type behind any aliases.
+fn scalar(ty: &Ty) -> &Ty {
+    match ty {
+        Ty::Alias { ty, .. } => scalar(ty),
+        other => other,
+    }
+}
+
+/// A value of type `ty` with the single word `word`.
+fn word_of(ty: Ty, word: u64) -> Owned {
+    Owned::new(vec![word], rt::type_info(&ty))
+}
+
+fn float_op(op: BinOp, l: f64, r: f64) -> f64 {
+    match op {
+        BinOp::Add => l + r,
+        BinOp::Sub => l - r,
+        BinOp::Mul => l * r,
+        BinOp::Div => l / r,
+        BinOp::Rem => l % r,
+        _ => unreachable!("sema rejects this operator on float"),
+    }
+}
+
+fn int_op(op: BinOp, l: i64, r: i64) -> Result<i64, ArithError> {
+    let overflow = || ArithError::Overflow;
+    match op {
+        BinOp::Add => l.checked_add(r).ok_or_else(overflow),
+        BinOp::Sub => l.checked_sub(r).ok_or_else(overflow),
+        BinOp::Mul => l.checked_mul(r).ok_or_else(overflow),
+        BinOp::Div if r == 0 => Err(ArithError::DivZero),
+        BinOp::Div => l.checked_div(r).ok_or_else(overflow),
+        BinOp::Rem if r == 0 => Err(ArithError::DivZero),
+        // `i64::MIN % -1` is mathematically 0; `checked_rem` reports it as an overflow.
+        BinOp::Rem => Ok(l.checked_rem(r).unwrap_or(0)),
+        _ => unreachable!("sema checks the operator {op:?} on int"),
+    }
+}
+
+/// `op` on two operands of one scalar or string type, as words (ADR 0036, "Interpreter (M3-08)", G1). The operands' own
+/// types decide: every `Owned` carries its concrete type. A `Length` computes like a float, a `Duration` like an int.
+pub(crate) fn arith_words(op: BinOp, l: &Owned, r: &Owned) -> Result<Owned, ArithError> {
+    let ty = scalar(l.info().ty());
+    let (a, b) = (l.words().first().copied().unwrap_or(0), r.words().first().copied().unwrap_or(0));
+    Ok(match ty {
+        Ty::Float => word_of(Ty::Float, float_op(op, f64::from_bits(a), f64::from_bits(b)).to_bits()),
+        Ty::Length => word_of(Ty::Length, float_op(op, f64::from_bits(a), f64::from_bits(b)).to_bits()),
+        Ty::Int => word_of(Ty::Int, int_op(op, a as i64, b as i64)? as u64),
+        Ty::Duration => word_of(Ty::Duration, int_op(op, a as i64, b as i64)? as u64),
+        Ty::Str => {
+            let (Some(x), Some(y)) = (rt_conv::text_of(l), rt_conv::text_of(r)) else {
+                unreachable!("a string operand holds a string")
+            };
+            let mut joined = String::with_capacity(x.len() + y.len());
+            joined.push_str(x);
+            joined.push_str(y);
+            Owned::new(vec![rt::str_new(&joined)], rt::type_info(&Ty::Str))
+        }
+        other => unreachable!("sema checks the operand types of {op:?}, found {other}"),
+    })
 }
 
 /// The interpreter's value of `v` in the frame `frame`, whose expression type is `ty` (see `Machine::legacy`).
@@ -798,8 +873,29 @@ impl<'a> Machine<'a> {
         Ok(self.legacy(v, &e.ty))
     }
 
+    /// The words of the value of `e` (G1): a `Value::Rt` is taken as it is; any other value is converted at the
+    /// concrete type of `e`, until its producer gives words.
+    fn eval_owned(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Owned, Flow> {
+        match self.eval(e, locals)? {
+            Value::Rt(owned) => Ok(owned),
+            other => {
+                let ty = concrete_of(self.frame(), &e.ty);
+                Ok(rt_conv::to_rt(&other, &ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}")))
+            }
+        }
+    }
+
+    /// `arith_words` with the machine's panics at `span`.
+    fn arith_rt(&self, op: BinOp, l: &Owned, r: &Owned, span: &Span) -> Result<Owned, Flow> {
+        arith_words(op, l, r).map_err(|err| match err {
+            ArithError::Overflow => self.fail("E0501", "integer overflow", *span),
+            ArithError::DivZero => self.fail("E0502", "division by zero", *span),
+        })
+    }
+
     fn bool(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<bool, Flow> {
-        match self.eval_value(e, locals)? {
+        match self.eval(e, locals)? {
+            Value::Rt(owned) => Ok(owned.words()[0] != 0),
             Value::Bool(b) => Ok(b),
             other => unreachable!("sema checks that a bool is expected, found {other:?}"),
         }
@@ -807,14 +903,14 @@ impl<'a> Machine<'a> {
 
     fn eval(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
         match &e.kind {
-            ExprKind::Int(n) => Ok(Value::Int(*n)),
-            ExprKind::Float(x) => Ok(Value::Float(*x)),
-            ExprKind::Length(x) => Ok(Value::Length(*x)),
-            ExprKind::Duration(n) => Ok(Value::Duration(*n)),
-            ExprKind::Color(rgba) => Ok(Value::Color(*rgba)),
+            ExprKind::Int(n) => Ok(Value::Rt(rt_conv::owned_int(*n))),
+            ExprKind::Float(x) => Ok(Value::Rt(word_of(Ty::Float, x.to_bits()))),
+            ExprKind::Length(x) => Ok(Value::Rt(word_of(Ty::Length, x.to_bits()))),
+            ExprKind::Duration(n) => Ok(Value::Rt(word_of(Ty::Duration, *n as u64))),
+            ExprKind::Color(rgba) => Ok(Value::Rt(word_of(Ty::Color, u64::from(u32::from_le_bytes(*rgba))))),
             ExprKind::Str(..) => self.eval_str(e, locals),
-            ExprKind::Bool(b) => Ok(Value::Bool(*b)),
-            ExprKind::Unit => Ok(Value::Unit),
+            ExprKind::Bool(b) => Ok(Value::Rt(word_of(Ty::Bool, u64::from(*b)))),
+            ExprKind::Unit => Ok(Value::Rt(rt_conv::owned_unit())),
             ExprKind::Local(slot) => Ok(locals[*slot].clone()),
             ExprKind::Global(..) => self.eval_global(e),
             ExprKind::Function(id) => Ok(Value::Function(*id)),
@@ -828,7 +924,7 @@ impl<'a> Machine<'a> {
             ExprKind::Native { .. } => self.eval_native(e, locals),
             ExprKind::Call { .. } => self.eval_call(e, locals),
             ExprKind::Neg(..) => self.eval_neg(e, locals),
-            ExprKind::Not(x) => Ok(Value::Bool(!self.bool(x, locals)?)),
+            ExprKind::Not(x) => Ok(Value::Rt(word_of(Ty::Bool, u64::from(!self.bool(x, locals)?)))),
             ExprKind::Binary { .. } => self.eval_binary(e, locals),
             ExprKind::While { .. } => self.eval_while(e, locals),
             ExprKind::If { .. } => self.eval_if(e, locals),
@@ -1013,19 +1109,17 @@ impl<'a> Machine<'a> {
         let ExprKind::Str(parts) = &e.kind else {
             unreachable!("`eval_str` is called for its kind only")
         };
-        Ok({
-                let mut text = String::new();
-                for part in parts {
-                    match part {
-                        StrPart::Text(t) => text.push_str(t),
-                        StrPart::Value(x) => {
-                            let v = self.eval_value(x, locals)?;
-                            text.push_str(&self.show(&v));
-                        }
-                    }
-                }
-                Value::Str(text.into())
-            })
+        let mut text = String::new();
+        for part in parts {
+            match part {
+                StrPart::Text(t) => text.push_str(t),
+                StrPart::Value(x) => match self.eval(x, locals)? {
+                    Value::Rt(owned) => text.push_str(&value_ops::show(owned.info().ty(), owned.words())),
+                    other => text.push_str(&self.show(&other)),
+                },
+            }
+        }
+        Ok(Value::Rt(Owned::new(vec![rt::str_new(&text)], rt::type_info(&Ty::Str))))
     }
 
     /// Evaluates `ExprKind::Global`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1221,19 +1315,20 @@ impl<'a> Machine<'a> {
         let ExprKind::Neg(x) = &e.kind else {
             unreachable!("`eval_neg` is called for its kind only")
         };
-        Ok(match self.eval_value(x, locals)? {
-                Value::Int(n) => match n.checked_neg() {
-                    Some(v) => Value::Int(v),
-                    None => return Err(self.fail("E0501", "integer overflow", e.span.clone())),
-                },
-                Value::Float(f) => Value::Float(-f),
-                Value::Length(f) => Value::Length(-f),
-                Value::Duration(n) => match n.checked_neg() {
-                    Some(v) => Value::Duration(v),
-                    None => return Err(self.fail("E0501", "integer overflow", e.span.clone())),
-                },
-                other => unreachable!("sema checks that a number is negated, found {other:?}"),
-            })
+        let x = self.eval_owned(x, locals)?;
+        let word = x.words()[0];
+        Ok(Value::Rt(match scalar(x.info().ty()) {
+            Ty::Int => word_of(Ty::Int, self.checked_neg(word as i64, e)? as u64),
+            Ty::Duration => word_of(Ty::Duration, self.checked_neg(word as i64, e)? as u64),
+            Ty::Float => word_of(Ty::Float, (-f64::from_bits(word)).to_bits()),
+            Ty::Length => word_of(Ty::Length, (-f64::from_bits(word)).to_bits()),
+            other => unreachable!("sema checks that a number is negated, found {other}"),
+        }))
+    }
+
+    /// The negation of `n` at the span of `e`; `i64::MIN` overflows (E0501).
+    fn checked_neg(&self, n: i64, e: &Expr) -> Result<i64, Flow> {
+        n.checked_neg().ok_or_else(|| self.fail("E0501", "integer overflow", e.span))
     }
 
     /// Evaluates `ExprKind::Binary`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1242,34 +1337,35 @@ impl<'a> Machine<'a> {
         let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
             unreachable!("`eval_binary` is called for its kind only")
         };
-        Ok(match op {
-                BinOp::And => Value::Bool(self.bool(lhs, locals)? && self.bool(rhs, locals)?),
-                BinOp::Or => Value::Bool(self.bool(lhs, locals)? || self.bool(rhs, locals)?),
-                BinOp::Eq | BinOp::Ne => {
-                    // Structural equality: the derived `PartialEq` compares floats as IEEE 754 does (NaN is
-                    // not equal to itself, -0.0 equals 0.0), inside tuples, records and enums too.
-                    let l = self.eval_value(lhs, locals)?;
-                    let r = self.eval_value(rhs, locals)?;
-                    let same = l == r;
-                    Value::Bool(if *op == BinOp::Eq { same } else { !same })
-                }
-                BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                    let l = self.eval_value(lhs, locals)?;
-                    let r = self.eval_value(rhs, locals)?;
-                    let o = crate::natives::order_values(&l, &r, self.program);
-                    Value::Bool(match op {
-                        BinOp::Lt => o.is_lt(),
-                        BinOp::Le => o.is_le(),
-                        BinOp::Gt => o.is_gt(),
-                        _ => o.is_ge(),
-                    })
-                }
-                _ => {
-                    let l = self.eval_value(lhs, locals)?;
-                    let r = self.eval_value(rhs, locals)?;
-                    self.arith(*op, l, r, &e.span)?
-                }
-            })
+        let boolean = |b: bool| Ok(Value::Rt(word_of(Ty::Bool, u64::from(b))));
+        match op {
+            BinOp::And => boolean(self.bool(lhs, locals)? && self.bool(rhs, locals)?),
+            BinOp::Or => boolean(self.bool(lhs, locals)? || self.bool(rhs, locals)?),
+            BinOp::Eq | BinOp::Ne => {
+                // Structural equality, as `value_ops::eq` gives it for the type: floats compare as IEEE 754 does
+                // (NaN is not equal to itself, -0.0 equals 0.0), inside tuples, records and enums too.
+                let l = self.eval_owned(lhs, locals)?;
+                let r = self.eval_owned(rhs, locals)?;
+                let same = value_ops::eq(l.info().ty(), l.words(), r.words());
+                boolean(if *op == BinOp::Eq { same } else { !same })
+            }
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let l = self.eval_owned(lhs, locals)?;
+                let r = self.eval_owned(rhs, locals)?;
+                let o = value_ops::order(l.info().ty(), l.words(), r.words());
+                boolean(match op {
+                    BinOp::Lt => o.is_lt(),
+                    BinOp::Le => o.is_le(),
+                    BinOp::Gt => o.is_gt(),
+                    _ => o.is_ge(),
+                })
+            }
+            _ => {
+                let l = self.eval_owned(lhs, locals)?;
+                let r = self.eval_owned(rhs, locals)?;
+                Ok(Value::Rt(self.arith_rt(*op, &l, &r, &e.span)?))
+            }
+        }
     }
 
     /// Evaluates `ExprKind::While`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1280,13 +1376,13 @@ impl<'a> Machine<'a> {
         };
         Ok({
                 while self.bool(cond, locals)? {
-                    match self.eval_value(body, locals) {
+                    match self.eval(body, locals) {
                         Ok(_) | Err(Flow::Continue) => {}
                         Err(Flow::Break) => break,
                         Err(other) => return Err(other),
                     }
                 }
-                Value::Unit
+                Value::Rt(rt_conv::owned_unit())
             })
     }
 
@@ -1298,9 +1394,9 @@ impl<'a> Machine<'a> {
         };
         Ok({
                 if self.bool(cond, locals)? {
-                    self.eval_value(then, locals)?
+                    self.eval(then, locals)?
                 } else {
-                    self.eval_value(els, locals)?
+                    self.eval(els, locals)?
                 }
             })
     }
@@ -1446,14 +1542,14 @@ impl<'a> Machine<'a> {
                 for s in stmts {
                     match s {
                         Stmt::Let { slot, value } => {
-                            let v = self.eval_value(value, locals)?;
+                            let v = self.eval(value, locals)?;
                             locals[*slot] = v;
                         }
                         Stmt::Expr(x) => {
-                            self.eval_value(x, locals)?;
+                            self.eval(x, locals)?;
                         }
                         Stmt::Return(x) => {
-                            let v = self.eval_value(x, locals)?;
+                            let v = self.eval(x, locals)?;
                             return Err(Flow::Return(v));
                         }
                         Stmt::WriteState {
@@ -1492,7 +1588,7 @@ impl<'a> Machine<'a> {
                                 locals[*slot] = Value::Array(items);
                                 continue;
                             }
-                            let v = self.eval_value(value, locals)?;
+                            let v = self.eval(value, locals)?;
                             locals[*slot] = v;
                         }
                         Stmt::Update {
@@ -1513,8 +1609,8 @@ impl<'a> Machine<'a> {
                     }
                 }
                 match tail {
-                    Some(t) => self.eval_value(t, locals)?,
-                    None => Value::Unit,
+                    Some(t) => self.eval(t, locals)?,
+                    None => Value::Rt(rt_conv::owned_unit()),
                 }
             })
     }
@@ -1610,77 +1706,6 @@ impl<'a> Machine<'a> {
             (step, other) => unreachable!("sema checks that {step:?} is taken from {other:?}"),
         }
     }
-    /// An arithmetic operator or `..`. Sema has checked the operand types, so the values are of one kind:
-    /// two ints, two floats, or two strings (for `..`). Comparisons are `order`, equality is `PartialEq`.
-    fn arith(&self, op: BinOp, lv: Value, rv: Value, span: &Span) -> Result<Value, Flow> {
-        match (&lv, &rv) {
-            (Value::Float(l), Value::Float(r)) => {
-                let (l, r) = (*l, *r);
-                return Ok(Value::Float(match op {
-                    BinOp::Add => l + r,
-                    BinOp::Sub => l - r,
-                    BinOp::Mul => l * r,
-                    BinOp::Div => l / r,
-                    BinOp::Rem => l % r,
-                    _ => unreachable!("sema rejects this operator on float"),
-                }));
-            }
-            // A `Length` computes like a float (ADR 0019).
-            (Value::Length(l), Value::Length(r)) => {
-                let (l, r) = (*l, *r);
-                return Ok(Value::Length(match op {
-                    BinOp::Add => l + r,
-                    BinOp::Sub => l - r,
-                    BinOp::Mul => l * r,
-                    BinOp::Div => l / r,
-                    BinOp::Rem => l % r,
-                    _ => unreachable!("sema rejects this operator on Length"),
-                }));
-            }
-            // A `Duration` computes like an int, in milliseconds (ADR 0019).
-            (Value::Duration(l), Value::Duration(r)) => {
-                let (l, r) = (Value::Int(*l), Value::Int(*r));
-                return match self.arith(op, l, r, span)? {
-                    Value::Int(n) => Ok(Value::Duration(n)),
-                    other => unreachable!("int arithmetic gives an int, found {other:?}"),
-                };
-            }
-            (Value::Str(l), Value::Str(r)) => {
-                return match op {
-                    BinOp::Concat => Ok(Value::Str(format!("{l}{r}").into())),
-                    _ => unreachable!("sema rejects this operator on string"),
-                };
-            }
-            _ => {}
-        }
-        let (Value::Int(l), Value::Int(r)) = (lv, rv) else {
-            unreachable!("sema checks the operand types of {op:?}")
-        };
-        let checked = |v: Option<i64>| match v {
-            Some(n) => Ok(Value::Int(n)),
-            None => Err(self.fail("E0501", "integer overflow", span.clone())),
-        };
-        match op {
-            BinOp::Add => checked(l.checked_add(r)),
-            BinOp::Sub => checked(l.checked_sub(r)),
-            BinOp::Mul => checked(l.checked_mul(r)),
-            BinOp::Div => {
-                if r == 0 {
-                    return Err(self.fail("E0502", "division by zero", span.clone()));
-                }
-                checked(l.checked_div(r))
-            }
-            BinOp::Rem => {
-                if r == 0 {
-                    return Err(self.fail("E0502", "division by zero", span.clone()));
-                }
-                // `i64::MIN % -1` is mathematically 0; `checked_rem` reports it as an overflow.
-                Ok(Value::Int(l.checked_rem(r).unwrap_or(0)))
-            }
-            _ => unreachable!("sema checks the operator {op:?} on int"),
-        }
-    }
-
     /// The text of a value for `print` and interpolation: a string is written as it is.
     /// The operations of `std/time` (ADR 0025), called by `eval_native`. `now` is a source: reading it is a tracked read of
     /// its cell. `after` is an action, which a binding may not run (E0510).
@@ -2027,3 +2052,7 @@ fn niri_source_name(op: NiriOp) -> &'static str {
         NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
     }
 }
+
+#[cfg(test)]
+#[path = "interp_words_tests.rs"]
+mod words_tests;

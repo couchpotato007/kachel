@@ -3,7 +3,6 @@
 //! converts the arguments to the runtime layout, runs the native, and converts the result back. A native that calls a
 //! closure does so through `RtCtx::call`, which runs the closure in the interpreter.
 
-use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use kachel_diag::Span;
@@ -61,17 +60,6 @@ pub(crate) fn show_value(value: &Value, program: &Program, nested: bool) -> Stri
     } else {
         kachel_rt::value_ops::show(&ty, owned.words())
     }
-}
-
-/// The order of two values of one ordered type, for the operators `<`, `<=`, `>` and `>=` (SPEC 6.5). The type is the
-/// one of the operands that shows more (an empty array shows no element type).
-pub(crate) fn order_values(left: &Value, right: &Value, program: &Program) -> Ordering {
-    let left_ty = rt_conv::infer_holes(left, program).unwrap_or_else(unsupported);
-    let right_ty = rt_conv::infer_holes(right, program).unwrap_or_else(unsupported);
-    let ty = rt_conv::fill_holes(if rt_conv::has_hole(&left_ty) { &right_ty } else { &left_ty });
-    let l = rt_conv::to_rt(left, &ty, program).unwrap_or_else(unsupported);
-    let r = rt_conv::to_rt(right, &ty, program).unwrap_or_else(unsupported);
-    kachel_rt::value_ops::order(&ty, l.words(), r.words())
 }
 
 /// Calls `native` with `args` at `span`, the call of the interpreter. The result is the value the native returns.
