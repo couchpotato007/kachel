@@ -94,6 +94,8 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
 - #96 (M4-09) implemented: `wl_pointer` enter/motion/leave/left button feed the same session path as `pointer`
   (ADR 0032 amendment), tested on headless sway; golden `steps` lines that must fail start with `! `. User check on
   niri (0b20c2c): hover, leave and click work; VmRSS 18.8 MB, CPU at most 0.6 % while moving the pointer, 0.0 % idle.
+- #102 (M4-11b, added at the user's request): paint-only frames and a text measurement cache, after #98; incremental
+  layout and damage rectangles are noted for M5 (SPEC 13).
 - Next: #97 (wgpu headless).
 
 ## M3 done
