@@ -51,3 +51,26 @@ are emitted while mono IR is lowered to Cranelift IR.
   `RecordUpdate` and `match`.
 - A borrowed parameter changes the calling convention of an instance, so the borrow signature is part of its key.
 - Found leaks or double frees are fixed with a test each.
+
+## 67-B (implemented)
+- **Reads.** The plan (`rc::RcPlan`) is keyed by the address of each `Local` expression in the body it was computed
+  from. The body is borrowed for the whole compilation, so the lowering looks up the node it compiles. A read the plan
+  does not know is a `Dup`.
+- **Owned slots.** The parameters and the slots of `let`s. Captured slots and pattern bindings are never moved.
+- **Liveness.** Backward, in evaluation order (left to right). `while` and `for` iterate to a fixpoint; `break` and
+  `continue` go to the loop's exit and header; `if`, `match` and `&&`/`||` join their paths; `return` leaves nothing
+  live. Kinds the walk does not model (`Element`, `Children`) keep every slot live.
+- **`RecordUpdate`.** A base that is a local no field assigns is read after the fields (`rc::fields_first`), so it is
+  its last use. The lowering evaluates the fields first in that case only. Otherwise the base is read first, as before.
+- **In place.** A boxed base that is a move or a temporary is updated when `kachel_rt::is_unique` says so at run time;
+  otherwise the record is copied. Test (c) of `alloc_tests` allocates nothing for 1000 updates (the difference between
+  the run with 1000 updates and the run with none is 0; it was 1000 before).
+- **`kachel dump --stage=low`.** Every instance of the mono program, as `--stage=mono` lists them. Annotations: `dup sN`
+  / `move sN` at reads of locals, `reuse` at a record update whose base is reused, `tail` at a tail call. The parameters
+  are listed as `owned`; the owned slots are listed as released at exit.
+- **Deviations and limits.**
+  - The interpreter is unchanged (it is the oracle).
+  - `reuse` is a static mark: the in-place update is decided at run time.
+  - The dump marks reads of uncounted values too (`int`), where a move has no effect. The array argument of an
+    in-place `xs = append(xs, v)` is shown as a read, though the lowering does not read it (it is used in place).
+  - The `dump` lists the instances of the mono program, not the subset the JIT compiles (the same as `--stage=mono`).
