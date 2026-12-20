@@ -5,6 +5,7 @@ mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
 mod lower;
+mod memory;
 mod mono;
 pub mod nodes;
 mod niri;
@@ -44,6 +45,7 @@ pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
 pub use mono::{body_lines, body_lines_with, monomorphize, referenced_instances, relabel_instances, Instance, MonoProgram, RefusalKind};
 pub use watch::FileWatch;
+pub use memory::release_startup_memory;
 
 use kachel_diag::Span;
 

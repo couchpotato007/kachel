@@ -165,6 +165,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     /// The surfaces of the last generation that this one may reuse; the ones it does not reopen are closed after its first
     /// pass over the loop (ADR 0034).
     carried: Vec<CarriedSurface>,
+    /// Called once, when `run` has started `main` (ADR 0058, point 1). Set by `after_main_starts`.
+    after_main: Option<Box<dyn FnOnce()>>,
 }
 
 /// A function that is given the panics of the inspector's requests.
@@ -185,6 +187,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             refused: 0,
             reload: Reload::new(),
             carried: Vec::new(),
+            after_main: None,
         }
     }
 
@@ -247,12 +250,20 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.reporter = Some(Box::new(report));
     }
 
+    /// Calls `f` once, when `run` has started `main` and before its loop (ADR 0058, point 1).
+    pub fn after_main_starts(&mut self, f: impl FnOnce() + 'static) {
+        self.after_main = Some(Box::new(f));
+    }
+
     /// Runs `main` and then the loop until nothing is pending (SPEC 7): the events are handled, the trees of the surfaces are
     /// settled, and the surfaces with damage are rendered, in each iteration (SPEC 10.4). Returns the panics of the callbacks
     /// and of the components, in order. A panic of `main` ends the run.
     pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
         self.backend.start(self.tree.runtime());
         self.tree.runtime().start_main(main)?;
+        if let Some(hook) = self.after_main.take() {
+            hook();
+        }
         if let Some(started) = self.reload.started.take() {
             self.reload.ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
         }

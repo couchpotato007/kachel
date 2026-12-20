@@ -858,6 +858,10 @@ fn run_generation<B: SurfaceBackend>(
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     let mut shell = Shell::new(&mut runtime, program, backend);
+    if engine == Backend::Jit {
+        // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this thread.
+        shell.after_main_starts(kachel_ir::release_startup_memory);
+    }
     if let Some(mut carry) = carry {
         // The instances this reload compiled (`reload.status`, "compiled"): None on the interpreter.
         carry.compiled = compiled_count;
