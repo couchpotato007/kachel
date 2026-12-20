@@ -1,1 +1,1 @@
-hello.kl:4:9: error[E0017]: a call of a standard library native (not compiled yet) is not yet supported by the JIT; `--backend=interp` runs the program
+hello.kl:4:21: error[E0017]: a call of a standard library native (not compiled yet) is not yet supported by the JIT; `--backend=interp` runs the program

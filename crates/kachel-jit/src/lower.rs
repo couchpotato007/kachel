@@ -162,12 +162,14 @@ struct Unit<'p> {
     compiled_count: usize,
     /// The first word of each global in the globals array (`GlobalLayout::base`).
     global_base: Vec<usize>,
+    /// Whether the code runs in a session (`Compiled::compile_session`): a service call is compiled only then (E0017).
+    session: bool,
 }
 
 /// Compiles the initializers of `mono` and the functions reached from them and from its entries. An instance whose key
 /// `cache` has is not compiled again: its code is called by its absolute address (ADR 0044, Part B). The instances
 /// compiled here are added to the cache.
-pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache) -> Result<Product, JitError> {
+pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -> Result<Product, JitError> {
     // The layouts of the enums are read from the installed declarations (`leaves`), so they are installed first.
     kachel_ir::install_enum_defs(&mono.enums);
     if let Some(refused) = &mono.refused {
@@ -200,7 +202,7 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache) -> Result<Produc
     // The tables are taken out of the cache while this compilation runs, and put back whatever happens: the code in
     // the cache refers to their indices and owns their literals.
     let tables = std::mem::take(&mut *cache.tables.borrow_mut());
-    let mut unit = Unit::new(mono, instance_keys(mono), cache.code.clone(), tables);
+    let mut unit = Unit::new(mono, instance_keys(mono), cache.code.clone(), tables, session);
     unit.global_base = globals.base.clone();
     let outcome = unit.lower_roots(&roots);
     *cache.tables.borrow_mut() = std::mem::take(&mut unit.tables);
@@ -294,7 +296,7 @@ impl<'p> Unit<'p> {
         Ok((inits, shims, compiled))
     }
 
-    fn new(mono: &'p MonoProgram, keys: Vec<u64>, cached: HashMap<u64, CachedFn>, tables: Tables) -> Unit<'p> {
+    fn new(mono: &'p MonoProgram, keys: Vec<u64>, cached: HashMap<u64, CachedFn>, tables: Tables, session: bool) -> Unit<'p> {
         let mut flags = settings::builder();
         flags.set("opt_level", "speed").expect("`opt_level` is a setting of Cranelift");
         // Cranelift's x86_64 tail calls rely on frame pointers (ADR 0039, point 4).
@@ -307,6 +309,7 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_new_state", runtime::kachel_jit_new_state as *const u8);
         builder.symbol("kachel_jit_new_derived", runtime::kachel_jit_new_derived as *const u8);
         builder.symbol("kachel_jit_signal_read", runtime::kachel_jit_signal_read as *const u8);
+        builder.symbol("kachel_jit_service", runtime::kachel_jit_service as *const u8);
         builder.symbol("kachel_jit_write_state", runtime::kachel_jit_write_state as *const u8);
         builder.symbol("kachel_jit_binding", runtime::kachel_jit_binding as *const u8);
         builder.symbol("kachel_jit_element", runtime::kachel_jit_element as *const u8);
@@ -363,6 +366,7 @@ impl<'p> Unit<'p> {
             print_bool_fn,
             helpers: HashMap::new(),
             global_base: Vec::new(),
+            session,
         }
     }
 
@@ -467,7 +471,7 @@ impl<'p> Unit<'p> {
         let mut builder_ctx = FunctionBuilderContext::new();
         {
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
-            let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &declared.ret, &function.body.span)?;
+            let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &declared.ret, &function.body.span, Some(mono.instances[fid].function))?;
             compiler.bind_params(&declared.params, 1, true)?;
             compiler.finish_body(&function.body)?;
         }
@@ -511,7 +515,7 @@ impl<'p> Unit<'p> {
         let mut builder_ctx = FunctionBuilderContext::new();
         {
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
-            let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &ret, &function.body.span)?;
+            let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &ret, &function.body.span, Some(mono.instances[instance].function))?;
             compiler.bind_closure();
             compiler.bind_params(&params, 2, true)?;
             compiler.bind_captures(function)?;
@@ -534,7 +538,7 @@ impl<'p> Unit<'p> {
         cl.func.signature = signature;
         let mut builder_ctx = FunctionBuilderContext::new();
         {
-            let mut compiler = FnCompiler::new(self, FunctionBuilder::new(&mut cl.func, &mut builder_ctx), &function.name, &function.file, &ret, &function.body.span)?;
+            let mut compiler = FnCompiler::new(self, FunctionBuilder::new(&mut cl.func, &mut builder_ctx), &function.name, &function.file, &ret, &function.body.span, Some(mono.instances[instance].function))?;
             let values = compiler.incoming.clone();
             compiler.release_string(values[1]);
             let mut args = vec![values[0]];
@@ -565,7 +569,7 @@ impl<'p> Unit<'p> {
         cl.func.signature = signature;
         let mut builder_ctx = FunctionBuilderContext::new();
         {
-            let mut compiler = FnCompiler::new(self, FunctionBuilder::new(&mut cl.func, &mut builder_ctx), &name, "", &ret, &span)?;
+            let mut compiler = FnCompiler::new(self, FunctionBuilder::new(&mut cl.func, &mut builder_ctx), &name, "", &ret, &span, None)?;
             let values = compiler.incoming.clone();
             compiler.release_string(values[1]);
             let out = if is_intrinsic_builtin(builtin) {
@@ -970,6 +974,8 @@ struct FnCompiler<'c, 'p, 'f> {
     file: String,
     /// The span the function's types are checked at.
     span: Span,
+    /// The function of the program this code is an instance of (its frame for the services); None for a built-in wrapper.
+    func: Option<FnId>,
     /// The block parameters of the entry: the context, then the closure object (closure entries), then the parameters.
     incoming: Vec<Value>,
     /// The context pointer: the first parameter of the function.
@@ -996,7 +1002,15 @@ struct FnCompiler<'c, 'p, 'f> {
 impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// Starts the entry block of a function that returns `ret`. Its parameters are bound by `bind_params`,
     /// `bind_closure` and `bind_captures`.
-    fn new(unit: &'c mut Unit<'p>, mut b: FunctionBuilder<'f>, name: &str, file: &str, ret: &Ty, span: &Span) -> Result<Self, JitError> {
+    fn new(
+        unit: &'c mut Unit<'p>,
+        mut b: FunctionBuilder<'f>,
+        name: &str,
+        file: &str,
+        ret: &Ty,
+        span: &Span,
+        func: Option<FnId>,
+    ) -> Result<Self, JitError> {
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
@@ -1013,6 +1027,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             name: name.to_string(),
             file: file.to_string(),
             span: *span,
+            func,
             incoming,
             ctx,
             ret,
@@ -1209,7 +1224,12 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// Reads a top-level let from the globals array of the context (each word is one `i64`, the globals' words are laid
     /// out by `GlobalLayout`).
     fn global(&mut self, global: usize, e: &Expr) -> Result<Out, JitError> {
-        if self.unit.mono.source_of(global).is_some() {
+        if let Some(native) = self.unit.mono.source_of(global) {
+            // A niri source is read as the service operation with no arguments: `services::niri_native` reads a source
+            // (ADR 0027). Any other source is not compiled yet.
+            if matches!(native, Native::Niri(_)) {
+                return self.service_call(e, native, &[]);
+            }
             return Err(self.unsupported("a read of a source (a service such as niri)", &e.span));
         }
         let leaves = leaves(&e.ty, &self.file, &e.span)?;
@@ -1261,7 +1281,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         // An intrinsic of the standard library has no file, and it is compiled where it is called: a native that the JIT
         // does not compile is refused at this call, in the caller's file (not in the intrinsic's).
         if let ExprKind::Native { native, .. } = &callee.body.kind {
-            if intrinsic && !native_compiled(*native) {
+            if intrinsic && !native_compiled(*native, self.unit.session) {
                 return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span));
             }
         }
@@ -2265,7 +2285,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// A call of a native of the standard library (`std/math` and the float natives, `std/str`). Its signature is the one
     /// the call gives: the argument types as parameters and the type of the call as the result.
     fn native_expr(&mut self, e: &Expr, native: Native, args: &[Expr], tys: &[Ty]) -> Result<Out, JitError> {
-        if !native_compiled(native) {
+        if is_service(native) {
+            return self.service_call(e, native, args);
+        }
+        if !native_compiled(native, self.unit.session) {
             return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span));
         }
         let Some(function) = kachel_rt::natives::native_fn(native) else {
@@ -2273,6 +2296,96 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         };
         let params: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
         self.native_call(e, function, &params, &e.ty, args, Some(tys))
+    }
+
+    /// A call of a service (`std/time`, `std/proc`, `kachel/niri`, `kachel/shell`; `is_service`). The helper
+    /// `kachel_jit_service` runs the shared operation of `kachel_ir::services` on the session's state, with the arguments
+    /// as borrowed words: they are released after the call, and a panic it raises is pending, so the function returns with
+    /// it (as a failed signal does, `propagate_panic`). Only a session runs services (E0017 otherwise).
+    fn service_call(&mut self, e: &Expr, native: Native, args: &[Expr]) -> Result<Out, JitError> {
+        if !self.unit.session {
+            return Err(self.unsupported("a service of the standard library (time, processes, niri, shell) outside a session", &e.span));
+        }
+        let Some(func) = self.func else {
+            return Err(self.unsupported("a service of the standard library in a built-in wrapper", &e.span));
+        };
+        let mut values: Vec<Vec<Value>> = Vec::with_capacity(args.len());
+        let mark = self.pending.len();
+        for arg in args {
+            leaves(&arg.ty, &self.file, &arg.span)?;
+            match self.expr(arg)? {
+                Out::Value(words) => {
+                    self.hold(&arg.ty, &words);
+                    values.push(words);
+                }
+                // A unit argument has no words.
+                Out::Unit => values.push(Vec::new()),
+                Out::Diverged => {
+                    self.pending.truncate(mark);
+                    return Ok(Out::Diverged);
+                }
+            }
+        }
+        self.pending.truncate(mark);
+        let arg_tys: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+        let arg_infos: Vec<&'static TypeInfo> = arg_tys.iter().map(kachel_rt::type_info).collect();
+        let ret = leaves(&e.ty, &self.file, &e.span)?;
+
+        // The argument words, in a stack slot of the calling function, then the result slot.
+        let words: usize = values.iter().map(Vec::len).sum();
+        let args_slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (8 * words.max(1)) as u32, 3));
+        let ptr = self.unit.ptr;
+        let mut next = 0;
+        for value_words in &values {
+            for value in value_words {
+                let word = self.as_word(*value);
+                self.b.ins().stack_store(ptr, word, args_slot, 8 * next);
+                next += 1;
+            }
+        }
+        let args_addr = self.b.ins().stack_addr(ptr, args_slot, 0);
+        let (out_slot, out_addr) = self.out_words(ret.len());
+
+        let reader = self.reader_site(&e.span);
+        let site = self.unit.tables.services.len() as u32;
+        self.unit.tables.services.push(runtime::ServiceSite {
+            op: native,
+            func,
+            args: arg_infos,
+            span: e.span,
+            reader,
+        });
+        let site_id = self.b.ins().iconst(types::I32, i64::from(site));
+        let id = self.unit.helper("kachel_jit_service", &[ptr, types::I32, ptr, ptr], Some(types::I32));
+        let service = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(service, &[self.ctx, site_id, args_addr, out_addr]);
+        let flag = self.b.inst_results(inst)[0];
+        for (value_words, ty) in values.iter().zip(&arg_tys) {
+            self.release_values(ty, value_words);
+        }
+        self.propagate_panic(flag);
+
+        let mut out = Vec::with_capacity(ret.len());
+        for (i, leaf) in ret.iter().enumerate() {
+            let raw = self.b.ins().stack_load(ptr, types::I64, out_slot, (8 * i) as i32);
+            out.push(from_word(&mut self.b, raw, leaf.t));
+        }
+        Ok(out_of(&e.ty, out))
+    }
+
+    /// A signal site with no value, for the panics of a service call: the frame of the function that calls it (see
+    /// `runtime::ServiceSite::reader`). Returns its index.
+    fn reader_site(&mut self, span: &Span) -> u32 {
+        let site = self.unit.tables.signals.len() as u32;
+        self.unit.tables.signals.push(SignalSite {
+            function: self.name.clone(),
+            file: self.file.clone(),
+            span: *span,
+            info: None,
+            declared: None,
+            name: String::new(),
+        });
+        site
     }
 
     /// Calls the native `native` with the argument values of `args`, following the native calling convention (ADR 0036):
@@ -3293,10 +3406,27 @@ fn machine_type(ty: &Ty, file: &str, span: &Span) -> Result<Option<types::Type>,
 }
 
 /// Whether the JIT compiles the standard library native `native`: the float, math, string, array, map, regular expression
-/// and JSON natives (`json.decode` is lowered with its type, not as a native). The services (time, niri, processes,
-/// shell) are M3-20, 70-B.
-fn native_compiled(native: Native) -> bool {
-    matches!(native, Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) | Native::Re(_) | Native::Json(_))
+/// and JSON natives (`json.decode` is lowered with its type, not as a native), and the services when the code runs in a
+/// session (`is_service`).
+fn native_compiled(native: Native, session: bool) -> bool {
+    if is_service(native) {
+        return session;
+    }
+    matches!(
+        native,
+        Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) | Native::Re(_) | Native::Json(_) | Native::Time(_)
+    )
+}
+
+/// Whether `native` is a service (ADR 0025–0030): time, processes, niri and the shell. It runs on the state of a session,
+/// through `kachel_ir::services`.
+fn is_service(native: Native) -> bool {
+    match native {
+        // `time.format` is a native of kachel-rt (`natives::time_fn`); `time.now` and `time.after` are services.
+        Native::Time(_) => kachel_rt::natives::native_fn(native).is_none(),
+        Native::Proc(_) | Native::Niri(_) | Native::Shell(_) => true,
+        _ => false,
+    }
 }
 
 fn unsupported(what: String, file: &str, span: &Span) -> JitError {

@@ -25,8 +25,3 @@ shell/each_output_no_backend
 shell/headless_snapshot
 shell/text_size_zero
 # M2 services, M3-20 (#70): the JIT refuses the time and niri natives and sources until then
-render/clock_fake
-render/niri_advance
-render/niri_unknown_event
-render/niri_workspaces
-render/time_after_binding

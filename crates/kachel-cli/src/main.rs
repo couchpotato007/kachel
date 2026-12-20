@@ -1040,7 +1040,7 @@ fn render_run(analysis: Analysis, request: RenderRequest, backend: Backend, json
     let mut compiled = None;
     if backend != Backend::Interp {
         let mono = kachel_ir::monomorphize(&program, &component_entries(&program));
-        match kachel_jit::Compiled::compile(&mono) {
+        match kachel_jit::Compiled::compile_session(&mono) {
             Ok(code) => compiled = Some(code),
             Err(unsupported) => {
                 report.diagnostics.push(jit_unsupported(unsupported));
@@ -1126,7 +1126,7 @@ fn render_once(
             Runtime::with_niri(program, output, clock, niri)
         }),
         Some(compiled) => kachel_ui::render(program, component, given, &request.states, request.size, options, move |program| {
-            Runtime::with_evaluator(program, clock, niri, move |state| Box::new(kachel_jit::JitEvaluator::new(compiled, output, state)))
+            Runtime::with_evaluator(program, clock, niri, move |state| Box::new(kachel_jit::JitEvaluator::new(compiled, program, output, state)))
         }),
     };
     match rendered {

@@ -12,7 +12,8 @@ mod runtime;
 
 use kachel_diag::Span;
 use kachel_ir::signal::Host;
-use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, ServiceHost, SessionState, Ty};
+use kachel_ir::services::ServiceHost;
+use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, Program, SessionState, Ty};
 use keys::{closure_word, instance_keys};
 use lower::Entry;
 use runtime::{JitCtx, Tables};
@@ -49,7 +50,7 @@ pub struct ClifFunction {
 /// initializers and the functions they reach) and returns each compiled Kachel function, in the order the JIT compiles
 /// them. The shims are not included. Nothing runs.
 pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
-    let product = lower::compile(mono, &mut JitCache::default())?;
+    let product = lower::compile(mono, &mut JitCache::default(), false)?;
     Ok(product
         .clif
         .into_iter()
@@ -106,15 +107,25 @@ pub struct JitCache {
 }
 
 impl Compiled {
-    /// Compiles everything reached from the initializers and the entries of `mono`. Nothing runs here.
+    /// Compiles everything reached from the initializers and the entries of `mono`, for a run without a session: a service
+    /// (time, processes, niri, shell) is refused with E0017. Nothing runs here.
     pub fn compile(mono: &MonoProgram) -> Result<Compiled, JitError> {
-        Compiled::compile_with(mono, &mut JitCache::default())
+        Compiled::compile_in(mono, &mut JitCache::default(), false)
+    }
+
+    /// Compiles `mono` for a session (`JitEvaluator`, ADR 0049): the services are compiled too.
+    pub fn compile_session(mono: &MonoProgram) -> Result<Compiled, JitError> {
+        Compiled::compile_in(mono, &mut JitCache::default(), true)
     }
 
     /// Compiles like `compile`, with `cache`: an instance whose key the cache has (ADR 0044, Part B) is not compiled
     /// again, and the instances compiled here are added to the cache.
     pub fn compile_with(mono: &MonoProgram, cache: &mut JitCache) -> Result<Compiled, JitError> {
-        let product = lower::compile(mono, cache)?;
+        Compiled::compile_in(mono, cache, false)
+    }
+
+    fn compile_in(mono: &MonoProgram, cache: &mut JitCache, session: bool) -> Result<Compiled, JitError> {
+        let product = lower::compile(mono, cache, session)?;
         cache.modules.push(Rc::new(product.module));
         Ok(Compiled {
             counted_globals: product.globals.counted,
@@ -148,7 +159,7 @@ impl Compiled {
         kachel_ir::install_enum_defs(&self.enums);
         let mut globals = vec![0i64; self.global_words];
         let globals_ptr = globals.as_mut_ptr();
-        let mut ctx = JitCtx::new(self.tables.as_ptr(), globals_ptr, out, self.plus_one, std::ptr::null_mut());
+        let mut ctx = JitCtx::new(self.tables.as_ptr(), globals_ptr, out, self.plus_one, std::ptr::null_mut(), None);
         let outcome = self
             .initialize(&mut ctx, globals_ptr)
             .and_then(|()| self.call_entry(&mut ctx, self.entry(entry), &[]).map(|_| ()));
@@ -279,10 +290,10 @@ pub struct JitEvaluator<'a> {
 }
 
 impl<'a> JitEvaluator<'a> {
-    /// The evaluator of a session with `state` that runs `compiled`, with the program output going to `out`. The enums of
-    /// the program are installed on this thread, where the session runs. Nothing runs here: the session sets the top-level
-    /// lets (`Evaluator::run_initializers`).
-    pub fn new(compiled: Compiled, out: &'a mut dyn Write, state: SessionState) -> JitEvaluator<'a> {
+    /// The evaluator of a session with `state` that runs `compiled` (of `compile_session`) for `program`, with the program
+    /// output going to `out`. The enums of the program are installed on this thread, where the session runs. Nothing runs
+    /// here: the session sets the top-level lets (`Evaluator::run_initializers`).
+    pub fn new(compiled: Compiled, program: &'a Program, out: &'a mut dyn Write, state: SessionState) -> JitEvaluator<'a> {
         kachel_ir::install_enum_defs(&compiled.enums);
         let mut state = Box::new(state);
         let mut globals = vec![0i64; compiled.global_words].into_boxed_slice();
@@ -292,6 +303,7 @@ impl<'a> JitEvaluator<'a> {
             out,
             compiled.plus_one,
             &mut *state,
+            Some(program),
         ));
         JitEvaluator { compiled, state, globals, ctx }
     }
@@ -499,7 +511,7 @@ mod tests {
     /// The kind of a call of `time.format`, a standard library native the JIT does not compile yet (M2).
     fn time_native() -> ExprKind {
         ExprKind::Native {
-            native: kachel_ir::Native::Time(kachel_std::TimeOp::Format),
+            native: kachel_ir::Native::Time(kachel_std::TimeOp::Now),
             args: Vec::new(),
             tys: Vec::new(),
         }
@@ -635,20 +647,20 @@ mod tests {
         let native = expr(Ty::Unit, time_native());
         let main = block(vec![Stmt::Expr(native)], None);
         match dump_clif(&mono_of(&program(vec![function("main", 0, Ty::Unit, main)], 0))) {
-            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("standard library native"), "{what}"),
+            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("outside a session"), "{what}"),
             other => panic!("expected an unsupported construct, got {other:?}"),
         }
     }
 
     #[test]
     fn an_unsupported_construct_is_refused_before_anything_runs() {
-        // A standard library native of M2 is not compiled, so the refusal comes before the first print.
+        // A service (`time.now`) is not compiled without a session, so the refusal comes before the first print.
         let native = expr(Ty::Unit, time_native());
         let main = block(vec![Stmt::Expr(print(int(1))), Stmt::Expr(native)], None);
         let program = program(vec![function("main", 0, Ty::Unit, main)], 0);
         let mut out = Vec::new();
         match run_entry(&mono_of(&program), 0, &mut out) {
-            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("standard library native"), "{what}"),
+            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("outside a session"), "{what}"),
             other => panic!("expected an unsupported construct, got {other:?}"),
         }
         assert!(out.is_empty());
@@ -1323,7 +1335,7 @@ mod tests {
         let shim = compiled.inits[0].1;
         let mut globals = vec![0i64; compiled.global_words];
         let mut out = Vec::new();
-        let mut ctx = JitCtx::new(compiled.tables.as_ptr(), globals.as_mut_ptr(), &mut out, false, std::ptr::null_mut());
+        let mut ctx = JitCtx::new(compiled.tables.as_ptr(), globals.as_mut_ptr(), &mut out, false, std::ptr::null_mut(), None);
         let mut value = [0u64; 4];
         call_shim(shim, &mut ctx, std::ptr::null(), value.as_mut_ptr());
         let closure = value[0];
@@ -1780,7 +1792,7 @@ mod tests {
         let shim = compiled.inits[0].1;
         let mut globals = vec![0i64; compiled.global_words];
         let mut out = Vec::new();
-        let mut ctx = JitCtx::new(compiled.tables.as_ptr(), globals.as_mut_ptr(), &mut out, false, std::ptr::null_mut());
+        let mut ctx = JitCtx::new(compiled.tables.as_ptr(), globals.as_mut_ptr(), &mut out, false, std::ptr::null_mut(), None);
         let mut value = [0u64; 4];
         call_shim(shim, &mut ctx, std::ptr::null(), value.as_mut_ptr());
         let closure = value[0];

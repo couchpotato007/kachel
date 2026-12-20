@@ -7,7 +7,8 @@
 
 use kachel_diag::Span;
 use kachel_ir::signal::{Host, NodeId};
-use kachel_ir::{nodes, owned_signal, Declared, ElementKind, ElementValue, Frame, Panic, Region, SessionState, Ty, MAX_DEPTH};
+use kachel_ir::services::{self, Caller, ServiceHost};
+use kachel_ir::{nodes, owned_signal, Declared, ElementKind, ElementValue, Frame, FnId, Native, Panic, Program, Region, SessionState, Ty, MAX_DEPTH};
 use kachel_rt::{value_ops, Owned, RtCtx, Step, TypeInfo};
 
 use std::io::Write;
@@ -80,6 +81,19 @@ pub(crate) struct Tables {
     pub elements: Vec<ElementSite>,
     /// The `json.decode` calls, by site (`kachel_jit_json_decode`): the schema of the decoded type and the prelude enums.
     pub json: Vec<JsonSite>,
+    /// The service calls (`std/time`, `std/proc`, `kachel/niri`, `kachel/shell`), by site (`kachel_jit_service`).
+    pub services: Vec<ServiceSite>,
+}
+
+/// The site of a service call (ADR 0025–0030): the operation, the program function that makes the call (the frame of
+/// its panics and the owner of its sources), the types of the arguments and of the result, and the signal site that
+/// gives the frame of a panic raised in a closure the service runs (`CtxHost`).
+pub(crate) struct ServiceSite {
+    pub op: Native,
+    pub func: FnId,
+    pub args: Vec<&'static TypeInfo>,
+    pub span: Span,
+    pub reader: u32,
 }
 
 /// The site of a `json.decode` call: the schema of the type it expects, and the prelude enums of the program.
@@ -169,6 +183,8 @@ pub(crate) struct JitCtx<'a> {
     /// The state of the session the code runs in (ADR 0049), which the helpers reach (signals, clock, sources). Null when
     /// the code runs without a session (`Compiled::run`).
     pub state: *mut SessionState,
+    /// The program of the session (the services read its enums and its function names). None without a session.
+    pub program: Option<&'a Program>,
 }
 
 impl<'a> JitCtx<'a> {
@@ -179,6 +195,7 @@ impl<'a> JitCtx<'a> {
         out: &'a mut dyn Write,
         plus_one: bool,
         state: *mut SessionState,
+        program: Option<&'a Program>,
     ) -> JitCtx<'a> {
         JitCtx {
             rt: RtCtx { call: Some(kachel_jit_call_hook), ..RtCtx::default() },
@@ -189,6 +206,7 @@ impl<'a> JitCtx<'a> {
             plus_one,
             depth: 0,
             state,
+            program,
         }
     }
 
@@ -648,16 +666,41 @@ impl CtxHost<'_, '_> {
 
 impl Host<Owned, Panic> for CtxHost<'_, '_> {
     fn run_thunk(&mut self, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
-        let Ty::Fn(_, ret) = thunk.info().ty() else {
-            unreachable!("a thunk is a closure of no parameters")
+        self.call_closure(thunk, Vec::new(), span)
+    }
+
+    fn run_thunk_in(&mut self, owner: usize, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
+        let state = session_state(self.ctx);
+        let saved = state.replace_owner(owner);
+        let result = self.run_thunk(thunk, span);
+        state.replace_owner(saved);
+        result
+    }
+}
+
+impl ServiceHost for CtxHost<'_, '_> {
+    fn state(&self) -> &SessionState {
+        session_state(self.ctx)
+    }
+
+    fn state_mut(&mut self) -> &mut SessionState {
+        session_state(self.ctx)
+    }
+
+    /// Calls the closure `f` with `args` through its adapter, as a closure of the caller's frame: a panic in it gets the
+    /// frame of the reader, at `span` (as `Machine::call_closure` adds the caller's frame).
+    fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+        let Ty::Fn(_, ret) = f.info().ty() else {
+            unreachable!("a closure value has a function type")
         };
         let ret = (**ret).clone();
         if self.ctx.depth >= MAX_DEPTH as i64 {
             return Err(self.overflow(span));
         }
-        let closure = thunk.words()[0];
+        let closure = f.words()[0];
+        let words: Vec<u64> = args.iter().flat_map(|arg| arg.words().iter().copied()).collect();
         self.ctx.depth += 1;
-        let result = crate::call_adapter(self.ctx, closure, &[], crate::lower::word_count(&ret));
+        let result = crate::call_adapter(self.ctx, closure, &words, crate::lower::word_count(&ret));
         self.ctx.depth -= 1;
         match result {
             Ok(words) => Ok(Owned::new(words, kachel_rt::type_info(&ret))),
@@ -669,14 +712,6 @@ impl Host<Owned, Panic> for CtxHost<'_, '_> {
                 Err(panic)
             }
         }
-    }
-
-    fn run_thunk_in(&mut self, owner: usize, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
-        let state = session_state(self.ctx);
-        let saved = state.replace_owner(owner);
-        let result = self.run_thunk(thunk, span);
-        state.replace_owner(saved);
-        result
     }
 }
 
@@ -816,6 +851,56 @@ pub(crate) extern "C" fn kachel_jit_children(ctx: *mut u8, site: u32, words: *co
     let mut next = unsafe { words_of(words, table.words()) }.iter().copied();
     let children = build_children(&table.children, &mut next);
     nodes::children_words(children).into_words()[0]
+}
+
+/// A service call of site `site` (`std/time`, `std/proc`, `kachel/niri`, `kachel/shell`): the shared operation of
+/// `kachel_ir::services` runs on the session's state, with the arguments the words at `args` (borrowed: the helper shares
+/// them). The result's words are stored at `out`. Returns 1 when a panic is pending (it is at the site's frame, as the
+/// interpreter's), else 0.
+pub(crate) extern "C" fn kachel_jit_service(ctx: *mut u8, site: u32, args: *const u64, out: *mut u64) -> i32 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let site = &ctx.tables().services[site as usize];
+    let mut owned = Vec::with_capacity(site.args.len());
+    let mut at = 0;
+    for info in &site.args {
+        let n = info.layout().words();
+        // SAFETY: the code stored the arguments' words in a stack slot for this call.
+        let words = unsafe { words_of(args.wrapping_add(at), n) };
+        owned.push(kachel_rt::share_words(words, info));
+        at += n;
+    }
+    let Some(program) = ctx.program else {
+        // A service runs in a session only: `Compiled::compile` refuses it (E0017), so this is a program run without one.
+        let message = "a service of the standard library needs a session (`kachel run`)".to_string();
+        raise_at_site(ctx, site.reader, "E0017", message);
+        return 1;
+    };
+    let caller = Caller { program, func: site.func };
+    let (op, span, reader) = (site.op, site.span, site.reader);
+    let result = {
+        let mut host = CtxHost { ctx, reader: Some(reader) };
+        match op {
+            Native::Time(op) => services::time_op(&mut host, caller, op, owned, span),
+            Native::Proc(op) => services::proc_op(&mut host, caller, op, owned, span),
+            Native::Niri(op) => services::niri_native(&mut host, caller, op, owned, span),
+            Native::Shell(op) => services::shell_op(&mut host, caller, op, owned, span),
+            other => unreachable!("the JIT calls a service through this helper, not {other:?}"),
+        }
+    };
+    match result {
+        Ok(value) => {
+            let words = value.into_words();
+            // SAFETY: `out` has room for the words of the result, which the code reserved for this call.
+            unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), out, words.len()) };
+            0
+        }
+        Err(panic) => {
+            ctx.pending = Some(panic);
+            ctx.rt.panicking = 1;
+            1
+        }
+    }
 }
 
 /// The next word of the words the code stored for a site.
