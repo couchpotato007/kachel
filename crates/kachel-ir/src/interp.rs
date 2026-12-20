@@ -918,8 +918,6 @@ impl<'a> Machine<'a> {
         }))
     }
 
-    /// The concrete type of `ty` in the current frame: the frame's substitution applied to it (ADR 0036, "Interpreter
-    /// (M3-08)"). A monomorphic frame has an empty substitution, and `ty` is used as it is.
     /// The interpreter's value of `v`, whose expression type is `ty`: a `Value::Rt` is read into its variant through
     /// `rt_conv::from_rt`, at the concrete type; any other value is returned unchanged.
     #[allow(dead_code)] // Kept until M3-08 step 4 deletes the old variants (see `legacy_in`).
