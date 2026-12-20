@@ -5,6 +5,7 @@ Code blocks in this file are checked by crates/kachel-cli/tests/language_md.rs.
 - A fenced block with the info string `kachel run` is run on the JIT, the default backend, and on the interpreter (ADR 0048,
   ADR 0059) and must exit 0 with the same output both times. It must be followed directly by a fenced block with the info string `output`, which
   holds the exact expected stdout.
+- A `kachel run fake=NAME` block also gets `--fake NAME=FILE`, FILE being the nearest preceding block with the info string `json fake=NAME`.
 - A `kachel` block with any other mode fails the check. Other info strings (sh, text, json, output) are not checked.
 -->
 
@@ -854,6 +855,20 @@ site and owner; reading it is tracked like a `state` (ADR 0025).
   `<invalid format>`.
 - `time.after(d: Duration, callback: fn() -> ()): ()`: runs the callback once, as a handler; not in a binding (`E0510`).
 
+```kachel run
+import "std/time"
+
+pub fn main()
+  print("now")
+  time.after(10ms, fn() print("later") end)
+end
+```
+
+```output
+now
+later
+```
+
 A run ends when `main` has returned and no timer is pending; a live source keeps it running. `--fake time=FILE` (for
 `run` and `render`) replaces the clock with `{"start", "tz", "until"}` (RFC 3339 times, IANA zone; `tz` defaults to UTC,
 `until` to start plus 60s); the loop jumps from timer to timer and stops after `until`. A panic in a callback aborts
@@ -869,6 +884,26 @@ A command is an argv array, never a shell string (`["sh", "-c", s]` runs a shell
 - `proc.lines(argv, opts, keep): [string]`: the last `keep` stdout lines; an exited process restarts after 1s, doubling
   to 30s. An empty argv panics (`E0512`).
 - `Err` texts: `proc: NAME: OS error` (missing program), `proc: empty command`, or non-UTF-8 output.
+
+```kachel run
+import "std/proc"
+import "std/str"
+
+pub fn main()
+  proc.spawn(["echo", "hi"], proc.defaults, fn(r)
+    match r
+      Ok(o) => print("{o.status} {str.trim(o.stdout)}")
+      Err(e) => print(e)
+    end
+  end)
+  print("started")
+end
+```
+
+```output
+started
+0 hi
+```
 
 Under `--fake time` the clock waits while a child runs; children still running at the end are killed.
 
@@ -893,6 +928,29 @@ nothing. A lost connection is reported once (`W0004`) and retried after 1s, doub
 `windows`, and `events` as `{"after_ms": N, "event": ...}` on the loop's clock (an unknown id is `W0003`). Actions are
 recorded with `--fake-log FILE`, one JSON line each, such as `{"FocusWorkspace":{"reference":{"Id":3}}}`.
 `kachel render --advance MS` runs the loop for MS ms before the snapshot.
+
+```json fake=niri
+{"outputs": {}, "workspaces": [], "windows": [{"id": 2, "title": "browser", "app_id": "firefox", "pid": null, "workspace_id": 1, "is_focused": false, "is_floating": false, "is_urgent": false, "layout": {"pos_in_scrolling_layout": null, "tile_size": [100.0, 100.0], "window_size": [100, 100], "tile_pos_in_workspace_view": null, "window_offset_in_tile": [0.0, 0.0]}, "focus_timestamp": null}], "events": []}
+```
+
+```kachel run fake=niri
+import "kachel/niri"
+import "std/time"
+
+pub fn main()
+  niri.focus_window(2)
+  time.after(10ms, fn()
+    match niri.focused_window
+      Some(w) => print(w.id)
+      None => print("none")
+    end
+  end)
+end
+```
+
+```output
+2
+```
 
 ## Shells: `shell.bar` and `--headless`
 

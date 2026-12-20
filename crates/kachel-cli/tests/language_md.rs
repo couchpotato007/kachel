@@ -59,6 +59,19 @@ fn codes_of(json: &str) -> Vec<String> {
     codes
 }
 
+// Line budget (ADR 0059 amendment, M4-02): 1200 lines, raised from about 1000 for the M4 style docs.
+const LANGUAGE_MD_LINE_BUDGET: usize = 1200;
+
+#[test]
+fn language_md_stays_within_its_line_budget() {
+    let text = fs::read_to_string(LANGUAGE_MD).expect("docs/LANGUAGE.md exists");
+    let lines = text.lines().count();
+    assert!(
+        lines <= LANGUAGE_MD_LINE_BUDGET,
+        "docs/LANGUAGE.md has {lines} lines, the budget is {LANGUAGE_MD_LINE_BUDGET}"
+    );
+}
+
 #[test]
 fn language_md_code_blocks_hold() {
     let text = fs::read_to_string(LANGUAGE_MD).expect("docs/LANGUAGE.md exists");
