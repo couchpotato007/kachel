@@ -360,7 +360,7 @@ pub enum Stmt {
     /// panics.
     Update {
         slot: usize,
-        /// The type of the variable (the root of the path), read by the interpreter as its value's words (M3-08).
+        /// The type of the variable (the root of the path). The interpreter reads the words of the variable at their own type.
         root: Ty,
         path: Vec<PathStep>,
         value: Expr,

@@ -381,7 +381,18 @@ fn region_words(region: Region) -> Owned {
     Owned::new(vec![rt::opaque_new(Box::new(region))], rt::type_info(&Ty::Element))
 }
 
+/// The text of the words `owned` as `show` gives it (a string is written as it is).
+fn show_of(owned: &Owned) -> String {
+    value_ops::show(owned.info().ty(), owned.words())
+}
+
+/// The text of the words `owned` inside a compound value, as `show_nested` gives it (every string quoted).
+fn show_nested_of(owned: &Owned) -> String {
+    value_ops::show_nested(owned.info().ty(), owned.words())
+}
+
 /// The interpreter's value of `v` in the frame `frame`, whose expression type is `ty` (see `Machine::legacy`).
+#[allow(dead_code)] // Kept until M3-08 step 4 deletes the old variants; no caller reads a legacy value any more.
 pub(crate) fn legacy_in(program: &Program, frame: &CallFrame, v: Value, ty: &Ty) -> Value {
     match v {
         Value::Rt(owned) => {
@@ -417,6 +428,19 @@ enum Callee {
     Builtin(Builtin),
 }
 
+/// What the callee value `f` names: a function value is read from its words (its instance gives the substitution and
+/// its captures the environment).
+fn callee_of(f: &Owned) -> Callee {
+    match rt_conv::named_of(f) {
+        rt_conv::Named::Builtin(b) => Callee::Builtin(b),
+        rt_conv::Named::Closure { func, subst, env } => Callee::Func {
+            func,
+            subst,
+            env: env.into_iter().map(Value::Rt).collect(),
+        },
+    }
+}
+
 pub(crate) struct Machine<'a> {
     pub(crate) program: &'a Program,
     out: &'a mut dyn Write,
@@ -424,8 +448,7 @@ pub(crate) struct Machine<'a> {
     /// The call frames being run, innermost last.
     stack: Vec<CallFrame>,
     /// The signals of the program: cells, memos and bindings (SPEC 10.2). They hold the words of the runtime layout (ADR
-    /// 0036, "Signals and UI"); the interpreter converts at its reads and writes (`owned` and `value_of`). M3-08 removes
-    /// the conversions with the interpreter's own values.
+    /// 0036, "Signals and UI"), which the interpreter reads and writes as they are.
     signals: Signals<Owned, Panic>,
     /// Every signal made so far, in order, with its declaration if it is a `state` or `derived` value. The UI takes the
     /// ones made by a closure from the position before the call.
@@ -454,30 +477,17 @@ struct Source {
     niri: Option<NiriOp>,
 }
 
-impl<'a> Machine<'a> {
-    /// The words of a value, for the signal graph (see the field `signals`).
-    /// M3-08: a conversion at the boundary of the interpreter, removed with its own values.
-    pub(crate) fn owned(&self, value: &Value) -> Owned {
-        rt_conv::owned_of(value, self.program).unwrap_or_else(|err| panic!("internal error: {err}"))
-    }
-
-    /// The value of words the signal graph holds (see `owned`).
-    /// M3-08: a conversion at the boundary of the interpreter, removed with its own values.
-    pub(crate) fn value_of(&self, owned: &Owned) -> Value {
-        rt_conv::value_from(owned, self.program).unwrap_or_else(|err| panic!("internal error: {err}"))
-    }
-
-    /// The words of the arguments of a call, as a source identifies them (see `Source::args`).
-    fn owned_args(&self, args: &[Value]) -> Vec<Owned> {
-        args.iter().map(|arg| self.owned(arg)).collect()
+/// The words of the value that the interpreter returned: every result of a construct or a call is words (ADR 0036, G6).
+fn words_of_result(value: Value) -> Owned {
+    match value {
+        Value::Rt(owned) => owned,
+        other => unreachable!("the interpreter gives words, found {other:?}"),
     }
 }
 
 impl<'a> Host<Owned, Panic> for Machine<'a> {
     fn run_thunk(&mut self, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
-        let closure = self.value_of(thunk);
-        let value = self.call_closure(&closure, Vec::new(), span)?;
-        Ok(self.owned(&value))
+        self.call_closure(thunk, Vec::new(), span)
     }
 
     fn run_thunk_in(&mut self, owner: usize, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
@@ -541,18 +551,16 @@ impl<'a> Session<'a> {
         let saved = std::mem::replace(&mut self.machine.owner, owner);
         let result = self.machine.call(func, args, None).map_err(into_panic);
         self.machine.owner = saved;
-        result.map(|value| self.machine.owned(&value))
+        result.map(words_of_result)
     }
 
     /// Calls a closure value of the program (the thunk of a binding, or a branch or item of a region) with `args`, as a
     /// computation of `owner`. `span` is where the UI calls it, for the stack of a panic.
     pub fn call_closure(&mut self, owner: usize, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
-        let f = self.machine.value_of(f);
-        let args: Vec<Value> = args.into_iter().map(Value::Rt).collect();
         let saved = std::mem::replace(&mut self.machine.owner, owner);
-        let result = self.machine.call_closure(&f, args, span);
+        let result = self.machine.call_closure(f, args, span);
         self.machine.owner = saved;
-        result.map(|value| self.machine.owned(&value))
+        result
     }
 
     /// Destroys the sources that `owner` opened: their timers are cancelled and their cells released (a scope that is
@@ -677,16 +685,13 @@ impl<'a> Session<'a> {
 
     /// The text of a value as a string interpolation shows it: the key of an item, in a component path.
     pub fn show(&self, value: &Owned) -> String {
-        self.machine.show(&self.machine.value_of(value))
+        show_of(value)
     }
 
     /// The panic of a `for` whose items share a key (E0508): at the key closure's span, from its function.
     pub fn duplicate_key(&self, key: &Owned, span: Span) -> Panic {
-        let key = self.machine.value_of(key);
-        let function = match &key {
-            Value::Closure(c) => c.func,
-            Value::Function(id) => *id,
-            other => unreachable!("a key is a closure, found {other:?}"),
+        let Some(function) = rt_conv::function_of(key) else {
+            unreachable!("a key is a closure")
         };
         let f = &self.machine.program.functions[function];
         Panic {
@@ -752,20 +757,26 @@ fn item_at(source: &Owned, n: u64) -> Owned {
     }
 }
 
-/// The signal a slot holds: its handle as words (a signal captured by a closure, G5), or a legacy signal value.
+/// The words of a captured local, which a closure shares.
+fn capture(v: &Value) -> Owned {
+    match v {
+        Value::Rt(owned) => owned.clone(),
+        other => unreachable!("a local holds words, found {other:?}"),
+    }
+}
+
+/// The signal a slot holds: its handle as words (a signal captured by a closure, G5).
 fn signal_of(v: &Value) -> NodeId {
     match v {
         Value::Rt(owned) => NodeId::from_word(owned.words()[0]),
-        Value::Signal(id) => *id,
         other => unreachable!("a signal slot holds a signal, found {other:?}"),
     }
 }
 
-/// The int an index local holds: its words, or a legacy int (until every producer gives words).
+/// The int an index local holds: its words.
 fn int_of(v: &Value) -> i64 {
     match v {
         Value::Rt(owned) => owned.words()[0] as i64,
-        Value::Int(i) => *i,
         other => unreachable!("sema checks that an index is an int, found {other:?}"),
     }
 }
@@ -782,67 +793,28 @@ impl Machine<'_> {
     /// Whether `value` matches `pat`, binding what it names in `locals` (ADR 0036, "Interpreter (M3-08)", G2). A tuple or
     /// record of words is destructured by its words, a variant by its tag and payload, and a literal by its words; each
     /// part is bound as words (ADR 0036, "Interpreter (M3-08)", G2 and G3).
-    fn matches(&self, pat: &MatchPat, value: Value, locals: &mut [Value]) -> bool {
-        match (pat, value) {
-            (MatchPat::Wild, _) => true,
-            (MatchPat::Bind(slot), v) => {
-                locals[*slot] = v;
+    fn matches(&self, pat: &MatchPat, value: Owned, locals: &mut [Value]) -> bool {
+        match pat {
+            MatchPat::Wild => true,
+            MatchPat::Bind(slot) => {
+                locals[*slot] = Value::Rt(value);
                 true
             }
-            (MatchPat::Tuple(pats), Value::Rt(owned)) => {
-                pats.iter().enumerate().all(|(i, p)| self.matches(p, Value::Rt(owned.item(i)), locals))
-            }
-            (MatchPat::Record(fields), Value::Rt(owned)) => {
-                fields.iter().all(|(label, p)| self.matches(p, Value::Rt(owned.field(label)), locals))
-            }
-            (MatchPat::Variant { tag, args, .. }, Value::Rt(owned)) => {
-                owned.tag() as usize == *tag && {
-                    let payload = owned.payload();
-                    args.iter().zip(payload).all(|(p, part)| self.matches(p, Value::Rt(part), locals))
+            MatchPat::Tuple(pats) => pats.iter().enumerate().all(|(i, p)| self.matches(p, value.item(i), locals)),
+            MatchPat::Record(fields) => fields.iter().all(|(label, p)| self.matches(p, value.field(label), locals)),
+            MatchPat::Variant { tag, args, .. } => {
+                value.tag() as usize == *tag && {
+                    let payload = value.payload();
+                    args.iter().zip(payload).all(|(p, part)| self.matches(p, part, locals))
                 }
             }
-            (MatchPat::Lit(lit), Value::Rt(owned)) => literal_words_match(lit, &owned),
-            // A value that is not words (a legacy value, until G6) is matched as a value.
-            (pat, v) => match_pattern(pat, &v, locals),
+            MatchPat::Lit(lit) => literal_words_match(lit, &value),
         }
     }
 
     /// The runtime type of `ty` in the current frame, interned (see `concrete_of`).
     fn info_of(&self, ty: &Ty) -> &'static rt::TypeInfo {
         rt::type_info(&closed_of(self.frame(), ty))
-    }
-}
-
-fn match_pattern(pat: &MatchPat, value: &Value, locals: &mut [Value]) -> bool {
-    match (pat, value) {
-        (MatchPat::Wild, _) => true,
-        (MatchPat::Bind(slot), v) => {
-            locals[*slot] = v.clone();
-            true
-        }
-        (MatchPat::Lit(lit), v) => lit == v,
-        (
-            MatchPat::Variant { enum_id, tag, args },
-            Value::Variant {
-                enum_id: e,
-                tag: t,
-                payload,
-            },
-        ) => {
-            enum_id == e
-                && tag == t
-                && args.iter().zip(payload.iter()).all(|(p, x)| match_pattern(p, x, locals))
-        }
-        (MatchPat::Tuple(pats), Value::Tuple(items)) => {
-            pats.iter().zip(items.iter()).all(|(p, x)| match_pattern(p, x, locals))
-        }
-        (MatchPat::Record(fields), Value::Record(values)) => fields.iter().all(|(label, p)| {
-            match values.iter().find(|(l, _)| l == label) {
-                Some((_, x)) => match_pattern(p, x, locals),
-                None => false,
-            }
-        }),
-        _ => false,
     }
 }
 
@@ -950,14 +922,9 @@ impl<'a> Machine<'a> {
     /// (M3-08)"). A monomorphic frame has an empty substitution, and `ty` is used as it is.
     /// The interpreter's value of `v`, whose expression type is `ty`: a `Value::Rt` is read into its variant through
     /// `rt_conv::from_rt`, at the concrete type; any other value is returned unchanged.
+    #[allow(dead_code)] // Kept until M3-08 step 4 deletes the old variants (see `legacy_in`).
     pub(crate) fn legacy(&self, v: Value, ty: &Ty) -> Value {
         legacy_in(self.program, self.frame(), v, ty)
-    }
-
-    /// The argument values `values` (the values of the expressions `args`), each normalised by `legacy` at its expression's
-    /// type, for the sites that read their arguments as values.
-    fn legacy_args(&self, values: Vec<Value>, args: &[Expr]) -> Vec<Value> {
-        values.into_iter().zip(args).map(|(v, a)| self.legacy(v, &a.ty)).collect()
     }
 
     /// The concrete types of the argument expressions `args` in the current frame.
@@ -970,29 +937,9 @@ impl<'a> Machine<'a> {
         self.stack.last().expect("code runs inside a function")
     }
 
-    /// The value of `e`, normalised by `legacy`: what a site that destructures the value reads.
-    fn eval_value(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
-        let v = self.eval(e, locals)?;
-        Ok(self.legacy(v, &e.ty))
-    }
-
-    /// The words of the value of `e` (G1): a `Value::Rt` is taken as it is; any other value is converted at the
-    /// concrete type of `e`, until its producer gives words.
+    /// The words of the value of `e`: every construct evaluates to words (ADR 0036, "Interpreter (M3-08)", G6).
     fn eval_owned(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Owned, Flow> {
-        let v = self.eval(e, locals)?;
-        Ok(self.words_of(v, &e.ty))
-    }
-
-    /// The words of `v`, a value of the expression type `ty`: a `Value::Rt` is taken as it is, and any other value is
-    /// converted at the concrete type of `ty`.
-    fn words_of(&self, v: Value, ty: &Ty) -> Owned {
-        match v {
-            Value::Rt(owned) => owned,
-            other => {
-                let ty = closed_of(self.frame(), ty);
-                rt_conv::to_rt(&other, &ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}"))
-            }
-        }
+        Ok(words_of_result(self.eval(e, locals)?))
     }
 
     /// `arith_words` with the machine's panics at `span`.
@@ -1004,11 +951,7 @@ impl<'a> Machine<'a> {
     }
 
     fn bool(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<bool, Flow> {
-        match self.eval(e, locals)? {
-            Value::Rt(owned) => Ok(owned.words()[0] != 0),
-            Value::Bool(b) => Ok(b),
-            other => unreachable!("sema checks that a bool is expected, found {other:?}"),
-        }
+        Ok(self.eval_owned(e, locals)?.words()[0] != 0)
     }
 
     fn eval(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
@@ -1089,13 +1032,14 @@ impl<'a> Machine<'a> {
 
     /// Calls a closure or function value from outside a call of the program (a binding, a region of the UI), with the
     /// span of the call for the stack.
-    pub(crate) fn call_closure(&mut self, f: &Value, args: Vec<Value>, span: Span) -> Result<Value, Panic> {
-        let result = match f {
-            Value::Closure(c) => self.invoke(c.func, args, c.subst.clone(), &c.env, Some(span)),
-            Value::Function(id) => self.invoke(*id, args, Subst::new(), &[], Some(span)),
-            other => unreachable!("sema checks that a closure is called, found {other:?}"),
+    pub(crate) fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+        let rt_conv::Named::Closure { func, subst, env } = rt_conv::named_of(f) else {
+            unreachable!("sema checks that a closure is called")
         };
-        result.map_err(into_panic)
+        let args: Vec<Value> = args.into_iter().map(Value::Rt).collect();
+        let env: Vec<Value> = env.into_iter().map(Value::Rt).collect();
+        let value = self.invoke(func, args, subst, &env, Some(span)).map_err(into_panic)?;
+        Ok(words_of_result(value))
     }
 
     /// Evaluates `ExprKind::Children`, called by `eval`: the children of a branch or item, as an array.
@@ -1215,10 +1159,10 @@ impl<'a> Machine<'a> {
         for part in parts {
             match part {
                 StrPart::Text(t) => text.push_str(t),
-                StrPart::Value(x) => match self.eval(x, locals)? {
-                    Value::Rt(owned) => text.push_str(&value_ops::show(owned.info().ty(), owned.words())),
-                    other => text.push_str(&self.show(&other)),
-                },
+                StrPart::Value(x) => {
+                    let owned = self.eval_owned(x, locals)?;
+                    text.push_str(&show_of(&owned));
+                }
             }
         }
         Ok(Value::Rt(Owned::new(vec![rt::str_new(&text)], rt::type_info(&Ty::Str))))
@@ -1231,7 +1175,7 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_global` is called for its kind only")
         };
         if let Some(Native::Niri(op)) = self.program.source_of(*g) {
-            return self.niri_source(op);
+            return self.niri_source(op).map(Value::Rt);
         }
         Ok(match &self.globals[*g] {
                 // A generalised global (`let nothing = []`) is read at the type of this use (ADR 0036, G4).
@@ -1252,20 +1196,9 @@ impl<'a> Machine<'a> {
         let ExprKind::Lambda { func, captures } = &e.kind else {
             unreachable!("`eval_lambda` is called for its kind only")
         };
-        let env = captures.iter().map(|&slot| self.capture(&locals[slot])).collect();
+        let env = captures.iter().map(|&slot| capture(&locals[slot])).collect();
         let instance = subst::instance(*func, &self.frame().subst);
         Ok(Value::Rt(rt_conv::function_value(self.info_of(&e.ty), *func as u64, u64::from(instance), env)))
-    }
-
-    /// The words of a captured local: a `Value::Rt` is shared, and any other value is converted at its own type.
-    fn capture(&self, v: &Value) -> Owned {
-        match v {
-            Value::Rt(owned) => owned.clone(),
-            other => {
-                let ty = rt_conv::infer(other, self.program).unwrap_or_else(|err| panic!("internal error: {err}"));
-                rt_conv::to_rt(other, &ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}"))
-            }
-        }
     }
 
     /// The function value of the top-level function `func`, whose type in the expression is `ty`: its instance is the
@@ -1313,28 +1246,12 @@ impl<'a> Machine<'a> {
         let ExprKind::RecordUpdate { base, fields } = &e.kind else {
             unreachable!("`eval_record_update` is called for its kind only")
         };
-        match self.eval(base, locals)? {
-            Value::Rt(mut record) => {
-                for (label, x) in fields {
-                    let v = self.eval_owned(x, locals)?;
-                    record = record.with_field(label, v);
-                }
-                Ok(Value::Rt(record))
-            }
-            Value::Record(old) => {
-                let mut values: Vec<(Rc<str>, Value)> = old.to_vec();
-                for (label, x) in fields {
-                    let v = self.eval_value(x, locals)?;
-                    let i = values
-                        .iter()
-                        .position(|(l, _)| **l == **label)
-                        .expect("sema checks that the updated field exists");
-                    values[i].1 = v;
-                }
-                Ok(Value::Record(Rc::new(values)))
-            }
-            _ => unreachable!("sema checks that a record update changes a record"),
+        let mut record = self.eval_owned(base, locals)?;
+        for (label, x) in fields {
+            let v = self.eval_owned(x, locals)?;
+            record = record.with_field(label, v);
         }
+        Ok(Value::Rt(record))
     }
 
     /// Evaluates `ExprKind::Field`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1343,14 +1260,8 @@ impl<'a> Machine<'a> {
         let ExprKind::Field { base, label } = &e.kind else {
             unreachable!("`eval_field` is called for its kind only")
         };
-        match self.eval(base, locals)? {
-            Value::Rt(record) => Ok(Value::Rt(record.field(label))),
-            Value::Record(fields) => match fields.iter().find(|(l, _)| **l == **label) {
-                Some((_, v)) => Ok(v.clone()),
-                None => unreachable!("sema checks that the field exists"),
-            },
-            _ => unreachable!("sema checks that a field is read from a record"),
-        }
+        let record = self.eval_owned(base, locals)?;
+        Ok(Value::Rt(record.field(label)))
     }
 
     /// Evaluates `ExprKind::TupleItem`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1359,11 +1270,8 @@ impl<'a> Machine<'a> {
         let ExprKind::TupleItem { base, index } = &e.kind else {
             unreachable!("`eval_tuple_item` is called for its kind only")
         };
-        match self.eval(base, locals)? {
-            Value::Rt(tuple) => Ok(Value::Rt(tuple.item(*index))),
-            Value::Tuple(items) => Ok(items[*index].clone()),
-            _ => unreachable!("sema checks that a tuple pattern matches a tuple"),
-        }
+        let tuple = self.eval_owned(base, locals)?;
+        Ok(Value::Rt(tuple.item(*index)))
     }
 
     /// Evaluates `ExprKind::JsonDecode`, called by `eval` (ADR 0020): the text, decoded to the schema's type.
@@ -1371,10 +1279,11 @@ impl<'a> Machine<'a> {
         let ExprKind::JsonDecode { schema, arg } = &e.kind else {
             unreachable!("`eval_json_decode` is called for its kind only")
         };
-        let Value::Str(text) = self.eval_value(arg, locals)? else {
+        let arg = self.eval_owned(arg, locals)?;
+        let Some(text) = rt_conv::text_of(&arg) else {
             unreachable!("sema checks that json.decode takes a string")
         };
-        Ok(Value::Rt(crate::json::decode(self.program, schema, &text)))
+        Ok(Value::Rt(crate::json::decode(self.program, schema, text)))
     }
 
     /// Evaluates `ExprKind::Native`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1394,21 +1303,18 @@ impl<'a> Machine<'a> {
                     let sig = Signature { params: &params, ret: &e.ty };
                     return self.native_words(native_fn, sig, words, &arg_tys, &ret, &e.span).map(Value::Rt);
                 }
-                let mut values = Vec::with_capacity(args.len());
-                for a in args {
-                    values.push(self.eval(a, locals)?);
-                }
-                let values = self.legacy_args(values, args);
-                match native {
+                let words = self.eval_args_owned(args, locals)?;
+                let owned = match native {
                     Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) | Native::Re(_) => {
                         unreachable!("kachel-rt runs {native:?}")
                     }
                     Native::Json(_) => unreachable!("kachel-rt runs json.encode; json.decode is lowered with its type"),
-                    Native::Time(op) => self.time_op(*op, values, e.span)?,
-                    Native::Proc(op) => self.proc_op(*op, values, e.span)?,
-                    Native::Niri(op) => self.niri_native(*op, values, e.span)?,
-                    Native::Shell(op) => self.shell_op(*op, values, e.span)?,
-                }
+                    Native::Time(op) => self.time_op(*op, words, e.span)?,
+                    Native::Proc(op) => self.proc_op(*op, words, e.span)?,
+                    Native::Niri(op) => self.niri_native(*op, words, e.span)?,
+                    Native::Shell(op) => self.shell_op(*op, words, e.span)?,
+                };
+                Value::Rt(owned)
             })
     }
 
@@ -1427,8 +1333,8 @@ impl<'a> Machine<'a> {
             },
             ExprKind::Builtin(b) => Callee::Builtin(*b),
             _ => {
-                let f = self.eval(callee, locals)?;
-                self.callee_of(f, &callee.ty)
+                let f = self.eval_owned(callee, locals)?;
+                callee_of(&f)
             }
         };
         match target {
@@ -1446,42 +1352,12 @@ impl<'a> Machine<'a> {
                 self.builtin_words(b, words, &arg_tys, &ret, &e.span).map(Value::Rt)
             }
             Callee::Builtin(b) => {
-                let mut values = Vec::with_capacity(args.len());
-                for a in args {
-                    values.push(self.eval(a, locals)?);
-                }
-                let values = self.legacy_args(values, args);
-                self.builtin(b, values, &e.span)
+                let words = self.eval_args_owned(args, locals)?;
+                self.builtin(b, words, &e.span).map(Value::Rt)
             }
         }
     }
 
-    /// What the callee value `f` (of the expression type `ty`) names: a function value is read from its words (its
-    /// instance gives the substitution and its captures the environment), and a legacy value as it is.
-    fn callee_of(&self, f: Value, ty: &Ty) -> Callee {
-        match f {
-            Value::Rt(owned) => match rt_conv::named_of(&owned) {
-                rt_conv::Named::Builtin(b) => Callee::Builtin(b),
-                rt_conv::Named::Closure { func, subst, env } => Callee::Func {
-                    func,
-                    subst,
-                    env: env.into_iter().map(Value::Rt).collect(),
-                },
-            },
-            Value::Function(id) => Callee::Func {
-                func: id,
-                subst: callee_subst_in(self.program, self.frame(), id, ty),
-                env: Vec::new(),
-            },
-            Value::Closure(c) => Callee::Func {
-                func: c.func,
-                subst: c.subst.clone(),
-                env: c.env.clone(),
-            },
-            Value::Builtin(b) => Callee::Builtin(b),
-            other => unreachable!("sema checks that callees are functions, found {other:?}"),
-        }
-    }
 
     /// Evaluates `ExprKind::Neg`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
     /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
@@ -1614,10 +1490,10 @@ impl<'a> Machine<'a> {
                 let source = self.eval_owned(iter, locals)?;
                 for n in 0..count_of(&source) {
                     let item = item_at(&source, n);
-                    if !self.matches(pat, Value::Rt(item), locals) {
+                    if !self.matches(pat, item, locals) {
                         unreachable!("sema checks that a for pattern is irrefutable")
                     }
-                    match self.eval_value(body, locals) {
+                    match self.eval(body, locals) {
                         Ok(_) | Err(Flow::Continue) => {}
                         Err(Flow::Break) => break,
                         Err(other) => return Err(other),
@@ -1693,7 +1569,7 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_match` is called for its kind only")
         };
         Ok({
-                let value = self.eval(scrutinee, locals)?;
+                let value = self.eval_owned(scrutinee, locals)?;
                 let mut chosen = None;
                 for arm in arms {
                     if !self.matches(&arm.pat, value.clone(), locals) {
@@ -1759,7 +1635,7 @@ impl<'a> Machine<'a> {
                             // `xs = append(xs, v)` takes the array out of its variable, so that it is
                             // not shared and grows in place.
                             if let Some(item) = self.append_to_self(*slot, value, locals)? {
-                                let array = self.words_of(std::mem::replace(&mut locals[*slot], Value::Rt(rt_conv::owned_unit())), &value.ty);
+                                let array = words_of_result(std::mem::replace(&mut locals[*slot], Value::Rt(rt_conv::owned_unit())));
                                 locals[*slot] = Value::Rt(array.push(item));
                                 continue;
                             }
@@ -1768,7 +1644,7 @@ impl<'a> Machine<'a> {
                         }
                         Stmt::Update {
                             slot,
-                            root: root_ty,
+                            root: _,
                             path,
                             value,
                             span,
@@ -1782,7 +1658,7 @@ impl<'a> Machine<'a> {
                                 })
                                 .collect();
                             let root = std::mem::replace(&mut locals[*slot], Value::Rt(rt_conv::owned_unit()));
-                            let root = self.words_of(root, root_ty);
+                            let root = words_of_result(root);
                             if let Err(out) = root.check_path(&steps) {
                                 return Err(self.index_error(out, span));
                             }
@@ -1801,25 +1677,24 @@ impl<'a> Machine<'a> {
 
     /// A built-in call. Sema has checked the arity and the argument type.
     /// `arg_tys` and `ret` are the concrete types of the call (used when the built-in runs on words).
-    pub(crate) fn builtin(&mut self, b: Builtin, mut args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
+    pub(crate) fn builtin(&mut self, b: Builtin, mut args: Vec<Owned>, span: &Span) -> Result<Owned, Flow> {
         // The built-ins that the backends run: `print`, `assert` and `panic` (the others run on words, `builtin_words`).
         let arg = args.pop().unwrap_or_else(|| unreachable!("sema checks the arity of built-ins"));
-        Ok(match (b, arg) {
-            (Builtin::Print, v) => {
-                let text = self.show(&v);
+        match b {
+            Builtin::Print => {
+                let text = show_of(&arg);
                 let _ = writeln!(self.out, "{text}");
-                Value::Rt(rt_conv::owned_unit())
+                Ok(rt_conv::owned_unit())
             }
-            (Builtin::Assert, Value::Bool(true)) => Value::Rt(rt_conv::owned_unit()),
             // Called as a value, `assert` has no source text to name (a direct call names it, see `ExprKind::Assert`).
-            (Builtin::Assert, Value::Bool(false)) => {
-                return Err(self.fail("E0504", "assertion failed", span.clone()));
+            Builtin::Assert if arg.words()[0] != 0 => Ok(rt_conv::owned_unit()),
+            Builtin::Assert => Err(self.fail("E0504", "assertion failed", span.clone())),
+            Builtin::Panic => {
+                let message = text(&arg).to_string();
+                Err(self.fail("E0505", &message, span.clone()))
             }
-            (Builtin::Panic, Value::Str(message)) => {
-                return Err(self.fail("E0505", &message, span.clone()));
-            }
-            (b, v) => unreachable!("sema checks the argument of {}, found {v:?}", b.name()),
-        })
+            other => unreachable!("sema checks the argument of {}, found {}", other.name(), show_of(&arg)),
+        }
     }
 
     /// A built-in that runs on words (`signature::runs_on_words`), called with its argument words `args` at `span`: the
@@ -1907,15 +1782,13 @@ impl<'a> Machine<'a> {
     /// The text of a value for `print` and interpolation: a string is written as it is.
     /// The operations of `std/time` (ADR 0025), called by `eval_native`. `now` is a source: reading it is a tracked read of
     /// its cell. `after` is an action, which a binding may not run (E0510).
-    fn time_op(&mut self, op: TimeOp, mut args: Vec<Value>, span: Span) -> Result<Value, Flow> {
+    fn time_op(&mut self, op: TimeOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         match op {
             TimeOp::Format => unreachable!("kachel-rt runs time.format"),
             TimeOp::Now => {
-                let Value::Duration(interval) = args[0] else {
-                    unreachable!("sema checks that now takes a Duration")
-                };
+                let interval = args[0].words()[0] as i64;
                 if interval <= 0 {
-                    let message = format!("`time.now` needs a positive interval, found {}", self.show(&args[0]));
+                    let message = format!("`time.now` needs a positive interval, found {}", show_of(&args[0]));
                     return Err(self.fail("E0511", &message, span));
                 }
                 let cell = self.source_cell(interval, span);
@@ -1925,14 +1798,10 @@ impl<'a> Machine<'a> {
                 if let Some(flow) = self.action_in_computation("time.after", span) {
                     return Err(flow);
                 }
-                let Value::Duration(delay) = &args[0] else {
-                    unreachable!("sema checks that after takes a Duration")
-                };
-                let delay = *delay;
+                let delay = args[0].words()[0] as i64;
                 let callback = args.pop().expect("two arguments");
-                let callback = self.owned(&callback);
                 self.sched.borrow_mut().schedule(delay, Action::Once { callback, span });
-                Ok(Value::Rt(rt_conv::owned_unit()))
+                Ok(rt_conv::owned_unit())
             }
         }
     }
@@ -1941,15 +1810,15 @@ impl<'a> Machine<'a> {
     /// yet. Its identity is the owner, the call site and the interval (SPEC 9.1). It holds the start of the current interval
     /// and its timer keeps it up to date.
     fn source_cell(&mut self, interval: i64, span: Span) -> NodeId {
-        let args = [self.owned(&Value::Duration(interval))];
+        let args = [word_of(Ty::Duration, interval as u64)];
         if let Some(cell) = self.open_source(&args, span) {
             return cell;
         }
         let now = self.sched.borrow().now_ms();
         let start = now - now.rem_euclid(interval);
-        let owned = self.owned(&Value::Time(start));
+        let owned = word_of(Ty::Time, start as u64);
         let cell = self.signals.clone().cell(owned);
-        let name = format!("source time.now({})", self.show(&Value::Duration(interval)));
+        let name = format!("source time.now({})", show_of(&args[0]));
         self.record_source(args.to_vec(), span, name, cell);
         let delay = start.saturating_add(interval).saturating_sub(now);
         self.sched.borrow_mut().schedule(delay, Action::Tick { cell, interval });
@@ -1981,10 +1850,9 @@ impl<'a> Machine<'a> {
     }
 
     /// A tracked read of a source's cell: reading it makes the binding depend on the source (SPEC 9.2).
-    fn read_source(&mut self, cell: NodeId) -> Result<Value, Flow> {
+    fn read_source(&mut self, cell: NodeId) -> Result<Owned, Flow> {
         let sig = self.signals.clone();
-        let owned = sig.read(self, cell).map_err(|p| Flow::Panic(Box::new(p)))?;
-        Ok(Value::Rt(owned))
+        sig.read(self, cell).map_err(|p| Flow::Panic(Box::new(p)))
     }
 
     /// The error of an action that is called in a binding or a `derived` value (E0510), if it is one.
@@ -2003,7 +1871,7 @@ impl<'a> Machine<'a> {
 
     /// A read of a niri source (ADR 0027): the cell of the source that the owner opened, which is opened now if it is not
     /// open yet. Its identity is the owner and the operation, and the service writes it when its state changes.
-    fn niri_source(&mut self, op: NiriOp) -> Result<Value, Flow> {
+    fn niri_source(&mut self, op: NiriOp) -> Result<Owned, Flow> {
         let cell = match self.sources.iter().find(|s| s.owner == self.owner && s.niri == Some(op)) {
             Some(source) => source.cell,
             None => {
@@ -2026,13 +1894,11 @@ impl<'a> Machine<'a> {
 
     /// The actions of `kachel/niri` (ADR 0027), called by `eval_native`. A source operation is read as a source. An action
     /// is an error inside a binding (E0510); otherwise the service applies it, and the events it reports run on the loop.
-    fn niri_native(&mut self, op: NiriOp, args: Vec<Value>, span: Span) -> Result<Value, Flow> {
+    fn niri_native(&mut self, op: NiriOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         if op.is_source() {
             return self.niri_source(op);
         }
-        let Value::Int(id) = args[0] else {
-            unreachable!("sema checks that the id of a niri action is an int")
-        };
+        let id = args[0].words()[0] as i64;
         let name = match op {
             NiriOp::FocusWorkspace => "niri.focus_workspace",
             _ => "niri.focus_window",
@@ -2043,7 +1909,7 @@ impl<'a> Machine<'a> {
         // A negative id names nothing: it is not sent, and the warning says so (W0005, ADR 0027).
         let Ok(id) = u64::try_from(id) else {
             eprintln!("warning[W0005]: niri: invalid id {id}; the action is not sent");
-            return Ok(Value::Rt(rt_conv::owned_unit()));
+            return Ok(rt_conv::owned_unit());
         };
         let action = match op {
             NiriOp::FocusWorkspace => NiriAction::FocusWorkspace {
@@ -2055,44 +1921,36 @@ impl<'a> Machine<'a> {
         for event in events {
             self.sched.borrow_mut().schedule(0, Action::Niri(event));
         }
-        Ok(Value::Rt(rt_conv::owned_unit()))
+        Ok(rt_conv::owned_unit())
     }
 
     /// The actions of `kachel/shell` (ADR 0030), called by `eval_native`. Both are errors inside a binding (E0510).
-    fn shell_op(&mut self, op: ShellOp, mut args: Vec<Value>, span: Span) -> Result<Value, Flow> {
+    fn shell_op(&mut self, op: ShellOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         match op {
             ShellOp::Bar => {
                 if let Some(flow) = self.action_in_computation("shell.bar", span) {
                     return Err(flow);
                 }
-                let Value::Element(root) = args.pop().expect("four arguments") else {
-                    unreachable!("sema checks that the root of a bar is an element")
-                };
-                let Value::Length(height) = args.pop().expect("three arguments") else {
-                    unreachable!("sema checks that the height of a bar is a length")
-                };
-                let Value::Int(tag) = args.pop().expect("two arguments") else {
-                    unreachable!("sema checks that the anchor of a bar is an int, its tag")
-                };
+                let root = args.pop().expect("four arguments");
+                let height = f64::from_bits(args.pop().expect("three arguments").words()[0]);
+                let tag = args.pop().expect("two arguments").words()[0] as i64;
                 let output = text(&args.pop().expect("one argument")).to_string();
                 let anchor = Anchor::from_tag(tag as usize);
-                let root = self.owned(&Value::Element(root));
                 self.sched.borrow_mut().open_surface(&output, anchor, height, root);
-                Ok(Value::Rt(rt_conv::owned_unit()))
+                Ok(rt_conv::owned_unit())
             }
             ShellOp::EachOutput => {
                 if let Some(flow) = self.action_in_computation("shell.each_output", span) {
                     return Err(flow);
                 }
                 let callback = args.pop().expect("one argument");
-                let callback = self.owned(&callback);
                 self.sched.borrow_mut().surfaces.watchers.push(Watcher {
                     callback,
                     span,
                     known: Vec::new(),
                 });
                 self.check_outputs();
-                Ok(Value::Rt(rt_conv::owned_unit()))
+                Ok(rt_conv::owned_unit())
             }
         }
     }
@@ -2134,11 +1992,9 @@ impl<'a> Machine<'a> {
                 let Some(record) = self.sched.borrow().niri.output_record(&name) else {
                     continue;
                 };
-                let record = self.value_of(&record);
                 // The name is known before the callback runs, so that a call that reenters the check does not call it again.
                 self.sched.borrow_mut().surfaces.watchers[index].known.push(name.clone());
                 let saved = self.sched.borrow_mut().surfaces.group.replace(name.clone());
-                let callback = self.value_of(&callback);
                 let result = self.call_closure(&callback, vec![record], span);
                 self.sched.borrow_mut().surfaces.group = saved;
                 if let Err(panic) = result {
@@ -2150,28 +2006,27 @@ impl<'a> Machine<'a> {
 
     /// The operations of `std/proc` (SPEC 9.3, ADR 0026), called by `eval_native`. `run_raw` and `lines_raw` are sources,
     /// identified like `time.now`; `spawn_raw` is an action, which starts a process each time it is called.
-    fn proc_op(&mut self, op: ProcOp, mut args: Vec<Value>, span: Span) -> Result<Value, Flow> {
+    fn proc_op(&mut self, op: ProcOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         match op {
             ProcOp::Spawn => {
                 if let Some(flow) = self.action_in_computation("proc.spawn", span) {
                     return Err(flow);
                 }
                 let callback = args.pop().expect("five arguments");
-                let callback = self.owned(&callback);
-                let spec = process::spec(&self.spec_args(&args));
+                let spec = process::spec(&spec_args(&args));
                 self.sched.borrow_mut().open_proc(ProcKind::Spawn { callback, span }, spec);
-                Ok(Value::Rt(rt_conv::owned_unit()))
+                Ok(rt_conv::owned_unit())
             }
             ProcOp::Run => {
-                let name = format!("source proc.run({})", self.show_nested(&args[0]));
-                let owned_args = self.owned_args(&args);
+                let name = format!("source proc.run({})", show_nested_of(&args[0]));
+                let owned_args = args.clone();
                 let cell = match self.open_source(&owned_args, span) {
                     Some(cell) => cell,
                     None => {
                         let pending = process::pending(self.program);
                         let cell = self.signals.clone().cell(pending);
                         self.record_source(owned_args, span, name, cell);
-                        let spec = process::spec(&self.spec_args(&args));
+                        let spec = process::spec(&spec_args(&args));
                         self.sched.borrow_mut().open_proc(ProcKind::Run { cell }, spec);
                         cell
                     }
@@ -2179,21 +2034,20 @@ impl<'a> Machine<'a> {
                 self.read_source(cell)
             }
             ProcOp::Lines => {
-                let Value::Int(keep) = args[4] else {
-                    unreachable!("sema checks that keep is an int")
-                };
-                let spec = process::spec(&self.spec_args(&args));
+                let keep = args[4].words()[0] as i64;
+                let spec = process::spec(&spec_args(&args));
                 if spec.argv.is_empty() {
                     let message = "`proc.lines` needs a command, but its argv is empty";
                     return Err(self.fail("E0512", message, span));
                 }
-                let owned_args = self.owned_args(&args);
+                let owned_args = args.clone();
                 let cell = match self.open_source(&owned_args, span) {
                     Some(cell) => cell,
                     None => {
-                        let owned = self.owned(&Value::Array(Rc::new(Vec::new())));
+                        let info = rt::type_info(&Ty::Array(Box::new(Ty::Str)));
+                        let owned = Owned::new(rt::build::array(info, Vec::new()), info);
                         let cell = self.signals.clone().cell(owned);
-                        let name = format!("source proc.lines({})", self.show_nested(&args[0]));
+                        let name = format!("source proc.lines({})", show_nested_of(&args[0]));
                         self.record_source(owned_args, span, name, cell);
                         let keep = usize::try_from(keep).unwrap_or(0);
                         let kind = ProcKind::Lines {
@@ -2211,36 +2065,11 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The leading four arguments of a `*_raw` call on the runtime layout (`process::arg_types`), for `process::spec`.
-    fn spec_args(&self, args: &[Value]) -> Vec<kachel_rt::Owned> {
-        process::arg_types()
-            .iter()
-            .zip(args)
-            .map(|(ty, v)| crate::rt_conv::to_rt(v, ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}")))
-            .collect()
-    }
+}
 
-    /// The text of a value as `show` gives it, from the runtime's `show` (ADR 0036).
-    fn show(&self, v: &Value) -> String {
-        self.show_text(v, false)
-    }
-
-    /// The text of a value inside a compound value (every string quoted), from the runtime's `show_nested`.
-    fn show_nested(&self, v: &Value) -> String {
-        self.show_text(v, true)
-    }
-
-    /// The text of a value as `show` (`nested` false) or `show_nested` gives it, from the runtime's `value_ops`.
-    fn show_text(&self, v: &Value, nested: bool) -> String {
-        let ty = rt_conv::infer(v, self.program).unwrap_or_else(unsupported);
-        let owned = rt_conv::to_rt(v, &ty, self.program).unwrap_or_else(unsupported);
-        if nested {
-            value_ops::show_nested(&ty, owned.words())
-        } else {
-            value_ops::show(&ty, owned.words())
-        }
-    }
-
+/// The leading four arguments of a `*_raw` call on the runtime layout (`process::arg_types`), for `process::spec`.
+fn spec_args(args: &[Owned]) -> Vec<Owned> {
+    args.iter().take(process::arg_types().len()).cloned().collect()
 }
 
 /// What a native sees behind its context: the `RtCtx` first (the callback gets the host back from it), then the machine
@@ -2304,17 +2133,11 @@ impl NativeHost {
             rt_conv::Named::Builtin(b) if signature::runs_on_words(b) => {
                 machine.builtin_words(b, owned_args, &param_tys, &ret_ty, &self.span)?
             }
-            rt_conv::Named::Builtin(b) => {
-                let values: Vec<Value> =
-                    owned_args.into_iter().zip(&param_tys).map(|(o, t)| machine.legacy(Value::Rt(o), t)).collect();
-                let value = machine.builtin(b, values, &self.span)?;
-                rt_conv::to_rt(&value, &ret_ty, program).unwrap_or_else(unsupported)
-            }
+            rt_conv::Named::Builtin(b) => machine.builtin(b, owned_args, &self.span)?,
             rt_conv::Named::Closure { func, subst, env } => {
                 let values: Vec<Value> = owned_args.into_iter().map(Value::Rt).collect();
                 let env: Vec<Value> = env.into_iter().map(Value::Rt).collect();
-                let value = machine.invoke(func, values, subst, &env, Some(self.span))?;
-                rt_conv::to_rt(&value, &ret_ty, program).unwrap_or_else(unsupported)
+                words_of_result(machine.invoke(func, values, subst, &env, Some(self.span))?)
             }
         };
         drop(function);
@@ -2332,18 +2155,9 @@ fn builtin_arity(builtin: Builtin) -> usize {
     builtin_signature(builtin).map_or(1, |(params, _)| params.len())
 }
 
-/// A value the layout does not cover reaches a native or a built-in: an internal error, as the layout is total for the
-/// values of programs that do not use elements or signals.
-fn unsupported<T>(e: rt_conv::Unsupported) -> T {
-    panic!("internal error: {e}")
-}
-
 /// A string argument of a native operation that the interpreter still runs (`shell.bar`). Sema has checked the type.
-fn text(v: &Value) -> &str {
-    match v {
-        Value::Str(s) => s,
-        other => unreachable!("sema checks that a string is passed, found {other:?}"),
-    }
+fn text(v: &Owned) -> &str {
+    rt_conv::text_of(v).unwrap_or_else(|| unreachable!("sema checks that a string is passed, found {}", v.info().ty()))
 }
 
 /// The name of a niri source in the scene (`source niri.NAME`).
