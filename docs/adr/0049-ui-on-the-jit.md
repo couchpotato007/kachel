@@ -56,10 +56,11 @@ called back into it through `Host`. Issue #69 puts components, state, bindings a
 - A UI bug that differs between the backends shows as E0018 with `kachel render --backend=both --json`, without a window.
 - The five service render cases and the time and niri natives stay on the interpreter until M3-20 (#70), which also
   puts the event loop, the sources and the inspector on the JIT.
-- Known gap until M3-20: `kachel run --backend=jit` on a shell program runs `main` without a session, so the components
-  are compiled but do not run and the program does not show its bars. `run` on the JIT is not the default and the golden
-  harness has no shell case that differs, so the gap is not reported. M3-20 must make `run` use a session, or refuse the
-  shell program again with E0017.
+- Until M3-20, `kachel run --backend=jit` and `--backend=both` refuse a shell program (one with components) before anything
+  runs: E0017 "the event loop (a shell program) is not yet supported by the JIT", at the first component (`shell_refusal`,
+  golden `run/shell_jit_refused`). A silent run of `main` without its shell would be worse than the refusal. Programs
+  without components, and timers that `main` starts (`time.after`), still run on the JIT without an event loop: the
+  refusal does not cover them yet; M3-20 must make `run` use a session and an event loop on the JIT.
 - The E0017 of a refused native now points at the call (`file:line:col` of the call in the program).
 - `Runtime::with_evaluator` takes the fake niri, and `kachel_ui::render` takes the runtime from its caller
   (`Options` has no clock or niri).

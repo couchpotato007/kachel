@@ -221,6 +221,11 @@ fn run_command(args: &[String]) -> ExitCode {
     let outcome = on_big_stack(move || {
         let program = lower(&analysis);
         let main = program.main?;
+        if backend != Backend::Interp {
+            if let Some(diagnostic) = shell_refusal(&program) {
+                return Some(RunEnd::Driver(Box::new(diagnostic)));
+            }
+        }
         if backend == Backend::Jit {
             return Some(run_main_jit(&program, main));
         }
@@ -326,6 +331,19 @@ fn run_main_jit(program: &Program, main: FnId) -> RunEnd {
         Err(kachel_jit::JitError::Panic(panic)) => RunEnd::Panic(panic),
         Err(unsupported) => RunEnd::Driver(Box::new(jit_unsupported(unsupported))),
     }
+}
+
+/// The refusal of `kachel run` on the JIT or both backends of a shell program (until M3-20, #70): its components start the
+/// shell and the event loop, which the JIT does not run yet, so the program is refused before anything runs. E0017 is at the
+/// first component, the declaration that starts the shell.
+fn shell_refusal(program: &Program) -> Option<Diagnostic> {
+    let component = program.components.first()?;
+    let function = &program.functions[component.function];
+    Some(jit_unsupported(kachel_jit::JitError::Unsupported {
+        what: "the event loop (a shell program)".into(),
+        file: function.file.clone(),
+        span: function.body.span,
+    }))
 }
 
 /// The diagnostic E0017 for a construct the JIT does not compile yet (the location is the construct).
