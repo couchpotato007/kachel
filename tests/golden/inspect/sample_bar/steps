@@ -1,8 +1,12 @@
-# The two bars of the fake niri, then a click on workspace 2 of DP-1, which focuses it; a minute later the clock shows 10:01.
+# The two bars of the fake niri, then the pointer over workspace 2 of DP-1 (its hover look), then a click on it, which
+# focuses it; a minute later the clock shows 10:01.
 inspect --socket {socket} tree
 inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1.png
 inspect --socket {socket} screenshot surface=bar-HDMI-A-1 --out bar-HDMI-A-1.png
-inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/0/1
+inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1 action=move
+inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-hover.png
+inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/1
 inspect --socket {socket} fake.log service=niri
 inspect --socket {socket} time.advance ms=60000
 inspect --socket {socket} tree surface=bar-DP-1

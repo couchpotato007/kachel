@@ -3,8 +3,8 @@ import "kachel/style" as s
 import "std/array"
 import "std/time"
 
--- The look of a workspace button, and of the focused one.
-let normal = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff)]
+-- The look of a workspace button, of the button under the pointer, and of the focused one.
+let normal = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)])]
 let focused = array.concat(normal, [s.bg(#5e81ac)])
 
 -- The workspaces of one output as buttons; a click focuses the workspace. The focused one is painted in the accent color.

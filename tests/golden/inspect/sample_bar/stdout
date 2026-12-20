@@ -20,10 +20,16 @@ $ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1.png
 wrote bar-DP-1.png (1920x30)
 $ inspect --socket {socket} screenshot surface=bar-HDMI-A-1 --out bar-HDMI-A-1.png
 wrote bar-HDMI-A-1.png (5120x60)
-$ inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/0/1
-error[E0025]: no node at `0/0/0/0/0/1`
-exit 1
+$ inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1 action=move
+{"hovered":["0","0/0","0/0/0","0/0/0/0","0/0/0/0/1"],"pressed":null,"clicked":null}
+$ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-hover.png
+wrote bar-DP-1-hover.png (1920x30)
+$ inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+{"hovered":[],"pressed":null,"clicked":null}
+$ inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/1
+clicked 0/0/0/0/1
 $ inspect --socket {socket} fake.log service=niri
+{"FocusWorkspace":{"reference":{"Id":2}}}
 $ inspect --socket {socket} time.advance ms=60000
 advanced 60000
 $ inspect --socket {socket} tree surface=bar-DP-1
