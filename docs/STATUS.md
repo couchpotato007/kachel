@@ -57,7 +57,14 @@ Decisions: ADR 0033 accepted (`kachel/style` imported as `s`, Tailwind v4 names,
 tiny-skia only as a cross-check during the switch, 1 LSB fallback, idle budget under 40 MB), SPEC 11.4 (inspector
 `pointer`) and 11.5 (`find` and revisions with MCP in M5). ADRs 0039–0059 and the Claude details of 0035, 0036 and 0050
 were accepted by the user in the same session. Research on the rune UI framework: `.scratch/recherche.md`.
-Next: M4-01 (#88), the renderer spike, and M4-02 (#89), both unblocked.
+Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `/home/dev/.cache/kachel-m4-notes/`):
+- #89 (M4-02) done: `rustfmt.toml` (width 120) enforced by `tests/fmt.rs`; codes E0022-E0026, W0012, W0013 for the bare
+  stderr messages, with a guard test in `tests/registry.rs`; the two CLI `unreachable!` became E0026; runnable
+  LANGUAGE.md examples for `time.after`, `proc.spawn`, `kachel/niri` (harness attribute `fake=NAME`); LANGUAGE.md budget
+  1200 lines, enforced (ADR 0059 amendment).
+- #101 (M4-02b, added at the user's suggestion): `kachel doc`, the package reference from the CLI; lowers the budget back
+  to 1000. Blocks #91.
+- Next: #88 (renderer spike), then #90.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
