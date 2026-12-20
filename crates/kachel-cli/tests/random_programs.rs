@@ -142,6 +142,27 @@ fn covers_records() {
 }
 
 #[test]
+fn covers_arrays_and_maps() {
+    let covered = covered();
+    for construct in [
+        "array_literal",
+        "array_append",
+        "array_index",
+        "array_len",
+        "array_assign",
+        "var",
+        "map_new",
+        "map_insert",
+        "map_remove",
+        "map_has",
+        "map_get_or",
+        "import",
+    ] {
+        assert!(covered.contains(construct), "the generator never writes `{construct}` in 200 seeds");
+    }
+}
+
+#[test]
 fn covers_enums_and_match() {
     let covered = covered();
     for construct in ["enum_def", "enum_payload", "enum_value", "match", "match_variant", "match_payload", "match_int", "match_guard"] {

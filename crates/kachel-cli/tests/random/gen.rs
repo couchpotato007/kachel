@@ -61,6 +61,10 @@ pub enum Ty {
     Record(Vec<(String, Ty)>),
     /// An enum declared by the program, by name.
     Enum(String),
+    /// `[T]`.
+    Array(Box<Ty>),
+    /// `Map[K, V]`; the key is `int` or `string`.
+    Map(Box<Ty>, Box<Ty>),
 }
 
 impl Ty {
@@ -76,6 +80,8 @@ impl Ty {
                 format!("{{{}}}", fields.join(", "))
             }
             Ty::Enum(name) => name.clone(),
+            Ty::Array(elem) => format!("[{}]", elem.render()),
+            Ty::Map(key, value) => format!("Map[{}, {}]", key.render(), value.render()),
         }
     }
 }
@@ -142,18 +148,29 @@ pub enum Expr {
     Variant(String, Vec<Expr>),
     /// `match scrutinee` with its arms.
     Match(Box<Expr>, Vec<Arm>),
+    /// `[a, b]`.
+    Array(Vec<Expr>),
+    /// `(a)[i]`.
+    Index(Box<Expr>, Box<Expr>),
+    /// A call of a built-in or of a `std/map` function: `name(args)`.
+    Call(&'static str, Vec<Expr>),
 }
 
 /// A statement of a block.
 #[derive(Clone, Debug)]
 pub enum Stmt {
     Let(String, Ty, Expr),
+    /// `var name: T = e`.
+    Var(String, Ty, Expr),
+    /// `name[index] = value` for a `var` array.
+    AssignIndex(String, Expr, Expr),
     Print(Expr),
 }
 
-/// A whole program: its enums and the body of `pub fn main()`.
+/// A whole program: its imports, its enums and the body of `pub fn main()`.
 #[derive(Clone, Debug, Default)]
 pub struct Module {
+    pub imports: Vec<&'static str>,
     pub enums: Vec<EnumDef>,
     pub main: Vec<Stmt>,
 }
@@ -168,6 +185,12 @@ pub struct Program {
 /// Renders a module as Kachel source.
 pub fn render(module: &Module) -> String {
     let mut out = String::new();
+    for import in &module.imports {
+        out.push_str(&format!("import \"{import}\"\n"));
+    }
+    if !module.imports.is_empty() {
+        out.push('\n');
+    }
     for def in &module.enums {
         out.push_str(&format!("enum {}\n", def.name));
         for (name, payload) in &def.variants {
@@ -185,6 +208,12 @@ pub fn render(module: &Module) -> String {
         match stmt {
             Stmt::Let(name, ty, value) => {
                 out.push_str(&format!("  let {name}: {} = {}\n", ty.render(), render_expr(value)));
+            }
+            Stmt::Var(name, ty, value) => {
+                out.push_str(&format!("  var {name}: {} = {}\n", ty.render(), render_expr(value)));
+            }
+            Stmt::AssignIndex(name, index, value) => {
+                out.push_str(&format!("  {name}[{}] = {}\n", render_expr(index), render_expr(value)));
             }
             Stmt::Print(value) => out.push_str(&format!("  print({})\n", render_expr(value))),
         }
@@ -225,6 +254,15 @@ fn render_expr(expr: &Expr) -> String {
             let args: Vec<String> = args.iter().map(render_expr).collect();
             format!("{name}({})", args.join(", "))
         }
+        Expr::Array(items) => {
+            let items: Vec<String> = items.iter().map(render_expr).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Expr::Index(a, i) => format!("({})[{}]", render_expr(a), render_expr(i)),
+        Expr::Call(name, args) => {
+            let args: Vec<String> = args.iter().map(render_expr).collect();
+            format!("{name}({})", args.join(", "))
+        }
         Expr::Match(scrutinee, arms) => {
             let mut out = format!("match {}\n", render_expr(scrutinee));
             for arm in arms {
@@ -259,6 +297,10 @@ struct Gen {
     next_name: u32,
     /// The enums of the program.
     enums: Vec<EnumDef>,
+    /// The modules the program imports, in order.
+    imports: Vec<&'static str>,
+    /// The `var`s of `main` (they may be assigned), with their types.
+    mutable: Vec<(String, Ty)>,
 }
 
 const TEXTS: [&str; 8] = ["a", "b c", "x", "\\n", "\\t", "\\\"", "\\\\", "\\u{2713}"];
@@ -288,12 +330,18 @@ impl Gen {
             let name = name.clone();
             return self.variant(&name, depth);
         }
+        if !matches!(ty, Ty::Array(_) | Ty::Map(_, _)) && self.rng.chance(20) {
+            if let Some(e) = self.collection(ty, depth) {
+                return e;
+            }
+        }
         if self.rng.chance(15) {
             return self.field(ty, depth);
         }
         match ty {
             Ty::Record(_) => unreachable!("records are handled above"),
             Ty::Enum(_) => unreachable!("enums are handled above"),
+            Ty::Array(_) | Ty::Map(_, _) => self.collection(ty, depth).expect("arrays and maps always have a form"),
             Ty::Int => match self.rng.below(3) {
                 0 => {
                     self.constructs.insert("int_arith");
@@ -397,6 +445,133 @@ impl Gen {
             Ty::Enum(name) => {
                 let name = name.clone();
                 self.variant(&name, 0)
+            }
+            Ty::Array(elem) => {
+                let elem = (**elem).clone();
+                self.constructs.insert("array_literal");
+                let items = (0..1 + self.rng.below(2)).map(|_| self.leaf(&elem)).collect();
+                Expr::Array(items)
+            }
+            Ty::Map(key, value) => {
+                let (key, value) = ((**key).clone(), (**value).clone());
+                self.map_leaf(&key, &value)
+            }
+        }
+    }
+
+    /// `map.insert(map.new(), k, v)` with one or two entries. The entries give the map its key and value types, so
+    /// the expression has a type on its own.
+    fn map_leaf(&mut self, key: &Ty, value: &Ty) -> Expr {
+        self.import("std/map");
+        self.constructs.insert("map_new");
+        let mut map = Expr::Call("map.new", vec![]);
+        for _ in 0..(1 + self.rng.below(2)) {
+            self.constructs.insert("map_insert");
+            let k = self.leaf(key);
+            let v = self.leaf(value);
+            map = Expr::Call("map.insert", vec![map, k, v]);
+        }
+        map
+    }
+
+    fn import(&mut self, path: &'static str) {
+        self.constructs.insert("import");
+        if !self.imports.contains(&path) {
+            self.imports.push(path);
+        }
+    }
+
+    /// The key type of a map: `int` or `string`.
+    fn key_ty(&mut self) -> Ty {
+        if self.rng.chance(50) {
+            Ty::Int
+        } else {
+            Ty::Str
+        }
+    }
+
+    /// An index into an array: mostly a small literal, so most reads are in range.
+    fn index(&mut self, depth: u32) -> Expr {
+        if self.rng.chance(85) {
+            Expr::Int(self.rng.below(3))
+        } else {
+            self.expr(&Ty::Int, depth)
+        }
+    }
+
+    /// An array or map of `ty` (an array literal, `append`, `map.insert`, `map.remove`), or a read of a scalar `ty`
+    /// from an array or a map; `None` for records and enums.
+    fn collection(&mut self, ty: &Ty, depth: u32) -> Option<Expr> {
+        let d = depth.saturating_sub(1);
+        match ty {
+            Ty::Array(elem) => {
+                let elem = (**elem).clone();
+                if self.rng.chance(50) {
+                    self.constructs.insert("array_literal");
+                    let n = 1 + self.rng.below(3);
+                    let items = (0..n).map(|_| self.expr(&elem, d)).collect();
+                    Some(Expr::Array(items))
+                } else {
+                    self.constructs.insert("array_append");
+                    let xs = self.expr(ty, d);
+                    let value = self.expr(&elem, d);
+                    Some(Expr::Call("append", vec![xs, value]))
+                }
+            }
+            Ty::Map(key, value) => {
+                let (key, value) = ((**key).clone(), (**value).clone());
+                self.import("std/map");
+                if self.rng.chance(60) {
+                    self.constructs.insert("map_insert");
+                    let base = self.expr(ty, d);
+                    let k = self.expr(&key, d);
+                    let v = self.expr(&value, d);
+                    Some(Expr::Call("map.insert", vec![base, k, v]))
+                } else {
+                    self.constructs.insert("map_remove");
+                    let base = self.expr(ty, d);
+                    let k = self.expr(&key, d);
+                    Some(Expr::Call("map.remove", vec![base, k]))
+                }
+            }
+            Ty::Record(_) | Ty::Enum(_) => None,
+            scalar => Some(self.scalar_read(scalar, d)),
+        }
+    }
+
+    /// A read of a scalar `ty`: an element of an array, the length of an array (`int`), a membership test on a map
+    /// (`bool`), or `map.get_or`.
+    fn scalar_read(&mut self, ty: &Ty, d: u32) -> Expr {
+        match self.rng.below(4) {
+            0 => {
+                self.constructs.insert("array_index");
+                let arr = self.expr(&Ty::Array(Box::new(ty.clone())), d);
+                let index = self.index(d);
+                Expr::Index(Box::new(arr), Box::new(index))
+            }
+            1 if *ty == Ty::Int => {
+                self.constructs.insert("array_len");
+                let elem = self.scalar();
+                let arr = self.expr(&Ty::Array(Box::new(elem)), d);
+                Expr::Call("len", vec![arr])
+            }
+            1 if *ty == Ty::Bool => {
+                self.import("std/map");
+                self.constructs.insert("map_has");
+                let key = self.key_ty();
+                let value = self.scalar();
+                let map = self.expr(&Ty::Map(Box::new(key.clone()), Box::new(value)), d);
+                let k = self.expr(&key, d);
+                Expr::Call("map.has", vec![map, k])
+            }
+            _ => {
+                self.import("std/map");
+                self.constructs.insert("map_get_or");
+                let key = self.key_ty();
+                let map = self.expr(&Ty::Map(Box::new(key.clone()), Box::new(ty.clone())), d);
+                let k = self.expr(&key, d);
+                let default = self.expr(ty, d);
+                Expr::Call("map.get_or", vec![map, k, default])
             }
         }
     }
@@ -515,6 +690,14 @@ impl Gen {
             let fields = (0..n).map(|i| (FIELDS[(start + i) % FIELDS.len()].to_string(), self.scalar())).collect();
             return Ty::Record(fields);
         }
+        if self.rng.chance(15) {
+            return Ty::Array(Box::new(self.scalar()));
+        }
+        if self.rng.chance(15) {
+            let key = self.key_ty();
+            let value = self.scalar();
+            return Ty::Map(Box::new(key), Box::new(value));
+        }
         if !self.enums.is_empty() && self.rng.chance(25) {
             let name = self.rng.pick(&self.enums).name.clone();
             return Ty::Enum(name);
@@ -526,7 +709,15 @@ impl Gen {
 /// The program of `seed`: a `main` of a few `let`s and `print`s, each printed value a difference the two backends
 /// would show.
 pub fn generate(seed: u64) -> Program {
-    let mut gen = Gen { rng: Rng::new(seed), scope: Vec::new(), constructs: BTreeSet::new(), next_name: 0, enums: Vec::new() };
+    let mut gen = Gen {
+        rng: Rng::new(seed),
+        scope: Vec::new(),
+        constructs: BTreeSet::new(),
+        next_name: 0,
+        enums: Vec::new(),
+        imports: Vec::new(),
+        mutable: Vec::new(),
+    };
     let mut module = Module::default();
     for i in 0..(1 + gen.rng.below(2)) {
         gen.constructs.insert("enum_def");
@@ -543,9 +734,26 @@ pub fn generate(seed: u64) -> Program {
         module.enums.push(def);
     }
     for _ in 0..(3 + gen.rng.below(10)) {
+        let roll = gen.rng.below(10);
+        let arrays: Vec<(String, Ty)> = gen.mutable.iter().filter(|(_, ty)| matches!(ty, Ty::Array(_))).cloned().collect();
+        if roll < 2 && !arrays.is_empty() {
+            gen.constructs.insert("array_assign");
+            let (name, ty) = gen.rng.pick(&arrays).clone();
+            let Ty::Array(elem) = ty else { unreachable!("filtered to arrays") };
+            let index = gen.index(0);
+            let value = gen.expr(&elem, 3);
+            module.main.push(Stmt::AssignIndex(name, index, value));
+            continue;
+        }
         let ty = gen.any_ty();
         let value = gen.expr(&ty, 3);
-        if gen.rng.chance(60) {
+        if roll < 4 {
+            gen.constructs.insert("var");
+            let name = gen.fresh_name();
+            module.main.push(Stmt::Var(name.clone(), ty.clone(), value));
+            gen.mutable.push((name.clone(), ty.clone()));
+            gen.scope.push((name, ty));
+        } else if gen.rng.chance(60) {
             gen.constructs.insert("let");
             let name = gen.fresh_name();
             module.main.push(Stmt::Let(name.clone(), ty.clone(), value));
@@ -555,6 +763,7 @@ pub fn generate(seed: u64) -> Program {
             module.main.push(Stmt::Print(value));
         }
     }
+    module.imports = gen.imports.clone();
     let source = render(&module);
     Program { module, source, constructs: gen.constructs }
 }
