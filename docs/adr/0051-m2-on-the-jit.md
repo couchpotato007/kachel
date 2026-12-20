@@ -90,3 +90,52 @@ Consequences
 - Open, not caused by this change: `run` of a program that calls `time.now(1s)` with the real clock and no shell does
   not end. It hangs on the interpreter as on the JIT (both exit 124 under `timeout 10`). It is a pre-existing behaviour
   of the event loop for a real clock, and it is not investigated here.
+
+## 70-C: both backends everywhere, Wayland, idle
+
+Decision
+1. **The integration tests run on both backends.** `inspect.rs`, `event_loop.rs`, `niri_socket.rs`, `niri_fake.rs` and
+   `wayland_sway.rs` take the backend as a parameter (`tests/common`, `BACKENDS`), not as copies. `--backend=both` runs
+   a shell program through each backend's session and event loop and compares them (E0018, ADR 0040), which lifts the
+   refusal of 70-B point 5.
+2. **Found by the sway test: a generic component's prop was compiled as `unit`.** A prop without a type annotation is
+   generic (SPEC 6.2). `Show({v})` that only interpolates `v` (`"value {v}"`) has a type variable that its use sites
+   give. On the JIT its instance was rooted at the empty substitution, so the variable closed to `unit`: the bar showed
+   `()` where the output name belongs. Causes: the props record of a component holds the signal of each prop (ADR 0036,
+   G6), so the function type shows no prop type (`props_signal_ty` in `kachel-ir::lower`); and the closure of a prop
+   is a lambda whose type (`string`) does not show the variable its body reads.
+3. **Fix (70-D, decided by Claude).**
+   a. A component use is a call. `Prop` records the type of each prop as its body binds it (`Prop::ty`, from the body's
+      first `let`). At an element site, mono matches the props the site sets against those types and makes the instance
+      (`Mono::component_instance`); the element carries `ElementKind::ComponentInstance { function, instance }`, which
+      exists in mono IR only. The session calls the instance (`Evaluator::call_instance`, `Session::call_component`); the
+      interpreter keeps calling the component's function.
+   b. Components without type variables in their props keep their root instance (the one `kachel render` names). A
+      generic component has none: `kachel render` of it on the JIT is refused with E0017, and it is rendered through a
+      use site.
+   c. The variables of an instance are those of its type and props, plus the body variables that the caller's
+      substitution binds (`vars_of`). A body variable that only the body shows (a let-polymorphic local) is not one of
+      them, so the instance names of ordinary functions do not move.
+   d. The JIT never compiles an open type variable. It refuses the instance with E0017 "an unresolved type in NAME"
+      (`declare`), and never closes it to `unit`. Mono closes variables itself, so the test
+      `an_instance_with_an_open_type_variable_is_refused_and_never_compiled_as_unit` breaks a mono program on purpose.
+   e. Tests: the golden `render/generic_props` (`Show` at `int`, `string` and `bool` in one render) on both backends;
+      `kachel dump --stage=mono` shows `Show[int]`, `Show[string]` and `Show[bool]`.
+   Not covered: a default of a generic prop is still an entry rooted at the empty substitution, so a default whose type
+   is a variable (`x = []` at a variable element type) would compile as `unit`. No program in the repository has one.
+4. **Idle (sample bar, headless, real clock, fake niri, release build).** Measured with `mem/idle-70d.sh` (VmRSS after
+   5 s, CPU ticks over the next 10 s, 100 ticks per second), three runs per backend:
+
+   | backend | VmRSS (kB)     | CPU over 10 s |
+   |---------|----------------|---------------|
+   | interp  | 15012 to 15184 | 0.0 %         |
+   | JIT     | 18996 to 19192 | 0.0 to 0.1 %  |
+
+   The CPU target holds within one tick. The RSS target is missed: the JIT's idle VmRSS is about 3.9 MB above the
+   interpreter's, not investigated here (the compiler and the code of the session are in the process).
+5. **The bar's text is right on the JIT.** The sway test's JIT screenshot reads `HEADLESS-1 0 +`, as the interpreter's;
+   the `shell/*` goldens, the headless snapshot cases among them, match on both backends.
+
+Consequences
+- `run`, `render` and `shell` goldens are unchanged. Two new tests: the unit test on the JIT and the golden
+  `render/generic_props`. The sway test runs on both backends in the devshell (1.5 s).
