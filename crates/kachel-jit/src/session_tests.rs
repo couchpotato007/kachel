@@ -610,3 +610,20 @@ fn a_click_handler_that_panics_discards_its_writes_on_both_backends() {
     assert_eq!(jit[2], "ok", "the handler that does not panic runs");
     assert!(jit[3].contains("n=1"), "its write is kept: {}", jit[3]);
 }
+
+#[test]
+fn a_click_on_the_jit_gives_back_every_object_it_made_even_when_a_handler_panics() {
+    let program = compile("clicker_leak", CLICKER_SOURCE);
+    let entries = component_entries(&program);
+    let before = live_objects();
+    let mono = monomorphize(&program, &entries);
+    let compiled = Compiled::compile_session(&mono).expect("the components compile");
+    let mut jit_out: Vec<u8> = Vec::new();
+    {
+        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state)))
+            .expect("the initializers run");
+        let steps = click_steps(&program, &mut runtime);
+        assert_eq!(steps[0], "E0505", "the panicking handler ran: {steps:?}");
+    }
+    assert_eq!(live_objects(), before, "the clicks leave no object alive, the panicked handler's included");
+}
