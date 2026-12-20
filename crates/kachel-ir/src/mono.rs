@@ -8,9 +8,23 @@
 //! interpreter does, `kachel_rt::subst`). A lambda is an instance of its creating instance's substitution. A variable
 //! that no match binds is `unit`, as in the interpreter.
 
-use crate::{Arm, Child, Expr, ExprKind, FnId, Function, Program, Stmt, StrPart, Ty};
+use crate::{Arm, Child, Expr, ExprKind, FnId, Function, Native, Program, Stmt, StrPart, Ty};
+use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use std::collections::{BTreeSet, HashMap};
+
+/// The deepest nesting of a type argument. A polymorphic recursion whose types grow at each call would make infinitely
+/// many instances; past this depth the program is refused instead (`Refused`).
+const MAX_TYPE_DEPTH: usize = 32;
+
+/// A program that monomorphization refuses: a call whose type arguments nest deeper than `MAX_TYPE_DEPTH` (a polymorphic
+/// recursion that grows its types). `function` is the function called, and `file` and `span` the call.
+#[derive(Debug, Clone)]
+pub struct Refused {
+    pub function: String,
+    pub file: String,
+    pub span: Span,
+}
 
 /// One instance: a function or lambda of the program with concrete types.
 #[derive(Debug, Clone)]
@@ -39,12 +53,22 @@ pub struct MonoProgram {
     pub entries: Vec<(FnId, usize)>,
     /// The components of the program: (name, instance of the component's function).
     pub components: Vec<(String, usize)>,
+    /// The top-level lets that are sources (ADR 0027): a read of the global is a read of the source.
+    pub sources: Vec<(usize, Native)>,
+    /// Set when the program has a polymorphic recursion that grows its types (see `Refused`). Its instances are not
+    /// complete: a compiler must not use the program.
+    pub refused: Option<Refused>,
 }
 
 impl MonoProgram {
     /// The instance of the entry `function`, if `function` was given to `monomorphize`.
     pub fn entry(&self, function: FnId) -> Option<usize> {
         self.entries.iter().find(|(f, _)| *f == function).map(|(_, instance)| *instance)
+    }
+
+    /// The native read of the source that global `global` is, if it is one (see `Program::source_of`).
+    pub fn source_of(&self, global: usize) -> Option<Native> {
+        self.sources.iter().find(|(g, _)| *g == global).map(|(_, native)| *native)
     }
 }
 
@@ -56,21 +80,21 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         substs: Vec::new(),
         keys: HashMap::new(),
         queue: Vec::new(),
+        refused: None,
+        file: String::new(),
     };
+    let root = |mono: &mut Mono, function: FnId| mono.instance(function, &Subst::new(), program.functions[function].body.span);
     let inits = program
         .inits
         .iter()
         .filter(|(global, _)| program.source_of(*global).is_none())
-        .map(|(global, function)| (*global, mono.instance(*function, &Subst::new())))
+        .map(|(global, function)| (*global, root(&mut mono, *function)))
         .collect();
-    let entries = entries
-        .iter()
-        .map(|function| (*function, mono.instance(*function, &Subst::new())))
-        .collect();
+    let entries = entries.iter().map(|function| (*function, root(&mut mono, *function))).collect();
     let components = program
         .components
         .iter()
-        .map(|component| (component.name.clone(), mono.instance(component.function, &Subst::new())))
+        .map(|component| (component.name.clone(), root(&mut mono, component.function)))
         .collect();
     mono.drain();
     MonoProgram {
@@ -79,6 +103,8 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         inits,
         entries,
         components,
+        sources: program.sources.clone(),
+        refused: mono.refused,
     }
 }
 
@@ -92,11 +118,17 @@ struct Mono<'p> {
     keys: HashMap<(FnId, Vec<Ty>), usize>,
     /// The instances whose bodies are not made yet.
     queue: Vec<usize>,
+    /// The first call that makes a type argument too deep (see `Refused`).
+    refused: Option<Refused>,
+    /// The file of the instance whose body is being made, for `Refused`.
+    file: String,
 }
 
 impl<'p> Mono<'p> {
-    /// The instance of function `function` under `s`. A variable of the function that `s` does not bind is `unit`.
-    fn instance(&mut self, function: FnId, s: &Subst) -> usize {
+    /// The instance of function `function` under `s`, called at `at`. A variable of the function that `s` does not bind is
+    /// `unit`. A type argument deeper than `MAX_TYPE_DEPTH` refuses the program (see `Refused`); the instance is then a
+    /// placeholder, and no further instance is made for it.
+    fn instance(&mut self, function: FnId, s: &Subst, at: Span) -> usize {
         let program = self.program;
         let mut subst = Subst::new();
         for var in vars_of(program, function) {
@@ -106,6 +138,17 @@ impl<'p> Mono<'p> {
         let type_args: Vec<Ty> = subst.values().cloned().collect();
         if let Some(id) = self.keys.get(&(function, type_args.clone())) {
             return *id;
+        }
+        if type_args.iter().any(|t| ty_depth(t) > MAX_TYPE_DEPTH) {
+            if self.refused.is_none() {
+                let name = program.functions[function].name.clone();
+                self.refused = Some(Refused {
+                    function: name,
+                    file: self.file.clone(),
+                    span: at,
+                });
+            }
+            return 0;
         }
         let func = &program.functions[function];
         let name = if type_args.is_empty() {
@@ -129,7 +172,7 @@ impl<'p> Mono<'p> {
 
     /// The instance of the function item `function` called at the concrete type `callee_ty` (or used as a value of it).
     /// The function's type is matched one-way against `callee_ty`; a non-function type binds nothing.
-    fn item_instance(&mut self, function: FnId, callee_ty: &Ty) -> usize {
+    fn item_instance(&mut self, function: FnId, callee_ty: &Ty, at: Span) -> usize {
         let program = self.program;
         let generic = &program.functions[function].ty;
         let mut s = Subst::new();
@@ -137,7 +180,7 @@ impl<'p> Mono<'p> {
             let matched = subst::matches(generic, callee_ty, &mut s);
             debug_assert!(matched, "the callee's type matches the type of its function");
         }
-        self.instance(function, &s)
+        self.instance(function, &s, at)
     }
 
     /// Makes the bodies of the queued instances, until there are none left. Bodies make new instances, so this loops.
@@ -147,6 +190,7 @@ impl<'p> Mono<'p> {
             let function = self.instances[id].function;
             let s = self.substs[id].clone();
             let func = &program.functions[function];
+            self.file = func.file.clone();
             let body = self.rewrite(&func.body, &s);
             let ty = subst::close(&func.ty, &s);
             self.instances[id].func.ty = ty;
@@ -159,9 +203,9 @@ impl<'p> Mono<'p> {
     fn rewrite(&mut self, e: &Expr, s: &Subst) -> Expr {
         let ty = subst::close(&e.ty, s);
         let kind = match &e.kind {
-            ExprKind::Function(function) => ExprKind::Instance(self.item_instance(*function, &ty)),
+            ExprKind::Function(function) => ExprKind::Instance(self.item_instance(*function, &ty, e.span)),
             ExprKind::Lambda { func, captures } => ExprKind::LambdaInstance {
-                instance: self.instance(*func, s),
+                instance: self.instance(*func, s, e.span),
                 captures: captures.clone(),
             },
             ExprKind::Call { callee, args, tail } => {
@@ -169,7 +213,7 @@ impl<'p> Mono<'p> {
                     ExprKind::Function(function) => {
                         let callee_ty = subst::close(&callee.ty, s);
                         Expr {
-                            kind: ExprKind::Instance(self.item_instance(*function, &callee_ty)),
+                            kind: ExprKind::Instance(self.item_instance(*function, &callee_ty, callee.span)),
                             ty: callee_ty,
                             span: callee.span,
                         }
@@ -384,6 +428,20 @@ impl<'p> Mono<'p> {
                 in_place: *in_place,
             },
         }
+    }
+}
+
+/// The nesting depth of a type: 1 for a type without arguments.
+fn ty_depth(ty: &Ty) -> usize {
+    1 + match ty {
+        Ty::Fn(params, ret) => params.iter().map(ty_depth).chain([ty_depth(ret)]).max().unwrap_or(0),
+        Ty::Tuple(items) => items.iter().map(ty_depth).max().unwrap_or(0),
+        Ty::Record(fields, _) => fields.iter().map(|(_, t)| ty_depth(t)).max().unwrap_or(0),
+        Ty::Enum { args, .. } => args.iter().map(ty_depth).max().unwrap_or(0),
+        Ty::Alias { ty, .. } => ty_depth(ty),
+        Ty::Array(t) => ty_depth(t),
+        Ty::Map(k, v) => ty_depth(k).max(ty_depth(v)),
+        _ => 0,
     }
 }
 

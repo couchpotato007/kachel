@@ -222,7 +222,7 @@ fn run_command(args: &[String]) -> ExitCode {
         let program = lower(&analysis);
         let main = program.main?;
         if backend == Backend::Jit {
-            return Some(run_main_jit(&program));
+            return Some(run_main_jit(&program, main));
         }
         if backend == Backend::Both {
             return Some(run_main_both(&program, main, &run.project, run.json));
@@ -314,10 +314,11 @@ enum Backend {
 
 /// Runs `main` with the JIT, without the event loop: the program has no shell (its components are refused by the JIT).
 /// A construct the JIT does not compile is reported as E0017 before any output.
-fn run_main_jit(program: &Program) -> RunEnd {
+fn run_main_jit(program: &Program, main: FnId) -> RunEnd {
     let stdout = std::io::stdout();
     let mut out = BufWriter::new(stdout.lock());
-    let result = kachel_jit::run(program, &mut out);
+    let mono = kachel_ir::monomorphize(program, &[main]);
+    let result = kachel_jit::run_entry(&mono, main, &mut out);
     let _ = out.flush();
     match result {
         Ok(()) => RunEnd::Done(Vec::new(), 0),
@@ -480,7 +481,8 @@ fn first_difference(interp: &Captured, jit: &Captured) -> Option<Difference> {
 /// Runs `main` on both backends, each with its output captured, and compares them (ADR 0040). The program is compiled
 /// first: a construct the JIT refuses is E0017, as with `--backend=jit`, and nothing runs.
 fn run_main_both(program: &Program, main: FnId, file: &str, json: bool) -> RunEnd {
-    let compiled = match kachel_jit::Compiled::compile(program, &[main]) {
+    let mono = kachel_ir::monomorphize(program, &[main]);
+    let compiled = match kachel_jit::Compiled::compile(&mono) {
         Ok(compiled) => compiled,
         Err(unsupported) => return RunEnd::Driver(Box::new(jit_unsupported(unsupported))),
     };
@@ -1143,7 +1145,8 @@ fn run_tests(analysis: &Analysis, filter: &str, backend: Backend) -> Result<Test
         None
     } else {
         let entries: Vec<FnId> = selected.iter().map(|t| t.function).collect();
-        match kachel_jit::Compiled::compile(&program, &entries) {
+        let mono = kachel_ir::monomorphize(&program, &entries);
+        match kachel_jit::Compiled::compile(&mono) {
             Ok(compiled) => Some(compiled),
             Err(unsupported) => return Err(Box::new(jit_unsupported(unsupported))),
         }
@@ -1806,30 +1809,42 @@ fn dump_command(args: &[String]) -> ExitCode {
             let program = lower(&analysis);
             let main = program.main?;
             let mono = kachel_ir::monomorphize(&program, &[main]);
-            Some(
-                mono.instances
-                    .iter()
-                    .map(|instance| DumpedInstance {
-                        function: instance.func.name.clone(),
-                        name: instance.name.clone(),
-                        type_args: instance.type_args.iter().map(|t| t.to_string()).collect(),
-                        body: kachel_ir::body_lines(&instance.func.body),
-                    })
-                    .collect::<Vec<_>>(),
-            )
+            if let Some(refused) = mono.refused {
+                let what = format!("the polymorphic recursion of `{}` (its types grow at each call)", refused.function);
+                return Some(Err((what, refused.file, refused.span)));
+            }
+            Some(Ok(mono
+                .instances
+                .iter()
+                .map(|instance| DumpedInstance {
+                    function: instance.func.name.clone(),
+                    name: instance.name.clone(),
+                    type_args: instance.type_args.iter().map(|t| t.to_string()).collect(),
+                    body: kachel_ir::body_lines(&instance.func.body),
+                })
+                .collect::<Vec<_>>()))
         });
-        let Some(instances) = dumped else {
-            report.diagnostics.push(missing_main(path));
-            print_report(&report, json);
-            return ExitCode::from(1);
+        let instances = match dumped {
+            None => {
+                report.diagnostics.push(missing_main(path));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+            Some(Err((what, file, span))) => {
+                report.diagnostics.push(jit_unsupported(kachel_jit::JitError::Unsupported { what, file, span }));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+            Some(Ok(instances)) => instances,
         };
         return print_mono(instances, function, path, json, &mut report);
     }
     // The JIT compiles the program on a thread with a large stack, as `run` does.
     let compiled = on_big_stack(move || {
         let program = lower(&analysis);
-        program.main?;
-        Some(kachel_jit::dump_clif(&program))
+        let main = program.main?;
+        let mono = kachel_ir::monomorphize(&program, &[main]);
+        Some(kachel_jit::dump_clif(&mono))
     });
     let functions = match compiled {
         None => {

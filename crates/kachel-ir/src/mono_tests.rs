@@ -168,6 +168,17 @@ fn a_generic_function_that_is_never_called_has_no_instance() {
     assert!(mono.entries.iter().all(|(_, instance)| mono.instances[*instance].name == "main"));
 }
 
+#[test]
+fn a_polymorphic_recursion_that_grows_its_types_is_refused_with_finitely_many_instances() {
+    let (_, mono) = mono(
+        "growing",
+        "fn wrap(n: int, x: a): string\n  if n == 0 then show(x) else wrap(n - 1, (x, n)) end\nend\n\npub fn main()\n  print(wrap(2, \"s\"))\nend\n",
+    );
+    let refused = mono.refused.expect("the program is refused");
+    assert_eq!(refused.function, "wrap");
+    assert!(mono.instances.len() < 100, "the instances stop at the depth limit: {}", mono.instances.len());
+}
+
 /// The entry of `main` is its instance, and the instance of an entry is found by its function.
 #[test]
 fn the_entries_are_found_by_their_function() {

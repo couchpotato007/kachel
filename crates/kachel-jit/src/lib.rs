@@ -1,5 +1,5 @@
-//! The Cranelift JIT of Kachel (ADR 0035, ADR 0039). It compiles the typed IR of `kachel_ir::Program` to machine code and
-//! runs it. A program, or a construct, outside the supported subset is refused with `JitError::Unsupported` before
+//! The Cranelift JIT of Kachel (ADR 0035, ADR 0039). It compiles the mono IR of `kachel_ir::MonoProgram` (ADR 0044) to
+//! machine code and runs it. A program, or a construct, outside the supported subset is refused with `JitError::Unsupported` before
 //! anything runs: compilation covers everything reached from the initializers and the entry, and only then does code run.
 //!
 //! Crate layout: `lower` turns IR into Cranelift IR (one function at a time, with the entry shims), `runtime` holds the
@@ -10,7 +10,7 @@ mod lower;
 mod runtime;
 
 use kachel_diag::Span;
-use kachel_ir::{FnId, Panic, Program, Ty};
+use kachel_ir::{FnId, MonoProgram, Panic, Ty};
 use kachel_rt::RtCtx;
 use runtime::{JitCtx, Tables};
 use cranelift_jit::JITModule;
@@ -25,18 +25,10 @@ pub enum JitError {
     Unsupported { what: String, file: String, span: Span },
 }
 
-/// Runs `main` of the program after the initializers of its top-level lets: the JIT counterpart of `kachel_ir::run`.
-/// A program without `main` does nothing (the CLI reports the missing `main` before it gets here).
-pub fn run(program: &Program, out: &mut dyn Write) -> Result<(), JitError> {
-    let Some(main) = program.main else {
-        return Ok(());
-    };
-    run_entry(program, main, out)
-}
-
-/// Runs the function `entry` (a test, or `main`) after the initializers of the top-level lets.
-pub fn run_entry(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), JitError> {
-    let compiled = Compiled::compile(program, &[entry])?;
+/// Runs the entry `entry` (a function given to `monomorphize`, a test or `main`) after the initializers of the top-level
+/// lets: the JIT counterpart of `kachel_ir::run`.
+pub fn run_entry(mono: &MonoProgram, entry: FnId, out: &mut dyn Write) -> Result<(), JitError> {
+    let compiled = Compiled::compile(mono)?;
     compiled.run(entry, out).map_err(JitError::Panic)
 }
 
@@ -48,12 +40,11 @@ pub struct ClifFunction {
     pub clif: String,
 }
 
-/// The Cranelift IR of the program, for `kachel dump` (ADR 0041). It compiles what `Compiled::compile` compiles for
-/// `main` (the initializers and the functions they reach) and returns each compiled Kachel function, in the order the
-/// JIT compiles them. The shims are not included. A program without `main` has no functions. Nothing runs.
-pub fn dump_clif(program: &Program) -> Result<Vec<ClifFunction>, JitError> {
-    let entries: Vec<FnId> = program.main.into_iter().collect();
-    let product = lower::compile(program, &entries)?;
+/// The Cranelift IR of the program, for `kachel dump` (ADR 0041). It compiles what `Compiled::compile` compiles (the
+/// initializers and the functions they reach) and returns each compiled Kachel function, in the order the JIT compiles
+/// them. The shims are not included. Nothing runs.
+pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
+    let product = lower::compile(mono)?;
     Ok(product
         .clif
         .into_iter()
@@ -61,7 +52,7 @@ pub fn dump_clif(program: &Program) -> Result<Vec<ClifFunction>, JitError> {
         .collect())
 }
 
-/// A compiled program: the initializers and every function reached from them and from the entries given to `compile`.
+/// A compiled program: the initializers and every function reached from them and from the entries of the mono program.
 pub struct Compiled {
     /// Owns the machine code; the shims below point into it.
     _module: JITModule,
@@ -78,21 +69,20 @@ pub struct Compiled {
 }
 
 impl Compiled {
-    /// Compiles everything reached from the initializers and `entries`. Nothing runs here.
-    pub fn compile(program: &Program, entries: &[FnId]) -> Result<Compiled, JitError> {
-        let product = lower::compile(program, entries)?;
-        let string_globals = program
+    /// Compiles everything reached from the initializers and the entries of `mono`. Nothing runs here.
+    pub fn compile(mono: &MonoProgram) -> Result<Compiled, JitError> {
+        let product = lower::compile(mono)?;
+        let string_globals = mono
             .inits
             .iter()
-            .filter(|(global, _)| program.source_of(*global).is_none())
-            .filter(|(_, init)| is_string(&program.functions[*init].body.ty))
+            .filter(|(_, init)| is_string(&mono.instances[*init].func.body.ty))
             .map(|(global, _)| *global)
             .collect();
         Ok(Compiled {
             string_globals,
             _module: product.module,
             tables: product.tables,
-            global_count: program.global_count,
+            global_count: mono.global_count,
             inits: product.inits,
             shims: product.shims,
             plus_one: std::env::var("KACHEL_JIT_FAULT").is_ok_and(|fault| fault == "print_plus_one"),
@@ -196,7 +186,7 @@ fn call_shim(shim: *const u8, ctx: *mut u8) -> i64 {
 mod tests {
     //! Programs built as IR, run on the JIT and on the interpreter: the output and the panic must agree.
     use super::*;
-    use kachel_ir::{BinOp, Builtin, Expr, ExprKind, FnId, Function, Native, Program, Stmt, StrPart, Ty};
+    use kachel_ir::{BinOp, Builtin, Expr, ExprKind, FnId, Function, MonoProgram, Native, Program, Stmt, StrPart, Ty};
     use kachel_std::StrOp;
 
     fn span() -> Span {
@@ -284,10 +274,15 @@ mod tests {
         }
     }
 
+    /// The mono program of a test program, for its `main` (the entry of every test here).
+    fn mono_of(program: &Program) -> MonoProgram {
+        kachel_ir::monomorphize(program, &program.main.into_iter().collect::<Vec<FnId>>())
+    }
+
     /// Runs `program` on both backends and checks that the output and the outcome agree; returns the outcome.
     fn agree(program: &Program) -> Result<String, Panic> {
         let mut jit_out = Vec::new();
-        let jit = run(program, &mut jit_out);
+        let jit = run_entry(&mono_of(program), program.main.expect("a test program has main"), &mut jit_out);
         let mut interp_out = Vec::new();
         let interp = kachel_ir::run(program, program.main.expect("a test program has main"), &mut interp_out);
         assert_eq!(jit_out, interp_out, "the output of the JIT and the interpreter");
@@ -421,7 +416,7 @@ mod tests {
         );
         let main = block(vec![Stmt::Expr(print(call(1, Ty::Int, vec![int(1)])))], None);
         let functions = vec![function("main", 0, Ty::Unit, main), function("big", 1, Ty::Int, add)];
-        let dumped = dump_clif(&program(functions, 0)).expect("the program compiles");
+        let dumped = dump_clif(&mono_of(&program(functions, 0))).expect("the program compiles");
         let names: Vec<&str> = dumped.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["main", "big"], "the Kachel names, in the order the JIT compiles them");
         for function in &dumped {
@@ -434,7 +429,7 @@ mod tests {
     fn dump_refuses_an_unsupported_construct_like_run() {
         let text = expr(Ty::Array(Box::new(Ty::Int)), ExprKind::Array(Vec::new()));
         let main = block(vec![Stmt::Expr(print(text))], None);
-        match dump_clif(&program(vec![function("main", 0, Ty::Unit, main)], 0)) {
+        match dump_clif(&mono_of(&program(vec![function("main", 0, Ty::Unit, main)], 0))) {
             Err(JitError::Unsupported { what, .. }) => assert!(what.contains("[int]"), "{what}"),
             other => panic!("expected an unsupported construct, got {other:?}"),
         }
@@ -447,7 +442,7 @@ mod tests {
         let main = block(vec![Stmt::Expr(print(text))], None);
         let program = program(vec![function("main", 0, Ty::Unit, main)], 0);
         let mut out = Vec::new();
-        match run(&program, &mut out) {
+        match run_entry(&mono_of(&program), 0, &mut out) {
             Err(JitError::Unsupported { what, .. }) => assert!(what.contains("[int]"), "{what}"),
             other => panic!("expected an unsupported construct, got {other:?}"),
         }
@@ -763,7 +758,7 @@ mod tests {
     fn run_counting(program: &Program) -> (Result<String, Panic>, usize, i64) {
         let caller_start = kachel_rt::live_objects();
         let main = program.main.expect("the test program has main");
-        let compiled = Compiled::compile(program, &[main]).expect("the test program compiles");
+        let compiled = Compiled::compile(&mono_of(program)).expect("the test program compiles");
         let mut out = Vec::new();
         let (outcome, live_in_run) = on_program_stack(|| {
             let outcome = compiled.run_here(main, &mut out);

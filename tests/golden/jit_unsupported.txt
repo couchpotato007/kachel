@@ -20,7 +20,6 @@ run/enum_first_class
 run/enum_generic_tree
 run/enum_qualified_pkg
 run/enum_shape
-run/export_polymorphic
 run/field_assign
 run/float_equality
 run/for_full_range
@@ -54,7 +53,6 @@ run/panic_json
 run/pipe_arrays
 run/pipe_parenthesised_call
 run/place_assign
-run/polymorphic_id
 run/polymorphic_recursion_annotated
 run/proc_errors
 run/proc_lines_empty_argv
@@ -75,7 +73,6 @@ run/show_nested
 run/std_array
 run/std_array_slice_json
 run/std_map
-run/std_math
 run/std_option
 run/std_pipes
 run/std_result

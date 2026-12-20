@@ -5,6 +5,10 @@
 //! Kachel function is followed by a check of the panic flag: when it is set, the caller adds its frame and returns. A
 //! panic site records the panic and returns. Both paths are cold blocks.
 //!
+//! The functions are the instances of a `MonoProgram` (ADR 0044): a `FnId` in this module is an instance index, and the
+//! Cranelift name of an instance is `kachel_{index}_{name}`. A body has no type variables, so its types are read as they
+//! are.
+//!
 //! The value of an expression is `Out`: a machine value, unit (no value), or diverged (the control flow left the
 //! function, by `return` or a panic path, so the code after it is not emitted).
 
@@ -20,7 +24,7 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
 use kachel_rt::NativeFn;
-use kachel_ir::{builtin_signature, native_type_args, runs_on_words, BinOp, Builtin, Expr, ExprKind, FnId, Function, Native, Program, Stmt, StrPart, Ty};
+use kachel_ir::{builtin_signature, native_type_args, runs_on_words, BinOp, Builtin, Expr, ExprKind, FnId, Function, MonoProgram, Native, Stmt, StrPart, Ty};
 use std::collections::HashMap;
 use std::mem::offset_of;
 
@@ -46,7 +50,7 @@ struct Declared {
 
 /// The whole compilation: the module, and the functions declared and still to compile.
 struct Unit<'p> {
-    program: &'p Program,
+    mono: &'p MonoProgram,
     module: JITModule,
     ptr: types::Type,
     tables: Tables,
@@ -62,26 +66,28 @@ struct Unit<'p> {
     helpers: HashMap<&'static str, FuncId>,
 }
 
-/// Compiles the initializers of `program` and the functions reached from them and from `entries`.
-pub(crate) fn compile(program: &Program, entries: &[FnId]) -> Result<Product, JitError> {
-    if let Some(component) = program.components.first() {
-        let function = &program.functions[component.function];
+/// Compiles the initializers of `mono` and the functions reached from them and from its entries.
+pub(crate) fn compile(mono: &MonoProgram) -> Result<Product, JitError> {
+    if let Some(refused) = &mono.refused {
         return Err(unsupported(
-            format!("the component `{}` (a shell program)", component.name),
-            &function.file,
-            &function.body.span,
+            format!("the polymorphic recursion of `{}` (its types grow at each call)", refused.function),
+            &refused.file,
+            &refused.span,
         ));
     }
-    // A source is read at each use and its initializer never runs (ADR 0027): it is not an initializer here.
-    let inits: Vec<(usize, FnId)> = program
+    if let Some((name, instance)) = mono.components.first() {
+        let function = &mono.instances[*instance].func;
+        return Err(unsupported(format!("the component `{name}` (a shell program)"), &function.file, &function.body.span));
+    }
+    // The inits are the initializers that run (sources are left out, ADR 0027), and the entries are the given roots.
+    let roots: Vec<FnId> = mono
         .inits
         .iter()
-        .copied()
-        .filter(|(global, _)| program.source_of(*global).is_none())
+        .map(|(_, f)| *f)
+        .chain(mono.entries.iter().map(|(_, f)| *f))
         .collect();
-    let roots: Vec<FnId> = inits.iter().map(|(_, f)| *f).chain(entries.iter().copied()).collect();
 
-    let mut unit = Unit::new(program);
+    let mut unit = Unit::new(mono);
     for &root in &roots {
         unit.declare_root(root)?;
     }
@@ -98,8 +104,8 @@ pub(crate) fn compile(program: &Program, entries: &[FnId]) -> Result<Product, Ji
         .finalize_definitions()
         .unwrap_or_else(|e| panic!("the JIT cannot link its functions: {e}"));
     let pointer = |module: &JITModule, id: FuncId| module.get_finalized_function(id);
-    let inits = inits.iter().map(|(g, f)| (*g, pointer(&unit.module, shim_ids[f]))).collect();
-    let shims = shim_ids.iter().map(|(f, id)| (*f, pointer(&unit.module, *id))).collect();
+    let inits = mono.inits.iter().map(|(g, f)| (*g, pointer(&unit.module, shim_ids[f]))).collect();
+    let shims = mono.entries.iter().map(|(f, i)| (*f, pointer(&unit.module, shim_ids[i]))).collect();
     Ok(Product {
         module: unit.module,
         tables: unit.tables,
@@ -110,7 +116,7 @@ pub(crate) fn compile(program: &Program, entries: &[FnId]) -> Result<Product, Ji
 }
 
 impl<'p> Unit<'p> {
-    fn new(program: &'p Program) -> Unit<'p> {
+    fn new(mono: &'p MonoProgram) -> Unit<'p> {
         let mut flags = settings::builder();
         flags.set("opt_level", "speed").expect("`opt_level` is a setting of Cranelift");
         // Cranelift's x86_64 tail calls rely on frame pointers (ADR 0039, point 4).
@@ -140,7 +146,7 @@ impl<'p> Unit<'p> {
         let print_int_fn = declare_import(&mut module, "kachel_jit_print_int", &[ptr, types::I64]);
         let print_bool_fn = declare_import(&mut module, "kachel_jit_print_bool", &[ptr, types::I8]);
         Unit {
-            program,
+            mono,
             module,
             ptr,
             tables: Tables::default(),
@@ -171,7 +177,7 @@ impl<'p> Unit<'p> {
         if self.funcs.contains_key(&fid) {
             return Ok(());
         }
-        let function = &self.program.functions[fid];
+        let function = &self.mono.instances[fid].func;
         let ret = function.body.ty.clone();
         self.declare(fid, &[], &ret, &function.file, &function.body.span)?;
         Ok(())
@@ -187,7 +193,7 @@ impl<'p> Unit<'p> {
 
     fn declare(&mut self, fid: FnId, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<FuncId, JitError> {
         let signature = self.signature(params, ret, file, span)?;
-        let name = format!("kachel_{fid}_{}", self.program.functions[fid].name);
+        let name = format!("kachel_{fid}_{}", self.mono.instances[fid].func.name);
         let id = self
             .module
             .declare_function(&name, Linkage::Local, &signature)
@@ -219,8 +225,8 @@ impl<'p> Unit<'p> {
     }
 
     fn compile_function(&mut self, fid: FnId) -> Result<(), JitError> {
-        let program = self.program;
-        let function = &program.functions[fid];
+        let mono = self.mono;
+        let function = &mono.instances[fid].func;
         let declared = self.funcs[&fid].clone();
         let signature = self.signature(&declared.params, &declared.ret, &function.file, &function.body.span)?;
         let mut cl = self.module.make_context();
@@ -460,7 +466,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
 
     /// Reads a top-level let from the globals array of the context (each global is one `i64`).
     fn global(&mut self, global: usize, e: &Expr) -> Result<Out, JitError> {
-        if self.unit.program.source_of(global).is_some() {
+        if self.unit.mono.source_of(global).is_some() {
             return Err(self.unsupported("a read of a source (a service such as niri)", &e.span));
         }
         let Some(t) = machine_type(&e.ty, &self.function.file, &e.span)? else {
@@ -484,7 +490,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
 
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr], tail: bool) -> Result<Out, JitError> {
         match &callee.kind {
-            ExprKind::Function(fid) => self.direct_call(e, *fid, args, tail),
+            ExprKind::Instance(fid) => self.direct_call(e, *fid, args, tail),
             ExprKind::Builtin(Builtin::Print) => self.print(e, args),
             ExprKind::Builtin(builtin @ (Builtin::Int | Builtin::Float | Builtin::Px | Builtin::Ms)) => {
                 self.conversion(e, *builtin, args)
@@ -503,8 +509,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// function is `return_call` (ADR 0039, point 4): it replaces this frame, so it is not counted in the depth and has
     /// no frame of its own in a trace (SPEC 7). Intrinsics are called as ordinary calls, as in the interpreter.
     fn direct_call(&mut self, e: &Expr, fid: FnId, args: &[Expr], tail: bool) -> Result<Out, JitError> {
-        let program = self.unit.program;
-        let callee = &program.functions[fid];
+        let mono = self.unit.mono;
+        let callee = &mono.instances[fid].func;
         let intrinsic = callee.file.is_empty();
         let mut values = vec![self.ctx];
         let mut arg_types = Vec::with_capacity(args.len());
@@ -1422,8 +1428,8 @@ fn describe(kind: &ExprKind) -> String {
         ExprKind::Duration(_) => "a duration",
         ExprKind::Color(_) => "a color",
         ExprKind::Str(_) => "a string",
-        ExprKind::Lambda { .. } => "a lambda",
-        ExprKind::Function(_) => "a function used as a value",
+        ExprKind::Lambda { .. } | ExprKind::LambdaInstance { .. } => "a lambda",
+        ExprKind::Function(_) | ExprKind::Instance(_) => "a function used as a value",
         ExprKind::Builtin(_) => "a built-in function used as a value",
         ExprKind::Native { .. } => "a call of a standard library native",
         ExprKind::Tuple(_) => "a tuple",
