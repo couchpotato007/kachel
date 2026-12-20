@@ -212,8 +212,8 @@ impl Compiled {
         // An interpreter call site is in the unit, or in a unit it calls (ADR 0050).
         let interp = product.interp || product.deps.iter().any(|dep| dep.interp);
         let unit = Arc::new(CodeUnit::new(product.module, product.closures, product.globals.base.clone(), interp, product.deps));
-        for (key, addr, signature) in product.compiled {
-            cache.code.insert(key, CachedFn { addr, signature, unit: Arc::clone(&unit) });
+        for (key, addr, signature, borrowed) in product.compiled {
+            cache.code.insert(key, CachedFn { addr, signature, unit: Arc::clone(&unit), borrowed });
         }
         {
             let mut units = cache.units.borrow_mut();

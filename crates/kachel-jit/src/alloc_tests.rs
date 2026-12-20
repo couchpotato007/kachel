@@ -67,6 +67,48 @@ fn string_comparison_program(n: usize) -> String {
     )
 }
 
+/// A loop of `n` calls of a function that only compares its two string parameters, with two string locals as the
+/// arguments (ADR 0054, 67-C point 4): the function borrows its parameters, so the calls add no reference.
+fn borrowing_call_program(n: usize) -> String {
+    format!(
+        "fn same(a: string, b: string): bool\n\
+         \x20 a == b\n\
+         end\n\
+         \n\
+         pub fn main()\n\
+         \x20 let x = \"x\"\n\
+         \x20 let y = \"x\"\n\
+         \x20 var n = 0\n\
+         \x20 var i = 0\n\
+         \x20 while i < {n} do\n\
+         \x20   if same(x, y) then n = n + 1 end\n\
+         \x20   i = i + 1\n\
+         \x20 end\n\
+         \x20 print(n)\n\
+         end\n"
+    )
+}
+
+/// (67-C, step 3) A loop of calls of a function that borrows its string parameters adds no reference per call.
+#[test]
+fn a_loop_of_calls_to_a_borrowing_function_adds_no_reference() {
+    const N: usize = 1000;
+    let (out_without, retained_without) = output_and_retains("borrow_none", &borrowing_call_program(0));
+    assert_eq!(out_without, "0\n");
+    let (out_with, retained_with) = output_and_retains("borrow_all", &borrowing_call_program(N));
+    assert_eq!(out_with, format!("{N}\n"), "the strings are equal, so each call counts");
+    assert_eq!(retained_with - retained_without, 0, "the calls add references");
+}
+
+/// (67-C, step 3) A borrowing function used as a function value (its item wrapper releases the arguments the item
+/// borrows) and called through the value, with an owned argument and a literal: the results are right and nothing leaks.
+#[test]
+fn a_borrowing_function_used_as_a_value_gives_right_results_and_leaks_nothing() {
+    let source = "fn same(a: string, b: string): bool\n  a == b\nend\n\npub fn main()\n  let f = same\n  let x = \"x\"\n  let y = \"x\"\n  print(f(x, y))\n  print(f(\"a\", \"b\"))\n  print(f(x, \"x\"))\nend\n";
+    let (out, _) = output_and_allocations("borrow_as_value", source);
+    assert_eq!(out, "true\nfalse\ntrue\n");
+}
+
 /// (67-C, step 1) A loop that compares two string locals adds no reference per iteration: a comparison borrows its
 /// operands. The count is the difference between the run with the loop and the run without it.
 #[test]

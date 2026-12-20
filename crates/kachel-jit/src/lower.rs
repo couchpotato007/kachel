@@ -56,8 +56,9 @@ pub(crate) struct Entry {
 /// What lowering produces: the module that owns the code, the tables of the panic sites, and the addresses of the shims.
 pub(crate) struct Product {
     pub module: JITModule,
-    /// The code of the functions this compilation made, by instance key: the address and the signature (ADR 0044, Part B).
-    pub compiled: Vec<(u64, usize, Signature)>,
+    /// The code of the functions this compilation made, by instance key: the address, the signature, and the borrow flags
+    /// of its parameters (ADR 0044, Part B; ADR 0054, point 4).
+    pub compiled: Vec<(u64, usize, Signature, Vec<bool>)>,
     /// The addresses of the closure entries and adapters the module defines.
     pub closures: Vec<usize>,
     /// The units of the cached code this module calls (ADR 0053, point 6).
@@ -110,6 +111,9 @@ struct Declared {
 pub(crate) struct CachedFn {
     pub addr: usize,
     pub signature: Signature,
+    /// Per parameter: whether the code borrows it (ADR 0054, point 4). A caller passes a borrowed argument without a
+    /// reference and releases it itself. The flags follow from the instance's body and its callees, as its key does.
+    pub borrowed: Vec<bool>,
     /// The unit that owns the code (ADR 0053, point 6): the code is alive while the cache or a pin holds the unit.
     pub unit: Arc<CodeUnit>,
 }
@@ -126,6 +130,7 @@ struct CompiledFn {
     fid: FnId,
     id: FuncId,
     signature: Signature,
+    borrowed: Vec<bool>,
 }
 
 /// The code of a function value (ADR 0044, Part B): the closure entry, which takes the closure object after the context
@@ -188,6 +193,8 @@ struct Unit<'p> {
     global_base: Vec<usize>,
     /// Whether the code runs in a session (`Compiled::compile_session`): a service call is compiled only then (E0017).
     session: bool,
+    /// The borrow signature of each instance of the program (`borrow_table`), by instance index (ADR 0054, point 4).
+    sigs: Rc<Vec<Vec<bool>>>,
 }
 
 /// Compiles the initializers of `mono` and the functions reached from them and from its entries. An instance whose key
@@ -298,7 +305,7 @@ impl<'p> Unit<'p> {
     fn lower_roots(
         &mut self,
         roots: &[FnId],
-    ) -> Result<(Vec<(usize, *const u8)>, HashMap<FnId, Entry>, HashMap<usize, Entry>, Vec<(u64, usize, Signature)>), JitError> {
+    ) -> Result<(Vec<(usize, *const u8)>, HashMap<FnId, Entry>, HashMap<usize, Entry>, Vec<(u64, usize, Signature, Vec<bool>)>), JitError> {
         for &root in roots {
             self.declare_root(root)?;
         }
@@ -331,7 +338,7 @@ impl<'p> Unit<'p> {
         let compiled = self
             .compiled
             .iter()
-            .map(|c| (self.keys[c.fid], self.module.get_finalized_function(c.id) as usize, c.signature.clone()))
+            .map(|c| (self.keys[c.fid], self.module.get_finalized_function(c.id) as usize, c.signature.clone(), c.borrowed.clone()))
             .collect();
         Ok((inits, shims, instance_shims, compiled))
     }
@@ -424,6 +431,7 @@ impl<'p> Unit<'p> {
             helpers: HashMap::new(),
             global_base: Vec::new(),
             session,
+            sigs: Rc::new(borrow_table(mono)),
         }
     }
 
@@ -552,10 +560,12 @@ impl<'p> Unit<'p> {
         let function = &mono.instances[fid].func;
         let declared = self.funcs[&fid].clone();
         let signature = self.signature(&declared.params, &declared.ret, &function.file, &function.body.span)?;
+        let borrowed = self.sigs[fid].clone();
         self.compiled.push(CompiledFn {
             fid,
             id: declared.id,
             signature: signature.clone(),
+            borrowed: borrowed.clone(),
         });
         self.compiled_count += 1;
         let mut cl = self.module.make_context();
@@ -563,10 +573,11 @@ impl<'p> Unit<'p> {
         cl.func.name = UserFuncName::user(0, declared.id.as_u32());
         let mut builder_ctx = FunctionBuilderContext::new();
         {
+            let sigs = Rc::clone(&self.sigs);
+            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &borrowed, &sigs);
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
             let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &declared.ret, &function.body.span, Some(mono.instances[fid].function))?;
-            compiler.bind_params(&declared.params, 1, true)?;
-            let plan = RcPlan::for_body(&function.body, function.slots, function.params, &function.captures);
+            compiler.bind_params(&declared.params, 1, &borrowed)?;
             compiler.finish_body(&function.body, plan)?;
         }
         // The CLIF text is taken before the context is compiled, which optimizes it in place.
@@ -608,12 +619,15 @@ impl<'p> Unit<'p> {
         cl.func.name = UserFuncName::user(0, id.as_u32());
         let mut builder_ctx = FunctionBuilderContext::new();
         {
+            // A closure entry owns its parameters (its signature is all owned: `borrow_table`).
+            let borrowed = self.sigs[instance].clone();
+            let sigs = Rc::clone(&self.sigs);
+            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &borrowed, &sigs);
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
             let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &ret, &function.body.span, Some(mono.instances[instance].function))?;
             compiler.bind_closure();
-            compiler.bind_params(&params, 2, true)?;
+            compiler.bind_params(&params, 2, &borrowed)?;
             compiler.bind_captures(function)?;
-            let plan = RcPlan::for_body(&function.body, function.slots, function.params, &function.captures);
             compiler.finish_body(&function.body, plan)?;
         }
         self.clif.push((function.name.clone(), cl.func.to_string()));
@@ -629,6 +643,7 @@ impl<'p> Unit<'p> {
         let (params, ret) = fn_type(&function.ty, &function.file, &function.body.span)?;
         let direct = self.callee(instance, &params, &ret, &function.file, &function.body.span)?;
         let signature = self.closure_signature(&params, &ret, &function.file, &function.body.span)?;
+        let borrowed = self.sigs[instance].clone();
         let mut cl = self.module.make_context();
         cl.func.signature = signature;
         let mut builder_ctx = FunctionBuilderContext::new();
@@ -638,10 +653,13 @@ impl<'p> Unit<'p> {
             compiler.release_string(values[1]);
             let mut args = vec![values[0]];
             args.extend_from_slice(&values[2..]);
-            if function.file.is_empty() {
+            // The closure entry owns its arguments; the item may borrow some of them. Then the wrapper makes an ordinary
+            // call and releases those arguments after it, as the entry's caller expects (ADR 0054, point 4).
+            if function.file.is_empty() || borrowed.iter().any(|b| *b) {
                 // An intrinsic has no frame of its own and is called as an ordinary call (ADR 0042, point 2).
                 let inst = compiler.invoke(&direct, &args);
                 let results = compiler.b.inst_results(inst).to_vec();
+                compiler.release_borrowed(&params, &values[2..], &borrowed)?;
                 compiler.b.ins().return_(&results);
             } else {
                 compiler.return_invoke(&direct, &args);
@@ -827,6 +845,7 @@ impl<'p> Unit<'p> {
         let ret = function.body.ty.clone();
         let (params, _) = fn_type(&function.ty, &function.file, &function.body.span)?;
         let callee = self.callee(fid, &params, &ret, &function.file, &function.body.span)?;
+        let borrowed = self.sigs[fid].clone();
         let mut signature = self.module.make_signature();
         for _ in 0..3 {
             signature.params.push(AbiParam::new(self.ptr));
@@ -847,17 +866,19 @@ impl<'p> Unit<'p> {
             b.switch_to_block(entry);
             let inputs = b.block_params(entry).to_vec();
             let (ctx, args, out) = (inputs[0], inputs[1], inputs[2]);
-            // The entry takes the counted arguments as its own references, so the shim retains them (as the closure
-            // adapter does): the caller keeps the references it gave.
+            // The entry takes the counted arguments it owns as its own references, so the shim retains them (as the closure
+            // adapter does): the caller keeps the references it gave. A borrowed argument is not retained: the entry does not
+            // release it, and the caller keeps it for the whole call (ADR 0054, point 4).
             let retain_ref = self.module.declare_func_in_func(retain, b.func);
             let flags = MemFlagsData::trusted();
             let mut call_args = vec![ctx];
             let mut word: usize = 0;
-            for param in &params {
+            for (p, param) in params.iter().enumerate() {
+                let is_borrowed = borrowed.get(p) == Some(&true);
                 for leaf in leaves(param, &function.file, &function.body.span)? {
                     let raw = b.ins().load(types::I64, flags, args, (8 * word) as i32);
                     word += 1;
-                    if leaf.counted {
+                    if leaf.counted && !is_borrowed {
                         b.ins().call(retain_ref, &[raw]);
                     }
                     call_args.push(from_word(&mut b, raw, leaf.t));
@@ -890,6 +911,48 @@ impl<'p> Unit<'p> {
         self.module.clear_context(&mut cl);
         Ok(id)
     }
+}
+
+/// The borrow signature of each instance of `mono`, by instance index (`rc::borrow_signatures`, ADR 0054, point 4). A
+/// closure entry owns its parameters, since its callers are closures.
+pub(crate) fn borrow_table(mono: &MonoProgram) -> Vec<Vec<bool>> {
+    let counted: Vec<Vec<bool>> = mono.instances.iter().map(|instance| param_counted(&instance.func)).collect();
+    let funcs: Vec<rc::FuncInfo> = mono
+        .instances
+        .iter()
+        .zip(counted)
+        .map(|(instance, counted)| {
+            let func = &instance.func;
+            rc::FuncInfo {
+                body: &func.body,
+                slots: func.slots,
+                params: func.params,
+                captures: &func.captures,
+                counted,
+                closure: is_closure_function(func),
+            }
+        })
+        .collect();
+    rc::borrow_signatures(&funcs)
+}
+
+/// Whether `func` is a closure entry: a lambda, or a synthetic closure of an element or a region. Only closure values call
+/// them (ADR 0011, ADR 0036), so they own their arguments.
+fn is_closure_function(func: &Function) -> bool {
+    func.name == "<lambda>" || func.name == "<closure>"
+}
+
+/// Per parameter of `func`: whether its value has a counted word.
+fn param_counted(func: &Function) -> Vec<bool> {
+    let params = fn_type(&func.ty, &func.file, &func.body.span).map(|(params, _)| params).unwrap_or_default();
+    (0..func.params)
+        .map(|i| {
+            params
+                .get(i)
+                .and_then(|ty| leaves(ty, &func.file, &func.body.span).ok())
+                .is_some_and(|ls| ls.iter().any(|leaf| leaf.counted))
+        })
+        .collect()
 }
 
 /// The number of machine words of a value of type `ty` (`leaves`), for a type that compiled code has: the compiler refused
@@ -1096,6 +1159,8 @@ struct FnCompiler<'c, 'p, 'f> {
     loops: Vec<Loop>,
     /// The reads of the body that move their value (ADR 0054, point 2). A read the plan does not know duplicates it.
     plan: RcPlan,
+    /// Per slot: whether the slot is a borrowed parameter (`bind_params`). The frame does not own such a value.
+    borrowed_params: Vec<bool>,
 }
 
 impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
@@ -1137,23 +1202,34 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             tails: Vec::new(),
             loops: Vec::new(),
             plan: RcPlan::default(),
+            borrowed_params: Vec::new(),
         })
     }
 
     /// Binds the parameters, from the incoming value `first` on, to the slots 0.. . A parameter with a counted word is
-    /// owned by the function when `owned` (it is released when the function leaves).
-    fn bind_params(&mut self, params: &[Ty], first: usize, owned: bool) -> Result<(), JitError> {
+    /// owned by the function (it is released when the function leaves) unless `borrowed` says the parameter is borrowed
+    /// (ADR 0054, point 4): then the caller keeps the reference, and the function does not release it. `borrowed` may be
+    /// shorter than `params`: a parameter it does not mention is owned.
+    fn bind_params(&mut self, params: &[Ty], first: usize, borrowed: &[bool]) -> Result<(), JitError> {
         let mut next = first;
         for (slot, param) in params.iter().enumerate() {
             let count = leaves(param, &self.file, &self.span)?.len();
             let values = self.incoming[next..next + count].to_vec();
             next += count;
             self.def_slot(slot, param, &values)?;
-            if owned {
+            let is_borrowed = borrowed.get(slot) == Some(&true);
+            self.borrowed_params.resize(slot + 1, false);
+            self.borrowed_params[slot] = is_borrowed;
+            if !is_borrowed {
                 self.own(slot, param);
             }
         }
         Ok(())
+    }
+
+    /// Whether slot `slot` is a borrowed parameter of this function: the frame does not own its value.
+    fn is_borrowed_param(&self, slot: usize) -> bool {
+        self.borrowed_params.get(slot) == Some(&true)
     }
 
     /// The closure object of a closure entry (the second incoming value): the entry owns it, and releases it when it
@@ -1413,11 +1489,32 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span));
             }
         }
+        let sigs = Rc::clone(&self.unit.sigs);
         let mut values = vec![self.ctx];
         let mut arg_types = Vec::with_capacity(args.len());
         let mark = self.pending.len();
-        for arg in args {
+        // The counted temporaries that a borrowing callee does not keep: the call releases them after it (ADR 0054,
+        // point 4). A borrowed argument is passed without a reference when the consumer only looks at it (`borrowed`).
+        let mut released: Vec<(Ty, Vec<Value>)> = Vec::new();
+        // Whether a tail call must release something after its call: an owned temporary, or a value the frame owns, is
+        // passed to a borrowed parameter. Such a call is not a jump (see below).
+        let mut frame_releases = false;
+        for (i, arg) in args.iter().enumerate() {
             arg_types.push(arg.ty.clone());
+            if sigs[fid].get(i) == Some(&true) {
+                let Some((words, owned)) = self.borrowed(arg)? else {
+                    self.pending.truncate(mark);
+                    return Ok(Out::Diverged);
+                };
+                let frame_owned = !matches!(arg.kind, ExprKind::Local(slot) if self.is_borrowed_param(slot));
+                if owned {
+                    self.hold(&arg.ty, &words);
+                    released.push((arg.ty.clone(), words.clone()));
+                }
+                frame_releases |= owned || frame_owned;
+                values.extend(words);
+                continue;
+            }
             match self.expr(arg)? {
                 Out::Value(words) => {
                     self.hold(&arg.ty, &words);
@@ -1437,6 +1534,32 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             Callee::Local(id) => Some(self.unit.module.declare_func_in_func(*id, self.b.func)),
             Callee::Cached(_) => None,
         };
+        if tail && !intrinsic && frame_releases {
+            // A borrowing callee gets a value the frame releases: the call cannot replace the frame. It is an ordinary call
+            // with no depth count (the interpreter replaces the frame, so the depth is the same) and no frame of this
+            // function in a panic's trace (ADR 0042, point 8). The released values are released after it, and the frame
+            // returns the callee's value, or leaves the panic pending.
+            self.pending.truncate(mark);
+            let inst = match callee_ref {
+                Some(func_ref) => self.b.ins().call(func_ref, &values),
+                None => self.invoke(&target, &values),
+            };
+            let results = self.b.inst_results(inst).to_vec();
+            for (ty, words) in &released {
+                self.release_values(ty, words);
+            }
+            let flag = self.b.ins().load(types::I8, MemFlagsData::trusted(), self.ctx, 0);
+            let propagate = self.b.create_block();
+            let done = self.b.create_block();
+            self.b.ins().brif(flag, propagate, &[], done, &[]);
+            self.b.switch_to_block(propagate);
+            self.b.seal_block(propagate);
+            self.return_dummy();
+            self.b.switch_to_block(done);
+            self.b.seal_block(done);
+            self.jump_exit(&results);
+            return Ok(Out::Diverged);
+        }
         if tail && !intrinsic {
             // The arguments are passed on, and the other temporaries are released. The block of the call releases the
             // owned slots of this frame before it calls (`finish_exits`), so the callee's panic flag is seen by our caller.
@@ -1461,6 +1584,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         };
         let results = self.b.inst_results(inst).to_vec();
         self.leave_depth();
+        for (ty, words) in &released {
+            self.release_values(ty, words);
+        }
         self.after_call(e, callee.file.is_empty(), &results)
     }
 
@@ -1835,6 +1961,24 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             let value = self.b.use_var(var);
             self.release_string(value);
         }
+    }
+
+    /// Releases the counted words of the borrowed parameters among `params`, whose words are `words` in the layout of
+    /// `bind_params`. Used by a caller that owns the arguments of a borrowing callee (a closure entry, an item wrapper).
+    fn release_borrowed(&mut self, params: &[Ty], words: &[Value], borrowed: &[bool]) -> Result<(), JitError> {
+        let mut next = 0;
+        for (param, is_borrowed) in params.iter().zip(borrowed) {
+            let ls = leaves(param, &self.file, &self.span)?;
+            if *is_borrowed {
+                for (leaf, value) in ls.iter().zip(&words[next..next + ls.len()]) {
+                    if leaf.counted {
+                        self.release_string(*value);
+                    }
+                }
+            }
+            next += ls.len();
+        }
+        Ok(())
     }
 
     /// Releases the counted words that the expressions being compiled hold (the control flow leaves them behind).
