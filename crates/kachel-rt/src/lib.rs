@@ -12,6 +12,7 @@ pub mod natives;
 pub mod subst;
 pub mod time;
 pub mod typeinfo;
+pub mod uniform;
 pub mod value_ops;
 
 pub use ctx::{call_closure, CallHook, NativeFn, RtCtx, RtPanic, OK, PANIC};
@@ -38,3 +39,5 @@ mod heap_tests;
 mod owned_tests;
 #[cfg(test)]
 mod subst_tests;
+#[cfg(test)]
+mod uniform_tests;
