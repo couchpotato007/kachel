@@ -204,11 +204,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Starts the shell as the next generation of a reloaded program: its generation and the states it keeps (ADR 0034).
     pub fn resume(&mut self, carry: Carry) {
         self.reload.generation = carry.generation;
+        self.reload.started = carry.started;
+        self.reload.ms = carry.ms;
         self.tree.adopt(carry.states);
         self.carried = carry.surfaces;
     }
 
-    /// The backend, and what the next generation of the program keeps: the generation and the states (ADR 0034).
+    /// The backend, and what the next generation of the program keeps: the generation, the states (ADR 0034), and the times
+    /// of the reloads (ADR 0053, point 2).
     pub fn into_parts(self) -> (B, Carry) {
         let mut surfaces = self.carried;
         surfaces.extend(self.open.iter().map(|open| CarriedSurface {
@@ -220,6 +223,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             generation: self.reload.generation,
             states: self.tree.carry_out(),
             surfaces,
+            started: self.reload.started,
+            ms: self.reload.ms,
         };
         (self.backend, carry)
     }
@@ -246,6 +251,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
         self.backend.start(self.tree.runtime());
         self.tree.runtime().start_main(main)?;
+        if let Some(started) = self.reload.started.take() {
+            self.reload.ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        }
         loop {
             self.apply_backend_events();
             self.apply_events();

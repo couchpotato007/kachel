@@ -41,10 +41,13 @@ pub struct Scripted {
     pub event: Event,
 }
 
-/// The `--fake niri=FILE` of a run, and the `--fake-log FILE` that records its actions, if one is given.
+/// The `--fake niri=FILE` of a run, and the `--fake-log FILE` that records its actions, if one is given. `recorded` holds the
+/// action lines that an earlier generation of the run recorded (ADR 0053, point 1), which the fake log of the inspector goes on
+/// from.
 pub struct FakeNiri {
     pub file: FakeFile,
     pub log: Option<PathBuf>,
+    pub recorded: Vec<String>,
 }
 
 /// Reads the contents of a fake niri file. The error is the message of E0513.
@@ -81,6 +84,11 @@ pub(crate) trait Backend {
     fn recorded(&self) -> Option<Vec<String>> {
         None
     }
+    /// The log of the fake (its file and the lines recorded so far), for the next generation of the run (ADR 0053). None for
+    /// the socket.
+    fn fake_log_parts(&self) -> Option<(Option<PathBuf>, Vec<String>)> {
+        None
+    }
     /// An event that the service could not apply.
     fn warn_ignored(&self, event: &Event) {
         eprintln!("warning[W0006]: niri sent an event the service cannot apply: {event:?}");
@@ -98,6 +106,10 @@ pub(crate) struct FakeBackend {
 impl Backend for FakeBackend {
     fn recorded(&self) -> Option<Vec<String>> {
         Some(self.recorded.borrow().clone())
+    }
+
+    fn fake_log_parts(&self) -> Option<(Option<PathBuf>, Vec<String>)> {
+        Some((self.log.clone(), self.recorded.borrow().clone()))
     }
 
     fn act(&mut self, sched: &mut Sched, action: Action) -> Vec<Event> {
@@ -149,7 +161,12 @@ impl Niri {
     /// The service of a run. With `fake`, the state is the file's and the backend is the fake; without it the backend is
     /// the socket (ADR 0029). Returns the scripted events, which the caller schedules on the loop, and the backend.
     pub(crate) fn new(fake: Option<FakeNiri>) -> (Niri, Vec<Scripted>, Box<dyn Backend>) {
-        let Some(FakeNiri { mut file, log }) = fake else {
+        let Some(FakeNiri {
+            mut file,
+            log,
+            recorded,
+        }) = fake
+        else {
             return (Niri::empty(), Vec::new(), Box::new(SocketBackend::from_env()));
         };
         let mut state = EventStreamState::default();
@@ -164,9 +181,20 @@ impl Niri {
             std::mem::take(&mut file.events),
             Box::new(FakeBackend {
                 log,
-                recorded: std::cell::RefCell::new(Vec::new()),
+                recorded: std::cell::RefCell::new(recorded),
             }),
         )
+    }
+
+    /// The state of the service as a fake file with `events` as its script (ADR 0053, point 1): the outputs, workspaces and
+    /// windows it has now.
+    pub(crate) fn as_file(&self, events: Vec<Scripted>) -> FakeFile {
+        FakeFile {
+            outputs: self.outputs.clone(),
+            workspaces: self.state.workspaces.workspaces.values().cloned().collect(),
+            windows: self.state.windows.windows.values().cloned().collect(),
+            events,
+        }
     }
 
     /// A service with no state: the state of a run before its backend is set.

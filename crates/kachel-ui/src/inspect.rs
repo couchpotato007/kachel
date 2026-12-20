@@ -369,8 +369,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Ok(json!({"generation": self.reload.generation, "surfaces": surfaces}))
     }
 
-    /// `reload.status`: the generation, whether changes wait for the reload, whether the last reload had no errors, and the
-    /// diagnostics of the last reload if it failed (ADR 0034).
+    /// `reload.status`: the generation, whether changes wait for the reload, whether the last reload had no errors, the
+    /// diagnostics of the last reload if it failed (ADR 0034), and the wall time of the last successful reload in ms (`ms`,
+    /// null before the first one; ADR 0053).
     fn reload_status(&self) -> Json {
         let diagnostics = self.reload.failed.as_ref().map_or_else(
             || json!([]),
@@ -386,6 +387,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "pending": self.reload.pending.get(),
             "ok": self.reload.failed.is_none(),
             "diagnostics": diagnostics,
+            "ms": self.reload.ms,
         })
     }
 

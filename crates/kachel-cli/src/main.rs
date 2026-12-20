@@ -749,8 +749,13 @@ fn reload_check(path: String) -> Check {
 }
 
 /// Runs the program on a shell whose surfaces are presented on `backend` (SPEC 10.4, ADR 0030, ADR 0032). A reload (ADR 0034)
-/// starts a new generation of the program on the same backend, with what the last one kept.
+/// starts a new generation of the program on the same backend, with what the last one kept, and its fakes: the fakes are
+/// built once for the run, and the next generation takes them from the last one (ADR 0053, point 1).
 fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &ShellRun, backend: B, engine: Backend) -> RunEnd {
+    let mut fakes = match fakes_of(run) {
+        Ok(fakes) => fakes,
+        Err(diagnostic) => return RunEnd::Driver(diagnostic),
+    };
     let mut program = program;
     let mut backend = backend;
     let mut carry = None;
@@ -758,7 +763,7 @@ fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &She
     let mut refused = 0;
     loop {
         let main = program.main.expect("a checked program has a main");
-        match run_generation(&program, main, out, run, carry.take(), backend, engine) {
+        match run_generation(&program, main, out, run, carry.take(), fakes, backend, engine) {
             Generation::Done(RunEnd::Done(last, count)) => {
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
@@ -768,6 +773,7 @@ fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &She
                 program: next,
                 backend: next_backend,
                 carry: next_carry,
+                fakes: next_fakes,
                 panics: done,
                 refused: count,
             } => {
@@ -776,19 +782,21 @@ fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &She
                 program = next;
                 backend = next_backend;
                 carry = Some(next_carry);
+                fakes = *next_fakes;
             }
         }
     }
 }
 
 /// What a generation of the program ended with: the run is over, or the project was reloaded and the next generation runs
-/// the new program on the same backend, with what this one kept.
+/// the new program on the same backend, with what this one kept and its fakes.
 enum Generation<B> {
     Done(RunEnd),
     Reloaded {
         program: Program,
         backend: B,
         carry: Carry,
+        fakes: Box<Fakes>,
         panics: Vec<Panic>,
         refused: usize,
     },
@@ -796,19 +804,18 @@ enum Generation<B> {
 
 /// Runs one generation of the program: its runtime and shell, from `main` until the loop ends or the project is reloaded.
 /// The runtime of the old generation is dropped before the new one starts, so its timers and processes end first (ADR 0034).
+/// The fakes are the run's, as the last generation leaves them (ADR 0053, point 1).
+#[allow(clippy::too_many_arguments)]
 fn run_generation<B: SurfaceBackend>(
     program: &Program,
     main: FnId,
     out: &mut dyn Write,
     run: &ShellRun,
     carry: Option<Carry>,
+    fakes: Fakes,
     backend: B,
     engine: Backend,
 ) -> Generation<B> {
-    let fakes = match fakes_of(run) {
-        Ok(fakes) => fakes,
-        Err(diagnostic) => return Generation::Done(RunEnd::Driver(diagnostic)),
-    };
     // The code of the session runs on the engine of `--backend` (ADR 0049): the JIT compiles `main` and the components,
     // which are the entries of the session (its event handlers are closures of these functions).
     let runtime = match engine {
@@ -848,10 +855,12 @@ fn run_generation<B: SurfaceBackend>(
     if let Some(next) = shell.take_reloaded() {
         let refused = shell.refused();
         let (backend, carry) = shell.into_parts();
+        let (clock, niri) = runtime.take_fakes();
         return Generation::Reloaded {
             program: next,
             backend,
             carry,
+            fakes: Box::new(Fakes { clock, niri }),
             panics,
             refused,
         };
@@ -936,6 +945,7 @@ fn headless_outputs() -> FakeNiri {
     FakeNiri {
         file: parse_fake_niri(OUTPUTS).expect("the built-in outputs are a fake niri file"),
         log: None,
+        recorded: Vec::new(),
     }
 }
 
@@ -966,7 +976,11 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
                 let text = std::fs::read_to_string(file)
                     .map_err(|e| Box::new(driver_error("E0513", format!("cannot read the fake niri file: {e}"), file)))?;
                 let parsed = kachel_ir::parse_fake_niri(&text).map_err(|message| Box::new(driver_error("E0513", message, file)))?;
-                niri = Some(FakeNiri { file: parsed, log: None });
+                niri = Some(FakeNiri {
+                    file: parsed,
+                    log: None,
+                    recorded: Vec::new(),
+                });
             }
             _ => return Err(Box::new(driver_error("E0010", format!("there is no fake for the service `{service}`"), file))),
         }

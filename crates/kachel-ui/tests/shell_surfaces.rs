@@ -81,7 +81,7 @@ fn run_headless(name: &str, fake: &str) -> Vec<(String, u64, u32, u32)> {
     });
     let mut out: Vec<u8> = Vec::new();
     let result = {
-        let mut runtime = Runtime::with_niri(&program, &mut out, clock, Some(FakeNiri { file: niri, log: None }))
+        let mut runtime = Runtime::with_niri(&program, &mut out, clock, Some(FakeNiri { file: niri, log: None, recorded: Vec::new() }))
             .expect("a runtime");
         let mut shell = Shell::new(&mut runtime, &program, Headless::default());
         let panics = shell.run(main).expect("main runs");

@@ -26,7 +26,7 @@ use kachel_std::NiriOp;
 
 use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, SessionState, ROOT_OWNER};
 use crate::shell::{SurfaceEvent, Surfaces};
-use crate::niri::{Answer, Backend, FakeNiri, Niri};
+use crate::niri::{Answer, Backend, FakeNiri, Niri, Scripted};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::signal::NodeId;
 use crate::watch::FileWatch;
@@ -193,6 +193,9 @@ pub(crate) struct Sched {
     /// The panics of the callbacks of `time.after`, `proc.spawn` and `shell.each_output`: each aborts its callback only
     /// (ADR 0009), and is reported by the caller.
     pub(crate) panics: Vec<Panic>,
+    /// The scripted events of the fake niri, by the id of their timer, with their due time (ms, on the loop's clock). A
+    /// handled one leaves `pending`, so the events still waiting are those whose id is in `pending` (`Runtime::take_fakes`).
+    scripted_due: BTreeMap<u64, i64>,
 }
 
 impl Sched {
@@ -245,7 +248,15 @@ impl Sched {
             hold_clock: false,
             surfaces: Surfaces::default(),
             panics: Vec::new(),
+            scripted_due: BTreeMap::new(),
         }
+    }
+
+    /// Schedules a scripted event of the fake niri, and remembers its due time (see `scripted_due`).
+    fn schedule_scripted(&mut self, event: Scripted) {
+        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let id = self.schedule(event.after_ms, Action::Niri(event.event));
+        self.scripted_due.insert(id, due);
     }
 
     /// Runs `f` with the backend of niri and the loop's state. The backend is taken out meanwhile, so it cannot be reached
@@ -580,7 +591,7 @@ impl<'a> Runtime<'a> {
         sched.niri = niri;
         sched.niri_backend = Some(backend);
         for event in scripted {
-            sched.schedule(event.after_ms, Action::Niri(event.event));
+            sched.schedule_scripted(event);
         }
         let sched = Rc::new(RefCell::new(sched));
         crate::words::install(program);
@@ -709,6 +720,41 @@ impl<'a> Runtime<'a> {
         self.sched.borrow_mut().now = target;
         self.iterate();
         Ok(())
+    }
+
+    /// The fakes of the run as the runtime leaves them, for the next generation of a reloaded run (ADR 0053, point 1): the
+    /// fake clock starts at the virtual time reached (a real clock stays real); the fake niri has its state now, the scripted
+    /// events still waiting (due at the same time, relative to now), and its log. None for the socket.
+    pub fn take_fakes(&mut self) -> (Clock, Option<FakeNiri>) {
+        let sched = self.sched.borrow();
+        let now = sched.now_ms();
+        let clock = match &sched.fake {
+            Some(fake) => Clock::Fake(Fake {
+                start: now,
+                until: fake.until,
+                zone: fake.zone,
+            }),
+            None => Clock::Real,
+        };
+        let niri = sched.niri_backend.as_ref().and_then(|backend| backend.fake_log_parts()).map(|(log, recorded)| {
+            let mut waiting: Vec<(i64, Scripted)> = sched
+                .scripted_due
+                .iter()
+                .filter(|(id, _)| sched.pending.contains_key(id))
+                .filter_map(|(id, due)| match &sched.pending[id].action {
+                    Action::Niri(event) => Some((*due, Scripted { after_ms: (due - now).max(0), event: event.clone() })),
+                    _ => None,
+                })
+                .collect();
+            waiting.sort_by_key(|(due, _)| *due);
+            let events = waiting.into_iter().map(|(_, scripted)| scripted).collect();
+            FakeNiri {
+                file: sched.niri.as_file(events),
+                log,
+                recorded,
+            }
+        });
+        (clock, niri)
     }
 
     /// The actions that the fake of `service` recorded so far, as JSON lines (`fake.log`, ADR 0031). None for a service

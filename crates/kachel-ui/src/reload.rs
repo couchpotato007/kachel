@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Instant;
 
 use kachel_diag::{report_to_json, report_to_text, Report};
 use kachel_ir::Program;
@@ -37,11 +38,14 @@ pub struct CarriedSurface {
 }
 
 /// What a generation hands on to the next one when the project is reloaded (ADR 0034): the generation number, the
-/// states it keeps, and its surfaces.
+/// states it keeps, its surfaces, and the time of the reload that runs (`started`, ADR 0053, point 2) and of the last
+/// successful one (`ms`).
 pub struct Carry {
     pub generation: u64,
     pub states: Vec<CarriedState>,
     pub surfaces: Vec<CarriedSurface>,
+    pub started: Option<Instant>,
+    pub ms: Option<u64>,
 }
 
 /// The hot reload of a shell: its generation (the number of the program that runs; the first one is 1), the state of the
@@ -61,6 +65,11 @@ pub(crate) struct Reload {
     pub(crate) json: bool,
     /// The program of a successful reload, until the driver takes it.
     pub(crate) reloaded: Option<Program>,
+    /// When the reload that is running began (the debounce fired), until the new generation has run its `main` (ADR 0053,
+    /// point 2).
+    pub(crate) started: Option<Instant>,
+    /// The wall time of the last successful reload, in ms: from `started` to the end of the new `main` (`reload.status`).
+    pub(crate) ms: Option<u64>,
 }
 
 impl Reload {
@@ -74,6 +83,8 @@ impl Reload {
             failed: None,
             json: false,
             reloaded: None,
+            started: None,
+            ms: None,
         }
     }
 
@@ -86,11 +97,13 @@ impl Reload {
             return false;
         };
         self.pending.set(false);
+        let started = Instant::now();
         match check() {
             Ok(program) => {
                 self.generation += 1;
                 self.failed = None;
                 self.reloaded = Some(program);
+                self.started = Some(started);
                 true
             }
             Err(report) => {
