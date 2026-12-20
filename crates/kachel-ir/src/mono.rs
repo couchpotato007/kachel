@@ -336,7 +336,7 @@ impl<'p> Mono<'p> {
                     .collect(),
             },
             K::Element { kind, props, children } => K::Element {
-                kind: kind.clone(),
+                kind: *kind,
                 props: self.fields(props, s),
                 children: children.iter().map(|c| self.child(c, s)).collect(),
             },
