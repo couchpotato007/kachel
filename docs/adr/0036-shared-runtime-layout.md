@@ -68,7 +68,8 @@ Bodies:
 - Opaque: word 2 a pointer to a `Box<dyn Any>` (the compiled regular expression, for now).
 
 ### Native calling convention (for both backends)
-`extern "C" fn(ctx: *mut RtCtx, args: *const u64, ret: *mut u64) -> u32` (`NativeFn`).
+`extern "C" fn(ctx: *mut RtCtx, tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32` (`NativeFn`).
+(Amended in M3-05: `tys` was added, see "Natives (M3-05)".)
 - `args`: the arguments' words concatenated in order (unboxed tuples and records flattened); borrowed: the callee
   retains what it keeps.
 - `ret`: the caller provides room for the result's words; the result is owned by the caller.
@@ -98,6 +99,45 @@ Bodies:
 - Test coverage: every value kind of the table round-trips, each with the layout check and the live-object counter back
   at its start (`kachel-ir` `rt_conv` tests); the layout table and the release of each object kind are tested in
   `kachel-rt`.
+
+## Natives (M3-05)
+The natives of the standard library that run on the layout live in `kachel-rt::natives`: math and float, the builtins
+(`Len`, `Show`, `Int`, `Float`, `Px`, `Ms`, `Append`, `Range`, `Sort`, `Min`, `Max`), `std/str`, `std/array` and
+`std/map`. The interpreter converts at the call boundary (`kachel-ir::natives::call`): the arguments to words, the
+native, the result back to a `Value`.
+
+- **Type arguments are in `tys`.** `tys` holds one `&'static TypeInfo` per type variable of the intrinsic, in the order
+  of its signature (`Map` takes key then value, `Array` takes the element type). `TypeInfo` is interned per concrete
+  type (`kachel_rt::type_info`) and carries the type and its layout. The interpreter solves the variables from the
+  argument values: the wrapper's parameter types are the patterns, `natives::solve` binds them against the values.
+  Empty arrays and maps have no element: they bind to `HOLE`, which has no words and never changes a layout.
+- **Enums are installed per thread.** `install_enums(&[EnumDecl])` (called by `Session::new`) gives the runtime the
+  variant layout that `TypeInfo` needs. It is the same data as `Decls`.
+- **Callbacks.** `sort_by` calls its comparison closure through `RtCtx::call` (`CallHook`), which the interpreter
+  installs for the duration of the call. The hook gets the closure word, the signature (`[a, a, bool]`), the argument
+  words and the result words. A panic inside the closure is returned as the native's panic. A builtin passed as a
+  callback is not supported and panics as an internal error.
+- **Builtins as values.** A builtin used as a value is a closure whose function id is `BUILTIN_BASE + builtin`, so
+  `show(print)` and similar still round-trip (`rt_conv`). Only the natives that run in the runtime take this path;
+  `Print`, `Assert` and `Panic` stay in the interpreter.
+- **Panics.** A native raises through `RtCtx::raise(code, message)`. The interpreter attaches the span and the stack
+  with `machine.fail`. `slice` and `repeat` panic (E0503, E0501) as before.
+- **Strings, arrays and maps keep the old rules.** Indexes and lengths count scalar values. `sort_by` is the stable
+  merge sort of the interpreter with the same comparison order. Map keys are found by `value_ops::eq`. Map operations
+  are linear until the hash index comes with M3-07.
+- **Shared value code.** `show`, `eq` and `order` on words are in `kachel_rt::value_ops`; the interpreter's `show` and
+  comparisons call them through `natives::show_value` and `natives::order_values`. `time::show` moved from `kachel-ir`
+  to `kachel-rt`.
+- **Debug check.** Each native call asserts in debug builds that it leaves the live-object count as it found it, apart
+  from its result.
+- **Known deviations and costs.**
+  - `xs = append(xs, v)` keeps an interpreter fast path (`append_to_self`): the local is still a `Value`, and the native
+    only returns a copy, which would make an array-building loop quadratic. The native path covers every other
+    `append`. Removing the fast path needs locals in the layout (M3-08).
+  - Other `append` calls and comparisons copy their operands per call. This is a slowdown until M3-08.
+  - `Native::Float`, `Math`, `Str`, `Array` and `Map` are no longer reachable from the interpreter's own code; their
+    old `Value` code is deleted.
+  - The interpreter's `text` helper stays for `shell.bar` (out of scope until M3-06).
 
 ### Open point for M3-08 (#58)
 The interpreter's polymorphic code (a function over `a`) has no concrete type at runtime. How it obtains the concrete
