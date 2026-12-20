@@ -38,6 +38,14 @@ impl Rng {
     pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len() as u64) as usize]
     }
+
+    /// Shuffles `items` in place (Fisher-Yates).
+    pub fn shuffle<T>(&mut self, items: &mut [T]) {
+        for i in (1..items.len()).rev() {
+            let j = self.below(i as u64 + 1) as usize;
+            items.swap(i, j);
+        }
+    }
 }
 
 /// The field names of the generated records.
@@ -51,6 +59,8 @@ pub enum Ty {
     Str,
     Bool,
     Record(Vec<(String, Ty)>),
+    /// An enum declared by the program, by name.
+    Enum(String),
 }
 
 impl Ty {
@@ -65,8 +75,35 @@ impl Ty {
                 let fields: Vec<String> = fields.iter().map(|(name, ty)| format!("{name}: {}", ty.render())).collect();
                 format!("{{{}}}", fields.join(", "))
             }
+            Ty::Enum(name) => name.clone(),
         }
     }
+}
+
+/// An enum declared by the program: its variants with their payload types (scalars).
+#[derive(Clone, Debug)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<(String, Vec<Ty>)>,
+}
+
+/// A pattern of a `match` arm.
+#[derive(Clone, Debug)]
+pub enum Pat {
+    Wild,
+    /// A name, which binds the value.
+    Bind(String),
+    Int(u64),
+    /// A variant with one sub-pattern per payload field.
+    Variant(String, Vec<Pat>),
+}
+
+/// One arm of a `match`: `pattern if guard => body`.
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: Expr,
 }
 
 /// A piece of a string literal.
@@ -101,6 +138,10 @@ pub enum Expr {
     Field(Box<Expr>, String),
     /// `{a with name = value}`.
     With(Box<Expr>, String, Box<Expr>),
+    /// A variant of an enum, with its payload (empty for a payload-less variant).
+    Variant(String, Vec<Expr>),
+    /// `match scrutinee` with its arms.
+    Match(Box<Expr>, Vec<Arm>),
 }
 
 /// A statement of a block.
@@ -110,9 +151,10 @@ pub enum Stmt {
     Print(Expr),
 }
 
-/// A whole program: its items (none yet) and the body of `pub fn main()`.
+/// A whole program: its enums and the body of `pub fn main()`.
 #[derive(Clone, Debug, Default)]
 pub struct Module {
+    pub enums: Vec<EnumDef>,
     pub main: Vec<Stmt>,
 }
 
@@ -125,7 +167,20 @@ pub struct Program {
 
 /// Renders a module as Kachel source.
 pub fn render(module: &Module) -> String {
-    let mut out = String::from("pub fn main()\n");
+    let mut out = String::new();
+    for def in &module.enums {
+        out.push_str(&format!("enum {}\n", def.name));
+        for (name, payload) in &def.variants {
+            if payload.is_empty() {
+                out.push_str(&format!("  {name}\n"));
+            } else {
+                let types: Vec<String> = payload.iter().map(Ty::render).collect();
+                out.push_str(&format!("  {name}({})\n", types.join(", ")));
+            }
+        }
+        out.push_str("end\n\n");
+    }
+    out.push_str("pub fn main()\n");
     for stmt in &module.main {
         match stmt {
             Stmt::Let(name, ty, value) => {
@@ -165,6 +220,33 @@ fn render_expr(expr: &Expr) -> String {
         }
         Expr::Field(a, name) => format!("({}).{name}", render_expr(a)),
         Expr::With(a, name, value) => format!("{{{} with {name} = {}}}", render_expr(a), render_expr(value)),
+        Expr::Variant(name, args) if args.is_empty() => name.clone(),
+        Expr::Variant(name, args) => {
+            let args: Vec<String> = args.iter().map(render_expr).collect();
+            format!("{name}({})", args.join(", "))
+        }
+        Expr::Match(scrutinee, arms) => {
+            let mut out = format!("match {}\n", render_expr(scrutinee));
+            for arm in arms {
+                let guard = arm.guard.as_ref().map(|g| format!(" if {}", render_expr(g))).unwrap_or_default();
+                out.push_str(&format!("    {}{guard} => {}\n", render_pat(&arm.pat), render_expr(&arm.body)));
+            }
+            out.push_str("  end");
+            out
+        }
+    }
+}
+
+fn render_pat(pat: &Pat) -> String {
+    match pat {
+        Pat::Wild => "_".into(),
+        Pat::Bind(name) => name.clone(),
+        Pat::Int(n) => n.to_string(),
+        Pat::Variant(name, subs) if subs.is_empty() => name.clone(),
+        Pat::Variant(name, subs) => {
+            let subs: Vec<String> = subs.iter().map(render_pat).collect();
+            format!("{name}({})", subs.join(", "))
+        }
     }
 }
 
@@ -175,6 +257,8 @@ struct Gen {
     scope: Vec<(String, Ty)>,
     constructs: BTreeSet<&'static str>,
     next_name: u32,
+    /// The enums of the program.
+    enums: Vec<EnumDef>,
 }
 
 const TEXTS: [&str; 8] = ["a", "b c", "x", "\\n", "\\t", "\\\"", "\\\\", "\\u{2713}"];
@@ -197,11 +281,19 @@ impl Gen {
             let fields = fields.clone();
             return self.record_literal(&fields, depth - 1);
         }
+        if self.rng.chance(12) {
+            return self.match_on(ty, depth);
+        }
+        if let Ty::Enum(name) = ty {
+            let name = name.clone();
+            return self.variant(&name, depth);
+        }
         if self.rng.chance(15) {
             return self.field(ty, depth);
         }
         match ty {
             Ty::Record(_) => unreachable!("records are handled above"),
+            Ty::Enum(_) => unreachable!("enums are handled above"),
             Ty::Int => match self.rng.below(3) {
                 0 => {
                     self.constructs.insert("int_arith");
@@ -302,7 +394,85 @@ impl Gen {
                 let fields = fields.clone();
                 self.record_literal(&fields, 0)
             }
+            Ty::Enum(name) => {
+                let name = name.clone();
+                self.variant(&name, 0)
+            }
         }
+    }
+
+    /// A variant of the enum `enum_name`, with payload expressions of its payload types.
+    fn variant(&mut self, enum_name: &str, depth: u32) -> Expr {
+        let def = self.enums.iter().find(|d| d.name == enum_name).expect("a declared enum").clone();
+        let (name, payload) = self.rng.pick(&def.variants).clone();
+        self.constructs.insert("enum_value");
+        let args = payload.iter().map(|ty| self.expr(ty, depth.saturating_sub(1))).collect();
+        Expr::Variant(name, args)
+    }
+
+    /// A `match` of type `ty`: over an enum (some of its variants, with payload names), or over an int (literal
+    /// arms and a guarded name). A catch-all arm always ends it. The arms never cover a value twice, so none is
+    /// unreachable (a warning, which `check` would report).
+    fn match_on(&mut self, ty: &Ty, depth: u32) -> Expr {
+        self.constructs.insert("match");
+        let saved = self.scope.len();
+        let mut arms = Vec::new();
+        let scrutinee = if !self.enums.is_empty() && self.rng.chance(60) {
+            let def = self.rng.pick(&self.enums).clone();
+            let enum_ty = Ty::Enum(def.name.clone());
+            let scrutinee = self.expr(&enum_ty, depth.saturating_sub(1));
+            self.constructs.insert("match_variant");
+            let mut order: Vec<usize> = (0..def.variants.len()).collect();
+            self.rng.shuffle(&mut order);
+            // A strict subset of the variants: at least one variant is left for the catch-all.
+            let count = 1 + self.rng.below(def.variants.len() as u64 - 1) as usize;
+            for &v in order.iter().take(count) {
+                let (name, payload) = def.variants[v].clone();
+                let arm_saved = self.scope.len();
+                let mut subs = Vec::new();
+                for ty in &payload {
+                    if self.rng.chance(50) {
+                        self.constructs.insert("match_payload");
+                        let bound = self.fresh_name();
+                        self.scope.push((bound.clone(), ty.clone()));
+                        subs.push(Pat::Bind(bound));
+                    } else {
+                        subs.push(Pat::Wild);
+                    }
+                }
+                let body = self.expr(ty, depth.saturating_sub(1));
+                self.scope.truncate(arm_saved);
+                arms.push(Arm { pat: Pat::Variant(name, subs), guard: None, body });
+            }
+            scrutinee
+        } else {
+            self.constructs.insert("match_int");
+            let scrutinee = self.expr(&Ty::Int, depth.saturating_sub(1));
+            let mut used = Vec::new();
+            for _ in 0..(1 + self.rng.below(3)) {
+                let value = self.rng.below(10);
+                if used.contains(&value) {
+                    continue;
+                }
+                used.push(value);
+                let body = self.expr(ty, depth.saturating_sub(1));
+                arms.push(Arm { pat: Pat::Int(value), guard: None, body });
+            }
+            // A name with a guard: it binds the scrutinee, and the arm does not cover every value.
+            self.constructs.insert("match_guard");
+            let arm_saved = self.scope.len();
+            let bound = self.fresh_name();
+            self.scope.push((bound.clone(), Ty::Int));
+            let guard = self.expr(&Ty::Bool, depth.saturating_sub(1));
+            let body = self.expr(ty, depth.saturating_sub(1));
+            self.scope.truncate(arm_saved);
+            arms.push(Arm { pat: Pat::Bind(bound), guard: Some(guard), body });
+            scrutinee
+        };
+        let body = self.expr(ty, depth.saturating_sub(1));
+        arms.push(Arm { pat: Pat::Wild, guard: None, body });
+        self.scope.truncate(saved);
+        Expr::Match(Box::new(scrutinee), arms)
     }
 
     /// A record literal of `fields`, each field an expression of its type.
@@ -345,6 +515,10 @@ impl Gen {
             let fields = (0..n).map(|i| (FIELDS[(start + i) % FIELDS.len()].to_string(), self.scalar())).collect();
             return Ty::Record(fields);
         }
+        if !self.enums.is_empty() && self.rng.chance(25) {
+            let name = self.rng.pick(&self.enums).name.clone();
+            return Ty::Enum(name);
+        }
         self.scalar()
     }
 }
@@ -352,8 +526,22 @@ impl Gen {
 /// The program of `seed`: a `main` of a few `let`s and `print`s, each printed value a difference the two backends
 /// would show.
 pub fn generate(seed: u64) -> Program {
-    let mut gen = Gen { rng: Rng::new(seed), scope: Vec::new(), constructs: BTreeSet::new(), next_name: 0 };
+    let mut gen = Gen { rng: Rng::new(seed), scope: Vec::new(), constructs: BTreeSet::new(), next_name: 0, enums: Vec::new() };
     let mut module = Module::default();
+    for i in 0..(1 + gen.rng.below(2)) {
+        gen.constructs.insert("enum_def");
+        let mut variants = Vec::new();
+        for j in 0..(2 + gen.rng.below(2)) {
+            let payload: Vec<Ty> = (0..gen.rng.below(3)).map(|_| gen.scalar()).collect();
+            if !payload.is_empty() {
+                gen.constructs.insert("enum_payload");
+            }
+            variants.push((format!("E{i}V{j}"), payload));
+        }
+        let def = EnumDef { name: format!("E{i}"), variants };
+        gen.enums.push(def.clone());
+        module.enums.push(def);
+    }
     for _ in 0..(3 + gen.rng.below(10)) {
         let ty = gen.any_ty();
         let value = gen.expr(&ty, 3);
