@@ -53,8 +53,8 @@ pub(crate) fn builtin_signature(builtin: Builtin) -> Option<(Vec<Ty>, Ty)> {
 /// The text of a value as `show` gives it (a string at the top as it is), or as `show_nested` gives it: inside a
 /// compound value, every string is quoted.
 pub(crate) fn show_value(value: &Value, program: &Program, nested: bool) -> String {
-    let ty = rt_conv::infer(value, program).unwrap_or_else(|e| unsupported(e));
-    let owned = rt_conv::to_rt(value, &ty, program).unwrap_or_else(|e| unsupported(e));
+    let ty = rt_conv::infer(value, program).unwrap_or_else(unsupported);
+    let owned = rt_conv::to_rt(value, &ty, program).unwrap_or_else(unsupported);
     if nested {
         kachel_rt::value_ops::show_nested(&ty, owned.words())
     } else {
@@ -65,11 +65,11 @@ pub(crate) fn show_value(value: &Value, program: &Program, nested: bool) -> Stri
 /// The order of two values of one ordered type, for the operators `<`, `<=`, `>` and `>=` (SPEC 6.5). The type is the
 /// one of the operands that shows more (an empty array shows no element type).
 pub(crate) fn order_values(left: &Value, right: &Value, program: &Program) -> Ordering {
-    let left_ty = rt_conv::infer_holes(left, program).unwrap_or_else(|e| unsupported(e));
-    let right_ty = rt_conv::infer_holes(right, program).unwrap_or_else(|e| unsupported(e));
+    let left_ty = rt_conv::infer_holes(left, program).unwrap_or_else(unsupported);
+    let right_ty = rt_conv::infer_holes(right, program).unwrap_or_else(unsupported);
     let ty = rt_conv::fill_holes(if rt_conv::has_hole(&left_ty) { &right_ty } else { &left_ty });
-    let l = rt_conv::to_rt(left, &ty, program).unwrap_or_else(|e| unsupported(e));
-    let r = rt_conv::to_rt(right, &ty, program).unwrap_or_else(|e| unsupported(e));
+    let l = rt_conv::to_rt(left, &ty, program).unwrap_or_else(unsupported);
+    let r = rt_conv::to_rt(right, &ty, program).unwrap_or_else(unsupported);
     kachel_rt::value_ops::order(&ty, l.words(), r.words())
 }
 
@@ -81,12 +81,12 @@ pub(crate) fn call(machine: &mut Machine<'_>, native: NativeFn, sig: Signature<'
         .iter()
         .map(|v| rt_conv::infer_holes(v, program))
         .collect::<Result<Vec<Ty>, Unsupported>>()
-        .unwrap_or_else(|e| unsupported(e));
+        .unwrap_or_else(unsupported);
     let solved = solve(sig.params, &concrete);
     let owned_args: Vec<Owned> = args
         .iter()
         .zip(sig.params)
-        .map(|(value, param)| rt_conv::to_rt(value, &instantiate(param, &solved), program).unwrap_or_else(|e| unsupported(e)))
+        .map(|(value, param)| rt_conv::to_rt(value, &instantiate(param, &solved), program).unwrap_or_else(unsupported))
         .collect();
     let words: Vec<u64> = owned_args.iter().flat_map(|o| o.words().iter().copied()).collect();
     let tys: Vec<&'static TypeInfo> = type_vars(sig.params, sig.ret)
@@ -102,7 +102,7 @@ pub(crate) fn call(machine: &mut Machine<'_>, native: NativeFn, sig: Signature<'
         // SAFETY: the machine outlives this call, and the native reaches it only through the callback, while this frame
         // holds no other use of it.
         machine: unsafe { std::mem::transmute::<*mut Machine<'_>, *mut Machine<'static>>(machine as *mut Machine<'_>) },
-        span: span.clone(),
+        span: *span,
         pending: None,
     };
     // SAFETY: `host.rt` is a valid context with the callback; `tys` has one entry per type variable, `words` the words
@@ -114,11 +114,11 @@ pub(crate) fn call(machine: &mut Machine<'_>, native: NativeFn, sig: Signature<'
     }
     if code == PANIC {
         let panic = host.rt.panic.take().expect("a native that returns PANIC has set its panic");
-        return Err(machine.fail(panic.code, &panic.message, span.clone()));
+        return Err(machine.fail(panic.code, &panic.message, *span));
     }
     debug_assert_eq!(code, OK);
     let result = Owned::new(ret, ret_info.layout().clone());
-    let value = rt_conv::from_rt(&result, &ret_ty, program).unwrap_or_else(|e| unsupported(e));
+    let value = rt_conv::from_rt(&result, &ret_ty, program).unwrap_or_else(unsupported);
     drop(result);
     debug_assert_eq!(rt::live_objects(), live, "a native call releases everything it converted");
     Ok(value)
@@ -158,7 +158,7 @@ impl Host {
         let program = machine.program;
         let fn_ty = Ty::Fn(Vec::new(), Box::new(Ty::Unit));
         let Some(Value::Closure(closure)) = rt_conv::values_of_words(&[&fn_ty], &[closure], program)
-            .unwrap_or_else(|e| unsupported(e))
+            .unwrap_or_else(unsupported)
             .pop()
         else {
             // A built-in passed to a native as a function is not called through the runtime yet (ADR 0036, M3-08).
@@ -171,9 +171,9 @@ impl Host {
         let words: usize = sig[..params].iter().map(|t| t.layout().words()).sum();
         // SAFETY: the native passes the words of the parameters, `words` of them.
         let arg_words = unsafe { std::slice::from_raw_parts(args, words) };
-        let values = rt_conv::values_of_words(&param_tys, arg_words, program).unwrap_or_else(|e| unsupported(e));
-        let result = machine.invoke(closure.func, values, Some(&*closure), Some(self.span.clone()))?;
-        let owned = rt_conv::to_rt(&result, sig[params].ty(), program).unwrap_or_else(|e| unsupported(e));
+        let values = rt_conv::values_of_words(&param_tys, arg_words, program).unwrap_or_else(unsupported);
+        let result = machine.invoke(closure.func, values, Some(&*closure), Some(self.span))?;
+        let owned = rt_conv::to_rt(&result, sig[params].ty(), program).unwrap_or_else(unsupported);
         for (i, word) in owned.into_words().into_iter().enumerate() {
             // SAFETY: `ret` has room for the words of the result, which the native sized from the result type.
             unsafe { *ret.add(i) = word };
