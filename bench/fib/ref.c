@@ -21,7 +21,7 @@ static long fib(long n)
 int main(void)
 {
     double start = now_ms();
-    long result = fib(36);
+    long result = fib(38);
     double elapsed = now_ms() - start;
     printf("%ld\n", result);
     fprintf(stderr, "%.6f\n", elapsed);
