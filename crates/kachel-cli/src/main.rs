@@ -312,7 +312,8 @@ enum Backend {
     Both,
 }
 
-/// Runs `main` with the JIT, without the event loop: the program has no shell (its components are refused by the JIT).
+/// Runs `main` with the JIT, without the event loop and without a shell: the components of a shell program are compiled, but
+/// they run only in a session, which `run` on the JIT does not use until M3-20.
 /// A construct the JIT does not compile is reported as E0017 before any output.
 fn run_main_jit(program: &Program, main: FnId) -> RunEnd {
     let stdout = std::io::stdout();
@@ -488,7 +489,7 @@ fn exit_difference(interp: u8, jit: u8) -> Option<Difference> {
 /// first: a construct the JIT refuses is E0017, as with `--backend=jit`, and nothing runs.
 fn run_main_both(program: &Program, main: FnId, file: &str, json: bool) -> RunEnd {
     let mono = kachel_ir::monomorphize(program, &[main]);
-    let compiled = match kachel_jit::refuse_components(&mono).and_then(|()| kachel_jit::Compiled::compile(&mono)) {
+    let compiled = match kachel_jit::Compiled::compile(&mono) {
         Ok(compiled) => compiled,
         Err(unsupported) => return RunEnd::Driver(Box::new(jit_unsupported(unsupported))),
     };
@@ -1397,7 +1398,7 @@ fn run_tests(analysis: &Analysis, filter: &str, backend: Backend) -> Result<Test
     } else {
         let entries: Vec<FnId> = selected.iter().map(|t| t.function).collect();
         let mono = kachel_ir::monomorphize(&program, &entries);
-        match kachel_jit::refuse_components(&mono).and_then(|()| kachel_jit::Compiled::compile(&mono)) {
+        match kachel_jit::Compiled::compile(&mono) {
             Ok(compiled) => Some(compiled),
             Err(unsupported) => return Err(Box::new(jit_unsupported(unsupported))),
         }

@@ -1,7 +1,5 @@
-component Hello()
-  Text { text = "hi" }
-end
+import "std/time"
 
 pub fn main()
-  print(1)
+  print(time.format(time.now(1s), "%H:%M:%S"))
 end
