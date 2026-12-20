@@ -62,9 +62,15 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
 1. ADRs 0011–0032 and 0034 were reviewed and accepted by the user (2026-12-19), with amendments to 0013 (`-` at line
    start), 0017 (`option.or_else` takes a function), 0028 (destructuring `for` items are signals) and 0034 (state kept
    by value across a reload). Their follow-up tickets are under #34. ADR 0033 stays a draft until the M4 spec.
-2. M3: #51 (tracer bullet) is done: `kachel-jit` compiles the integer subset with Cranelift, `--backend=jit|interp`
-   on `run` and `test`, golden cases run on both backends, `tests/golden/jit_unsupported.txt` lists what the JIT does
-   not pass yet (ADR 0039, proposed). Next: #52, #53, #54 and the independent #76, #77; strictly one ticket after another.
+2. M3 progress on `m3-speed` (strictly one ticket after another):
+   - #51 tracer bullet: `kachel-jit` compiles the integer subset with Cranelift (ADR 0039); golden cases run on both
+     backends, `tests/golden/jit_unsupported.txt` lists what the JIT does not pass yet.
+   - #52 `--backend=both` and E0018 (ADR 0040); #53 `kachel dump --stage=clif`, E0019/E0020 (ADR 0041).
+   - #54–#59 `kachel-rt` (ADR 0036, sections M3-04 to M3-09): one value layout for natives, services, signals, the UI
+     tree, the inspector and the interpreter; the interpreter's `Value` is gone. The interpreter gets concrete types
+     from a substitution per call frame. Idle RSS of the sample bar is 3 % above the pre-M3-04 value (carried to #73).
+   - Next: #60 (tail calls and the stack limit), #61, then the JIT tickets; #76 and #77 are independent.
+   - Work orders and measurements outside the repo: `/home/dev/.cache/kachel-m3-notes/`.
 3. Small follow-ups from M2: runnable LANGUAGE.md examples for `std/proc`, `time.after` and `kachel/niri`
    (main-axis alignment and spacers moved into M4).
 
