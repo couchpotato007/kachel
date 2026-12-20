@@ -62,14 +62,15 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   stderr messages, with a guard test in `tests/registry.rs`; the two CLI `unreachable!` became E0026; runnable
   LANGUAGE.md examples for `time.after`, `proc.spawn`, `kachel/niri` (harness attribute `fake=NAME`); LANGUAGE.md budget
   1200 lines, enforced (ADR 0059 amendment).
-- #101 (M4-02b, added at the user's suggestion): `kachel doc`, the package reference from the CLI; lowers the budget back
-  to 1000. Blocks #91.
+- #101 (M4-02b, added at the user's suggestion) done, ADR 0061 (proposed): `kachel doc [PKG[.NAME]] [--json]`, E0027;
+  every pub item of the embedded packages has a doc comment, examples in them run on both backends
+  (`tests/doc_examples.rs`); LANGUAGE.md points to `kachel doc` and is back under 1000 lines (996).
 - #88 (M4-01) done: ADR 0060 (proposed): own wgpu SDF pipeline with glyphon; lavapipe byte-identical across runs, so
   PNG goldens stay exact; vello needed ~256 MB VmRSS against ~57 MB. Lavapipe pinned in the flake
   (`KACHEL_LAVAPIPE_ICD`, `LD_LIBRARY_PATH`; devshell +2.8 GB). Open: idle VmRSS on real niri (M4-11).
 - #90 (M4-03) done: `kachel_sema::elements` is the one prop table (names, types, defaults) for sema and lowering; the UI
   still reads props by name, pinned against the table by a unit test (M4-04 rewrites that part for `style`).
-- Next: #101, then #91.
+- Next: #91 (`kachel/style`).
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
