@@ -369,11 +369,12 @@ ADR 0009.
 ### 10.1 Elements and components
 ```lua
 import "kachel/niri"
+import "kachel/style" as s
 import "std/array"
 import "std/time"
 
 component Workspaces({output})
-  Row { spacing = 6px,
+  Row { style = [s.gap_px(6px)],
     for ws in niri.workspaces |> array.filter(fn(w) w.output == output end) key ws.id do
       Button {
         text = "{ws.idx}",
@@ -385,7 +386,7 @@ component Workspaces({output})
 end
 
 component Clock({format = "%H:%M", color = #ffffff})
-  Text { text = time.format(time.now(1s), format), color }
+  Text { text = time.format(time.now(1s), format), style = [s.fg(color)] }
 end
 ```
 - `Name { ... }` is an element: named entries are properties, unnamed entries are children; `if`, `for ... key` and

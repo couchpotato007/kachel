@@ -3,6 +3,10 @@ import "kachel/style" as s
 import "std/array"
 import "std/time"
 
+-- The look of a workspace button, and of the focused one.
+let normal = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff)]
+let focused = array.concat(normal, [s.bg(#5e81ac)])
+
 -- The workspaces of one output as buttons; a click focuses the workspace. The focused one is painted in the accent color.
 component Workspaces({output})
   Row { style = [s.gap_px(6px)],
@@ -11,7 +15,7 @@ component Workspaces({output})
         text = "{ws.idx}",
         active = ws.is_focused,
         on_click = fn() niri.focus_workspace(ws.id) end,
-        style = if ws.is_focused then [s.p(1), s.rounded_sm, s.bg(#5e81ac), s.fg(#ffffff)] else [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff)] end,
+        style = if ws.is_focused then focused else normal end,
       },
     end,
   }
@@ -24,10 +28,8 @@ end
 
 -- The bar of one output: workspaces on the left, the clock on the right.
 component Bar({output})
-  Box { style = [s.p(1), s.bg(#2e3440)],
-    Row { style = [s.gap(4), s.justify_between],
-      Workspaces { output = output },
-      Clock {},
-    },
+  Row { style = [s.p(1), s.bg(#2e3440), s.justify_between, s.items_center],
+    Workspaces { output = output },
+    Clock {},
   }
 end
