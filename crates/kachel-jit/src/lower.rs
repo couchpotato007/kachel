@@ -1,7 +1,7 @@
 //! Lowering of the typed IR to Cranelift IR (ADR 0039).
 //!
 //! Every reached function is compiled once with the `tail` calling convention: its first parameter is the context
-//! pointer, then one machine value per non-unit parameter; a non-unit result is its only return value. A call of a
+//! pointer, then the words of each non-unit parameter; the words of its result are its return values. A call of a
 //! Kachel function is followed by a check of the panic flag: when it is set, the caller adds its frame and returns. A
 //! panic site records the panic and returns. Both paths are cold blocks.
 //!
@@ -9,11 +9,14 @@
 //! Cranelift name of an instance is `kachel_{index}_{name}`. A body has no type variables, so its types are read as they
 //! are.
 //!
-//! The value of an expression is `Out`: a machine value, unit (no value), or diverged (the control flow left the
-//! function, by `return` or a panic path, so the code after it is not emitted).
+//! A value is its words, in the layout of ADR 0036 (`leaves`): one Cranelift value per word. A tuple or record with at
+//! most `UNBOXED_WORDS` words is unboxed, its items' words inline; a larger one is one pointer to a boxed object (ADR
+//! 0045).
+//!
+//! The value of an expression is `Out`: its words, unit (no value), or diverged (the control flow left the function, by
+//! `return` or a panic path, so the code after it is not emitted).
 
 use crate::runtime::{self, ClosureSite, FrameSite, JitCtx, PanicSite, Tables};
-use kachel_ir::MAX_DEPTH;
 use crate::keys::{closure_word, instance_keys};
 use crate::{JitCache, JitError};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
@@ -24,10 +27,11 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
-use kachel_rt::{NativeFn, CLOSURE_CODE, CLOSURE_ENV};
+use kachel_rt::{NativeFn, Part, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, UNBOXED_WORDS};
 use kachel_ir::{builtin_signature, native_type_args, runs_on_words, BinOp, Builtin, Expr, ExprKind, FnId, Function, MonoProgram, Native, RefusalKind, Stmt, StrPart, Ty};
 use std::collections::HashMap;
 use std::mem::offset_of;
+use std::rc::Rc;
 
 /// What lowering produces: the module that owns the code, the tables of the panic sites, and the addresses of the shims.
 pub(crate) struct Product {
@@ -40,6 +44,26 @@ pub(crate) struct Product {
     pub clif: Vec<(String, String)>,
     /// The functions and lambdas compiled here (not the cached ones).
     pub compiled_instances: usize,
+    /// Where each global lives in the globals array (see `GlobalLayout`).
+    pub globals: GlobalLayout,
+}
+
+/// The place of each top-level let in the globals array: a global takes one word per word of its value (ADR 0045).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GlobalLayout {
+    /// The first word of each global, by global index.
+    pub base: Vec<usize>,
+    /// The number of words of the whole array.
+    pub words: usize,
+    /// The words that hold reference-counted objects: the run releases them when it ends.
+    pub counted: Vec<usize>,
+}
+
+/// One word of a value's layout: its machine type, and whether it is a reference-counted object (ADR 0043).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Leaf {
+    pub t: types::Type,
+    pub counted: bool,
 }
 
 /// A declared Kachel function: its Cranelift id and the Kachel types of its parameters and result.
@@ -123,6 +147,8 @@ struct Unit<'p> {
     /// The functions this compilation made, and the number of instances it compiled (functions and lambdas).
     compiled: Vec<CompiledFn>,
     compiled_count: usize,
+    /// The first word of each global in the globals array (`GlobalLayout::base`).
+    global_base: Vec<usize>,
 }
 
 /// Compiles the initializers of `mono` and the functions reached from them and from its entries. An instance whose key
@@ -144,6 +170,14 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache) -> Result<Produc
         let function = &mono.instances[*instance].func;
         return Err(unsupported(format!("the component `{name}` (a shell program)"), &function.file, &function.body.span));
     }
+    let globals = global_layout(mono)?;
+    // The code of an instance reads the globals at their words, so cached code is only valid while the globals it was
+    // compiled with keep their words. A global that is new (past the old ones) is read by no cached code.
+    let kept = cache.globals.iter().zip(&globals.base).all(|(old, new)| old == new);
+    if !kept {
+        cache.code.clear();
+    }
+    cache.globals = globals.base.clone();
     // The inits are the initializers that run (sources are left out, ADR 0027), and the entries are the given roots.
     let roots: Vec<FnId> = mono
         .inits
@@ -156,6 +190,7 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache) -> Result<Produc
     // the cache refers to their indices and owns their literals.
     let tables = std::mem::take(&mut *cache.tables.borrow_mut());
     let mut unit = Unit::new(mono, instance_keys(mono), cache.code.clone(), tables);
+    unit.global_base = globals.base.clone();
     let outcome = unit.lower_roots(&roots);
     *cache.tables.borrow_mut() = std::mem::take(&mut unit.tables);
     let (inits, shims, compiled) = outcome?;
@@ -166,7 +201,34 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache) -> Result<Produc
         shims,
         clif: unit.clif,
         compiled_instances: unit.compiled_count,
+        globals,
     })
+}
+
+/// The layout of the globals: each global takes the words of its initializer's value. A source (no initializer) takes
+/// one word that nothing reads.
+fn global_layout(mono: &MonoProgram) -> Result<GlobalLayout, JitError> {
+    let mut init: Vec<Option<FnId>> = vec![None; mono.global_count];
+    for (global, fid) in &mono.inits {
+        init[*global] = Some(*fid);
+    }
+    let mut layout = GlobalLayout::default();
+    for slot in init {
+        layout.base.push(layout.words);
+        let Some(fid) = slot else {
+            layout.words += 1;
+            continue;
+        };
+        let function = &mono.instances[fid].func;
+        let leaves = leaves(&function.body.ty, &function.file, &function.body.span)?;
+        for (i, leaf) in leaves.iter().enumerate() {
+            if leaf.counted {
+                layout.counted.push(layout.words + i);
+            }
+        }
+        layout.words += leaves.len();
+    }
+    Ok(layout)
 }
 
 impl<'p> Unit<'p> {
@@ -229,7 +291,7 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_push_frame", runtime::kachel_jit_push_frame as *const u8);
         builder.symbol("kachel_jit_print_int", runtime::kachel_jit_print_int as *const u8);
         builder.symbol("kachel_jit_print_bool", runtime::kachel_jit_print_bool as *const u8);
-        builder.symbol("kachel_jit_print_word", runtime::kachel_jit_print_word as *const u8);
+        builder.symbol("kachel_jit_print_words", runtime::kachel_jit_print_words as *const u8);
         builder.symbol("kachel_jit_fmod", runtime::kachel_jit_fmod as *const u8);
         builder.symbol("kachel_jit_float_order", runtime::kachel_jit_float_order as *const u8);
         builder.symbol("kachel_jit_native_panic", runtime::kachel_jit_native_panic as *const u8);
@@ -239,6 +301,7 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_equal", runtime::kachel_jit_equal as *const u8);
         builder.symbol("kachel_jit_order", runtime::kachel_jit_order as *const u8);
         builder.symbol("kachel_jit_closure_new", runtime::kachel_jit_closure_new as *const u8);
+        builder.symbol("kachel_jit_boxed_new", runtime::kachel_jit_boxed_new as *const u8);
         let mut module = JITModule::new(builder);
         let ptr = module.target_config().pointer_type();
         let panic_fn = declare_import(&mut module, "kachel_jit_panic", &[ptr, types::I32]);
@@ -264,6 +327,7 @@ impl<'p> Unit<'p> {
             print_int_fn,
             print_bool_fn,
             helpers: HashMap::new(),
+            global_base: Vec::new(),
         }
     }
 
@@ -322,14 +386,8 @@ impl<'p> Unit<'p> {
     fn signature(&self, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<Signature, JitError> {
         let mut signature = Signature::new(CallConv::Tail);
         signature.params.push(AbiParam::new(self.ptr));
-        for param in params {
-            if let Some(t) = machine_type(param, file, span)? {
-                signature.params.push(AbiParam::new(t));
-            }
-        }
-        if let Some(t) = machine_type(ret, file, span)? {
-            signature.returns.push(AbiParam::new(t));
-        }
+        push_params(&mut signature, params, file, span)?;
+        push_results(&mut signature, ret, file, span)?;
         Ok(signature)
     }
 
@@ -338,14 +396,8 @@ impl<'p> Unit<'p> {
         let mut signature = Signature::new(CallConv::Tail);
         signature.params.push(AbiParam::new(self.ptr));
         signature.params.push(AbiParam::new(self.ptr));
-        for param in params {
-            if let Some(t) = machine_type(param, file, span)? {
-                signature.params.push(AbiParam::new(t));
-            }
-        }
-        if let Some(t) = machine_type(ret, file, span)? {
-            signature.returns.push(AbiParam::new(t));
-        }
+        push_params(&mut signature, params, file, span)?;
+        push_results(&mut signature, ret, file, span)?;
         Ok(signature)
     }
 
@@ -455,10 +507,7 @@ impl<'p> Unit<'p> {
                 // An intrinsic has no frame of its own and is called as an ordinary call (ADR 0042, point 2).
                 let inst = compiler.invoke(&direct, &args);
                 let results = compiler.b.inst_results(inst).to_vec();
-                match results.first() {
-                    Some(v) => compiler.b.ins().return_(&[*v]),
-                    None => compiler.b.ins().return_(&[]),
-                };
+                compiler.b.ins().return_(&results);
             } else {
                 compiler.return_invoke(&direct, &args);
             }
@@ -485,15 +534,17 @@ impl<'p> Unit<'p> {
             let mut compiler = FnCompiler::new(self, FunctionBuilder::new(&mut cl.func, &mut builder_ctx), &name, "", &ret, &span)?;
             let values = compiler.incoming.clone();
             compiler.release_string(values[1]);
-            let mut args = Vec::new();
+            let mut args: Vec<Vec<Value>> = Vec::new();
             let mut arg_tys = Vec::new();
             let mut next = 2;
             for param in &params {
-                if machine_type(param, "", &span)?.is_some() {
-                    args.push(values[next]);
-                    arg_tys.push(param.clone());
-                    next += 1;
+                let count = leaves(param, "", &span)?.len();
+                if count == 0 {
+                    continue;
                 }
+                args.push(values[next..next + count].to_vec());
+                arg_tys.push(param.clone());
+                next += count;
             }
             let out = compiler.native_values(&span, &ret, native, &sig_params, &sig_ret, &args, &arg_tys)?;
             compiler.finish(out);
@@ -523,8 +574,9 @@ impl<'p> Unit<'p> {
 
     /// The adapter of a closure entry (ADR 0044, Part B): a SystemV function `(ctx, closure, args, ret) -> u32` that
     /// the run's callback calls with the words of the arguments (borrowed, as `RtCtx::call` gives them). It retains the
-    /// closure and the object arguments, which the entry consumes, stores the result words, and returns 1 when the
-    /// entry left a panic pending (the callback's convention), 0 otherwise.
+    /// closure and the counted words of the arguments, which the entry consumes, stores the words of the result, and
+    /// returns 1 when the entry left a panic pending (the callback's convention), 0 otherwise.
+    #[allow(clippy::too_many_arguments)]
     fn adapter(&mut self, entry: FuncId, params: &[Ty], file: &str, span: &Span, name: &str) -> Result<FuncId, JitError> {
         let ptr = self.ptr;
         let mut signature = self.module.make_signature();
@@ -554,30 +606,21 @@ impl<'p> Unit<'p> {
             let mut entry_args = vec![ctx, closure];
             let mut word: usize = 0;
             for param in params {
-                let Some(t) = machine_type(param, file, span)? else {
-                    continue;
-                };
-                let raw = b.ins().load(types::I64, flags, args, (8 * word) as i32);
-                word += 1;
-                if counted(param) {
-                    b.ins().call(retain_ref, &[raw]);
+                for leaf in leaves(param, file, span)? {
+                    let raw = b.ins().load(types::I64, flags, args, (8 * word) as i32);
+                    word += 1;
+                    if leaf.counted {
+                        b.ins().call(retain_ref, &[raw]);
+                    }
+                    entry_args.push(from_word(&mut b, raw, leaf.t));
                 }
-                let value = match t {
-                    t if t == types::I8 => b.ins().ireduce(types::I8, raw),
-                    t if t == types::F64 => b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
-                    _ => raw,
-                };
-                entry_args.push(value);
             }
             let callee = self.module.declare_func_in_func(entry, b.func);
             let inst = b.ins().call(callee, &entry_args);
-            if let Some(result) = b.inst_results(inst).first().copied() {
-                let word = match b.func.dfg.value_type(result) {
-                    t if t == types::F64 => b.ins().bitcast(types::I64, MemFlagsData::new(), result),
-                    t if t == types::I8 => b.ins().uextend(types::I64, result),
-                    _ => result,
-                };
-                b.ins().store(flags, word, ret_ptr, 0);
+            let results = b.inst_results(inst).to_vec();
+            for (i, result) in results.iter().enumerate() {
+                let word = to_word(&mut b, *result);
+                b.ins().store(flags, word, ret_ptr, (8 * i) as i32);
             }
             let flag = b.ins().load(types::I8, flags, ctx, 0);
             let code = b.ins().uextend(types::I32, flag);
@@ -632,8 +675,9 @@ impl<'p> Unit<'p> {
         self.closure_code(key, ClosureJob::Builtin(builtin, ty.clone()), &name, &params, &ret, "", span)
     }
 
-    /// The shim of entry `fid`: a function with the SystemV calling convention that calls `fid` with the context and
-    /// returns its value as an `i64` (0 for unit). Rust calls only shims, because it cannot call `tail` functions.
+    /// The shim of entry `fid`: a function with the SystemV calling convention `(ctx, out)` that calls `fid` with the
+    /// context and stores the words of its value at `out` (the caller's room; an entry's value is at most four words,
+    /// since a larger one is boxed). Rust calls only shims, because it cannot call `tail` functions.
     fn shim(&mut self, fid: FnId) -> Result<FuncId, JitError> {
         let mono = self.mono;
         let function = &mono.instances[fid].func;
@@ -641,7 +685,7 @@ impl<'p> Unit<'p> {
         let callee = self.callee(fid, &[], &ret, &function.file, &function.body.span)?;
         let mut signature = self.module.make_signature();
         signature.params.push(AbiParam::new(self.ptr));
-        signature.returns.push(AbiParam::new(types::I64));
+        signature.params.push(AbiParam::new(self.ptr));
         let name = format!("kachel_shim_{fid}");
         let id = self
             .module
@@ -655,7 +699,8 @@ impl<'p> Unit<'p> {
             let entry = b.create_block();
             b.append_block_params_for_function_params(entry);
             b.switch_to_block(entry);
-            let ctx = b.block_params(entry)[0];
+            let params = b.block_params(entry).to_vec();
+            let (ctx, out) = (params[0], params[1]);
             let inst = match &callee {
                 Callee::Local(id) => {
                     let func_ref = self.module.declare_func_in_func(*id, b.func);
@@ -667,19 +712,12 @@ impl<'p> Unit<'p> {
                     b.ins().call_indirect(sig, addr, &[ctx])
                 }
             };
-            let value = match machine_repr(&ret) {
-                Some(Some(t)) if t == types::I8 => {
-                    let result = b.inst_results(inst)[0];
-                    b.ins().uextend(types::I64, result)
-                }
-                Some(Some(t)) if t == types::F64 => {
-                    let result = b.inst_results(inst)[0];
-                    b.ins().bitcast(types::I64, MemFlagsData::new(), result)
-                }
-                Some(Some(_)) => b.inst_results(inst)[0],
-                _ => b.ins().iconst(types::I64, 0),
-            };
-            b.ins().return_(&[value]);
+            let results = b.inst_results(inst).to_vec();
+            for (i, result) in results.iter().enumerate() {
+                let word = to_word(&mut b, *result);
+                b.ins().store(MemFlagsData::trusted(), word, out, (8 * i) as i32);
+            }
+            b.ins().return_(&[]);
             b.seal_all_blocks();
             let config = self.module.target_config();
             b.finalize(config);
@@ -689,6 +727,100 @@ impl<'p> Unit<'p> {
             .unwrap_or_else(|e| panic!("the JIT cannot compile {name}: {e}"));
         self.module.clear_context(&mut cl);
         Ok(id)
+    }
+}
+
+/// The machine words of a value of type `ty`, in the layout of ADR 0036 (`kachel_rt::Layout`): an int, float, bool,
+/// color and the like one word; a string or a function value one counted pointer; a tuple or record its items' words
+/// in order, or one counted pointer to a boxed object when the items take more than `UNBOXED_WORDS` words; unit none.
+pub(crate) fn leaves(ty: &Ty, file: &str, span: &Span) -> Result<Vec<Leaf>, JitError> {
+    match unaliased(ty) {
+        Ty::Tuple(_) | Ty::Record(_, None) => {
+            let mut inline = Vec::new();
+            for item in item_types(ty) {
+                inline.extend(leaves(&item, file, span)?);
+            }
+            if inline.len() > UNBOXED_WORDS {
+                Ok(vec![Leaf { t: types::I64, counted: true }])
+            } else {
+                Ok(inline)
+            }
+        }
+        other => match machine_repr(other) {
+            Some(Some(t)) => Ok(vec![Leaf { t, counted: counted(other) }]),
+            Some(None) => Ok(Vec::new()),
+            None => Err(unsupported(format!("a value of type {other}"), file, span)),
+        },
+    }
+}
+
+/// The item types of a tuple or record, in layout order (a record's fields are sorted by label).
+fn item_types(ty: &Ty) -> Vec<Ty> {
+    match unaliased(ty) {
+        Ty::Tuple(items) => items.clone(),
+        Ty::Record(fields, _) => fields.iter().map(|(_, t)| t.clone()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether a tuple or record is one boxed pointer: its items take more than `UNBOXED_WORDS` words together.
+fn is_boxed(ty: &Ty, file: &str, span: &Span) -> Result<bool, JitError> {
+    match unaliased(ty) {
+        Ty::Tuple(_) | Ty::Record(_, None) => {
+            let mut words = 0;
+            for item in item_types(ty) {
+                words += leaves(&item, file, span)?.len();
+            }
+            Ok(words > UNBOXED_WORDS)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// The index of field `label` of a record type.
+fn field_index(ty: &Ty, label: &str) -> usize {
+    match unaliased(ty) {
+        Ty::Record(fields, _) => fields
+            .iter()
+            .position(|(name, _)| name == label)
+            .expect("sema checks that a field exists in its record"),
+        _ => unreachable!("sema checks that a field is taken of a record"),
+    }
+}
+
+/// Pushes the machine types of the words of `params` onto `signature`.
+fn push_params(signature: &mut Signature, params: &[Ty], file: &str, span: &Span) -> Result<(), JitError> {
+    for param in params {
+        for leaf in leaves(param, file, span)? {
+            signature.params.push(AbiParam::new(leaf.t));
+        }
+    }
+    Ok(())
+}
+
+/// Pushes the machine types of the words of the result `ret` onto `signature`.
+fn push_results(signature: &mut Signature, ret: &Ty, file: &str, span: &Span) -> Result<(), JitError> {
+    for leaf in leaves(ret, file, span)? {
+        signature.returns.push(AbiParam::new(leaf.t));
+    }
+    Ok(())
+}
+
+/// The value of a word of machine type `t`: a float is its bits, a bool its low byte.
+fn from_word(b: &mut FunctionBuilder<'_>, raw: Value, t: types::Type) -> Value {
+    match t {
+        t if t == types::I8 => b.ins().ireduce(types::I8, raw),
+        t if t == types::F64 => b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
+        _ => raw,
+    }
+}
+
+/// The word of a machine value: a float as its bits, a bool widened to 0 or 1.
+fn to_word(b: &mut FunctionBuilder<'_>, value: Value) -> Value {
+    match b.func.dfg.value_type(value) {
+        t if t == types::F64 => b.ins().bitcast(types::I64, MemFlagsData::new(), value),
+        t if t == types::I8 => b.ins().uextend(types::I64, value),
+        _ => value,
     }
 }
 
@@ -710,12 +842,21 @@ fn declare_import_returning(module: &mut JITModule, name: &str, params: &[types:
         .unwrap_or_else(|e| panic!("the JIT cannot declare the helper {name}: {e}"))
 }
 
-/// The value of an expression.
-#[derive(Clone, Copy)]
+/// The value of an expression: its words (none for a value without words, such as unit).
+#[derive(Clone)]
 enum Out {
-    Value(Value),
+    Value(Vec<Value>),
     Unit,
     Diverged,
+}
+
+/// The value of an expression of type `ty` whose words are `values`: unit when the type is unit.
+fn out_of(ty: &Ty, values: Vec<Value>) -> Out {
+    if matches!(unaliased(ty), Ty::Unit) {
+        Out::Unit
+    } else {
+        Out::Value(values)
+    }
 }
 
 /// The slot of the closure object of a closure entry: the entry owns it, and it is not a slot of the program.
@@ -744,16 +885,18 @@ struct FnCompiler<'c, 'p, 'f> {
     incoming: Vec<Value>,
     /// The context pointer: the first parameter of the function.
     ctx: Value,
-    /// The machine type of the result, `None` for unit.
-    ret: Option<types::Type>,
-    vars: HashMap<(usize, types::Type), Variable>,
-    /// The block that returns from the function: it takes the result (when there is one) and releases the owned slots
-    /// first (plain reference counting, ADR 0035 stage 1). Every return, and every panic path, jumps to it.
+    /// The machine types of the words of the result (none for unit).
+    ret: Vec<types::Type>,
+    /// The variables of the words of the slots: keyed by the slot, the word's index in its value, and its type.
+    vars: HashMap<(usize, usize, types::Type), Variable>,
+    /// The block that returns from the function: it takes the result words and releases the owned slots first (plain
+    /// reference counting, ADR 0035 stage 1). Every return, and every panic path, jumps to it.
     exit: Block,
-    /// The slots that own a string (the parameters and the `let`s of strings): released when the function leaves.
-    owned: Vec<usize>,
-    /// The strings of the expressions being compiled that are not consumed yet (arguments evaluated so far, the left
-    /// operand of an operator). A panic or a return releases them where it leaves.
+    /// The counted words of the slots (the parameters and the `let`s of strings and objects), released when the
+    /// function leaves: (slot, word, type).
+    owned: Vec<(usize, usize, types::Type)>,
+    /// The counted words of the expressions being compiled that are not consumed yet (arguments evaluated so far, the
+    /// left operand of an operator). A panic or a return releases them where it leaves.
     pending: Vec<Value>,
     /// The tail calls that leave the function (`finish_exits`).
     tails: Vec<Tail>,
@@ -770,10 +913,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         b.switch_to_block(entry);
         let incoming = b.block_params(entry).to_vec();
         let ctx = incoming[0];
-        let ret = machine_type(ret, file, span)?;
+        let ret: Vec<types::Type> = leaves(ret, file, span)?.iter().map(|l| l.t).collect();
         let exit = b.create_block();
-        if let Some(t) = ret {
-            b.append_block_param(exit, t);
+        for t in &ret {
+            b.append_block_param(exit, *t);
         }
         Ok(FnCompiler {
             unit,
@@ -793,19 +936,17 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         })
     }
 
-    /// Binds the parameters, from the incoming value `first` on, to the slots 0.. . A parameter of a string or a function
-    /// value is owned by the function when `owned` (it is released when the function leaves).
+    /// Binds the parameters, from the incoming value `first` on, to the slots 0.. . A parameter with a counted word is
+    /// owned by the function when `owned` (it is released when the function leaves).
     fn bind_params(&mut self, params: &[Ty], first: usize, owned: bool) -> Result<(), JitError> {
         let mut next = first;
         for (slot, param) in params.iter().enumerate() {
-            if let Some(t) = machine_type(param, &self.file, &self.span)? {
-                let var = self.var(slot, t);
-                let value = self.incoming[next];
-                self.b.def_var(var, value);
-                next += 1;
-                if owned {
-                    self.own(slot, param);
-                }
+            let count = leaves(param, &self.file, &self.span)?.len();
+            let values = self.incoming[next..next + count].to_vec();
+            next += count;
+            self.def_slot(slot, param, &values)?;
+            if owned {
+                self.own(slot, param);
             }
         }
         Ok(())
@@ -814,10 +955,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// The closure object of a closure entry (the second incoming value): the entry owns it, and releases it when it
     /// leaves.
     fn bind_closure(&mut self) {
-        let var = self.var(CLOSURE_SLOT, types::I64);
+        let var = self.var(CLOSURE_SLOT, 0, types::I64);
         let closure = self.incoming[1];
         self.b.def_var(var, closure);
-        self.owned.push(CLOSURE_SLOT);
+        self.own_leaf(CLOSURE_SLOT, 0, types::I64);
     }
 
     /// Copies the captured values of a lambda from its closure object into the slots its body reads (ADR 0011). Each
@@ -826,21 +967,16 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     fn bind_captures(&mut self, function: &Function) -> Result<(), JitError> {
         let mut word = 0;
         for (slot, ty) in function.captures.iter().zip(&function.capture_tys) {
-            let Some(t) = machine_type(ty, &self.file, &self.span)? else {
-                continue;
-            };
-            let offset = (8 * (CLOSURE_ENV + word)) as i32;
-            word += 1;
-            let raw = self.b.ins().load(types::I64, MemFlagsData::trusted(), self.incoming[1], offset);
-            let value = match t {
-                t if t == types::I8 => self.b.ins().ireduce(types::I8, raw),
-                t if t == types::F64 => self.b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
-                _ => raw,
-            };
-            let var = self.var(*slot, t);
-            self.b.def_var(var, value);
-            if counted(ty) {
-                self.retain(raw);
+            for (i, leaf) in leaves(ty, &self.file, &self.span)?.into_iter().enumerate() {
+                let offset = (8 * (CLOSURE_ENV + word)) as i32;
+                word += 1;
+                let raw = self.b.ins().load(types::I64, MemFlagsData::trusted(), self.incoming[1], offset);
+                let value = from_word(&mut self.b, raw, leaf.t);
+                let var = self.var(*slot, i, leaf.t);
+                self.b.def_var(var, value);
+                if leaf.counted {
+                    self.retain(raw);
+                }
             }
             self.own(*slot, ty);
         }
@@ -858,8 +994,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// Leaves the function with the value `out` of its body (or diverged), emits the exits and finishes the builder.
     fn finish(mut self, out: Out) {
         match out {
-            Out::Value(v) => self.jump_exit(Some(v)),
-            Out::Unit => self.jump_exit(None),
+            Out::Value(values) => self.jump_exit(&values),
+            Out::Unit => self.jump_exit(&[]),
             Out::Diverged => {}
         }
         self.finish_exits();
@@ -872,34 +1008,64 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         unsupported(what.to_string(), &self.file, span)
     }
 
-    /// The Cranelift variable of local `slot` with machine type `t`. A slot holds values of one type at a time, so the
-    /// variable is keyed by the type too.
-    fn var(&mut self, slot: usize, t: types::Type) -> Variable {
-        if let Some(var) = self.vars.get(&(slot, t)) {
+    /// The Cranelift variable of word `part` of local `slot`, with machine type `t`. A slot holds values of one type at a
+    /// time, so the variable is keyed by the type too.
+    fn var(&mut self, slot: usize, part: usize, t: types::Type) -> Variable {
+        if let Some(var) = self.vars.get(&(slot, part, t)) {
             return *var;
         }
         let var = self.b.declare_var(t);
-        self.vars.insert((slot, t), var);
+        self.vars.insert((slot, part, t), var);
         var
     }
 
-    /// The value of `e` when it is a machine value: `None` when the control flow left before it.
+    /// Sets the words of slot `slot`, a value of type `ty`, to `values` (no release of the old ones).
+    fn def_slot(&mut self, slot: usize, ty: &Ty, values: &[Value]) -> Result<(), JitError> {
+        let leaves = leaves(ty, &self.file, &self.span)?;
+        debug_assert_eq!(leaves.len(), values.len(), "a value has the words of its type");
+        for (i, (leaf, value)) in leaves.iter().zip(values).enumerate() {
+            let var = self.var(slot, i, leaf.t);
+            self.b.def_var(var, *value);
+        }
+        Ok(())
+    }
+
+    /// The current words of slot `slot`, of the layout `leaves`.
+    fn use_slot(&mut self, slot: usize, leaves: &[Leaf]) -> Vec<Value> {
+        let mut values = Vec::with_capacity(leaves.len());
+        for (i, leaf) in leaves.iter().enumerate() {
+            let var = self.var(slot, i, leaf.t);
+            values.push(self.b.use_var(var));
+        }
+        values
+    }
+
+    /// The value of `e` when it is a single word: `None` when the control flow left before it.
     fn value(&mut self, e: &Expr) -> Result<Option<Value>, JitError> {
+        match self.values(e)? {
+            Some(values) if values.len() == 1 => Ok(Some(values[0])),
+            Some(_) => unreachable!("sema checks that an operand is a single word here"),
+            None => Ok(None),
+        }
+    }
+
+    /// The words of `e`: `None` when the control flow left before it.
+    fn values(&mut self, e: &Expr) -> Result<Option<Vec<Value>>, JitError> {
         match self.expr(e)? {
-            Out::Value(v) => Ok(Some(v)),
-            Out::Unit => unreachable!("sema checks that an operand has a value"),
+            Out::Value(values) => Ok(Some(values)),
+            Out::Unit => Ok(Some(Vec::new())),
             Out::Diverged => Ok(None),
         }
     }
 
     fn expr(&mut self, e: &Expr) -> Result<Out, JitError> {
         match &e.kind {
-            ExprKind::Int(n) => Ok(Out::Value(self.b.ins().iconst(types::I64, *n))),
-            ExprKind::Bool(v) => Ok(Out::Value(self.b.ins().iconst(types::I8, i64::from(*v)))),
-            ExprKind::Float(x) | ExprKind::Length(x) => Ok(Out::Value(self.b.ins().f64const(*x))),
-            ExprKind::Duration(n) => Ok(Out::Value(self.b.ins().iconst(types::I64, *n))),
+            ExprKind::Int(n) => Ok(Out::Value(vec![self.b.ins().iconst(types::I64, *n)])),
+            ExprKind::Bool(v) => Ok(Out::Value(vec![self.b.ins().iconst(types::I8, i64::from(*v))])),
+            ExprKind::Float(x) | ExprKind::Length(x) => Ok(Out::Value(vec![self.b.ins().f64const(*x)])),
+            ExprKind::Duration(n) => Ok(Out::Value(vec![self.b.ins().iconst(types::I64, *n)])),
             // A color is its RGBA bytes in the low 32 bits, the red byte lowest (ADR 0036).
-            ExprKind::Color(rgba) => Ok(Out::Value(self.b.ins().iconst(types::I64, i64::from(u32::from_le_bytes(*rgba))))),
+            ExprKind::Color(rgba) => Ok(Out::Value(vec![self.b.ins().iconst(types::I64, i64::from(u32::from_le_bytes(*rgba)))])),
             ExprKind::Unit => Ok(Out::Unit),
             ExprKind::Local(slot) => self.local(*slot, e),
             ExprKind::Global(global) => self.global(*global, e),
@@ -909,6 +1075,14 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Builtin(builtin) => self.builtin_value(e, *builtin),
             ExprKind::Native { native, args } => self.native_expr(e, *native, args),
             ExprKind::Str(parts) => self.string(parts),
+            ExprKind::Tuple(items) => self.tuple(e, items),
+            ExprKind::Record(fields) => self.record(e, fields),
+            ExprKind::RecordUpdate { base, fields } => self.update(e, base, fields),
+            ExprKind::Field { base, label } => {
+                let index = field_index(&base.ty, label);
+                self.project(e, base, index)
+            }
+            ExprKind::TupleItem { base, index } => self.project(e, base, *index),
             ExprKind::Neg(x) => self.neg(e, x),
             ExprKind::Not(x) => self.not(e, x),
             ExprKind::Binary { op, lhs, rhs } => self.binary(e, *op, lhs, rhs),
@@ -920,41 +1094,41 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     }
 
     fn local(&mut self, slot: usize, e: &Expr) -> Result<Out, JitError> {
-        match machine_type(&e.ty, &self.file, &e.span)? {
-            None => Ok(Out::Unit),
-            Some(t) => {
-                let var = self.var(slot, t);
-                let value = self.b.use_var(var);
-                if counted(&e.ty) {
-                    self.retain(value);
-                }
-                Ok(Out::Value(value))
+        let leaves = leaves(&e.ty, &self.file, &e.span)?;
+        let values = self.use_slot(slot, &leaves);
+        for (leaf, value) in leaves.iter().zip(&values) {
+            if leaf.counted {
+                self.retain(*value);
             }
         }
+        Ok(out_of(&e.ty, values))
     }
 
-    /// Reads a top-level let from the globals array of the context (each global is one `i64`).
+    /// Reads a top-level let from the globals array of the context (each word is one `i64`, the globals' words are laid
+    /// out by `GlobalLayout`).
     fn global(&mut self, global: usize, e: &Expr) -> Result<Out, JitError> {
         if self.unit.mono.source_of(global).is_some() {
             return Err(self.unsupported("a read of a source (a service such as niri)", &e.span));
         }
-        let Some(t) = machine_type(&e.ty, &self.file, &e.span)? else {
-            return Ok(Out::Unit);
-        };
-        let offset = i32::try_from(global * 8).expect("a program has fewer globals than fit an i32 offset");
-        let globals_offset = offset_of!(runtime::JitCtx<'static>, globals) as i32;
-        let flags = MemFlagsData::trusted();
-        let base = self.b.ins().load(self.unit.ptr, flags, self.ctx, globals_offset);
-        let raw = self.b.ins().load(types::I64, flags, base, offset);
-        let value = match t {
-            types::I8 => self.b.ins().ireduce(types::I8, raw),
-            types::F64 => self.b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
-            _ => raw,
-        };
-        if counted(&e.ty) {
-            self.retain(value);
+        let leaves = leaves(&e.ty, &self.file, &e.span)?;
+        let base = self.unit.global_base[global];
+        let mut values = Vec::with_capacity(leaves.len());
+        if !leaves.is_empty() {
+            let globals_offset = offset_of!(runtime::JitCtx<'static>, globals) as i32;
+            let flags = MemFlagsData::trusted();
+            let globals = self.b.ins().load(self.unit.ptr, flags, self.ctx, globals_offset);
+            for (i, leaf) in leaves.iter().enumerate() {
+                let offset = i32::try_from(8 * (base + i)).expect("a program has fewer globals than fit an i32 offset");
+                let raw = self.b.ins().load(types::I64, flags, globals, offset);
+                values.push(from_word(&mut self.b, raw, leaf.t));
+            }
+            for (leaf, value) in leaves.iter().zip(&values) {
+                if leaf.counted {
+                    self.retain(*value);
+                }
+            }
         }
-        Ok(Out::Value(value))
+        Ok(out_of(&e.ty, values))
     }
 
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr], tail: bool) -> Result<Out, JitError> {
@@ -987,9 +1161,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         for arg in args {
             arg_types.push(arg.ty.clone());
             match self.expr(arg)? {
-                Out::Value(v) => {
-                    self.hold(&arg.ty, v);
-                    values.push(v);
+                Out::Value(words) => {
+                    self.hold(&arg.ty, &words);
+                    values.extend(words);
                 }
                 Out::Unit => {}
                 Out::Diverged => {
@@ -1070,8 +1244,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let depth = self.b.ins().load(types::I64, flags, self.ctx, depth_offset);
         let deeper = self.b.ins().iadd_imm_s(depth, 1);
         self.b.ins().store(flags, deeper, self.ctx, depth_offset);
-        let too_deep = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, deeper, MAX_DEPTH as i64);
-        self.trap_if(too_deep, "E0506", &format!("stack overflow (depth {MAX_DEPTH})"), span);
+        let too_deep = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, deeper, kachel_ir::MAX_DEPTH as i64);
+        self.trap_if(too_deep, "E0506", &format!("stack overflow (depth {})", kachel_ir::MAX_DEPTH), span);
     }
 
     /// Removes the frame that `enter_depth` added, after the call returned.
@@ -1108,10 +1282,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.return_dummy();
 
         self.b.switch_to_block(cont);
-        match machine_type(&e.ty, &self.file, &e.span)? {
-            None => Ok(Out::Unit),
-            Some(_) => Ok(Out::Value(results[0])),
-        }
+        Ok(out_of(&e.ty, results.to_vec()))
     }
 
     /// A call through a function value (ADR 0044, Part B): the callee is evaluated first, then the arguments; the
@@ -1126,13 +1297,13 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let Some(closure) = self.value(callee)? else {
             return Ok(Out::Diverged);
         };
-        self.hold(&callee.ty, closure);
+        self.hold(&callee.ty, &[closure]);
         let mut values = vec![self.ctx, closure];
         for arg in args {
             match self.expr(arg)? {
-                Out::Value(v) => {
-                    self.hold(&arg.ty, v);
-                    values.push(v);
+                Out::Value(words) => {
+                    self.hold(&arg.ty, &words);
+                    values.extend(words);
                 }
                 Out::Unit => {}
                 Out::Diverged => {
@@ -1174,22 +1345,24 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let mono = self.unit.mono;
         let function = &mono.instances[instance].func;
         let code = self.unit.lambda_code(instance)?;
-        let mut words = Vec::with_capacity(captures.len());
-        let mut env = Vec::with_capacity(captures.len());
+        let mut words = Vec::new();
+        let mut env: Vec<Part> = Vec::with_capacity(captures.len());
         for (slot, ty) in captures.iter().zip(&function.capture_tys) {
-            let Some(t) = machine_type(ty, &self.file, &e.span)? else {
+            let leaves = leaves(ty, &self.file, &e.span)?;
+            if leaves.is_empty() {
                 continue;
-            };
-            let var = self.var(*slot, t);
-            let value = self.b.use_var(var);
-            if counted(ty) {
-                self.retain(value);
             }
-            words.push(self.as_word(value));
-            env.push((ty.clone(), vec![counted(ty)]));
+            let values = self.use_slot(*slot, &leaves);
+            for (leaf, value) in leaves.iter().zip(&values) {
+                if leaf.counted {
+                    self.retain(*value);
+                }
+                words.push(self.as_word(*value));
+            }
+            env.push((ty.clone(), leaves.iter().map(|l| l.counted).collect()));
         }
         let object = self.closure_new(closure_word(self.unit.keys[instance]), env, &words, code)?;
-        Ok(Out::Value(object))
+        Ok(Out::Value(vec![object]))
     }
 
     /// A function item used as a value (ADR 0011: a top-level function is a closure with an empty environment): its
@@ -1197,7 +1370,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     fn function_value(&mut self, instance: usize) -> Result<Out, JitError> {
         let code = self.unit.item_code(instance)?;
         let object = self.closure_new(closure_word(self.unit.keys[instance]), Vec::new(), &[], code)?;
-        Ok(Out::Value(object))
+        Ok(Out::Value(vec![object]))
     }
 
     /// A built-in used as a value (ADR 0036, "Callbacks"): its closure object, whose entry is a wrapper for the type it is
@@ -1209,12 +1382,13 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         }
         let code = self.unit.builtin_code(builtin, &e.ty, &e.span)?;
         let object = self.closure_new(u64::MAX, Vec::new(), &[], code)?;
-        Ok(Out::Value(object))
+        Ok(Out::Value(vec![object]))
     }
 
-    /// Makes a closure object with the environment `env` (one part per word of `words`, which the object owns), the code
-    /// `code`, and `function` as its function id: `kachel_jit_closure_new` with the words in a stack slot.
-    fn closure_new(&mut self, function: u64, env: Vec<kachel_rt::Part>, words: &[Value], code: ClosureCode) -> Result<Value, JitError> {
+    /// Makes a closure object with the environment `env` (one part per captured value, whose words are `words`, which the
+    /// object owns), the code `code`, and `function` as its function id: `kachel_jit_closure_new` with the words in a
+    /// stack slot.
+    fn closure_new(&mut self, function: u64, env: Vec<Part>, words: &[Value], code: ClosureCode) -> Result<Value, JitError> {
         let ptr = self.unit.ptr;
         let site = self.unit.tables.closures.len() as u32;
         self.unit.tables.closures.push(ClosureSite { function, env });
@@ -1255,8 +1429,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let out = self.expr(body)?;
         self.loops.pop();
         match out {
-            Out::Value(v) => {
-                self.release_if_counted(&body.ty, v);
+            Out::Value(words) => {
+                self.release_values(&body.ty, &words);
                 self.b.ins().jump(header, &[]);
             }
             Out::Unit => {
@@ -1270,17 +1444,19 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         Ok(Out::Unit)
     }
 
-    /// `slot = value` for a `var`: the value replaces the one the slot holds, which a string releases.
-    fn assign_slot(&mut self, slot: usize, value: &Expr, v: Value) -> Result<(), JitError> {
-        let t = machine_type(&value.ty, &self.file, &value.span)?.expect("a value has a machine type");
-        let var = self.var(slot, t);
-        if counted(&value.ty) {
-            let old = self.b.use_var(var);
-            self.release_string(old);
-            self.own(slot, &value.ty);
+    /// Stores the words `values` of a value of type `ty` in slot `slot` (a `let`, or a `var`'s assignment): the words the
+    /// slot held before are released when they are counted, and the slot owns the new ones.
+    fn store_slot(&mut self, slot: usize, ty: &Ty, values: &[Value]) -> Result<(), JitError> {
+        let leaves = leaves(ty, &self.file, &self.span)?;
+        for (i, leaf) in leaves.iter().enumerate() {
+            if leaf.counted {
+                let var = self.var(slot, i, leaf.t);
+                let old = self.b.use_var(var);
+                self.release_string(old);
+                self.own_leaf(slot, i, leaf.t);
+            }
         }
-        self.b.def_var(var, v);
-        Ok(())
+        self.def_slot(slot, ty, values)
     }
 
     /// The zero of machine type `t`.
@@ -1292,24 +1468,19 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         }
     }
 
-    /// Returns a dummy result from the current function: a panic path has no value to give.
+    /// Returns dummy results from the current function: a panic path has no value to give.
     fn return_dummy(&mut self) {
         self.release_pending();
-        let dummy = self.ret.map(|t| self.zero(t));
-        self.jump_exit(dummy);
+        let ret = self.ret.clone();
+        let dummies: Vec<Value> = ret.iter().map(|t| self.zero(*t)).collect();
+        self.jump_exit(&dummies);
     }
 
-    /// Leaves the function with `value` (none for unit): a jump to the exit block, which releases the owned slots
-    /// (`finish_exits`).
-    fn jump_exit(&mut self, value: Option<Value>) {
-        match value {
-            Some(v) => {
-                self.b.ins().jump(self.exit, &[BlockArg::Value(v)]);
-            }
-            None => {
-                self.b.ins().jump(self.exit, &[]);
-            }
-        }
+    /// Leaves the function with the words `values` (none for unit): a jump to the exit block, which releases the owned
+    /// slots (`finish_exits`).
+    fn jump_exit(&mut self, values: &[Value]) {
+        let args: Vec<BlockArg> = values.iter().map(|v| BlockArg::Value(*v)).collect();
+        self.b.ins().jump(self.exit, &args);
     }
 
     /// Emits the blocks that leave the function other than by the exit: each tail call releases the owned slots and
@@ -1339,84 +1510,118 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             }
         }
         self.b.switch_to_block(self.exit);
-        let result = self.b.block_params(self.exit).first().copied();
+        let results = self.b.block_params(self.exit).to_vec();
         self.b.seal_block(self.exit);
         self.release_owned();
-        match self.ret {
-            Some(_) => {
-                let value = result.expect("the exit block takes the result");
-                self.b.ins().return_(&[value]);
-            }
-            None => {
-                self.b.ins().return_(&[]);
-            }
-        }
+        self.b.ins().return_(&results);
     }
 
-    /// Records that `slot` (of type `ty`) owns its object when the type is reference-counted (a string or a function).
+    /// Records that the counted words of slot `slot` (of type `ty`) own their objects: a string, a function value, or a
+    /// boxed object, which the code retains and releases.
     fn own(&mut self, slot: usize, ty: &Ty) {
-        if counted(ty) && !self.owned.contains(&slot) {
-            self.owned.push(slot);
+        let flags = self.counted_of(ty);
+        for (i, counted) in flags.into_iter().enumerate() {
+            if counted {
+                self.own_leaf(slot, i, types::I64);
+            }
         }
     }
 
-    /// Releases the owned slots: a slot that was never assigned on the path holds 0, which releases nothing.
+    fn own_leaf(&mut self, slot: usize, part: usize, t: types::Type) {
+        if !self.owned.contains(&(slot, part, t)) {
+            self.owned.push((slot, part, t));
+        }
+    }
+
+    /// Releases the owned words: a word that was never assigned on the path holds 0, which releases nothing.
     fn release_owned(&mut self) {
-        for slot in self.owned.clone() {
-            let var = self.var(slot, types::I64);
+        for (slot, part, t) in self.owned.clone() {
+            let var = self.var(slot, part, t);
             let value = self.b.use_var(var);
             self.release_string(value);
         }
     }
 
-    /// Releases the strings that the expressions being compiled hold (the control flow leaves them behind).
+    /// Releases the counted words that the expressions being compiled hold (the control flow leaves them behind).
     fn release_pending(&mut self) {
         for value in self.pending.clone() {
             self.release_string(value);
         }
     }
 
-    /// Holds `value` of type `ty` as a temporary of the expression being compiled, if it is counted (`release_pending`).
-    fn hold(&mut self, ty: &Ty, value: Value) {
-        if counted(ty) {
+    /// Holds the counted words of `values`, a value of type `ty`, as temporaries of the expression being compiled
+    /// (`release_pending`).
+    fn hold(&mut self, ty: &Ty, values: &[Value]) {
+        for value in self.counted_words(ty, values) {
             self.pending.push(value);
         }
     }
 
-    /// Releases the string `value` (a reference the code owns); a null word releases nothing.
+    /// Releases the counted words of `values`, a value of type `ty` that the code owns.
+    fn release_values(&mut self, ty: &Ty, values: &[Value]) {
+        for value in self.counted_words(ty, values) {
+            self.release_string(value);
+        }
+    }
+
+    /// Retains the counted words of `values`, a value of type `ty` that the code copies.
+    fn retain_values(&mut self, ty: &Ty, values: &[Value]) {
+        for value in self.counted_words(ty, values) {
+            self.retain(value);
+        }
+    }
+
+    /// The counted words among `values`, a value of type `ty`.
+    fn counted_words(&self, ty: &Ty, values: &[Value]) -> Vec<Value> {
+        let flags = self.counted_of(ty);
+        values.iter().zip(flags).filter(|(_, counted)| *counted).map(|(v, _)| *v).collect()
+    }
+
+    /// Whether each word of a value of type `ty` is counted (empty for a type without words).
+    fn counted_of(&self, ty: &Ty) -> Vec<bool> {
+        leaves(ty, &self.file, &self.span)
+            .map(|leaves| leaves.iter().map(|l| l.counted).collect())
+            .unwrap_or_default()
+    }
+
+    /// Releases the object `value` (a reference the code owns); a null word releases nothing.
     fn release_string(&mut self, value: Value) {
         let release = self.unit.helper("kachel_jit_release", &[types::I64], None);
         let release = self.unit.module.declare_func_in_func(release, self.b.func);
         self.b.ins().call(release, &[value]);
     }
 
-    /// `print(x)`: an int or a bool through its helper, any other one-word value through `print_word`, which shows it as
-    /// the interpreter does.
+    /// `print(x)`: an int or a bool through its helper, any other value through `print_words`, which shows it as the
+    /// interpreter does.
     fn print(&mut self, e: &Expr, args: &[Expr]) -> Result<Out, JitError> {
         let [arg] = args else {
             unreachable!("sema checks the arity of print")
         };
-        match machine_repr(&arg.ty) {
-            Some(Some(_)) => {}
-            _ => return Err(self.unsupported(&format!("`print` of a value of type {}", arg.ty), &e.span)),
+        if matches!(unaliased(&arg.ty), Ty::Unit) || leaves(&arg.ty, &self.file, &e.span).is_err() {
+            return Err(self.unsupported(&format!("`print` of a value of type {}", arg.ty), &e.span));
         }
-        let Some(value) = self.value(arg)? else {
+        let Some(values) = self.values(arg)? else {
             return Ok(Out::Diverged);
         };
-        let (helper, call_args) = match unaliased(&arg.ty) {
-            Ty::Int => (self.unit.print_int_fn, vec![self.ctx, value]),
-            Ty::Bool => (self.unit.print_bool_fn, vec![self.ctx, value]),
+        match unaliased(&arg.ty) {
+            Ty::Int => {
+                let print = self.unit.module.declare_func_in_func(self.unit.print_int_fn, self.b.func);
+                self.b.ins().call(print, &[self.ctx, values[0]]);
+            }
+            Ty::Bool => {
+                let print = self.unit.module.declare_func_in_func(self.unit.print_bool_fn, self.b.func);
+                self.b.ins().call(print, &[self.ctx, values[0]]);
+            }
             _ => {
-                let bits = self.as_word(value);
+                let words = self.words_slot(&values);
                 let info = self.info_of(&arg.ty);
                 let ptr = self.unit.ptr;
-                let id = self.unit.helper("kachel_jit_print_word", &[ptr, ptr, types::I64], None);
-                (id, vec![self.ctx, info, bits])
+                let id = self.unit.helper("kachel_jit_print_words", &[ptr, ptr, ptr], None);
+                let print = self.unit.module.declare_func_in_func(id, self.b.func);
+                self.b.ins().call(print, &[self.ctx, info, words]);
             }
-        };
-        let print = self.unit.module.declare_func_in_func(helper, self.b.func);
-        self.b.ins().call(print, &call_args);
-        self.release_if_counted(&arg.ty, value);
+        }
+        self.release_values(&arg.ty, &values);
         Ok(Out::Unit)
     }
 
@@ -1426,13 +1631,20 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.b.ins().iconst(self.unit.ptr, info)
     }
 
+    /// The address of a stack slot holding the words `values` (as words), for a call that reads them.
+    fn words_slot(&mut self, values: &[Value]) -> Value {
+        let ptr = self.unit.ptr;
+        let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (8 * values.len().max(1)) as u32, 3));
+        for (i, value) in values.iter().enumerate() {
+            let word = self.as_word(*value);
+            self.b.ins().stack_store(ptr, word, slot, (8 * i) as i32);
+        }
+        self.b.ins().stack_addr(ptr, slot, 0)
+    }
+
     /// The word of a machine value: a float as its bits, a bool widened to 0 or 1.
     fn as_word(&mut self, value: Value) -> Value {
-        match self.b.func.dfg.value_type(value) {
-            t if t == types::F64 => self.b.ins().bitcast(types::I64, MemFlagsData::new(), value),
-            t if t == types::I8 => self.b.ins().uextend(types::I64, value),
-            _ => value,
-        }
+        to_word(&mut self.b, value)
     }
 
     /// The conversions `int`, `float`, `px` and `ms` (ADR 0036 "Natives"): done inline, with the panics of the native
@@ -1464,7 +1676,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             (Builtin::Ms, Ty::Int) => value,
             _ => return Err(self.unsupported(&format!("`{}` of a value of type {}", builtin.name(), arg.ty), &e.span)),
         };
-        Ok(Out::Value(out))
+        Ok(Out::Value(vec![out]))
     }
 
     fn neg(&mut self, e: &Expr, x: &Expr) -> Result<Out, JitError> {
@@ -1472,12 +1684,12 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             return Ok(Out::Diverged);
         };
         match self.b.func.dfg.value_type(value) {
-            t if t == types::F64 => Ok(Out::Value(self.b.ins().fneg(value))),
+            t if t == types::F64 => Ok(Out::Value(vec![self.b.ins().fneg(value)])),
             t if t == types::I64 => {
                 let zero = self.b.ins().iconst(types::I64, 0);
                 let (negated, overflow) = self.b.ins().ssub_overflow(zero, value);
                 self.trap_if(overflow, "E0501", "integer overflow", &e.span);
-                Ok(Out::Value(negated))
+                Ok(Out::Value(vec![negated]))
             }
             _ => Err(self.unsupported(&format!("negation of a value of type {}", x.ty), &e.span)),
         }
@@ -1488,7 +1700,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let Some(value) = self.value(x)? else {
             return Ok(Out::Diverged);
         };
-        Ok(Out::Value(self.b.ins().bxor_imm_u(value, 1)))
+        Ok(Out::Value(vec![self.b.ins().bxor_imm_u(value, 1)]))
     }
 
     /// The operand types the operator takes: ints for arithmetic, ints or bools for comparisons. Other types are not
@@ -1522,17 +1734,17 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let Some(l) = self.value(lhs)? else {
             return Ok(Out::Diverged);
         };
-        self.hold(&lhs.ty, l);
+        self.hold(&lhs.ty, &[l]);
         let Some(r) = self.value(rhs)? else {
             self.pending.truncate(mark);
             return Ok(Out::Diverged);
         };
         self.pending.truncate(mark);
         if unaliased(&lhs.ty) == &Ty::Str {
-            return Ok(Out::Value(self.string_comparison(op, l, r)));
+            return Ok(Out::Value(vec![self.string_comparison(op, l, r)]));
         }
         if self.b.func.dfg.value_type(l) == types::F64 {
-            return Ok(Out::Value(self.float_binary(op, l, r)));
+            return Ok(Out::Value(vec![self.float_binary(op, l, r)]));
         }
         let result = match op {
             BinOp::Add => {
@@ -1559,7 +1771,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             BinOp::Ge => self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, l, r),
             BinOp::Concat | BinOp::And | BinOp::Or => unreachable!("handled above"),
         };
-        Ok(Out::Value(result))
+        Ok(Out::Value(vec![result]))
     }
 
     /// An operator on two floats (a `float` or a `Length`). `==` and `!=` are IEEE (`NaN != NaN`, `0.0 == -0.0`); the
@@ -1639,19 +1851,19 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.b.ins().jump(merge, &[BlockArg::Value(decided)]);
 
         self.b.switch_to_block(merge);
-        Ok(Out::Value(self.b.block_params(merge)[0]))
+        Ok(Out::Value(vec![self.b.block_params(merge)[0]]))
     }
 
     fn if_(&mut self, e: &Expr, cond: &Expr, then: &Expr, els: &Expr) -> Result<Out, JitError> {
         let Some(condition) = self.value(cond)? else {
             return Ok(Out::Diverged);
         };
-        let result = machine_type(&e.ty, &self.file, &e.span)?;
+        let result = leaves(&e.ty, &self.file, &e.span)?;
         let then_block = self.b.create_block();
         let else_block = self.b.create_block();
         let merge = self.b.create_block();
-        if let Some(t) = result {
-            self.b.append_block_param(merge, t);
+        for leaf in &result {
+            self.b.append_block_param(merge, leaf.t);
         }
         self.b.ins().brif(condition, then_block, &[], else_block, &[]);
 
@@ -1659,8 +1871,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         for (block, branch) in [(then_block, then), (else_block, els)] {
             self.b.switch_to_block(block);
             match self.expr(branch)? {
-                Out::Value(v) => {
-                    self.b.ins().jump(merge, &[BlockArg::Value(v)]);
+                Out::Value(values) => {
+                    let args: Vec<BlockArg> = values.iter().map(|v| BlockArg::Value(*v)).collect();
+                    self.b.ins().jump(merge, &args);
                     reached = true;
                 }
                 Out::Unit => {
@@ -1677,52 +1890,40 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             self.b.ins().trap(TrapCode::unwrap_user(1));
             return Ok(Out::Diverged);
         }
-        Ok(match result {
-            Some(_) => Out::Value(self.b.block_params(merge)[0]),
-            None => Out::Unit,
-        })
+        let values = self.b.block_params(merge).to_vec();
+        Ok(out_of(&e.ty, values))
     }
 
     fn block(&mut self, span: &Span, stmts: &[Stmt], tail: Option<&Expr>) -> Result<Out, JitError> {
         for stmt in stmts {
             match stmt {
                 Stmt::Let { slot, value } => match self.expr(value)? {
-                    Out::Value(v) => {
-                        let t = machine_type(&value.ty, &self.file, &value.span)?
-                            .expect("a value has a machine type");
-                        let var = self.var(*slot, t);
-                        if counted(&value.ty) {
-                            // The slot's previous string is released (a `let` in a loop runs again).
-                            let old = self.b.use_var(var);
-                            self.release_string(old);
-                            self.own(*slot, &value.ty);
-                        }
-                        self.b.def_var(var, v);
-                    }
+                    // The slot's previous counted words are released (a `let` in a loop runs again).
+                    Out::Value(values) => self.store_slot(*slot, &value.ty, &values)?,
                     Out::Unit => {}
                     Out::Diverged => return Ok(Out::Diverged),
                 },
                 Stmt::Expr(x) => match self.expr(x)? {
                     Out::Diverged => return Ok(Out::Diverged),
-                    Out::Value(v) => self.release_if_counted(&x.ty, v),
+                    Out::Value(values) => self.release_values(&x.ty, &values),
                     Out::Unit => {}
                 },
                 Stmt::Return(x) => {
                     match self.expr(x)? {
-                        Out::Value(v) => {
+                        Out::Value(values) => {
                             self.release_pending();
-                            self.jump_exit(Some(v));
+                            self.jump_exit(&values);
                         }
                         Out::Unit => {
                             self.release_pending();
-                            self.jump_exit(None);
+                            self.jump_exit(&[]);
                         }
                         Out::Diverged => {}
                     }
                     return Ok(Out::Diverged);
                 }
                 Stmt::Assign { slot, value } => match self.expr(value)? {
-                    Out::Value(v) => self.assign_slot(*slot, value, v)?,
+                    Out::Value(values) => self.store_slot(*slot, &value.ty, &values)?,
                     Out::Unit => {}
                     Out::Diverged => return Ok(Out::Diverged),
                 },
@@ -1764,17 +1965,19 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// Calls the native `native` with the argument values of `args`, following the native calling convention (ADR 0036):
     /// `sig_params` and `sig_ret` are the signature of the native, whose variables the call's types solve.
     fn native_call(&mut self, e: &Expr, native: NativeFn, sig_params: &[Ty], sig_ret: &Ty, args: &[Expr]) -> Result<Out, JitError> {
-        let mut values = Vec::with_capacity(args.len());
+        let mut values: Vec<Vec<Value>> = Vec::with_capacity(args.len());
         let mut arg_tys = Vec::with_capacity(args.len());
         let mark = self.pending.len();
         for arg in args {
-            machine_type(&arg.ty, &self.file, &arg.span)?
-                .ok_or_else(|| self.unsupported(&format!("a native with an argument of type {}", arg.ty), &arg.span))?;
+            if matches!(unaliased(&arg.ty), Ty::Unit) {
+                return Err(self.unsupported(&format!("a native with an argument of type {}", arg.ty), &arg.span));
+            }
+            leaves(&arg.ty, &self.file, &arg.span)?;
             arg_tys.push(arg.ty.clone());
             match self.expr(arg)? {
-                Out::Value(v) => {
-                    self.hold(&arg.ty, v);
-                    values.push(v);
+                Out::Value(words) => {
+                    self.hold(&arg.ty, &words);
+                    values.push(words);
                 }
                 Out::Unit => unreachable!("sema checks that a native's argument has a value"),
                 Out::Diverged => {
@@ -1788,9 +1991,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     }
 
     /// The call of a native with argument values (`native_call` after the arguments are evaluated). The result is owned
-    /// by the caller; the arguments are borrowed by the native, so the owned ones (strings) are released after the call,
-    /// on the panic path too. The native's panic becomes the pending panic at `span` (`kachel_jit_native_panic`), as the
-    /// interpreter reports it (`Machine::fail`). `ret_ty` is the type of the call.
+    /// by the caller; the arguments are borrowed by the native, so the counted words of the owned ones are released after
+    /// the call, on the panic path too. The native's panic becomes the pending panic at `span` (`kachel_jit_native_panic`),
+    /// as the interpreter reports it (`Machine::fail`). `ret_ty` is the type of the call; `args` holds the words of each
+    /// argument, of the type in `arg_tys`.
     #[allow(clippy::too_many_arguments)]
     fn native_values(
         &mut self,
@@ -1799,26 +2003,35 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         native: NativeFn,
         sig_params: &[Ty],
         sig_ret: &Ty,
-        values: &[Value],
+        args: &[Vec<Value>],
         arg_tys: &[Ty],
     ) -> Result<Out, JitError> {
-        let ret = machine_type(ret_ty, &self.file, span)?;
+        let ret = leaves(ret_ty, &self.file, span)?;
         let type_args = native_type_args(sig_params, sig_ret, arg_tys, ret_ty).into_boxed_slice();
         let type_args_ptr = type_args.as_ptr() as i64;
         self.unit.tables.type_args.push(type_args);
 
         // The argument words, then the result, in stack slots of the calling function.
+        let words: usize = args.iter().map(Vec::len).sum();
         let args_slot = self.b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
-            (8 * values.len().max(1)) as u32,
+            (8 * words.max(1)) as u32,
             3,
         ));
         let ptr = self.unit.ptr;
-        for (i, value) in values.iter().enumerate() {
-            let word = self.as_word(*value);
-            self.b.ins().stack_store(ptr, word, args_slot, (8 * i) as i32);
+        let mut next = 0;
+        for values in args {
+            for value in values {
+                let word = self.as_word(*value);
+                self.b.ins().stack_store(ptr, word, args_slot, 8 * next);
+                next += 1;
+            }
         }
-        let ret_slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
+        let ret_slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            (8 * ret.len().max(1)) as u32,
+            3,
+        ));
 
         let mut signature = self.unit.module.make_signature();
         for _ in 0..4 {
@@ -1832,29 +2045,21 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let ret_addr = self.b.ins().stack_addr(ptr, ret_slot, 0);
         let inst = self.b.ins().call_indirect(sig_ref, function, &[self.ctx, tys, args_addr, ret_addr]);
         let code = self.b.inst_results(inst)[0];
-        for (value, ty) in values.iter().zip(arg_tys) {
-            self.release_if_counted(ty, *value);
+        for (values, ty) in args.iter().zip(arg_tys) {
+            self.release_values(ty, values);
         }
         let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, code, 0);
         self.native_panic_if(failed, span);
 
-        let Some(t) = ret else {
+        if matches!(unaliased(ret_ty), Ty::Unit) {
             return Ok(Out::Unit);
-        };
-        let raw = self.b.ins().stack_load(ptr, types::I64, ret_slot, 0);
-        let value = match t {
-            t if t == types::I8 => self.b.ins().ireduce(types::I8, raw),
-            t if t == types::F64 => self.b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
-            _ => raw,
-        };
-        Ok(Out::Value(value))
-    }
-
-    /// Releases the value `value` of type `ty` when it is counted (the one reference the expression owns).
-    fn release_if_counted(&mut self, ty: &Ty, value: Value) {
-        if counted(ty) {
-            self.release_string(value);
         }
+        let mut values = Vec::with_capacity(ret.len());
+        for (i, leaf) in ret.iter().enumerate() {
+            let raw = self.b.ins().stack_load(ptr, types::I64, ret_slot, (8 * i) as i32);
+            values.push(from_word(&mut self.b, raw, leaf.t));
+        }
+        Ok(Out::Value(values))
     }
 
     /// A string literal: its object is made now and owned by the tables; the value is a new reference to it.
@@ -1866,7 +2071,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         value
     }
 
-    /// Adds a reference to the string `value` (a new owned value of the same string).
+    /// Adds a reference to the object `value` (a new owned value of the same object).
     fn retain(&mut self, value: Value) {
         let retain = self.unit.helper("kachel_jit_retain", &[types::I64], None);
         let retain = self.unit.module.declare_func_in_func(retain, self.b.func);
@@ -1884,7 +2089,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                     StrPart::Expr(_) => unreachable!("all parts are text"),
                 })
                 .collect();
-            return Ok(Out::Value(self.literal(&text)));
+            return Ok(Out::Value(vec![self.literal(&text)]));
         }
         let mark = self.pending.len();
         let mut accumulated: Option<Value> = None;
@@ -1903,11 +2108,11 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                     self.literal("()")
                 }
                 StrPart::Expr(x) => {
-                    let Some(value) = self.value(x)? else {
+                    let Some(values) = self.values(x)? else {
                         self.pending.truncate(mark);
                         return Ok(Out::Diverged);
                     };
-                    self.show(x, value)?
+                    self.show(x, values)?
                 }
             };
             self.pending.truncate(mark);
@@ -1916,33 +2121,31 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 Some(left) => self.concat_values(left, piece),
             });
         }
-        Ok(Out::Value(match accumulated {
+        Ok(Out::Value(vec![match accumulated {
             Some(value) => value,
             None => self.literal(""),
-        }))
+        }]))
     }
 
-    /// `show` of the value `value` of the type of `x`: a new string, and `value` is released.
-    fn show(&mut self, x: &Expr, value: Value) -> Result<Value, JitError> {
+    /// `show` of the words `values` of the type of `x`: a new string, and the words are released.
+    fn show(&mut self, x: &Expr, values: Vec<Value>) -> Result<Value, JitError> {
         let (params, ret) = builtin_signature(Builtin::Show).expect("show has a signature");
         let native = kachel_rt::natives::builtin_fn(Builtin::Show).expect("show is a native");
         let arg_tys = [x.ty.clone()];
-        match self.native_values(&x.span, &Ty::Str, native, &params, &ret, &[value], &arg_tys)? {
-            Out::Value(v) => Ok(v),
+        match self.native_values(&x.span, &Ty::Str, native, &params, &ret, &[values], &arg_tys)? {
+            Out::Value(v) => Ok(v[0]),
             Out::Unit | Out::Diverged => unreachable!("show returns a string"),
         }
     }
 
     /// The concatenation of two owned strings: a new string; both are released.
     fn concat_values(&mut self, left: Value, right: Value) -> Value {
-        let ptr = self.unit.ptr;
         let id = self.unit.helper("kachel_jit_concat", &[types::I64, types::I64], Some(types::I64));
         let concat = self.unit.module.declare_func_in_func(id, self.b.func);
         let inst = self.b.ins().call(concat, &[left, right]);
         let joined = self.b.inst_results(inst)[0];
-        let _ = ptr;
-        self.release_if_counted(&Ty::Str, left);
-        self.release_if_counted(&Ty::Str, right);
+        self.release_string(left);
+        self.release_string(right);
         joined
     }
 
@@ -1952,13 +2155,13 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let Some(l) = self.value(lhs)? else {
             return Ok(Out::Diverged);
         };
-        self.hold(&lhs.ty, l);
+        self.hold(&lhs.ty, &[l]);
         let Some(r) = self.value(rhs)? else {
             self.pending.truncate(mark);
             return Ok(Out::Diverged);
         };
         self.pending.truncate(mark);
-        Ok(Out::Value(self.concat_values(l, r)))
+        Ok(Out::Value(vec![self.concat_values(l, r)]))
     }
 
     /// A comparison of two strings (both owned, released here): `==` and `!=` by `value_ops::eq`, the others by the order of
@@ -1990,9 +2193,166 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 }
             }
         };
-        self.release_if_counted(&Ty::Str, l);
-        self.release_if_counted(&Ty::Str, r);
+        self.release_string(l);
+        self.release_string(r);
         result
+    }
+
+    /// A tuple expression: its items are evaluated in order (each held while the next is evaluated), then the aggregate
+    /// of `ty` is built from them (`aggregate`).
+    fn tuple(&mut self, e: &Expr, items: &[Expr]) -> Result<Out, JitError> {
+        let mark = self.pending.len();
+        let mut parts = Vec::with_capacity(items.len());
+        for item in items {
+            match self.expr(item)? {
+                Out::Value(words) => {
+                    self.hold(&item.ty, &words);
+                    parts.push(words);
+                }
+                Out::Unit => parts.push(Vec::new()),
+                Out::Diverged => {
+                    self.pending.truncate(mark);
+                    return Ok(Out::Diverged);
+                }
+            }
+        }
+        self.pending.truncate(mark);
+        let words = self.aggregate(&e.span, &e.ty, parts)?;
+        Ok(Out::Value(words))
+    }
+
+    /// A record literal: its fields are evaluated in source order, and the aggregate takes them in label order.
+    fn record(&mut self, e: &Expr, fields: &[(Rc<str>, Expr)]) -> Result<Out, JitError> {
+        let mark = self.pending.len();
+        let mut given: Vec<(String, Vec<Value>)> = Vec::with_capacity(fields.len());
+        for (label, item) in fields {
+            match self.expr(item)? {
+                Out::Value(words) => {
+                    self.hold(&item.ty, &words);
+                    given.push((label.to_string(), words));
+                }
+                Out::Unit => given.push((label.to_string(), Vec::new())),
+                Out::Diverged => {
+                    self.pending.truncate(mark);
+                    return Ok(Out::Diverged);
+                }
+            }
+        }
+        self.pending.truncate(mark);
+        let Ty::Record(sorted, _) = unaliased(&e.ty) else {
+            unreachable!("sema types a record literal as a record");
+        };
+        let mut parts = Vec::with_capacity(sorted.len());
+        for (name, _) in sorted {
+            let at = given
+                .iter()
+                .position(|(label, _)| label == name)
+                .expect("sema checks that a record literal has every field of its type");
+            parts.push(std::mem::take(&mut given[at].1));
+        }
+        let words = self.aggregate(&e.span, &e.ty, parts)?;
+        Ok(Out::Value(words))
+    }
+
+    /// `{base with fields}`: a copy of `base` with the given fields replaced. The base is evaluated first, then the new
+    /// fields in source order. The unchanged fields are retained for the copy, and the base is released.
+    fn update(&mut self, e: &Expr, base: &Expr, fields: &[(Rc<str>, Expr)]) -> Result<Out, JitError> {
+        let mark = self.pending.len();
+        let Some(base_words) = self.values(base)? else {
+            return Ok(Out::Diverged);
+        };
+        self.hold(&base.ty, &base_words);
+        let mut updated: Vec<(usize, Vec<Value>)> = Vec::with_capacity(fields.len());
+        for (label, item) in fields {
+            let index = field_index(&base.ty, label);
+            match self.expr(item)? {
+                Out::Value(words) => {
+                    self.hold(&item.ty, &words);
+                    updated.push((index, words));
+                }
+                Out::Unit => updated.push((index, Vec::new())),
+                Out::Diverged => {
+                    self.pending.truncate(mark);
+                    return Ok(Out::Diverged);
+                }
+            }
+        }
+        self.pending.truncate(mark);
+        let old = self.fields_of(&base.ty, &base_words)?;
+        let mut parts = Vec::with_capacity(old.len());
+        for (index, ty) in item_types(&base.ty).iter().enumerate() {
+            match updated.iter().position(|(at, _)| *at == index) {
+                Some(at) => parts.push(std::mem::take(&mut updated[at].1)),
+                None => {
+                    let kept = old[index].clone();
+                    self.retain_values(ty, &kept);
+                    parts.push(kept);
+                }
+            }
+        }
+        self.release_values(&base.ty, &base_words);
+        let words = self.aggregate(&e.span, &e.ty, parts)?;
+        Ok(Out::Value(words))
+    }
+
+    /// The field or item `index` of `base`: its words are retained (a new reference), and the base is released.
+    fn project(&mut self, e: &Expr, base: &Expr, index: usize) -> Result<Out, JitError> {
+        let Some(base_words) = self.values(base)? else {
+            return Ok(Out::Diverged);
+        };
+        let field = self.fields_of(&base.ty, &base_words)?.swap_remove(index);
+        let item = item_types(&base.ty).swap_remove(index);
+        self.retain_values(&item, &field);
+        self.release_values(&base.ty, &base_words);
+        Ok(out_of(&e.ty, field))
+    }
+
+    /// The words of each item of a tuple or record value `words` (its words in layout order, or the one pointer of a
+    /// boxed object, whose items are loaded). The words are borrowed: nothing is retained or released here.
+    fn fields_of(&mut self, ty: &Ty, words: &[Value]) -> Result<Vec<Vec<Value>>, JitError> {
+        let boxed = is_boxed(ty, &self.file, &self.span)?;
+        let mut out = Vec::new();
+        let mut offset = 0;
+        for item in item_types(ty) {
+            let leaves = leaves(&item, &self.file, &self.span)?;
+            let mut values = Vec::with_capacity(leaves.len());
+            for (i, leaf) in leaves.iter().enumerate() {
+                if boxed {
+                    let at = i32::try_from(8 * (BOXED_BODY + offset + i)).expect("a boxed value has fewer words than fit an i32 offset");
+                    let raw = self.b.ins().load(types::I64, MemFlagsData::trusted(), words[0], at);
+                    values.push(from_word(&mut self.b, raw, leaf.t));
+                } else {
+                    values.push(words[offset + i]);
+                }
+            }
+            offset += leaves.len();
+            out.push(values);
+        }
+        Ok(out)
+    }
+
+    /// The aggregate of type `ty` from its items' words `parts` (in layout order). Unboxed, its words are the items'
+    /// words in order. Boxed, the words go into a new boxed object (ADR 0036, "Heap objects"), which the value owns; the
+    /// counted words of the items are moved into it, not retained again.
+    fn aggregate(&mut self, span: &Span, ty: &Ty, parts: Vec<Vec<Value>>) -> Result<Vec<Value>, JitError> {
+        let flat: Vec<Value> = parts.into_iter().flatten().collect();
+        if !is_boxed(ty, &self.file, span)? {
+            return Ok(flat);
+        }
+        let mut site_parts: Vec<Part> = Vec::new();
+        for item in item_types(ty) {
+            let flags = leaves(&item, &self.file, span)?.iter().map(|l| l.counted).collect();
+            site_parts.push((item, flags));
+        }
+        let site = self.unit.tables.boxes.len() as u32;
+        self.unit.tables.boxes.push(site_parts);
+        let words = self.words_slot(&flat);
+        let ptr = self.unit.ptr;
+        let site_id = self.b.ins().iconst(types::I32, i64::from(site));
+        let id = self.unit.helper("kachel_jit_boxed_new", &[ptr, types::I32, ptr], Some(types::I64));
+        let make = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(make, &[self.ctx, site_id, words]);
+        Ok(vec![self.b.inst_results(inst)[0]])
     }
 
     /// `trap_if` for the panic of a native call: the native has recorded its panic, which becomes the pending one.
@@ -2069,7 +2429,8 @@ fn fn_type(ty: &Ty, file: &str, span: &Span) -> Result<(Vec<Ty>, Ty), JitError> 
     }
 }
 
-/// The machine type of a Kachel type, or `None` for a type that is not compiled yet. The inner `None` is unit.
+/// The machine type of a scalar Kachel type (one word, not a tuple or record), or `None` for a type that is not
+/// compiled yet. The inner `None` is unit.
 fn machine_repr(ty: &Ty) -> Option<Option<types::Type>> {
     match ty {
         Ty::Int | Ty::Duration | Ty::Time | Ty::Color | Ty::Str => Some(Some(types::I64)),
@@ -2083,7 +2444,8 @@ fn machine_repr(ty: &Ty) -> Option<Option<types::Type>> {
     }
 }
 
-/// The machine type of a Kachel type: `None` for unit, and an error for a type the JIT does not compile yet.
+/// The machine type of a scalar Kachel type: `None` for unit, and an error for a type the JIT does not compile as one
+/// word (a tuple or record is a sequence of words, see `leaves`).
 fn machine_type(ty: &Ty, file: &str, span: &Span) -> Result<Option<types::Type>, JitError> {
     match machine_repr(ty) {
         Some(t) => Ok(t),

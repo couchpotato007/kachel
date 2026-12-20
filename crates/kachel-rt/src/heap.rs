@@ -92,7 +92,7 @@ const CLOSURE_INSTANCE: usize = 4;
 pub const CLOSURE_ENV: usize = 5;
 const TAG: usize = 2;
 const VARIANT_BODY: usize = 3;
-const BOXED_BODY: usize = 2;
+pub const BOXED_BODY: usize = 2;
 const OPAQUE_BOX: usize = 2;
 const OPAQUE_WORDS: usize = 3;
 

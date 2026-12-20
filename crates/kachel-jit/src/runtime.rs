@@ -32,7 +32,7 @@ pub(crate) struct FrameSite {
 
 /// The closure object a lambda or a function value makes (`kachel_jit_closure_new`): its function word (the key of the
 /// instance it is, `keys::closure_word`, stable across compilations), and the layout of its environment (one part per
-/// captured word, with its pointer mask).
+/// captured value, with the pointer mask of its words).
 pub(crate) struct ClosureSite {
     pub function: u64,
     pub env: Vec<kachel_rt::Part>,
@@ -44,6 +44,8 @@ pub(crate) struct Tables {
     pub sites: Vec<PanicSite>,
     pub frames: Vec<FrameSite>,
     pub closures: Vec<ClosureSite>,
+    /// The layout of each boxed tuple or record (`kachel_jit_boxed_new`): one part per item, with its pointer mask.
+    pub boxes: Vec<Vec<kachel_rt::Part>>,
     /// The type arguments of each native call site (`kachel_ir::native_type_args`), one boxed slice per site. The boxes
     /// do not move, so the code can embed their addresses.
     pub type_args: Vec<Box<[&'static TypeInfo]>>,
@@ -222,13 +224,39 @@ pub(crate) extern "C" fn kachel_jit_float_order(a: f64, b: f64) -> i8 {
     }
 }
 
-/// `print` of a value of a type of one word (a float, a `Length`, a `Duration`, a `Time` or a `Color`): the text `show`
-/// gives it and a line break. `info` is the interned type, which lives for the whole run.
-pub(crate) extern "C" fn kachel_jit_print_word(ctx: *mut u8, info: *const TypeInfo, word: i64) {
+/// `print` of a value of any type but int and bool: the text `show` gives it and a line break. `info` is the interned
+/// type, which lives for the whole run, and `words` the value's words (`info.layout().words()` of them).
+pub(crate) extern "C" fn kachel_jit_print_words(ctx: *mut u8, info: *const TypeInfo, words: *const u64) {
     // SAFETY: as in `kachel_jit_panic`; `info` is an interned `TypeInfo`, which the compiler embedded in the code.
     let ctx = unsafe { context(ctx) };
     let info = unsafe { &*info };
-    let _ = writeln!(ctx.out, "{}", value_ops::show(info.ty(), &[word as u64]));
+    // SAFETY: the code stored the value's words in a stack slot for this call.
+    let words = unsafe { words_of(words, info.layout().words()) };
+    let _ = writeln!(ctx.out, "{}", value_ops::show(info.ty(), words));
+}
+
+/// The `n` words at `words`, which the compiled code stored in a stack slot for the call (none when `n` is 0).
+///
+/// # Safety
+/// `words` must point to `n` readable words, or `n` must be 0.
+unsafe fn words_of<'a>(words: *const u64, n: usize) -> &'a [u64] {
+    if n == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(words, n) }
+    }
+}
+
+/// Makes the boxed object of site `site` from its `words`: the code moved their references into the object, so none is
+/// retained here. Returns the object, owned by the caller.
+pub(crate) extern "C" fn kachel_jit_boxed_new(ctx: *mut u8, site: u32, words: *const u64) -> u64 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let parts = ctx.tables.boxes[site as usize].clone();
+    let count: usize = parts.iter().map(|part| part.1.len()).sum();
+    // SAFETY: the code stored the site's words in a stack slot for this call.
+    let words = unsafe { words_of(words, count) };
+    kachel_rt::boxed_new(parts, words)
 }
 
 /// Makes the closure object of site `site`: its environment is the `env` words (owned by the object: the code retained
@@ -238,12 +266,9 @@ pub(crate) extern "C" fn kachel_jit_closure_new(ctx: *mut u8, site: u32, env: *c
     // SAFETY: as in `kachel_jit_panic`.
     let ctx = unsafe { context(ctx) };
     let site = &ctx.tables.closures[site as usize];
-    let words: &[u64] = if site.env.is_empty() {
-        &[]
-    } else {
-        // SAFETY: the code stored one word per part of the site, in a stack slot that lives for this call.
-        unsafe { std::slice::from_raw_parts(env, site.env.len()) }
-    };
+    let count: usize = site.env.iter().map(|part| part.1.len()).sum();
+    // SAFETY: the code stored the environment's words in a stack slot that lives for this call.
+    let words = unsafe { words_of(env, count) };
     let object = kachel_rt::closure_with_instance(site.function, adapter as u64, site.env.clone(), words);
     // SAFETY: `object` is the closure object just made.
     unsafe { kachel_rt::closure_set_code(object, entry as u64) };

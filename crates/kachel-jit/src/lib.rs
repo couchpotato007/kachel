@@ -11,7 +11,7 @@ mod lower;
 mod runtime;
 
 use kachel_diag::Span;
-use kachel_ir::{FnId, MonoProgram, Panic, Ty};
+use kachel_ir::{FnId, MonoProgram, Panic};
 use kachel_rt::RtCtx;
 use runtime::{JitCtx, Tables};
 use cranelift_jit::JITModule;
@@ -64,15 +64,16 @@ pub struct Compiled {
     tables: Rc<RefCell<Tables>>,
     /// The instances the last compilation compiled, not the cached ones.
     compiled_instances: usize,
-    global_count: usize,
+    /// The layout of the globals array (`lower::GlobalLayout`): its size in words, and the first word of each global.
+    global_words: usize,
+    global_base: Vec<usize>,
     /// The initializers that run, in order: (global index, the entry shim of the function that computes it).
     inits: Vec<(usize, *const u8)>,
     /// The entry shim of each entry point, by function.
     shims: HashMap<FnId, *const u8>,
     /// The test-only fault switch of `KACHEL_JIT_FAULT=print_plus_one` (see `runtime::JitCtx::plus_one`), read at compile time.
     plus_one: bool,
-    /// The globals that hold reference-counted objects (their initializer returns a string or a function value): the run
-    /// releases them when it ends.
+    /// The words of the globals that hold reference-counted objects: the run releases them when it ends.
     counted_globals: Vec<usize>,
 }
 
@@ -83,6 +84,8 @@ pub struct Compiled {
 pub struct JitCache {
     pub(crate) tables: Rc<RefCell<Tables>>,
     pub(crate) code: HashMap<u64, lower::CachedFn>,
+    /// The first word of each global the code was compiled with: cached code reads the globals at these words.
+    pub(crate) globals: Vec<usize>,
     modules: Vec<Rc<JITModule>>,
 }
 
@@ -96,19 +99,14 @@ impl Compiled {
     /// again, and the instances compiled here are added to the cache.
     pub fn compile_with(mono: &MonoProgram, cache: &mut JitCache) -> Result<Compiled, JitError> {
         let product = lower::compile(mono, cache)?;
-        let counted_globals = mono
-            .inits
-            .iter()
-            .filter(|(_, init)| is_counted(&mono.instances[*init].func.body.ty))
-            .map(|(global, _)| *global)
-            .collect();
         cache.modules.push(Rc::new(product.module));
         Ok(Compiled {
-            counted_globals,
+            counted_globals: product.globals.counted,
             _modules: cache.modules.clone(),
             tables: Rc::clone(&cache.tables),
             compiled_instances: product.compiled_instances,
-            global_count: mono.global_count,
+            global_words: product.globals.words,
+            global_base: product.globals.base,
             inits: product.inits,
             shims: product.shims,
             plus_one: std::env::var("KACHEL_JIT_FAULT").is_ok_and(|fault| fault == "print_plus_one"),
@@ -129,7 +127,7 @@ impl Compiled {
 
     /// `run`, on the thread that calls it.
     fn run_here(&self, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
-        let mut globals = vec![0i64; self.global_count];
+        let mut globals = vec![0i64; self.global_words];
         let tables = self.tables.borrow();
         let mut ctx = JitCtx {
             rt: RtCtx { call: Some(runtime::kachel_jit_call_hook), ..RtCtx::default() },
@@ -143,16 +141,19 @@ impl Compiled {
         let ctx_ptr = &mut ctx as *mut JitCtx<'_> as *mut u8;
         let globals_ptr = ctx.globals;
         let outcome = (|| {
-            for &(global, shim) in &self.inits {
-                let value = call_shim(shim, ctx_ptr);
+            for (global, shim) in &self.inits {
+                // The shim stores the value's words where the global lives (`GlobalLayout`), even when it panics: the words
+                // of a panic are dummies, and a counted one is released at the end of the run.
+                // SAFETY: the global's words are inside the array, which outlives the run.
+                let at = unsafe { globals_ptr.add(self.global_base[*global]) };
+                call_shim(*shim, ctx_ptr, at);
                 if ctx.rt.panicking != 0 {
                     return Err(ctx.take_panic());
                 }
-                // SAFETY: `global` is below `global_count`, the length of `globals`, which outlives the run.
-                unsafe { *globals_ptr.add(global) = value };
             }
             let shim = *self.shims.get(&entry).expect("the entry was given to compile");
-            call_shim(shim, ctx_ptr);
+            let mut out = [0i64; 4];
+            call_shim(shim, ctx_ptr, out.as_mut_ptr());
             if ctx.rt.panicking != 0 {
                 return Err(ctx.take_panic());
             }
@@ -160,23 +161,14 @@ impl Compiled {
         })();
         // The globals own their strings and function values, so the run releases them when it ends, however it ends (a
         // global whose initializer did not run holds 0).
-        for &global in &self.counted_globals {
-            // SAFETY: as above; a counted global holds the one reference the run owns.
-            let value = unsafe { *globals_ptr.add(global) } as u64;
+        for &word in &self.counted_globals {
+            // SAFETY: as above; a counted word holds the one reference the run owns.
+            let value = unsafe { *globals_ptr.add(word) } as u64;
             if value != 0 {
                 unsafe { kachel_rt::release(value) };
             }
         }
         outcome
-    }
-}
-
-/// Whether a value of the type is a reference-counted object (a string or a function value), behind any aliases.
-fn is_counted(ty: &Ty) -> bool {
-    match ty {
-        Ty::Str | Ty::Fn(..) => true,
-        Ty::Alias { ty, .. } => is_counted(ty),
-        _ => false,
     }
 }
 
@@ -207,11 +199,12 @@ fn on_program_stack<T: Send>(work: impl FnOnce() -> T) -> T {
     })
 }
 
-/// Calls the entry shim `shim` with the context. The shim returns the value of the function as an `i64` (0 for unit).
-fn call_shim(shim: *const u8, ctx: *mut u8) -> i64 {
-    // SAFETY: `shim` is the address of a function the module compiled with this signature (see `lower::Shim`).
-    let function: extern "C" fn(*mut u8) -> i64 = unsafe { std::mem::transmute(shim) };
-    function(ctx)
+/// Calls the entry shim `shim` with the context. The shim stores the words of the function's value at `out`.
+fn call_shim(shim: *const u8, ctx: *mut u8, out: *mut i64) {
+    // SAFETY: `shim` is the address of a function the module compiled with this signature (see `lower::shim`), and `out`
+    // has room for the value's words.
+    let function: extern "C" fn(*mut u8, *mut i64) = unsafe { std::mem::transmute(shim) };
+    function(ctx, out)
 }
 
 #[cfg(test)]
@@ -1146,7 +1139,7 @@ mod tests {
         let compiled = Compiled::compile(&mono).expect("the program compiles");
         let shim = compiled.inits[0].1;
         let tables = compiled.tables.borrow();
-        let mut globals = vec![0i64; compiled.global_count];
+        let mut globals = vec![0i64; compiled.global_words];
         let mut out = Vec::new();
         let mut ctx = JitCtx {
             rt: RtCtx { call: Some(runtime::kachel_jit_call_hook), ..RtCtx::default() },
@@ -1158,7 +1151,9 @@ mod tests {
             depth: 0,
         };
         let ctx_ptr = &mut ctx as *mut JitCtx<'_> as *mut u8;
-        let closure = call_shim(shim, ctx_ptr) as u64;
+        let mut value = [0i64; 4];
+        call_shim(shim, ctx_ptr, value.as_mut_ptr());
+        let closure = value[0] as u64;
         let int = kachel_rt::type_info(&Ty::Int);
         let sig = [int, int, int];
         let mut ret = [0u64];
@@ -1442,4 +1437,221 @@ mod tests {
         assert_eq!(words_after, words, "the same instance has the same word in both programs");
     }
 
+    /// The type of a record of five words (boxed, ADR 0036): `{a: int, b: string, c: float, d: bool, e: string}`.
+    fn big_ty() -> Ty {
+        Ty::Record(
+            vec![
+                ("a".into(), Ty::Int),
+                ("b".into(), Ty::Str),
+                ("c".into(), Ty::Float),
+                ("d".into(), Ty::Bool),
+                ("e".into(), Ty::Str),
+            ],
+            None,
+        )
+    }
+
+    /// `{a = n, b = b, c = 1.5, d = true, e = "e"}` (a value of `big_ty`).
+    fn big_of(n: i64, b: &str) -> Expr {
+        record_of(vec![
+            ("a", int(n)),
+            ("b", text(b)),
+            ("c", float(1.5)),
+            ("d", expr(Ty::Bool, ExprKind::Bool(true))),
+            ("e", text("e")),
+        ])
+    }
+
+    fn tuple_of(items: Vec<Expr>) -> Expr {
+        let tys = items.iter().map(|item| item.ty.clone()).collect();
+        expr(Ty::Tuple(tys), ExprKind::Tuple(items))
+    }
+
+    fn record_of(fields: Vec<(&str, Expr)>) -> Expr {
+        let mut tys: Vec<(String, Ty)> = fields.iter().map(|(label, item)| (label.to_string(), item.ty.clone())).collect();
+        tys.sort_by(|a, b| a.0.cmp(&b.0));
+        let fields = fields.into_iter().map(|(label, item)| (label.into(), item)).collect();
+        expr(Ty::Record(tys, None), ExprKind::Record(fields))
+    }
+
+    fn field_of(base: Expr, label: &str, ty: Ty) -> Expr {
+        expr(ty, ExprKind::Field { base: Box::new(base), label: label.into() })
+    }
+
+    fn item_of(base: Expr, index: usize, ty: Ty) -> Expr {
+        expr(ty, ExprKind::TupleItem { base: Box::new(base), index })
+    }
+
+    fn update_of(base: Expr, fields: Vec<(&str, Expr)>) -> Expr {
+        let ty = base.ty.clone();
+        let fields = fields.into_iter().map(|(label, item)| (label.into(), item)).collect();
+        expr(ty, ExprKind::RecordUpdate { base: Box::new(base), fields })
+    }
+
+    /// Tuples and records of every size, nested, updated, passed to a function, captured by a closure and shown. Its
+    /// output is checked against the interpreter (`agree`) and its objects against the leak counts.
+    fn records_and_tuples_program() -> Program {
+        let pair_ty = Ty::Tuple(vec![Ty::Int, Ty::Str]);
+        let rec2_ty = Ty::Record(vec![("x".into(), Ty::Str), ("y".into(), Ty::Int)], None);
+        let nested_ty = Ty::Tuple(vec![pair_ty.clone(), big_ty()]);
+        // fn wrap(p, b) (p, b) end (1): a two-word tuple and a boxed record in, a nested tuple out.
+        let wrap = string_function(
+            "wrap",
+            vec![pair_ty.clone(), big_ty()],
+            2,
+            nested_ty.clone(),
+            tuple_of(vec![local(0, pair_ty.clone()), local(1, big_ty())]),
+        );
+        // fn() b.b .. "!" end (2), capturing the record of slot 0 by value.
+        let bang = typed_lambda(
+            Vec::new(),
+            vec![0],
+            vec![big_ty()],
+            1,
+            concat(field_of(local(0, big_ty()), "b", Ty::Str), text("!")),
+        );
+        let str_fn = Ty::Fn(Vec::new(), Box::new(Ty::Str));
+        let main_body = block(
+            vec![
+                Stmt::Let { slot: 0, value: big_of(1, "bb") },
+                Stmt::Let { slot: 1, value: tuple_of(vec![int(2), text("pp")]) },
+                Stmt::Let { slot: 2, value: record_of(vec![("y", int(3)), ("x", text("xx"))]) },
+                Stmt::Let { slot: 3, value: tuple_of(vec![local(1, pair_ty.clone()), local(0, big_ty())]) },
+                Stmt::Let { slot: 4, value: update_of(local(0, big_ty()), vec![("b", text("new")), ("c", float(2.0))]) },
+                Stmt::Let { slot: 5, value: update_of(local(2, rec2_ty.clone()), vec![("x", text("zz"))]) },
+                Stmt::Expr(print(local(0, big_ty()))),
+                Stmt::Expr(print(local(4, big_ty()))),
+                Stmt::Expr(print(local(3, nested_ty.clone()))),
+                Stmt::Expr(print(local(1, pair_ty.clone()))),
+                Stmt::Expr(print(local(5, rec2_ty.clone()))),
+                Stmt::Expr(print(field_of(local(2, rec2_ty.clone()), "x", Ty::Str))),
+                Stmt::Expr(print(item_of(item_of(local(3, nested_ty.clone()), 0, pair_ty.clone()), 1, Ty::Str))),
+                Stmt::Expr(print(field_of(item_of(local(3, nested_ty.clone()), 1, big_ty()), "b", Ty::Str))),
+                Stmt::Let { slot: 6, value: lambda_value(2, str_fn.clone(), vec![0]) },
+                Stmt::Expr(print(call_value(local(6, str_fn), Ty::Str, Vec::new(), false))),
+                Stmt::Expr(print(call(1, nested_ty, vec![local(1, pair_ty), local(0, big_ty())]))),
+                Stmt::Expr(print(record_of(Vec::new()))),
+            ],
+            None,
+        );
+        let main = Function { slots: 7, ..function("main", 0, Ty::Unit, main_body) };
+        program(vec![main, wrap, bang], 0)
+    }
+
+    #[test]
+    fn tuples_and_records_agree_with_the_interpreter_and_release_their_objects() {
+        let program = records_and_tuples_program();
+        let expected = agree(&program).expect("the interpreter runs the program");
+        assert!(expected.starts_with("{a = 1, b = \"bb\""), "the first line shows the record: {expected}");
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert_eq!(outcome.as_deref(), Ok(expected.as_str()));
+        assert_eq!(live_in_run, 0, "the run leaves objects alive");
+        assert_eq!(delta, 0, "the compiled program leaves objects alive");
+    }
+
+    #[test]
+    fn a_panic_midway_releases_the_boxed_and_unboxed_values_of_the_frame() {
+        // let r = {a = 2, b = "abc", ...}; let t = (1, "x", 2.0, true, "y"); print(str.slice(r.b, 1, 99))
+        let tuple = tuple_of(vec![
+            int(1),
+            text("x"),
+            float(2.0),
+            expr(Ty::Bool, ExprKind::Bool(true)),
+            text("y"),
+        ]);
+        let body = block(
+            vec![
+                Stmt::Let { slot: 0, value: big_of(2, "abc") },
+                Stmt::Let { slot: 1, value: tuple },
+                Stmt::Expr(print(str_native(
+                    StrOp::Slice,
+                    Ty::Str,
+                    vec![field_of(local(0, big_ty()), "b", Ty::Str), int(1), int(99)],
+                ))),
+            ],
+            None,
+        );
+        let main = Function { slots: 2, ..function("main", 0, Ty::Unit, body) };
+        let program = program(vec![main], 0);
+        let panic = agree(&program).expect_err("the slice is out of range");
+        assert_eq!(panic.code, "E0503");
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert!(outcome.is_err(), "the run panics");
+        assert_eq!(live_in_run, 0, "the panic leaves objects alive");
+        assert_eq!(delta, 0, "the compiled program leaves objects alive");
+    }
+
+    #[test]
+    fn a_closure_taking_a_boxed_tuple_and_a_pair_is_called_from_rust_with_their_words() {
+        // An initializer makes `fn(p: five-word tuple, q: (int, string)): string q.1 .. p.4 end`; Rust calls it with the
+        // words of its arguments, as a native does (`RtCtx::call`), and owns what it made.
+        let boxed_ty = Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Float, Ty::Bool, Ty::Str]);
+        let pair_ty = Ty::Tuple(vec![Ty::Int, Ty::Str]);
+        let fn_ty = Ty::Fn(vec![boxed_ty.clone(), pair_ty.clone()], Box::new(Ty::Str));
+        let body = concat(item_of(local(1, pair_ty.clone()), 1, Ty::Str), item_of(local(0, boxed_ty.clone()), 4, Ty::Str));
+        let lambda = typed_lambda(vec![boxed_ty.clone(), pair_ty.clone()], Vec::new(), Vec::new(), 2, body);
+        let init = function("make", 0, fn_ty.clone(), lambda_value(1, fn_ty, Vec::new()));
+        let program = Program {
+            functions: vec![init, lambda],
+            global_count: 1,
+            inits: vec![(0, 0)],
+            main: None,
+            enums: Vec::new(),
+            tests: Vec::new(),
+            components: Vec::new(),
+            sources: Vec::new(),
+        };
+        let caller_start = kachel_rt::live_objects();
+        let mono = kachel_ir::monomorphize(&program, &[]);
+        let compiled = Compiled::compile(&mono).expect("the program compiles");
+        let shim = compiled.inits[0].1;
+        let tables = compiled.tables.borrow();
+        let mut globals = vec![0i64; compiled.global_words];
+        let mut out = Vec::new();
+        let mut ctx = JitCtx {
+            rt: RtCtx { call: Some(runtime::kachel_jit_call_hook), ..RtCtx::default() },
+            globals: globals.as_mut_ptr(),
+            out: &mut out,
+            tables: &tables,
+            pending: None,
+            plus_one: false,
+            depth: 0,
+        };
+        let ctx_ptr = &mut ctx as *mut JitCtx<'_> as *mut u8;
+        let mut value = [0i64; 4];
+        call_shim(shim, ctx_ptr, value.as_mut_ptr());
+        let closure = value[0] as u64;
+        let parts = vec![
+            (Ty::Int, vec![false]),
+            (Ty::Str, vec![true]),
+            (Ty::Float, vec![false]),
+            (Ty::Bool, vec![false]),
+            (Ty::Str, vec![true]),
+        ];
+        // The boxed tuple takes its references: the strings are moved into it.
+        let boxed = kachel_rt::boxed_new(parts, &[1, kachel_rt::str_new("p"), 1.5f64.to_bits(), 1, kachel_rt::str_new("e")]);
+        let q = kachel_rt::str_new("q");
+        let boxed_info = kachel_rt::type_info(&boxed_ty);
+        let pair_info = kachel_rt::type_info(&pair_ty);
+        let str_info = kachel_rt::type_info(&Ty::Str);
+        let sig = [boxed_info, pair_info, str_info];
+        let mut ret = [0u64];
+        // SAFETY: the context is the run's, `closure` a live closure object of it, and the words match `sig`: one word
+        // for the boxed tuple, two for the pair.
+        let code = unsafe { kachel_rt::call_closure(&mut ctx.rt, closure, &sig, &[boxed, 7, q], &mut ret) };
+        assert_eq!(code, kachel_rt::OK);
+        // SAFETY: the result is a live string of the runtime, owned by the caller; the arguments were lent to the closure
+        // and are released here.
+        unsafe {
+            assert_eq!(kachel_rt::str_get(ret[0]), "qe");
+            kachel_rt::release(ret[0]);
+            kachel_rt::release(boxed);
+            kachel_rt::release(q);
+            kachel_rt::release(value[0] as u64);
+        }
+        drop(ctx);
+        drop(tables);
+        drop(compiled);
+        assert_eq!(kachel_rt::live_objects(), caller_start, "the call leaves objects alive");
+    }
 }

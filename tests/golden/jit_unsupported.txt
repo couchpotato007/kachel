@@ -1,9 +1,5 @@
 # Golden cases the JIT does not pass yet (M3-01). One case path relative to tests/golden/ per line.
 # A listed case that starts to match fails the golden test until its line is removed.
-run/alias_qualified_pkg
-run/alias_structural
-run/annotated_generic_functions
-run/annotation_open_row
 run/append_copy
 run/arrays_basic
 run/array_value_let
@@ -26,7 +22,6 @@ run/for_map_order
 run/for_unannotated_param
 run/generic_enum_words
 run/generic_global_enum_words
-run/generic_lambda_words
 run/hash_keys
 run/index_panic_json
 run/index_panic_negative
@@ -36,7 +31,6 @@ run/map_ops
 run/match_guards
 run/match_literals
 run/match_redundant_arm
-run/newline_before_paren
 run/niri_action_missing
 run/niri_action_negative_id
 run/niri_focus_window
@@ -54,10 +48,6 @@ run/proc_spawn_basic
 run/proc_spawn_options
 run/re_basic
 run/re_captures
-run/record_pattern
-run/record_punning
-run/records_rows
-run/record_update
 run/recursive_eq
 run/sample_shell
 run/show_collections
@@ -79,7 +69,6 @@ run/time_now_zero
 run/time_show_fake
 run/try_option
 run/try_result
-run/tuples
 shell/bar_unknown_output
 shell/bar_zero_height
 shell/each_output_no_backend
