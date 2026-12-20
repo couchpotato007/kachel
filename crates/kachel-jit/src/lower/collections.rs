@@ -204,6 +204,8 @@ impl FnCompiler<'_, '_, '_> {
         }
         self.b.ins().jump(done, &[]);
 
+        // The shared array is copied by the runtime: the helper path is cold (73-B, point 2), the unique one is hot.
+        self.b.set_cold_block(shared);
         self.b.switch_to_block(shared);
         self.b.seal_block(shared);
         self.call_update(slot, root, &value.ty, vec![UpdateStep::Index], &[i], words, span)?;

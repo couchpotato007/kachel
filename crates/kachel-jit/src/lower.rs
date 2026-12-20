@@ -3604,6 +3604,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.b.ins().jump(merge, &[BlockArg::Value(object)]);
 
         // Copied: the unchanged fields are retained for the copy, and the base is released.
+        // The copy is the helper path of a shared record, which is cold (73-B, point 2).
+        self.b.set_cold_block(copy);
         self.b.switch_to_block(copy);
         self.b.seal_block(copy);
         let words = self.copy_record(&e.span, &e.ty, &base.ty, &base_words, &old, updated)?;
