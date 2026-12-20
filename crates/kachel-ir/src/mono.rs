@@ -987,3 +987,121 @@ pub fn referenced_instances(body: &Expr) -> Vec<usize> {
     out.dedup();
     out
 }
+
+/// A copy of `e` in which every instance reference (`Instance` and `LambdaInstance`) names `label(index)` instead. The JIT
+/// hashes the copies of the bodies to key the instances (ADR 0044, Part B), so the keys do not depend on the indices.
+pub fn relabel_instances(e: &Expr, label: &dyn Fn(usize) -> usize) -> Expr {
+    let mut copy = e.clone();
+    relabel_in_place(&mut copy, label);
+    copy
+}
+
+fn relabel_in_place(e: &mut Expr, label: &dyn Fn(usize) -> usize) {
+    if let ExprKind::Instance(instance) | ExprKind::LambdaInstance { instance, .. } = &mut e.kind {
+        *instance = label(*instance);
+    }
+    for_each_child_mut(e, &mut |child| relabel_in_place(child, label));
+}
+
+/// Calls `f` on each expression directly inside `e`, as `children` lists them (a lambda's body is not inside).
+fn for_each_child_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+    match &mut e.kind {
+        ExprKind::Str(parts) => {
+            for part in parts {
+                if let StrPart::Expr(x) = part {
+                    f(x);
+                }
+            }
+        }
+        ExprKind::Call { callee, args, .. } => {
+            f(callee);
+            args.iter_mut().for_each(|a| f(a));
+        }
+        ExprKind::Native { args, .. } | ExprKind::Tuple(args) | ExprKind::Array(args) | ExprKind::Variant { args, .. } => {
+            args.iter_mut().for_each(|a| f(a));
+        }
+        ExprKind::Index { base, index } => {
+            f(base);
+            f(index);
+        }
+        ExprKind::For { iter, body, .. } => {
+            f(iter);
+            f(body);
+        }
+        ExprKind::Record(fields) => fields.iter_mut().for_each(|(_, x)| f(x)),
+        ExprKind::RecordUpdate { base, fields } => {
+            f(base);
+            fields.iter_mut().for_each(|(_, x)| f(x));
+        }
+        ExprKind::Field { base, .. } | ExprKind::TupleItem { base, .. } => f(base),
+        ExprKind::Neg(x) | ExprKind::Not(x) => f(x),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            f(lhs);
+            f(rhs);
+        }
+        ExprKind::If { cond, then, els } => {
+            f(cond);
+            f(then);
+            f(els);
+        }
+        ExprKind::While { cond, body } => {
+            f(cond);
+            f(body);
+        }
+        ExprKind::Block { stmts, tail } => {
+            for st in stmts {
+                for x in stmt_exprs_mut(st) {
+                    f(x);
+                }
+            }
+            if let Some(t) = tail {
+                f(t);
+            }
+        }
+        ExprKind::Try { operand, .. } => f(operand),
+        ExprKind::Assert { cond, .. } => f(cond),
+        ExprKind::JsonDecode { arg, .. } => f(arg),
+        ExprKind::Match { scrutinee, arms } => {
+            f(scrutinee);
+            for arm in arms {
+                if let Some(guard) = &mut arm.guard {
+                    f(guard);
+                }
+                f(&mut arm.body);
+            }
+        }
+        ExprKind::Element { props, children, .. } => {
+            props.iter_mut().for_each(|(_, x)| f(x));
+            children.iter_mut().for_each(|c| child_mut(c, f));
+        }
+        ExprKind::Children(children) => children.iter_mut().for_each(|c| child_mut(c, f)),
+        ExprKind::NewState { value, .. } => f(value),
+        ExprKind::NewDerived { thunk, .. } => f(thunk),
+        _ => {}
+    }
+}
+
+fn child_mut(c: &mut Child, f: &mut dyn FnMut(&mut Expr)) {
+    match c {
+        Child::One(e) => f(e),
+        Child::Select { select, branches } => {
+            f(select);
+            branches.iter_mut().for_each(|b| f(b));
+        }
+        Child::Each { items, key, body, .. } => {
+            f(items);
+            f(key);
+            f(body);
+        }
+    }
+}
+
+fn stmt_exprs_mut(s: &mut Stmt) -> Vec<&mut Expr> {
+    match s {
+        Stmt::Let { value, .. } | Stmt::Assign { value, .. } | Stmt::WriteState { value, .. } | Stmt::Update { value, .. } => {
+            vec![value]
+        }
+        Stmt::Expr(e) | Stmt::Return(e) => vec![e],
+        Stmt::Break | Stmt::Continue => Vec::new(),
+    }
+}

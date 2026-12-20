@@ -30,8 +30,9 @@ pub(crate) struct FrameSite {
     pub callee_intrinsic: bool,
 }
 
-/// The closure object a lambda or a function value makes (`kachel_jit_closure_new`): the function the closure is an
-/// instance of, and the layout of its environment (one part per captured word, with its pointer mask).
+/// The closure object a lambda or a function value makes (`kachel_jit_closure_new`): its function word (the key of the
+/// instance it is, `keys::closure_word`, stable across compilations), and the layout of its environment (one part per
+/// captured word, with its pointer mask).
 pub(crate) struct ClosureSite {
     pub function: u64,
     pub env: Vec<kachel_rt::Part>,

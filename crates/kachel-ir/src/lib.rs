@@ -39,7 +39,7 @@ pub use signature::{builtin_signature, native_type_args, runs_on_words};
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
-pub use mono::{body_lines, monomorphize, referenced_instances, Instance, MonoProgram, RefusalKind};
+pub use mono::{body_lines, monomorphize, referenced_instances, relabel_instances, Instance, MonoProgram, RefusalKind};
 pub use watch::FileWatch;
 
 use kachel_diag::Span;

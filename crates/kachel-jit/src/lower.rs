@@ -14,7 +14,7 @@
 
 use crate::runtime::{self, ClosureSite, FrameSite, JitCtx, PanicSite, Tables};
 use kachel_ir::MAX_DEPTH;
-use crate::keys::instance_keys;
+use crate::keys::{closure_word, instance_keys};
 use crate::{JitCache, JitError};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, SigRef, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
@@ -1188,16 +1188,15 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             words.push(self.as_word(value));
             env.push((ty.clone(), vec![counted(ty)]));
         }
-        let object = self.closure_new(mono.instances[instance].function as u64, env, &words, code)?;
+        let object = self.closure_new(closure_word(self.unit.keys[instance]), env, &words, code)?;
         Ok(Out::Value(object))
     }
 
     /// A function item used as a value (ADR 0011: a top-level function is a closure with an empty environment): its
     /// closure object, whose entry is the item's wrapper.
     fn function_value(&mut self, instance: usize) -> Result<Out, JitError> {
-        let mono = self.unit.mono;
         let code = self.unit.item_code(instance)?;
-        let object = self.closure_new(mono.instances[instance].function as u64, Vec::new(), &[], code)?;
+        let object = self.closure_new(closure_word(self.unit.keys[instance]), Vec::new(), &[], code)?;
         Ok(Out::Value(object))
     }
 

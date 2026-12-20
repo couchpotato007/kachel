@@ -1355,4 +1355,91 @@ mod tests {
         assert_eq!(compiled, 1, "only main");
     }
 
+    /// Compiles `program` with `cache`, runs its entry `main`, and returns the output and the instances compiled.
+    fn compile_and_run_main(program: &Program, cache: &mut JitCache) -> (String, usize) {
+        let main = program.main.expect("the program has main");
+        let mono = kachel_ir::monomorphize(program, &[main]);
+        let compiled = Compiled::compile_with(&mono, cache).expect("the program compiles");
+        let mut out = Vec::new();
+        compiled.run(main, &mut out).expect("the program runs");
+        (String::from_utf8(out).expect("the output is text"), compiled.compiled_instances())
+    }
+
+    /// `main` prints `maker()(4)`: `maker` returns the lambda `lam` (`x + 1`), so the output is `5`. With `renumbered`,
+    /// `fresh` is a new function placed first in the program, and an initializer calls it: every function id and every
+    /// instance index moves, and the initializer and `fresh` are the only new instances.
+    fn closure_program(renumbered: bool) -> Program {
+        let shift = usize::from(renumbered);
+        let fn_ty = Ty::Fn(vec![Ty::Int], Box::new(Ty::Int));
+        let mut functions = Vec::new();
+        if renumbered {
+            functions.push(function("fresh", 0, Ty::Int, int(7)));
+        }
+        let maker_call = call(1 + shift, fn_ty.clone(), Vec::new());
+        let applied = expr(
+            Ty::Int,
+            ExprKind::Call {
+                callee: Box::new(maker_call),
+                args: vec![int(4)],
+                tail: false,
+            },
+        );
+        functions.push(function("main", 0, Ty::Unit, block(vec![Stmt::Expr(print(applied))], None)));
+        let lambda = expr(
+            fn_ty.clone(),
+            ExprKind::Lambda {
+                func: 2 + shift,
+                captures: Vec::new(),
+            },
+        );
+        functions.push(function("maker", 0, fn_ty, lambda));
+        functions.push(function(
+            "lam",
+            1,
+            Ty::Int,
+            binary(BinOp::Add, Ty::Int, local(0, Ty::Int), int(1)),
+        ));
+        let mut program = program(functions, shift);
+        if renumbered {
+            let init = program.functions.len();
+            program.functions.push(function("init", 0, Ty::Int, call(0, Ty::Int, Vec::new())));
+            program.global_count = 1;
+            program.inits = vec![(0, init)];
+        }
+        program
+    }
+
+    /// The key of the instance of the function named `name` in the mono program of `program` (`main` is the entry).
+    fn key_of(program: &Program, name: &str) -> u64 {
+        let main = program.main.expect("the program has main");
+        let mono = kachel_ir::monomorphize(program, &[main]);
+        let index = mono.instances.iter().position(|i| i.func.name == name).expect("the instance exists");
+        crate::keys::instance_keys(&mono)[index]
+    }
+
+    #[test]
+    fn a_new_initializer_renumbers_the_instances_and_only_the_new_ones_are_compiled() {
+        let mut cache = JitCache::default();
+        let (out, first) = compile_and_run_main(&closure_program(false), &mut cache);
+        assert_eq!(out, "5\n");
+        assert_eq!(first, 3, "main, maker and lam");
+        let (out, second) = compile_and_run_main(&closure_program(true), &mut cache);
+        assert_eq!(out, "5\n");
+        assert_eq!(second, 2, "the initializer and fresh: main, maker and lam keep their code");
+    }
+
+    #[test]
+    fn a_closure_names_its_instance_by_the_key_and_keeps_the_name_when_instances_renumber() {
+        let mut cache = JitCache::default();
+        compile_and_run_main(&closure_program(false), &mut cache);
+        let lam_key = crate::keys::closure_word(key_of(&closure_program(false), "lam"));
+        let words: Vec<u64> = cache.tables.borrow().closures.iter().map(|site| site.function).collect();
+        assert_eq!(words, vec![lam_key], "the closure of lam names it by its key");
+        // The renumbered program reuses the code of `maker`, which makes the closure: the word is the key of `lam` there too.
+        compile_and_run_main(&closure_program(true), &mut cache);
+        let words_after: Vec<u64> = cache.tables.borrow().closures.iter().map(|site| site.function).collect();
+        assert_eq!(words_after, vec![crate::keys::closure_word(key_of(&closure_program(true), "lam"))]);
+        assert_eq!(words_after, words, "the same instance has the same word in both programs");
+    }
+
 }

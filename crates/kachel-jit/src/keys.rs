@@ -7,41 +7,52 @@
 //! mistaken for another's.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
-use kachel_ir::{referenced_instances, MonoProgram};
+use kachel_ir::{referenced_instances, relabel_instances, MonoProgram};
 
-/// The key of each instance of `mono`, by instance index.
+/// The word of a closure object that names its instance (`ClosureSite::function`): the instance's key, below the built-in
+/// base of the interpreter's function words (`kachel-ir`'s `words.rs`). It is the same in every compilation that has the
+/// instance, while an index of the instance or of the program's functions would change when the program changes.
+pub(crate) fn closure_word(key: u64) -> u64 {
+    key & ((1 << 40) - 1)
+}
+
+/// The key of each instance of `mono`, by instance index. A body is hashed with each instance it refers to replaced by
+/// that instance's key, so no index of `mono` is in a key: a program with new instances keeps the keys of the others.
+/// Members of a strongly connected component refer to each other by their position in the component, in a canonical
+/// order (by function name, then type arguments).
 pub(crate) fn instance_keys(mono: &MonoProgram) -> Vec<u64> {
+    let n = mono.instances.len();
     let edges: Vec<Vec<usize>> = mono
         .instances
         .iter()
         .map(|instance| referenced_instances(&instance.func.body))
         .collect();
-    let mut keys = vec![0u64; mono.instances.len()];
+    let mut keys = vec![0u64; n];
     // Tarjan emits a component after every component it reaches, so the callees' keys are known when a component is hashed.
     for component in strongly_connected_components(&edges) {
-        let mut in_component = vec![false; mono.instances.len()];
-        for &m in &component {
-            in_component[m] = true;
+        let mut order = component.clone();
+        order.sort_by_cached_key(|&m| (mono.instances[m].func.name.clone(), format!("{:?}", mono.instances[m].type_args)));
+        let mut rank = vec![usize::MAX; n];
+        for (position, &m) in order.iter().enumerate() {
+            rank[m] = position;
         }
-        let mut hasher = DefaultHasher::new();
-        for &m in &component {
-            let instance = &mono.instances[m];
-            format!("{:?}", instance.func).hash(&mut hasher);
-            format!("{:?}", instance.type_args).hash(&mut hasher);
-        }
-        let outside: BTreeSet<usize> = component
+        // The text of each member: its type arguments and its function, with the instance references replaced.
+        let texts: Vec<String> = order
             .iter()
-            .flat_map(|&m| edges[m].iter().copied())
-            .filter(|&w| !in_component[w])
+            .map(|&m| {
+                let instance = &mono.instances[m];
+                let label = |w: usize| if rank[w] != usize::MAX { usize::MAX - rank[w] } else { keys[w] as usize };
+                let mut func = instance.func.clone();
+                func.body = relabel_instances(&instance.func.body, &label);
+                format!("{:?}|{:?}", instance.type_args, func)
+            })
             .collect();
-        for w in outside {
-            keys[w].hash(&mut hasher);
-        }
+        let mut hasher = DefaultHasher::new();
+        texts.hash(&mut hasher);
         let component_key = hasher.finish();
-        for (position, &m) in component.iter().enumerate() {
+        for (position, &m) in order.iter().enumerate() {
             let mut member = DefaultHasher::new();
             component_key.hash(&mut member);
             position.hash(&mut member);
