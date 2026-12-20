@@ -255,6 +255,16 @@ steps 1 and 2 are in; the evaluator still runs on `Value` (steps 3 to 5 are open
   holds a `NodeId`); `callee_subst_in` binds nothing when a type is not a function type (the hand-built IR of the
   `kachel-jit` tests gives calls the type `unit`, sema never does).
 
-**Open (M3-08 not finished):** the evaluator on `Owned` (G1 to G5 of `0058-step3-plan.md`), the removal of the native
+- **G1 (scalars, strings, control flow).** Literals, `not`, `neg`, the arithmetic and comparison operators, string
+  interpolation, `while`, `if` and blocks produce `Value::Rt`; `let`, assignment, `return` and the tail of a block store
+  and pass on what they get without `legacy`. Operators read their operands' words (`eval_owned`: a `Value::Rt` is taken
+  as it is, a legacy value is converted once at the concrete type of its expression), and `arith_words` gives the
+  result: the operands' own concrete types decide, since every `Owned` carries its type. `concrete_of` borrows the type
+  when the substitution is empty. Deviations: the operators dispatch on the operand's type, not on `σ(expr.ty)`, and
+  `concrete` is used only for the legacy operands that G2 to G5 will still produce; equality and ordering are
+  `value_ops::eq`/`order` on the left operand's type, and `natives::order_values` is removed. The cache of `concrete`
+  is not needed: the golden suite took 8.8 s after G1 against 8.84 s before (one run before, three after).
+
+**Open (M3-08 not finished):** the evaluator on `Owned` (G2 to G5 of `0058-step3-plan.md`), the removal of the native
 bridge, the `// M3-08:` points, `append_to_self` and the leak test (G6), and the final measurement. Until then `Value`
 and `rt_conv` are used by the interpreter as in M3-07, with the words of `Value::Rt` at the boundaries.
