@@ -146,3 +146,30 @@ fn a_panic_midway_gives_back_the_objects_of_the_unwound_frames() {
     assert!(result.is_err(), "main panics");
     assert_eq!(kachel_rt::live_objects(), start, "objects of the unwound frames are left");
 }
+
+/// A `json.decode` that fails after it has built strings and records of the same text: the values built before the
+/// mismatch are released, not left behind (the failure is in the third record's `id`).
+const JSON_FAILING: &str = r#"import "std/json"
+
+type Workspace = {id: int, name: string}
+type Config = {workspaces: [Workspace], label: Option[string]}
+
+pub fn main()
+  let bad: Result[Config, string] = json.decode("\{\"workspaces\": [\{\"id\": 1, \"name\": \"a\"}, \{\"id\": 2, \"name\": \"b\"}, \{\"id\": \"x\", \"name\": \"c\"}]}")
+  print(bad)
+  let map_bad: Result[Map[string, [string]], string] = json.decode("\{\"k\": [\"v\", \"w\"], \"j\": [\"u\", 3]}")
+  print(map_bad)
+end
+"#;
+
+#[test]
+fn a_failed_json_decode_gives_back_the_values_it_built() {
+    let program = compile("json_failing", JSON_FAILING);
+    let main = program.main.expect("the program has a main");
+    let start = kachel_rt::live_objects();
+    let mut out = Vec::new();
+    let panics = run_program(&program, main, &mut out, clock(), None).expect("main does not panic");
+    assert!(panics.is_empty());
+    assert!(!out.is_empty(), "the program printed");
+    assert_eq!(kachel_rt::live_objects(), start, "objects of the failed decodes are left after the run");
+}

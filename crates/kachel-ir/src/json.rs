@@ -254,10 +254,12 @@ impl<'a> Decoder<'a> {
                 let Json::Array(items) = json else {
                     return Err(mismatch(path, "array", json));
                 };
-                let mut words = Vec::new();
+                // The items are `Owned` until all of them decode: a failure drops the ones built so far, and releases them.
+                let mut values = Vec::with_capacity(items.len());
                 for (i, x) in items.iter().enumerate() {
-                    words.extend(self.value(item, x, &format!("{path}[{i}]"))?.into_words());
+                    values.push(self.value(item, x, &format!("{path}[{i}]"))?);
                 }
+                let words: Vec<u64> = values.into_iter().flat_map(Owned::into_words).collect();
                 let elem = self.ty_of(item);
                 let mask = type_info(&elem).layout().ptrs().to_vec();
                 Ok(vec![array_new(elem, mask, items.len(), words)])
@@ -266,28 +268,35 @@ impl<'a> Decoder<'a> {
                 let Json::Object(object) = json else {
                     return Err(mismatch(path, "object", json));
                 };
-                let mut entries: Vec<MapEntry> = Vec::with_capacity(object.len());
+                // Keys and values stay `Owned` until all entries decode (see `Array`).
+                let mut pairs: Vec<(Owned, Owned)> = Vec::with_capacity(object.len());
                 for (k, x) in object.iter() {
                     let v = self.value(item, x, &format!("{path}.{k}"))?;
-                    entries.push((vec![str_new(k)], v.into_words()));
+                    pairs.push((Owned::new(vec![str_new(k)], type_info(&Ty::Str)), v));
                 }
+                let entries: Vec<MapEntry> = pairs.into_iter().map(|(key, v)| (key.into_words(), v.into_words())).collect();
                 Ok(vec![map_new(part_of(&Ty::Str), part_of(&self.ty_of(item)), entries)])
             }
             JsonShape::Record(fields) => {
                 let Json::Object(object) = json else {
                     return Err(mismatch(path, "object", json));
                 };
-                let mut labelled: Vec<(&str, Vec<u64>)> = Vec::with_capacity(fields.len());
+                // The fields stay `Owned` until all of them decode (see `Array`).
+                let mut labelled: Vec<(&str, Owned)> = Vec::with_capacity(fields.len());
                 for (label, field) in fields {
                     let child = format!("{path}.{label}");
-                    let words = match object.get(label) {
-                        Some(x) => self.value(field, x, &child)?.into_words(),
+                    let value = match object.get(label) {
+                        Some(x) => self.value(field, x, &child)?,
                         // A missing `Option` field is `None`; any other missing field is a mismatch.
-                        None if matches!(field, JsonShape::Option(_)) => self.none(&self.ty_of(field)),
+                        None if matches!(field, JsonShape::Option(_)) => {
+                            let field_ty = self.ty_of(field);
+                            Owned::new(self.none(&field_ty), type_info(&field_ty))
+                        }
                         None => return Err(format!("{path}: missing field {label}")),
                     };
-                    labelled.push((label.as_str(), words));
+                    labelled.push((label.as_str(), value));
                 }
+                let labelled: Vec<(&str, Vec<u64>)> = labelled.into_iter().map(|(label, v)| (label, v.into_words())).collect();
                 Ok(record(type_info(ty), labelled))
             }
             JsonShape::Option(inner) => match json {
