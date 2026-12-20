@@ -16,10 +16,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+mod bench;
 mod inspect;
 mod leak;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
 
 fn main() -> ExitCode {
     let code = dispatch();
@@ -43,6 +44,7 @@ fn dispatch() -> ExitCode {
         Some("test") => test_command(&args[1..]),
         Some("annotate") => annotate(&args[1..]),
         Some("dump") => dump_command(&args[1..]),
+        Some("bench") => bench::bench_command(&args[1..]),
         Some("explain") => explain(&args[1..]),
         Some("query") => query_command(&args[1..]),
         Some("inspect") => inspect::inspect_command(&args[1..]),

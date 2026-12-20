@@ -1,0 +1,1 @@
+no_main:1:1: error[E0021]: no benchmark program in `no_main`

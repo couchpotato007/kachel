@@ -1,0 +1,1 @@
+../../../../examples/bar:1:1: error[E0010]: `kachel bench` does not run a program with a shell; use `--compile-only` to measure its compile

@@ -16,17 +16,21 @@ use std::time::{Duration, Instant};
 
 const GOLDEN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
 
-/// Applied to stdout and stderr before comparing, on both sides. It masks the durations of `kachel test --json`:
-/// every `"duration_ms": <number>` becomes `"duration_ms": 0`.
+/// Applied to stdout and stderr before comparing, on both sides. It masks the timings of the JSON outputs: the number after
+/// `"duration_ms": ` (`kachel test --json`), or after `"compile_ms": `, `"min": ` and `"median": ` (`kachel bench --json`)
+/// becomes 0.
 fn normalize(output: &str) -> String {
-    const KEY: &str = "\"duration_ms\": ";
+    const KEYS: &[&str] = &["\"duration_ms\":", "\"compile_ms\":", "\"min\":", "\"median\":"];
     let mut out = String::with_capacity(output.len());
     let mut rest = output;
-    while let Some(at) = rest.find(KEY) {
-        let (head, tail) = rest.split_at(at + KEY.len());
+    while let Some((at, key)) = KEYS.iter().filter_map(|key| rest.find(key).map(|at| (at, *key))).min() {
+        let (head, tail) = rest.split_at(at + key.len());
         out.push_str(head);
+        // The spacing after the colon stays as it is (pretty or compact JSON).
+        let value = tail.trim_start_matches(' ');
+        out.push_str(&tail[..tail.len() - value.len()]);
         out.push('0');
-        rest = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+        rest = value.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
     }
     out.push_str(rest);
     out
