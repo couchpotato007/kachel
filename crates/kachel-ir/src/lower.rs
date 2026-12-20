@@ -697,7 +697,7 @@ impl<'a> Lowerer<'a> {
             AssignOp::Compound(bin) => {
                 // The current value of the place, read through the same path.
                 let mut current = Expr {
-                    ty: root_ty,
+                    ty: root_ty.clone(),
                     span: self.span(&target.span),
                     kind: ExprKind::Local(slot),
                 };
@@ -742,6 +742,7 @@ impl<'a> Lowerer<'a> {
             let path = steps.into_iter().map(|s| s.path).collect();
             stmts.push(Stmt::Update {
                 slot,
+                root: root_ty.clone(),
                 path,
                 value: new_value,
                 span: self.span(span),

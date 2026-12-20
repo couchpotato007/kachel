@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use kachel_diag::Span;
+use kachel_rt::subst::Subst;
 use kachel_rt::{self as rt, NativeFn, Owned, RtCtx, TypeInfo, OK, PANIC};
 use kachel_sema::{Builtin, Ty};
 
@@ -163,6 +164,7 @@ impl Host {
         let Some(Value::Closure(closure)) = rt_conv::values_of_words(&[&fn_ty], &[closure], program)
             .unwrap_or_else(unsupported)
             .pop()
+            .map(|value| machine.legacy(value, &fn_ty))
         else {
             // A built-in passed to a native as a function is not called through the runtime yet (ADR 0036, M3-08).
             panic!("internal error: a built-in passed to a native as a function is not supported yet")
@@ -175,7 +177,7 @@ impl Host {
         // SAFETY: the native passes the words of the parameters, `words` of them.
         let arg_words = unsafe { std::slice::from_raw_parts(args, words) };
         let values = rt_conv::values_of_words(&param_tys, arg_words, program).unwrap_or_else(unsupported);
-        let result = machine.invoke(closure.func, values, Some(&*closure), Some(self.span))?;
+        let result = machine.invoke(closure.func, values, Subst::new(), Some(&*closure), Some(self.span))?;
         let owned = rt_conv::to_rt(&result, sig[params].ty(), program).unwrap_or_else(unsupported);
         for (i, word) in owned.into_words().into_iter().enumerate() {
             // SAFETY: `ret` has room for the words of the result, which the native sized from the result type.

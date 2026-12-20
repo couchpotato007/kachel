@@ -8,6 +8,7 @@ use crate::signal::{self, EqFn, Host, NodeId, Signals};
 use crate::{proc as process, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
 use indexmap::IndexMap;
 use kachel_diag::Span;
+use kachel_rt::subst::{self, Subst};
 use kachel_rt::Owned;
 use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
@@ -62,6 +63,9 @@ pub enum Value {
     Signal(NodeId),
     /// A control-flow region of an element description, built by the UI one branch or item at a time (SPEC 10.2).
     Region(Rc<Region>),
+    /// A value of the runtime layout (ADR 0036, M3-08): its words and its type. No construct makes one yet; a value
+    /// that is destructured is first read into the variant above by `Machine::legacy`.
+    Rt(Owned),
 }
 
 /// A control-flow region: the binding that says which branch or items are taken, and the closures that build them.
@@ -127,6 +131,7 @@ fn hash_value<H: Hasher>(v: &Value, state: &mut H) {
     match v {
         Value::Element(_) => unreachable!("sema rejects elements as keys"),
         Value::Signal(_) | Value::Region(_) => unreachable!("a signal is never a key"),
+        Value::Rt(_) => unreachable!("a key is read by `legacy` before it is hashed"),
         Value::Int(n) => {
             0u8.hash(state);
             n.hash(state);
@@ -250,12 +255,64 @@ enum Step {
     Index(i64),
 }
 
+/// A call frame: the function, its instance (the id of `(function, σ)`, see `kachel_rt::subst::instance`) and its
+/// substitution σ from the function's type variables to concrete types (ADR 0036, "Interpreter (M3-08)"). σ is empty
+/// for a monomorphic function.
+#[derive(Debug)]
+pub(crate) struct CallFrame {
+    pub(crate) func: FnId,
+    // Read by the calls of closures once they carry instance ids (M3-08 group G5).
+    #[allow(dead_code)]
+    pub(crate) instance: u32,
+    pub(crate) subst: Subst,
+}
+
+/// The concrete type of `ty` in the frame `frame`: the frame's substitution applied to it. A monomorphic frame has an empty
+/// substitution, and `ty` is used as it is (see `Machine::concrete`).
+pub(crate) fn concrete_in(frame: &CallFrame, ty: &Ty) -> Ty {
+    if frame.subst.is_empty() {
+        ty.clone()
+    } else {
+        subst::close(ty, &frame.subst)
+    }
+}
+
+/// The interpreter's value of `v` in the frame `frame`, whose expression type is `ty` (see `Machine::legacy`).
+pub(crate) fn legacy_in(program: &Program, frame: &CallFrame, v: Value, ty: &Ty) -> Value {
+    match v {
+        Value::Rt(owned) => {
+            rt_conv::from_rt(&owned, &concrete_in(frame, ty), program).unwrap_or_else(|err| panic!("internal error: {err}"))
+        }
+        other => other,
+    }
+}
+
+/// The substitution of a call of function `id` made in the frame `caller`, whose callee has the type `callee_ty` in the
+/// caller's variables: the function's type is matched one-way against the concrete callee type (ADR 0036, "Interpreter
+/// (M3-08)"). A variable that the match leaves open becomes `unit`.
+pub(crate) fn callee_subst_in(program: &Program, caller: &CallFrame, id: FnId, callee_ty: &Ty) -> Subst {
+    let mut s = Subst::new();
+    let generic = &program.functions[id].ty;
+    let concrete = concrete_in(caller, callee_ty);
+    // Sema gives a function item and its callee function types. Hand-built IR in tests may leave them loose (a callee of
+    // type `unit`): such types have no variables to bind here.
+    if !matches!(generic, Ty::Fn(..)) || !matches!(concrete, Ty::Fn(..)) {
+        return s;
+    }
+    let matched = subst::matches(generic, &concrete, &mut s);
+    debug_assert!(matched, "the callee's type matches the type of its function");
+    for ty in s.values_mut() {
+        *ty = subst::close(ty, &Subst::new());
+    }
+    s
+}
+
 pub(crate) struct Machine<'a> {
     pub(crate) program: &'a Program,
     out: &'a mut dyn Write,
     globals: Vec<Option<Value>>,
-    /// The functions being run, innermost last.
-    stack: Vec<FnId>,
+    /// The call frames being run, innermost last.
+    stack: Vec<CallFrame>,
     /// The signals of the program: cells, memos and bindings (SPEC 10.2). They hold the words of the runtime layout (ADR
     /// 0036, "Signals and UI"); the interpreter converts at its reads and writes (`owned` and `value_of`). M3-08 removes
     /// the conversions with the interpreter's own values.
@@ -633,14 +690,16 @@ impl<'a> Machine<'a> {
     /// Calls a function. `call_span` is the call expression in the caller, or `None` when the
     /// runtime itself calls (the entry point and the initializers).
     fn call(&mut self, id: FnId, args: Vec<Value>, call_span: Option<Span>) -> Result<Value, Flow> {
-        self.invoke(id, args, None, call_span)
+        self.invoke(id, args, Subst::new(), None, call_span)
     }
 
-    /// Calls function `id`; `closure` is its environment when it is a lambda.
+    /// Calls function `id` with the substitution `subst` of its type variables (empty for a monomorphic function);
+    /// `closure` is its environment when it is a lambda.
     pub(crate) fn invoke(
         &mut self,
         id: FnId,
         args: Vec<Value>,
+        subst: Subst,
         closure: Option<&Closure>,
         call_span: Option<Span>,
     ) -> Result<Value, Flow> {
@@ -656,14 +715,15 @@ impl<'a> Machine<'a> {
                 locals[slot] = value.clone();
             }
         }
-        self.stack.push(id);
+        let instance = subst::instance(id, &subst);
+        self.stack.push(CallFrame { func: id, instance, subst });
         let result = self.eval(&function.body, &mut locals);
         self.stack.pop();
         match result {
             Ok(v) | Err(Flow::Return(v)) => Ok(v),
             Err(Flow::Break | Flow::Continue) => unreachable!("sema keeps jumps inside a loop"),
             Err(Flow::Panic(mut panic)) => {
-                if let (Some(&caller), Some(span)) = (self.stack.last(), call_span) {
+                if let (Some(caller), Some(span)) = (self.stack.last().map(|frame| frame.func), call_span) {
                     let caller = &program.functions[caller];
                     // An intrinsic has no source location: its own panic is reported at the call, and its frame
                     // is left out of the stack (M1 ticket #13).
@@ -686,7 +746,7 @@ impl<'a> Machine<'a> {
     /// The call at `call_span` in the current function would exceed `MAX_DEPTH` (E0506). The current function is frame 0;
     /// the callers add their frames as the panic unwinds, so the stack has `MAX_DEPTH` frames in all.
     fn overflow(&self, call_span: Option<Span>) -> Flow {
-        let caller = *self.stack.last().expect("a call beyond the depth limit has a caller");
+        let caller = self.stack.last().expect("a call beyond the depth limit has a caller").func;
         let function = &self.program.functions[caller];
         let span = call_span.expect("a call from the program has a span");
         Flow::Panic(Box::new(Panic {
@@ -704,7 +764,7 @@ impl<'a> Machine<'a> {
 
     /// A panic in the current function, at `span`. Frame 0 of the stack.
     pub(crate) fn fail(&self, code: &'static str, message: &str, span: Span) -> Flow {
-        let id = *self.stack.last().expect("code runs inside a function");
+        let id = self.stack.last().expect("code runs inside a function").func;
         let function = &self.program.functions[id];
         Flow::Panic(Box::new(Panic {
             code,
@@ -719,8 +779,27 @@ impl<'a> Machine<'a> {
         }))
     }
 
+    /// The concrete type of `ty` in the current frame: the frame's substitution applied to it (ADR 0036, "Interpreter
+    /// (M3-08)"). A monomorphic frame has an empty substitution, and `ty` is used as it is.
+    /// The interpreter's value of `v`, whose expression type is `ty`: a `Value::Rt` is read into its variant through
+    /// `rt_conv::from_rt`, at the concrete type; any other value is returned unchanged.
+    pub(crate) fn legacy(&self, v: Value, ty: &Ty) -> Value {
+        legacy_in(self.program, self.frame(), v, ty)
+    }
+
+    /// The frame that runs now.
+    fn frame(&self) -> &CallFrame {
+        self.stack.last().expect("code runs inside a function")
+    }
+
+    /// The value of `e`, normalised by `legacy`: what a site that destructures the value reads.
+    fn eval_value(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
+        let v = self.eval(e, locals)?;
+        Ok(self.legacy(v, &e.ty))
+    }
+
     fn bool(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<bool, Flow> {
-        match self.eval(e, locals)? {
+        match self.eval_value(e, locals)? {
             Value::Bool(b) => Ok(b),
             other => unreachable!("sema checks that a bool is expected, found {other:?}"),
         }
@@ -778,7 +857,7 @@ impl<'a> Machine<'a> {
         };
         let mut values = Vec::with_capacity(props.len());
         for (label, x) in props {
-            let thunk = self.eval(x, locals)?;
+            let thunk = self.eval_value(x, locals)?;
             let id = self.binding(&thunk, x.span);
             values.push((label.clone(), self.owned(&Value::Signal(id))));
         }
@@ -808,8 +887,8 @@ impl<'a> Machine<'a> {
     /// span of the call for the stack.
     pub(crate) fn call_closure(&mut self, f: &Value, args: Vec<Value>, span: Span) -> Result<Value, Panic> {
         let result = match f {
-            Value::Closure(c) => self.invoke(c.func, args, Some(&**c), Some(span)),
-            Value::Function(id) => self.invoke(*id, args, None, Some(span)),
+            Value::Closure(c) => self.invoke(c.func, args, Subst::new(), Some(&**c), Some(span)),
+            Value::Function(id) => self.invoke(*id, args, Subst::new(), None, Some(span)),
             other => unreachable!("sema checks that a closure is called, found {other:?}"),
         };
         result.map_err(into_panic)
@@ -840,7 +919,7 @@ impl<'a> Machine<'a> {
         let ExprKind::NewState { value, name, schema, ty } = &e.kind else {
             unreachable!("`eval_new_state` is called for its kind only")
         };
-        let v = self.eval(value, locals)?;
+        let v = self.eval_value(value, locals)?;
         let owned = self.owned(&v);
         let id = self.signals.clone().cell(owned);
         self.made.push((
@@ -860,7 +939,7 @@ impl<'a> Machine<'a> {
         let ExprKind::NewDerived { thunk, name } = &e.kind else {
             unreachable!("`eval_new_derived` is called for its kind only")
         };
-        let closure = self.eval(thunk, locals)?;
+        let closure = self.eval_value(thunk, locals)?;
         let closure = self.owned(&closure);
         let span = e.span;
         let sig = self.signals.clone();
@@ -885,13 +964,13 @@ impl<'a> Machine<'a> {
     fn children(&mut self, children: &[Child], locals: &mut Vec<Value>, out: &mut Vec<Value>) -> Result<(), Flow> {
         for child in children {
             let value = match child {
-                Child::One(x) => self.eval(x, locals)?,
+                Child::One(x) => self.eval_value(x, locals)?,
                 Child::Select { select, branches } => {
-                    let thunk = self.eval(select, locals)?;
+                    let thunk = self.eval_value(select, locals)?;
                     let select_id = self.binding(&thunk, select.span);
                     let mut closures = Vec::with_capacity(branches.len());
                     for b in branches {
-                        let closure = self.eval(b, locals)?;
+                        let closure = self.eval_value(b, locals)?;
                         closures.push(self.owned(&closure));
                     }
                     Value::Region(Rc::new(Region::Select {
@@ -907,11 +986,11 @@ impl<'a> Machine<'a> {
                     key_span,
                     in_place,
                 } => {
-                    let thunk = self.eval(items, locals)?;
+                    let thunk = self.eval_value(items, locals)?;
                     let items_id = self.binding(&thunk, items.span);
-                    let key = self.eval(key, locals)?;
+                    let key = self.eval_value(key, locals)?;
                     let key = self.owned(&key);
-                    let body = self.eval(body, locals)?;
+                    let body = self.eval_value(body, locals)?;
                     let body = self.owned(&body);
                     Value::Region(Rc::new(Region::Each {
                         items: items_id,
@@ -940,7 +1019,7 @@ impl<'a> Machine<'a> {
                     match part {
                         StrPart::Text(t) => text.push_str(t),
                         StrPart::Value(x) => {
-                            let v = self.eval(x, locals)?;
+                            let v = self.eval_value(x, locals)?;
                             text.push_str(&self.show(&v));
                         }
                     }
@@ -990,7 +1069,7 @@ impl<'a> Machine<'a> {
         Ok({
                 let mut values = Vec::with_capacity(items.len());
                 for x in items {
-                    values.push(self.eval(x, locals)?);
+                    values.push(self.eval_value(x, locals)?);
                 }
                 Value::Tuple(Rc::from(values))
             })
@@ -1005,7 +1084,7 @@ impl<'a> Machine<'a> {
         Ok({
                 let mut values = Vec::with_capacity(fields.len());
                 for (label, x) in fields {
-                    values.push((label.clone(), self.eval(x, locals)?));
+                    values.push((label.clone(), self.eval_value(x, locals)?));
                 }
                 values.sort_by(|a, b| a.0.cmp(&b.0));
                 Value::Record(Rc::new(values))
@@ -1019,12 +1098,12 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_record_update` is called for its kind only")
         };
         Ok({
-                let Value::Record(old) = self.eval(base, locals)? else {
+                let Value::Record(old) = self.eval_value(base, locals)? else {
                     unreachable!("sema checks that a record update changes a record");
                 };
                 let mut values: Vec<(Rc<str>, Value)> = old.to_vec();
                 for (label, x) in fields {
-                    let v = self.eval(x, locals)?;
+                    let v = self.eval_value(x, locals)?;
                     let i = values
                         .iter()
                         .position(|(l, _)| **l == **label)
@@ -1042,7 +1121,7 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_field` is called for its kind only")
         };
         Ok({
-                let Value::Record(fields) = self.eval(base, locals)? else {
+                let Value::Record(fields) = self.eval_value(base, locals)? else {
                     unreachable!("sema checks that a field is read from a record");
                 };
                 match fields.iter().find(|(l, _)| **l == **label) {
@@ -1059,7 +1138,7 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_tuple_item` is called for its kind only")
         };
         Ok({
-                let Value::Tuple(items) = self.eval(base, locals)? else {
+                let Value::Tuple(items) = self.eval_value(base, locals)? else {
                     unreachable!("sema checks that a tuple pattern matches a tuple");
                 };
                 items[*index].clone()
@@ -1071,7 +1150,7 @@ impl<'a> Machine<'a> {
         let ExprKind::JsonDecode { schema, arg } = &e.kind else {
             unreachable!("`eval_json_decode` is called for its kind only")
         };
-        let Value::Str(text) = self.eval(arg, locals)? else {
+        let Value::Str(text) = self.eval_value(arg, locals)? else {
             unreachable!("sema checks that json.decode takes a string")
         };
         // M3-08: the decoded words become the interpreter's value here, at the call.
@@ -1088,7 +1167,7 @@ impl<'a> Machine<'a> {
         Ok({
                 let mut values = Vec::with_capacity(args.len());
                 for a in args {
-                    values.push(self.eval(a, locals)?);
+                    values.push(self.eval_value(a, locals)?);
                 }
                 if let Some(native_fn) = kachel_rt::natives::native_fn(*native) {
                     let params: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
@@ -1115,15 +1194,20 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_call` is called for its kind only")
         };
         Ok({
-                let f = self.eval(callee, locals)?;
+                let f = self.eval_value(callee, locals)?;
                 let mut values = Vec::with_capacity(args.len());
                 for a in args {
-                    values.push(self.eval(a, locals)?);
+                    values.push(self.eval_value(a, locals)?);
                 }
                 match f {
-                    Value::Function(id) => return self.call(id, values, Some(e.span.clone())),
+                    Value::Function(id) => {
+                        let subst = callee_subst_in(self.program, self.frame(), id, &callee.ty);
+                        return self.invoke(id, values, subst, None, Some(e.span));
+                    }
+                    // A closure's variables are those of its enclosing function: its substitution is captured with it
+                    // when closures get instance ids (M3-08 group G5). Until then a closure runs with an empty one.
                     Value::Closure(c) => {
-                        return self.invoke(c.func, values, Some(&*c), Some(e.span.clone()));
+                        return self.invoke(c.func, values, Subst::new(), Some(&*c), Some(e.span));
                     }
                     Value::Builtin(b) => self.builtin(b, values, &e.span)?,
                     other => unreachable!("sema checks that callees are functions, found {other:?}"),
@@ -1137,7 +1221,7 @@ impl<'a> Machine<'a> {
         let ExprKind::Neg(x) = &e.kind else {
             unreachable!("`eval_neg` is called for its kind only")
         };
-        Ok(match self.eval(x, locals)? {
+        Ok(match self.eval_value(x, locals)? {
                 Value::Int(n) => match n.checked_neg() {
                     Some(v) => Value::Int(v),
                     None => return Err(self.fail("E0501", "integer overflow", e.span.clone())),
@@ -1164,14 +1248,14 @@ impl<'a> Machine<'a> {
                 BinOp::Eq | BinOp::Ne => {
                     // Structural equality: the derived `PartialEq` compares floats as IEEE 754 does (NaN is
                     // not equal to itself, -0.0 equals 0.0), inside tuples, records and enums too.
-                    let l = self.eval(lhs, locals)?;
-                    let r = self.eval(rhs, locals)?;
+                    let l = self.eval_value(lhs, locals)?;
+                    let r = self.eval_value(rhs, locals)?;
                     let same = l == r;
                     Value::Bool(if *op == BinOp::Eq { same } else { !same })
                 }
                 BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                    let l = self.eval(lhs, locals)?;
-                    let r = self.eval(rhs, locals)?;
+                    let l = self.eval_value(lhs, locals)?;
+                    let r = self.eval_value(rhs, locals)?;
                     let o = crate::natives::order_values(&l, &r, self.program);
                     Value::Bool(match op {
                         BinOp::Lt => o.is_lt(),
@@ -1181,8 +1265,8 @@ impl<'a> Machine<'a> {
                     })
                 }
                 _ => {
-                    let l = self.eval(lhs, locals)?;
-                    let r = self.eval(rhs, locals)?;
+                    let l = self.eval_value(lhs, locals)?;
+                    let r = self.eval_value(rhs, locals)?;
                     self.arith(*op, l, r, &e.span)?
                 }
             })
@@ -1196,7 +1280,7 @@ impl<'a> Machine<'a> {
         };
         Ok({
                 while self.bool(cond, locals)? {
-                    match self.eval(body, locals) {
+                    match self.eval_value(body, locals) {
                         Ok(_) | Err(Flow::Continue) => {}
                         Err(Flow::Break) => break,
                         Err(other) => return Err(other),
@@ -1214,9 +1298,9 @@ impl<'a> Machine<'a> {
         };
         Ok({
                 if self.bool(cond, locals)? {
-                    self.eval(then, locals)?
+                    self.eval_value(then, locals)?
                 } else {
-                    self.eval(els, locals)?
+                    self.eval_value(els, locals)?
                 }
             })
     }
@@ -1230,7 +1314,7 @@ impl<'a> Machine<'a> {
         Ok({
                 let mut values = Vec::with_capacity(items.len());
                 for x in items {
-                    values.push(self.eval(x, locals)?);
+                    values.push(self.eval_value(x, locals)?);
                 }
                 Value::Array(Rc::new(values))
             })
@@ -1243,8 +1327,8 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_index` is called for its kind only")
         };
         Ok({
-                let items = self.eval(base, locals)?;
-                let i = self.eval(index, locals)?;
+                let items = self.eval_value(base, locals)?;
+                let i = self.eval_value(index, locals)?;
                 let Value::Array(items) = items else {
                     unreachable!("sema checks that only an array is indexed")
                 };
@@ -1262,13 +1346,13 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_for` is called for its kind only")
         };
         Ok({
-                let source = self.eval(iter, locals)?;
+                let source = self.eval_value(iter, locals)?;
                 for n in 0..count_of(&source) {
                     let item = item_at(&source, n);
                     if !match_pattern(pat, &item, locals) {
                         unreachable!("sema checks that a for pattern is irrefutable")
                     }
-                    match self.eval(body, locals) {
+                    match self.eval_value(body, locals) {
                         Ok(_) | Err(Flow::Continue) => {}
                         Err(Flow::Break) => break,
                         Err(other) => return Err(other),
@@ -1287,7 +1371,7 @@ impl<'a> Machine<'a> {
         Ok({
                 let mut payload = Vec::with_capacity(args.len());
                 for a in args {
-                    payload.push(self.eval(a, locals)?);
+                    payload.push(self.eval_value(a, locals)?);
                 }
                 Value::Variant {
                     enum_id: *enum_id,
@@ -1303,7 +1387,7 @@ impl<'a> Machine<'a> {
         let ExprKind::Try { operand, ok_tag } = &e.kind else {
             unreachable!("`eval_try` is called for its kind only")
         };
-        Ok(match self.eval(operand, locals)? {
+        Ok(match self.eval_value(operand, locals)? {
                 Value::Variant { tag, payload, .. } if tag == *ok_tag => payload[0].clone(),
                 // `None` or `Err`: the enclosing function returns the value itself (SPEC 7).
                 other => return Err(Flow::Return(other)),
@@ -1331,7 +1415,7 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_match` is called for its kind only")
         };
         Ok({
-                let value = self.eval(scrutinee, locals)?;
+                let value = self.eval_value(scrutinee, locals)?;
                 let mut chosen = None;
                 for arm in arms {
                     if !match_pattern(&arm.pat, &value, locals) {
@@ -1346,7 +1430,7 @@ impl<'a> Machine<'a> {
                     break;
                 }
                 match chosen {
-                    Some(body) => self.eval(body, locals)?,
+                    Some(body) => self.eval_value(body, locals)?,
                     None => unreachable!("sema checks that a match is exhaustive"),
                 }
             })
@@ -1362,14 +1446,14 @@ impl<'a> Machine<'a> {
                 for s in stmts {
                     match s {
                         Stmt::Let { slot, value } => {
-                            let v = self.eval(value, locals)?;
+                            let v = self.eval_value(value, locals)?;
                             locals[*slot] = v;
                         }
                         Stmt::Expr(x) => {
-                            self.eval(x, locals)?;
+                            self.eval_value(x, locals)?;
                         }
                         Stmt::Return(x) => {
-                            let v = self.eval(x, locals)?;
+                            let v = self.eval_value(x, locals)?;
                             return Err(Flow::Return(v));
                         }
                         Stmt::WriteState {
@@ -1378,7 +1462,7 @@ impl<'a> Machine<'a> {
                             name,
                             span,
                         } => {
-                            let v = self.eval(value, locals)?;
+                            let v = self.eval_value(value, locals)?;
                             let Value::Signal(id) = locals[*slot] else {
                                 unreachable!("a state slot holds a cell")
                             };
@@ -1400,26 +1484,27 @@ impl<'a> Machine<'a> {
                             // `xs = append(xs, v)` takes the array out of its variable, so that it is
                             // not shared and grows in place.
                             if let Some(item) = self.append_to_self(*slot, value, locals)? {
-                                let Value::Array(mut items) = std::mem::replace(&mut locals[*slot], Value::Unit)
-                                else {
+                                let taken = self.legacy(std::mem::replace(&mut locals[*slot], Value::Unit), &value.ty);
+                                let Value::Array(mut items) = taken else {
                                     unreachable!("sema checks that append takes an array")
                                 };
                                 Rc::make_mut(&mut items).push(item);
                                 locals[*slot] = Value::Array(items);
                                 continue;
                             }
-                            let v = self.eval(value, locals)?;
+                            let v = self.eval_value(value, locals)?;
                             locals[*slot] = v;
                         }
                         Stmt::Update {
                             slot,
+                            root: root_ty,
                             path,
                             value,
                             span,
                         } => {
-                            let v = self.eval(value, locals)?;
+                            let v = self.eval_value(value, locals)?;
                             let steps = self.resolve_path(path, locals);
-                            let root = std::mem::replace(&mut locals[*slot], Value::Unit);
+                            let root = self.legacy(std::mem::replace(&mut locals[*slot], Value::Unit), root_ty);
                             let updated = self.update(root, &steps, v, span)?;
                             locals[*slot] = updated;
                         }
@@ -1428,7 +1513,7 @@ impl<'a> Machine<'a> {
                     }
                 }
                 match tail {
-                    Some(t) => self.eval(t, locals)?,
+                    Some(t) => self.eval_value(t, locals)?,
                     None => Value::Unit,
                 }
             })
@@ -1480,7 +1565,7 @@ impl<'a> Machine<'a> {
         if !(is_append && is_self) {
             return Ok(None);
         }
-        Ok(Some(self.eval(&args[1], locals)?))
+        Ok(Some(self.eval_value(&args[1], locals)?))
     }
 
     /// The indexes of a path, read from their slots, as the steps of an update.
@@ -1488,7 +1573,7 @@ impl<'a> Machine<'a> {
         path.iter()
             .map(|step| match step {
                 PathStep::Field(label) => Step::Field(label.clone()),
-                PathStep::Index(slot) => match locals[*slot] {
+                PathStep::Index(slot) => match self.legacy(locals[*slot].clone(), &Ty::Int) {
                     Value::Int(i) => Step::Index(i),
                     ref other => unreachable!("sema checks that an index is an int, found {other:?}"),
                 },
@@ -1651,7 +1736,7 @@ impl<'a> Machine<'a> {
     /// The cell of the open source that the call at `span` names with `args` (SPEC 9.1), if there is one: the identity is
     /// the owner, the call site and the arguments.
     fn open_source(&self, args: &[Owned], span: Span) -> Option<NodeId> {
-        let site = (*self.stack.last().expect("code runs inside a function"), span);
+        let site = (self.stack.last().expect("code runs inside a function").func, span);
         self.sources
             .iter()
             .find(|s| s.owner == self.owner && s.site == Some(site) && s.args.as_slice() == args)
@@ -1660,7 +1745,7 @@ impl<'a> Machine<'a> {
 
     /// Records a source that was just opened by the call at `span`, owned by the current owner.
     fn record_source(&mut self, args: Vec<Owned>, span: Span, name: String, cell: NodeId) {
-        let site = (*self.stack.last().expect("code runs inside a function"), span);
+        let site = (self.stack.last().expect("code runs inside a function").func, span);
         let owner = self.owner;
         self.sources.push(Source {
             owner,

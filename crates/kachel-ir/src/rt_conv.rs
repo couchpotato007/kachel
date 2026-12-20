@@ -33,6 +33,9 @@ impl std::fmt::Display for Unsupported {
 
 /// The words of a value of type `ty`, owned.
 pub fn to_rt(value: &Value, ty: &Ty, program: &Program) -> Result<Owned, Unsupported> {
+    if let Value::Rt(owned) = value {
+        return Ok(owned.clone());
+    }
     let mut out = Out::default();
     write(value, ty, program, &mut out)?;
     let (words, ptrs) = out.take();
@@ -125,6 +128,18 @@ fn write(value: &Value, ty: &Ty, program: &Program, out: &mut Out) -> Result<(),
         Value::Bool(b) => out.word(u64::from(*b)),
         Value::Color([r, g, b, a]) => out.word(u64::from(u32::from_le_bytes([*r, *g, *b, *a]))),
         Value::Unit => {}
+        // An owned value inside a compound one: its words are copied, and each pointer word takes its own reference.
+        Value::Rt(owned) => {
+            for (word, is_ptr) in owned.words().iter().zip(owned.layout().ptrs()) {
+                if *is_ptr {
+                    // SAFETY: a pointer word of a live value is one reference that the value holds; the copy takes another.
+                    unsafe { rt::retain(*word) };
+                    out.ptr(*word);
+                } else {
+                    out.word(*word);
+                }
+            }
+        }
         Value::Range(start, end) => {
             out.word(*start as u64);
             out.word(*end as u64);
@@ -308,6 +323,7 @@ pub fn infer_holes(value: &Value, program: &Program) -> Result<Ty, Unsupported> 
         Value::Builtin(_) => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
         Value::Element(_) | Value::Region(_) => Ty::Element,
         Value::Signal(_) => Ty::Signal,
+        Value::Rt(owned) => owned.info().ty().clone(),
     })
 }
 
