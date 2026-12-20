@@ -1,0 +1,10 @@
+import "kachel/style" as s
+
+component Justify()
+  Column { style = [s.gap(2), s.p(2)],
+    Row { style = [s.w(60), s.justify_start, s.bg(s.slate_200)], Text { text = "start" } },
+    Row { style = [s.w(60), s.justify_center, s.bg(s.slate_200)], Text { text = "center" } },
+    Row { style = [s.w(60), s.justify_end, s.bg(s.slate_200)], Text { text = "end" } },
+    Row { style = [s.w(60), s.justify_between, s.bg(s.slate_200)], Text { text = "a" }, Text { text = "b" } },
+  }
+end

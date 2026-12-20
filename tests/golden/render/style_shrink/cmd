@@ -1,0 +1,1 @@
+render main.kl --component Shrink --size 260x80 --out out.png

@@ -1,0 +1,16 @@
+import "kachel/style" as s
+
+component Grow()
+  Column { style = [s.gap(2), s.p(2)],
+    Row { style = [s.w(60), s.bg(s.slate_200)],
+      Text { text = "left" },
+      Box { style = [s.grow, s.h(4), s.bg(s.red_500)] },
+      Text { text = "right" },
+    },
+    Row { style = [s.w(60), s.bg(s.slate_200)],
+      Text { text = "left" },
+      Box { style = [s.grow_0, s.w(8), s.h(4), s.bg(s.red_500)] },
+      Text { text = "right" },
+    },
+  }
+end

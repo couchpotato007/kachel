@@ -1,0 +1,9 @@
+import "kachel/style" as s
+
+component Shrink()
+  Row { style = [s.w(60), s.p(1), s.bg(s.slate_200)],
+    Box { style = [s.w(40), s.h(4), s.bg(s.red_500)] },
+    Box { style = [s.w(40), s.h(4), s.shrink_0, s.bg(s.blue_500)] },
+    Box { style = [s.w(40), s.h(4), s.bg(s.green_500)] },
+  }
+end
