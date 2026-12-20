@@ -86,7 +86,10 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   LANGUAGE.md block and SPEC example uses `style`; all 47 PNG goldens stayed byte-identical except the sample bar,
   whose root is now a Row with `s.justify_between` (clock on the right). A golden check requires an `artifacts` file
   for every render case that writes files.
-- Next: #95 (pointer, hover/pressed).
+- #95 (M4-08) done: `s.hover([...])`, `s.pressed([...])`; hover/pressed state per surface session; inspector
+  `pointer {surface, x, y | node, action}` (ADR 0031 amendment); scene nodes carry `hovered`/`pressed`; sample bar
+  hover on workspace buttons. Found: the sample bar golden had recorded a failed click since #94 (fixed; guarded in #96).
+- Next: #96 (pointer on Wayland).
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
