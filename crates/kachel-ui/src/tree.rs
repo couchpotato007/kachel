@@ -1378,4 +1378,36 @@ end
         let live = tree.scopes.iter().filter(|scope| scope.alive).count();
         assert_eq!(live, 1, "only Host is alive: the Good built before the failure is destroyed");
     }
+
+    #[test]
+    fn a_state_is_read_and_written_as_words_of_its_json_form() {
+        // M3-07 (ADR 0036): `--state` and the inspector decode JSON into words of the state's type, and read them back as
+        // the same JSON.
+        let dir = std::env::temp_dir().join(format!("kachel-state-words-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        std::fs::write(&file, PROGRAM).expect("the program is written");
+        let analysis = analyze(&[Arg {
+            display: "main.kl".into(),
+            path: file,
+        }])
+        .expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = kachel_ir::lower(&analysis);
+        let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
+        let clock = Clock::Fake(Fake {
+            start: 0,
+            until: 60_000,
+            zone: None,
+        });
+        let mut out: Vec<u8> = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
+        let mut tree = Tree::new(&mut runtime, &program);
+        tree.build_root(host, Vec::new());
+        tree.set_state("Host", "rows", r#"[{"id":1,"v":10},{"id":2,"v":99}]"#)
+            .expect("the state is set");
+        let (state, _) = tree.state_of("Host").expect("the instance is at its path");
+        let (_, rows) = state.iter().find(|(name, _)| &**name == "rows").expect("rows is a state");
+        assert_eq!(to_json_value(rows), serde_json::json!([{"id": 1, "v": 10}, {"id": 2, "v": 99}]));
+    }
 }
