@@ -694,6 +694,7 @@ name = "kachel-rt"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "chrono-tz",
  "kachel-sema",
  "kachel-std",
  "regex",

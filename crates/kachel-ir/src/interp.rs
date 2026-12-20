@@ -4,7 +4,7 @@
 use crate::event::{Action, ProcKind, Sched};
 use crate::shell::{Anchor, Watcher};
 use crate::signal::{self, EqFn, Host, NodeId, Signals};
-use crate::{proc as process, time, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
+use crate::{proc as process, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
 use indexmap::IndexMap;
 use kachel_diag::Span;
 use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
@@ -316,6 +316,7 @@ impl<'a> Session<'a> {
     /// Sets the top-level lets, in initialisation order, on the event loop `sched`.
     pub(crate) fn new(program: &'a Program, out: &'a mut dyn Write, sched: Rc<RefCell<Sched>>) -> Result<Session<'a>, Panic> {
         crate::rt_conv::install(program);
+        kachel_rt::time::install_zone(sched.borrow().zone());
         let mut machine = Machine {
             signals: Signals::new(),
             made: Vec::new(),
@@ -1557,13 +1558,7 @@ impl<'a> Machine<'a> {
     /// its cell. `after` is an action, which a binding may not run (E0510).
     fn time_op(&mut self, op: TimeOp, mut args: Vec<Value>, span: Span) -> Result<Value, Flow> {
         match op {
-            TimeOp::Format => {
-                let (Value::Time(ms), Value::Str(fmt)) = (&args[0], &args[1]) else {
-                    unreachable!("sema checks that format takes a Time and a string")
-                };
-                let zone = self.sched.borrow().zone();
-                Ok(Value::Str(time::format(*ms, fmt, zone).into()))
-            }
+            TimeOp::Format => unreachable!("kachel-rt runs time.format"),
             TimeOp::Now => {
                 let Value::Duration(interval) = args[0] else {
                     unreachable!("sema checks that now takes a Duration")
@@ -1584,6 +1579,9 @@ impl<'a> Machine<'a> {
                 };
                 let delay = *delay;
                 let callback = args.pop().expect("two arguments");
+                // The callback is kept as a closure of the runtime layout until it runs (ADR 0036, "Services (M3-06)").
+                let fn_ty = Ty::Fn(Vec::new(), Box::new(Ty::Unit));
+                let callback = crate::rt_conv::to_rt(&callback, &fn_ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}"));
                 self.sched.borrow_mut().schedule(delay, Action::Once { callback, span });
                 Ok(Value::Unit)
             }

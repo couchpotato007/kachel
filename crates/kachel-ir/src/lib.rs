@@ -11,7 +11,6 @@ mod proc;
 pub mod rt_conv;
 pub mod signal;
 mod shell;
-mod time;
 mod watch;
 
 use std::rc::Rc;

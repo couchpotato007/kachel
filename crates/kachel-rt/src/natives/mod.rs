@@ -8,10 +8,13 @@ mod map;
 pub mod json;
 mod math;
 pub mod re;
+pub mod time;
 mod str;
 
 #[cfg(test)]
 mod json_tests;
+#[cfg(test)]
+mod time_tests;
 #[cfg(test)]
 mod re_tests;
 #[cfg(test)]
@@ -34,6 +37,7 @@ pub fn native_fn(native: Native) -> Option<NativeFn> {
         Native::Map(op) => Some(map::map_fn(op)),
         Native::Re(op) => Some(re::re_fn(op)),
         Native::Json(op) => json::json_fn(op),
+        Native::Time(op) => time::time_fn(op),
         _ => None,
     }
 }

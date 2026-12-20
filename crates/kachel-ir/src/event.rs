@@ -30,7 +30,11 @@ use crate::niri::{Answer, Backend, FakeNiri, Niri};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::signal::NodeId;
 use crate::watch::FileWatch;
-use crate::{time, FnId, Program, Value};
+use crate::{FnId, Program, Value};
+use kachel_rt::{time, Owned};
+use kachel_sema::Ty;
+
+use crate::rt_conv;
 
 /// The first delay before a `lines` source starts its process again, and the largest one (SPEC 9.3, ADR 0026).
 const BACKOFF_MIN: i64 = 1_000;
@@ -83,8 +87,9 @@ pub fn parse_fake_time(text: &str) -> Result<Clock, String> {
 pub(crate) enum Action {
     /// The source whose cell is `cell` takes the start of the current interval of `interval` ms, then waits for the next one.
     Tick { cell: NodeId, interval: i64 },
-    /// The callback of `time.after`: a closure of the program, called at `span` (the call of `time.after`).
-    Once { callback: Value, span: Span },
+    /// The callback of `time.after`: a closure of the program (on the runtime layout), called at `span` (the call of
+    /// `time.after`).
+    Once { callback: Owned, span: Span },
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
     Restart { proc: u64 },
     /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
@@ -785,6 +790,8 @@ impl<'a> Runtime<'a> {
             match action {
                 Action::Tick { cell, interval } => self.tick(cell, interval),
                 Action::Once { callback, span } => {
+                    let fn_ty = Ty::Fn(Vec::new(), Box::new(Ty::Unit));
+                    let callback = rt_conv::from_rt(&callback, &fn_ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}"));
                     if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, Vec::new(), span) {
                         self.sched.borrow_mut().panics.push(panic);
                     }
