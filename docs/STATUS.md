@@ -69,7 +69,11 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
    - #54–#59 `kachel-rt` (ADR 0036, sections M3-04 to M3-09): one value layout for natives, services, signals, the UI
      tree, the inspector and the interpreter; the interpreter's `Value` is gone. The interpreter gets concrete types
      from a substitution per call frame. Idle RSS of the sample bar is 3 % above the pre-M3-04 value (carried to #73).
-   - Next: #60 (tail calls and the stack limit), #61, then the JIT tickets; #76 and #77 are independent.
+   - #60 tail calls in both backends (ADR 0042); #61–#66 the JIT covers the whole M1 language (ADRs 0043–0048):
+     floats, strings, natives, plain RC, mono IR and `kachel dump --stage=mono`, closures, the instance cache,
+     tuples/records, enums/match, arrays/maps/for. `jit_unsupported.txt` has 27 cases left, all M2 except
+     `run/polymorphic_recursion_annotated` (pending user decision, see #74).
+   - Next: #69 (components on the JIT) on the critical path to #74; also #67, #68, #72; #76 and #77 are independent.
    - Work orders and measurements outside the repo: `/home/dev/.cache/kachel-m3-notes/`.
 3. Small follow-ups from M2: runnable LANGUAGE.md examples for `std/proc`, `time.after` and `kachel/niri`
    (main-axis alignment and spacers moved into M4).
