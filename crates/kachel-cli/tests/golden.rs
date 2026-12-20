@@ -43,6 +43,28 @@ struct Actual {
     stderr: String,
     /// The exit code as text, without a newline.
     exit: String,
+    /// The steps of a `steps` file that did not match their expectation (see `step_mismatch`).
+    step_problems: Vec<String>,
+}
+
+/// One line of a `steps` file without its `! ` prefix, and whether the step is expected to fail. The prefix marks a step
+/// whose error is the expected result (an error test of the shell): without it, a failing step fails the case.
+fn parse_step(line: &str) -> (bool, &str) {
+    let trimmed = line.trim();
+    match trimmed.strip_prefix("! ") {
+        Some(rest) => (true, rest.trim_start()),
+        None => (false, trimmed),
+    }
+}
+
+/// Whether a step failed: a non-zero exit, or an error (`error[`) printed on either stream.
+fn step_failed(success: bool, output: &str) -> bool {
+    !success || output.contains("error[")
+}
+
+/// Whether a step contradicts its expectation: a step marked `!` must fail, any other step must not.
+fn step_mismatch(expect_failure: bool, failed: bool) -> bool {
+    expect_failure != failed
 }
 
 fn collect_cases(dir: &Path, cases: &mut Vec<PathBuf>) {
@@ -125,14 +147,23 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
         std::thread::sleep(Duration::from_millis(20));
     }
     let mut transcript = String::new();
+    let mut step_problems = Vec::new();
     for line in steps.lines().filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#')) {
-        let args: Vec<String> = substitute(line).split_whitespace().map(str::to_string).collect();
+        let (expect_failure, command) = parse_step(line);
+        let args: Vec<String> = substitute(command).split_whitespace().map(str::to_string).collect();
         let output = case_command(dir, &args).output().expect("kachel runs");
-        transcript.push_str(&format!("$ {}\n", line.trim()));
-        transcript.push_str(&String::from_utf8_lossy(&output.stdout));
-        transcript.push_str(&String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        transcript.push_str(&format!("$ {command}\n"));
+        transcript.push_str(&stdout);
+        transcript.push_str(&stderr);
         if !output.status.success() {
             transcript.push_str(&format!("exit {}\n", output.status.code().unwrap_or(-1)));
+        }
+        let failed = step_failed(output.status.success(), &format!("{stdout}{stderr}"));
+        if step_mismatch(expect_failure, failed) {
+            let expectation = if expect_failure { "was marked `!` and should fail" } else { "failed" };
+            step_problems.push(format!("  step `{command}` {expectation}"));
         }
     }
     shell.0.kill().expect("the shell is killed");
@@ -140,7 +171,7 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let stderr = fs::read_to_string(scratch.join("shell.err")).unwrap_or_default();
     let _ = fs::remove_dir_all(&scratch);
     drop(shell);
-    Actual { stdout: normalize(&transcript), stderr: normalize(&stderr), exit: "0".to_string() }
+    Actual { stdout: normalize(&transcript), stderr: normalize(&stderr), exit: "0".to_string(), step_problems }
 }
 
 /// Runs a case. `backend` is a flag inserted right after the subcommand (the interpreter pass passes `--backend=interp`).
@@ -159,6 +190,7 @@ fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
         stdout: normalize(&String::from_utf8_lossy(&output.stdout)),
         stderr: normalize(&String::from_utf8_lossy(&output.stderr)),
         exit: output.status.code().unwrap_or(-1).to_string(),
+        step_problems: Vec::new(),
     }
 }
 
@@ -226,7 +258,34 @@ fn write_expected(dir: &Path, actual: &Actual) {
 
 #[cfg(test)]
 mod tests {
-    use super::exit_file_wanted;
+    use super::{exit_file_wanted, parse_step, step_failed, step_mismatch};
+
+    /// A `!` prefix marks a step that is expected to fail; the harness runs the command without it.
+    #[test]
+    fn a_bang_prefix_marks_an_expected_failure() {
+        assert_eq!(parse_step("inspect --socket {socket} tree"), (false, "inspect --socket {socket} tree"));
+        assert_eq!(
+            parse_step("  ! inspect --socket {socket} time.advance ms=10  "),
+            (true, "inspect --socket {socket} time.advance ms=10")
+        );
+    }
+
+    /// A step fails on a non-zero exit or on an `error[` line of either stream, and only then.
+    #[test]
+    fn a_step_fails_on_exit_or_on_an_error_line() {
+        assert!(!step_failed(true, "tree\n"));
+        assert!(step_failed(false, "no node\n"));
+        assert!(step_failed(true, "error[E0025]: no node at `0/9`\n"));
+    }
+
+    /// A step without `!` must succeed; a step with `!` must fail. Both other combinations are a mismatch.
+    #[test]
+    fn a_step_must_fail_exactly_when_it_is_marked() {
+        assert!(!step_mismatch(false, false));
+        assert!(!step_mismatch(true, true));
+        assert!(step_mismatch(false, true));
+        assert!(step_mismatch(true, false));
+    }
 
     /// Blessing writes `exit` only where a case has one or the code is not 0; a case without the file and exit 0 stays so.
     #[test]
@@ -270,7 +329,7 @@ fn without_fallback_warnings(text: &str) -> String {
 /// The differences of a result from the expected stdout, stderr and exit code of a case (artifacts are not compared).
 /// `interp` compares with the expected stderr of the interpreter, which has no fallback warnings.
 fn differences(case: &Path, actual: &Actual, interp: bool) -> Vec<String> {
-    let mut problems = Vec::new();
+    let mut problems = actual.step_problems.clone();
     let mut expected_stderr = read_expected(case, "stderr", "");
     if interp {
         expected_stderr = without_fallback_warnings(&expected_stderr);

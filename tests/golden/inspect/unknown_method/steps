@@ -1,1 +1,1 @@
-inspect --socket {socket} no_such_method
+! inspect --socket {socket} no_such_method

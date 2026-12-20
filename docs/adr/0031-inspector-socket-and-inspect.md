@@ -65,7 +65,9 @@ exist; this ADR fixes what the socket adds to them.
   `tests/golden/inspect/`.
 - The golden harness has a case kind with a `steps` file (`tests/golden/inspect/shell_session`): `cmd` starts the shell in
   the background with `{socket}` for its socket; each step line is a `kachel` command with `{socket}`; the transcript is
-  compared, and the shell is killed at the end, also on failure.
+  compared, and the shell is killed at the end, also on failure. A step that is expected to fail starts with `! ` (the
+  harness strips it before running): a step without it fails the case on a non-zero exit or an `error[` line, and a
+  step with it fails the case when it succeeds.
 - `fake.log` needs the recorded actions in memory, so the fake niri keeps them in addition to `--fake-log`.
 
 ## Amendment (2026-12-20, M4-08, decided by Claude, for review)
