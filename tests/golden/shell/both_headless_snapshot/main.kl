@@ -1,0 +1,21 @@
+import "kachel/shell"
+import "kachel/niri"
+import "std/array"
+
+fn mark(focused: bool): string
+  if focused then "*" else "-" end
+end
+
+-- One bar per output: its name, then a marker for each workspace of the output (ADR 0030).
+component Bar({output})
+  Row {
+    Text { text = output, size = 16px },
+    for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
+      Text { text = mark(ws.is_focused) }
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end

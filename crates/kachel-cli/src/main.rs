@@ -9,6 +9,7 @@ use kachel_wayland::WaylandBackend;
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::{analyze, analyze_std, Analysis, Arg};
 use serde::Serialize;
+use std::cell::RefCell;
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -165,8 +166,9 @@ fn run_command(args: &[String]) -> ExitCode {
         return usage_error();
     };
     let path = *path;
-    // `both` runs a program without a shell (ADR 0040): the flags of a shell run have no meaning for it.
-    if backend == Backend::Both && (headless || snapshot.is_some() || inspect_socket.is_some() || fake_log.is_some() || !fake_args.is_empty()) {
+    // `both` runs each backend's session with no inspector and no fake log of its own: both would write the same socket
+    // or file (ADR 0040, M3-20 70-C).
+    if backend == Backend::Both && (inspect_socket.is_some() || fake_log.is_some()) {
         return usage_error();
     }
 
@@ -197,11 +199,16 @@ fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // The snapshot directory is kept for `both`, which writes its files only when the two backends agree.
+    let snapshot_dir = snapshot.clone();
     let run = ShellRun {
         fake_args,
         fake_log,
         headless,
-        snapshot: if headless { snapshot } else { None },
+        snapshot: match (headless, snapshot) {
+            (true, Some(dir)) => Snapshot::Dir(dir),
+            _ => Snapshot::None,
+        },
         inspect,
         json,
         project: path.to_string(),
@@ -218,19 +225,18 @@ fn run_command(args: &[String]) -> ExitCode {
     // A run with a display shows its bars there (ADR 0032); `--headless` renders them offscreen. Without a display a bar is
     // refused with E0016 when the program asks for one.
     let display = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty());
+    // A program without a shell runs `main` alone under `both` (ADR 0040): the flags of a shell run mean nothing for it.
+    let shell_flags = headless || !matches!(run.snapshot, Snapshot::None) || !run.fake_args.is_empty();
     let outcome = on_stack(render_stack(backend), move || {
         let program = lower(&analysis);
         let main = program.main?;
         if backend == Backend::Both {
-            // `both` runs `main` alone, without the event loop (ADR 0040): a shell program is refused until its event loop
-            // runs on both backends (M3-20, 70-C).
-            if let Some(component) = program.components.first() {
-                let function = &program.functions[component.function];
-                return Some(RunEnd::Driver(Box::new(jit_unsupported(kachel_jit::JitError::Unsupported {
-                    what: "the event loop (a shell program) with `--backend=both`".into(),
-                    file: function.file.clone(),
-                    span: function.body.span,
-                }))));
+            if !program.components.is_empty() {
+                return Some(run_shell_both(&run.project, &run.fake_args, run.json));
+            }
+            if shell_flags {
+                let message = "`--backend=both` runs a program without a shell alone: `--headless`, `--snapshot` and `--fake` need a shell".to_string();
+                return Some(RunEnd::Driver(Box::new(driver_error("E0010", message, &run.project))));
             }
             return Some(run_main_both(&program, main, &run.project, run.json));
         }
@@ -294,9 +300,16 @@ fn run_command(args: &[String]) -> ExitCode {
             print_report(&report, json);
             ExitCode::from(1)
         }
-        Some(RunEnd::Compared(Compared::Same(captured))) => {
+        Some(RunEnd::Compared(Compared::Same(captured, files))) => {
             write_captured(&captured);
-            ExitCode::from(captured.exit)
+            match snapshot_dir.as_deref().map_or(Ok(()), |dir| write_files(&files, dir)) {
+                Ok(()) => ExitCode::from(captured.exit),
+                Err(message) => {
+                    report.diagnostics.push(driver_error("E0010", message, path));
+                    print_report(&report, json);
+                    ExitCode::from(1)
+                }
+            }
         }
         Some(RunEnd::Compared(Compared::Differ(mismatch))) => {
             print_mismatch(&mismatch, report.files_checked, json);
@@ -336,9 +349,10 @@ fn jit_unsupported(error: kachel_jit::JitError) -> Diagnostic {
     }
 }
 
-/// The outcome of `--backend=both` (ADR 0040): the interpreter's run when the two backends agree, or the mismatch.
+/// The outcome of `--backend=both` (ADR 0040): the interpreter's run and its snapshot files when the two backends agree,
+/// or the mismatch.
 enum Compared {
-    Same(Captured),
+    Same(Captured, Vec<SnapshotFile>),
     Differ(Box<Mismatch>),
 }
 
@@ -487,11 +501,117 @@ fn run_main_both(program: &Program, main: FnId, file: &str, json: bool) -> RunEn
     let interp = capture(json, |out| run(program, main, out));
     let jit = capture(json, |out| compiled.run(main, out));
     RunEnd::Compared(match first_difference(&interp, &jit) {
-        None => Compared::Same(interp),
-        Some(difference) => {
-            let message = format!("the interpreter and the JIT differ on {} at line {}", difference.stream, difference.line);
-            Compared::Differ(Box::new(Mismatch::new(message, file, span_of("", 0..0), difference, interp, jit)))
+        None => Compared::Same(interp, Vec::new()),
+        Some(difference) => Compared::Differ(Box::new(mismatch_of(file, difference, interp, jit))),
+    })
+}
+
+/// The E0018 mismatch of two backends that differ at `difference` (ADR 0040).
+fn mismatch_of(file: &str, difference: Difference, interp: Captured, jit: Captured) -> Mismatch {
+    let message = format!("the interpreter and the JIT differ on {} at line {}", difference.stream, difference.line);
+    Mismatch::new(message, file, span_of("", 0..0), difference, interp, jit)
+}
+
+/// The first snapshot file where two headless runs differ (ADR 0040): the position of the file in the snapshot is the line,
+/// and the sides name the files. `None` if the snapshots agree.
+fn snapshot_difference(interp: &[SnapshotFile], jit: &[SnapshotFile]) -> Option<Difference> {
+    if interp == jit {
+        return None;
+    }
+    let index = (0..interp.len().max(jit.len()))
+        .find(|&i| interp.get(i) != jit.get(i))
+        .unwrap_or(0);
+    Some(Difference {
+        stream: "snapshot",
+        line: index + 1,
+        interp: interp.get(index).map(|file| file.name.clone()),
+        jit: jit.get(index).map(|file| file.name.clone()),
+    })
+}
+
+/// One backend's run of a shell program under `both`: what it captured, and its snapshot files.
+struct Side {
+    captured: Captured,
+    files: Vec<SnapshotFile>,
+}
+
+/// Runs a shell program on both backends (ADR 0040, M3-20 70-C). Each backend runs on its own thread with its stack, in its
+/// own session and event loop: headless, with no inspector and no reload. The JIT goes first, so a construct it refuses
+/// (E0017) is reported before the interpreter runs anything. The runs are compared: stdout, stderr, exit code, then the
+/// snapshot files, which the caller writes only when the backends agree.
+fn run_shell_both(path: &str, fake_args: &[String], json: bool) -> RunEnd {
+    let jit = match shell_side(path, fake_args, json, Backend::Jit) {
+        Ok(side) => side,
+        Err(end) => return end,
+    };
+    let interp = match shell_side(path, fake_args, json, Backend::Interp) {
+        Ok(side) => side,
+        Err(end) => return end,
+    };
+    match first_difference(&interp.captured, &jit.captured).or_else(|| snapshot_difference(&interp.files, &jit.files)) {
+        None => RunEnd::Compared(Compared::Same(interp.captured, interp.files)),
+        Some(difference) => RunEnd::Compared(Compared::Differ(Box::new(mismatch_of(path, difference, interp.captured, jit.captured)))),
+    }
+}
+
+/// One backend's run of a shell program for `run_shell_both`. A run that does not end with a result of the program (a driver
+/// error such as E0017) is `Err` with that outcome, which is reported as it is.
+fn shell_side(path: &str, fake_args: &[String], json: bool, backend: Backend) -> Result<Side, RunEnd> {
+    let run = ShellRun {
+        fake_args: fake_args.to_vec(),
+        fake_log: None,
+        headless: true,
+        snapshot: Snapshot::Memory(RefCell::new(Vec::new())),
+        inspect: None,
+        json,
+        project: path.to_string(),
+        reload: false,
+    };
+    let path = path.to_string();
+    on_stack(render_stack(backend), move || {
+        let program = lower_path(&path).map_err(RunEnd::Driver)?;
+        let mut out = Vec::new();
+        let end = run_shell(program, &mut out, &run, Headless::default(), backend);
+        let captured = shell_captured(end, out, json)?;
+        Ok(Side {
+            captured,
+            files: run.taken_snapshot(),
+        })
+    })
+}
+
+/// The lowered program of the file or directory at `path`, which was checked already (its diagnostics are not repeated).
+fn lower_path(path: &str) -> Result<Program, Box<Diagnostic>> {
+    let mut report = Report {
+        diagnostics: Vec::new(),
+        files_checked: 0,
+    };
+    let args = arguments(&[path], &mut report);
+    let analysis = analyze(&args).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
+    Ok(lower(&analysis))
+}
+
+/// What one backend captured of a shell run, as `Captured`: the callback panics as `kachel run` writes them, with its exit
+/// code. An end that is not a result of the program (a driver error, a snapshot that could not be taken) is `Err`.
+fn shell_captured(end: RunEnd, out: Vec<u8>, json: bool) -> Result<Captured, RunEnd> {
+    let (stderr, exit) = match end {
+        RunEnd::Done(panics, refused) => {
+            let exit = if !panics.is_empty() {
+                101
+            } else if refused > 0 {
+                1
+            } else {
+                0
+            };
+            (panics.iter().map(|panic| panic_text(panic, json)).collect(), exit)
         }
+        RunEnd::Panic(panic) => (panic_text(&panic, json), 101),
+        other => return Err(other),
+    };
+    Ok(Captured {
+        stdout: String::from_utf8_lossy(&out).into_owned(),
+        stderr,
+        exit,
     })
 }
 
@@ -548,7 +668,7 @@ struct ShellRun {
     fake_args: Vec<String>,
     fake_log: Option<String>,
     headless: bool,
-    snapshot: Option<String>,
+    snapshot: Snapshot,
     /// The socket of the inspector, and whether it was asked for with `--inspect-socket` (which holds the fake clock).
     inspect: Option<(PathBuf, bool)>,
     json: bool,
@@ -556,6 +676,24 @@ struct ShellRun {
     project: String,
     /// Whether the project is watched and reloaded when it changes (`--no-reload` turns it off).
     reload: bool,
+}
+
+/// Where a headless run keeps its snapshot (ADR 0030): in a directory, or in memory, which `both` compares before it writes
+/// any file (ADR 0040).
+enum Snapshot {
+    None,
+    Dir(String),
+    Memory(RefCell<Vec<SnapshotFile>>),
+}
+
+impl ShellRun {
+    /// The snapshot files a `both` run took in memory (none for a run that writes its snapshot to a directory).
+    fn taken_snapshot(&self) -> Vec<SnapshotFile> {
+        match &self.snapshot {
+            Snapshot::Memory(files) => files.take(),
+            Snapshot::None | Snapshot::Dir(_) => Vec::new(),
+        }
+    }
 }
 
 /// The fakes of a run: its clock (ADR 0025) and its fake niri service (ADR 0027). A headless run without niri has one
@@ -718,10 +856,13 @@ fn run_generation<B: SurfaceBackend>(
             refused,
         };
     }
-    if let Some(dir) = run.snapshot.as_deref() {
-        if let Err(message) = write_snapshot(&shell.surfaces(), dir) {
-            return Generation::Done(RunEnd::Snapshot(message));
-        }
+    let snapshot = match &run.snapshot {
+        Snapshot::None => Ok(()),
+        Snapshot::Dir(dir) => snapshot_files(&shell.surfaces()).and_then(|files| write_files(&files, dir)),
+        Snapshot::Memory(kept) => snapshot_files(&shell.surfaces()).map(|files| kept.replace(files)).map(drop),
+    };
+    if let Err(message) = snapshot {
+        return Generation::Done(RunEnd::Snapshot(message));
     }
     Generation::Done(RunEnd::Done(panics, shell.refused()))
 }
@@ -748,20 +889,41 @@ fn inspect_socket_of(given: Option<&str>, file: &str) -> Result<Option<(PathBuf,
     }
 }
 
-/// Writes each open surface to `DIR/bar-OUTPUT.png` (the frame) and `DIR/bar-OUTPUT.json` (the scene, with `frames`), pretty
-/// printed. The directory is created if it does not exist.
-fn write_snapshot(surfaces: &[SurfaceView<'_>], dir: &str) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("cannot create the snapshot directory {dir}: {e}"))?;
+/// One file of a snapshot (ADR 0030): its name in the snapshot directory and its bytes.
+#[derive(PartialEq, Eq)]
+struct SnapshotFile {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+/// The snapshot of the open surfaces (ADR 0030): for each, `bar-OUTPUT.png` (the frame) and `bar-OUTPUT.json` (the scene,
+/// pretty printed).
+fn snapshot_files(surfaces: &[SurfaceView<'_>]) -> Result<Vec<SnapshotFile>, String> {
+    let mut files = Vec::new();
     for surface in surfaces {
         let png = surface
             .frame
             .encode_png()
             .map_err(|e| format!("cannot encode the frame of {}: {e}", surface.output))?;
-        let png_path = Path::new(dir).join(format!("bar-{}.png", surface.output));
-        fs::write(&png_path, png).map_err(|e| format!("cannot write {}: {e}", png_path.display()))?;
-        let json_path = Path::new(dir).join(format!("bar-{}.json", surface.output));
+        files.push(SnapshotFile {
+            name: format!("bar-{}.png", surface.output),
+            bytes: png,
+        });
         let text = serde_json::to_string_pretty(&surface.scene).expect("a scene is JSON");
-        fs::write(&json_path, format!("{text}\n")).map_err(|e| format!("cannot write {}: {e}", json_path.display()))?;
+        files.push(SnapshotFile {
+            name: format!("bar-{}.json", surface.output),
+            bytes: format!("{text}\n").into_bytes(),
+        });
+    }
+    Ok(files)
+}
+
+/// Writes the files of a snapshot into `dir`, which is created if it does not exist.
+fn write_files(files: &[SnapshotFile], dir: &str) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create the snapshot directory {dir}: {e}"))?;
+    for file in files {
+        let path = Path::new(dir).join(&file.name);
+        fs::write(&path, &file.bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     Ok(())
 }
