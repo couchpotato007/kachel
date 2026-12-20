@@ -35,7 +35,7 @@ pub use words::{element_or_region, function_of, owned_int, owned_record, owned_s
 pub use signal::NodeId;
 pub use json::{decode_props, decode_value, to_json_value};
 pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
-pub use signature::{builtin_signature, native_type_args, runs_on_words};
+pub use signature::{builtin_signature, native_type_args, native_type_tys, runs_on_words};
 pub use words::install_enum_defs;
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
@@ -211,10 +211,13 @@ pub enum ExprKind {
         captures: Vec<usize>,
     },
     Builtin(Builtin),
-    /// An intrinsic of the standard library applied to its arguments.
+    /// An intrinsic of the standard library applied to its arguments. `tys` are its type arguments in a mono program (the
+    /// solved type variables, the result type, then the parameter types: `native_type_tys`, ADR 0047); empty before
+    /// monomorphization, where the interpreter takes them from the frame.
     Native {
         native: Native,
         args: Vec<Expr>,
+        tys: Vec<Ty>,
     },
     /// A call of a function, a closure or a built-in. `tail` is set when the call is in tail position (SPEC 7, decided
     /// once by the lowering): a tail call of a Kachel function or closure does not grow the stack. Built-ins ignore it.

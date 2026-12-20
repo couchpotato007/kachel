@@ -1117,7 +1117,7 @@ impl<'a> Machine<'a> {
     /// Evaluates `ExprKind::Native`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
     /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
     fn eval_native(&mut self, e: &Expr, locals: &mut Vec<Owned>) -> Result<Owned, Flow> {
-        let ExprKind::Native { native, args } = &e.kind else {
+        let ExprKind::Native { native, args, .. } = &e.kind else {
             unreachable!("`eval_native` is called for its kind only")
         };
         Ok({

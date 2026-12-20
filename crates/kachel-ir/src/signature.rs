@@ -168,14 +168,20 @@ pub(crate) fn instantiate(pattern: &Ty, solution: &Solution) -> Ty {
 /// variables are `Ty::Var`), `arg_tys` the concrete argument types and `call_ret` the type of the call. The JIT passes
 /// the same words to the natives as the interpreter does.
 pub fn native_type_args(params: &[Ty], ret: &Ty, arg_tys: &[Ty], call_ret: &Ty) -> Vec<&'static kachel_rt::TypeInfo> {
+    native_type_tys(params, ret, arg_tys, call_ret).iter().map(kachel_rt::type_info).collect()
+}
+
+/// The concrete types of `native_type_args`, as types: the solved type variables, then the result type, then the
+/// parameter types (ADR 0047: a monomorphized native call keeps them in its node).
+pub fn native_type_tys(params: &[Ty], ret: &Ty, arg_tys: &[Ty], call_ret: &Ty) -> Vec<Ty> {
     let mut solved = solve(params, arg_tys);
     bind(ret, call_ret, &mut solved, false);
     let ret_ty = instantiate(ret, &solved);
     type_vars(params, ret)
         .iter()
-        .map(|v| kachel_rt::type_info(&instantiate(&Ty::Var(*v), &solved)))
-        .chain(std::iter::once(kachel_rt::type_info(&ret_ty)))
-        .chain(params.iter().map(|p| kachel_rt::type_info(&instantiate(p, &solved))))
+        .map(|v| instantiate(&Ty::Var(*v), &solved))
+        .chain(std::iter::once(ret_ty))
+        .chain(params.iter().map(|p| instantiate(p, &solved)))
         .collect()
 }
 

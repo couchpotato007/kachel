@@ -7,7 +7,8 @@
 
 use kachel_diag::Span;
 use kachel_ir::{Frame, Panic};
-use kachel_rt::{value_ops, RtCtx, TypeInfo};
+use kachel_rt::{value_ops, Owned, RtCtx, Step, TypeInfo};
+
 use std::io::Write;
 
 /// The site of a panic in compiled code: what `kachel_jit_panic` records, indexed by the id the code passes.
@@ -54,6 +55,22 @@ pub(crate) struct Tables {
     /// The string objects of the literals, one reference each, owned by the tables: a read of a literal retains it, and
     /// dropping the tables releases the objects (see `Drop for Tables`).
     pub literals: Vec<u64>,
+    /// The place of each `Stmt::Update` (`kachel_jit_update`).
+    pub updates: Vec<UpdateSite>,
+}
+
+/// One step of the path of a `Stmt::Update`: a field by its label, or an index, which is read from the index words of the
+/// call in order.
+pub(crate) enum UpdateStep {
+    Field(String),
+    Index,
+}
+
+/// The place of a `Stmt::Update`: the types of the root variable and of the new value, and the steps of the path.
+pub(crate) struct UpdateSite {
+    pub root: &'static TypeInfo,
+    pub value: &'static TypeInfo,
+    pub steps: Vec<UpdateStep>,
 }
 
 impl Drop for Tables {
@@ -349,5 +366,121 @@ pub(crate) extern "C" fn kachel_jit_order_words(info: *const TypeInfo, a: *const
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,
         std::cmp::Ordering::Greater => 1,
+    }
+}
+
+/// An array literal of the element type `elem`: `n` elements whose words are `words`, in order. The array takes over the
+/// references the words hold. Returns the array object, owned by the caller.
+pub(crate) extern "C" fn kachel_jit_array_new(elem: *const TypeInfo, n: i64, words: *const u64) -> u64 {
+    // SAFETY: `elem` is an interned type of the run; the code stored the elements' words in a stack slot for this call.
+    let elem = unsafe { &*elem };
+    let count = n as usize * elem.layout().words();
+    let items = unsafe { words_of(words, count) }.to_vec();
+    kachel_rt::array_new(elem.ty().clone(), elem.layout().ptrs().to_vec(), n as usize, items)
+}
+
+/// `xs = append(xs, item)` on an array that the caller gives up: the array grows in place when nothing else holds it, and
+/// is copied first otherwise (ADR 0047). The item's references move into the array. Returns the array, owned by the caller.
+pub(crate) extern "C" fn kachel_jit_push(elem: *const TypeInfo, array: u64, item: *const u64) -> u64 {
+    // SAFETY: `elem` is an interned type of the run, and `array` a live array object whose one reference the caller gives.
+    let elem = unsafe { &*elem };
+    let item = unsafe { words_of(item, elem.layout().words()) };
+    // An empty array of a generalised literal (`let nothing = []`) has the element type of its literal, and takes the
+    // element type of this use, as the interpreter's retype does (ADR 0036, G4): it has no elements to change.
+    let array = unsafe {
+        if kachel_rt::array_len(array) == 0 && kachel_rt::descriptor_of(array).masks()[0].as_slice() != elem.layout().ptrs() {
+            let fresh = kachel_rt::array_new(elem.ty().clone(), elem.layout().ptrs().to_vec(), 0, Vec::new());
+            kachel_rt::release(array);
+            fresh
+        } else {
+            array
+        }
+    };
+    unsafe {
+        if kachel_rt::is_unique(array) {
+            kachel_rt::array_push(array, item);
+            array
+        } else {
+            let copy = kachel_rt::array_copy(array);
+            kachel_rt::release(array);
+            kachel_rt::array_push(copy, item);
+            copy
+        }
+    }
+}
+
+/// The E0503 panic of an index outside its array, with the message of the interpreter. Returns the native's panic code
+/// (`PANIC`), which the call site turns into the pending panic (`kachel_jit_native_panic`).
+pub(crate) extern "C" fn kachel_jit_index_panic(ctx: *mut u8, index: i64, len: i64) -> i32 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    ctx.rt.raise("E0503", format!("index {index} out of bounds for length {len}")) as i32
+}
+
+/// `place = value` of a `Stmt::Update` (SPEC 6, ADR 0047): the root's words at `root` are replaced, in place when the
+/// objects on the path are unshared and copied first when shared (`Owned::set_path`, the interpreter's own code). The
+/// indexes of the path are read from `indexes` in order, and the value's words at `value` are given to the call. The
+/// bounds are checked before anything moves. Returns 0, or 1 with the E0503 panic raised (the root is then unchanged).
+pub(crate) extern "C" fn kachel_jit_update(ctx: *mut u8, site: u32, root: *mut u64, indexes: *const i64, value: *const u64) -> i32 {
+    // SAFETY: as in `kachel_jit_panic`. The tables outlive the run, so the reference is taken apart from the context.
+    let ctx = unsafe { context(ctx) };
+    let tables: &Tables = ctx.tables;
+    let site = &tables.updates[site as usize];
+    let root_words = unsafe { words_of(root, site.root.layout().words()) }.to_vec();
+    let value_words = unsafe { words_of(value, site.value.layout().words()) }.to_vec();
+    let count = site.steps.iter().filter(|step| matches!(step, UpdateStep::Index)).count();
+    // SAFETY: the code stored one index per index step in a stack slot for this call.
+    let indexes = unsafe { words_of(indexes as *const u64, count) };
+    let mut next = 0;
+    let steps: Vec<Step> = site
+        .steps
+        .iter()
+        .map(|step| match step {
+            UpdateStep::Field(label) => Step::Field(label.as_str()),
+            UpdateStep::Index => {
+                next += 1;
+                Step::Index(indexes[next - 1] as i64)
+            }
+        })
+        .collect();
+    let root_owned = Owned::new(root_words, site.root);
+    let value_owned = Owned::new(value_words, site.value);
+    let (out, code) = match root_owned.check_path(&steps) {
+        Ok(()) => (root_owned.set_path(&steps, value_owned).into_words(), 0),
+        Err(out) => {
+            drop(value_owned);
+            ctx.rt.raise("E0503", format!("index {} out of bounds for length {}", out.index, out.len));
+            (root_owned.into_words(), 1)
+        }
+    };
+    // SAFETY: `root` has room for the words of the root's type, which `out` has.
+    unsafe { std::ptr::copy_nonoverlapping(out.as_ptr(), root, out.len()) };
+    code
+}
+
+/// The number of entries of the map `map` (borrowed).
+pub(crate) extern "C" fn kachel_jit_map_len(map: u64) -> i64 {
+    // SAFETY: `map` is a live map object of the run (the loop holds it).
+    unsafe { kachel_rt::map_entries(map) }.len() as i64
+}
+
+/// Entry `n` of the map `map` (borrowed) as the words of its key and then its value, each retained once more: the caller
+/// owns them. `key` and `value` are the interned types of the key and the value; `out` has room for both.
+pub(crate) extern "C" fn kachel_jit_map_item(key: *const TypeInfo, value: *const TypeInfo, map: u64, n: i64, out: *mut u64) {
+    // SAFETY: the types are interned for the run; `map` is live and `n` below its entry count (the loop checks it).
+    let (key, value) = unsafe { (&*key, &*value) };
+    let (k, v) = &unsafe { kachel_rt::map_entries(map) }[n as usize];
+    let mut at = 0;
+    for (words, info) in [(k, key), (v, value)] {
+        let mask = info.layout().ptrs();
+        for (i, word) in words.iter().enumerate() {
+            if mask[i] {
+                // SAFETY: a pointer word of a map entry is a live object that the entry holds.
+                unsafe { kachel_rt::retain(*word) };
+            }
+            // SAFETY: `out` has room for the key's and the value's words.
+            unsafe { *out.add(at) = *word };
+            at += 1;
+        }
     }
 }

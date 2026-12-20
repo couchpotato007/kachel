@@ -364,13 +364,13 @@ impl<'p> Mono<'p> {
                     tail: *tail,
                 }
             }
-            other => self.map_children(other, s),
+            other => self.map_children(other, &e.ty, &ty, s),
         };
         Expr { ty, span: e.span, kind }
     }
 
     /// `kind` with its child expressions rewritten. Every kind that holds no function or lambda is copied as it is.
-    fn map_children(&mut self, kind: &ExprKind, s: &Subst) -> ExprKind {
+    fn map_children(&mut self, kind: &ExprKind, ret: &Ty, concrete_ret: &Ty, s: &Subst) -> ExprKind {
         use ExprKind as K;
         match kind {
             K::Int(_)
@@ -396,10 +396,15 @@ impl<'p> Mono<'p> {
                     })
                     .collect(),
             ),
-            K::Native { native, args } => K::Native {
-                native: *native,
-                args: self.all(args, s),
-            },
+            K::Native { native, args, .. } => {
+                // The type arguments are solved from the generic argument types of the intrinsic's wrapper, against the
+                // concrete ones (ADR 0047): the interpreter does the same from its frame.
+                let generic: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+                let args = self.all(args, s);
+                let concrete: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+                let tys = crate::native_type_tys(&generic, ret, &concrete, concrete_ret);
+                K::Native { native: *native, args, tys }
+            }
             K::Tuple(items) => K::Tuple(self.all(items, s)),
             K::Array(items) => K::Array(self.all(items, s)),
             K::Index { base, index } => K::Index {

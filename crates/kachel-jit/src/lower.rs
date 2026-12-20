@@ -16,6 +16,8 @@
 //! The value of an expression is `Out`: its words, unit (no value), or diverged (the control flow left the function, by
 //! `return` or a panic path, so the code after it is not emitted).
 
+mod collections;
+
 use crate::runtime::{self, ClosureSite, FrameSite, JitCtx, PanicSite, Tables};
 use crate::keys::{closure_word, instance_keys};
 use crate::{JitCache, JitError};
@@ -28,8 +30,8 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
 use kachel_rt::subst;
-use kachel_rt::{NativeFn, Part, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, UNBOXED_WORDS, VARIANT_BODY, VARIANT_TAG};
-use kachel_ir::{builtin_signature, native_type_args, runs_on_words, Arm, BinOp, Builtin, Expr, ExprKind, FnId, Function, Literal, MatchPat, MonoProgram, Native, RefusalKind, Stmt, StrPart, Ty};
+use kachel_rt::{NativeFn, Part, TypeInfo, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, UNBOXED_WORDS, VARIANT_BODY, VARIANT_TAG};
+use kachel_ir::{builtin_signature, native_type_args, runs_on_words, Arm, BinOp, Builtin, Expr, ExprKind, FnId, Function, Literal, MatchPat, MonoProgram, Native, PathStep, RefusalKind, Stmt, StrPart, Ty};
 use std::collections::HashMap;
 use std::mem::offset_of;
 use std::rc::Rc;
@@ -308,6 +310,12 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_variant_new", runtime::kachel_jit_variant_new as *const u8);
         builder.symbol("kachel_jit_equal_words", runtime::kachel_jit_equal_words as *const u8);
         builder.symbol("kachel_jit_order_words", runtime::kachel_jit_order_words as *const u8);
+        builder.symbol("kachel_jit_array_new", runtime::kachel_jit_array_new as *const u8);
+        builder.symbol("kachel_jit_push", runtime::kachel_jit_push as *const u8);
+        builder.symbol("kachel_jit_index_panic", runtime::kachel_jit_index_panic as *const u8);
+        builder.symbol("kachel_jit_update", runtime::kachel_jit_update as *const u8);
+        builder.symbol("kachel_jit_map_len", runtime::kachel_jit_map_len as *const u8);
+        builder.symbol("kachel_jit_map_item", runtime::kachel_jit_map_item as *const u8);
         let mut module = JITModule::new(builder);
         let ptr = module.target_config().pointer_type();
         let panic_fn = declare_import(&mut module, "kachel_jit_panic", &[ptr, types::I32]);
@@ -552,7 +560,8 @@ impl<'p> Unit<'p> {
                 arg_tys.push(param.clone());
                 next += count;
             }
-            let out = compiler.native_values(&span, &ret, native, &sig_params, &sig_ret, &args, &arg_tys)?;
+            let type_args = native_type_args(&sig_params, &sig_ret, &arg_tys, &ret);
+            let out = compiler.native_values(&span, &ret, native, type_args, &args, &arg_tys)?;
             compiler.finish(out);
         }
         self.define(id, cl, &name);
@@ -758,6 +767,8 @@ pub(crate) fn leaves(ty: &Ty, file: &str, span: &Span) -> Result<Vec<Leaf>, JitE
             let counted = kachel_rt::type_info(unaliased(ty)).layout().ptrs()[0];
             Ok(vec![Leaf { t: types::I64, counted }])
         }
+        // A range is its first and its last integer (ADR 0036): two words.
+        Ty::Range => Ok(vec![Leaf { t: types::I64, counted: false }; 2]),
         other => match machine_repr(other) {
             Some(Some(t)) => Ok(vec![Leaf { t, counted: counted(other) }]),
             Some(None) => Ok(Vec::new()),
@@ -884,6 +895,15 @@ enum Tail {
     Closure(Block, SigRef),
 }
 
+/// A loop being compiled: the block `continue` goes to, the block `break` goes to, and the number of pending values that
+/// belong to the code outside the loop (a `break` or `continue` releases the pending values above it only).
+#[derive(Clone, Copy)]
+struct Loop {
+    cont: Block,
+    exit: Block,
+    mark: usize,
+}
+
 /// Compiles the body of one function.
 struct FnCompiler<'c, 'p, 'f> {
     unit: &'c mut Unit<'p>,
@@ -912,8 +932,8 @@ struct FnCompiler<'c, 'p, 'f> {
     pending: Vec<Value>,
     /// The tail calls that leave the function (`finish_exits`).
     tails: Vec<Tail>,
-    /// The loops being compiled, innermost last: the block of the condition (`continue`) and the exit (`break`).
-    loops: Vec<(Block, Block)>,
+    /// The loops being compiled, innermost last (`Loop`).
+    loops: Vec<Loop>,
 }
 
 impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
@@ -1085,7 +1105,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::LambdaInstance { instance, captures } => self.lambda_value(e, *instance, captures),
             ExprKind::Instance(instance) => self.function_value(*instance),
             ExprKind::Builtin(builtin) => self.builtin_value(e, *builtin),
-            ExprKind::Native { native, args } => self.native_expr(e, *native, args),
+            ExprKind::Native { native, args, tys } => self.native_expr(e, *native, args, tys),
             ExprKind::Str(parts) => self.string(parts),
             ExprKind::Tuple(items) => self.tuple(e, items),
             ExprKind::Record(fields) => self.record(e, fields),
@@ -1104,6 +1124,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Variant { enum_id, tag, args } => self.variant(e, *enum_id, *tag, args),
             ExprKind::Match { scrutinee, arms } => self.match_(e, scrutinee, arms),
             ExprKind::Try { operand, ok_tag } => self.try_(e, operand, *ok_tag),
+            ExprKind::Array(items) => self.array(e, items),
+            ExprKind::Index { base, index } => self.index(e, base, index),
+            ExprKind::For { pat, iter, body } => self.for_loop(pat, iter, body),
             other => Err(self.unsupported(&describe(other), &e.span)),
         }
     }
@@ -1156,7 +1179,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Builtin(builtin) if runs_on_words(*builtin) => {
                 let native = kachel_rt::natives::builtin_fn(*builtin).expect("a built-in on words has a native");
                 let (params, ret) = builtin_signature(*builtin).expect("a built-in on words has a signature");
-                self.native_call(e, native, &params, &ret, args)
+                self.native_call(e, native, &params, &ret, args, None)
             }
             ExprKind::Builtin(builtin) => Err(self.unsupported(&format!("the built-in `{}`", builtin.name()), &e.span)),
             _ => self.indirect_call(e, callee, args, tail),
@@ -1440,7 +1463,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.b.ins().brif(condition, body_block, &[], exit, &[]);
 
         self.b.switch_to_block(body_block);
-        self.loops.push((header, exit));
+        let mark = self.pending.len();
+        self.loops.push(Loop { cont: header, exit, mark });
         let out = self.expr(body)?;
         self.loops.pop();
         match out {
@@ -1560,6 +1584,15 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// Releases the counted words that the expressions being compiled hold (the control flow leaves them behind).
     fn release_pending(&mut self) {
         for value in self.pending.clone() {
+            self.release_string(value);
+        }
+    }
+
+    /// Releases the pending values from index `mark` on: the ones a `break` or a `continue` leaves behind, when the values
+    /// below `mark` belong to the code around the loop.
+    fn release_pending_from(&mut self, mark: usize) {
+        for index in mark..self.pending.len() {
+            let value = self.pending[index];
             self.release_string(value);
         }
     }
@@ -1986,22 +2019,35 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                     }
                     return Ok(Out::Diverged);
                 }
-                Stmt::Assign { slot, value } => match self.expr(value)? {
-                    Out::Value(values) => self.store_slot(*slot, &value.ty, &values)?,
-                    Out::Unit => {}
-                    Out::Diverged => return Ok(Out::Diverged),
-                },
+                Stmt::Assign { slot, value } => {
+                    if let Some((array_ty, item)) = append_item(*slot, value) {
+                        if let Out::Diverged = self.append_assign(*slot, array_ty, item)? {
+                            return Ok(Out::Diverged);
+                        }
+                        continue;
+                    }
+                    match self.expr(value)? {
+                        Out::Value(values) => self.store_slot(*slot, &value.ty, &values)?,
+                        Out::Unit => {}
+                        Out::Diverged => return Ok(Out::Diverged),
+                    }
+                }
                 Stmt::Break => {
-                    let &(_, exit) = self.loops.last().expect("sema checks that break is in a loop");
-                    self.release_pending();
-                    self.b.ins().jump(exit, &[]);
+                    let lp = *self.loops.last().expect("sema checks that break is in a loop");
+                    self.release_pending_from(lp.mark);
+                    self.b.ins().jump(lp.exit, &[]);
                     return Ok(Out::Diverged);
                 }
                 Stmt::Continue => {
-                    let &(header, _) = self.loops.last().expect("sema checks that continue is in a loop");
-                    self.release_pending();
-                    self.b.ins().jump(header, &[]);
+                    let lp = *self.loops.last().expect("sema checks that continue is in a loop");
+                    self.release_pending_from(lp.mark);
+                    self.b.ins().jump(lp.cont, &[]);
                     return Ok(Out::Diverged);
+                }
+                Stmt::Update { slot, root, path, value, span } => {
+                    if let Out::Diverged = self.update_place(*slot, root, path, value, span)? {
+                        return Ok(Out::Diverged);
+                    }
                 }
                 other => return Err(self.unsupported(&describe_stmt(other), span)),
             }
@@ -2014,21 +2060,29 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
 
     /// A call of a native of the standard library (`std/math` and the float natives, `std/str`). Its signature is the one
     /// the call gives: the argument types as parameters and the type of the call as the result.
-    fn native_expr(&mut self, e: &Expr, native: Native, args: &[Expr]) -> Result<Out, JitError> {
+    fn native_expr(&mut self, e: &Expr, native: Native, args: &[Expr], tys: &[Ty]) -> Result<Out, JitError> {
         match native {
-            Native::Float(_) | Native::Math(_) | Native::Str(_) => {}
+            Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) => {}
             _ => return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span)),
         }
         let Some(function) = kachel_rt::natives::native_fn(native) else {
             return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span));
         };
         let params: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
-        self.native_call(e, function, &params, &e.ty, args)
+        self.native_call(e, function, &params, &e.ty, args, Some(tys))
     }
 
     /// Calls the native `native` with the argument values of `args`, following the native calling convention (ADR 0036):
     /// `sig_params` and `sig_ret` are the signature of the native, whose variables the call's types solve.
-    fn native_call(&mut self, e: &Expr, native: NativeFn, sig_params: &[Ty], sig_ret: &Ty, args: &[Expr]) -> Result<Out, JitError> {
+    fn native_call(
+        &mut self,
+        e: &Expr,
+        native: NativeFn,
+        sig_params: &[Ty],
+        sig_ret: &Ty,
+        args: &[Expr],
+        tys: Option<&[Ty]>,
+    ) -> Result<Out, JitError> {
         let mut values: Vec<Vec<Value>> = Vec::with_capacity(args.len());
         let mut arg_tys = Vec::with_capacity(args.len());
         let mark = self.pending.len();
@@ -2051,7 +2105,13 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             }
         }
         self.pending.truncate(mark);
-        self.native_values(&e.span, &e.ty, native, sig_params, sig_ret, &values, &arg_tys)
+        // A mono program gives the type arguments of its natives (ADR 0047); a call made without monomorphization has none,
+        // and its concrete types are the signature.
+        let type_args = match tys {
+            Some(tys) if !tys.is_empty() => tys.iter().map(kachel_rt::type_info).collect(),
+            _ => native_type_args(sig_params, sig_ret, &arg_tys, &e.ty),
+        };
+        self.native_values(&e.span, &e.ty, native, type_args, &values, &arg_tys)
     }
 
     /// The call of a native with argument values (`native_call` after the arguments are evaluated). The result is owned
@@ -2065,13 +2125,12 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         span: &Span,
         ret_ty: &Ty,
         native: NativeFn,
-        sig_params: &[Ty],
-        sig_ret: &Ty,
+        type_args: Vec<&'static TypeInfo>,
         args: &[Vec<Value>],
         arg_tys: &[Ty],
     ) -> Result<Out, JitError> {
         let ret = leaves(ret_ty, &self.file, span)?;
-        let type_args = native_type_args(sig_params, sig_ret, arg_tys, ret_ty).into_boxed_slice();
+        let type_args = type_args.into_boxed_slice();
         let type_args_ptr = type_args.as_ptr() as i64;
         self.unit.tables.type_args.push(type_args);
 
@@ -2196,7 +2255,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let (params, ret) = builtin_signature(Builtin::Show).expect("show has a signature");
         let native = kachel_rt::natives::builtin_fn(Builtin::Show).expect("show is a native");
         let arg_tys = [x.ty.clone()];
-        match self.native_values(&x.span, &Ty::Str, native, &params, &ret, &[values], &arg_tys)? {
+        let type_args = native_type_args(&params, &ret, &arg_tys, &Ty::Str);
+        match self.native_values(&x.span, &Ty::Str, native, type_args, &[values], &arg_tys)? {
             Out::Value(v) => Ok(v[0]),
             Out::Unit | Out::Diverged => unreachable!("show returns a string"),
         }
@@ -2673,6 +2733,14 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.b.ins().brif(flag, panic_block, &[], cont, &[]);
 
         self.b.switch_to_block(panic_block);
+        self.native_panic_site(span);
+
+        self.b.switch_to_block(cont);
+    }
+
+    /// The panic of a native that the current block has raised (`RtCtx::raise`): the pending panic is made at `span`, and the
+    /// function returns. The block ends here.
+    fn native_panic_site(&mut self, span: &Span) {
         let site = self.unit.tables.sites.len() as u32;
         self.unit.tables.sites.push(PanicSite {
             code: "",
@@ -2687,8 +2755,6 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let panic = self.unit.module.declare_func_in_func(id, self.b.func);
         self.b.ins().call(panic, &[self.ctx, site_id]);
         self.return_dummy();
-
-        self.b.switch_to_block(cont);
     }
 
     /// Branches to a cold block when `flag` is set: the block records the panic of a new site and returns. Continues in
@@ -2717,9 +2783,24 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     }
 }
 
+/// For `xs = append(xs, v)` on the variable `slot` (the shape the interpreter moves, ADR 0047): the type of `xs` and the
+/// expression `v`.
+fn append_item(slot: usize, value: &Expr) -> Option<(&Ty, &Expr)> {
+    let ExprKind::Call { callee, args, .. } = &value.kind else {
+        return None;
+    };
+    let is_append = matches!(callee.kind, ExprKind::Builtin(Builtin::Append));
+    let is_self = matches!(args.first().map(|a| &a.kind), Some(ExprKind::Local(s)) if *s == slot);
+    if is_append && is_self {
+        Some((&args[0].ty, args.get(1)?))
+    } else {
+        None
+    }
+}
+
 /// Whether a comparison of values of `ty` is structural (a tuple, a record or an enum), not a machine comparison.
 fn is_structural(ty: &Ty) -> bool {
-    matches!(unaliased(ty), Ty::Tuple(_) | Ty::Record(_, None) | Ty::Enum { .. })
+    matches!(unaliased(ty), Ty::Tuple(_) | Ty::Record(_, None) | Ty::Enum { .. } | Ty::Array(_) | Ty::Map(..) | Ty::Range)
 }
 
 /// The type behind any aliases.
@@ -2733,7 +2814,7 @@ fn unaliased(ty: &Ty) -> &Ty {
 /// Whether a value of the type is a reference-counted object, which the code retains and releases: a string, or a
 /// function value (a closure object, ADR 0036). Behind any aliases.
 fn counted(ty: &Ty) -> bool {
-    matches!(unaliased(ty), Ty::Str | Ty::Fn(..))
+    matches!(unaliased(ty), Ty::Str | Ty::Fn(..) | Ty::Array(_) | Ty::Map(..))
 }
 
 /// The parameter and result types of a function type (a closure's or a function item's), behind any aliases.
@@ -2750,7 +2831,7 @@ fn machine_repr(ty: &Ty) -> Option<Option<types::Type>> {
     match ty {
         Ty::Int | Ty::Duration | Ty::Time | Ty::Color | Ty::Str => Some(Some(types::I64)),
         // A function value is its closure object: one word, the pointer.
-        Ty::Fn(..) => Some(Some(types::I64)),
+        Ty::Fn(..) | Ty::Array(_) | Ty::Map(..) => Some(Some(types::I64)),
         Ty::Float | Ty::Length => Some(Some(types::F64)),
         Ty::Bool => Some(Some(types::I8)),
         Ty::Unit => Some(None),

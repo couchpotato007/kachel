@@ -212,6 +212,9 @@ fn call_shim(shim: *const u8, ctx: *mut u8, out: *mut i64) {
 }
 
 #[cfg(test)]
+mod source_tests;
+
+#[cfg(test)]
 mod tests {
     //! Programs built as IR, run on the JIT and on the interpreter: the output and the panic must agree.
     use super::*;
@@ -457,23 +460,23 @@ mod tests {
 
     #[test]
     fn dump_refuses_an_unsupported_construct_like_run() {
-        let text = expr(Ty::Array(Box::new(Ty::Int)), ExprKind::Array(Vec::new()));
-        let main = block(vec![Stmt::Expr(print(text))], None);
+        let builtin = expr(Ty::Unit, ExprKind::Builtin(Builtin::Print));
+        let main = block(vec![Stmt::Expr(builtin)], None);
         match dump_clif(&mono_of(&program(vec![function("main", 0, Ty::Unit, main)], 0))) {
-            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("[int]"), "{what}"),
+            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("print"), "{what}"),
             other => panic!("expected an unsupported construct, got {other:?}"),
         }
     }
 
     #[test]
     fn an_unsupported_construct_is_refused_before_anything_runs() {
-        // print("text") is a string: not compiled yet, so nothing is printed.
-        let text = expr(Ty::Array(Box::new(Ty::Int)), ExprKind::Array(Vec::new()));
-        let main = block(vec![Stmt::Expr(print(text))], None);
+        // The built-in `print` used as a value is not compiled, so the refusal comes before the first print.
+        let builtin = expr(Ty::Unit, ExprKind::Builtin(Builtin::Print));
+        let main = block(vec![Stmt::Expr(print(int(1))), Stmt::Expr(builtin)], None);
         let program = program(vec![function("main", 0, Ty::Unit, main)], 0);
         let mut out = Vec::new();
         match run_entry(&mono_of(&program), 0, &mut out) {
-            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("[int]"), "{what}"),
+            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("print"), "{what}"),
             other => panic!("expected an unsupported construct, got {other:?}"),
         }
         assert!(out.is_empty());
@@ -627,6 +630,7 @@ mod tests {
                 ExprKind::Native {
                     native: Native::Str(op),
                     args,
+                    tys: Vec::new(),
                 },
             )
         };
@@ -650,6 +654,7 @@ mod tests {
             ExprKind::Native {
                 native: kachel_ir::Native::Str(StrOp::Slice),
                 args: vec![text("abc"), int(1), int(5)],
+                tys: Vec::new(),
             },
         );
         let body = block(vec![Stmt::Expr(print(slice))], None);
@@ -696,6 +701,7 @@ mod tests {
             ExprKind::Native {
                 native: Native::Str(op),
                 args,
+                tys: Vec::new(),
             },
         )
     }
@@ -957,6 +963,7 @@ mod tests {
             ExprKind::Native {
                 native: kachel_ir::Native::Float(kachel_std::FloatOp::Sqrt),
                 args: vec![float(2.0)],
+                tys: Vec::new(),
             },
         );
         let body = block(vec![Stmt::Expr(print(sqrt))], None);

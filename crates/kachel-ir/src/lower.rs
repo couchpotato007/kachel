@@ -127,7 +127,7 @@ fn source_initializer(functions: &[Function], init: FnId) -> Option<Native> {
         return None;
     }
     match &functions[*intrinsic].body.kind {
-        ExprKind::Native { native, args } if args.is_empty() && native.is_source() => Some(*native),
+        ExprKind::Native { native, args, .. } if args.is_empty() && native.is_source() => Some(*native),
         _ => None,
     }
 }
@@ -392,6 +392,7 @@ fn intrinsic_function(pkg: &CheckedPackage, intrinsic: &CheckedIntrinsic) -> Fun
             kind: ExprKind::Native {
                 native: intrinsic.native,
                 args,
+                tys: Vec::new(),
             },
         },
     }
