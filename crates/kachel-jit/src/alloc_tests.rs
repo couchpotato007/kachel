@@ -100,6 +100,42 @@ fn a_loop_of_calls_to_a_borrowing_function_adds_no_reference() {
     assert_eq!(retained_with - retained_without, 0, "the calls add references");
 }
 
+/// A loop that reads `xs[1]` (an int) and calls a borrowing helper with two string locals on each iteration.
+fn index_and_borrowing_call_program(n: usize) -> String {
+    format!(
+        "fn same(a: string, b: string): bool\n\
+         \x20 a == b\n\
+         end\n\
+         \n\
+         pub fn main()\n\
+         \x20 let s = \"x\"\n\
+         \x20 let t = \"x\"\n\
+         \x20 let xs = [1, 2, 3]\n\
+         \x20 var n = 0\n\
+         \x20 var i = 0\n\
+         \x20 while i < {n} do\n\
+         \x20   if xs[1] == 2 then\n\
+         \x20     if same(s, t) then n = n + 1 end\n\
+         \x20   end\n\
+         \x20   i = i + 1\n\
+         \x20 end\n\
+         \x20 print(n)\n\
+         end\n"
+    )
+}
+
+/// (67-C, step 4) A loop that reads `xs[1]` and calls a borrowing helper with two string locals adds no reference: the
+/// array is borrowed by its read, and the strings by the call.
+#[test]
+fn a_loop_reading_an_element_and_calling_a_borrowing_helper_adds_no_reference() {
+    const N: usize = 1000;
+    let (out_without, retained_without) = output_and_retains("index_call_none", &index_and_borrowing_call_program(0));
+    assert_eq!(out_without, "0\n");
+    let (out_with, retained_with) = output_and_retains("index_call_all", &index_and_borrowing_call_program(N));
+    assert_eq!(out_with, format!("{N}\n"));
+    assert_eq!(retained_with - retained_without, 0, "the loop adds references");
+}
+
 /// (67-C, step 3) A borrowing function used as a function value (its item wrapper releases the arguments the item
 /// borrows) and called through the value, with an owned argument and a literal: the results are right and nothing leaks.
 #[test]
