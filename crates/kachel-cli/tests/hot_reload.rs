@@ -34,16 +34,28 @@ fn scratch(name: &str, backend: &str) -> PathBuf {
 
 /// A bar on HEADLESS-1 whose root is `root`, the rest of the program being `body`.
 fn bar(body: &str, root: &str) -> String {
+    bar_in_main(body, "", root)
+}
+
+/// As `bar`, with `statements` (indented lines) before `shell.bar` in `main`.
+fn bar_in_main(body: &str, statements: &str, root: &str) -> String {
     format!(
         r#"import "kachel/shell"
 
 {body}
 pub fn main()
-  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, {root})
+{statements}  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, {root})
 end
 "#
     )
 }
+
+/// The construct of `tests/golden/run/jit_fallback_let_captured`: a polymorphic local that a lambda captures. The JIT
+/// refuses it with W0011, so a program that has it runs on the interpreter (ADR 0059, point 2).
+const REFUSED: &str = "fn refused(): int\n  let pair_id = fn(x) x end\n  let twice = fn() pair_id(1) end\n  twice()\nend\n\n";
+
+/// `main` calls `refused`, so the JIT refuses the program.
+const CALL_REFUSED: &str = "  let n = refused()\n";
 
 /// A bar whose one text is `text`.
 fn text_bar(text: &str) -> String {
@@ -79,17 +91,22 @@ impl Shell {
         Shell::start_with(dir, program, backend, &[])
     }
 
-    /// As `start`, with the extra arguments of `kachel run` (before the path of the program).
+    /// As `start`, with the extra arguments of `kachel run` (before the path of the program). The backend `"default"` passes
+    /// no `--backend` flag, so the default backend runs (the JIT, with the W0011 fallback to the interpreter).
     fn start_with(dir: &Path, program: &str, backend: &str, extra: &[&str]) -> Shell {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
         let socket = dir.join("s.sock");
-        let child = common::kachel()
+        let mut command = common::kachel();
+        command
             .current_dir(dir)
             .args(["run", "--headless", "--inspect-socket"])
             .arg(&socket)
-            .args(["--fake", "time=clock.json"])
-            .arg(common::flag(backend))
+            .args(["--fake", "time=clock.json"]);
+        if backend != "default" {
+            command.arg(common::flag(backend));
+        }
+        let child = command
             .args(extra)
             // The project is the directory, so that every `.kl` file in it is part of the program (the example bar has two).
             .arg(".")
@@ -175,6 +192,15 @@ impl Shell {
         self.call("tree", json!({}))["surfaces"]["bar-HEADLESS-1"]["frames"].as_u64().expect("the frames of the bar")
     }
 
+    /// The number of W0011 warnings in the stderr of the shell: a generation the JIT refuses prints one (ADR 0059).
+    fn w0011_count(&self) -> usize {
+        fs::read_to_string(self.dir.join("shell.err"))
+            .expect("the stderr of the shell is read")
+            .lines()
+            .filter(|line| line.contains("W0011"))
+            .count()
+    }
+
     /// The texts of the `Text` nodes of the surfaces in the tree, in order.
     fn texts(&self) -> Vec<String> {
         let tree = self.call("tree", json!({}));
@@ -231,13 +257,20 @@ fn counter_bar(label: &str, state: &str) -> String {
 
 /// As `counter_bar`, with `top` (imports and declarations) before the components.
 fn state_bar(top: &str, state: &str, label: &str) -> String {
-    bar(
-        &format!(
-            "{top}component Counter()\n  {state}\n  Text {{ text = \"counter\" }}\nend\n\n\
-             component Bar()\n  Column {{\n    Counter {{}},\n    Text {{ text = \"{label}\" }},\n  }}\nend\n"
-        ),
-        "Bar {}",
+    bar(&counter_body(top, state, label), "Bar {}")
+}
+
+/// The declarations of `state_bar` (its `bar` is not part of them).
+fn counter_body(top: &str, state: &str, label: &str) -> String {
+    format!(
+        "{top}component Counter()\n  {state}\n  Text {{ text = \"counter\" }}\nend\n\n\
+         component Bar()\n  Column {{\n    Counter {{}},\n    Text {{ text = \"{label}\" }},\n  }}\nend\n"
     )
+}
+
+/// A bar like `state_bar` whose program declares `refused` and whose `main` calls it: the JIT refuses the program (W0011).
+fn refused_state_bar(state: &str, label: &str) -> String {
+    bar_in_main(&counter_body(REFUSED, state, label), CALL_REFUSED, "Bar {}")
 }
 
 fn no_reload_keeps_the_running_version(backend: &str) {
@@ -539,6 +572,37 @@ fn scripted_niri_events_and_the_fake_log_go_on_across_a_reload(backend: &str) {
         ]),
         "the log of the first generation goes on with the actions of the second"
     );
+}
+
+/// A reload from a program the JIT compiles to one it refuses keeps the state: the generation runs on the interpreter, and
+/// its W0011 warning is printed (ADR 0059, point 2). The state of a generation is carried across the engine switch.
+#[test]
+fn a_reload_from_the_jit_to_the_interpreter_keeps_the_state() {
+    let dir = scratch("switch_to_interp", "default");
+    let shell = Shell::start(&dir, &state_bar("", "state count = 0", "one"), "default");
+    assert_eq!(shell.w0011_count(), 0, "the JIT compiles the first generation");
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+
+    shell.reload_after(&refused_state_bar("state count = 0", "two"));
+
+    assert_eq!(shell.texts(), vec!["counter".to_string(), "two".to_string()], "the edit is shown");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept across the switch to the interpreter");
+    assert_eq!(shell.w0011_count(), 1, "the interpreter runs the refused generation");
+}
+
+/// The reverse: a reload from a refused program to one the JIT compiles keeps the state (ADR 0059, point 2).
+#[test]
+fn a_reload_from_the_interpreter_to_the_jit_keeps_the_state() {
+    let dir = scratch("switch_to_jit", "default");
+    let shell = Shell::start(&dir, &refused_state_bar("state count = 0", "one"), "default");
+    assert_eq!(shell.w0011_count(), 1, "the interpreter runs the refused first generation");
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+
+    shell.reload_after(&state_bar("", "state count = 0", "two"));
+
+    assert_eq!(shell.texts(), vec!["counter".to_string(), "two".to_string()], "the edit is shown");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept across the switch to the JIT");
+    assert_eq!(shell.w0011_count(), 1, "the JIT compiles the second generation: no new warning");
 }
 
 /// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
