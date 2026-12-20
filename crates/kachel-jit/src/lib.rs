@@ -333,6 +333,15 @@ mod tests {
         expr(Ty::Float, ExprKind::Float(x))
     }
 
+    /// The kind of a call of `time.format`, a standard library native the JIT does not compile yet (M2).
+    fn time_native() -> ExprKind {
+        ExprKind::Native {
+            native: kachel_ir::Native::Time(kachel_std::TimeOp::Format),
+            args: Vec::new(),
+            tys: Vec::new(),
+        }
+    }
+
     fn builtin_call(builtin: Builtin, ty: Ty, args: Vec<Expr>) -> Expr {
         let callee = expr(Ty::Unit, ExprKind::Builtin(builtin));
         expr(
@@ -460,23 +469,23 @@ mod tests {
 
     #[test]
     fn dump_refuses_an_unsupported_construct_like_run() {
-        let builtin = expr(Ty::Unit, ExprKind::Builtin(Builtin::Print));
-        let main = block(vec![Stmt::Expr(builtin)], None);
+        let native = expr(Ty::Unit, time_native());
+        let main = block(vec![Stmt::Expr(native)], None);
         match dump_clif(&mono_of(&program(vec![function("main", 0, Ty::Unit, main)], 0))) {
-            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("print"), "{what}"),
+            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("standard library native"), "{what}"),
             other => panic!("expected an unsupported construct, got {other:?}"),
         }
     }
 
     #[test]
     fn an_unsupported_construct_is_refused_before_anything_runs() {
-        // The built-in `print` used as a value is not compiled, so the refusal comes before the first print.
-        let builtin = expr(Ty::Unit, ExprKind::Builtin(Builtin::Print));
-        let main = block(vec![Stmt::Expr(print(int(1))), Stmt::Expr(builtin)], None);
+        // A standard library native of M2 is not compiled, so the refusal comes before the first print.
+        let native = expr(Ty::Unit, time_native());
+        let main = block(vec![Stmt::Expr(print(int(1))), Stmt::Expr(native)], None);
         let program = program(vec![function("main", 0, Ty::Unit, main)], 0);
         let mut out = Vec::new();
         match run_entry(&mono_of(&program), 0, &mut out) {
-            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("print"), "{what}"),
+            Err(JitError::Unsupported { what, .. }) => assert!(what.contains("standard library native"), "{what}"),
             other => panic!("expected an unsupported construct, got {other:?}"),
         }
         assert!(out.is_empty());

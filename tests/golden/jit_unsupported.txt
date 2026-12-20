@@ -1,9 +1,5 @@
 # Golden cases the JIT does not pass yet (M3-01). One case path relative to tests/golden/ per line.
 # A listed case that starts to match fails the golden test until its line is removed.
-run/assert_fail
-run/assert_json
-run/compare_structural
-run/conversions
 run/json_decode_errors
 run/json_round_trip
 run/niri_action_missing
@@ -11,7 +7,7 @@ run/niri_action_negative_id
 run/niri_focus_window
 run/niri_no_backend
 run/niri_socket_missing
-run/panic_json
+# pending user decision: polymorphic recursion (ADR 0044)
 run/polymorphic_recursion_annotated
 run/proc_errors
 run/proc_lines_empty_argv
@@ -21,12 +17,6 @@ run/proc_spawn_basic
 run/proc_spawn_options
 run/re_basic
 run/re_captures
-run/sample_shell
-run/std_option
-run/std_pipes
-run/std_result
-run/std_unwrap_err_json
-run/std_unwrap_none_json
 run/time_after_fake
 run/time_after_real
 run/time_callback_panic_fake
@@ -38,7 +28,3 @@ shell/bar_zero_height
 shell/each_output_no_backend
 shell/headless_snapshot
 shell/text_size_zero
-test/json_mixed
-test/project_json
-test/sample_shell
-test/text_all

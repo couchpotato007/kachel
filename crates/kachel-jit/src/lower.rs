@@ -30,7 +30,7 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
 use kachel_rt::subst;
-use kachel_rt::{NativeFn, Part, TypeInfo, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, UNBOXED_WORDS, VARIANT_BODY, VARIANT_TAG};
+use kachel_rt::{NativeFn, Part, TypeInfo, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, CLOSURE_FUNC, UNBOXED_WORDS, VARIANT_BODY, VARIANT_TAG};
 use kachel_ir::{builtin_signature, native_type_args, runs_on_words, Arm, BinOp, Builtin, Expr, ExprKind, FnId, Function, Literal, MatchPat, MonoProgram, Native, PathStep, RefusalKind, Stmt, StrPart, Ty};
 use std::collections::HashMap;
 use std::mem::offset_of;
@@ -293,6 +293,7 @@ impl<'p> Unit<'p> {
             .expect("the host ISA is built with the default flags");
         let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
         builder.symbol("kachel_jit_panic", runtime::kachel_jit_panic as *const u8);
+        builder.symbol("kachel_jit_panic_text", runtime::kachel_jit_panic_text as *const u8);
         builder.symbol("kachel_jit_push_frame", runtime::kachel_jit_push_frame as *const u8);
         builder.symbol("kachel_jit_print_int", runtime::kachel_jit_print_int as *const u8);
         builder.symbol("kachel_jit_print_bool", runtime::kachel_jit_print_bool as *const u8);
@@ -537,8 +538,6 @@ impl<'p> Unit<'p> {
     fn compile_builtin_wrapper(&mut self, id: FuncId, builtin: Builtin, ty: &Ty) -> Result<(), JitError> {
         let span = kachel_diag::span_of("", 0..0);
         let (params, ret) = fn_type(ty, "", &span)?;
-        let native = kachel_rt::natives::builtin_fn(builtin).expect("a built-in used as a value has a native");
-        let (sig_params, sig_ret) = builtin_signature(builtin).expect("a built-in used as a value has a signature");
         let name = format!("<{}>", builtin.name());
         let signature = self.closure_signature(&params, &ret, "", &span)?;
         let mut cl = self.module.make_context();
@@ -548,20 +547,26 @@ impl<'p> Unit<'p> {
             let mut compiler = FnCompiler::new(self, FunctionBuilder::new(&mut cl.func, &mut builder_ctx), &name, "", &ret, &span)?;
             let values = compiler.incoming.clone();
             compiler.release_string(values[1]);
-            let mut args: Vec<Vec<Value>> = Vec::new();
-            let mut arg_tys = Vec::new();
-            let mut next = 2;
-            for param in &params {
-                let count = leaves(param, "", &span)?.len();
-                if count == 0 {
-                    continue;
+            let out = if is_intrinsic_builtin(builtin) {
+                compiler.intrinsic_wrapper(builtin, &params, &values[2..], &span)
+            } else {
+                let native = kachel_rt::natives::builtin_fn(builtin).expect("a built-in used as a value has a native");
+                let (sig_params, sig_ret) = builtin_signature(builtin).expect("a built-in used as a value has a signature");
+                let mut args: Vec<Vec<Value>> = Vec::new();
+                let mut arg_tys = Vec::new();
+                let mut next = 2;
+                for param in &params {
+                    let count = leaves(param, "", &span)?.len();
+                    if count == 0 {
+                        continue;
+                    }
+                    args.push(values[next..next + count].to_vec());
+                    arg_tys.push(param.clone());
+                    next += count;
                 }
-                args.push(values[next..next + count].to_vec());
-                arg_tys.push(param.clone());
-                next += count;
-            }
-            let type_args = native_type_args(&sig_params, &sig_ret, &arg_tys, &ret);
-            let out = compiler.native_values(&span, &ret, native, type_args, &args, &arg_tys)?;
+                let type_args = native_type_args(&sig_params, &sig_ret, &arg_tys, &ret);
+                compiler.native_values(&span, &ret, native, type_args, &args, &arg_tys)?
+            };
             compiler.finish(out);
         }
         self.define(id, cl, &name);
@@ -891,9 +896,13 @@ enum Tail {
     /// A call of a Kachel function (`return_call`), or of a cached one (`return_call_indirect`).
     Direct(Block, Callee),
     /// A call through a function value (`return_call_indirect`): the block's first two parameters are the context and the
-    /// closure object, and the code word is read from the closure.
-    Closure(Block, SigRef),
+    /// closure object, and the code word is read from the closure. The last field is the call site's frame, which a
+    /// closure of a built-in needs: such a closure is not a tail call (the caller's frame stays, as in the interpreter).
+    Closure(Block, SigRef, u32),
 }
+
+/// The function word of a closure of a built-in (`builtin_value`): no function of the program has this key.
+const BUILTIN_FUNCTION: u64 = u64::MAX;
 
 /// A loop being compiled: the block `continue` goes to, the block `break` goes to, and the number of pending values that
 /// belong to the code outside the loop (a `break` or `continue` releases the pending values above it only).
@@ -1126,6 +1135,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Try { operand, ok_tag } => self.try_(e, operand, *ok_tag),
             ExprKind::Array(items) => self.array(e, items),
             ExprKind::Index { base, index } => self.index(e, base, index),
+            ExprKind::Assert { cond, text } => self.assert_(e, cond, text),
             ExprKind::For { pat, iter, body } => self.for_loop(pat, iter, body),
             other => Err(self.unsupported(&describe(other), &e.span)),
         }
@@ -1173,6 +1183,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         match &callee.kind {
             ExprKind::Instance(fid) => self.direct_call(e, *fid, args, tail),
             ExprKind::Builtin(Builtin::Print) => self.print(e, args),
+            ExprKind::Builtin(Builtin::Panic) => self.panic_call(e, args),
             ExprKind::Builtin(builtin @ (Builtin::Int | Builtin::Float | Builtin::Px | Builtin::Ms)) => {
                 self.conversion(e, *builtin, args)
             }
@@ -1365,7 +1376,14 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 passed.push(BlockArg::Value(*v));
             }
             self.b.ins().jump(block, &passed);
-            self.tails.push(Tail::Closure(block, sig_ref));
+            let frame = self.unit.tables.frames.len() as u32;
+            self.unit.tables.frames.push(FrameSite {
+                function: self.name.clone(),
+                file: self.file.clone(),
+                span: e.span,
+                callee_intrinsic: false,
+            });
+            self.tails.push(Tail::Closure(block, sig_ref, frame));
             return Ok(Out::Diverged);
         }
         self.enter_depth(&e.span);
@@ -1415,11 +1433,11 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// used at. A built-in that runs in the JIT as a native is supported; the others are not compiled yet. Its function
     /// word is `u64::MAX`, as a built-in has no function of the program.
     fn builtin_value(&mut self, e: &Expr, builtin: Builtin) -> Result<Out, JitError> {
-        if !runs_on_words(builtin) {
+        if !runs_on_words(builtin) && !is_intrinsic_builtin(builtin) {
             return Err(self.unsupported(&format!("the built-in `{}` used as a value", builtin.name()), &e.span));
         }
         let code = self.unit.builtin_code(builtin, &e.ty, &e.span)?;
-        let object = self.closure_new(u64::MAX, Vec::new(), &[], code)?;
+        let object = self.closure_new(BUILTIN_FUNCTION, Vec::new(), &[], code)?;
         Ok(Out::Value(vec![object]))
     }
 
@@ -1537,14 +1555,43 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                     self.release_owned();
                     self.return_invoke(&callee, &params);
                 }
-                Tail::Closure(block, sig) => {
+                Tail::Closure(block, sig, frame) => {
                     self.b.switch_to_block(block);
                     let params = self.b.block_params(block).to_vec();
                     self.b.seal_block(block);
-                    self.release_owned();
-                    // The closure object is held by the block (its argument), so its code word can be read here.
+                    // The closure object is held by the block (its argument), so its words can be read here.
+                    let func = self.b.ins().load(types::I64, MemFlagsData::trusted(), params[1], (8 * CLOSURE_FUNC) as i32);
                     let code = self.b.ins().load(self.unit.ptr, MemFlagsData::trusted(), params[1], (8 * CLOSURE_CODE) as i32);
+                    let intrinsic = self.b.create_block();
+                    let tail = self.b.create_block();
+                    let is_builtin = self.b.ins().icmp_imm_s(IntCC::Equal, func, BUILTIN_FUNCTION as i64);
+                    self.b.ins().brif(is_builtin, intrinsic, &[], tail, &[]);
+
+                    self.b.switch_to_block(tail);
+                    self.b.seal_block(tail);
+                    self.release_owned();
                     self.b.ins().return_call_indirect(sig, code, &params);
+
+                    // A built-in is called as an ordinary call, so that its panic gets this frame (`push_frame`).
+                    self.b.switch_to_block(intrinsic);
+                    self.b.seal_block(intrinsic);
+                    let inst = self.b.ins().call_indirect(sig, code, &params);
+                    let results = self.b.inst_results(inst).to_vec();
+                    let flag = self.b.ins().load(types::I8, MemFlagsData::trusted(), self.ctx, 0);
+                    let propagate = self.b.create_block();
+                    let done = self.b.create_block();
+                    self.b.ins().brif(flag, propagate, &[], done, &[]);
+
+                    self.b.switch_to_block(propagate);
+                    self.b.seal_block(propagate);
+                    let frame_id = self.b.ins().iconst(types::I32, i64::from(frame));
+                    let push = self.unit.module.declare_func_in_func(self.unit.push_frame_fn, self.b.func);
+                    self.b.ins().call(push, &[self.ctx, frame_id]);
+                    self.return_dummy();
+
+                    self.b.switch_to_block(done);
+                    self.b.seal_block(done);
+                    self.jump_exit(&results);
                 }
             }
         }
@@ -1639,13 +1686,80 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.b.ins().call(release, &[value]);
     }
 
+    /// The body of the closure value of `print`, `assert` or `panic` (`compile_builtin_wrapper`): `params` are the
+    /// parameter types and `words` the words of the arguments, which the entry owns. A failing assert or a panic is raised
+    /// at `span`, the call of the value.
+    fn intrinsic_wrapper(&mut self, builtin: Builtin, params: &[Ty], words: &[Value], span: &Span) -> Out {
+        match builtin {
+            Builtin::Print => {
+                let ty = &params[0];
+                let slot = self.words_slot(words);
+                let info = self.info_of(ty);
+                let ptr = self.unit.ptr;
+                let id = self.unit.helper("kachel_jit_print_words", &[ptr, ptr, ptr], None);
+                let print = self.unit.module.declare_func_in_func(id, self.b.func);
+                self.b.ins().call(print, &[self.ctx, info, slot]);
+                self.release_values(ty, words);
+                Out::Unit
+            }
+            Builtin::Assert => {
+                let failed = self.b.ins().icmp_imm_s(IntCC::Equal, words[0], 0);
+                self.trap_if(failed, "E0504", "assertion failed", span);
+                Out::Unit
+            }
+            _ => {
+                self.panic_text(span, words[0]);
+                self.release_string(words[0]);
+                self.return_dummy();
+                Out::Diverged
+            }
+        }
+    }
+
+    /// `assert(cond)` called directly: a false condition panics with E0504 and `assertion failed: TEXT` at the assert,
+    /// as the interpreter does (`eval_assert`). Gives unit.
+    fn assert_(&mut self, e: &Expr, cond: &Expr, text: &str) -> Result<Out, JitError> {
+        let Some(holds) = self.value(cond)? else {
+            return Ok(Out::Diverged);
+        };
+        let failed = self.b.ins().icmp_imm_s(IntCC::Equal, holds, 0);
+        self.trap_if(failed, "E0504", &format!("assertion failed: {text}"), &e.span);
+        Ok(Out::Unit)
+    }
+
+    /// `panic(message)`: raises E0505 with the text of the string at the call (the interpreter's `Builtin::Panic`). The
+    /// call does not return, so the value is diverged.
+    fn panic_call(&mut self, e: &Expr, args: &[Expr]) -> Result<Out, JitError> {
+        let [message] = args else {
+            unreachable!("sema checks the arity of panic")
+        };
+        let Some(values) = self.values(message)? else {
+            return Ok(Out::Diverged);
+        };
+        self.panic_text(&e.span, values[0]);
+        // The helper copies the message, so the string is released after it and before the return.
+        self.release_values(&message.ty, &values);
+        self.return_dummy();
+        Ok(Out::Diverged)
+    }
+
+    /// The call of the panic of a string `text` (a string word, borrowed) at `span`, as the built-in `panic` raises it.
+    /// The caller returns from the function afterwards.
+    fn panic_text(&mut self, span: &Span, text: Value) {
+        let site_id = self.panic_site("E0505", "", span);
+        let ptr = self.unit.ptr;
+        let id = self.unit.helper("kachel_jit_panic_text", &[ptr, types::I32, types::I64], None);
+        let panic = self.unit.module.declare_func_in_func(id, self.b.func);
+        self.b.ins().call(panic, &[self.ctx, site_id, text]);
+    }
+
     /// `print(x)`: an int or a bool through its helper, any other value through `print_words`, which shows it as the
     /// interpreter does.
     fn print(&mut self, e: &Expr, args: &[Expr]) -> Result<Out, JitError> {
         let [arg] = args else {
             unreachable!("sema checks the arity of print")
         };
-        if matches!(unaliased(&arg.ty), Ty::Unit) || leaves(&arg.ty, &self.file, &e.span).is_err() {
+        if leaves(&arg.ty, &self.file, &e.span).is_err() {
             return Err(self.unsupported(&format!("`print` of a value of type {}", arg.ty), &e.span));
         }
         let Some(values) = self.values(arg)? else {
@@ -2087,9 +2201,6 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let mut arg_tys = Vec::with_capacity(args.len());
         let mark = self.pending.len();
         for arg in args {
-            if matches!(unaliased(&arg.ty), Ty::Unit) {
-                return Err(self.unsupported(&format!("a native with an argument of type {}", arg.ty), &arg.span));
-            }
             leaves(&arg.ty, &self.file, &arg.span)?;
             arg_tys.push(arg.ty.clone());
             match self.expr(arg)? {
@@ -2097,7 +2208,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                     self.hold(&arg.ty, &words);
                     values.push(words);
                 }
-                Out::Unit => unreachable!("sema checks that a native's argument has a value"),
+                // A unit argument has no words (`show(())`).
+                Out::Unit => values.push(Vec::new()),
                 Out::Diverged => {
                     self.pending.truncate(mark);
                     return Ok(Out::Diverged);
@@ -2766,6 +2878,13 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.b.ins().brif(flag, panic_block, &[], cont, &[]);
 
         self.b.switch_to_block(panic_block);
+        self.raise(code, message, span);
+
+        self.b.switch_to_block(cont);
+    }
+
+    /// The panic site of code `code` and `message` at `span`, in the current function: the index `kachel_jit_panic` takes.
+    fn panic_site(&mut self, code: &'static str, message: &str, span: &Span) -> Value {
         let site = self.unit.tables.sites.len() as u32;
         self.unit.tables.sites.push(PanicSite {
             code,
@@ -2774,12 +2893,15 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             file: self.file.clone(),
             span: *span,
         });
-        let site_id = self.b.ins().iconst(types::I32, i64::from(site));
+        self.b.ins().iconst(types::I32, i64::from(site))
+    }
+
+    /// Raises the panic of `code` and `message` at `span` and returns from the function. The block ends here.
+    fn raise(&mut self, code: &'static str, message: &str, span: &Span) {
+        let site_id = self.panic_site(code, message, span);
         let panic = self.unit.module.declare_func_in_func(self.unit.panic_fn, self.b.func);
         self.b.ins().call(panic, &[self.ctx, site_id]);
         self.return_dummy();
-
-        self.b.switch_to_block(cont);
     }
 }
 
@@ -2800,7 +2922,13 @@ fn append_item(slot: usize, value: &Expr) -> Option<(&Ty, &Expr)> {
 
 /// Whether a comparison of values of `ty` is structural (a tuple, a record or an enum), not a machine comparison.
 fn is_structural(ty: &Ty) -> bool {
-    matches!(unaliased(ty), Ty::Tuple(_) | Ty::Record(_, None) | Ty::Enum { .. } | Ty::Array(_) | Ty::Map(..) | Ty::Range)
+    matches!(unaliased(ty), Ty::Unit | Ty::Tuple(_) | Ty::Record(_, None) | Ty::Enum { .. } | Ty::Array(_) | Ty::Map(..) | Ty::Range)
+}
+
+/// The built-ins with no native that the backends run themselves: `print`, `assert` and `panic`. They are compiled as
+/// closure values too (`show(print)`), with a body of their own.
+fn is_intrinsic_builtin(builtin: Builtin) -> bool {
+    matches!(builtin, Builtin::Print | Builtin::Assert | Builtin::Panic)
 }
 
 /// The type behind any aliases.

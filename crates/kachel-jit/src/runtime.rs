@@ -125,11 +125,26 @@ unsafe fn context<'c>(ctx: *mut u8) -> &'c mut JitCtx<'static> {
 pub(crate) extern "C" fn kachel_jit_panic(ctx: *mut u8, site: u32) {
     // SAFETY: called by compiled code with the context of the running `Compiled::run`.
     let ctx = unsafe { context(ctx) };
+    let message = ctx.tables.sites[site as usize].message.clone();
+    record_panic(ctx, site, message);
+}
+
+/// Records the panic of site `site` with the message of the string object `text` (the built-in `panic`, E0505): the
+/// message is copied here, so the caller may release the string after the call. The compiled code returns right after.
+pub(crate) extern "C" fn kachel_jit_panic_text(ctx: *mut u8, site: u32, text: u64) {
+    // SAFETY: as in `kachel_jit_panic`; `text` is a live string object that the caller holds for the call.
+    let ctx = unsafe { context(ctx) };
+    let message = unsafe { kachel_rt::str_get(text) }.to_string();
+    record_panic(ctx, site, message);
+}
+
+/// Makes the pending panic of site `site` with `message` at the site's span, and raises the flag.
+fn record_panic(ctx: &mut JitCtx<'_>, site: u32, message: String) {
     let site = &ctx.tables.sites[site as usize];
     let span = site.span;
     ctx.pending = Some(Panic {
         code: site.code,
-        message: site.message.clone(),
+        message,
         file: site.file.clone(),
         span,
         stack: vec![Frame {
@@ -180,7 +195,10 @@ pub(crate) extern "C" fn kachel_jit_push_frame(ctx: *mut u8, frame: u32) {
     let ctx = unsafe { context(ctx) };
     let site = &ctx.tables.frames[frame as usize];
     let panic = ctx.pending.as_mut().expect("a frame is pushed while a panic is pending");
-    if site.callee_intrinsic && panic.stack.len() == 1 {
+    // A panic that came from an intrinsic (a frame without a file: a built-in or a native called as a value) is reported
+    // at this call, whichever call it is: as the interpreter reports it (`Machine::invoke`).
+    let intrinsic_frame = panic.stack.first().is_some_and(|frame| frame.file.is_empty());
+    if (site.callee_intrinsic || intrinsic_frame) && panic.stack.len() == 1 {
         panic.stack.clear();
         panic.file = site.file.clone();
         panic.span = site.span;

@@ -87,7 +87,7 @@ const MAP_DATA: usize = 2;
 const MAP_WORDS: usize = 3;
 /// The word of a closure's code pointer, and the first word of its environment (the JIT reads both by these offsets).
 pub const CLOSURE_CODE: usize = 2;
-const CLOSURE_FUNC: usize = 3;
+pub const CLOSURE_FUNC: usize = 3;
 const CLOSURE_INSTANCE: usize = 4;
 pub const CLOSURE_ENV: usize = 5;
 /// The word of a variant object's tag, and the first word of its payload (the JIT reads both by these offsets).

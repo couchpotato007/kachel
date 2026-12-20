@@ -20,7 +20,7 @@ pub use heap::{
     closure_func, closure_instance, closure_new, closure_set_code, closure_with_instance, descriptor_of, is_unique, kind_of,
     live_objects, map_entries, map_new, opaque_get, opaque_new, release, retain, str_get, str_new, variant_new,
     variant_payload, variant_tag, Descriptor, ARRAY_BUF, ARRAY_LEN,
-    MapEntry, ObjKind, Part, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, NO_INSTANCE, VARIANT_BODY, VARIANT_TAG,
+    MapEntry, ObjKind, Part, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, CLOSURE_FUNC, NO_INSTANCE, VARIANT_BODY, VARIANT_TAG,
 };
 pub use layout::{Decls, Layout, UNBOXED_WORDS};
 pub use owned::{release_pointers, share_words, OutOfBounds, Owned, Step};

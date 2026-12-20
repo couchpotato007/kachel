@@ -166,3 +166,48 @@ end
     assert_eq!(panic.code, "E0503");
     assert_eq!(panic.message, "index 10 out of bounds for length 10");
 }
+
+#[test]
+fn built_ins_as_values_and_unit_values_print_as_the_interpreter_does() {
+    let source = "\
+pub fn main()
+  let f = assert
+  f(true)
+  print(\"ok\")
+  print(show(print))
+  print(show(()))
+  print(())
+  print(() == ())
+  print(() != ())
+end
+";
+    assert_eq!(run_source("builtin_values", source).expect("no panic"), "ok\n<fn>\n()\n()\ntrue\nfalse\n");
+}
+
+#[test]
+fn a_panic_of_a_built_in_value_is_reported_at_the_call_in_its_caller() {
+    // The call is the last expression (a tail call on the JIT), then a call that is not in tail position: the interpreter
+    // reports both at `main`, where the call is (`Machine::invoke`).
+    let tail = "\
+pub fn main()
+  let f = assert
+  print(\"a\")
+  f(1 == 2)
+end
+";
+    let panic = run_source("assert_value_tail", tail).expect_err("the assertion fails");
+    assert_eq!((panic.code, panic.message.as_str()), ("E0504", "assertion failed"));
+    let functions: Vec<&str> = panic.stack.iter().map(|f| f.function.as_str()).collect();
+    assert_eq!(functions, ["main"]);
+
+    let not_tail = "\
+pub fn main()
+  let f = assert
+  f(false)
+  print(\"after\")
+end
+";
+    let panic = run_source("assert_value_call", not_tail).expect_err("the assertion fails");
+    let functions: Vec<&str> = panic.stack.iter().map(|f| f.function.as_str()).collect();
+    assert_eq!(functions, ["main"]);
+}
