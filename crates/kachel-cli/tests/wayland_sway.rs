@@ -12,6 +12,9 @@ use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+mod common;
+
+use common::{flag, BACKENDS};
 use serde_json::Value as Json;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::{wl_pointer, wl_registry};
@@ -316,7 +319,14 @@ fn bars_show_on_each_output_take_clicks_and_close_with_their_output() {
             return;
         }
     }
-    let base = std::env::temp_dir().join(format!("kachel-sway-{}", std::process::id()));
+    for backend in BACKENDS {
+        bars_on_each_output(backend);
+    }
+}
+
+/// The scenario of the test on `backend` (ADR 0049): its own sway, and its own shell on that sway's display.
+fn bars_on_each_output(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-{backend}", std::process::id()));
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wayland-sway");
     fs::create_dir_all(&out).expect("the output directory is created");
     let sway = Sway::start(&base.join("run"));
@@ -328,6 +338,7 @@ fn bars_show_on_each_output_take_clicks_and_close_with_their_output() {
     let kachel = Process(
         Command::new(KACHEL)
             .arg("run")
+            .arg(flag(backend))
             .arg("--inspect-socket")
             .arg(&socket)
             .arg(&shell)
@@ -355,8 +366,9 @@ fn bars_show_on_each_output_take_clicks_and_close_with_their_output() {
     let (width, height, data) = read_ppm(&bytes);
     assert_eq!((width, height), (800, 600), "the output is 800 by 600");
     assert_eq!(pixel(data, width, 2, 300), DESKTOP, "the desktop shows below the bar");
-    sway.grim("HEADLESS-1", "png", &out.join("bar-HEADLESS-1.png"));
-    eprintln!("the bar is on the output; its screenshot is {}", out.join("bar-HEADLESS-1.png").display());
+    let png = out.join(format!("bar-HEADLESS-1-{backend}.png"));
+    sway.grim("HEADLESS-1", "png", &png);
+    eprintln!("{backend}: the bar is on the output; its screenshot is {}", png.display());
 
     // A pointer click on the button reaches the bar's `on_click` (ADR 0032).
     let tree = surfaces(&socket);
