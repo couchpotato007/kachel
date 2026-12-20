@@ -64,7 +64,10 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   1200 lines, enforced (ADR 0059 amendment).
 - #101 (M4-02b, added at the user's suggestion): `kachel doc`, the package reference from the CLI; lowers the budget back
   to 1000. Blocks #91.
-- Next: #88 (renderer spike), then #90.
+- #88 (M4-01) done: ADR 0060 (proposed): own wgpu SDF pipeline with glyphon; lavapipe byte-identical across runs, so
+  PNG goldens stay exact; vello needed ~256 MB VmRSS against ~57 MB. Lavapipe pinned in the flake
+  (`KACHEL_LAVAPIPE_ICD`, `LD_LIBRARY_PATH`; devshell +2.8 GB). Open: idle VmRSS on real niri (M4-11).
+- Next: #90, then #101.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
