@@ -1182,8 +1182,8 @@ impl<'a> Parser<'a> {
             return false;
         }
         let mut depth = 0usize;
-        for i in start..end {
-            match &self.toks[i].kind {
+        for (i, tok) in self.toks.iter().enumerate().take(end).skip(start) {
+            match &tok.kind {
                 Kind::Punct("(") => depth += 1,
                 Kind::Punct(")") => {
                     depth -= 1;

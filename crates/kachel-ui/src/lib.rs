@@ -506,6 +506,7 @@ pub struct Options {
 /// program, so that the caller chooses the evaluator and its output (ADR 0049). A panic of the program's own initialisation
 /// is returned as it is; a panic inside a component is reported in `Rendered::panics`. `instance` is the instance of
 /// `component` of a monomorphized program (70-D), `None` on the interpreter.
+#[allow(clippy::too_many_arguments)]
 pub fn render<'a>(
     program: &'a Program,
     component: &Component,

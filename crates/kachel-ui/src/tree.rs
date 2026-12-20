@@ -483,6 +483,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// The items of a `for`, each built now. Two items with the same key are E0508.
+    #[allow(clippy::too_many_arguments)]
     fn each_groups(
         &mut self,
         items: NodeId,

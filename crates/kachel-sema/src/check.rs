@@ -4138,7 +4138,6 @@ impl<'a> Checker<'a> {
                 vec![(span.clone(), format!("{} {} expected", n, plural(n)))],
             );
         }
-        let mut arg_tys = arg_tys;
         arg_tys.truncate(arity);
         while arg_tys.len() < arity {
             arg_tys.push(self.fresh());
@@ -6016,11 +6015,8 @@ impl<'a> Checker<'a> {
     fn chain(&self, t: &Ty) -> Vec<(Range<usize>, String)> {
         let mut out = Vec::new();
         let mut t = t.clone();
-        loop {
-            let v = match &t {
-                Ty::Var(v) => *v as usize,
-                _ => break,
-            };
+        while let Ty::Var(v) = &t {
+            let v = *v as usize;
             if let Some((span, text)) = &self.origin[v] {
                 out.push((span.clone(), text.clone()));
             }

@@ -2002,10 +2002,10 @@ fn query_command(args: &[String]) -> ExitCode {
 }
 
 /// The analysis of the project under `root`, with its diagnostics left out. An I/O error ends the command.
-fn project(root: &PathBuf) -> Result<Analysis, ExitCode> {
+fn project(root: &Path) -> Result<Analysis, ExitCode> {
     match analyze(&[Arg {
         display: String::new(),
-        path: root.clone(),
+        path: root.to_path_buf(),
     }]) {
         Ok(analysis) => Ok(analysis),
         Err(e) => {
@@ -2041,8 +2041,8 @@ fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
     // A file in a package that did not check (syntax errors) has no answers: they are empty, not errors.
     let at: Option<FileRef> = q.locate(&path);
     match (sub, at) {
-        ("type-at", Some(at)) => print_answer(&q.type_at(at, offset), json, |a| type_text(a)),
-        ("type-at", None) => print_answer(&TypeAt { ty: None, kind: None, span: None }, json, |a| type_text(a)),
+        ("type-at", Some(at)) => print_answer(&q.type_at(at, offset), json, type_text),
+        ("type-at", None) => print_answer(&TypeAt { ty: None, kind: None, span: None }, json, type_text),
         ("defs", Some(at)) => {
             let definitions = q.defs(at, offset);
             print_answer(&DefsOut { definitions: &definitions }, json, |_| defs_text(&definitions))
@@ -2060,7 +2060,7 @@ fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
                     references: Vec::new(),
                 },
             };
-            print_answer(&out, json, |o| refs_text(o))
+            print_answer(&out, json, refs_text)
         }
     }
 }
@@ -2137,6 +2137,7 @@ fn is_embedded(path: &str) -> bool {
 
 /// `symbols PATH`: the packages under PATH (a directory, or a file for its package) or a standard package (`std/...`).
 fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
+    #[allow(clippy::type_complexity)]
     let (analysis, include): (Analysis, Box<dyn Fn(&str) -> bool>) = if is_embedded(path) {
         let analysis = match analyze_std(path) {
             Ok(analysis) => analysis,

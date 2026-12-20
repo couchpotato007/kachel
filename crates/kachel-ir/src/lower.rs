@@ -249,7 +249,7 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
             let args = (0..arity)
                 .map(|slot| Expr {
                     ty: payload[slot].clone(),
-                    span: span.clone(),
+                    span,
                     kind: ExprKind::Local(slot),
                 })
                 .collect();
@@ -380,7 +380,7 @@ fn intrinsic_function(pkg: &CheckedPackage, intrinsic: &CheckedIntrinsic) -> Fun
         .enumerate()
         .map(|(slot, ty)| Expr {
             ty: ty.clone(),
-            span: span.clone(),
+            span,
             kind: ExprKind::Local(slot),
         })
         .collect();
@@ -605,7 +605,7 @@ impl<'a> Lowerer<'a> {
                 let pat = self.match_pat(pattern);
                 let unit = Expr {
                     ty: Ty::Unit,
-                    span: span.clone(),
+                    span,
                     kind: ExprKind::Unit,
                 };
                 out.push(Stmt::Expr(Expr {
@@ -940,7 +940,7 @@ impl<'a> Lowerer<'a> {
     /// Lowers a lambda to a function of its own, and returns the expression that creates the closure.
     fn lambda(&mut self, params: &[kachel_syntax::ast::Param], body: &Block, ty: Ty) -> ExprKind {
         let func = self.functions.len();
-        self.functions.push(placeholder(&self.path));
+        self.functions.push(placeholder(self.path));
         self.ctxs.push(FrameCtx::default());
         for p in params {
             self.bind(p.id);
@@ -1019,7 +1019,7 @@ impl<'a> Lowerer<'a> {
     /// A closure whose parameters have the types `param_tys` (the value of a branch, the item of a `for`), as `closure`.
     fn closure_of(&mut self, param_tys: Vec<Ty>, span: Span, body: impl FnOnce(&mut Self) -> Expr) -> Expr {
         let func = self.functions.len();
-        self.functions.push(placeholder(&self.path));
+        self.functions.push(placeholder(self.path));
         self.ctxs.push(FrameCtx::default());
         for _ in 0..param_tys.len() {
             self.new_slot();
@@ -1555,7 +1555,7 @@ impl<'a> Lowerer<'a> {
                     Some(e) => Box::new(self.expr_in(e, tail)),
                     None => Box::new(Expr {
                         ty: Ty::Unit,
-                        span: span.clone(),
+                        span,
                         kind: ExprKind::Unit,
                     }),
                 };

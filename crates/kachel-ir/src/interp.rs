@@ -821,7 +821,7 @@ impl<'a> Machine<'a> {
                     if function.file.is_empty() && panic.stack.len() == 1 {
                         panic.stack.clear();
                         panic.file = caller.file.clone();
-                        panic.span = span.clone();
+                        panic.span = span;
                     }
                     panic.stack.push(Frame {
                         function: caller.name.clone(),
@@ -999,7 +999,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Evaluates `ExprKind::Signal`, called by `eval`: a tracked read of the signal in the slot.
-    fn eval_signal(&mut self, slot: usize, locals: &mut Vec<Owned>) -> Result<Owned, Flow> {
+    fn eval_signal(&mut self, slot: usize, locals: &mut [Owned]) -> Result<Owned, Flow> {
         let id = signal_of(&locals[slot]);
         let signals = self.st.signals();
         nodes::read(&signals, self, id).map_err(|p| Flow::Panic(Box::new(p)))
@@ -1132,7 +1132,7 @@ impl<'a> Machine<'a> {
 
     /// Evaluates `ExprKind::Lambda`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
     /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
-    fn eval_lambda(&mut self, e: &Expr, locals: &mut Vec<Owned>) -> Result<Owned, Flow> {
+    fn eval_lambda(&mut self, e: &Expr, locals: &mut [Owned]) -> Result<Owned, Flow> {
         let ExprKind::Lambda { func, captures } = &e.kind else {
             unreachable!("`eval_lambda` is called for its kind only")
         };
@@ -1507,7 +1507,7 @@ impl<'a> Machine<'a> {
         };
         Ok({
                 if !self.bool(cond, locals)? {
-                    return Err(self.fail("E0504", &format!("assertion failed: {text}"), e.span.clone()));
+                    return Err(self.fail("E0504", &format!("assertion failed: {text}"), e.span));
                 }
                 words::owned_unit()
             })
@@ -1631,10 +1631,10 @@ impl<'a> Machine<'a> {
             }
             // Called as a value, `assert` has no source text to name (a direct call names it, see `ExprKind::Assert`).
             Builtin::Assert if arg.words()[0] != 0 => Ok(words::owned_unit()),
-            Builtin::Assert => Err(self.fail("E0504", "assertion failed", span.clone())),
+            Builtin::Assert => Err(self.fail("E0504", "assertion failed", *span)),
             Builtin::Panic => {
                 let message = text(&arg).to_string();
-                Err(self.fail("E0505", &message, span.clone()))
+                Err(self.fail("E0505", &message, *span))
             }
             other => unreachable!("sema checks the argument of {}, found {}", other.name(), show_of(&arg)),
         }

@@ -79,13 +79,13 @@ fn script(session: &mut Session, program: &Program) -> Vec<Step> {
     let mut steps = Vec::new();
     steps.push(step(session.call(ROOT_OWNER, index(program, "add"), vec![owned_int(2), owned_int(40)])));
     let adder = session.call(ROOT_OWNER, index(program, "make_adder"), vec![owned_int(5)]).expect("a closure");
-    steps.push(step(session.call_closure(ROOT_OWNER, &adder, vec![owned_int(10)], span.clone())));
-    steps.push(step(session.call_closure(ROOT_OWNER, &adder, vec![owned_int(1)], span.clone())));
+    steps.push(step(session.call_closure(ROOT_OWNER, &adder, vec![owned_int(10)], span)));
+    steps.push(step(session.call_closure(ROOT_OWNER, &adder, vec![owned_int(1)], span)));
     let thunk = session.call(ROOT_OWNER, index(program, "make_thunk"), vec![owned_int(7)]).expect("a thunk");
-    steps.push(step(session.call_closure(ROOT_OWNER, &thunk, Vec::new(), span.clone())));
+    steps.push(step(session.call_closure(ROOT_OWNER, &thunk, Vec::new(), span)));
     let picker = session.call(ROOT_OWNER, index(program, "make_picker"), Vec::new()).expect("a closure");
-    steps.push(step(session.call_closure(ROOT_OWNER, &picker, vec![owned_int(1)], span.clone())));
-    steps.push(step(session.call_closure(ROOT_OWNER, &picker, vec![owned_int(5)], span.clone())));
+    steps.push(step(session.call_closure(ROOT_OWNER, &picker, vec![owned_int(1)], span)));
+    steps.push(step(session.call_closure(ROOT_OWNER, &picker, vec![owned_int(5)], span)));
     steps.push(step(session.call(ROOT_OWNER, index(program, "pick"), vec![owned_int(3)])));
     steps.push(step(session.call(ROOT_OWNER, index(program, "add"), vec![owned_int(1), owned_int(1)])));
     steps

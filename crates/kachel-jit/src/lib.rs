@@ -1842,7 +1842,7 @@ mod tests {
             kachel_rt::release(ret[0]);
             kachel_rt::release(boxed);
             kachel_rt::release(q);
-            kachel_rt::release(value[0] as u64);
+            kachel_rt::release(value[0]);
         }
         drop(ctx);
         drop(compiled);

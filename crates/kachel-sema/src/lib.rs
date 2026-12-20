@@ -1,6 +1,8 @@
 //! Semantic analysis: package loading, name resolution and Hindley-Milner inference. `analyze` is the one
 //! entry point; it returns all diagnostics and the typed model of every package that could be checked.
 
+#![allow(clippy::result_large_err)] // the error of a check is a whole `Diagnostic`, by design
+
 mod check;
 mod exhaust;
 mod load;
