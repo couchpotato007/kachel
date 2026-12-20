@@ -14,6 +14,8 @@ mod shell;
 mod watch;
 
 #[cfg(test)]
+mod leak_tests;
+#[cfg(test)]
 mod verify_tests;
 
 use std::rc::Rc;
