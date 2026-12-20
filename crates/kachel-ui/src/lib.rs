@@ -470,7 +470,7 @@ fn draw_border(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
     if c.border.iter().any(|width| *width > 0.0) {
         let b = node.bounds;
         let color = c.border_color.unwrap_or(c.color);
-        painter.border(b.x, b.y, b.w, b.h, c.radius, c.border, scaled(color, opacity));
+        painter.border([b.x, b.y, b.w, b.h], c.radius, c.border, scaled(color, opacity));
     }
 }
 

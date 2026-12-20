@@ -394,7 +394,7 @@ pub fn fold(start: Computed, applied: &[Applied], parent: Inherit) -> Folded {
             Entry { variant: a.spec.variant, written: a.written(), overridden: masks[i] & !later == 0 }
         })
         .collect();
-    let passes = |bit: u32, name: &str| written & bit != 0 || inherited.iter().any(|n| *n == name);
+    let passes = |bit: u32, name: &'static str| written & bit != 0 || inherited.contains(&name);
     let inherit = Inherit {
         color: passes(COLOR, "color").then_some(computed.color),
         text_size: passes(TEXT_SIZE, "text_size").then_some(computed.text_size),
@@ -472,9 +472,9 @@ fn apply(c: &mut Computed, a: &Applied) {
             if mask & MAX_HEIGHT != 0 {
                 c.max_height = Some(amount);
             }
-            for side in 0..4 {
+            for (side, width) in c.border.iter_mut().enumerate() {
                 if mask & (BORDER_TOP << side) != 0 {
-                    c.border[side] = amount;
+                    *width = amount;
                 }
             }
             if mask & RADIUS != 0 {

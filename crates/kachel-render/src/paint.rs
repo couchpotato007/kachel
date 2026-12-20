@@ -105,10 +105,11 @@ impl<'a> Painter<'a> {
         self.fill(path, FillRule::Winding, color);
     }
 
-    /// Draws the border of the rectangle at (`x`, `y`) of `w` by `h` logical pixels, with the widths `[top, right, bottom,
-    /// left]` and corners of `radius`, in `color` (straight RGBA). The border is the outer rounded rectangle without the
-    /// inner one: the inner corners have the radius less the widest side, at least 0 (ADR 0033).
-    pub fn border(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, widths: [f32; 4], color: [u8; 4]) {
+    /// Draws the border of the rectangle `[x, y, w, h]` in logical pixels, with the widths `[top, right, bottom, left]` and
+    /// corners of `radius`, in `color` (straight RGBA). The border is the outer rounded rectangle without the inner one:
+    /// the inner corners have the radius less the widest side, at least 0 (ADR 0033).
+    pub fn border(&mut self, rect: [f32; 4], radius: f32, widths: [f32; 4], color: [u8; 4]) {
+        let [x, y, w, h] = rect;
         let [top, right, bottom, left] = widths;
         let scale = self.scale;
         let r = radius.clamp(0.0, (w.min(h) / 2.0).max(0.0));
