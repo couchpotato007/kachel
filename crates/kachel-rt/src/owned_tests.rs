@@ -257,3 +257,21 @@ fn range_gives_its_bounds() {
     let r = Owned::new(vec![3, 7], type_info(&Ty::Range));
     assert_eq!(r.range(), (3, 7));
 }
+
+#[test]
+fn the_captures_of_a_closure_value_own_their_references() {
+    let start = live_objects();
+    let fn_info = type_info(&Ty::Fn(Vec::new(), Box::new(Ty::Unit)));
+    let env = vec![(Ty::Str, vec![true]), (Ty::Int, vec![false])];
+    let words = vec![str_new("captured"), 9];
+    let closure = Owned::new(vec![crate::closure_with_instance(3, 0, env, &words)], fn_info);
+    let captured = closure.captures();
+    assert_eq!(captured.len(), 2);
+    assert_eq!(captured[1].words(), &[9]);
+    // The captures hold their own references: the closure can go, and the string stays alive.
+    drop(closure);
+    // SAFETY: the first capture holds the string, and it is alive here.
+    assert_eq!(unsafe { str_get(captured[0].words()[0]) }, "captured");
+    drop(captured);
+    assert_eq!(live_objects(), start);
+}

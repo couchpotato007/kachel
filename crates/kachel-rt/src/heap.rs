@@ -85,7 +85,8 @@ const ARRAY_WORDS: usize = 5;
 const MAP_DATA: usize = 2;
 const MAP_WORDS: usize = 3;
 const CLOSURE_FUNC: usize = 3;
-const CLOSURE_ENV: usize = 4;
+const CLOSURE_INSTANCE: usize = 4;
+const CLOSURE_ENV: usize = 5;
 const TAG: usize = 2;
 const VARIANT_BODY: usize = 3;
 const BOXED_BODY: usize = 2;
@@ -472,17 +473,39 @@ pub unsafe fn boxed_set(p: u64, at: usize, words: &[u64]) {
     fill(p, BOXED_BODY + at, words);
 }
 
-/// A new closure object for function `func` with the environment `env` (parts in order, words `words`). A top-level
-/// function used as a value is a closure with an empty environment.
+/// The instance word of a built-in used as a value: a built-in has no substitution, its types come from the call (see
+/// `closure_with_instance`).
+pub const NO_INSTANCE: u64 = u64::MAX;
+
+/// A new closure object for function `func` with the environment `env` (parts in order, words `words`), and no instance
+/// (`NO_INSTANCE`). The interpreter makes its closures with `closure_with_instance`.
 pub fn closure_new(func: u64, env: Vec<Part>, words: &[u64]) -> u64 {
+    closure_with_instance(func, NO_INSTANCE, env, words)
+}
+
+/// A new closure object for function `func`, whose instance id is `instance` (ADR 0036, "Interpreter (M3-08)", G5): the
+/// instance names the function and the substitution it runs with. The environment is `env` (parts in order, words
+/// `words`). A top-level function used as a value is a closure with an empty environment.
+pub fn closure_with_instance(func: u64, instance: u64, env: Vec<Part>, words: &[u64]) -> u64 {
     let (tys, masks) = split(env);
     let desc = intern(ObjKind::Closure, tys, masks);
     assert_eq!(words.len(), desc.flat().len(), "kachel-rt: environment words do not match the layout");
     let p = alloc(ObjKind::Closure, desc, CLOSURE_ENV + words.len());
-    // SAFETY: the function word is inside the object; the code word stays 0.
-    unsafe { set_word(p, CLOSURE_FUNC, func) };
+    // SAFETY: the function and instance words are inside the object.
+    unsafe {
+        set_word(p, CLOSURE_FUNC, func);
+        set_word(p, CLOSURE_INSTANCE, instance);
+    }
     fill(p, CLOSURE_ENV, words);
     p
+}
+
+/// The instance id of the closure `p`, or `NO_INSTANCE` for a built-in.
+///
+/// # Safety
+/// `p` must be a live closure object of this runtime.
+pub unsafe fn closure_instance(p: u64) -> u64 {
+    word(p, CLOSURE_INSTANCE)
 }
 
 /// The function id of the closure `p`.

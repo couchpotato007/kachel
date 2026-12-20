@@ -4,8 +4,8 @@ use kachel_sema::Ty;
 
 use crate::build;
 use crate::heap::{
-    array_copy, array_len, array_new, array_push, array_set, array_words, boxed_set, boxed_words, descriptor_of, is_unique,
-    map_entries, map_new, release, retain, variant_payload, variant_tag,
+    array_copy, array_len, array_new, array_push, array_set, array_words, boxed_set, boxed_words, closure_env, descriptor_of,
+    is_unique, map_entries, map_new, release, retain, variant_payload, variant_tag,
 };
 use crate::typeinfo::{type_info, Installed, TypeInfo};
 use crate::value_ops;
@@ -117,6 +117,25 @@ impl Owned {
         } else {
             &self.words
         }
+    }
+
+    /// The captured values of a closure value, in order, each owning its own references: the environment of its closure
+    /// object, typed by the object's descriptor.
+    pub fn captures(&self) -> Vec<Owned> {
+        let p = self.words[0];
+        // SAFETY: `p` is the live closure object that `self` keeps alive; its environment and descriptor are read in order.
+        let (env, parts) = unsafe { (closure_env(p), descriptor_of(p).parts()) };
+        let mut pos = 0;
+        parts
+            .iter()
+            .map(|ty| {
+                let info = type_info(ty);
+                let n = info.layout().words();
+                let part = share(&env[pos..pos + n], info);
+                pos += n;
+                part
+            })
+            .collect()
     }
 
     /// The elements of an array value, each owning its own references.
@@ -383,6 +402,12 @@ pub enum Step<'a> {
 pub struct OutOfBounds {
     pub index: i64,
     pub len: usize,
+}
+
+/// A value of `info` whose words are borrowed from another value: its pointer words gain a reference of their own
+/// (`share`, for the callers outside this crate that hold words they do not own).
+pub fn share_words(words: &[u64], info: &'static TypeInfo) -> Owned {
+    share(words, info)
 }
 
 /// A value of `info` whose words are borrowed from another value: its pointer words gain a reference of their own.

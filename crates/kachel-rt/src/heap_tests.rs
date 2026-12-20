@@ -159,3 +159,25 @@ fn owned_values_are_equal_by_their_type_not_their_words() {
     drop((a, b, c));
     assert_eq!(live_objects(), start);
 }
+
+#[test]
+fn a_closure_keeps_its_instance_and_its_environment_apart() {
+    // The instance word is not part of the environment: the captured string is the only part.
+    let start = live_objects();
+    let c = crate::closure_with_instance(7, 42, vec![str_part()], &[str_new("env")]);
+    // SAFETY: the closure object is owned by us and released once.
+    unsafe {
+        assert_eq!(crate::closure_func(c), 7);
+        assert_eq!(crate::closure_instance(c), 42);
+        assert_eq!(crate::closure_env(c).len(), 1);
+        release(c);
+    }
+    assert_eq!(live_objects(), start);
+    // A built-in has no instance.
+    let b = closure_new(1 << 40, Vec::new(), &[]);
+    // SAFETY: as above.
+    unsafe {
+        assert_eq!(crate::closure_instance(b), crate::NO_INSTANCE);
+        release(b);
+    }
+}
