@@ -18,6 +18,7 @@
 
 mod collections;
 
+use crate::rc::{self, Read, RcPlan};
 use crate::runtime::{self, ChildSite, ClosureSite, ElementSite, FrameSite, JitCtx, PanicSite, SignalSite, Tables};
 use crate::keys::{closure_word, instance_keys};
 use crate::unit::CodeUnit;
@@ -563,7 +564,8 @@ impl<'p> Unit<'p> {
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
             let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &declared.ret, &function.body.span, Some(mono.instances[fid].function))?;
             compiler.bind_params(&declared.params, 1, true)?;
-            compiler.finish_body(&function.body)?;
+            let plan = RcPlan::for_body(&function.body, function.slots, function.params, &function.captures);
+            compiler.finish_body(&function.body, plan)?;
         }
         // The CLIF text is taken before the context is compiled, which optimizes it in place.
         self.clif.push((function.name.clone(), cl.func.to_string()));
@@ -609,7 +611,8 @@ impl<'p> Unit<'p> {
             compiler.bind_closure();
             compiler.bind_params(&params, 2, true)?;
             compiler.bind_captures(function)?;
-            compiler.finish_body(&function.body)?;
+            let plan = RcPlan::for_body(&function.body, function.slots, function.params, &function.captures);
+            compiler.finish_body(&function.body, plan)?;
         }
         self.clif.push((function.name.clone(), cl.func.to_string()));
         self.define(id, cl, &function.name);
@@ -1088,6 +1091,8 @@ struct FnCompiler<'c, 'p, 'f> {
     tails: Vec<Tail>,
     /// The loops being compiled, innermost last (`Loop`).
     loops: Vec<Loop>,
+    /// The reads of the body that move their value (ADR 0054, point 2). A read the plan does not know duplicates it.
+    plan: RcPlan,
 }
 
 impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
@@ -1128,6 +1133,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             pending: Vec::new(),
             tails: Vec::new(),
             loops: Vec::new(),
+            plan: RcPlan::default(),
         })
     }
 
@@ -1179,8 +1185,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     }
 
     /// Compiles the body of the function and finishes it.
-    fn finish_body(self, body: &Expr) -> Result<(), JitError> {
+    fn finish_body(self, body: &Expr, plan: RcPlan) -> Result<(), JitError> {
         let mut this = self;
+        this.plan = plan;
         let out = this.expr(body)?;
         this.finish(out);
         Ok(())
@@ -1302,12 +1309,24 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         }
     }
 
+    /// A read of local `slot`. A `Dup` read retains the counted words; a `Move` read (the slot's last use, ADR 0054
+    /// point 2) hands them over and clears the slot, so the release when the function leaves does nothing.
     fn local(&mut self, slot: usize, e: &Expr) -> Result<Out, JitError> {
         let leaves = leaves(&e.ty, &self.file, &e.span)?;
         let values = self.use_slot(slot, &leaves);
+        let moves = self.plan.read(e) == Read::Move;
         for (leaf, value) in leaves.iter().zip(&values) {
-            if leaf.counted {
+            if leaf.counted && !moves {
                 self.retain(*value);
+            }
+        }
+        if moves {
+            for (i, leaf) in leaves.iter().enumerate() {
+                if leaf.counted {
+                    let var = self.var(slot, i, leaf.t);
+                    let cleared = self.zero(leaf.t);
+                    self.b.def_var(var, cleared);
+                }
             }
         }
         Ok(out_of(&e.ty, values))
@@ -3117,10 +3136,17 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// fields in source order. The unchanged fields are retained for the copy, and the base is released.
     fn update(&mut self, e: &Expr, base: &Expr, fields: &[(Rc<str>, Expr)]) -> Result<Out, JitError> {
         let mark = self.pending.len();
-        let Some(base_words) = self.values(base)? else {
-            return Ok(Out::Diverged);
-        };
-        self.hold(&base.ty, &base_words);
+        // A local base that no field assigns is read after the fields (ADR 0054, point 4): its read is then the last use,
+        // so it can move. Otherwise the base is read first.
+        let base_first = !rc::fields_first(base, fields);
+        let mut base_words = None;
+        if base_first {
+            let Some(words) = self.values(base)? else {
+                return Ok(Out::Diverged);
+            };
+            self.hold(&base.ty, &words);
+            base_words = Some(words);
+        }
         let mut updated: Vec<(usize, Vec<Value>)> = Vec::with_capacity(fields.len());
         for (label, item) in fields {
             let index = field_index(&base.ty, label);
@@ -3136,6 +3162,16 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 }
             }
         }
+        let base_words = match base_words {
+            Some(words) => words,
+            None => match self.values(base)? {
+                Some(words) => words,
+                None => {
+                    self.pending.truncate(mark);
+                    return Ok(Out::Diverged);
+                }
+            },
+        };
         self.pending.truncate(mark);
         let old = self.fields_of(&base.ty, &base_words)?;
         let mut parts = Vec::with_capacity(old.len());

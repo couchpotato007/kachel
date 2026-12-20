@@ -167,6 +167,13 @@ fn subexprs(e: &Expr) -> Option<Vec<&Expr>> {
     Some(items)
 }
 
+/// Whether the fields of `{base with fields}` are evaluated before the base: when the base is a local that no field
+/// assigns, the base is read last, so its last use is that read and the fields' reads of it duplicate (ADR 0054,
+/// point 4). The lowering and the analysis both use this.
+pub(crate) fn fields_first(base: &Expr, fields: &[(std::rc::Rc<str>, Expr)]) -> bool {
+    matches!(base.kind, ExprKind::Local(s) if !fields.iter().any(|(_, x)| writes(x, s)))
+}
+
 /// Whether the statements of `e` assign slot `slot` (a `let`, an assignment, an update or a state write), anywhere in
 /// `e`. Conservative: a kind the walk does not model counts as writing.
 fn writes(e: &Expr, slot: usize) -> bool {
@@ -353,8 +360,7 @@ impl Analysis {
             ExprKind::RecordUpdate { base, fields } => {
                 // The base is read after the new fields when it is a local that the fields do not assign (so the base is
                 // its last use, and the fields' own reads are `Dup`). Otherwise the base is read first.
-                let fields_first = matches!(base.kind, ExprKind::Local(s) if !fields.iter().any(|(_, x)| writes(x, s)));
-                if fields_first {
+                if fields_first(base, fields) {
                     let mid = self.live(base, after);
                     let items: Vec<&Expr> = fields.iter().map(|(_, x)| x).collect();
                     self.seq(&items, mid)

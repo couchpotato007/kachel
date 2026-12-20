@@ -314,3 +314,32 @@ fn an_instance_with_an_open_type_variable_is_refused_and_never_compiled_as_unit(
         Err(other) => panic!("the JIT must refuse an open type variable, got {other:?}"),
     }
 }
+
+#[test]
+fn moves_of_last_uses_give_the_same_values_and_release_every_object() {
+    // `join(s, s)`: the first read of `s` duplicates, the second moves. `t` is read and reassigned in the loop, and read
+    // after it. `u` is read in one branch of an `if` and again after it.
+    let source = "\
+fn join(a: string, b: string): string
+  \"{a}{b}\"
+end
+
+pub fn main()
+  let s = \"ab\"
+  print(join(s, s))
+  var t = \"x\"
+  var i = 0
+  while i < 3 do
+    print(t)
+    t = \"{t}y\"
+    i = i + 1
+  end
+  print(t)
+  let u = \"u\"
+  if i > 2 then print(u) else print(\"{u}!\") end
+  print(u)
+end
+";
+    let out = run_source("moves", source).expect("the program does not panic");
+    assert_eq!(out, "abab\nx\nxy\nxyy\nxyyy\nu\nu\n");
+}
