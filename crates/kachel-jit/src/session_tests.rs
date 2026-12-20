@@ -627,3 +627,132 @@ fn a_click_on_the_jit_gives_back_every_object_it_made_even_when_a_handler_panics
     }
     assert_eq!(live_objects(), before, "the clicks leave no object alive, the panicked handler's included");
 }
+
+/// A `for` with a tuple pattern and with a record pattern, as the interpreter's tests have them (ADR 0028, amendment).
+const TUPLE_FOR: &str = r#"fn label(v: int): string
+  print("label")
+  show(v)
+end
+
+component Host()
+  state rows = [(1, 10), (2, 20)]
+  Column {
+    for (i, w) in rows key i do
+      Text { text = label(w) }
+    end,
+  }
+end
+"#;
+
+const RECORD_FOR: &str = r#"fn label(v: int): string
+  print("label")
+  show(v)
+end
+
+component Host()
+  state rows = [{id = 1, v = 10}, {id = 2, v = 20}]
+  Column {
+    for {id, v} in rows key id do
+      Text { text = label(v) }
+    end,
+  }
+end
+"#;
+
+/// A `for` whose destructured items each hold a `Tally` with a `state` of its own.
+const TUPLE_TALLY: &str = r#"component Tally({label = ""})
+  state n = 0
+  Column {
+    Text { text = label },
+    Button { text = "up", on_click = fn() n = n + 1 end },
+  }
+end
+
+component Host()
+  state rows = [(1, 10)]
+  Column {
+    for (i, w) in rows key i do
+      Tally { label = show(w) }
+    end,
+  }
+end
+"#;
+
+const RECORD_TALLY: &str = r#"component Tally({label = ""})
+  state n = 0
+  Column {
+    Text { text = label },
+    Button { text = "up", on_click = fn() n = n + 1 end },
+  }
+end
+
+component Host()
+  state rows = [{id = 1, v = 10}]
+  Column {
+    for {id, v} in rows key id do
+      Tally { label = show(v) }
+    end,
+  }
+end
+"#;
+
+/// Builds `Host` of `program` on the JIT, runs `steps` on its tree, and gives what `steps` gives with the output.
+fn with_host_on_jit<T>(program: &Program, steps: impl FnOnce(&mut Tree) -> T) -> (T, String) {
+    let mono = monomorphize(program, &component_entries(program));
+    let compiled = Compiled::compile_session(&mono).expect("the components compile");
+    let mut out: Vec<u8> = Vec::new();
+    let result = {
+        let mut runtime = Runtime::with_evaluator(program, fake_clock(), None, |state| Box::new(JitEvaluator::new(compiled, program, &mut out, state)))
+            .expect("the initializers run");
+        let mut tree = Tree::new(&mut runtime, program);
+        tree.build_root(component_named(program, "Host"), Vec::new());
+        steps(&mut tree)
+    };
+    (result, String::from_utf8(out).expect("utf-8"))
+}
+
+/// The `n` state of the instance at `path`, as JSON.
+fn state_n(tree: &Tree, path: &str) -> String {
+    let (state, _) = tree.state_of(path).expect("the instance is at its path");
+    let (_, n) = state.iter().find(|(name, _)| &**name == "n").expect("n is a state");
+    kachel_ir::to_json_value(n).to_string()
+}
+
+#[test]
+fn a_changed_destructured_item_on_the_jit_runs_only_its_bindings() {
+    for (name, source, rows) in [
+        ("tuple_for_items", TUPLE_FOR, "[[1,10],[2,99]]"),
+        ("record_for_items", RECORD_FOR, r#"[{"id":1,"v":10},{"id":2,"v":99}]"#),
+    ] {
+        let program = compile(name, source);
+        let ((before, after), out) = with_host_on_jit(&program, |tree| {
+            let mut before = String::new();
+            node_text(&tree.snapshot(), 0, &mut before);
+            tree.set_state("Host", "rows", rows).expect("the state is set");
+            let mut after = String::new();
+            node_text(&tree.snapshot(), 0, &mut after);
+            (before, after)
+        });
+        assert_eq!(before.matches("Text").count(), 2, "{name}: two items: {before}");
+        assert_eq!(after.matches("Text").count(), 2, "{name}: both keys are kept: {after}");
+        assert_eq!(out, "label\nlabel\nlabel\n", "{name}: two bindings run when built, and after the change only the changed item's");
+    }
+}
+
+#[test]
+fn a_destructured_item_on_the_jit_keeps_its_component_and_state_when_its_value_changes() {
+    for (name, source, rows) in [
+        ("tuple_tally_items", TUPLE_TALLY, "[[1,99]]"),
+        ("record_tally_items", RECORD_TALLY, r#"[{"id":1,"v":99}]"#),
+    ] {
+        let program = compile(name, source);
+        let ((before, after), _) = with_host_on_jit(&program, |tree| {
+            tree.set_state("Host/Tally[1]", "n", "3").expect("the state is set");
+            let before = state_n(tree, "Host/Tally[1]");
+            tree.set_state("Host", "rows", rows).expect("the state is set");
+            (before, state_n(tree, "Host/Tally[1]"))
+        });
+        assert_eq!(before, "3", "{name}");
+        assert_eq!(after, "3", "{name}: the instance of the changed item is kept with its state");
+    }
+}

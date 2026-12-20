@@ -1292,6 +1292,167 @@ end
         assert_eq!(String::from_utf8(out).expect("utf-8"), "label\nlabel\nlabel\n");
     }
 
+    /// The same `for` with a tuple pattern, and with a record pattern: the names bind derived values of the item (ADR 0028,
+    /// amendment), so the changed item runs its own binding only.
+    const TUPLE_PROGRAM: &str = r#"fn label(v: int): string
+  print("label")
+  show(v)
+end
+
+component Host()
+  state rows = [(1, 10), (2, 20)]
+  Column {
+    for (i, w) in rows key i do
+      Text { text = label(w) }
+    end,
+  }
+end
+"#;
+
+    const RECORD_PROGRAM: &str = r#"fn label(v: int): string
+  print("label")
+  show(v)
+end
+
+component Host()
+  state rows = [{id = 1, v = 10}, {id = 2, v = 20}]
+  Column {
+    for {id, v} in rows key id do
+      Text { text = label(v) }
+    end,
+  }
+end
+"#;
+
+    /// A `Tally` keeps a `state` of its own; its `Host` lists one per item, with the item's value as its label.
+    const TUPLE_TALLY_PROGRAM: &str = r#"component Tally({label = ""})
+  state n = 0
+  Column {
+    Text { text = label },
+    Button { text = "up", on_click = fn() n = n + 1 end },
+  }
+end
+
+component Host()
+  state rows = [(1, 10)]
+  Column {
+    for (i, w) in rows key i do
+      Tally { label = show(w) }
+    end,
+  }
+end
+"#;
+
+    const RECORD_TALLY_PROGRAM: &str = r#"component Tally({label = ""})
+  state n = 0
+  Column {
+    Text { text = label },
+    Button { text = "up", on_click = fn() n = n + 1 end },
+  }
+end
+
+component Host()
+  state rows = [{id = 1, v = 10}]
+  Column {
+    for {id, v} in rows key id do
+      Tally { label = show(v) }
+    end,
+  }
+end
+"#;
+
+    /// The program of `source`, checked and lowered; `name` gives its directory under the temporary directory.
+    fn lowered(name: &str, source: &str) -> kachel_ir::Program {
+        let dir = std::env::temp_dir().join(format!("kachel-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        std::fs::write(&file, source).expect("the program is written");
+        let analysis = analyze(&[Arg {
+            display: "main.kl".into(),
+            path: file,
+        }])
+        .expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        kachel_ir::lower(&analysis)
+    }
+
+    /// Builds `Host` of `program` on the interpreter, runs `steps` on its tree, and gives what `steps` gives with the
+    /// output of the program.
+    fn with_host<T>(program: &kachel_ir::Program, steps: impl FnOnce(&mut Tree) -> T) -> (T, String) {
+        let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
+        let clock = Clock::Fake(Fake {
+            start: 0,
+            until: 60_000,
+            zone: None,
+        });
+        let mut out: Vec<u8> = Vec::new();
+        let result = {
+            let mut runtime = Runtime::new(program, &mut out, clock).expect("a runtime");
+            let mut tree = Tree::new(&mut runtime, program);
+            tree.build_root(host, Vec::new());
+            steps(&mut tree)
+        };
+        (result, String::from_utf8(out).expect("utf-8"))
+    }
+
+    /// The `n` state of the instance at `path`, as JSON.
+    fn state_n(tree: &Tree, path: &str) -> String {
+        let (state, _) = tree.state_of(path).expect("the instance is at its path");
+        let (_, n) = state.iter().find(|(name, _)| &**name == "n").expect("n is a state");
+        to_json_value(n).to_string()
+    }
+
+    /// A `for` with destructured items, of which one changes: the item keeps its cell, and only its binding runs again.
+    fn assert_changed_item_runs_its_bindings(source: &str, name: &str, rows_json: &str) {
+        let program = lowered(name, source);
+        let ((before, after), out) = with_host(&program, |tree| {
+            let before = item_cells(tree);
+            tree.set_state("Host", "rows", rows_json).expect("the state is set");
+            (before, item_cells(tree))
+        });
+        assert_eq!(before.len(), 2);
+        assert!(before.iter().all(Option::is_some), "each destructured item is a signal (ADR 0028, amendment)");
+        assert_eq!(before, after, "both keys are kept, so both items keep their cells");
+        assert_eq!(out, "label\nlabel\nlabel\n", "two bindings run when the tree is built, and after the change only the changed item's");
+    }
+
+    #[test]
+    fn a_changed_tuple_item_with_a_kept_key_runs_only_its_bindings() {
+        assert_changed_item_runs_its_bindings(TUPLE_PROGRAM, "tuple-items", "[[1,10],[2,99]]");
+    }
+
+    #[test]
+    fn a_changed_record_item_with_a_kept_key_runs_only_its_bindings() {
+        assert_changed_item_runs_its_bindings(RECORD_PROGRAM, "record-items", r#"[{"id":1,"v":10},{"id":2,"v":99}]"#);
+    }
+
+    /// A destructured item whose key is kept and value changed keeps its component and that component's `state`.
+    fn assert_item_keeps_its_state(source: &str, name: &str, rows_json: &str) {
+        let program = lowered(name, source);
+        let ((before, after, rows), _) = with_host(&program, |tree| {
+            tree.set_state("Host/Tally[1]", "n", "3").expect("the state is set");
+            let before = state_n(tree, "Host/Tally[1]");
+            tree.set_state("Host", "rows", rows_json).expect("the state is set");
+            let (state, _) = tree.state_of("Host").expect("Host is at its path");
+            let (_, rows) = state.iter().find(|(name, _)| &**name == "rows").expect("rows is a state");
+            (before, state_n(tree, "Host/Tally[1]"), to_json_value(rows).to_string())
+        });
+        assert_eq!(before, "3");
+        assert_eq!(after, "3", "the instance of the changed item is kept with its state");
+        let expected: serde_json::Value = serde_json::from_str(rows_json).expect("the rows are JSON");
+        assert_eq!(rows, expected.to_string(), "the item changed");
+    }
+
+    #[test]
+    fn a_tuple_item_keeps_its_component_and_state_when_its_value_changes() {
+        assert_item_keeps_its_state(TUPLE_TALLY_PROGRAM, "tuple-state", "[[1,99]]");
+    }
+
+    #[test]
+    fn a_record_item_keeps_its_component_and_state_when_its_value_changes() {
+        assert_item_keeps_its_state(RECORD_TALLY_PROGRAM, "record-state", r#"[{"id":1,"v":99}]"#);
+    }
+
     /// A parent whose `Text` fails when `n` is 2, and whose child takes its prop `v` from `n` through `trace`, which prints.
     const FAILING_PROGRAM: &str = r#"fn trace(v: int): int
   print("trace")
