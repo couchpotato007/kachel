@@ -70,7 +70,11 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   (`KACHEL_LAVAPIPE_ICD`, `LD_LIBRARY_PATH`; devshell +2.8 GB). Open: idle VmRSS on real niri (M4-11).
 - #90 (M4-03) done: `kachel_sema::elements` is the one prop table (names, types, defaults) for sema and lowering; the UI
   still reads props by name, pinned against the table by a unit test (M4-04 rewrites that part for `style`).
-- Next: #91 (`kachel/style`).
+- #91 (M4-04) done, ADR 0062 (proposed): `kachel/style` (`Style` is a Kachel enum read by tag, pinned by a test against
+  `kachel-ui/src/style.rs`), spacing utilities on the 4px scale and `_px`, `bg`/`fg`, Tailwind v3.4.17 palette (generated),
+  E0514; `style` on every element; scene JSON `style` (with `overridden`) and `computed`. Lets of embedded packages are
+  initialized only when reached (mono), so programs without styles compile as before. LANGUAGE.md budget 1100 (ADR 0061).
+- Next: #92 (flex), then #93.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
