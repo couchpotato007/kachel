@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use kachel_diag::{report_to_json, Span};
-use kachel_ir::{function_of, Owned, Panic, Program, Runtime, Ty, ROOT_OWNER};
+use kachel_diag::report_to_json;
+use kachel_ir::{Owned, Panic, Runtime, Ty, ROOT_OWNER};
 use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
@@ -279,12 +279,6 @@ fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Owne
     }
 }
 
-/// Where a handler is written in the program, for the stack of a panic.
-fn handler_span(program: &Program, handler: &Owned) -> Span {
-    let func = function_of(handler).expect("a handler is a closure or a function");
-    program.functions[func].body.span
-}
-
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Answers the requests that arrived since the last iteration (ADR 0031). Each request runs; then the shell settles and
     /// renders, as after an event, and only then the answer is sent.
@@ -478,8 +472,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Runs a handler as a transaction (ADR 0009, ADR 0031): if it panics, its writes to state are undone, the panic is
     /// reported, and the error goes back to the client. Actions it has already made are not undone.
     fn run_handler(&mut self, value: &Owned) -> Result<(), RpcError> {
-        let span = handler_span(self.program, value);
+        // Where the handler is written, for the stack of a panic: found through the session's evaluator (a JIT closure is not
+        // a function index of the program, ADR 0049).
         let session = self.tree.runtime().session();
+        let span = session.body_span(value).expect("a handler is a closure or a function");
         session.begin_writes();
         match session.call_closure(ROOT_OWNER, value, Vec::new(), span) {
             Ok(_) => {

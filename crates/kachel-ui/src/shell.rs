@@ -149,7 +149,6 @@ pub struct SurfaceView<'v> {
 /// The shell of a run: the tree of its surfaces, the surfaces that are open, and the backend they are presented on.
 pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) tree: Tree<'s, 'a>,
-    pub(crate) program: &'a Program,
     backend: B,
     fonts: FontSystem,
     pub(crate) open: Vec<Open>,
@@ -177,7 +176,6 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         runtime.enable_surfaces();
         Shell {
             tree: Tree::new(runtime, program),
-            program,
             backend,
             fonts: font_system(),
             open: Vec::new(),

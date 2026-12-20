@@ -556,6 +556,13 @@ impl<'a> Session<'a> {
         show_of(value)
     }
 
+    /// The span of the body of a function value (a closure or a function of the program), found through this session's
+    /// evaluator, so it holds on each backend (ADR 0049). `None` for a value that is not a function of the program.
+    pub fn body_span(&self, f: &Owned) -> Option<Span> {
+        let function = self.evaluator.function_of(f)?;
+        Some(self.program.functions[function].body.span)
+    }
+
     /// The panic of a `for` whose items share a key (E0508): at the key closure's span, from its function.
     pub fn duplicate_key(&self, key: &Owned, span: Span) -> Panic {
         let Some(function) = self.evaluator.function_of(key) else {
