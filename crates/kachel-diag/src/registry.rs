@@ -320,8 +320,8 @@ Corrected: render the bars offscreen, or run in a Wayland session.
         explain: "\
 E0017: not yet supported by the JIT
 
-`kachel run --backend=jit` and `kachel test --backend=jit` compile the program before they run it. A construct the JIT
-does not compile yet stops the run before any output, with this error at the construct. The error is temporary: the JIT
+`kachel run --backend=jit`, `kachel test --backend=jit` and `kachel render --backend=jit` compile the program before they run
+it. A construct the JIT does not compile yet stops the run before any output, with this error at the construct. The error is temporary: the JIT
 gets the whole language in M3 (ticket M3-24), and then the JIT is the default backend and this error goes away.
 Until then `--backend=interp` (the default) runs the program with the interpreter, which supports every construct.
 
@@ -340,11 +340,12 @@ Corrected: run the program with the interpreter.
         explain: "\
 E0018: backend mismatch
 
-`kachel run --backend=both` and `kachel test --backend=both` run the program on the interpreter and on the JIT, and compare
-their stdout, stderr and exit code (for `test`: the result of each test). This error means that they differ. The message
-names the first differing stream (`stdout`, `stderr` or `exit`, or `test` for `kachel test`) and its line, and the notes show
-both sides of that line. The interpreter is the oracle, so the JIT has the bug: a program that runs the same on both
-backends does not produce this error.
+`kachel run --backend=both`, `kachel test --backend=both` and `kachel render --backend=both` run the program on the interpreter
+and on the JIT, and compare what they show: the stdout, stderr and exit code of a run (for `test`: the result of each
+test), and for a render its stderr, exit code, scene JSON and PNG. This error means that they differ. The message names the
+first differing stream (`stdout`, `stderr` or `exit`, `test` for `kachel test`, or for a render `scene` and `png`, where
+the message names the first differing pixel) and its line, and the notes show both sides of that line. The interpreter is
+the oracle, so the JIT has the bug: a program that runs the same on both backends does not produce this error.
 
 Wrong: a JIT that prints a different number than the interpreter does.
 

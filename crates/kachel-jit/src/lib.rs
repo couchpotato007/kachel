@@ -13,6 +13,7 @@ mod runtime;
 use kachel_diag::Span;
 use kachel_ir::signal::Host;
 use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, SessionState, Ty};
+use keys::{closure_word, instance_keys};
 use lower::Entry;
 use runtime::{JitCtx, Tables};
 use cranelift_jit::JITModule;
@@ -94,6 +95,18 @@ pub struct Compiled {
     counted_globals: Vec<usize>,
     /// The enums of the program, installed on the thread that runs the code (the runtime's layouts need them there).
     enums: Vec<kachel_ir::EnumDef>,
+    /// The program function of each instance, by its closure word (`keys::closure_word`): a closure object of compiled code
+    /// keeps that word, not the function (see `JitEvaluator::function_of`).
+    functions: HashMap<u64, FnId>,
+}
+
+/// The program function of each instance of `mono`, by the closure word of its key.
+fn closure_functions(mono: &MonoProgram) -> HashMap<u64, FnId> {
+    mono.instances
+        .iter()
+        .zip(instance_keys(mono))
+        .map(|(instance, key)| (closure_word(key), instance.function))
+        .collect()
 }
 
 /// The compiled code that outlives one compilation (ADR 0044, Part B): the code of each instance by its key, the tables
@@ -130,6 +143,7 @@ impl Compiled {
             shims: product.shims,
             plus_one: std::env::var("KACHEL_JIT_FAULT").is_ok_and(|fault| fault == "print_plus_one"),
             enums: mono.enums.clone(),
+            functions: closure_functions(mono),
         })
     }
 
@@ -206,7 +220,9 @@ impl Compiled {
 }
 
 /// The stack of program code: reserved by the thread, committed by the OS as it is used.
-const PROGRAM_STACK: usize = 64 << 20;
+/// The stack of a thread that runs program code (ADR 0035, point 7). The CLI runs a whole runtime on a thread of this size
+/// for both backends (ADR 0049), so that a session of either backend has the frames of `MAX_DEPTH`.
+pub const PROGRAM_STACK: usize = 64 << 20;
 
 /// Runs `work` on a thread with a stack of `PROGRAM_STACK` bytes and waits for it. The caller is blocked meanwhile, so
 /// the work may use what it borrows; a panic of the work (a bug, not a Kachel panic) is resumed on the caller's thread.
@@ -323,6 +339,15 @@ impl<'a> Evaluator for JitEvaluator<'a> {
         let words = words_of(&args);
         let result = self.with_code(|compiled, ctx, _| compiled.call_entry(ctx, &entry, &words))?;
         Ok(Owned::new(result, kachel_rt::type_info(&entry.ret)))
+    }
+
+    fn function_of(&self, f: &Owned) -> Option<FnId> {
+        if !matches!(f.info().ty(), Ty::Fn(..)) {
+            return None;
+        }
+        // SAFETY: a function word is a live closure object that `f` keeps alive.
+        let word = unsafe { kachel_rt::closure_func(f.words()[0]) };
+        self.compiled.functions.get(&word).copied()
     }
 
     fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, _span: Span) -> Result<Owned, Panic> {

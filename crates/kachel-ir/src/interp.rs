@@ -325,6 +325,11 @@ pub trait Evaluator: Host<Owned, Panic> {
     fn call_function(&mut self, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic>;
     /// Calls a closure value with `args`; `span` is where the caller calls it, for the stack of a panic.
     fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic>;
+    /// The program function of a function value (a closure object or a function of the program), `None` for a built-in.
+    /// The interpreter reads it from the closure object; the JIT keeps its own function words (ADR 0049).
+    fn function_of(&self, f: &Owned) -> Option<FnId> {
+        words::function_of(f)
+    }
 }
 
 /// The owner of the signals of `main` and of the handlers: the program itself, which lives until the run ends.
@@ -569,7 +574,7 @@ impl<'a> Session<'a> {
 
     /// The panic of a `for` whose items share a key (E0508): at the key closure's span, from its function.
     pub fn duplicate_key(&self, key: &Owned, span: Span) -> Panic {
-        let Some(function) = words::function_of(key) else {
+        let Some(function) = self.evaluator.function_of(key) else {
             unreachable!("a key is a closure")
         };
         let f = &self.program.functions[function];

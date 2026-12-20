@@ -1,0 +1,41 @@
+{
+  "size": {
+    "w": 100,
+    "h": 20
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Hello",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 100.0,
+      "h": 20.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Text",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 100.0,
+          "h": 20.0
+        },
+        "props": {
+          "color": "#ffffffff",
+          "size": 14.0,
+          "text": "hi"
+        },
+        "children": [],
+        "bindings": {}
+      }
+    ],
+    "bindings": {},
+    "path": "Hello",
+    "state": {},
+    "derived": {}
+  }
+}

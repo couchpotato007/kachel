@@ -524,13 +524,14 @@ impl<'a> Runtime<'a> {
     }
 
     /// A runtime of `program` whose code runs in the evaluator that `make` builds from the state of the session (ADR 0049),
-    /// for example the JIT. The top-level lets are set by that evaluator. There is no niri backend.
+    /// for example the JIT, with the fake niri `fake` as `with_niri` takes it. The top-level lets are set by that evaluator.
     pub fn with_evaluator(
         program: &'a Program,
         clock: Clock,
+        fake: Option<FakeNiri>,
         make: impl FnOnce(SessionState) -> Box<dyn Evaluator + 'a>,
     ) -> Result<Self, Panic> {
-        Self::build(program, clock, None, make)
+        Self::build(program, clock, fake, make)
     }
 
     fn build(

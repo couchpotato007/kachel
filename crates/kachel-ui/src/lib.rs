@@ -3,10 +3,9 @@
 //! built is replaced by an error node. Taffy lays the tree out in logical pixels (`layout`), the painter draws it
 //! (`paint`), and `scene` describes it as JSON.
 
-use std::io::Write;
 use std::rc::Rc;
 
-use kachel_ir::{text_of, to_json_value, Clock, Component, ElementKind, FakeNiri, Owned, Panic, Program, Runtime, Ty};
+use kachel_ir::{text_of, to_json_value, Component, ElementKind, Owned, Panic, Program, Runtime, Ty};
 use kachel_render::{font_system, text_size, FontSystem, Painter};
 use serde_json::{json, Map, Value as Json};
 use taffy::prelude::*;
@@ -493,36 +492,30 @@ pub enum RenderError {
     State(StateError),
 }
 
-/// How a render looks and runs: the scale and background of the surface, the clock of the program (ADR 0025), the fake
-/// niri service (ADR 0027), and whether the event loop runs until nothing is pending before the snapshot (`--advance`).
+/// How a render looks and runs: the scale and background of the surface, and whether the event loop runs until nothing is
+/// pending before the snapshot (`--advance`). The runtime (the clock, the fake niri service, the evaluator) is given to
+/// `render` separately (ADR 0049).
 pub struct Options {
     pub scale: f32,
     pub background: [u8; 4],
-    pub clock: Clock,
-    pub niri: Option<FakeNiri>,
     pub run: bool,
 }
 
 /// Renders `component` with the props given (`None` for a prop left out, which takes its default) and the `states` set
-/// in order, on a surface of `width` x `height` logical pixels, with `options`. Program output goes to `out`. A panic of
-/// the program's own initialisation is returned as it is; a panic inside a component is reported in `Rendered::panics`.
-pub fn render(
-    program: &Program,
+/// in order, on a surface of `width` x `height` logical pixels, with `options`. The runtime is built by `runtime` from the
+/// program, so that the caller chooses the evaluator and its output (ADR 0049). A panic of the program's own initialisation
+/// is returned as it is; a panic inside a component is reported in `Rendered::panics`.
+pub fn render<'a>(
+    program: &'a Program,
     component: &Component,
     given: Vec<(Rc<str>, Option<Owned>)>,
     states: &[StateInput],
     (width, height): (u32, u32),
     options: Options,
-    out: &mut dyn Write,
+    runtime: impl FnOnce(&'a Program) -> Result<Runtime<'a>, Panic>,
 ) -> Result<Rendered, RenderError> {
-    let Options {
-        scale,
-        background,
-        clock,
-        niri,
-        run,
-    } = options;
-    let mut runtime = Runtime::with_niri(program, out, clock, niri).map_err(RenderError::Panic)?;
+    let Options { scale, background, run } = options;
+    let mut runtime = runtime(program).map_err(RenderError::Panic)?;
     let mut tree = Tree::new(&mut runtime, program);
     tree.build_root(component, given);
     for input in states {

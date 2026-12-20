@@ -627,6 +627,7 @@ dependencies = [
  "kachel-diag",
  "kachel-ir",
  "kachel-jit",
+ "kachel-render",
  "kachel-sema",
  "kachel-syntax",
  "kachel-ui",

@@ -107,7 +107,7 @@ fn a_session_on_the_jit_gives_the_interpreters_results() {
     let mono = monomorphize(&program, &entries);
     let compiled = Compiled::compile(&mono).expect("the program compiles");
     let jit_steps = {
-        let mut runtime = Runtime::with_evaluator(&program, Clock::Real, |state| {
+        let mut runtime = Runtime::with_evaluator(&program, Clock::Real, None, |state| {
             Box::new(JitEvaluator::new(compiled, &mut jit_out, state))
         })
         .expect("the initializers run");
@@ -139,7 +139,7 @@ fn an_initializer_that_panics_gives_the_same_panic() {
     let mono = monomorphize(&program, &[]);
     let compiled = Compiled::compile(&mono).expect("the program compiles");
     let mut jit_out: Vec<u8> = Vec::new();
-    let jit = Runtime::with_evaluator(&program, Clock::Real, |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
+    let jit = Runtime::with_evaluator(&program, Clock::Real, None, |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
         .err()
         .expect("the initializer panics");
     assert_eq!(jit, interp);
@@ -340,7 +340,7 @@ fn run_signals(script: fn(&mut Session, &Program) -> Vec<Step>, program: &Progra
     let compiled = Compiled::compile(&mono).expect("the signal program compiles");
     let mut jit_out: Vec<u8> = Vec::new();
     let jit = {
-        let mut runtime = Runtime::with_evaluator(program, Clock::Real, |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
+        let mut runtime = Runtime::with_evaluator(program, Clock::Real, None, |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
             .expect("the initializers run");
         script(runtime.session(), program)
     };
@@ -379,7 +379,7 @@ fn a_session_of_signals_gives_back_every_object_it_made_on_the_thread_that_ran_i
     let compiled = Compiled::compile(&mono).expect("the signal program compiles");
     let mut jit_out: Vec<u8> = Vec::new();
     {
-        let mut runtime = Runtime::with_evaluator(&program, Clock::Real, |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
+        let mut runtime = Runtime::with_evaluator(&program, Clock::Real, None, |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
             .expect("the initializers run");
         let steps = text_script(runtime.session(), &program);
         assert_eq!(steps[0], Step::Value("0".into()));
@@ -499,7 +499,7 @@ fn a_component_tree_on_the_jit_is_the_tree_of_the_interpreter() {
     let compiled = Compiled::compile(&mono).expect("the components compile");
     let mut jit_out: Vec<u8> = Vec::new();
     let jit = {
-        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
+        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
             .expect("the initializers run");
         panel_steps(&program, &mut runtime)
     };
@@ -523,7 +523,7 @@ fn a_component_tree_on_the_jit_gives_back_every_object_it_made() {
     let compiled = Compiled::compile(&mono).expect("the components compile");
     let mut jit_out: Vec<u8> = Vec::new();
     {
-        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
+        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
             .expect("the initializers run");
         let steps = panel_steps(&program, &mut runtime);
         assert!(steps[0].contains("E0502"));

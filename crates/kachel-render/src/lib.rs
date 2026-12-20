@@ -138,6 +138,33 @@ pub fn rgba_to_argb8888_in_place(pixels: &mut [u8]) {
     }
 }
 
+/// A pixel where two renders differ: its position (x, y) and its premultiplied RGBA on each side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PixelDifference {
+    pub x: u32,
+    pub y: u32,
+    pub interp: [u8; 4],
+    pub jit: [u8; 4],
+}
+
+/// The first pixel where two PNG files of a render differ (`--backend=both`, ADR 0040). `None` when the pixels are the
+/// same, or when a file does not decode (the caller then compares the bytes).
+pub fn first_pixel_difference(a: &[u8], b: &[u8]) -> Option<PixelDifference> {
+    let (a, b) = (Pixmap::decode_png(a).ok()?, Pixmap::decode_png(b).ok()?);
+    if (a.width(), a.height()) != (b.width(), b.height()) {
+        return None;
+    }
+    let width = a.width() as usize;
+    let index = a.data().chunks(4).zip(b.data().chunks(4)).position(|(x, y)| x != y)?;
+    let pixel = |data: &[u8]| -> [u8; 4] { data[index * 4..index * 4 + 4].try_into().expect("four bytes of a pixel") };
+    Some(PixelDifference {
+        x: (index % width) as u32,
+        y: (index / width) as u32,
+        interp: pixel(a.data()),
+        jit: pixel(b.data()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
