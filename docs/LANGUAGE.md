@@ -61,6 +61,27 @@ only).
 Integer overflow (`E0501`) and division by zero (`E0502`) panic at run time: earlier output stays on stdout, the panic
 goes to stderr with location and stack, exit code 101 (`--json`: see Option, Result, pipes, panics and tests).
 
+Line rules: a line that starts with `(`, `[` or `-` begins a new statement (or a new `match` arm) and never continues
+the expression above it, so `a` on one line and `- b` on the next are two statements. A `-` at the end of a line
+continues on the next line (`a -` newline `b` is one subtraction).
+
+```kachel run
+pub fn main()
+  let a = 5
+  let b = 2
+  print(a)
+  - b
+  let d = a -
+    b
+  print(d)
+end
+```
+
+```output
+5
+3
+```
+
 ## Floats and strings
 
 A `float` is an IEEE 754 double: `1.0`, `1e-3`, `2.5e10`. A float literal has a digit after its dot or an exponent,
@@ -384,8 +405,8 @@ Rect(2.0, 3.0)
 your own package shadows a prelude variant of the same name.
 
 `match` gives the value of the first arm that matches. An arm is a pattern, an optional `if` guard and `=>` with one
-expression; patterns are `_`, a name (binds), an int, string or bool literal, a tuple, a record, or a variant with
-sub-patterns (a float literal is `E0404`). All arms have one type. The match must cover every value (`E0401`, with a
+expression; patterns are `_`, a name (binds), an int (`-1` too), string or bool literal, a tuple, a record, or a variant
+with sub-patterns (a float literal is `E0404`). All arms have one type. The match must cover every value (`E0401`, with a
 missing value such as `Rect(_, _)`); infinite types need a `_` or name arm, and guarded arms do not count.
 
 ```kachel run
@@ -421,6 +442,27 @@ fn area(s: Shape): float
     Circle(r) => r
   end
 end
+```
+
+A negative int literal is a pattern. An int match needs a `_` or name arm, since int literals never cover `int`:
+
+```kachel run
+fn sign(n: int): string
+  match n
+    -1 => "minus one"
+    _ => "other"
+  end
+end
+
+pub fn main()
+  print(sign(-1))
+  print(sign(2))
+end
+```
+
+```output
+minus one
+other
 ```
 
 An arm no value can reach is the warning `W0001`; `kachel check` still exits 0.

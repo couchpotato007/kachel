@@ -1,0 +1,24 @@
+fn sign(n: int): string
+  match n
+    0 => "zero"
+    -1 => "minus one"
+    1 => "one"
+    _ => "other"
+  end
+end
+
+fn pair(p: (int, int)): string
+  match p
+    (-1, 0) => "left"
+    _ => "else"
+  end
+end
+
+pub fn main()
+  print(sign(-1))
+  print(sign(0))
+  print(sign(1))
+  print(sign(-5))
+  print(pair((-1, 0)))
+  print(pair((0, 0)))
+end
