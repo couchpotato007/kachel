@@ -24,7 +24,7 @@ use kachel_diag::Span;
 
 use kachel_std::NiriOp;
 
-use crate::interp::{shorten_overflow, Panic, Session, ROOT_OWNER};
+use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, SessionState, ROOT_OWNER};
 use crate::shell::{SurfaceEvent, Surfaces};
 use crate::niri::{Answer, Backend, FakeNiri, Niri};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
@@ -520,6 +520,25 @@ impl<'a> Runtime<'a> {
         clock: Clock,
         fake: Option<FakeNiri>,
     ) -> Result<Self, Panic> {
+        Self::build(program, clock, fake, |state| Machine::boxed(program, out, state))
+    }
+
+    /// A runtime of `program` whose code runs in the evaluator that `make` builds from the state of the session (ADR 0049),
+    /// for example the JIT. The top-level lets are set by that evaluator. There is no niri backend.
+    pub fn with_evaluator(
+        program: &'a Program,
+        clock: Clock,
+        make: impl FnOnce(SessionState) -> Box<dyn Evaluator + 'a>,
+    ) -> Result<Self, Panic> {
+        Self::build(program, clock, None, make)
+    }
+
+    fn build(
+        program: &'a Program,
+        clock: Clock,
+        fake: Option<FakeNiri>,
+        make: impl FnOnce(SessionState) -> Box<dyn Evaluator + 'a>,
+    ) -> Result<Self, Panic> {
         let events = EventLoop::try_new().expect("the event loop starts");
         let mut sched = Sched::new(clock, events.handle());
         let (niri, scripted, backend) = Niri::new(fake);
@@ -529,7 +548,10 @@ impl<'a> Runtime<'a> {
             sched.schedule(event.after_ms, Action::Niri(event.event));
         }
         let sched = Rc::new(RefCell::new(sched));
-        let session = Session::new(program, out, Rc::clone(&sched))?;
+        crate::words::install(program);
+        let state = SessionState::new(Rc::clone(&sched));
+        state.install_zone();
+        let session = Session::with_evaluator(program, make(state))?;
         Ok(Runtime {
             program,
             session,

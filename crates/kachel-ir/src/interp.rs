@@ -310,8 +310,19 @@ pub struct SessionState {
 }
 
 impl SessionState {
-    fn new(sched: Rc<RefCell<Sched>>) -> SessionState {
+    pub(crate) fn new(sched: Rc<RefCell<Sched>>) -> SessionState {
         SessionState { signals: Signals::new(), made: Vec::new(), sched, owner: ROOT_OWNER, sources: Vec::new() }
+    }
+
+    /// Installs the time zone of the event loop on this thread (`kachel_rt::time`). Program code that runs on another thread
+    /// (the JIT) installs it there too.
+    pub fn install_zone(&self) {
+        kachel_rt::time::install_zone(self.sched.borrow().zone());
+    }
+
+    /// Sets the scope that owns the signals made now, and gives back the one it replaces (`run_thunk_in`).
+    pub fn replace_owner(&mut self, owner: usize) -> usize {
+        std::mem::replace(&mut self.owner, owner)
     }
 }
 
@@ -327,10 +338,6 @@ pub trait Evaluator: Host<Owned, Panic> {
     fn call_function(&mut self, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic>;
     /// Calls a closure value with `args`; `span` is where the caller calls it, for the stack of a panic.
     fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic>;
-    /// Calls the `each_output` callbacks for the outputs that appeared, and closes the surfaces of those that went.
-    fn check_outputs(&mut self);
-    /// The value of a niri source now (ADR 0027).
-    fn niri_value(&mut self, op: NiriOp) -> Owned;
 }
 
 /// The owner of the signals of `main` and of the handlers: the program itself, which lives until the run ends.
@@ -376,14 +383,6 @@ impl<'a> Evaluator for Machine<'a> {
     fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
         Machine::call_closure(self, f, args, span)
     }
-
-    fn check_outputs(&mut self) {
-        Machine::check_outputs(self)
-    }
-
-    fn niri_value(&mut self, op: NiriOp) -> Owned {
-        Machine::niri_value(self, op)
-    }
 }
 
 impl<'a> Host<Owned, Panic> for Machine<'a> {
@@ -421,20 +420,6 @@ pub struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    /// Sets the top-level lets, in initialisation order, on the event loop `sched`, with the interpreter.
-    pub(crate) fn new(program: &'a Program, out: &'a mut dyn Write, sched: Rc<RefCell<Sched>>) -> Result<Session<'a>, Panic> {
-        crate::words::install(program);
-        kachel_rt::time::install_zone(sched.borrow().zone());
-        let machine = Machine {
-            program,
-            out,
-            globals: vec![None; program.global_count],
-            stack: Vec::new(),
-            st: SessionState::new(sched),
-        };
-        Session::with_evaluator(program, Box::new(machine))
-    }
-
     /// A session whose top-level lets are set by `evaluator` (ADR 0049).
     pub fn with_evaluator(program: &'a Program, mut evaluator: Box<dyn Evaluator + 'a>) -> Result<Session<'a>, Panic> {
         evaluator.run_initializers()?;
@@ -495,7 +480,7 @@ impl<'a> Session<'a> {
 
     /// Calls the `each_output` callbacks for the outputs that appeared, and closes the surfaces of those that went (ADR 0030).
     pub(crate) fn check_outputs(&mut self) {
-        self.evaluator.check_outputs();
+        check_outputs(&mut *self.evaluator);
     }
 
     /// Writes the niri sources that are open again, after an event of the service changed its state (ADR 0027).
@@ -508,7 +493,7 @@ impl<'a> Session<'a> {
             .filter_map(|s| s.niri.map(|op| (s.cell, op)))
             .collect();
         for (cell, op) in cells {
-            let value = self.evaluator.niri_value(op);
+            let value = niri_value(self.evaluator.state(), self.program, op);
             self.evaluator.state().signals.write(cell, value);
         }
     }
@@ -715,6 +700,17 @@ fn into_panic(flow: Flow) -> Panic {
 }
 
 impl<'a> Machine<'a> {
+    /// The interpreter as the evaluator of a session with `state`, with program output going to `out`.
+    pub(crate) fn boxed(program: &'a Program, out: &'a mut dyn Write, st: SessionState) -> Box<dyn Evaluator + 'a> {
+        Box::new(Machine {
+            program,
+            out,
+            globals: vec![None; program.global_count],
+            stack: Vec::new(),
+            st,
+        })
+    }
+
     /// Calls a function. `call_span` is the call expression in the caller, or `None` when the
     /// runtime itself calls (the entry point and the initializers).
     fn call(&mut self, id: FnId, args: Vec<Owned>, call_span: Option<Span>) -> Result<Owned, Flow> {
@@ -1772,19 +1768,13 @@ impl<'a> Machine<'a> {
         Some(self.fail("E0510", &message, span))
     }
 
-    /// The value of a niri source now, from the service (ADR 0027).
-    fn niri_value(&mut self, op: NiriOp) -> Owned {
-        let program = self.program;
-        self.st.sched.borrow_mut().niri_value(program, op)
-    }
-
     /// A read of a niri source (ADR 0027): the cell of the source that the owner opened, which is opened now if it is not
     /// open yet. Its identity is the owner and the operation, and the service writes it when its state changes.
     fn niri_source(&mut self, op: NiriOp) -> Result<Owned, Flow> {
         let cell = match self.st.sources.iter().find(|s| s.owner == self.st.owner && s.niri == Some(op)) {
             Some(source) => source.cell,
             None => {
-                let owned = self.niri_value(op);
+                let owned = niri_value(&self.st, self.program, op);
                 let cell = self.st.signals.clone().cell(owned);
                 let name = format!("source niri.{}", niri_source_name(op));
                 self.st.sources.push(Source {
@@ -1858,57 +1848,8 @@ impl<'a> Machine<'a> {
                     span,
                     known: Vec::new(),
                 });
-                self.check_outputs();
+                check_outputs(self);
                 Ok(words::owned_unit())
-            }
-        }
-    }
-
-    /// Calls each `each_output` callback for the outputs it has not seen yet, as a handler, with the surfaces it opens in
-    /// the group of that output. The surfaces of an output that is gone are closed and the output is forgotten, so that it
-    /// is called again if it comes back. A callback that panics is reported and the others still run (ADR 0009, ADR 0030).
-    pub(crate) fn check_outputs(&mut self) {
-        let watchers = self.st.sched.borrow().surfaces.watchers.len();
-        for index in 0..watchers {
-            let names: Vec<String> = {
-                let mut sched = self.st.sched.borrow_mut();
-                sched.niri_start();
-                sched.niri.output_names()
-            };
-            let gone: Vec<String> = {
-                let sched = self.st.sched.borrow();
-                sched.surfaces.watchers[index]
-                    .known
-                    .iter()
-                    .filter(|name| !names.contains(name))
-                    .cloned()
-                    .collect()
-            };
-            for name in gone {
-                let mut sched = self.st.sched.borrow_mut();
-                sched.surfaces.watchers[index].known.retain(|known| *known != name);
-                sched.close_group(&name);
-            }
-            for name in names {
-                let (callback, span, fresh) = {
-                    let sched = self.st.sched.borrow();
-                    let watcher = &sched.surfaces.watchers[index];
-                    (watcher.callback.clone(), watcher.span, !watcher.known.contains(&name))
-                };
-                if !fresh {
-                    continue;
-                }
-                let Some(record) = self.st.sched.borrow().niri.output_record(&name) else {
-                    continue;
-                };
-                // The name is known before the callback runs, so that a call that reenters the check does not call it again.
-                self.st.sched.borrow_mut().surfaces.watchers[index].known.push(name.clone());
-                let saved = self.st.sched.borrow_mut().surfaces.group.replace(name.clone());
-                let result = self.call_closure(&callback, vec![record], span);
-                self.st.sched.borrow_mut().surfaces.group = saved;
-                if let Err(panic) = result {
-                    self.st.sched.borrow_mut().panics.push(panic);
-                }
             }
         }
     }
@@ -2082,3 +2023,57 @@ fn niri_source_name(op: NiriOp) -> &'static str {
 #[cfg(test)]
 #[path = "interp_words_tests.rs"]
 mod words_tests;
+
+/// Calls each `each_output` callback for the outputs it has not seen yet, as a handler, with the surfaces it opens in
+/// the group of that output. The surfaces of an output that is gone are closed and the output is forgotten, so that it
+/// is called again if it comes back. A callback that panics is reported and the others still run (ADR 0009, ADR 0030).
+pub(crate) fn check_outputs(eval: &mut dyn Evaluator) {
+    let watchers = eval.state().sched.borrow().surfaces.watchers.len();
+    for index in 0..watchers {
+        let names: Vec<String> = {
+            let mut sched = eval.state().sched.borrow_mut();
+            sched.niri_start();
+            sched.niri.output_names()
+        };
+        let gone: Vec<String> = {
+            let sched = eval.state().sched.borrow();
+            sched.surfaces.watchers[index]
+                .known
+                .iter()
+                .filter(|name| !names.contains(name))
+                .cloned()
+                .collect()
+        };
+        for name in gone {
+            let mut sched = eval.state().sched.borrow_mut();
+            sched.surfaces.watchers[index].known.retain(|known| *known != name);
+            sched.close_group(&name);
+        }
+        for name in names {
+            let (callback, span, fresh) = {
+                let sched = eval.state().sched.borrow();
+                let watcher = &sched.surfaces.watchers[index];
+                (watcher.callback.clone(), watcher.span, !watcher.known.contains(&name))
+            };
+            if !fresh {
+                continue;
+            }
+            let Some(record) = eval.state().sched.borrow().niri.output_record(&name) else {
+                continue;
+            };
+            // The name is known before the callback runs, so that a call that reenters the check does not call it again.
+            eval.state().sched.borrow_mut().surfaces.watchers[index].known.push(name.clone());
+            let saved = eval.state().sched.borrow_mut().surfaces.group.replace(name.clone());
+            let result = eval.call_closure(&callback, vec![record], span);
+            eval.state().sched.borrow_mut().surfaces.group = saved;
+            if let Err(panic) = result {
+                eval.state().sched.borrow_mut().panics.push(panic);
+            }
+        }
+    }
+}
+
+/// The value of a niri source now, from the service (ADR 0027).
+pub(crate) fn niri_value(st: &SessionState, program: &Program, op: NiriOp) -> Owned {
+    st.sched.borrow_mut().niri_value(program, op)
+}
