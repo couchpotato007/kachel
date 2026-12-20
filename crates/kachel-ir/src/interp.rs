@@ -796,6 +796,9 @@ impl<'a> Machine<'a> {
             ExprKind::Global(..) => self.eval_global(e),
             ExprKind::Function(id) => Ok(self.function_value(*id, &e.ty)),
             ExprKind::Lambda { .. } => self.eval_lambda(e, locals),
+            ExprKind::Instance(_) | ExprKind::LambdaInstance { .. } => {
+                unreachable!("the interpreter runs the typed IR, which has no instances (ADR 0044)")
+            }
             ExprKind::Builtin(b) => Ok(words::builtin_value(self.info_of(&e.ty), *b)),
             ExprKind::Tuple(..) => self.eval_tuple(e, locals),
             ExprKind::Record(..) => self.eval_record(e, locals),

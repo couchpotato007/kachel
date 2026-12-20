@@ -3,7 +3,8 @@
 //! the callee's type with the caller's substitution, so a variable that is missing from the signature could not be solved.
 
 use crate::interp::{callee_subst_in, concrete_in, CallFrame};
-use crate::{lower, Arm, Child, Expr, ExprKind, FnId, Function, Program, Stmt, StrPart};
+use crate::mono::{body_vars, children, ty_vars};
+use crate::{lower, Expr, ExprKind, FnId, Function, Program};
 use kachel_rt::subst::Subst;
 use kachel_sema::{analyze, Arg, Ty};
 use std::collections::BTreeSet;
@@ -54,115 +55,6 @@ fn compile(src: &str) -> Program {
     .expect("the program is read");
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
     lower(&analysis)
-}
-
-/// The variables of a type, row tails included.
-fn ty_vars(ty: &Ty, out: &mut BTreeSet<u32>) {
-    match ty {
-        Ty::Var(v) => {
-            out.insert(*v);
-        }
-        Ty::Fn(params, ret) => {
-            params.iter().for_each(|p| ty_vars(p, out));
-            ty_vars(ret, out);
-        }
-        Ty::Tuple(items) => items.iter().for_each(|t| ty_vars(t, out)),
-        Ty::Record(fields, tail) => {
-            fields.iter().for_each(|(_, t)| ty_vars(t, out));
-            out.extend(*tail);
-        }
-        Ty::Enum { args, .. } => args.iter().for_each(|t| ty_vars(t, out)),
-        Ty::Alias { args, ty, .. } => {
-            args.iter().for_each(|t| ty_vars(t, out));
-            ty_vars(ty, out);
-        }
-        Ty::Array(t) => ty_vars(t, out),
-        Ty::Map(k, v) => {
-            ty_vars(k, out);
-            ty_vars(v, out);
-        }
-        _ => {}
-    }
-}
-
-/// The expressions directly inside `e` (a lambda's body is reached through the program, not here).
-pub(crate) fn children(e: &Expr) -> Vec<&Expr> {
-    match &e.kind {
-        ExprKind::Str(parts) => parts
-            .iter()
-            .filter_map(|p| match p {
-                StrPart::Expr(x) => Some(x),
-                StrPart::Text(_) => None,
-            })
-            .collect(),
-        ExprKind::Call { callee, args, .. } => std::iter::once(&**callee).chain(args).collect(),
-        ExprKind::Native { args, .. } | ExprKind::Tuple(args) | ExprKind::Array(args) | ExprKind::Variant { args, .. } => {
-            args.iter().collect()
-        }
-        ExprKind::Index { base, index } => vec![&**base, &**index],
-        ExprKind::For { iter, body, .. } => vec![&**iter, &**body],
-        ExprKind::Record(fields) => fields.iter().map(|(_, x)| x).collect(),
-        ExprKind::RecordUpdate { base, fields } => std::iter::once(&**base).chain(fields.iter().map(|(_, x)| x)).collect(),
-        ExprKind::Field { base, .. } | ExprKind::TupleItem { base, .. } => vec![&**base],
-        ExprKind::Neg(x) | ExprKind::Not(x) => vec![&**x],
-        ExprKind::Binary { lhs, rhs, .. } => vec![&**lhs, &**rhs],
-        ExprKind::If { cond, then, els } => vec![&**cond, &**then, &**els],
-        ExprKind::While { cond, body } => vec![&**cond, &**body],
-        ExprKind::Block { stmts, tail } => {
-            let mut out: Vec<&Expr> = stmts.iter().flat_map(stmt_exprs).collect();
-            out.extend(tail.iter().map(|t| &**t));
-            out
-        }
-        ExprKind::Try { operand, .. } => vec![&**operand],
-        ExprKind::Assert { cond, .. } => vec![&**cond],
-        ExprKind::JsonDecode { arg, .. } => vec![&**arg],
-        ExprKind::Match { scrutinee, arms } => {
-            let mut out = vec![&**scrutinee];
-            for Arm { guard, body, .. } in arms {
-                out.extend(guard.iter());
-                out.push(body);
-            }
-            out
-        }
-        ExprKind::Element { props, children, .. } => {
-            let mut out: Vec<&Expr> = props.iter().map(|(_, x)| x).collect();
-            out.extend(children.iter().flat_map(child_exprs));
-            out
-        }
-        ExprKind::Children(children) => children.iter().flat_map(child_exprs).collect(),
-        ExprKind::NewState { value, .. } => vec![&**value],
-        ExprKind::NewDerived { thunk, .. } => vec![&**thunk],
-        _ => Vec::new(),
-    }
-}
-
-pub(crate) fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
-    match s {
-        Stmt::Let { value, .. } | Stmt::Assign { value, .. } | Stmt::WriteState { value, .. } | Stmt::Update { value, .. } => {
-            vec![value]
-        }
-        Stmt::Expr(e) | Stmt::Return(e) => vec![e],
-        Stmt::Break | Stmt::Continue => Vec::new(),
-    }
-}
-
-fn child_exprs(c: &Child) -> Vec<&Expr> {
-    match c {
-        Child::One(e) => vec![&**e],
-        Child::Select { select, branches } => std::iter::once(&**select).chain(branches).collect(),
-        Child::Each { items, key, body, .. } => vec![&**items, &**key, &**body],
-    }
-}
-
-/// Every variable of the body of `f`, and of the lambdas it creates (their bodies share the variables of `f`).
-fn body_vars(program: &Program, e: &Expr, out: &mut BTreeSet<u32>) {
-    ty_vars(&e.ty, out);
-    if let ExprKind::Lambda { func, .. } = &e.kind {
-        body_vars(program, &program.functions[*func].body, out);
-    }
-    for child in children(e) {
-        body_vars(program, child, out);
-    }
 }
 
 fn function_named<'a>(program: &'a Program, name: &str) -> &'a Function {

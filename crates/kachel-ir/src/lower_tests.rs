@@ -1,7 +1,7 @@
 //! Unit tests of the tail-position marking of the lowering (SPEC 7): every call of a Kachel function records whether it is
 //! in tail position. The calls are listed in source order (a call before the calls it contains), with their flags.
 
-use crate::verify_tests::children;
+use crate::mono::children;
 use crate::{lower, Expr, ExprKind, Program};
 use kachel_sema::{analyze, Arg};
 

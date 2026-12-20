@@ -5,6 +5,7 @@ mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
 mod lower;
+mod mono;
 mod niri;
 mod niri_socket;
 mod proc;
@@ -18,6 +19,8 @@ mod watch;
 mod leak_tests;
 #[cfg(test)]
 mod lower_tests;
+#[cfg(test)]
+mod mono_tests;
 #[cfg(test)]
 mod verify_tests;
 
@@ -36,6 +39,7 @@ pub use signature::{builtin_signature, native_type_args, runs_on_words};
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
+pub use mono::{monomorphize, Instance, MonoProgram};
 pub use watch::FileWatch;
 
 use kachel_diag::Span;
@@ -187,10 +191,19 @@ pub enum ExprKind {
     Local(usize),
     Global(usize),
     Function(FnId),
+    /// An instance of a function of a mono program (ADR 0044): the index into `MonoProgram::instances`. It replaces
+    /// `Function` in the bodies of a mono program, and is only found there.
+    Instance(usize),
     /// A lambda value: its function, and the slots of the creating frame whose values it captures
     /// (copied, in order, into its environment).
     Lambda {
         func: FnId,
+        captures: Vec<usize>,
+    },
+    /// A lambda of a mono program (ADR 0044): the instance that makes it, and the slots it captures. It replaces `Lambda`
+    /// in the bodies of a mono program, and is only found there.
+    LambdaInstance {
+        instance: usize,
         captures: Vec<usize>,
     },
     Builtin(Builtin),
