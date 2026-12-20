@@ -11,8 +11,9 @@ mod lower;
 mod runtime;
 
 use kachel_diag::Span;
-use kachel_ir::{FnId, MonoProgram, Panic};
-use kachel_rt::RtCtx;
+use kachel_ir::signal::Host;
+use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, SessionState, Ty};
+use lower::Entry;
 use runtime::{JitCtx, Tables};
 use cranelift_jit::JITModule;
 use std::cell::RefCell;
@@ -69,8 +70,8 @@ pub struct Compiled {
     global_base: Vec<usize>,
     /// The initializers that run, in order: (global index, the entry shim of the function that computes it).
     inits: Vec<(usize, *const u8)>,
-    /// The entry shim of each entry point, by function.
-    shims: HashMap<FnId, *const u8>,
+    /// The entry point of each entry given to `compile`, by function.
+    shims: HashMap<FnId, Entry>,
     /// The test-only fault switch of `KACHEL_JIT_FAULT=print_plus_one` (see `runtime::JitCtx::plus_one`), read at compile time.
     plus_one: bool,
     /// The words of the globals that hold reference-counted objects: the run releases them when it ends.
@@ -132,47 +133,59 @@ impl Compiled {
     fn run_here(&self, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
         kachel_ir::install_enum_defs(&self.enums);
         let mut globals = vec![0i64; self.global_words];
-        let tables = self.tables.borrow();
-        let mut ctx = JitCtx {
-            rt: RtCtx { call: Some(runtime::kachel_jit_call_hook), ..RtCtx::default() },
-            globals: globals.as_mut_ptr(),
-            out,
-            tables: &tables,
-            pending: None,
-            plus_one: self.plus_one,
-            depth: 0,
-        };
-        let ctx_ptr = &mut ctx as *mut JitCtx<'_> as *mut u8;
-        let globals_ptr = ctx.globals;
-        let outcome = (|| {
-            for (global, shim) in &self.inits {
-                // The shim stores the value's words where the global lives (`GlobalLayout`), even when it panics: the words
-                // of a panic are dummies, and a counted one is released at the end of the run.
-                // SAFETY: the global's words are inside the array, which outlives the run.
-                let at = unsafe { globals_ptr.add(self.global_base[*global]) };
-                call_shim(*shim, ctx_ptr, at);
-                if ctx.rt.panicking != 0 {
-                    return Err(ctx.take_panic());
-                }
-            }
-            let shim = *self.shims.get(&entry).expect("the entry was given to compile");
-            let mut out = [0i64; 4];
-            call_shim(shim, ctx_ptr, out.as_mut_ptr());
+        let globals_ptr = globals.as_mut_ptr();
+        let mut ctx = JitCtx::new(self.tables.as_ptr(), globals_ptr, out, self.plus_one, std::ptr::null_mut());
+        let outcome = self
+            .initialize(&mut ctx, globals_ptr)
+            .and_then(|()| self.call_entry(&mut ctx, self.entry(entry), &[]).map(|_| ()));
+        // The globals own their strings and function values, so the run releases them when it ends, however it ends.
+        self.release_globals(globals_ptr);
+        outcome
+    }
+
+    /// The entry point of `func`, one of the entries given to `compile`.
+    fn entry(&self, func: FnId) -> &Entry {
+        self.shims.get(&func).expect("the function was given to compile as an entry")
+    }
+
+    /// Runs the initializers in order, each into its global (a global whose initializer did not run holds 0). The first
+    /// panic ends them.
+    fn initialize(&self, ctx: &mut JitCtx<'_>, globals: *mut i64) -> Result<(), Panic> {
+        for (global, shim) in &self.inits {
+            // The shim stores the value's words where the global lives (`GlobalLayout`), even when it panics: the words
+            // of a panic are dummies, and a counted one is released when the globals are.
+            // SAFETY: the global's words are inside the globals array, which outlives the run.
+            let at = unsafe { globals.add(self.global_base[*global]) };
+            call_shim(*shim, ctx, std::ptr::null(), at.cast());
             if ctx.rt.panicking != 0 {
                 return Err(ctx.take_panic());
             }
-            Ok(())
-        })();
-        // The globals own their strings and function values, so the run releases them when it ends, however it ends (a
-        // global whose initializer did not run holds 0).
+        }
+        Ok(())
+    }
+
+    /// Calls the entry `entry` with the words of its arguments (borrowed), and gives back the words of its value.
+    fn call_entry(&self, ctx: &mut JitCtx<'_>, entry: &Entry, args: &[u64]) -> Result<Vec<u64>, Panic> {
+        debug_assert_eq!(args.len(), entry.arg_words, "the arguments are the words of the entry's parameters");
+        let mut out = vec![0u64; entry.ret_words];
+        call_shim(entry.shim, ctx, args.as_ptr(), out.as_mut_ptr());
+        if ctx.rt.panicking != 0 {
+            return Err(ctx.take_panic());
+        }
+        Ok(out)
+    }
+
+    /// Releases the counted words of the globals: they own their strings and function values (a counted word holds the one
+    /// reference the run or the session owns).
+    fn release_globals(&self, globals: *mut i64) {
         for &word in &self.counted_globals {
-            // SAFETY: as above; a counted word holds the one reference the run owns.
-            let value = unsafe { *globals_ptr.add(word) } as u64;
+            // SAFETY: as in `initialize`.
+            let value = unsafe { *globals.add(word) } as u64;
             if value != 0 {
+                // SAFETY: the word holds the reference that the run or the session owns.
                 unsafe { kachel_rt::release(value) };
             }
         }
-        outcome
     }
 }
 
@@ -203,13 +216,136 @@ fn on_program_stack<T: Send>(work: impl FnOnce() -> T) -> T {
     })
 }
 
-/// Calls the entry shim `shim` with the context. The shim stores the words of the function's value at `out`.
-fn call_shim(shim: *const u8, ctx: *mut u8, out: *mut i64) {
-    // SAFETY: `shim` is the address of a function the module compiled with this signature (see `lower::shim`), and `out`
-    // has room for the value's words.
-    let function: extern "C" fn(*mut u8, *mut i64) = unsafe { std::mem::transmute(shim) };
-    function(ctx, out)
+/// The address of the context as the code and the helpers see it (the first field of `JitCtx` is the `RtCtx`).
+fn ctx_ptr(ctx: &mut JitCtx<'_>) -> *mut u8 {
+    ctx as *mut JitCtx<'_> as *mut u8
 }
+
+/// Calls the entry shim `shim` with the context, the words of the arguments (`args`, borrowed) and the room `out` for the
+/// words of the value. The shim stores the value's words at `out`.
+fn call_shim(shim: *const u8, ctx: &mut JitCtx<'_>, args: *const u64, out: *mut u64) {
+    // SAFETY: `shim` is the address of a function the module compiled with this signature (see `lower::shim`); `args`
+    // has the words of its parameters, and `out` has room for the words of its value.
+    let function: extern "C" fn(*mut u8, *const u64, *mut u64) = unsafe { std::mem::transmute(shim) };
+    function(ctx_ptr(ctx), args, out)
+}
+
+/// The words of the arguments, in order (borrowed: the callee retains the counted ones it takes).
+fn words_of(args: &[Owned]) -> Vec<u64> {
+    args.iter().flat_map(|arg| arg.words().iter().copied()).collect()
+}
+
+/// Calls the closure object `closure` through its adapter (ADR 0044, Part B) with the words of its arguments (borrowed),
+/// and gives back the `ret_words` words of its value. A panic of the closure is pending in the context.
+fn call_adapter(ctx: &mut JitCtx<'_>, closure: u64, args: &[u64], ret_words: usize) -> Result<Vec<u64>, Panic> {
+    // SAFETY: the instance word of a closure object of compiled code is the address of its adapter (`kachel_jit_closure_new`),
+    // which has this signature (`lower::adapter`).
+    let adapter: extern "C" fn(*mut u8, u64, *const u64, *mut u64) -> u32 =
+        unsafe { std::mem::transmute(kachel_rt::closure_instance(closure) as *const u8) };
+    let mut out = vec![0u64; ret_words];
+    adapter(ctx_ptr(ctx), closure, args.as_ptr(), out.as_mut_ptr());
+    if ctx.rt.panicking != 0 {
+        return Err(ctx.take_panic());
+    }
+    Ok(out)
+}
+
+/// The JIT as the evaluator of a session (ADR 0049). It holds the compiled program and what its runs keep between calls:
+/// the globals, the context that the code is given (one for the whole session), and the state of the session.
+pub struct JitEvaluator<'a> {
+    compiled: Compiled,
+    /// The state of the session. Boxed: the context points to it, and the box keeps it in place when the evaluator moves.
+    state: Box<SessionState>,
+    /// The values of the top-level lets, as the words of the globals (`lower::GlobalLayout`).
+    globals: Box<[i64]>,
+    /// The context of the session. Boxed for the same reason as `state`.
+    ctx: Box<JitCtx<'a>>,
+}
+
+impl<'a> JitEvaluator<'a> {
+    /// The evaluator of a session with `state` that runs `compiled`, with the program output going to `out`. The enums of
+    /// the program are installed on this thread, where the session runs. Nothing runs here: the session sets the top-level
+    /// lets (`Evaluator::run_initializers`).
+    pub fn new(compiled: Compiled, out: &'a mut dyn Write, state: SessionState) -> JitEvaluator<'a> {
+        kachel_ir::install_enum_defs(&compiled.enums);
+        let mut state = Box::new(state);
+        let mut globals = vec![0i64; compiled.global_words].into_boxed_slice();
+        let ctx = Box::new(JitCtx::new(
+            compiled.tables.as_ptr(),
+            globals.as_mut_ptr(),
+            out,
+            compiled.plus_one,
+            &mut *state,
+        ));
+        JitEvaluator { compiled, state, globals, ctx }
+    }
+
+    /// Runs `work` with the compiled program, the context and the globals. The code runs on the calling thread: the
+    /// runtime keeps its live-object count and its enum layouts per thread (`kachel_rt`), so the objects a session makes
+    /// must be freed on the thread that made them. That thread is the one that made the evaluator.
+    fn with_code<T>(&mut self, work: impl FnOnce(&Compiled, &mut JitCtx<'a>, *mut i64) -> T) -> T {
+        let JitEvaluator { compiled, globals, ctx, .. } = self;
+        work(compiled, ctx, globals.as_mut_ptr())
+    }
+}
+
+impl<'a> Evaluator for JitEvaluator<'a> {
+    fn state(&self) -> &SessionState {
+        &self.state
+    }
+
+    fn state_mut(&mut self) -> &mut SessionState {
+        &mut self.state
+    }
+
+    fn run_initializers(&mut self) -> Result<(), Panic> {
+        self.with_code(|compiled, ctx, globals| compiled.initialize(ctx, globals))
+    }
+
+    fn call_function(&mut self, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic> {
+        let entry = self.compiled.entry(func).clone();
+        let words = words_of(&args);
+        let result = self.with_code(|compiled, ctx, _| compiled.call_entry(ctx, &entry, &words))?;
+        Ok(Owned::new(result, kachel_rt::type_info(&entry.ret)))
+    }
+
+    fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, _span: Span) -> Result<Owned, Panic> {
+        // The closure is called where the caller is not in the program (the UI, a binding), so a panic gets no frame of
+        // the caller: the stack starts in the closure, as it does on the interpreter.
+        let closure = f.words()[0];
+        let ret = match f.info().ty() {
+            Ty::Fn(_, ret) => (**ret).clone(),
+            other => unreachable!("a closure value has a function type, not {other}"),
+        };
+        let words = words_of(&args);
+        let ret_words = lower::word_count(&ret);
+        let result = self.with_code(|_, ctx, _| call_adapter(ctx, closure, &words, ret_words))?;
+        Ok(Owned::new(result, kachel_rt::type_info(&ret)))
+    }
+}
+
+impl Host<Owned, Panic> for JitEvaluator<'_> {
+    fn run_thunk(&mut self, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
+        self.call_closure(thunk, Vec::new(), span)
+    }
+
+    fn run_thunk_in(&mut self, owner: usize, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
+        let saved = self.state.replace_owner(owner);
+        let result = self.run_thunk(thunk, span);
+        self.state.replace_owner(saved);
+        result
+    }
+}
+
+impl Drop for JitEvaluator<'_> {
+    fn drop(&mut self) {
+        // The globals own their counted words: the session releases them when it ends, as a run does.
+        self.with_code(|compiled, _, globals| compiled.release_globals(globals));
+    }
+}
+
+#[cfg(test)]
+mod session_tests;
 
 #[cfg(test)]
 mod source_tests;
@@ -1158,22 +1294,12 @@ mod tests {
         let mono = kachel_ir::monomorphize(&program, &[]);
         let compiled = Compiled::compile(&mono).expect("the program compiles");
         let shim = compiled.inits[0].1;
-        let tables = compiled.tables.borrow();
         let mut globals = vec![0i64; compiled.global_words];
         let mut out = Vec::new();
-        let mut ctx = JitCtx {
-            rt: RtCtx { call: Some(runtime::kachel_jit_call_hook), ..RtCtx::default() },
-            globals: globals.as_mut_ptr(),
-            out: &mut out,
-            tables: &tables,
-            pending: None,
-            plus_one: false,
-            depth: 0,
-        };
-        let ctx_ptr = &mut ctx as *mut JitCtx<'_> as *mut u8;
-        let mut value = [0i64; 4];
-        call_shim(shim, ctx_ptr, value.as_mut_ptr());
-        let closure = value[0] as u64;
+        let mut ctx = JitCtx::new(compiled.tables.as_ptr(), globals.as_mut_ptr(), &mut out, false, std::ptr::null_mut());
+        let mut value = [0u64; 4];
+        call_shim(shim, &mut ctx, std::ptr::null(), value.as_mut_ptr());
+        let closure = value[0];
         let int = kachel_rt::type_info(&Ty::Int);
         let sig = [int, int, int];
         let mut ret = [0u64];
@@ -1625,22 +1751,12 @@ mod tests {
         let mono = kachel_ir::monomorphize(&program, &[]);
         let compiled = Compiled::compile(&mono).expect("the program compiles");
         let shim = compiled.inits[0].1;
-        let tables = compiled.tables.borrow();
         let mut globals = vec![0i64; compiled.global_words];
         let mut out = Vec::new();
-        let mut ctx = JitCtx {
-            rt: RtCtx { call: Some(runtime::kachel_jit_call_hook), ..RtCtx::default() },
-            globals: globals.as_mut_ptr(),
-            out: &mut out,
-            tables: &tables,
-            pending: None,
-            plus_one: false,
-            depth: 0,
-        };
-        let ctx_ptr = &mut ctx as *mut JitCtx<'_> as *mut u8;
-        let mut value = [0i64; 4];
-        call_shim(shim, ctx_ptr, value.as_mut_ptr());
-        let closure = value[0] as u64;
+        let mut ctx = JitCtx::new(compiled.tables.as_ptr(), globals.as_mut_ptr(), &mut out, false, std::ptr::null_mut());
+        let mut value = [0u64; 4];
+        call_shim(shim, &mut ctx, std::ptr::null(), value.as_mut_ptr());
+        let closure = value[0];
         let parts = vec![
             (Ty::Int, vec![false]),
             (Ty::Str, vec![true]),
@@ -1670,7 +1786,6 @@ mod tests {
             kachel_rt::release(value[0] as u64);
         }
         drop(ctx);
-        drop(tables);
         drop(compiled);
         assert_eq!(kachel_rt::live_objects(), caller_start, "the call leaves objects alive");
     }

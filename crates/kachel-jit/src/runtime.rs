@@ -6,7 +6,7 @@
 //! interpreter builds it (`kachel_ir::Panic`).
 
 use kachel_diag::Span;
-use kachel_ir::{Frame, Panic};
+use kachel_ir::{Frame, Panic, SessionState};
 use kachel_rt::{value_ops, Owned, RtCtx, Step, TypeInfo};
 
 use std::io::Write;
@@ -92,7 +92,9 @@ pub(crate) struct JitCtx<'a> {
     /// The values of the top-level lets, one `i64` each (a `bool` is 0 or 1).
     pub globals: *mut i64,
     pub out: &'a mut dyn Write,
-    pub tables: &'a Tables,
+    /// The tables of the program. They live as long as the compiled program that owns them (`Compiled`), which outlives
+    /// the context; a pointer, so that a context can live in the same struct as the program (`JitEvaluator`).
+    pub tables: *const Tables,
     /// The panic that is pending while `panicking` is set.
     pub pending: Option<Panic>,
     /// The test-only fault switch (`KACHEL_JIT_FAULT=print_plus_one`, read once by `Compiled::compile`): `print` of an int
@@ -102,9 +104,39 @@ pub(crate) struct JitCtx<'a> {
     /// The number of non-tail calls that are active (the frames of the stack, less the one of the function that runs).
     /// Each non-tail call site adds one before the call and removes it after (ADR 0035, point 7). Starts at 0 per run.
     pub depth: i64,
+    /// The state of the session the code runs in (ADR 0049), which the helpers reach (signals, clock, sources). Null when
+    /// the code runs without a session (`Compiled::run`).
+    pub state: *mut SessionState,
 }
 
-impl JitCtx<'_> {
+impl<'a> JitCtx<'a> {
+    /// A context with no panic pending and no call active.
+    pub(crate) fn new(
+        tables: *const Tables,
+        globals: *mut i64,
+        out: &'a mut dyn Write,
+        plus_one: bool,
+        state: *mut SessionState,
+    ) -> JitCtx<'a> {
+        JitCtx {
+            rt: RtCtx { call: Some(kachel_jit_call_hook), ..RtCtx::default() },
+            globals,
+            out,
+            tables,
+            pending: None,
+            plus_one,
+            depth: 0,
+            state,
+        }
+    }
+
+    /// The tables of the program (see the field `tables`).
+    pub fn tables<'t>(&self) -> &'t Tables {
+        // SAFETY: the tables are owned by the compiled program that the context was made with, which outlives the context
+        // (`JitEvaluator` and `Compiled::run` keep both), and nothing takes them mutably while a run uses them.
+        unsafe { &*self.tables }
+    }
+
     /// The pending panic. Only called when the flag is set, which a panic site does after it records the panic.
     pub fn take_panic(&mut self) -> Panic {
         self.rt.panicking = 0;
@@ -116,7 +148,8 @@ impl JitCtx<'_> {
 /// the helpers only run during that run.
 ///
 /// # Safety
-/// `ctx` must point to a live `JitCtx` created by `Compiled::run`, which is the only caller of compiled code.
+/// `ctx` must point to a live `JitCtx` created by `Compiled::run` or by `JitEvaluator`, which are the only callers of
+/// compiled code.
 unsafe fn context<'c>(ctx: *mut u8) -> &'c mut JitCtx<'static> {
     unsafe { &mut *(ctx as *mut JitCtx<'static>) }
 }
@@ -125,7 +158,7 @@ unsafe fn context<'c>(ctx: *mut u8) -> &'c mut JitCtx<'static> {
 pub(crate) extern "C" fn kachel_jit_panic(ctx: *mut u8, site: u32) {
     // SAFETY: called by compiled code with the context of the running `Compiled::run`.
     let ctx = unsafe { context(ctx) };
-    let message = ctx.tables.sites[site as usize].message.clone();
+    let message = ctx.tables().sites[site as usize].message.clone();
     record_panic(ctx, site, message);
 }
 
@@ -140,7 +173,7 @@ pub(crate) extern "C" fn kachel_jit_panic_text(ctx: *mut u8, site: u32, text: u6
 
 /// Makes the pending panic of site `site` with `message` at the site's span, and raises the flag.
 fn record_panic(ctx: &mut JitCtx<'_>, site: u32, message: String) {
-    let site = &ctx.tables.sites[site as usize];
+    let site = &ctx.tables().sites[site as usize];
     let span = site.span;
     ctx.pending = Some(Panic {
         code: site.code,
@@ -161,7 +194,7 @@ fn record_panic(ctx: &mut JitCtx<'_>, site: u32, message: String) {
 pub(crate) extern "C" fn kachel_jit_native_panic(ctx: *mut u8, site: u32) {
     // SAFETY: as in `kachel_jit_panic`.
     let ctx = unsafe { context(ctx) };
-    let site = &ctx.tables.sites[site as usize];
+    let site = &ctx.tables().sites[site as usize];
     let span = site.span;
     if let Some(panic) = ctx.pending.as_mut() {
         // A closure that the native called panicked: its panic, with its own stack, stays the pending one, and this call
@@ -193,7 +226,7 @@ pub(crate) extern "C" fn kachel_jit_native_panic(ctx: *mut u8, site: u32) {
 pub(crate) extern "C" fn kachel_jit_push_frame(ctx: *mut u8, frame: u32) {
     // SAFETY: as in `kachel_jit_panic`.
     let ctx = unsafe { context(ctx) };
-    let site = &ctx.tables.frames[frame as usize];
+    let site = &ctx.tables().frames[frame as usize];
     let panic = ctx.pending.as_mut().expect("a frame is pushed while a panic is pending");
     // A panic that came from an intrinsic (a frame without a file: a built-in or a native called as a value) is reported
     // at this call, whichever call it is: as the interpreter reports it (`Machine::invoke`).
@@ -289,7 +322,7 @@ unsafe fn words_of<'a>(words: *const u64, n: usize) -> &'a [u64] {
 pub(crate) extern "C" fn kachel_jit_boxed_new(ctx: *mut u8, site: u32, words: *const u64) -> u64 {
     // SAFETY: as in `kachel_jit_panic`.
     let ctx = unsafe { context(ctx) };
-    let parts = ctx.tables.boxes[site as usize].clone();
+    let parts = ctx.tables().boxes[site as usize].clone();
     let count: usize = parts.iter().map(|part| part.1.len()).sum();
     // SAFETY: the code stored the site's words in a stack slot for this call.
     let words = unsafe { words_of(words, count) };
@@ -302,7 +335,7 @@ pub(crate) extern "C" fn kachel_jit_boxed_new(ctx: *mut u8, site: u32, words: *c
 pub(crate) extern "C" fn kachel_jit_closure_new(ctx: *mut u8, site: u32, env: *const u64, entry: *const u8, adapter: *const u8) -> u64 {
     // SAFETY: as in `kachel_jit_panic`.
     let ctx = unsafe { context(ctx) };
-    let site = &ctx.tables.closures[site as usize];
+    let site = &ctx.tables().closures[site as usize];
     let count: usize = site.env.iter().map(|part| part.1.len()).sum();
     // SAFETY: the code stored the environment's words in a stack slot that lives for this call.
     let words = unsafe { words_of(env, count) };
@@ -358,7 +391,7 @@ pub(crate) extern "C" fn kachel_jit_order(info: *const TypeInfo, a: u64, b: u64)
 pub(crate) extern "C" fn kachel_jit_variant_new(ctx: *mut u8, site: u32, words: *const u64) -> u64 {
     // SAFETY: as in `kachel_jit_panic`.
     let ctx = unsafe { context(ctx) };
-    let (tag, parts) = ctx.tables.variants[site as usize].clone();
+    let (tag, parts) = ctx.tables().variants[site as usize].clone();
     let count: usize = parts.iter().map(|part| part.1.len()).sum();
     // SAFETY: the code stored the site's words in a stack slot for this call.
     let words = unsafe { words_of(words, count) };
@@ -442,7 +475,7 @@ pub(crate) extern "C" fn kachel_jit_index_panic(ctx: *mut u8, index: i64, len: i
 pub(crate) extern "C" fn kachel_jit_update(ctx: *mut u8, site: u32, root: *mut u64, indexes: *const i64, value: *const u64) -> i32 {
     // SAFETY: as in `kachel_jit_panic`. The tables outlive the run, so the reference is taken apart from the context.
     let ctx = unsafe { context(ctx) };
-    let tables: &Tables = ctx.tables;
+    let tables: &Tables = ctx.tables();
     let site = &tables.updates[site as usize];
     let root_words = unsafe { words_of(root, site.root.layout().words()) }.to_vec();
     let value_words = unsafe { words_of(value, site.value.layout().words()) }.to_vec();

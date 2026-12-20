@@ -36,13 +36,23 @@ use std::collections::HashMap;
 use std::mem::offset_of;
 use std::rc::Rc;
 
+/// An entry point the code can be called at from Rust (ADR 0049): its shim, the number of words of its arguments and of
+/// its result, and its result type (the type of the value a call gives back).
+#[derive(Clone)]
+pub(crate) struct Entry {
+    pub shim: *const u8,
+    pub arg_words: usize,
+    pub ret_words: usize,
+    pub ret: Ty,
+}
+
 /// What lowering produces: the module that owns the code, the tables of the panic sites, and the addresses of the shims.
 pub(crate) struct Product {
     pub module: JITModule,
     /// The initializers that run, in order: (global index, the shim of the function that computes it).
     pub inits: Vec<(usize, *const u8)>,
-    /// The shim of each entry point (initializers and given entries).
-    pub shims: HashMap<FnId, *const u8>,
+    /// The entry point of each given entry, by the function of the program (the initializers are not in it).
+    pub shims: HashMap<FnId, Entry>,
     /// The Kachel name and the Cranelift IR text of each compiled function, in the order they were compiled (shims excluded).
     pub clif: Vec<(String, String)>,
     /// The functions and lambdas compiled here (not the cached ones).
@@ -243,7 +253,7 @@ impl<'p> Unit<'p> {
     fn lower_roots(
         &mut self,
         roots: &[FnId],
-    ) -> Result<(Vec<(usize, *const u8)>, HashMap<FnId, *const u8>, Vec<(u64, CachedFn)>), JitError> {
+    ) -> Result<(Vec<(usize, *const u8)>, HashMap<FnId, Entry>, Vec<(u64, CachedFn)>), JitError> {
         for &root in roots {
             self.declare_root(root)?;
         }
@@ -263,11 +273,17 @@ impl<'p> Unit<'p> {
             .iter()
             .map(|(g, f)| (*g, self.module.get_finalized_function(shim_ids[f])))
             .collect();
-        let shims = mono
-            .entries
-            .iter()
-            .map(|(f, i)| (*f, self.module.get_finalized_function(shim_ids[i])))
-            .collect();
+        let mut shims = HashMap::new();
+        for (f, i) in &mono.entries {
+            let function = &mono.instances[*i].func;
+            let (file, span) = (&function.file, &function.body.span);
+            let (params, _) = fn_type(&function.ty, file, span)?;
+            let arg_words = params.iter().map(|param| leaves(param, file, span).map(|l| l.len())).sum::<Result<usize, JitError>>()?;
+            let ret = function.body.ty.clone();
+            let ret_words = leaves(&ret, file, span)?.len();
+            let shim = self.module.get_finalized_function(shim_ids[i]);
+            shims.insert(*f, Entry { shim, arg_words, ret_words, ret });
+        }
         let compiled = self
             .compiled
             .iter()
@@ -357,14 +373,15 @@ impl<'p> Unit<'p> {
         id
     }
 
-    /// Declares an entry point: a function without parameters, as an initializer or an entry is.
+    /// Declares an entry point: an initializer, or a given entry (whose parameters are its function type's).
     fn declare_root(&mut self, fid: FnId) -> Result<(), JitError> {
         if self.funcs.contains_key(&fid) {
             return Ok(());
         }
         let function = &self.mono.instances[fid].func;
+        let (params, _) = fn_type(&function.ty, &function.file, &function.body.span)?;
         let ret = function.body.ty.clone();
-        self.callee(fid, &[], &ret, &function.file, &function.body.span)?;
+        self.callee(fid, &params, &ret, &function.file, &function.body.span)?;
         Ok(())
     }
 
@@ -695,22 +712,26 @@ impl<'p> Unit<'p> {
         self.closure_code(key, ClosureJob::Builtin(builtin, ty.clone()), &name, &params, &ret, "", span)
     }
 
-    /// The shim of entry `fid`: a function with the SystemV calling convention `(ctx, out)` that calls `fid` with the
-    /// context and stores the words of its value at `out` (the caller's room; an entry's value is at most four words,
-    /// since a larger one is boxed). Rust calls only shims, because it cannot call `tail` functions.
+    /// The shim of entry `fid`: a function with the SystemV calling convention `(ctx, args, out)` that calls `fid` with the
+    /// context and the words of its arguments at `args` (borrowed: the shim retains the counted ones, as the entry takes
+    /// them), and stores the words of its value at `out` (the caller's room, `Entry::ret_words`). Rust calls only shims,
+    /// because it cannot call `tail` functions.
     fn shim(&mut self, fid: FnId) -> Result<FuncId, JitError> {
         let mono = self.mono;
         let function = &mono.instances[fid].func;
         let ret = function.body.ty.clone();
-        let callee = self.callee(fid, &[], &ret, &function.file, &function.body.span)?;
+        let (params, _) = fn_type(&function.ty, &function.file, &function.body.span)?;
+        let callee = self.callee(fid, &params, &ret, &function.file, &function.body.span)?;
         let mut signature = self.module.make_signature();
-        signature.params.push(AbiParam::new(self.ptr));
-        signature.params.push(AbiParam::new(self.ptr));
+        for _ in 0..3 {
+            signature.params.push(AbiParam::new(self.ptr));
+        }
         let name = format!("kachel_shim_{fid}");
         let id = self
             .module
             .declare_function(&name, Linkage::Local, &signature)
             .unwrap_or_else(|e| panic!("the JIT cannot declare {name}: {e}"));
+        let retain = self.helper("kachel_jit_retain", &[types::I64], None);
         let mut cl = self.module.make_context();
         cl.func.signature = signature;
         let mut builder_ctx = FunctionBuilderContext::new();
@@ -719,17 +740,33 @@ impl<'p> Unit<'p> {
             let entry = b.create_block();
             b.append_block_params_for_function_params(entry);
             b.switch_to_block(entry);
-            let params = b.block_params(entry).to_vec();
-            let (ctx, out) = (params[0], params[1]);
+            let inputs = b.block_params(entry).to_vec();
+            let (ctx, args, out) = (inputs[0], inputs[1], inputs[2]);
+            // The entry takes the counted arguments as its own references, so the shim retains them (as the closure
+            // adapter does): the caller keeps the references it gave.
+            let retain_ref = self.module.declare_func_in_func(retain, b.func);
+            let flags = MemFlagsData::trusted();
+            let mut call_args = vec![ctx];
+            let mut word: usize = 0;
+            for param in &params {
+                for leaf in leaves(param, &function.file, &function.body.span)? {
+                    let raw = b.ins().load(types::I64, flags, args, (8 * word) as i32);
+                    word += 1;
+                    if leaf.counted {
+                        b.ins().call(retain_ref, &[raw]);
+                    }
+                    call_args.push(from_word(&mut b, raw, leaf.t));
+                }
+            }
             let inst = match &callee {
                 Callee::Local(id) => {
                     let func_ref = self.module.declare_func_in_func(*id, b.func);
-                    b.ins().call(func_ref, &[ctx])
+                    b.ins().call(func_ref, &call_args)
                 }
                 Callee::Cached(code) => {
                     let sig = b.import_signature(code.signature.clone());
                     let addr = b.ins().iconst(self.ptr, code.addr as i64);
-                    b.ins().call_indirect(sig, addr, &[ctx])
+                    b.ins().call_indirect(sig, addr, &call_args)
                 }
             };
             let results = b.inst_results(inst).to_vec();
@@ -748,6 +785,13 @@ impl<'p> Unit<'p> {
         self.module.clear_context(&mut cl);
         Ok(id)
     }
+}
+
+/// The number of machine words of a value of type `ty` (`leaves`), for a type that compiled code has: the compiler refused
+/// the others before anything ran.
+pub(crate) fn word_count(ty: &Ty) -> usize {
+    let span = kachel_diag::span_of("", 0..0);
+    leaves(ty, "", &span).map(|leaves| leaves.len()).unwrap_or_else(|_| panic!("the JIT has no layout for {ty}"))
 }
 
 /// The machine words of a value of type `ty`, in the layout of ADR 0036 (`kachel_rt::Layout`): an int, float, bool,
