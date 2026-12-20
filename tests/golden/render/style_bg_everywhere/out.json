@@ -85,6 +85,18 @@
                     0.0
                   ],
                   "background": "#22c55eff",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#ffffffff",
+                  "radius": 0.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
                   "grow": 0.0,
                   "shrink": 1.0,
                   "color": "#ffffffff"
@@ -117,6 +129,18 @@
               ],
               "gap": 0.0,
               "background": "#3b82f6ff",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#00000000",
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
               "grow": 0.0,
               "shrink": 1.0,
               "direction": "row",
@@ -179,6 +203,18 @@
                     0.0
                   ],
                   "background": "#0f172aff",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#ffffffff",
+                  "radius": 0.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
                   "grow": 0.0,
                   "shrink": 1.0,
                   "color": "#ffffffff"
@@ -211,6 +247,18 @@
               ],
               "gap": 0.0,
               "background": "#f59e0bff",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#00000000",
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
               "grow": 0.0,
               "shrink": 1.0,
               "direction": "column",
@@ -245,6 +293,18 @@
           ],
           "gap": 0.0,
           "background": "#ef4444ff",
+          "border": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "border_color": "#00000000",
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "inherited": [],
           "grow": 0.0,
           "shrink": 1.0,
           "direction": "column",

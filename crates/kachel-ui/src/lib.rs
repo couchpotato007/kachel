@@ -88,6 +88,8 @@ pub struct Node {
     pub deps: Vec<(Rc<str>, Vec<String>)>,
     pub children: Vec<Node>,
     pub bounds: Bounds,
+    /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an error).
+    pub(crate) folded: Option<style::Folded>,
 }
 
 /// The text and size of an error node (ADR 0023): the component and the code, in white on a red background.
@@ -198,6 +200,7 @@ fn align_prop(props: &[(Rc<str>, Owned)], label: &str) -> Align {
 /// surface in each dimension where it does not set its own size. A `Text` is measured first and has that size as its
 /// leaf size, unless it sets one.
 pub fn layout(root: &mut Node, width: f32, height: f32, fs: &mut FontSystem) {
+    resolve(root, style::Inherit::default());
     let mut tree: TaffyTree<()> = TaffyTree::new();
     let top = add(root, &mut tree, fs, (width, height), true);
     let surface = tree
@@ -229,7 +232,30 @@ fn dimension(size: Option<f32>, fill: Option<f32>, content: Option<f32>) -> Dime
 
 /// The computed values of a built-in node (ADR 0033): none for a component or an error node.
 fn computed(node: &Node) -> Computed {
-    style::of(node).map_or(style::NONE, |folded| folded.computed)
+    node.folded.as_ref().map_or(style::NONE, |folded| folded.computed)
+}
+
+/// Folds the style of every node top-down (ADR 0033, point 8): a built-in element takes the values its parent passes on,
+/// and a component passes the values of its parent on to its element.
+fn resolve(node: &mut Node, parent: style::Inherit) {
+    if matches!(node.kind, Kind::Component { .. } | Kind::Error { .. }) {
+        node.folded = None;
+        for child in &mut node.children {
+            resolve(child, parent);
+        }
+        return;
+    }
+    let folded = style::of(node, parent).expect("a built-in element has a style");
+    let inherit = folded.inherit;
+    node.folded = Some(folded);
+    for child in &mut node.children {
+        resolve(child, inherit);
+    }
+}
+
+/// The taffy border of the computed border widths `[top, right, bottom, left]`.
+fn border_rect(b: [f32; 4]) -> taffy::Rect<LengthPercentage> {
+    taffy::Rect { top: length(b[0]), right: length(b[1]), bottom: length(b[2]), left: length(b[3]) }
 }
 
 /// The taffy margin of the computed margin, as `[top, right, bottom, left]`.
@@ -237,9 +263,12 @@ fn margin_rect(m: [f32; 4]) -> taffy::Rect<LengthPercentageAuto> {
     taffy::Rect { top: length(m[0]), right: length(m[1]), bottom: length(m[2]), left: length(m[3]) }
 }
 
-/// The size of a content box with the computed padding around it.
+/// The size of a content box with the computed padding and border around it.
 fn padded(content: (f32, f32), c: &Computed) -> (f32, f32) {
-    (content.0 + c.padding[1] + c.padding[3], content.1 + c.padding[0] + c.padding[2])
+    (
+        content.0 + c.padding[1] + c.padding[3] + c.border[1] + c.border[3],
+        content.1 + c.padding[0] + c.padding[2] + c.border[0] + c.border[2],
+    )
 }
 
 /// The minimum and maximum sizes of the computed values, as taffy's `min_size` and `max_size` (automatic where unset).
@@ -265,6 +294,7 @@ fn leaf_style(c: &Computed, root: bool, surface: (f32, f32), content: (f32, f32)
         min_size,
         max_size,
         margin: margin_rect(c.margin),
+        border: border_rect(c.border),
         flex_grow: c.grow,
         flex_shrink: c.shrink,
         ..Default::default()
@@ -276,14 +306,14 @@ fn leaf_style(c: &Computed, root: bool, surface: (f32, f32), content: (f32, f32)
 fn add(node: &Node, tree: &mut TaffyTree<()>, fs: &mut FontSystem, surface: (f32, f32), root: bool) -> NodeId {
     match &node.kind {
         Kind::Component { .. } => add(&node.children[0], tree, fs, surface, root),
-        Kind::Text { text, size, .. } => {
+        Kind::Text { text, .. } => {
             let c = computed(node);
-            let content = padded(text_size(fs, text, *size, 400), &c);
+            let content = padded(text_size(fs, text, c.text_size, c.font_weight), &c);
             tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
         }
-        Kind::Button { text, size, .. } => {
+        Kind::Button { text, .. } => {
             let c = computed(node);
-            let content = padded(text_size(fs, text, *size, 400), &c);
+            let content = padded(text_size(fs, text, c.text_size, c.font_weight), &c);
             tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
         }
         Kind::Error { component, code, .. } => {
@@ -349,6 +379,7 @@ fn container(c: &Computed, direction: FlexDirection, root: bool, surface: (f32, 
             left: length(pad[3]),
         },
         margin: margin_rect(c.margin),
+        border: border_rect(c.border),
         size: Size {
             width: dimension(c.width, root.then_some(surface.0), None),
             height: dimension(c.height, root.then_some(surface.1), None),
@@ -386,52 +417,73 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32)) 
     }
 }
 
-/// Paints the tree in order (SPEC 10.5): every built-in element first fills its computed background (`bg`), a text draws
-/// its line at its bounds, a button centres its label, and an error node shows its line on the red background.
+/// Paints the tree in order (SPEC 10.5): every built-in element fills its computed background (`bg`) and draws its border,
+/// with corners of its radius. A text draws its line at its bounds in its font size and weight, a button centres its label,
+/// and an error node shows its line on the red background. The opacity of an element multiplies the alpha of everything it
+/// paints and of its children (ADR 0033).
 pub fn paint(node: &Node, painter: &mut Painter) {
+    paint_at(node, painter, 1.0);
+}
+
+/// `paint` with the product of the opacities of the ancestors (`opacity`), the node's own included once it is applied.
+fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
+    let c = computed(node);
+    let opacity = opacity * c.opacity;
     let b = node.bounds;
     match &node.kind {
-        Kind::Text { text, size, .. } => {
-            fill_background(node, painter, 0.0);
-            painter.text(text, b.x, b.y, *size, 400, computed(node).color)
+        Kind::Text { text, .. } => {
+            paint_box(node, painter, &c, opacity);
+            painter.text(text, b.x, b.y, c.text_size, c.font_weight, scaled(c.color, opacity));
         }
-        Kind::Box { radius, .. } => fill_background(node, painter, *radius),
-        Kind::Row { .. } | Kind::Column { .. } => fill_background(node, painter, 0.0),
-        Kind::Button { text, active, active_background, radius, size, .. } => {
+        Kind::Box { .. } | Kind::Row { .. } | Kind::Column { .. } => paint_box(node, painter, &c, opacity),
+        Kind::Button { text, active, active_background, .. } => {
             // A `bg` utility replaces the active background too, until modifiers come (M4-08).
-            let folded = style::of(node).expect("a button has a style");
-            let fill = if *active && !style::has_background(&folded) {
-                *active_background
-            } else {
-                folded.computed.background
-            };
-            painter.rect(b.x, b.y, b.w, b.h, *radius, fill);
-            centred_text(painter, b, text, *size, folded.computed.color);
+            let has_background = node.folded.as_ref().is_some_and(style::has_background);
+            let fill = if *active && !has_background { *active_background } else { c.background };
+            painter.rect(b.x, b.y, b.w, b.h, c.radius, scaled(fill, opacity));
+            draw_border(node, painter, &c, opacity);
+            centred_text(painter, b, text, c.text_size, c.font_weight, scaled(c.color, opacity));
         }
         Kind::Error { component, code, .. } => {
-            painter.rect(b.x, b.y, b.w, b.h, 0.0, ERROR_BACKGROUND);
-            centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE, WHITE);
+            painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
+            centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE, 400, scaled(WHITE, opacity));
         }
         Kind::Component { .. } => {}
     }
     for child in &node.children {
-        paint(child, painter);
+        paint_at(child, painter, opacity);
     }
 }
 
-/// Fills the bounds of `node` with its computed background, with corners of `radius` (none when the color is transparent).
-fn fill_background(node: &Node, painter: &mut Painter, radius: f32) {
-    let background = computed(node).background;
-    if background[3] > 0 {
+/// Fills the bounds of `node` with its computed background, with its corners, and draws its border over it. A transparent
+/// background is not filled.
+fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
+    let b = node.bounds;
+    if c.background[3] > 0 {
+        painter.rect(b.x, b.y, b.w, b.h, c.radius, scaled(c.background, opacity));
+    }
+    draw_border(node, painter, c, opacity);
+}
+
+/// Draws the border of `node` where a width is set: the color is the text color unless `border_color` sets one.
+fn draw_border(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
+    if c.border.iter().any(|width| *width > 0.0) {
         let b = node.bounds;
-        painter.rect(b.x, b.y, b.w, b.h, radius, background);
+        let color = c.border_color.unwrap_or(c.color);
+        painter.border(b.x, b.y, b.w, b.h, c.radius, c.border, scaled(color, opacity));
     }
 }
 
-/// Draws `text` centred in the box `b`.
-fn centred_text(painter: &mut Painter, b: Bounds, text: &str, size: f32, color: [u8; 4]) {
-    let (w, h) = painter.measure(text, size, 400);
-    painter.text(text, b.x + (b.w - w) / 2.0, b.y + (b.h - h) / 2.0, size, 400, color);
+/// A color with its alpha multiplied by `opacity`.
+fn scaled(color: [u8; 4], opacity: f32) -> [u8; 4] {
+    let [r, g, b, a] = color;
+    [r, g, b, (f32::from(a) * opacity).round() as u8]
+}
+
+/// Draws `text` centred in the box `b`, at a font size and weight.
+fn centred_text(painter: &mut Painter, b: Bounds, text: &str, size: f32, weight: i64, color: [u8; 4]) {
+    let (w, h) = painter.measure(text, size, weight);
+    painter.text(text, b.x + (b.w - w) / 2.0, b.y + (b.h - h) / 2.0, size, weight, color);
 }
 
 /// The scene JSON of a laid-out tree (ADR 0022): the surface size and scale, and the nodes with their type, bounds and
@@ -487,12 +539,12 @@ fn node_json(node: &Node) -> Json {
         object.insert("state".into(), named_values(&scope.state));
         object.insert("derived".into(), named_values(&scope.derived));
     }
-    if let Some(folded) = style::of(node) {
+    if let Some(folded) = &node.folded {
         let object = out.as_object_mut().expect("the node is an object");
         let utilities: Vec<Json> =
             folded.entries.iter().map(|e| json!({"utility": e.written, "overridden": e.overridden})).collect();
         object.insert("style".into(), Json::Array(utilities));
-        object.insert("computed".into(), computed_json(&node.kind, &folded.computed));
+        object.insert("computed".into(), computed_json(&node.kind, &folded.computed, &folded.inherited));
     }
     out
 }
@@ -500,7 +552,7 @@ fn node_json(node: &Node) -> Json {
 /// The computed values as the scene shows them (ADR 0033): padding and margin as `[top, right, bottom, left]`, the
 /// background always, the flex factors, the sizes that are set, the `direction`, `gap`, `justify` and `items` of a flex
 /// container (`Row`, `Column`, `Box`) and the `color` of a text or a button.
-fn computed_json(kind: &Kind, c: &Computed) -> Json {
+fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     let mut out = Map::new();
     out.insert("padding".into(), json!(c.padding));
     out.insert("margin".into(), json!(c.margin));
@@ -513,6 +565,13 @@ fn computed_json(kind: &Kind, c: &Computed) -> Json {
         out.insert("gap".into(), json!(c.gap));
     }
     out.insert("background".into(), json!(style::hex(c.background)));
+    out.insert("border".into(), json!(c.border));
+    out.insert("border_color".into(), json!(style::hex(c.border_color.unwrap_or(c.color))));
+    out.insert("radius".into(), json!(c.radius));
+    out.insert("text_size".into(), json!(c.text_size));
+    out.insert("font_weight".into(), json!(c.font_weight));
+    out.insert("opacity".into(), json!(c.opacity));
+    out.insert("inherited".into(), json!(inherited));
     out.insert("grow".into(), json!(c.grow));
     out.insert("shrink".into(), json!(c.shrink));
     if let Some(direction) = direction {

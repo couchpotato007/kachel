@@ -98,6 +98,18 @@
                         0.0
                       ],
                       "background": "#00000000",
+                      "border": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "border_color": "#ebcb8bff",
+                      "radius": 0.0,
+                      "text_size": 14.0,
+                      "font_weight": 400,
+                      "opacity": 1.0,
+                      "inherited": [],
                       "grow": 0.0,
                       "shrink": 1.0,
                       "color": "#ebcb8bff"
@@ -121,6 +133,18 @@
                   ],
                   "gap": 0.0,
                   "background": "#3b4252ff",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#00000000",
+                  "radius": 4.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
                   "grow": 0.0,
                   "shrink": 1.0,
                   "direction": "column",
@@ -202,6 +226,18 @@
                         0.0
                       ],
                       "background": "#00000000",
+                      "border": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "border_color": "#a3be8cff",
+                      "radius": 0.0,
+                      "text_size": 14.0,
+                      "font_weight": 400,
+                      "opacity": 1.0,
+                      "inherited": [],
                       "grow": 0.0,
                       "shrink": 1.0,
                       "color": "#a3be8cff"
@@ -225,6 +261,18 @@
                   ],
                   "gap": 0.0,
                   "background": "#3b4252ff",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#00000000",
+                  "radius": 4.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
                   "grow": 0.0,
                   "shrink": 1.0,
                   "direction": "column",
@@ -256,6 +304,18 @@
           ],
           "gap": 6.0,
           "background": "#00000000",
+          "border": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "border_color": "#00000000",
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "inherited": [],
           "grow": 0.0,
           "shrink": 1.0,
           "direction": "row",

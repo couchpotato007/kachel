@@ -1003,6 +1003,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     props: values,
                     children: kids,
                     bounds: Bounds::default(),
+                    folded: None,
                 });
             }
             Entry::Instance { scope } => {
@@ -1032,6 +1033,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     props: values,
                     children: kids,
                     bounds: Bounds::default(),
+                    folded: None,
                 });
             }
             Entry::Region { groups, .. } => {
@@ -1048,6 +1050,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     props: Vec::new(),
                     children: Vec::new(),
                     bounds: Bounds::default(),
+                    folded: None,
                 });
             }
         }

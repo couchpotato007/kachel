@@ -174,7 +174,16 @@ pub const NONE: Computed = Computed {
     min_height: None,
     max_width: None,
     max_height: None,
+    border: [0.0; 4],
+    border_color: None,
+    radius: 0.0,
+    text_size: DEFAULT_TEXT_SIZE,
+    font_weight: 400,
+    opacity: 1.0,
 };
+
+/// The text size of an element that sets none: the default of the `size` prop (SPEC 10.1).
+const DEFAULT_TEXT_SIZE: f32 = 14.0;
 
 /// The computed values of an element: the padding and the margin as `[top, right, bottom, left]`, the gap between the
 /// children, the background and the text color (RGBA), the main-axis `justify` and cross-axis `items` of a flex
@@ -196,6 +205,18 @@ pub struct Computed {
     pub min_height: Option<f32>,
     pub max_width: Option<f32>,
     pub max_height: Option<f32>,
+    /// The border widths as `[top, right, bottom, left]`, in logical pixels (taffy's border, painted over the background).
+    pub border: [f32; 4],
+    /// The color of the border; `None` is the text color of the element (`currentColor`).
+    pub border_color: Option<[u8; 4]>,
+    /// The corner radius, in logical pixels.
+    pub radius: f32,
+    /// The font size of the text, in logical pixels.
+    pub text_size: f32,
+    /// The font weight of the text: from 600 the bold face.
+    pub font_weight: i64,
+    /// The opacity of the element and everything it paints, from 0 to 1.
+    pub opacity: f32,
 }
 
 /// One entry of the list as the scene shows it: the utility as written, and whether a later entry overrides all it writes.
@@ -206,11 +227,23 @@ pub struct Entry {
     pub overridden: bool,
 }
 
-/// The folded style of one element: its entries, and the computed values.
+/// The values a parent passes to its children (ADR 0033, point 8): the text color, text size and font weight, each only
+/// when the parent's value came from a utility (its own or one it inherited). `None` is no value to inherit.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Inherit {
+    pub color: Option<[u8; 4]>,
+    pub text_size: Option<f32>,
+    pub font_weight: Option<i64>,
+}
+
+/// The folded style of one element: its entries, its computed values, the names of the values it inherited from its
+/// parent (`inherited`, in the order color, text size, font weight), and the values its children may inherit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Folded {
     pub entries: Vec<Entry>,
     pub computed: Computed,
+    pub inherited: Vec<&'static str>,
+    pub inherit: Inherit,
 }
 
 // The fields a utility writes, as bits: the padding sides (top, right, bottom, left), the margin sides in the same order
@@ -331,10 +364,25 @@ impl Applied {
     }
 }
 
-/// Folds the utilities in order into `start` (later wins), and marks each entry that a later one fully overrides.
-pub fn fold(start: Computed, applied: &[Applied]) -> Folded {
+/// Folds the utilities in order into `start` (later wins), and marks each entry that a later one fully overrides. The text
+/// color, text size and font weight are first taken from `parent` where the list does not write them (ADR 0033, point 8).
+pub fn fold(start: Computed, applied: &[Applied], parent: Inherit) -> Folded {
     let masks: Vec<u32> = applied.iter().map(|a| writes(a.spec.written)).collect();
+    let written = masks.iter().fold(0, |acc, m| acc | m);
     let mut computed = start;
+    let mut inherited = Vec::new();
+    if let (0, Some(color)) = (written & COLOR, parent.color) {
+        computed.color = color;
+        inherited.push("color");
+    }
+    if let (0, Some(size)) = (written & TEXT_SIZE, parent.text_size) {
+        computed.text_size = size;
+        inherited.push("text_size");
+    }
+    if let (0, Some(weight)) = (written & FONT_WEIGHT, parent.font_weight) {
+        computed.font_weight = weight;
+        inherited.push("font_weight");
+    }
     for a in applied {
         apply(&mut computed, a);
     }
@@ -346,7 +394,13 @@ pub fn fold(start: Computed, applied: &[Applied]) -> Folded {
             Entry { variant: a.spec.variant, written: a.written(), overridden: masks[i] & !later == 0 }
         })
         .collect();
-    Folded { entries, computed }
+    let passes = |bit: u32, name: &str| written & bit != 0 || inherited.iter().any(|n| *n == name);
+    let inherit = Inherit {
+        color: passes(COLOR, "color").then_some(computed.color),
+        text_size: passes(TEXT_SIZE, "text_size").then_some(computed.text_size),
+        font_weight: passes(FONT_WEIGHT, "font_weight").then_some(computed.font_weight),
+    };
+    Folded { entries, computed, inherited, inherit }
 }
 
 /// Writes one utility into the computed values.
@@ -359,6 +413,9 @@ fn apply(c: &mut Computed, a: &Applied) {
             }
             if mask & COLOR != 0 {
                 c.color = color;
+            }
+            if mask & BORDER_COLOR != 0 {
+                c.border_color = Some(color);
             }
         }
         Value::Unit => match a.spec.written {
@@ -375,8 +432,14 @@ fn apply(c: &mut Computed, a: &Applied) {
             "shrink_0" => c.shrink = 0.0,
             other => unreachable!("`{other}` is not a constant utility"),
         },
-        // The M4-06 fields are written in M4-06 (below); the int and border utilities are not yet folded.
-        Value::Int(_) => {}
+        Value::Int(n) => {
+            if mask & OPACITY != 0 {
+                c.opacity = (n as f32 / 100.0).clamp(0.0, 1.0);
+            }
+            if mask & FONT_WEIGHT != 0 {
+                c.font_weight = n;
+            }
+        }
         Value::Steps(_) | Value::Pixels(_) => {
             let amount = a.amount();
             if mask & GAP != 0 {
@@ -408,6 +471,17 @@ fn apply(c: &mut Computed, a: &Applied) {
             }
             if mask & MAX_HEIGHT != 0 {
                 c.max_height = Some(amount);
+            }
+            for side in 0..4 {
+                if mask & (BORDER_TOP << side) != 0 {
+                    c.border[side] = amount;
+                }
+            }
+            if mask & RADIUS != 0 {
+                c.radius = amount;
+            }
+            if mask & TEXT_SIZE != 0 {
+                c.text_size = amount;
             }
         }
     }
@@ -463,28 +537,40 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         min_height: None,
         max_width: None,
         max_height: None,
+        border: [0.0; 4],
+        border_color: None,
+        radius: 0.0,
+        text_size: DEFAULT_TEXT_SIZE,
+        font_weight: 400,
+        opacity: 1.0,
     };
     match kind {
-        Kind::Text { color, .. } => Some(plain(0.0, 0.0, NONE, *color, Align::Start)),
+        Kind::Text { color, size, .. } => {
+            Some(Computed { text_size: *size, ..plain(0.0, 0.0, NONE, *color, Align::Start) })
+        }
         Kind::Row { spacing, padding, align } | Kind::Column { spacing, padding, align } => {
             Some(plain(*padding, *spacing, NONE, NONE, *align))
         }
-        Kind::Box { padding, background, align, .. } => Some(plain(*padding, 0.0, *background, NONE, *align)),
-        Kind::Button { padding, background, color, .. } => {
-            Some(plain(*padding, 0.0, *background, *color, Align::Start))
+        Kind::Box { padding, background, align, radius } => {
+            Some(Computed { radius: *radius, ..plain(*padding, 0.0, *background, NONE, *align) })
         }
+        Kind::Button { padding, background, color, radius, size, .. } => Some(Computed {
+            radius: *radius,
+            text_size: *size,
+            ..plain(*padding, 0.0, *background, *color, Align::Start)
+        }),
         Kind::Component { .. } | Kind::Error { .. } => None,
     }
 }
 
-/// The folded style of a built-in element, or `None` for a component and an error node, which have none.
-pub fn of(node: &Node) -> Option<Folded> {
+/// The folded style of a built-in element under `parent`, or `None` for a component and an error node, which have none.
+pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
     let start = start(&node.kind, &node.props)?;
     let applied = match node.props.iter().find(|(label, _)| &**label == "style") {
         Some((_, list)) => applied_of(list),
         None => Vec::new(),
     };
-    Some(fold(start, &applied))
+    Some(fold(start, &applied, parent))
 }
 
 /// Whether the list of a folded style has a background utility (`bg`), which replaces a button's active background.
@@ -550,6 +636,11 @@ mod tests {
         }
     }
 
+    /// A fold with no parent.
+    fn fold0(start: Computed, applied: &[Applied]) -> Folded {
+        fold(start, applied, Inherit::default())
+    }
+
     fn steps(n: i64) -> Value {
         Value::Steps(n)
     }
@@ -567,7 +658,7 @@ mod tests {
     /// `s.p(2)` is 8px on every side; the entry is not overridden when nothing follows it.
     #[test]
     fn p_is_steps_of_four_on_every_side() {
-        let f = fold(EMPTY, &[app("p", steps(2))]);
+        let f = fold0(EMPTY, &[app("p", steps(2))]);
         assert_eq!(f.computed.padding, [8.0, 8.0, 8.0, 8.0]);
         assert_eq!(f.entries[0].written, "p(2)");
         assert!(!f.entries[0].overridden);
@@ -576,7 +667,7 @@ mod tests {
     /// Later wins: `[s.p(1), s.p(3)]` is 12px, and the first entry is overridden.
     #[test]
     fn later_wins_and_the_earlier_full_write_is_overridden() {
-        let f = fold(EMPTY, &[app("p", steps(1)), app("p", steps(3))]);
+        let f = fold0(EMPTY, &[app("p", steps(1)), app("p", steps(3))]);
         assert_eq!(f.computed.padding, [12.0; 4]);
         assert_eq!(f.entries.iter().map(|e| e.overridden).collect::<Vec<_>>(), vec![true, false]);
     }
@@ -584,11 +675,11 @@ mod tests {
     /// `[s.px(1), s.p(2)]`: `px` writes left and right, `p` writes them again, so `px` is overridden.
     #[test]
     fn a_partial_write_is_overridden_only_when_all_its_sides_are_written_again() {
-        let f = fold(EMPTY, &[app("px", steps(1)), app("p", steps(2))]);
+        let f = fold0(EMPTY, &[app("px", steps(1)), app("p", steps(2))]);
         assert_eq!(f.computed.padding, [8.0; 4]);
         assert_eq!(f.entries.iter().map(|e| e.overridden).collect::<Vec<_>>(), vec![true, false]);
         // `[s.pt(1), s.px(2)]`: the top is not written again, so `pt` stays.
-        let g = fold(EMPTY, &[app("pt", steps(1)), app("px", steps(2))]);
+        let g = fold0(EMPTY, &[app("pt", steps(1)), app("px", steps(2))]);
         assert_eq!(g.computed.padding, [4.0, 8.0, 0.0, 8.0]);
         assert!(!g.entries[0].overridden);
     }
@@ -596,7 +687,7 @@ mod tests {
     /// A free length is in pixels, and the margin is a separate field.
     #[test]
     fn free_lengths_and_margins() {
-        let f = fold(EMPTY, &[app("p", Value::Pixels(7.0)), app("mt", steps(2))]);
+        let f = fold0(EMPTY, &[app("p", Value::Pixels(7.0)), app("mt", steps(2))]);
         assert_eq!(f.computed.padding, [7.0; 4]);
         assert_eq!(f.computed.margin, [8.0, 0.0, 0.0, 0.0]);
         assert_eq!(f.entries[0].written, "p_px(7px)");
@@ -607,7 +698,7 @@ mod tests {
     fn gap_and_colors() {
         let red = [0xef, 0x44, 0x44, 0xff];
         let f =
-            fold(EMPTY, &[app("gap", steps(1)), app("bg", Value::Color(red)), app("fg", Value::Color([1, 2, 3, 4]))]);
+            fold0(EMPTY, &[app("gap", steps(1)), app("bg", Value::Color(red)), app("fg", Value::Color([1, 2, 3, 4]))]);
         assert_eq!(f.computed.gap, 4.0);
         assert_eq!(f.computed.background, red);
         assert_eq!(f.computed.color, [1, 2, 3, 4]);
@@ -622,7 +713,7 @@ mod tests {
     /// overridden. The cross axis is separate from the main axis.
     #[test]
     fn justify_and_items_are_set_by_the_last_one() {
-        let f = fold(NONE, &[unit("justify_start"), unit("justify_between"), unit("items_end")]);
+        let f = fold0(NONE, &[unit("justify_start"), unit("justify_between"), unit("items_end")]);
         assert_eq!(f.computed.justify, Justify::Between);
         assert_eq!(f.computed.items, Align::End);
         assert_eq!(f.entries.iter().map(|e| e.overridden).collect::<Vec<_>>(), vec![true, false, false]);
@@ -632,9 +723,9 @@ mod tests {
     /// `grow` and `shrink` set the factors to 1 and `_0` to 0; the start values are taffy's defaults (no grow, shrink 1).
     #[test]
     fn grow_and_shrink_factors() {
-        let start = fold(NONE, &[]);
+        let start = fold0(NONE, &[]);
         assert_eq!((start.computed.grow, start.computed.shrink), (0.0, 1.0));
-        let f = fold(NONE, &[unit("grow"), unit("grow_0"), unit("shrink_0")]);
+        let f = fold0(NONE, &[unit("grow"), unit("grow_0"), unit("shrink_0")]);
         assert_eq!((f.computed.grow, f.computed.shrink), (0.0, 0.0));
         assert!(f.entries[0].overridden && !f.entries[1].overridden);
     }
@@ -643,14 +734,14 @@ mod tests {
     /// not the margin although its name starts with `m`.
     #[test]
     fn sizes_are_written_and_do_not_touch_the_margin() {
-        let f = fold(NONE, &[app("w", steps(4)), app("min_w", Value::Pixels(50.0)), app("max_h", steps(2))]);
+        let f = fold0(NONE, &[app("w", steps(4)), app("min_w", Value::Pixels(50.0)), app("max_h", steps(2))]);
         assert_eq!(f.computed.width, Some(16.0));
         assert_eq!(f.computed.min_width, Some(50.0));
         assert_eq!(f.computed.max_height, Some(8.0));
         assert_eq!((f.computed.height, f.computed.min_height, f.computed.max_width), (None, None, None));
         assert_eq!(f.computed.margin, [0.0; 4]);
         assert_eq!(f.entries[1].written, "min_w_px(50px)");
-        let g = fold(NONE, &[app("min_w", steps(2))]);
+        let g = fold0(NONE, &[app("min_w", steps(2))]);
         assert_eq!(g.computed.margin, [0.0; 4]);
         assert_eq!(g.computed.min_width, Some(8.0));
     }
@@ -670,5 +761,77 @@ mod tests {
         assert_eq!(app("opacity", Value::Int(37)).written(), "opacity(37)");
         assert_eq!(app("border_color", Value::Color([1, 2, 3, 4])).written(), "border_color(#01020304)");
         assert_eq!(app("text", Value::Pixels(15.0)).written(), "text_px(15px)");
+    }
+
+    /// `border_x` writes the left and right widths, `border_t` the top; the rest is 0.
+    #[test]
+    fn borders_by_side_and_color_defaults_to_the_text_color() {
+        let f = fold0(NONE, &[app("border_x", Value::Pixels(1.0)), app("border_t", Value::Pixels(3.0))]);
+        assert_eq!(f.computed.border, [3.0, 1.0, 0.0, 1.0]);
+        assert_eq!(f.computed.border_color, None, "the text color is the default");
+        assert_eq!(f.entries[0].written, "border_x");
+        let g = fold0(NONE, &[app("border", Value::Pixels(2.0)), app("border_color", Value::Color([9, 8, 7, 255]))]);
+        assert_eq!(g.computed.border, [2.0; 4]);
+        assert_eq!(g.computed.border_color, Some([9, 8, 7, 255]));
+        assert!(!g.entries[0].overridden && !g.entries[1].overridden);
+        let h = fold0(NONE, &[app("border", Value::Pixels(2.0)), app("border_x", Value::Pixels(0.0))]);
+        assert_eq!(h.computed.border, [2.0, 0.0, 2.0, 0.0]);
+        assert!(!h.entries[0].overridden, "border_x does not write top and bottom");
+    }
+
+    /// The radius, the text size and the font weight are the last one written; the opacity is percent.
+    #[test]
+    fn radius_text_size_weight_and_opacity_are_set_by_the_last_one() {
+        let f = fold0(NONE, &[app("rounded", Value::Pixels(4.0)), app("rounded", Value::Pixels(9999.0))]);
+        assert_eq!(f.computed.radius, 9999.0);
+        assert!(f.entries[0].overridden);
+        let g = fold0(NONE, &[app("text", Value::Pixels(12.0)), app("font_weight", Value::Int(700))]);
+        assert_eq!((g.computed.text_size, g.computed.font_weight), (12.0, 700));
+        let h = fold0(NONE, &[app("opacity", Value::Int(50)), app("opacity", Value::Int(20))]);
+        assert!((h.computed.opacity - 0.2).abs() < 1e-6);
+        assert!(h.entries[0].overridden);
+        assert_eq!(fold0(NONE, &[]).computed.opacity, 1.0);
+    }
+
+    /// A child takes the text color, size and weight of a parent whose values came from utilities, and says so in
+    /// `inherited`; its own utility for the same field wins.
+    #[test]
+    fn children_inherit_color_text_size_and_weight_from_utilities() {
+        let parent = fold0(NONE, &[app("fg", Value::Color([1, 2, 3, 4])), app("text", Value::Pixels(14.0))]);
+        assert_eq!(parent.inherited, Vec::<&str>::new());
+        assert_eq!(parent.inherit.color, Some([1, 2, 3, 4]));
+        assert_eq!(parent.inherit.text_size, Some(14.0));
+        assert_eq!(parent.inherit.font_weight, None, "the parent sets no weight");
+        let child = fold(NONE, &[], parent.inherit);
+        assert_eq!(child.computed.color, [1, 2, 3, 4]);
+        assert_eq!(child.computed.text_size, 14.0);
+        assert_eq!(child.inherited, vec!["color", "text_size"]);
+        assert_eq!(child.inherit.font_weight, None, "a child without a weight passes none on");
+        let own = fold(NONE, &[app("fg", Value::Color([5, 6, 7, 8]))], parent.inherit);
+        assert_eq!(own.computed.color, [5, 6, 7, 8]);
+        assert_eq!(own.inherited, vec!["text_size"]);
+    }
+
+    /// A value that a parent takes from its own props (no utility) is not passed on: the child keeps its own value.
+    #[test]
+    fn a_value_without_a_utility_is_not_inherited() {
+        let start = Computed { color: [9, 9, 9, 255], text_size: 20.0, ..NONE };
+        let parent = fold(NONE, &[], Inherit::default());
+        assert_eq!(parent.inherit, Inherit::default());
+        let child = fold(start, &[], parent.inherit);
+        assert_eq!(child.computed.color, [9, 9, 9, 255]);
+        assert_eq!(child.computed.text_size, 20.0);
+        assert!(child.inherited.is_empty());
+    }
+
+    /// A value inherited from a grandparent is passed on by the parent, and listed as inherited there too.
+    #[test]
+    fn inherited_values_pass_on_down_the_tree() {
+        let top = fold0(NONE, &[app("font_weight", Value::Int(700))]);
+        let middle = fold(NONE, &[], top.inherit);
+        assert_eq!(middle.inherited, vec!["font_weight"]);
+        let bottom = fold(NONE, &[], middle.inherit);
+        assert_eq!(bottom.computed.font_weight, 700);
+        assert_eq!(bottom.inherited, vec!["font_weight"]);
     }
 }

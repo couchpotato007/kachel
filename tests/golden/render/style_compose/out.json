@@ -77,9 +77,23 @@
                     0.0
                   ],
                   "background": "#00000000",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#f1f5f9ff",
+                  "radius": 0.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [
+                    "color"
+                  ],
                   "grow": 0.0,
                   "shrink": 1.0,
-                  "color": "#ffffffff"
+                  "color": "#f1f5f9ff"
                 }
               }
             ],
@@ -113,6 +127,18 @@
               ],
               "gap": 0.0,
               "background": "#1e293bff",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#f1f5f9ff",
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
               "grow": 0.0,
               "shrink": 1.0,
               "direction": "column",
@@ -151,9 +177,23 @@
                 0.0
               ],
               "background": "#00000000",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#f1f5f9ff",
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [
+                "color"
+              ],
               "grow": 0.0,
               "shrink": 1.0,
-              "color": "#ffffffff"
+              "color": "#f1f5f9ff"
             }
           }
         ],
@@ -191,6 +231,18 @@
           ],
           "gap": 4.0,
           "background": "#1e293bff",
+          "border": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "border_color": "#f1f5f9ff",
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "inherited": [],
           "grow": 0.0,
           "shrink": 1.0,
           "direction": "column",
