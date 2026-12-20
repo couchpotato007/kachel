@@ -89,13 +89,16 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
      C 2.1 ms (97×); the interpreter is 550–1030× C. Sample bar compile: JIT 17 ms, interpreter 4 ms. Input for #73.
    - #76 (`-` at line start, negative literal patterns), #77 (`option.or_else` takes a function), #78 (destructuring
      `for` items are derived values of the item's cell) are done.
+   - #73 first round (ADR 0057): inline array writes and record stores. Release medians, JIT / C: arrays 4.2×, fib
+     3.8×, n-body 4.9× (benchmarks rescaled to 80–90 ms of C). Bar compile 17 ms, reload 64 ms (both asserted with a
+     10× margin). The 2× goal moved to #83 (M3-29, profiling with `perf`), idle memory to #84 (M3-30).
    - `tests/golden/jit_unsupported.txt` and the LANGUAGE.md `JIT_SKIPPED` list are empty: every golden case runs on
      both backends.
    - Carried, open: idle VmRSS of the sample bar is 19.0–19.2 MB on the JIT against 15.0–15.2 MB on the interpreter,
      and #59's goal (not above 14.4 MB) is missed too: both are on #73. Still refused on the JIT (`RefusalKind::
      DynamicUse`): a polymorphically recursive function as a value or component, or passing functions/signals/
      elements to one: #74 decides.
-   - Next, one ticket at a time (one cargo process): #73 optimise (memory and the 2× goal), then #74 completion (JIT default,
+   - Next, one ticket at a time (one cargo process): #83 (2× of C), #84 (idle memory), then #74 completion (JIT default,
      aarch64, language reference). At the end: review the branch (inline or a Haiku agent, not the `code-review`
      skill), fix in one implementer, close #34, and remove the agent worktrees under `.claude/worktrees/` with their
      `worktree-agent-*` branches (some are locked: `git worktree remove -f -f`).
