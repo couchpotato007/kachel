@@ -36,6 +36,10 @@ use std::collections::HashMap;
 use std::mem::offset_of;
 use std::rc::Rc;
 
+/// The test-only switch that refuses a polymorphic recursion in the JIT, as the first version of ADR 0050 did (E0017). Set
+/// in the `env` file of the two fixtures that name the refusal; `compile` reads it, and nothing else does.
+pub const REFUSE_POLYMORPHIC_RECURSION: &str = "KACHEL_JIT_REFUSE_POLYMORPHIC_RECURSION";
+
 /// An entry point the code can be called at from Rust (ADR 0049): its shim, the number of words of its arguments and of
 /// its result, and its result type (the type of the value a call gives back).
 #[derive(Clone)]
@@ -182,14 +186,20 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -
             RefusalKind::PolymorphicLocal => {
                 "a polymorphic local that a lambda captures (its copies per use are not captured yet)".to_string()
             }
+            RefusalKind::DynamicUse => format!(
+                "a dynamic function (a polymorphic recursion, ADR 0050) used as a value, a component or a root: `{}`",
+                refused.function
+            ),
         };
         return Err(unsupported(what, &refused.file, &refused.span));
     }
-    // Dynamic instances (ADR 0050) are not compiled yet: the first call that makes one is refused as the polymorphic
-    // recursion it is (E0017), so a program with them never runs compiled with its types wrong.
-    if let Some(call) = &mono.dynamic_call {
-        let what = format!("the polymorphic recursion of `{}` (its types grow at each call)", call.function);
-        return Err(unsupported(what, &call.file, &call.span));
+    // A dynamic function runs on the interpreter (ADR 0050, Amendment). A test refuses the polymorphic recursion instead, as
+    // the E0017 of the first version did: the two fixtures that name that refusal set the switch in their `env` file.
+    if std::env::var_os(REFUSE_POLYMORPHIC_RECURSION).is_some() {
+        if let Some(call) = &mono.polymorphic_recursion {
+            let what = format!("the polymorphic recursion of `{}` (its types grow at each call)", call.function);
+            return Err(unsupported(what, &call.file, &call.span));
+        }
     }
     let globals = global_layout(mono)?;
     // The code of an instance reads the globals at their words, so cached code is only valid while the globals it was
@@ -330,6 +340,7 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_new_derived", runtime::kachel_jit_new_derived as *const u8);
         builder.symbol("kachel_jit_signal_read", runtime::kachel_jit_signal_read as *const u8);
         builder.symbol("kachel_jit_service", runtime::kachel_jit_service as *const u8);
+        builder.symbol("kachel_jit_interp_call", runtime::kachel_jit_interp_call as *const u8);
         builder.symbol("kachel_jit_write_state", runtime::kachel_jit_write_state as *const u8);
         builder.symbol("kachel_jit_binding", runtime::kachel_jit_binding as *const u8);
         builder.symbol("kachel_jit_element", runtime::kachel_jit_element as *const u8);
@@ -388,6 +399,36 @@ impl<'p> Unit<'p> {
             global_base: Vec::new(),
             session,
         }
+    }
+
+    /// The globals as the interpreter reads them when it runs a dynamic function (`InterpSite::globals`): the first word and
+    /// the type of each global that has an initializer and is not a source. A global whose type has a function, a signal or
+    /// an element is refused: such a value is not shared with the interpreter (`crosses_to_interp`).
+    fn interp_globals(&self, file: &str, span: &Span) -> Result<Vec<Option<(usize, &'static TypeInfo)>>, JitError> {
+        let mono = self.mono;
+        let mut init: Vec<Option<FnId>> = vec![None; mono.global_count];
+        for (global, fid) in &mono.inits {
+            init[*global] = Some(*fid);
+        }
+        let mut out = Vec::with_capacity(mono.global_count);
+        for (global, fid) in init.iter().enumerate() {
+            out.push(match (fid, mono.source_of(global)) {
+                (Some(fid), None) => {
+                    let ty = &mono.instances[*fid].func.body.ty;
+                    if crosses_to_interp(ty) {
+                        return Err(unsupported(
+                            "a top-level value of a function, signal or element type, read by a dynamic function (not shared with the interpreter yet)"
+                                .to_string(),
+                            file,
+                            span,
+                        ));
+                    }
+                    Some((self.global_base[global], kachel_rt::type_info(ty)))
+                }
+                _ => None,
+            });
+        }
+        Ok(out)
     }
 
     /// The import of the helper `name`, declared on its first use. A helper that a program does not use is not numbered
@@ -1199,6 +1240,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Local(slot) => self.local(*slot, e),
             ExprKind::Global(global) => self.global(*global, e),
             ExprKind::Call { callee, args, tail } => self.call(e, callee, args, *tail),
+            ExprKind::InterpCall { function, subst, args } => self.interp_call(e, *function, subst, args),
             ExprKind::LambdaInstance { instance, captures } => self.lambda_value(e, *instance, captures),
             ExprKind::Instance(instance) => self.function_value(*instance),
             ExprKind::Builtin(builtin) => self.builtin_value(e, *builtin),
@@ -2324,6 +2366,82 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     }
 
     /// A call of a service (`std/time`, `std/proc`, `kachel/niri`, `kachel/shell`; `is_service`). The helper
+    /// A call of a dynamic function (ADR 0050, Amendment): the interpreter runs it with the substitution of the call, in
+    /// the output and the session of this run (`kachel_jit_interp_call`). The arguments are borrowed words, as for a service
+    /// call, and are released after it. The call is a frame of its own: a panic of the interpreter gets this call's frame.
+    fn interp_call(&mut self, e: &Expr, function: FnId, subst: &kachel_rt::subst::Subst, args: &[Expr]) -> Result<Out, JitError> {
+        for arg in args {
+            if crosses_to_interp(&arg.ty) {
+                return Err(self.unsupported("a function, signal or element passed to a dynamic function (not shared with the interpreter yet)", &arg.span));
+            }
+        }
+        if crosses_to_interp(&e.ty) {
+            return Err(self.unsupported("a dynamic function that returns a function, signal or element (not shared with the interpreter yet)", &e.span));
+        }
+        let mut values: Vec<Vec<Value>> = Vec::with_capacity(args.len());
+        let mark = self.pending.len();
+        for arg in args {
+            leaves(&arg.ty, &self.file, &arg.span)?;
+            match self.expr(arg)? {
+                Out::Value(words) => {
+                    self.hold(&arg.ty, &words);
+                    values.push(words);
+                }
+                // A unit argument has no words.
+                Out::Unit => values.push(Vec::new()),
+                Out::Diverged => {
+                    self.pending.truncate(mark);
+                    return Ok(Out::Diverged);
+                }
+            }
+        }
+        self.pending.truncate(mark);
+        let arg_tys: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+        let arg_infos: Vec<&'static TypeInfo> = arg_tys.iter().map(kachel_rt::type_info).collect();
+        let ret = leaves(&e.ty, &self.file, &e.span)?;
+        let globals = self.unit.interp_globals(&self.file, &e.span)?;
+
+        // The argument words, in a stack slot of the calling function, then the result slot.
+        let words: usize = values.iter().map(Vec::len).sum();
+        let args_slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (8 * words.max(1)) as u32, 3));
+        let ptr = self.unit.ptr;
+        let mut next = 0;
+        for value_words in &values {
+            for value in value_words {
+                let word = self.as_word(*value);
+                self.b.ins().stack_store(ptr, word, args_slot, 8 * next);
+                next += 1;
+            }
+        }
+        let args_addr = self.b.ins().stack_addr(ptr, args_slot, 0);
+        let (out_slot, out_addr) = self.out_words(ret.len());
+
+        let site = self.unit.tables.interps.len() as u32;
+        self.unit.tables.interps.push(runtime::InterpSite {
+            program: Rc::clone(&self.unit.mono.program),
+            function,
+            subst: subst.clone(),
+            args: arg_infos,
+            globals,
+        });
+        self.enter_depth(&e.span);
+        let site_id = self.b.ins().iconst(types::I32, i64::from(site));
+        let id = self.unit.helper("kachel_jit_interp_call", &[ptr, types::I32, ptr, ptr], Some(types::I32));
+        let interp = self.unit.module.declare_func_in_func(id, self.b.func);
+        self.b.ins().call(interp, &[self.ctx, site_id, args_addr, out_addr]);
+        self.leave_depth();
+        for (value_words, ty) in values.iter().zip(&arg_tys) {
+            self.release_values(ty, value_words);
+        }
+        let mut results = Vec::with_capacity(ret.len());
+        for (i, leaf) in ret.iter().enumerate() {
+            let raw = self.b.ins().stack_load(ptr, types::I64, out_slot, (8 * i) as i32);
+            results.push(from_word(&mut self.b, raw, leaf.t));
+        }
+        // The panic flag is set when the interpreter panicked: the call's frame is added, and the function returns.
+        self.after_call(e, false, &results)
+    }
+
     /// `kachel_jit_service` runs the shared operation of `kachel_ir::services` on the session's state, with the arguments
     /// as borrowed words: they are released after the call, and a panic it raises is pending, so the function returns with
     /// it (as a failed signal does, `propagate_panic`). Only a session runs services (E0017 otherwise).
@@ -3379,6 +3497,20 @@ fn is_intrinsic_builtin(builtin: Builtin) -> bool {
 }
 
 /// The type behind any aliases.
+/// Whether a value of `ty` has a function, a signal or an element in it. Such a value is not shared with the interpreter
+/// yet: a closure object of compiled code is not a closure of the interpreter, so a call of a dynamic function refuses it.
+fn crosses_to_interp(ty: &Ty) -> bool {
+    match ty {
+        Ty::Fn(..) | Ty::Signal | Ty::Element => true,
+        Ty::Alias { ty, .. } | Ty::Array(ty) => crosses_to_interp(ty),
+        Ty::Tuple(items) => items.iter().any(crosses_to_interp),
+        Ty::Record(fields, _) => fields.iter().any(|(_, t)| crosses_to_interp(t)),
+        Ty::Enum { args, .. } => args.iter().any(crosses_to_interp),
+        Ty::Map(key, value) => crosses_to_interp(key) || crosses_to_interp(value),
+        _ => false,
+    }
+}
+
 fn unaliased(ty: &Ty) -> &Ty {
     match ty {
         Ty::Alias { ty, .. } => unaliased(ty),

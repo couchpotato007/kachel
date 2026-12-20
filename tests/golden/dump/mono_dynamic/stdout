@@ -2,35 +2,7 @@
 block : ()
   call tail=true : ()
     builtin print : fn(string) -> ()
-    call tail=false : string
-      instance 1 : fn(int, string) -> string
+    interp call 5 [string] : string
       int 2 : int
       string : string
         text "s"
-
-; instance f[_] dynamic
-block : string
-  if : string
-    binary Eq : bool
-      local 0 : int
-      int 0 : int
-    block : string
-      call tail=true : string
-        builtin show : fn(_) -> string
-        local 1 : _
-    block : string
-      call tail=true : string
-        instance 2 : fn(int, (_, int)) -> string
-        binary Sub : int
-          local 0 : int
-          int 1 : int
-        tuple : (_, int)
-          local 1 : _
-          local 0 : int
-
-; instance g[_] dynamic
-block : string
-  call tail=true : string
-    instance 1 : fn(int, int) -> string
-    local 0 : int
-    int 1 : int

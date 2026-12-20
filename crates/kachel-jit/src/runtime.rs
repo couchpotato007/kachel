@@ -8,11 +8,24 @@
 use kachel_diag::Span;
 use kachel_ir::signal::{Host, NodeId};
 use kachel_ir::services::{self, Caller, ServiceHost};
-use kachel_ir::{nodes, owned_signal, Declared, ElementKind, ElementValue, Frame, FnId, Native, Panic, Program, Region, SessionState, Ty, MAX_DEPTH};
+use kachel_ir::{call_from_compiled, nodes, owned_signal, Declared, DetachedSession, ElementKind, ElementValue, Frame, FnId, Native, Panic, Program, Region, SessionState, Ty, MAX_DEPTH};
+use kachel_rt::subst::Subst;
 use kachel_rt::{value_ops, Owned, RtCtx, Step, TypeInfo};
 
 use std::io::Write;
 use std::rc::Rc;
+
+/// The site of a call of a dynamic function (`ExprKind::InterpCall`, ADR 0050, Amendment): the program it runs on, the
+/// function and its substitution, the layout of the arguments and of the result, and the words of the globals that the
+/// interpreter reads (`None` for a source, or a global without an initializer).
+pub(crate) struct InterpSite {
+    pub program: Rc<Program>,
+    pub function: FnId,
+    pub subst: Subst,
+    pub args: Vec<&'static TypeInfo>,
+    /// The first word of each global in the globals array, and its type (`GlobalLayout`).
+    pub globals: Vec<Option<(usize, &'static TypeInfo)>>,
+}
 
 /// The site of a panic in compiled code: what `kachel_jit_panic` records, indexed by the id the code passes.
 pub(crate) struct PanicSite {
@@ -83,6 +96,8 @@ pub(crate) struct Tables {
     pub json: Vec<JsonSite>,
     /// The service calls (`std/time`, `std/proc`, `kachel/niri`, `kachel/shell`), by site (`kachel_jit_service`).
     pub services: Vec<ServiceSite>,
+    /// The calls of dynamic functions that run on the interpreter, by site (`kachel_jit_interp_call`).
+    pub interps: Vec<InterpSite>,
 }
 
 /// The site of a service call (ADR 0025–0030): the operation, the program function that makes the call (the frame of
@@ -185,6 +200,9 @@ pub(crate) struct JitCtx<'a> {
     pub state: *mut SessionState,
     /// The program of the session (the services read its enums and its function names). None without a session.
     pub program: Option<&'a Program>,
+    /// The state that a call of a dynamic function uses when the run has no session (`Compiled::run`): made on the first
+    /// such call, and kept for the rest of the run (ADR 0050, Amendment, point 3).
+    pub detached: Option<DetachedSession>,
 }
 
 impl<'a> JitCtx<'a> {
@@ -207,6 +225,7 @@ impl<'a> JitCtx<'a> {
             depth: 0,
             state,
             program,
+            detached: None,
         }
     }
 
@@ -887,6 +906,60 @@ pub(crate) extern "C" fn kachel_jit_service(ctx: *mut u8, site: u32, args: *cons
             Native::Shell(op) => services::shell_op(&mut host, caller, op, owned, span),
             other => unreachable!("the JIT calls a service through this helper, not {other:?}"),
         }
+    };
+    match result {
+        Ok(value) => {
+            let words = value.into_words();
+            // SAFETY: `out` has room for the words of the result, which the code reserved for this call.
+            unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), out, words.len()) };
+            0
+        }
+        Err(panic) => {
+            ctx.pending = Some(panic);
+            ctx.rt.panicking = 1;
+            1
+        }
+    }
+}
+
+/// Runs the dynamic function of call site `site` on the interpreter (ADR 0050, Amendment, points 2 and 3). The arguments are
+/// borrowed words, which the interpreter shares; the result is written to `out` as the words it gives back. The output and
+/// the session of the run are the interpreter's, and so are the depth (the frames of the run below the call) and a panic:
+/// a panic is pending in the context with the interpreter's frames, and the caller adds its own.
+pub(crate) extern "C" fn kachel_jit_interp_call(ctx: *mut u8, site: u32, args: *const u64, out: *mut u64) -> i32 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let site = &ctx.tables().interps[site as usize];
+    let mut owned = Vec::with_capacity(site.args.len());
+    let mut at = 0;
+    for info in &site.args {
+        let n = info.layout().words();
+        // SAFETY: the code stored the arguments' words in a stack slot for this call.
+        let words = unsafe { words_of(args.wrapping_add(at), n) };
+        owned.push(kachel_rt::share_words(words, info));
+        at += n;
+    }
+    let globals_words = ctx.globals;
+    let globals: Vec<Option<Owned>> = site
+        .globals
+        .iter()
+        .map(|global| {
+            global.map(|(base, info)| {
+                // SAFETY: the globals array holds the words of every global of the run at these offsets (`GlobalLayout`).
+                let words = unsafe { words_of(globals_words.add(base) as *const u64, info.layout().words()) };
+                kachel_rt::share_words(words, info)
+            })
+        })
+        .collect();
+    let depth = ctx.depth as usize;
+    let result = {
+        let state: &mut SessionState = if ctx.state.is_null() {
+            ctx.detached.get_or_insert_with(DetachedSession::new).state()
+        } else {
+            // SAFETY: a session's state is the one of the evaluator that runs this code, which keeps it alive for the run.
+            unsafe { &mut *ctx.state }
+        };
+        call_from_compiled(&site.program, &mut *ctx.out, state, globals, depth, site.function, site.subst.clone(), owned)
     };
     match result {
         Ok(value) => {

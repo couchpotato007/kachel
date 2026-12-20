@@ -1,4 +1,3 @@
 # Golden cases the JIT does not pass yet (M3-01). One case path relative to tests/golden/ per line.
 # A listed case that starts to match fails the golden test until its line is removed.
-# pending user decision: polymorphic recursion (ADR 0044)
-run/polymorphic_recursion_annotated
+# Empty since M3-25 (ADR 0050): the JIT passes every golden case of the differential pass.

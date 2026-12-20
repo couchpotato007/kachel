@@ -492,6 +492,34 @@ impl Sched {
     }
 }
 
+/// The state of a session for compiled code that runs without one (`Compiled::run`, `kachel test` on the JIT): the signals,
+/// the scope and the clock of an empty session, whose event loop never runs. A dynamic function that such code calls runs
+/// on the interpreter with this state (ADR 0050, Amendment, point 3). The event loop lives as long as the state.
+pub struct DetachedSession {
+    _events: EventLoop<'static, ()>,
+    state: SessionState,
+}
+
+impl DetachedSession {
+    /// An empty session with the real clock.
+    pub fn new() -> DetachedSession {
+        let events = EventLoop::try_new().expect("the event loop starts");
+        let mut sched = Sched::new(Clock::Real, events.handle());
+        let (niri, scripted, backend) = Niri::new(None);
+        sched.niri = niri;
+        sched.niri_backend = Some(backend);
+        for event in scripted {
+            sched.schedule(event.after_ms, Action::Niri(event.event));
+        }
+        DetachedSession { _events: events, state: SessionState::new(Rc::new(RefCell::new(sched))) }
+    }
+
+    /// The state of the session.
+    pub fn state(&mut self) -> &mut SessionState {
+        &mut self.state
+    }
+}
+
 /// The runtime of a program: its session of the interpreter and its event loop. `kachel run` and `kachel render` both use
 /// one (SPEC 7, ADR 0025).
 pub struct Runtime<'a> {

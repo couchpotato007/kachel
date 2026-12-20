@@ -273,7 +273,37 @@ pub(crate) struct Machine<'a> {
     /// The call frames being run, innermost last.
     stack: Vec<CallFrame>,
     /// The state the session keeps (ADR 0049): the signals, the clock and the sources.
-    st: SessionState,
+    st: SessionSlot<'a>,
+    /// The frames below this machine's first frame: none for the interpreter's own run, the frames of the compiled code
+    /// for a call from it (`call_from_compiled`). E0506 counts both kinds of frame (ADR 0050, Amendment, point 3).
+    depth: usize,
+}
+
+/// The state of the session a machine runs with: its own, or the state of the compiled code that called the machine
+/// (`call_from_compiled`, ADR 0050, Amendment, point 3). The machine reads and writes it through `Deref`.
+pub(crate) enum SessionSlot<'a> {
+    Owned(SessionState),
+    Borrowed(&'a mut SessionState),
+}
+
+impl std::ops::Deref for SessionSlot<'_> {
+    type Target = SessionState;
+
+    fn deref(&self) -> &SessionState {
+        match self {
+            SessionSlot::Owned(state) => state,
+            SessionSlot::Borrowed(state) => state,
+        }
+    }
+}
+
+impl std::ops::DerefMut for SessionSlot<'_> {
+    fn deref_mut(&mut self) -> &mut SessionState {
+        match self {
+            SessionSlot::Owned(state) => state,
+            SessionSlot::Borrowed(state) => state,
+        }
+    }
 }
 
 /// The state a session keeps across calls (ADR 0049): the signals of the program (SPEC 10.2), the event loop, the scope
@@ -392,6 +422,26 @@ const KEPT_INNER: usize = 20;
 pub fn run(program: &Program, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
     let mut runtime = crate::event::Runtime::new(program, out, crate::event::Clock::Real)?;
     runtime.session().call(ROOT_OWNER, entry, Vec::new()).map(|_| ()).map_err(shorten_overflow)
+}
+
+/// Runs function `func` of `program` with the substitution `subst` and the words-as-values `args`, for compiled code that
+/// calls a dynamic function (ADR 0050, Amendment, point 2). `globals` are the values of the top-level lets (`None` for a
+/// source), `depth` is the number of frames the compiled code has below the call, and `out` and `st` are the output and the
+/// session of the compiled code: the call writes to the one and keeps the other (points 3). A panic comes back with its
+/// frames of the interpreter; the caller adds its own.
+#[allow(clippy::too_many_arguments)]
+pub fn call_from_compiled<'a>(
+    program: &'a Program,
+    out: &'a mut dyn Write,
+    st: &'a mut SessionState,
+    globals: Vec<Option<Owned>>,
+    depth: usize,
+    func: FnId,
+    subst: Subst,
+    args: Vec<Owned>,
+) -> Result<Owned, Panic> {
+    let mut machine = Machine { program, out, globals, stack: Vec::new(), st: SessionSlot::Borrowed(st), depth };
+    machine.invoke(func, args, subst, &[], None).map_err(into_panic)
 }
 
 /// A program whose top-level lets are set, which the caller can call function by function (the runtime of
@@ -721,7 +771,8 @@ impl<'a> Machine<'a> {
             out,
             globals: vec![None; program.global_count],
             stack: Vec::new(),
-            st,
+            st: SessionSlot::Owned(st),
+            depth: 0,
         })
     }
 
@@ -743,7 +794,7 @@ impl<'a> Machine<'a> {
         call_span: Option<Span>,
     ) -> Result<Owned, Flow> {
         let program = self.program;
-        if self.stack.len() >= MAX_DEPTH {
+        if self.depth + self.stack.len() >= MAX_DEPTH {
             return Err(self.overflow(call_span));
         }
         let mut function = id;
@@ -864,7 +915,7 @@ impl<'a> Machine<'a> {
             ExprKind::Global(..) => self.eval_global(e),
             ExprKind::Function(id) => Ok(self.function_value(*id, &e.ty)),
             ExprKind::Lambda { .. } => self.eval_lambda(e, locals),
-            ExprKind::Instance(_) | ExprKind::LambdaInstance { .. } => {
+            ExprKind::Instance(_) | ExprKind::LambdaInstance { .. } | ExprKind::InterpCall { .. } => {
                 unreachable!("the interpreter runs the typed IR, which has no instances (ADR 0044)")
             }
             ExprKind::Builtin(b) => Ok(words::builtin_value(self.info_of(&e.ty), *b)),

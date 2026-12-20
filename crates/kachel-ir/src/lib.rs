@@ -28,10 +28,10 @@ mod verify_tests;
 
 use std::rc::Rc;
 
-pub use event::{parse_fake_time, run_program, Clock, Fake, Runtime};
+pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, Runtime};
 pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Scripted};
 pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
-pub use interp::{run, Declared, ElementValue, Evaluator, Frame, Panic, Region, Session, SessionState, ROOT_OWNER};
+pub use interp::{call_from_compiled, run, Declared, ElementValue, Evaluator, Frame, Panic, Region, Session, SessionState, ROOT_OWNER};
 pub use kachel_rt::Owned;
 pub use words::{element_or_region, function_of, owned_int, owned_record, owned_signal, owned_unit, signal_of, text_of, ElementOrRegion};
 pub use signal::NodeId;
@@ -233,6 +233,14 @@ pub enum ExprKind {
         callee: Box<Expr>,
         args: Vec<Expr>,
         tail: bool,
+    },
+    /// A call of a dynamic function (ADR 0050, Amendment) in a mono program: the function runs on the interpreter with
+    /// `subst`, its substitution of the variables of the function (concrete, as the call makes it). Only a mono program
+    /// has it: the interpreter runs the typed IR, where the call is a `Call`.
+    InterpCall {
+        function: FnId,
+        subst: kachel_rt::subst::Subst,
+        args: Vec<Expr>,
     },
     /// A tuple of values, in order.
     Tuple(Vec<Expr>),

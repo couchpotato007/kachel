@@ -12,12 +12,7 @@ const LANGUAGE_MD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/LANGU
 /// The `kachel run` blocks that the JIT does not run yet (ADR 0048): the first line of the block, and why it is skipped.
 /// Every `kachel run` block runs on both backends; an entry must match exactly one run block, or the test fails. The list
 /// must be empty when M3-19 and M3-20 are done.
-const JIT_SKIPPED: &[(&str, &str)] = &[
-    (
-        "type Point = {x: float, y: float}",
-        "polymorphic recursion of `wrap` (ADR 0044): a pending user decision, refused by the JIT until it is made",
-    ),
-];
+const JIT_SKIPPED: &[(&str, &str)] = &[];
 
 /// One fenced code block: its opening line (1-based), its info string and its body.
 struct Block {

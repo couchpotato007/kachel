@@ -183,23 +183,34 @@ fn a_generic_function_that_is_never_called_has_no_instance() {
     assert!(mono.entries.iter().all(|(_, instance)| mono.instances[*instance].name == "main"));
 }
 
-/// ADR 0050, point 1: a polymorphic recursion that grows its types has one dynamic instance per function, with its
-/// variables kept, and the growing call is the call the JIT refuses at (`dynamic_call`).
+/// ADR 0050, Amendment, point 1: a polymorphic recursion that grows its types makes no instance of its dynamic function. A
+/// call from monomorphic code is an interpreter call with the concrete substitution, and the growing call is recorded.
 #[test]
-fn a_polymorphic_recursion_that_grows_its_types_is_one_dynamic_instance() {
+fn a_polymorphic_recursion_that_grows_its_types_makes_no_instance() {
     let (_, mono) = mono(
         "growing",
         "fn wrap(n: int, x: a): string\n  if n == 0 then show(x) else wrap(n - 1, (x, n)) end\nend\n\npub fn main()\n  print(wrap(2, \"s\"))\nend\n",
     );
     assert!(mono.refused.is_none(), "the program is not refused by monomorphization");
-    let wraps = instances_of(&mono, "wrap");
-    assert_eq!(wraps.len(), 1, "one instance of the dynamic function");
-    assert!(wraps[0].dynamic);
-    assert_eq!(wraps[0].type_args.len(), 1);
-    assert!(matches!(wraps[0].type_args[0], crate::Ty::Var(_)), "its variable is kept");
-    let call = mono.dynamic_call.expect("the growing call is recorded");
+    assert!(instances_of(&mono, "wrap").is_empty(), "wrap has no instance");
+    let main = instances_of(&mono, "main");
+    let calls: Vec<_> = main.iter().flat_map(|i| interp_calls(&i.func.body)).collect();
+    assert_eq!(calls.len(), 1, "main calls wrap on the interpreter");
+    assert_eq!(calls[0].1.values().cloned().collect::<Vec<_>>(), [Ty::Str], "wrap at the type of its argument");
+    let call = mono.polymorphic_recursion.expect("the growing call is recorded");
     assert_eq!(call.function, "wrap");
-    assert_eq!(call.span.start.line, 2, "the recursive call, which is the open one");
+    assert_eq!(call.span.start.line, 2, "the recursive call, inside the dynamic function");
+}
+
+/// The `(function, substitution)` of each interpreter call in `e`, in source order.
+fn interp_calls(e: &Expr) -> Vec<(FnId, kachel_rt::subst::Subst)> {
+    let mut out = Vec::new();
+    crate::mono::walk(e, &mut |x| {
+        if let ExprKind::InterpCall { function, subst, .. } = &x.kind {
+            out.push((*function, subst.clone()));
+        }
+    });
+    out
 }
 
 /// The entry of `main` is its instance, and the instance of an entry is found by its function.
@@ -301,27 +312,14 @@ fn a_let_polymorphic_lambda_captured_by_a_lambda_is_refused_for_now() {
     assert_eq!(refused.kind, crate::mono::RefusalKind::PolymorphicLocal);
 }
 
-/// A polymorphic recursion whose types grow is a dynamic component (ADR 0050, point 1): its instances are marked.
-#[test]
-fn a_polymorphic_recursion_that_grows_its_types_is_marked_dynamic() {
-    let (_, mono) = mono(
-        "dyn-growing",
-        "fn wrap(n: int, x: a): string\n  if n == 0 then show(x) else wrap(n - 1, (x, n)) end\nend\n\npub fn main()\n  print(wrap(2, \"s\"))\nend\n",
-    );
-    let wraps = instances_of(&mono, "wrap");
-    assert!(!wraps.is_empty(), "wrap has instances");
-    assert!(wraps.iter().all(|i| i.dynamic), "every instance of the growing recursion is dynamic");
-    assert!(instances_of(&mono, "main").iter().all(|i| !i.dynamic), "main is not dynamic");
-}
-
-/// A cycle that only renames the caller's variables, or calls at a type without variables, is not dynamic: its instances
-/// are the same as before (ADR 0050, point 5).
+/// A cycle that only renames the caller's variables, or calls at a type without variables, is not dynamic: it has no growing
+/// call (ADR 0050, point 5).
 #[test]
 fn a_recursion_without_growing_types_is_not_dynamic() {
     let (_, mono) = mono(
         "dyn-static",
         "fn ping(x, n)\n  if n == 0 then x else pong(x, n - 1) end\nend\n\nfn pong(x, n)\n  if n == 0 then x else ping(x, n - 1) end\nend\n\nfn count(n: int, x: a): string\n  if n == 0 then show(x) else count(n - 1, show(x)) end\nend\n\npub fn main()\n  print(ping(1, 3))\n  print(ping(\"a\", 2))\n  print(count(2, 1))\nend\n",
     );
-    assert!(mono.instances.iter().all(|i| !i.dynamic), "no instance is dynamic");
+    assert!(mono.polymorphic_recursion.is_none(), "no call grows a type in a cycle");
     assert!(mono.refused.is_none(), "the program is not refused");
 }
