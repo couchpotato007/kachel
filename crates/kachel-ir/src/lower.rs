@@ -962,17 +962,19 @@ impl<'a> Lowerer<'a> {
             captures.push(self.local_slot(*id, outer));
             inner.push(*slot);
         }
+        // A closure is a function value (ADR 0036, G5): its type is a function type whose parameters are not shown.
+        let ty = Ty::Fn(vec![Ty::Unit; params], Box::new(body.ty.clone()));
         self.functions[func] = Function {
             name: "<closure>".to_string(),
             file: self.path.to_string(),
-            ty: Ty::Unit,
+            ty: ty.clone(),
             params,
             slots: ctx.next_slot,
             captures: inner,
             body,
         };
         Expr {
-            ty: Ty::Unit,
+            ty,
             span,
             kind: ExprKind::Lambda { func, captures },
         }

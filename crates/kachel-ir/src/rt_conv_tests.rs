@@ -149,6 +149,23 @@ fn a_top_level_function_is_a_closure_with_an_empty_environment() {
 }
 
 #[test]
+fn a_closure_reads_back_with_the_substitution_of_its_instance() {
+    // The substitution of the frame that made the lambda is in the instance table: the closure word names it.
+    let subst: Subst = [(4, Ty::Int)].into_iter().collect();
+    let closure = Value::Closure(Rc::new(Closure { func: 5, env: vec![Value::Int(1)], subst: subst.clone() }));
+    let back = round_trip(&closure, &Ty::Fn(Vec::new(), Box::new(Ty::Int)));
+    let Value::Closure(c) = back else { panic!("a closure reads back as a closure") };
+    assert_eq!((c.func, &c.subst), (5, &subst));
+}
+
+#[test]
+fn a_built_in_value_names_its_built_in() {
+    let info = kachel_rt::type_info(&Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int)));
+    let value = super::builtin_value(info, Builtin::Min);
+    assert!(matches!(super::named_of(&value), super::Named::Builtin(Builtin::Min)));
+}
+
+#[test]
 fn a_fieldless_enum_is_one_unboxed_tag_word() {
     let v = Value::Variant { enum_id: 0, tag: 1, payload: Rc::from(Vec::new()) };
     check(v.clone(), plain_ty());

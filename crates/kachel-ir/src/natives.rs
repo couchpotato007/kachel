@@ -6,7 +6,6 @@
 use std::collections::HashMap;
 
 use kachel_diag::Span;
-use kachel_rt::subst::Subst;
 use kachel_rt::{self as rt, NativeFn, Owned, RtCtx, TypeInfo, OK, PANIC};
 use kachel_sema::{Builtin, Ty};
 
@@ -154,35 +153,59 @@ unsafe extern "C" fn call_back(ctx: *mut RtCtx, closure: u64, tys: *const &'stat
 }
 
 impl Host {
+    /// Runs the closure object `closure` (borrowed) with the parameter words `args` and the result type of `tys` (ADR
+    /// 0036, "Interpreter (M3-08)", G5): a function of the program runs with the substitution of its instance and its
+    /// captures, and a built-in runs with the types the native passed.
     fn call_closure(&mut self, closure: u64, tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> Result<(), Flow> {
         // SAFETY: the machine is the one that runs the native, and the native does not use it while the callback runs.
         let machine = unsafe { &mut *self.machine };
         let program = machine.program;
-        let fn_ty = Ty::Fn(Vec::new(), Box::new(Ty::Unit));
-        let Some(Value::Closure(closure)) = rt_conv::values_of_words(&[&fn_ty], &[closure], program)
-            .unwrap_or_else(unsupported)
-            .pop()
-            .map(|value| machine.legacy(value, &fn_ty))
-        else {
-            // A built-in passed to a native as a function is not called through the runtime yet (ADR 0036, M3-08).
-            panic!("internal error: a built-in passed to a native as a function is not supported yet")
+        // The function value is shared for the call (its references are given back when it ends).
+        let fn_info = rt::type_info(&Ty::Fn(Vec::new(), Box::new(Ty::Unit)));
+        let function = rt::share_words(&[closure], fn_info);
+        let named = rt_conv::named_of(&function);
+        let arity = match &named {
+            rt_conv::Named::Builtin(b) => builtin_arity(*b),
+            rt_conv::Named::Closure { func, .. } => program.functions[*func].params,
         };
-        let params = program.functions[closure.func].params;
         // SAFETY: the native passes one type per parameter, then the result type (`kachel_rt::CallHook`).
-        let sig = unsafe { std::slice::from_raw_parts(tys, params + 1) };
-        let param_tys: Vec<&Ty> = sig[..params].iter().map(|t| t.ty()).collect();
-        let words: usize = sig[..params].iter().map(|t| t.layout().words()).sum();
+        let sig = unsafe { std::slice::from_raw_parts(tys, arity + 1) };
+        let param_tys: Vec<Ty> = sig[..arity].iter().map(|t| t.ty().clone()).collect();
+        let ret_ty = sig[arity].ty().clone();
+        let words: usize = sig[..arity].iter().map(|t| t.layout().words()).sum();
         // SAFETY: the native passes the words of the parameters, `words` of them.
         let arg_words = unsafe { std::slice::from_raw_parts(args, words) };
-        let values = rt_conv::values_of_words(&param_tys, arg_words, program).unwrap_or_else(unsupported);
-        let result = machine.invoke(closure.func, values, Subst::new(), Some(&*closure), Some(self.span))?;
-        let owned = rt_conv::to_rt(&result, sig[params].ty(), program).unwrap_or_else(unsupported);
+        let mut values = Vec::with_capacity(arity);
+        let mut at = 0;
+        for info in &sig[..arity] {
+            let n = info.layout().words();
+            values.push(Value::Rt(rt::share_words(&arg_words[at..at + n], info)));
+            at += n;
+        }
+        let result = match named {
+            rt_conv::Named::Builtin(b) => {
+                let values: Vec<Value> = values.into_iter().zip(&param_tys).map(|(v, t)| machine.legacy(v, t)).collect();
+                machine.builtin(b, values, &param_tys, &ret_ty, &self.span)
+            }
+            rt_conv::Named::Closure { func, subst, env } => {
+                let env: Vec<Value> = env.into_iter().map(Value::Rt).collect();
+                machine.invoke(func, values, subst, &env, Some(self.span))
+            }
+        }?;
+        drop(function);
+        let owned = rt_conv::to_rt(&result, &ret_ty, program).unwrap_or_else(unsupported);
         for (i, word) in owned.into_words().into_iter().enumerate() {
             // SAFETY: `ret` has room for the words of the result, which the native sized from the result type.
             unsafe { *ret.add(i) = word };
         }
         Ok(())
     }
+}
+
+/// The number of arguments of a built-in used as a value. `print`, `assert` and `panic` take one argument; the others
+/// have a signature (`builtin_signature`).
+fn builtin_arity(builtin: Builtin) -> usize {
+    builtin_signature(builtin).map_or(1, |(params, _)| params.len())
 }
 
 /// The type variables of a signature in the order of their first occurrence (parameters, then the result), without

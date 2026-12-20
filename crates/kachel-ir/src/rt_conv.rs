@@ -9,7 +9,8 @@
 use std::rc::Rc;
 
 use indexmap::IndexMap;
-use kachel_rt::{self as rt, Decls, Layout, Owned, Part};
+use kachel_rt::subst::{self, Subst};
+use kachel_rt::{self as rt, Decls, Layout, Owned, Part, TypeInfo};
 use kachel_sema::Ty;
 
 use crate::interp::{Closure, ElementValue, Key, Region, Value};
@@ -196,12 +197,12 @@ fn write(value: &Value, ty: &Ty, program: &Program, out: &mut Out) -> Result<(),
             }
             out.ptr(rt::map_new(((**key_ty).clone(), key_mask), ((**value_ty).clone(), value_mask), words));
         }
-        Value::Closure(closure) => write_closure(closure.func, &closure.env, program, out)?,
-        Value::Function(id) => write_closure(*id, &[], program, out)?,
-        Value::Builtin(b) => {
-            let index = Builtin::ALL.iter().position(|x| x == b).expect("every built-in is in Builtin::ALL");
-            out.ptr(rt::closure_new(BUILTIN_BASE + index as u64, Vec::new(), &[]));
+        Value::Closure(closure) => {
+            let instance = subst::instance(closure.func, &closure.subst);
+            write_closure(closure.func, instance, &closure.env, program, out)?
         }
+        Value::Function(id) => write_closure(*id, subst::instance(*id, &Subst::new()), &[], program, out)?,
+        Value::Builtin(b) => out.ptr(builtin_object(*b)),
         Value::Element(element) => out.ptr(rt::opaque_new(Box::new((**element).clone()))),
         Value::Signal(id) => out.word(id.to_word()),
         Value::Region(region) => out.ptr(rt::opaque_new(Box::new((**region).clone()))),
@@ -243,14 +244,60 @@ fn words_of(value: &Value, ty: &Ty, program: &Program) -> Result<Vec<u64>, Unsup
     Ok(words)
 }
 
-fn write_closure(func: usize, env: &[Value], program: &Program, out: &mut Out) -> Result<(), Unsupported> {
+fn write_closure(func: usize, instance: u32, env: &[Value], program: &Program, out: &mut Out) -> Result<(), Unsupported> {
     let tys = env.iter().map(|v| infer(v, program)).collect::<Result<Vec<Ty>, _>>()?;
     let pairs: Vec<(&Value, &Ty)> = env.iter().zip(tys.iter()).collect();
     let mut body = Out::default();
     let parts = write_parts(&pairs, program, &mut body)?;
     let (words, _) = body.take();
-    out.ptr(rt::closure_new(func as u64, parts, &words));
+    out.ptr(rt::closure_with_instance(func as u64, u64::from(instance), parts, &words));
     Ok(())
+}
+
+/// The closure object of a built-in used as a value: its function word is `BUILTIN_BASE` plus its index, and it has no
+/// instance (`rt::NO_INSTANCE`): its types come from the call.
+fn builtin_object(b: Builtin) -> u64 {
+    let index = Builtin::ALL.iter().position(|x| *x == b).expect("every built-in is in Builtin::ALL");
+    rt::closure_with_instance(BUILTIN_BASE + index as u64, rt::NO_INSTANCE, Vec::new(), &[])
+}
+
+/// A function value of the type `info` (ADR 0036, "Interpreter (M3-08)", G5): the closure object of `func` with the
+/// instance `instance` (see `kachel_rt::subst::instance`) and the captured values `env`, each owning its words.
+pub fn function_value(info: &'static TypeInfo, func: u64, instance: u64, env: Vec<Owned>) -> Owned {
+    let mut parts: Vec<Part> = Vec::with_capacity(env.len());
+    let mut words = Vec::new();
+    for value in env {
+        parts.push((value.info().ty().clone(), value.info().layout().ptrs().to_vec()));
+        words.extend(value.into_words());
+    }
+    Owned::new(vec![rt::closure_with_instance(func, instance, parts, &words)], info)
+}
+
+/// The function value of a built-in, of the type `info` (see `builtin_object`).
+pub fn builtin_value(info: &'static TypeInfo, b: Builtin) -> Owned {
+    Owned::new(vec![builtin_object(b)], info)
+}
+
+/// What a function value names when it is called: a built-in, or a function with the substitution of its instance and
+/// the values it captured.
+pub enum Named {
+    Builtin(Builtin),
+    Closure { func: usize, subst: Subst, env: Vec<Owned> },
+}
+
+/// What the function value `owned` names (see `Named`). Its captures own their references.
+pub fn named_of(owned: &Owned) -> Named {
+    let p = owned.words()[0];
+    // SAFETY: a function word is a live closure object that `owned` keeps alive.
+    let (func, instance) = unsafe { (rt::closure_func(p), rt::closure_instance(p)) };
+    if func >= BUILTIN_BASE {
+        return Named::Builtin(Builtin::ALL[(func - BUILTIN_BASE) as usize]);
+    }
+    let Ok(instance) = u32::try_from(instance) else {
+        panic!("internal error: a closure of a program function has no instance")
+    };
+    let (func, subst) = subst::instance_of(instance);
+    Named::Closure { func, subst, env: owned.captures() }
 }
 
 /// The type variable that marks a part of a value's type which the value does not show: the element of an empty array,
@@ -439,12 +486,18 @@ fn read(ty: &Ty, words: &[u64], pos: &mut usize, program: &Program) -> Result<Va
         Ty::Fn(..) => {
             let p = next(words, pos);
             // SAFETY: as for `Str`: the closure object is live while the owned value is.
-            let (func, env_words, parts) = unsafe { (rt::closure_func(p), rt::closure_env(p), rt::descriptor_of(p).parts()) };
+            let (func, instance, env_words, parts) = unsafe {
+                (rt::closure_func(p), rt::closure_instance(p), rt::closure_env(p), rt::descriptor_of(p).parts())
+            };
             if func >= BUILTIN_BASE {
                 return Ok(Value::Builtin(Builtin::ALL[(func - BUILTIN_BASE) as usize]));
             }
+            let Ok(instance) = u32::try_from(instance) else {
+                return unsupported("a closure of a program function without an instance");
+            };
+            let (func, subst) = subst::instance_of(instance);
             let env = read_seq(parts, env_words, &mut 0, program)?;
-            Value::Closure(Rc::new(Closure { func: func as usize, env, subst: Default::default() }))
+            Value::Closure(Rc::new(Closure { func, env, subst }))
         }
         Ty::Array(elem) => {
             let p = next(words, pos);

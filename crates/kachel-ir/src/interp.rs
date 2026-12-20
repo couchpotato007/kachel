@@ -213,7 +213,7 @@ pub struct Closure {
     pub func: FnId,
     pub env: Vec<Value>,
     /// The substitution of the frame that made the lambda: its body's types are in that frame's variables (ADR 0036,
-    /// "Interpreter (M3-08)", G2). A closure read from words has none.
+    /// "Interpreter (M3-08)", G2 and G5). A closure read from words has the substitution of its instance.
     pub subst: Subst,
 }
 
@@ -258,7 +258,7 @@ pub(crate) enum Flow {
 #[derive(Debug)]
 pub(crate) struct CallFrame {
     pub(crate) func: FnId,
-    // Read by the calls of closures once they carry instance ids (M3-08 group G5).
+    /// Not read by the interpreter yet.
     #[allow(dead_code)]
     pub(crate) instance: u32,
     pub(crate) subst: Subst,
@@ -398,6 +398,12 @@ pub(crate) fn callee_subst_in(program: &Program, caller: &CallFrame, id: FnId, c
         *ty = subst::close(ty, &Subst::new());
     }
     s
+}
+
+/// What a call invokes: a function of the program with its substitution and the values it captured, or a built-in.
+enum Callee {
+    Func { func: FnId, subst: Subst, env: Vec<Value> },
+    Builtin(Builtin),
 }
 
 pub(crate) struct Machine<'a> {
@@ -736,6 +742,15 @@ fn item_at(source: &Owned, n: u64) -> Owned {
     }
 }
 
+/// The signal a slot holds: its handle as words (a signal captured by a closure, G5), or a legacy signal value.
+fn signal_of(v: &Value) -> NodeId {
+    match v {
+        Value::Rt(owned) => NodeId::from_word(owned.words()[0]),
+        Value::Signal(id) => *id,
+        other => unreachable!("a signal slot holds a signal, found {other:?}"),
+    }
+}
+
 /// The int an index local holds: its words, or a legacy int (until every producer gives words).
 fn int_of(v: &Value) -> i64 {
     match v {
@@ -834,17 +849,17 @@ impl<'a> Machine<'a> {
     /// Calls a function. `call_span` is the call expression in the caller, or `None` when the
     /// runtime itself calls (the entry point and the initializers).
     fn call(&mut self, id: FnId, args: Vec<Value>, call_span: Option<Span>) -> Result<Value, Flow> {
-        self.invoke(id, args, Subst::new(), None, call_span)
+        self.invoke(id, args, Subst::new(), &[], call_span)
     }
 
-    /// Calls function `id` with the substitution `subst` of its type variables (empty for a monomorphic function);
-    /// `closure` is its environment when it is a lambda.
+    /// Calls function `id` with the substitution `subst` of its type variables (empty for a monomorphic function); `env`
+    /// are the values a lambda captured (empty for a function of the program).
     pub(crate) fn invoke(
         &mut self,
         id: FnId,
         args: Vec<Value>,
         subst: Subst,
-        closure: Option<&Closure>,
+        env: &[Value],
         call_span: Option<Span>,
     ) -> Result<Value, Flow> {
         let program = self.program;
@@ -854,10 +869,8 @@ impl<'a> Machine<'a> {
         let function = &program.functions[id];
         let mut locals = args;
         locals.resize(function.slots, Value::Unit);
-        if let Some(c) = closure {
-            for (value, &slot) in c.env.iter().zip(&function.captures) {
-                locals[slot] = value.clone();
-            }
+        for (value, &slot) in env.iter().zip(&function.captures) {
+            locals[slot] = value.clone();
         }
         let instance = subst::instance(id, &subst);
         self.stack.push(CallFrame { func: id, instance, subst });
@@ -1000,9 +1013,9 @@ impl<'a> Machine<'a> {
             ExprKind::Unit => Ok(Value::Rt(rt_conv::owned_unit())),
             ExprKind::Local(slot) => Ok(locals[*slot].clone()),
             ExprKind::Global(..) => self.eval_global(e),
-            ExprKind::Function(id) => Ok(Value::Function(*id)),
+            ExprKind::Function(id) => Ok(Value::Rt(self.function_value(*id, &e.ty))),
             ExprKind::Lambda { .. } => self.eval_lambda(e, locals),
-            ExprKind::Builtin(b) => Ok(Value::Builtin(*b)),
+            ExprKind::Builtin(b) => Ok(Value::Rt(rt_conv::builtin_value(self.info_of(&e.ty), *b))),
             ExprKind::Tuple(..) => self.eval_tuple(e, locals),
             ExprKind::Record(..) => self.eval_record(e, locals),
             ExprKind::RecordUpdate { .. } => self.eval_record_update(e, locals),
@@ -1040,8 +1053,8 @@ impl<'a> Machine<'a> {
         };
         let mut values = Vec::with_capacity(props.len());
         for (label, x) in props {
-            let thunk = self.eval_value(x, locals)?;
-            let id = self.binding(&thunk, x.span);
+            let thunk = self.eval_owned(x, locals)?;
+            let id = self.binding(thunk, x.span);
             values.push((label.clone(), self.owned(&Value::Signal(id))));
         }
         let mut kids = Vec::with_capacity(children.len());
@@ -1055,9 +1068,8 @@ impl<'a> Machine<'a> {
     }
 
     /// Makes a binding of the closure `thunk`: its value is the closure's, and it is recomputed when what it read changes.
-    fn binding(&mut self, thunk: &Value, span: Span) -> NodeId {
+    fn binding(&mut self, thunk: Owned, span: Span) -> NodeId {
         let sig = self.signals.clone();
-        let thunk = self.owned(thunk);
         let owner = self.owner;
         let id = sig.binding(self, span, Some(value_eq()), move |_sig, cx| {
             cx.run_thunk_in(owner, &thunk, span)
@@ -1070,8 +1082,8 @@ impl<'a> Machine<'a> {
     /// span of the call for the stack.
     pub(crate) fn call_closure(&mut self, f: &Value, args: Vec<Value>, span: Span) -> Result<Value, Panic> {
         let result = match f {
-            Value::Closure(c) => self.invoke(c.func, args, c.subst.clone(), Some(&**c), Some(span)),
-            Value::Function(id) => self.invoke(*id, args, Subst::new(), None, Some(span)),
+            Value::Closure(c) => self.invoke(c.func, args, c.subst.clone(), &c.env, Some(span)),
+            Value::Function(id) => self.invoke(*id, args, Subst::new(), &[], Some(span)),
             other => unreachable!("sema checks that a closure is called, found {other:?}"),
         };
         result.map_err(into_panic)
@@ -1089,9 +1101,7 @@ impl<'a> Machine<'a> {
 
     /// Evaluates `ExprKind::Signal`, called by `eval`: a tracked read of the signal in the slot.
     fn eval_signal(&mut self, slot: usize, locals: &mut Vec<Value>) -> Result<Value, Flow> {
-        let Value::Signal(id) = locals[slot] else {
-            unreachable!("a signal slot holds a signal")
-        };
+        let id = signal_of(&locals[slot]);
         let sig = self.signals.clone();
         let owned = sig.read(self, id).map_err(|p| Flow::Panic(Box::new(p)))?;
         Ok(self.value_of(&owned))
@@ -1122,8 +1132,7 @@ impl<'a> Machine<'a> {
         let ExprKind::NewDerived { thunk, name } = &e.kind else {
             unreachable!("`eval_new_derived` is called for its kind only")
         };
-        let closure = self.eval_value(thunk, locals)?;
-        let closure = self.owned(&closure);
+        let closure = self.eval_owned(thunk, locals)?;
         let span = e.span;
         let sig = self.signals.clone();
         let owner = self.owner;
@@ -1149,12 +1158,11 @@ impl<'a> Machine<'a> {
             let value = match child {
                 Child::One(x) => self.eval_value(x, locals)?,
                 Child::Select { select, branches } => {
-                    let thunk = self.eval_value(select, locals)?;
-                    let select_id = self.binding(&thunk, select.span);
+                    let thunk = self.eval_owned(select, locals)?;
+                    let select_id = self.binding(thunk, select.span);
                     let mut closures = Vec::with_capacity(branches.len());
                     for b in branches {
-                        let closure = self.eval_value(b, locals)?;
-                        closures.push(self.owned(&closure));
+                        closures.push(self.eval_owned(b, locals)?);
                     }
                     Value::Region(Rc::new(Region::Select {
                         select: select_id,
@@ -1169,12 +1177,10 @@ impl<'a> Machine<'a> {
                     key_span,
                     in_place,
                 } => {
-                    let thunk = self.eval_value(items, locals)?;
-                    let items_id = self.binding(&thunk, items.span);
-                    let key = self.eval_value(key, locals)?;
-                    let key = self.owned(&key);
-                    let body = self.eval_value(body, locals)?;
-                    let body = self.owned(&body);
+                    let thunk = self.eval_owned(items, locals)?;
+                    let items_id = self.binding(thunk, items.span);
+                    let key = self.eval_owned(key, locals)?;
+                    let body = self.eval_owned(body, locals)?;
                     Value::Region(Rc::new(Region::Each {
                         items: items_id,
                         key,
@@ -1237,14 +1243,28 @@ impl<'a> Machine<'a> {
         let ExprKind::Lambda { func, captures } = &e.kind else {
             unreachable!("`eval_lambda` is called for its kind only")
         };
-        Ok({
-                let env = captures.iter().map(|&slot| locals[slot].clone()).collect();
-                Value::Closure(Rc::new(Closure {
-                    func: *func,
-                    env,
-                    subst: self.frame().subst.clone(),
-                }))
-            })
+        let env = captures.iter().map(|&slot| self.capture(&locals[slot])).collect();
+        let instance = subst::instance(*func, &self.frame().subst);
+        Ok(Value::Rt(rt_conv::function_value(self.info_of(&e.ty), *func as u64, u64::from(instance), env)))
+    }
+
+    /// The words of a captured local: a `Value::Rt` is shared, and any other value is converted at its own type.
+    fn capture(&self, v: &Value) -> Owned {
+        match v {
+            Value::Rt(owned) => owned.clone(),
+            other => {
+                let ty = rt_conv::infer(other, self.program).unwrap_or_else(|err| panic!("internal error: {err}"));
+                rt_conv::to_rt(other, &ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}"))
+            }
+        }
+    }
+
+    /// The function value of the top-level function `func`, whose type in the expression is `ty`: its instance is the
+    /// substitution the call would make (see `callee_subst_in`).
+    fn function_value(&self, func: FnId, ty: &Ty) -> Owned {
+        let subst = callee_subst_in(self.program, self.frame(), func, ty);
+        let instance = subst::instance(func, &subst);
+        rt_conv::function_value(self.info_of(ty), func as u64, u64::from(instance), Vec::new())
     }
 
     /// Evaluates `ExprKind::Tuple`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1388,34 +1408,62 @@ impl<'a> Machine<'a> {
         let ExprKind::Call { callee, args } = &e.kind else {
             unreachable!("`eval_call` is called for its kind only")
         };
-        Ok({
-                let f = self.eval_value(callee, locals)?;
-                let mut values = Vec::with_capacity(args.len());
-                for a in args {
-                    values.push(self.eval(a, locals)?);
-                }
-                match f {
-                    Value::Function(id) => {
-                        let subst = callee_subst_in(self.program, self.frame(), id, &callee.ty);
-                        return self.invoke(id, values, subst, None, Some(e.span));
-                    }
-                    // A closure's variables are those of its enclosing function: its substitution is captured with it
-                    // when closures get instance ids (M3-08 group G5). Until then a closure runs with an empty one.
-                    Value::Closure(c) => {
-                        return self.invoke(c.func, values, c.subst.clone(), Some(&*c), Some(e.span));
-                    }
-                    Value::Builtin(b) if crate::natives::runs_on_words(b) => {
-                        let arg_tys = self.concrete_args(args);
-                        let ret = closed_of(self.frame(), &e.ty).into_owned();
-                        self.builtin(b, values, &arg_tys, &ret, &e.span)?
-                    }
-                    Value::Builtin(b) => {
-                        let values = self.legacy_args(values, args);
-                        self.builtin(b, values, &[], &Ty::Unit, &e.span)?
-                    }
-                    other => unreachable!("sema checks that callees are functions, found {other:?}"),
-                }
-            })
+        // A function or a built-in named by the call is called without making its value (ADR 0036, G5).
+        let target = match &callee.kind {
+            ExprKind::Function(id) => Callee::Func {
+                func: *id,
+                subst: callee_subst_in(self.program, self.frame(), *id, &callee.ty),
+                env: Vec::new(),
+            },
+            ExprKind::Builtin(b) => Callee::Builtin(*b),
+            _ => {
+                let f = self.eval(callee, locals)?;
+                self.callee_of(f, &callee.ty)
+            }
+        };
+        let mut values = Vec::with_capacity(args.len());
+        for a in args {
+            values.push(self.eval(a, locals)?);
+        }
+        match target {
+            Callee::Func { func, subst, env } => self.invoke(func, values, subst, &env, Some(e.span)),
+            Callee::Builtin(b) if crate::natives::runs_on_words(b) => {
+                let arg_tys = self.concrete_args(args);
+                let ret = closed_of(self.frame(), &e.ty).into_owned();
+                self.builtin(b, values, &arg_tys, &ret, &e.span)
+            }
+            Callee::Builtin(b) => {
+                let values = self.legacy_args(values, args);
+                self.builtin(b, values, &[], &Ty::Unit, &e.span)
+            }
+        }
+    }
+
+    /// What the callee value `f` (of the expression type `ty`) names: a function value is read from its words (its
+    /// instance gives the substitution and its captures the environment), and a legacy value as it is.
+    fn callee_of(&self, f: Value, ty: &Ty) -> Callee {
+        match f {
+            Value::Rt(owned) => match rt_conv::named_of(&owned) {
+                rt_conv::Named::Builtin(b) => Callee::Builtin(b),
+                rt_conv::Named::Closure { func, subst, env } => Callee::Func {
+                    func,
+                    subst,
+                    env: env.into_iter().map(Value::Rt).collect(),
+                },
+            },
+            Value::Function(id) => Callee::Func {
+                func: id,
+                subst: callee_subst_in(self.program, self.frame(), id, ty),
+                env: Vec::new(),
+            },
+            Value::Closure(c) => Callee::Func {
+                func: c.func,
+                subst: c.subst.clone(),
+                env: c.env.clone(),
+            },
+            Value::Builtin(b) => Callee::Builtin(b),
+            other => unreachable!("sema checks that callees are functions, found {other:?}"),
+        }
     }
 
     /// Evaluates `ExprKind::Neg`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1676,9 +1724,7 @@ impl<'a> Machine<'a> {
                             span,
                         } => {
                             let v = self.eval_value(value, locals)?;
-                            let Value::Signal(id) = locals[*slot] else {
-                                unreachable!("a state slot holds a cell")
-                            };
+                            let id = signal_of(&locals[*slot]);
                             if let Err(forbidden) = signal::forbid_in_computation(&format!("state {name}"), *span) {
                                 let at = forbidden.origin.start;
                                 return Err(self.fail(
@@ -1739,7 +1785,7 @@ impl<'a> Machine<'a> {
 
     /// A built-in call. Sema has checked the arity and the argument type.
     /// `arg_tys` and `ret` are the concrete types of the call (used when the built-in runs on words).
-    fn builtin(&mut self, b: Builtin, mut args: Vec<Value>, arg_tys: &[Ty], ret: &Ty, span: &Span) -> Result<Value, Flow> {
+    pub(crate) fn builtin(&mut self, b: Builtin, mut args: Vec<Value>, arg_tys: &[Ty], ret: &Ty, span: &Span) -> Result<Value, Flow> {
         if let (Some(native), Some((params, sig_ret))) = (kachel_rt::natives::builtin_fn(b), crate::natives::builtin_signature(b)) {
             let sig = crate::natives::Signature { params: &params, ret: &sig_ret };
             return crate::natives::call(self, native, sig, args, arg_tys, ret, span);
