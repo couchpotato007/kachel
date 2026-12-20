@@ -40,3 +40,35 @@ runs a `dyn Trait`: one compiled body, and the type behind a value described at 
   goes away.
 - A second calling convention exists inside the JIT (type parameters and uniform words), limited to dyn components.
 - Closures created inside dyn code capture uniform words and the `TypeInfo`s they need.
+
+## Implementation
+
+Status of M3-25 (#81): partly done, stopped at a green commit after step 2 of the ticket. The JIT still refuses
+polymorphic recursion with E0017, so the acceptance of #81 does not hold yet.
+
+Done:
+- **Detection (point 1).** `kachel_ir::mono` finds the dynamic components by a Tarjan pass over the call graph of the
+  generic functions (`dynamic_functions`). An edge is *growing* when the callee's type arguments, matched at the call
+  site, contain a type variable inside a type constructor (`(a, int)`, `[a]`). A function of a strongly connected
+  component with a growing edge is dynamic; its lambdas are dynamic with it. `Instance::dynamic` carries the mark.
+  `kachel dump --stage=mono` prints `; instance NAME dynamic`, and `"dynamic": true` in the JSON, for those instances
+  only (golden `dump/mono_dynamic`).
+- **Deviation (detection).** Point 1 says "not a renaming of the caller's variables". That also flags finite cycles
+  such as `f[a]` calling `f[string]`, which would move the instances of programs that mono handles. The implemented
+  rule flags only the cycles that can grow, a superset of the infinite ones; a finite cycle keeps its instances.
+- **Runtime helpers (points 2 and 3, the helpers only).** `kachel_rt::uniform`: `type_info_applied(ctor, params, args)`
+  interns the `TypeInfo` of a constructor applied to argument infos; `box_words` and `unbox_words` convert a value of a
+  given `TypeInfo` to one uniform word and back (the value itself for one word, zero for no words, else a boxed object).
+
+Not done (what is left of M3-25):
+- Mono still makes one instance per concrete type argument for a dynamic function, so the growing recursion is still
+  refused at depth 32. Next: one instance per dynamic function with its variables as `Ty::Var` in the instance's type
+  and body (its substitution is the identity), keyed by the function alone.
+- The JIT compiles such instances: hidden `TypeInfo` parameters (one per variable, in `type_args` order), one uniform word
+  for each parameter or result whose type has a variable, and a call from concrete code that boxes its arguments. The
+  `TypeInfo` of an expression type with variables is built at run time (`type_info_applied`) from the frame's infos.
+  Lambdas, equality, order, `show`, map keys and retain/release of variable-typed values go through `kachel_rt`.
+- The E0017 fixtures (`run/backend_both_unsupported`, `run/backend_jit_unsupported`) keep their goldens only after a
+  test-only switch that refuses the program in the JIT (point 4), which is not written.
+- Leak tests with a mutation check (point 5), `jit_unsupported.txt` and `JIT_SKIPPED` (`language_md.rs`) still list the
+  `wrap` program.
