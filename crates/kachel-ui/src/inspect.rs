@@ -489,7 +489,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
         };
         let png = image.encode_png().map_err(|e| invalid(format!("cannot encode the screenshot: {e}")))?;
-        Ok(json!({"png": base64(&png), "w": image.width(), "h": image.height()}))
+        Ok(json!({"png": base64(&png), "w": image.width, "h": image.height}))
     }
 
     /// A pointer event of the backend on the open surface `id` (ADR 0032, SPEC 11.4): the same as a `pointer` request at

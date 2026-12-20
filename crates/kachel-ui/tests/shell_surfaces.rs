@@ -86,7 +86,7 @@ fn run_headless(name: &str, fake: &str) -> Vec<(String, u64, u32, u32)> {
         shell
             .surfaces()
             .iter()
-            .map(|s| (s.output.to_string(), s.frames, s.frame.width(), s.frame.height()))
+            .map(|s| (s.output.to_string(), s.frames, s.frame.width, s.frame.height))
             .collect::<Vec<_>>()
     };
     let _ = fs::remove_dir_all(&dir);

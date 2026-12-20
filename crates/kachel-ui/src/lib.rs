@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use kachel_ir::{text_of, to_json_value, Component, ElementKind, Owned, Panic, Program, Runtime, Ty};
-use kachel_render::{font_system, text_size, FontSystem, Painter};
+use kachel_render::{cpu, font_system, text_size, FontSystem, Painter};
 use serde_json::{json, Map, Value as Json};
 use style::Computed;
 use taffy::prelude::*;
@@ -655,7 +655,7 @@ pub fn render<'a>(
     layout(&mut root, width as f32, height as f32, &mut fs);
     let mut painter = Painter::new(&mut fs, width, height, scale, background).expect("a non-empty surface");
     paint(&root, &mut painter);
-    let png = painter.into_pixmap().encode_png().expect("a PNG of the surface");
+    let png = cpu::render(&painter.finish(), &mut fs).encode_png().expect("a PNG of the surface");
     Ok(Rendered { png, scene: scene(&root, width, height, scale), panics })
 }
 

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use kachel_ir::{Anchor, FnId, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
-use kachel_render::{font_system, FontSystem, Painter, Pixmap};
+use kachel_render::{cpu, font_system, FontSystem, Frame, Painter};
 use serde_json::{json, Value as Json};
 
 use crate::inspect::{mark, Inspector, Pointer};
@@ -75,7 +75,7 @@ pub trait SurfaceBackend {
     /// keeps its damage until it is (a Wayland surface is ready once it is configured and its last frame was shown).
     fn ready(&self, id: SurfaceId) -> Option<(f32, f32)>;
     /// Presents a rendered frame of the surface, at the surface's size in pixels (its logical size times the scale).
-    fn present(&mut self, id: SurfaceId, frame: &Pixmap);
+    fn present(&mut self, id: SurfaceId, frame: &Frame);
     /// What happened in the backend since the last call.
     fn take_events(&mut self) -> Vec<BackendEvent> {
         Vec::new()
@@ -99,7 +99,7 @@ impl SurfaceBackend for NoDisplay {
         None
     }
 
-    fn present(&mut self, _id: SurfaceId, _frame: &Pixmap) {}
+    fn present(&mut self, _id: SurfaceId, _frame: &Frame) {}
 }
 
 /// The headless backend: the surfaces are rendered and kept offscreen. It counts the frames it is given per surface.
@@ -134,7 +134,7 @@ impl SurfaceBackend for Headless {
         self.sizes.get(&id).copied()
     }
 
-    fn present(&mut self, id: SurfaceId, _frame: &Pixmap) {
+    fn present(&mut self, id: SurfaceId, _frame: &Frame) {
         *self.presented.entry(id).or_insert(0) += 1;
     }
 }
@@ -148,7 +148,7 @@ pub(crate) struct Open {
     pub(crate) desc: SurfaceDesc,
     pub(crate) frames: u64,
     /// The laid-out tree and the frame of the last render (set by `frame`).
-    pub(crate) last: Option<(Node, Pixmap)>,
+    pub(crate) last: Option<(Node, Frame)>,
     /// The pointer over the surface: the hovered and the pressed nodes (SPEC 11.4), applied to each render.
     pub(crate) pointer: Pointer,
 }
@@ -159,7 +159,7 @@ pub struct SurfaceView<'v> {
     pub output: &'v str,
     pub frames: u64,
     pub scene: Json,
-    pub frame: &'v Pixmap,
+    pub frame: &'v Frame,
 }
 
 /// The shell of a run: the tree of its surfaces, the surfaces that are open, and the backend they are presented on.
@@ -432,7 +432,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let mut painter = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
                 .expect("a non-empty surface");
             paint(&node, &mut painter);
-            let frame = painter.into_pixmap();
+            let frame = cpu::render(&painter.finish(), &mut self.fonts);
             self.backend.present(open.id, &frame);
             open.frames += 1;
             open.last = Some((node, frame));

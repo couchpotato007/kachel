@@ -15,7 +15,7 @@ use app::{App, Bar};
 use calloop::generic::Generic;
 use calloop::{Interest, Mode, PostAction};
 use kachel_ir::{Anchor, Runtime};
-use kachel_render::{rgba_to_argb8888_in_place, Pixmap};
+use kachel_render::{rgba_to_argb8888_in_place, Frame};
 use kachel_ui::{BackendEvent, SurfaceBackend, SurfaceDesc, SurfaceId};
 use niri_ipc::Output;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData};
@@ -202,7 +202,7 @@ impl SurfaceBackend for WaylandBackend {
         (bar.configured && !bar.frame_pending && !bar.closed).then_some(bar.size)
     }
 
-    fn present(&mut self, id: SurfaceId, frame: &Pixmap) {
+    fn present(&mut self, id: SurfaceId, frame: &Frame) {
         let mut client = self.client.borrow_mut();
         let qh = client.queue.handle();
         let conn = client.conn.clone();
@@ -210,7 +210,7 @@ impl SurfaceBackend for WaylandBackend {
         let Some(bar) = app.bars.iter_mut().find(|bar| bar.id == id) else {
             return;
         };
-        let (width, height) = (frame.width() as i32, frame.height() as i32);
+        let (width, height) = (frame.width as i32, frame.height as i32);
         let stride = width * 4;
         let (buffer, canvas) = match app.pool.create_buffer(width, height, stride, wl_shm::Format::Argb8888) {
             Ok(buffer) => buffer,
@@ -219,7 +219,7 @@ impl SurfaceBackend for WaylandBackend {
                 return;
             }
         };
-        let pixels = frame.data();
+        let pixels = &frame.pixels[..];
         canvas[..pixels.len()].copy_from_slice(pixels);
         rgba_to_argb8888_in_place(&mut canvas[..pixels.len()]);
         let wl: &wl_surface::WlSurface = bar.layer.wl_surface();

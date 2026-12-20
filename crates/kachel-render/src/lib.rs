@@ -3,7 +3,7 @@
 
 pub mod paint;
 
-pub use paint::{line_height, text_size, Painter};
+pub use paint::{cpu, line_height, text_size, Command, DrawList, Painter};
 
 pub use cosmic_text::FontSystem;
 
@@ -28,10 +28,48 @@ const PADDING: f32 = 4.0;
 const FONT_SIZE: f32 = 18.0;
 const LINE_HEIGHT: f32 = 22.0;
 
-/// The part of `frame` at (`x`, `y`) with the size `w` x `h`, in pixels. None if it is empty or not inside the frame.
-pub fn crop(frame: &Pixmap, x: u32, y: u32, w: u32, h: u32) -> Option<Pixmap> {
-    let rect = tiny_skia::IntRect::from_xywh(i32::try_from(x).ok()?, i32::try_from(y).ok()?, w, h)?;
-    frame.clone_rect(rect)
+/// A rendered surface: `width` x `height` device pixels, premultiplied RGBA8, row-major, without padding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl Frame {
+    /// Wraps the pixels of a pixmap.
+    pub fn from_pixmap(pixmap: Pixmap) -> Frame {
+        let (width, height) = (pixmap.width(), pixmap.height());
+        Frame { width, height, pixels: pixmap.take() }
+    }
+
+    /// The frame as PNG bytes (the same encoder as `Pixmap::encode_png`).
+    pub fn encode_png(&self) -> Result<Vec<u8>, String> {
+        let size = tiny_skia::IntSize::from_wh(self.width, self.height).ok_or("an empty frame")?;
+        let pixmap = Pixmap::from_vec(self.pixels.clone(), size).ok_or("a frame of the wrong size")?;
+        pixmap.encode_png().map_err(|e| e.to_string())
+    }
+}
+
+/// The part of `frame` at (`x`, `y`) with the size `w` x `h`, in pixels, cut to the frame. None if it is empty or not
+/// inside the frame.
+pub fn crop(frame: &Frame, x: u32, y: u32, w: u32, h: u32) -> Option<Frame> {
+    i32::try_from(x).ok()?;
+    i32::try_from(y).ok()?;
+    let right = x.checked_add(w)?.min(frame.width);
+    let bottom = y.checked_add(h)?.min(frame.height);
+    if right <= x || bottom <= y {
+        return None;
+    }
+    let (width, height) = (right - x, bottom - y);
+    let row = width as usize * 4;
+    let stride = frame.width as usize * 4;
+    let mut pixels = Vec::with_capacity(row * height as usize);
+    for line in y..bottom {
+        let start = line as usize * stride + x as usize * 4;
+        pixels.extend_from_slice(&frame.pixels[start..start + row]);
+    }
+    Some(Frame { width, height, pixels })
 }
 
 /// A font system whose database holds exactly the two bundled faces. System fonts are never read.
@@ -146,6 +184,50 @@ pub fn first_pixel_difference(a: &[u8], b: &[u8]) -> Option<PixelDifference> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 4x3 frame whose pixel (x, y) has the red channel `x` and the green channel `y`.
+    fn grid() -> Frame {
+        let mut pixels = Vec::new();
+        for y in 0..3u8 {
+            for x in 0..4u8 {
+                pixels.extend_from_slice(&[x, y, 0, 255]);
+            }
+        }
+        Frame { width: 4, height: 3, pixels }
+    }
+
+    #[test]
+    fn crop_takes_the_rectangle_and_cuts_it_to_the_frame() {
+        let inner = crop(&grid(), 1, 1, 2, 1).expect("a crop inside the frame");
+        assert_eq!((inner.width, inner.height), (2, 1));
+        assert_eq!(inner.pixels, [1, 1, 0, 255, 2, 1, 0, 255]);
+        let cut = crop(&grid(), 3, 2, 5, 5).expect("a crop that leaves the frame");
+        assert_eq!((cut.width, cut.height), (1, 1));
+        assert_eq!(cut.pixels, [3, 2, 0, 255]);
+    }
+
+    #[test]
+    fn crop_is_none_outside_the_frame_or_when_empty() {
+        assert_eq!(crop(&grid(), 4, 0, 1, 1), None);
+        assert_eq!(crop(&grid(), 0, 0, 0, 2), None);
+    }
+
+    #[test]
+    fn painter_records_commands_in_order_and_the_list_has_the_scaled_size() {
+        let mut fs = font_system();
+        let mut painter = Painter::new(&mut fs, 10, 4, 2.0, [1, 2, 3, 4]).expect("a surface");
+        painter.rect(0.0, 0.0, 5.0, 2.0, 1.0, [9, 9, 9, 255]);
+        painter.text("a", 1.0, 1.0, 12.0, 400, [0, 0, 0, 255]);
+        let list = painter.finish();
+        assert_eq!((list.width, list.height, list.scale, list.background), (20, 8, 2.0, [1, 2, 3, 4]));
+        assert_eq!(
+            list.commands,
+            vec![
+                Command::Rect { rect: [0.0, 0.0, 5.0, 2.0], radius: 1.0, color: [9, 9, 9, 255] },
+                Command::Text { text: "a".into(), x: 1.0, y: 1.0, size: 12.0, weight: 400, color: [0, 0, 0, 255] },
+            ]
+        );
+    }
 
     #[test]
     fn rgba_to_argb8888_swaps_red_and_blue() {
