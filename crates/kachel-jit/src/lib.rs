@@ -1143,4 +1143,115 @@ mod tests {
         assert_eq!(frames, ["<lambda>"], "the panic keeps the closure's frame");
     }
 
+    /// A lambda of parameters of the types `params`, with the captured slots `captures` (of `capture_tys`).
+    fn typed_lambda(params: Vec<Ty>, captures: Vec<usize>, capture_tys: Vec<Ty>, slots: usize, body: Expr) -> Function {
+        let ret = body.ty.clone();
+        Function {
+            name: "<lambda>".into(),
+            file: "t.kl".into(),
+            ty: Ty::Fn(params.clone(), Box::new(ret)),
+            params: params.len(),
+            slots,
+            captures,
+            capture_tys,
+            body,
+        }
+    }
+
+    /// A program whose `main` makes closures that capture strings and calls them, in a loop, then prints a string it
+    /// captured. Its output is `a!` three times, `ba`, and `a`.
+    fn closures_program() -> Program {
+        let str_fn = Ty::Fn(Vec::new(), Box::new(Ty::Str));
+        let greet_ty = Ty::Fn(vec![Ty::Str], Box::new(Ty::Str));
+        // fn() s .. "!" end (captures slot 0 of the frame that makes it)
+        let bang = typed_lambda(Vec::new(), vec![0], vec![Ty::Str], 1, concat(local(0, Ty::Str), text("!")));
+        // fn(k) k .. s end (captures slot 1, its own; slot 0 is k)
+        let greet = typed_lambda(vec![Ty::Str], vec![1], vec![Ty::Str], 2, concat(local(0, Ty::Str), local(1, Ty::Str)));
+        let body = block(
+            vec![
+                Stmt::Let { slot: 0, value: text("a") },
+                Stmt::Let { slot: 1, value: lambda_value(2, greet_ty.clone(), vec![0]) },
+                Stmt::Let { slot: 2, value: int(0) },
+                Stmt::Expr(while_loop(
+                    binary(BinOp::Lt, Ty::Bool, local(2, Ty::Int), int(3)),
+                    block(
+                        vec![
+                            Stmt::Let { slot: 3, value: lambda_value(1, str_fn.clone(), vec![0]) },
+                            Stmt::Expr(print(call_value(local(3, str_fn.clone()), Ty::Str, Vec::new(), false))),
+                            assign(2, binary(BinOp::Add, Ty::Int, local(2, Ty::Int), int(1))),
+                        ],
+                        None,
+                    ),
+                )),
+                Stmt::Expr(print(call_value(local(1, greet_ty), Ty::Str, vec![text("b")], false))),
+                Stmt::Expr(print(local(0, Ty::Str))),
+            ],
+            None,
+        );
+        let main = Function { slots: 4, ..function("main", 0, Ty::Unit, body) };
+        program(vec![main, bang, greet], 0)
+    }
+
+    #[test]
+    fn closures_give_back_their_environments_on_a_normal_run() {
+        let program = closures_program();
+        let expected = "a!\na!\na!\nba\na\n";
+        assert_eq!(agree(&program).as_deref(), Ok(expected));
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert_eq!(outcome.as_deref(), Ok(expected));
+        assert_eq!(live_in_run, 0, "the run leaves objects alive");
+        assert_eq!(delta, 0, "the compiled program leaves objects alive");
+    }
+
+    #[test]
+    fn a_closure_that_panics_gives_back_the_objects_of_the_frames() {
+        // let s = "x"; let n = 0; let f = fn() 10 / n end (captures n); let g = fn() s .. "!" end; print(f())
+        let int_fn = Ty::Fn(Vec::new(), Box::new(Ty::Int));
+        let str_fn = Ty::Fn(Vec::new(), Box::new(Ty::Str));
+        let divide = typed_lambda(Vec::new(), vec![0], vec![Ty::Int], 1, binary(BinOp::Div, Ty::Int, int(10), local(0, Ty::Int)));
+        let bang = typed_lambda(Vec::new(), vec![0], vec![Ty::Str], 1, concat(local(0, Ty::Str), text("!")));
+        let body = block(
+            vec![
+                Stmt::Let { slot: 0, value: text("x") },
+                Stmt::Let { slot: 1, value: int(0) },
+                Stmt::Let { slot: 2, value: lambda_value(1, int_fn.clone(), vec![1]) },
+                Stmt::Let { slot: 3, value: lambda_value(2, str_fn.clone(), vec![0]) },
+                Stmt::Expr(print(call_value(local(3, str_fn), Ty::Str, Vec::new(), false))),
+                Stmt::Expr(print(call_value(local(2, int_fn), Ty::Int, Vec::new(), false))),
+            ],
+            None,
+        );
+        let main = Function { slots: 4, ..function("main", 0, Ty::Unit, body) };
+        let program = program(vec![main, divide, bang], 0);
+        let panic = agree(&program).expect_err("the division by zero panics");
+        assert_eq!(panic.code, "E0502");
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert!(outcome.is_err(), "the run panics");
+        assert_eq!(live_in_run, 0, "the panic leaves objects alive");
+        assert_eq!(delta, 0, "the compiled program leaves objects alive");
+    }
+
+    #[test]
+    fn a_closure_held_by_a_global_is_released_when_the_run_ends() {
+        // let g = init(): the initializer makes a closure over its own string; main calls the global.
+        let str_fn = Ty::Fn(Vec::new(), Box::new(Ty::Str));
+        let capture = typed_lambda(Vec::new(), vec![0], vec![Ty::Str], 1, local(0, Ty::Str));
+        let init_body = block(
+            vec![Stmt::Let { slot: 0, value: text("held") }],
+            Some(lambda_value(1, str_fn.clone(), vec![0])),
+        );
+        let init = Function { slots: 1, ..function("init", 0, str_fn.clone(), init_body) };
+        let main_body = print(call_value(expr(str_fn, ExprKind::Global(0)), Ty::Str, Vec::new(), false));
+        let main = function("main", 0, Ty::Unit, main_body);
+        let mut program = program(vec![main, capture, init], 0);
+        program.global_count = 1;
+        program.inits = vec![(0, 2)];
+        let expected = "held\n";
+        assert_eq!(agree(&program).as_deref(), Ok(expected));
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert_eq!(outcome.as_deref(), Ok(expected));
+        assert_eq!(live_in_run, 0, "the run leaves objects alive");
+        assert_eq!(delta, 0, "the global's closure is released");
+    }
+
 }
