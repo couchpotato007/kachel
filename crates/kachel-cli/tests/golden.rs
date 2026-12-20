@@ -206,6 +206,12 @@ fn read_artifacts(dir: &Path) -> Vec<(String, Option<Vec<u8>>)> {
         .collect()
 }
 
+/// Whether blessing writes an `exit` file: when the case has one already, or when the exit code is not 0. A missing `exit`
+/// file means exit code 0 (`compare`), so a case that exits 0 without the file keeps having none.
+fn exit_file_wanted(has_file: bool, exit: &str) -> bool {
+    has_file || exit.trim() != "0"
+}
+
 fn write_expected(dir: &Path, actual: &Actual) {
     if !actual.stdout.is_empty() || dir.join("stdout").exists() {
         fs::write(dir.join("stdout"), &actual.stdout).expect("write stdout");
@@ -213,7 +219,25 @@ fn write_expected(dir: &Path, actual: &Actual) {
     if !actual.stderr.is_empty() || dir.join("stderr").exists() {
         fs::write(dir.join("stderr"), &actual.stderr).expect("write stderr");
     }
-    fs::write(dir.join("exit"), format!("{}\n", actual.exit)).expect("write exit");
+    if exit_file_wanted(dir.join("exit").exists(), &actual.exit) {
+        fs::write(dir.join("exit"), format!("{}\n", actual.exit)).expect("write exit");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exit_file_wanted;
+
+    /// Blessing writes `exit` only where a case has one or the code is not 0; a case without the file and exit 0 stays so.
+    #[test]
+    fn exit_file_is_written_only_when_it_exists_or_the_code_is_not_zero() {
+        assert!(!exit_file_wanted(false, "0"));
+        assert!(!exit_file_wanted(false, "0\n"));
+        assert!(exit_file_wanted(true, "0"));
+        assert!(exit_file_wanted(false, "1"));
+        assert!(exit_file_wanted(false, "70"));
+        assert!(exit_file_wanted(true, "2"));
+    }
 }
 
 /// Whether a case takes part in the interpreter pass: it runs `run`, `test` or `render`, it has no `steps` file, it names no
