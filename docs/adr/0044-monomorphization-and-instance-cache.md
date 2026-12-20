@@ -86,9 +86,8 @@ kept as written unless a point below says "Deviation".
     its function (name, file, parameters, types, body with spans, captures) and its type arguments, and the keys of the
     instances it refers to. Mutually recursive instances (a strongly connected component of the reference graph, Tarjan)
     hash all their members together, and each member's key is that hash with its position. The code is `keys.rs`.
-    *Limit:* the body text contains instance indices, so a change that adds or removes instances renumbers the later
-    ones and misses the cache for their callers. This is conservative: a miss recompiles, and a hit is always the same
-    code.
+    *Limit (fixed in Part C, point 25):* the body text contained instance indices, so a change that added instances
+    renumbered the later ones and missed the cache for their callers.
 17. **The cache.** `JitCache` keeps, per key, the address of the compiled code, its Cranelift signature and the modules
     that own the code. A compilation declares and compiles only the instances whose key is missing. A call of a cached
     instance goes by its absolute address: `iconst` and `call_indirect`, or `return_call_indirect` in tail position.
@@ -104,7 +103,7 @@ kept as written unless a point below says "Deviation".
     changing only `main` compiles 1 and calls the cached callees by address.
 19. **Not wired into the CLI.** `kachel run` compiles once, so the CLI keeps no cache yet. Hot reload (M3-21) keeps one
     `JitCache` across reloads. `dump_clif` compiles with an empty cache.
-20. **Let-polymorphic lambdas are refused.** `let pair_id = fn(x) x end`, read at `int` and at `string`: the checker closes
+20. *(Superseded by Part C, point 23.)* **Let-polymorphic lambdas are refused.** `let pair_id = fn(x) x end`, read at `int` and at `string`: the checker closes
     the lambda's type, so the instance made from it has `unit` parameters, and the first read at another type crashed
     the JIT. Monomorphization now finds a `let`-bound lambda whose slot is read at another type than the lambda's, and
     refuses the program (`RefusalKind::PolymorphicLocal`, E0017 "a local function of a polymorphic type"). The
@@ -119,7 +118,46 @@ kept as written unless a point below says "Deviation".
     arrays, tuples, enums, `Option`, maps, standard library natives, `for` loops and shell components, and by point 20.
 
 ## Known gaps after Part B
-- A closure's function word is the instance index of the compilation that made it. A cached function keeps the closures it
-  makes with the index of its original compilation. Nothing compares that word across compilations, but check it before
-  hot reload relies on it.
-- Let-polymorphic lambdas are refused rather than run (point 20).
+- A closure's function word was the program's function id (`FnId`), which a cached instance keeps after the program
+  renumbers its functions. Fixed in Part C, point 25.
+- Let-polymorphic lambdas are refused rather than run (point 20). Fixed in Part C, point 23, except for a captured one.
+
+## Part C: let-polymorphic locals, stable keys, closure words
+
+Part C follows Part B and is decided by Claude, for review (`proposed`). Ticket and notes: #62, the decisions note of M3-12.
+
+23. **Let-polymorphic locals are copied per use type.** A `let` whose value is pure (a literal, a function or built-in
+    item, a lambda, a read of a local, or a tuple, array, record or variant of those) and has type variables of its own
+    (`generalised`: the variables of its value that are not in its function's type) is split in `mono`: one copy per
+    concrete type the local is read at (`split_let`). A copy is the value under a substitution that binds the generalised
+    variables to that use's type (one-way match, `kachel_rt::subst::matches`), so a lambda copy is an instance at that
+    type. A single use keeps the slot; several uses get a fresh slot each (`Function::slots` grows). Every read of the
+    local is renamed to the copy of its type. The `let` is split inside a generic function too, per instance.
+    `run/local_polymorphism` passes on the JIT and left `jit_unsupported.txt`.
+    *Consequence:* an instance takes only the variables of its function's type (`vars_of`), not those of its body. The
+    variables a `let` generalises are not in that type, so `main` stays `main` (not `main[()]`).
+    *Deviation:* a let-polymorphic local that a lambda captures is still refused (`RefusalKind::PolymorphicLocal`, E0017
+    "a polymorphic local that a lambda captures"). Its capture is typed in the creator's variables, which the copies do not
+    tell apart, and no golden needs it. The interpreter runs it. Removing the refusal means typing the capture at each
+    copy's type (the lambda's copies, or the capture's type under the copy's substitution).
+
+24. **Stable keys.** The key of an instance hashes its body with every instance reference (`Instance`, `LambdaInstance`)
+    replaced by the referenced instance's key (`relabel_instances`). Inside a strongly connected component the reference
+    is the member's position in the canonical order of the component: by function source name, then type arguments printed.
+    No index of the mono program is in a key. A new unrelated initializer renumbers every instance; the test
+    `a_new_initializer_renumbers_the_instances_and_only_the_new_ones_are_compiled` checks that only the initializer and
+    the new function are compiled. *Deviation:* the ticket's extension named "a new unrelated function"; a function that
+    no root reaches makes no instance, so the test adds an initializer, which is a root and renumbers everything.
+
+25. **The closure word is the key.** A closure's function word (`ClosureSite::function`) is the instance's key masked to
+    40 bits (`keys::closure_word`), so it is below the built-in base of the interpreter's function words (`words.rs`).
+    It was the program's `FnId`, which a cached instance keeps when a program renumbers its functions. The instance word
+    was already the adapter's address (Part B, point 13), so it does not change. Test:
+    `a_closure_names_its_instance_by_the_key_and_keeps_the_name_when_instances_renumber`.
+    *Deviation:* the mask. A full 64-bit key could be read as a built-in by the interpreter's `named_of`, which the JIT's
+    closures never reach; 40 bits keep the word clear of that range without a second table.
+
+26. **The list.** `jit_unsupported.txt` went from 92 to 91 case lines (`run/local_polymorphism`).
+
+27. **Checks.** The cache tests of Part B (an unchanged program compiles 0; `helper` recompiles 3; the entry calls cached
+    callees by address) pass unchanged, as do the goldens: no expected output moved.
