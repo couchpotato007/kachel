@@ -91,7 +91,7 @@ fn children(e: &Expr) -> Vec<&Expr> {
         ExprKind::Str(parts) => parts
             .iter()
             .filter_map(|p| match p {
-                StrPart::Value(x) => Some(x),
+                StrPart::Expr(x) => Some(x),
                 StrPart::Text(_) => None,
             })
             .collect(),

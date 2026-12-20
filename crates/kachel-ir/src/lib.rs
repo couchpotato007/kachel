@@ -23,7 +23,7 @@ use std::rc::Rc;
 pub use event::{parse_fake_time, run_program, Clock, Fake, Runtime};
 pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Scripted};
 pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
-pub use interp::{run, Declared, ElementValue, Frame, Panic, Region, Session, Value, ROOT_OWNER};
+pub use interp::{run, Declared, ElementValue, Frame, Panic, Region, Session, ROOT_OWNER};
 pub use kachel_rt::Owned;
 pub use rt_conv::{element_or_region, function_of, owned_int, owned_record, owned_signal, owned_unit, signal_of, text_of, ElementOrRegion};
 pub use signal::NodeId;
@@ -320,7 +320,7 @@ pub enum MatchPat {
     Wild,
     Bind(usize),
     /// An int, string or bool value that must be equal.
-    Lit(Value),
+    Lit(Literal),
     Variant {
         enum_id: usize,
         tag: usize,
@@ -331,11 +331,19 @@ pub enum MatchPat {
     Record(Vec<(Rc<str>, MatchPat)>),
 }
 
-/// A piece of a string value: fixed text, or a value that is shown in place.
+/// A literal constant of a pattern. The interpreter turns it into words when it matches.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Literal {
+    Int(i64),
+    Str(Rc<str>),
+    Bool(bool),
+}
+
+/// A piece of a string: fixed text, or an expression whose text is shown in place.
 #[derive(Debug, Clone)]
 pub enum StrPart {
     Text(Rc<str>),
-    Value(Expr),
+    Expr(Expr),
 }
 
 /// One step of a place below a variable: a field, or an element whose index is in a slot.

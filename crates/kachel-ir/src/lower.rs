@@ -3,7 +3,7 @@
 //! a local of an enclosing frame that a lambda uses becomes a capture (a slot of the lambda's frame
 //! that is filled from the creating frame when the lambda is created).
 
-use crate::{Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, Native, PathStep, Program, Prop, Stmt, Value};
+use crate::{Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, Literal, MatchPat, Native, PathStep, Program, Prop, Stmt};
 use std::rc::Rc;
 use kachel_diag::{span_of, Span};
 use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
@@ -935,9 +935,9 @@ impl<'a> Lowerer<'a> {
             Pattern::Wild { .. } => MatchPat::Wild,
             Pattern::Bind { id, .. } => MatchPat::Bind(self.bind(*id)),
             Pattern::Lit { value, .. } => MatchPat::Lit(match value {
-                LitValue::Int(n) => Value::Int(*n),
-                LitValue::Str(s) => Value::Str(s.as_str().into()),
-                LitValue::Bool(b) => Value::Bool(*b),
+                LitValue::Int(n) => Literal::Int(*n),
+                LitValue::Str(s) => Literal::Str(s.as_str().into()),
+                LitValue::Bool(b) => Literal::Bool(*b),
             }),
             Pattern::Tuple { items, .. } => MatchPat::Tuple(items.iter().map(|i| self.match_pat(i)).collect()),
             Pattern::Record { fields, .. } => MatchPat::Record(
@@ -1350,7 +1350,7 @@ impl<'a> Lowerer<'a> {
                     .iter()
                     .map(|part| match part {
                         StrPart::Text(text) => crate::StrPart::Text(text.as_str().into()),
-                        StrPart::Expr(x) => crate::StrPart::Value(self.expr(x)),
+                        StrPart::Expr(x) => crate::StrPart::Expr(self.expr(x)),
                     })
                     .collect(),
             ),

@@ -6,7 +6,7 @@ use crate::shell::{Anchor, Watcher};
 use crate::rt_conv::{self};
 use crate::signal::{self, EqFn, Host, NodeId, Signals};
 use crate::signature::{self, bind, builtin_signature, instantiate, solve, type_vars, Signature};
-use crate::{proc as process, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
+use crate::{proc as process, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, Literal, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
 use indexmap::IndexMap;
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
@@ -362,12 +362,11 @@ pub(crate) fn arith_words(op: BinOp, l: &Owned, r: &Owned) -> Result<Owned, Arit
 
 /// Whether the words `owned` are the literal pattern `lit` (ADR 0036, "Interpreter (M3-08)", G3). A literal pattern is an
 /// int, a bool or a string (`lower.rs`), compared by its words; any other literal is a bug.
-pub(crate) fn literal_words_match(lit: &Value, owned: &Owned) -> bool {
+pub(crate) fn literal_words_match(lit: &Literal, owned: &Owned) -> bool {
     match lit {
-        Value::Int(n) => owned.words()[0] == *n as u64,
-        Value::Bool(b) => owned.words()[0] == u64::from(*b),
-        Value::Str(s) => rt_conv::text_of(owned) == Some(&**s),
-        other => unreachable!("a literal pattern is an int, a bool or a string, found {other:?}"),
+        Literal::Int(n) => owned.words()[0] == *n as u64,
+        Literal::Bool(b) => owned.words()[0] == u64::from(*b),
+        Literal::Str(s) => rt_conv::text_of(owned) == Some(&**s),
     }
 }
 
@@ -1157,7 +1156,7 @@ impl<'a> Machine<'a> {
         for part in parts {
             match part {
                 StrPart::Text(t) => text.push_str(t),
-                StrPart::Value(x) => {
+                StrPart::Expr(x) => {
                     let owned = self.eval_owned(x, locals)?;
                     text.push_str(&show_of(&owned));
                 }
