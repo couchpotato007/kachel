@@ -223,3 +223,25 @@ deviations below where they did not fit the code.
 `kachel-ui` and `kachel-cli` no longer name `Value`. In `kachel-ir`, these still do: the IR constants in `lib.rs` (`Lit`,
 `StrPart::Value`) and their construction in `lower.rs`; the native bridge in `natives.rs` (it runs in the interpreter's
 evaluation, so it goes with M3-08); and the re-export in `lib.rs`.
+
+## Interpreter (M3-08)
+Status: proposed (decided by Claude, for review). Binding decisions from `0058-interpreter-decisions.md`. **Partial:**
+steps 1 and 2 are in; the evaluator still runs on `Value` (steps 3 to 5 are open, see the end of this section).
+
+- **Function types in the IR.** `Function.ty` is the function's type in the variables its body uses. `EnumDef` keeps
+  the enum's type parameters (`params`) and the payload types of each variant (`variants: (name, Vec<Ty>)`). Sema exports
+  both (`CheckedEnum.params`, `CheckedEnum.variants`).
+- **Deviation: parameter types are recorded in sema.** The notes did not say that a parameter's type is in the model.
+  Sema recorded a type only at the first use of a name, so a parameter that is only passed on or never used had no type
+  (`Unit`) and its function type lost variables. `check_fn` and `lambda` now record the parameter types at their binding
+  nodes. The "Verify first" test (`kachel-ir` `verify_tests`) passes after this change; the sema variable ids were
+  consistent, so no stop was needed.
+- **Types as keys.** `Ty` derives `Hash`. `TypeInfo` is interned by the type (no formatting).
+- **Substitution and instances.** `kachel_rt::subst`: `matches` (one-way, rows included: a row variable takes the fields
+  the pattern does not name), `apply`, `close` (unbound variables become `unit`, open rows close), and the thread-local
+  instance table `instance(func, σ) -> id` / `instance_of(id)`. Unit-tested. The interpreter does not use them yet.
+- **Timing.** The golden suite took 9.7 s before the ticket and 10.1 s after steps 1 and 2 (release not involved).
+
+**Open (M3-08 not finished):** the evaluator on `Owned` (step 3), the removal of the native bridge, the `// M3-08:`
+points, `append_to_self` and the leak test (step 4), and the final measurement (step 5). Until then `Value` and
+`rt_conv` are used by the interpreter as in M3-07.
