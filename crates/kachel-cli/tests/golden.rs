@@ -331,3 +331,26 @@ fn golden_cases() {
         failures.join("\n\n")
     );
 }
+
+/// A case whose command writes files (`--out` in its `cmd`) and whose expected exit code is 0 must list them in an
+/// `artifacts` file: otherwise its PNG and JSON files are never compared (the M4-05 defect).
+#[test]
+fn cases_that_write_files_list_them_as_artifacts() {
+    let mut cases = Vec::new();
+    collect_cases(Path::new(GOLDEN_ROOT), &mut cases);
+    let mut missing = Vec::new();
+    for case in &cases {
+        let cmd = fs::read_to_string(case.join("cmd")).unwrap_or_default();
+        let writes = cmd.split_whitespace().any(|word| word == "--out" || word.starts_with("--out="));
+        let expected_exit = read_expected(case, "exit", "0");
+        if writes && expected_exit.trim() == "0" && !case.join("artifacts").is_file() {
+            missing.push(case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string());
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} case(s) write files with --out but have no `artifacts` file listing them:\n  {}",
+        missing.len(),
+        missing.join("\n  ")
+    );
+}
