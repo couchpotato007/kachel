@@ -719,6 +719,38 @@ fn item_at(source: &Value, n: u64) -> Value {
     }
 }
 
+impl Machine<'_> {
+    /// Whether `value` matches `pat`, binding what it names in `locals` (ADR 0036, "Interpreter (M3-08)", G2). A tuple or
+    /// record of words is destructured by its words, and each part is bound as words; a literal or variant pattern reads
+    /// the value through `legacy`, as does any other value of words.
+    fn matches(&self, pat: &MatchPat, value: Value, locals: &mut [Value]) -> bool {
+        match (pat, value) {
+            (MatchPat::Wild, _) => true,
+            (MatchPat::Bind(slot), v) => {
+                locals[*slot] = v;
+                true
+            }
+            (MatchPat::Tuple(pats), Value::Rt(owned)) => {
+                pats.iter().enumerate().all(|(i, p)| self.matches(p, Value::Rt(owned.item(i)), locals))
+            }
+            (MatchPat::Record(fields), Value::Rt(owned)) => {
+                fields.iter().all(|(label, p)| self.matches(p, Value::Rt(owned.field(label)), locals))
+            }
+            (pat, Value::Rt(owned)) => {
+                let v = rt_conv::from_rt(&owned, owned.info().ty(), self.program)
+                    .unwrap_or_else(|err| panic!("internal error: {err}"));
+                match_pattern(pat, &v, locals)
+            }
+            (pat, v) => match_pattern(pat, &v, locals),
+        }
+    }
+
+    /// The runtime type of `ty` in the current frame, interned (see `concrete_of`).
+    fn info_of(&self, ty: &Ty) -> &'static rt::TypeInfo {
+        rt::type_info(&concrete_of(self.frame(), ty))
+    }
+}
+
 fn match_pattern(pat: &MatchPat, value: &Value, locals: &mut [Value]) -> bool {
     match (pat, value) {
         (MatchPat::Wild, _) => true,
@@ -1160,13 +1192,13 @@ impl<'a> Machine<'a> {
         let ExprKind::Tuple(items) = &e.kind else {
             unreachable!("`eval_tuple` is called for its kind only")
         };
-        Ok({
-                let mut values = Vec::with_capacity(items.len());
-                for x in items {
-                    values.push(self.eval_value(x, locals)?);
-                }
-                Value::Tuple(Rc::from(values))
-            })
+        let mut parts = Vec::with_capacity(items.len());
+        for x in items {
+            parts.push(self.eval_owned(x, locals)?);
+        }
+        let info = self.info_of(&e.ty);
+        let words = rt::build::tuple(info, parts.into_iter().map(Owned::into_words).collect());
+        Ok(Value::Rt(Owned::new(words, info)))
     }
 
     /// Evaluates `ExprKind::Record`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1175,26 +1207,31 @@ impl<'a> Machine<'a> {
         let ExprKind::Record(fields) = &e.kind else {
             unreachable!("`eval_record` is called for its kind only")
         };
-        Ok({
-                let mut values = Vec::with_capacity(fields.len());
-                for (label, x) in fields {
-                    values.push((label.clone(), self.eval_value(x, locals)?));
-                }
-                values.sort_by(|a, b| a.0.cmp(&b.0));
-                Value::Record(Rc::new(values))
-            })
+        let mut parts: Vec<(&str, Owned)> = Vec::with_capacity(fields.len());
+        for (label, x) in fields {
+            parts.push((&**label, self.eval_owned(x, locals)?));
+        }
+        let info = self.info_of(&e.ty);
+        let fields: Vec<(&str, Vec<u64>)> = parts.into_iter().map(|(l, v)| (l, v.into_words())).collect();
+        Ok(Value::Rt(Owned::new(rt::build::record(info, fields), info)))
     }
 
     /// Evaluates `ExprKind::RecordUpdate`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
-    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
+    /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506). The record is
+    /// changed in place when it is not shared (`Owned::with_field`).
     fn eval_record_update(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Value, Flow> {
         let ExprKind::RecordUpdate { base, fields } = &e.kind else {
             unreachable!("`eval_record_update` is called for its kind only")
         };
-        Ok({
-                let Value::Record(old) = self.eval_value(base, locals)? else {
-                    unreachable!("sema checks that a record update changes a record");
-                };
+        match self.eval(base, locals)? {
+            Value::Rt(mut record) => {
+                for (label, x) in fields {
+                    let v = self.eval_owned(x, locals)?;
+                    record = record.with_field(label, v);
+                }
+                Ok(Value::Rt(record))
+            }
+            Value::Record(old) => {
                 let mut values: Vec<(Rc<str>, Value)> = old.to_vec();
                 for (label, x) in fields {
                     let v = self.eval_value(x, locals)?;
@@ -1204,8 +1241,10 @@ impl<'a> Machine<'a> {
                         .expect("sema checks that the updated field exists");
                     values[i].1 = v;
                 }
-                Value::Record(Rc::new(values))
-            })
+                Ok(Value::Record(Rc::new(values)))
+            }
+            _ => unreachable!("sema checks that a record update changes a record"),
+        }
     }
 
     /// Evaluates `ExprKind::Field`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1214,15 +1253,14 @@ impl<'a> Machine<'a> {
         let ExprKind::Field { base, label } = &e.kind else {
             unreachable!("`eval_field` is called for its kind only")
         };
-        Ok({
-                let Value::Record(fields) = self.eval_value(base, locals)? else {
-                    unreachable!("sema checks that a field is read from a record");
-                };
-                match fields.iter().find(|(l, _)| **l == **label) {
-                    Some((_, v)) => v.clone(),
-                    None => unreachable!("sema checks that the field exists"),
-                }
-            })
+        match self.eval(base, locals)? {
+            Value::Rt(record) => Ok(Value::Rt(record.field(label))),
+            Value::Record(fields) => match fields.iter().find(|(l, _)| **l == **label) {
+                Some((_, v)) => Ok(v.clone()),
+                None => unreachable!("sema checks that the field exists"),
+            },
+            _ => unreachable!("sema checks that a field is read from a record"),
+        }
     }
 
     /// Evaluates `ExprKind::TupleItem`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1231,12 +1269,11 @@ impl<'a> Machine<'a> {
         let ExprKind::TupleItem { base, index } = &e.kind else {
             unreachable!("`eval_tuple_item` is called for its kind only")
         };
-        Ok({
-                let Value::Tuple(items) = self.eval_value(base, locals)? else {
-                    unreachable!("sema checks that a tuple pattern matches a tuple");
-                };
-                items[*index].clone()
-            })
+        match self.eval(base, locals)? {
+            Value::Rt(tuple) => Ok(Value::Rt(tuple.item(*index))),
+            Value::Tuple(items) => Ok(items[*index].clone()),
+            _ => unreachable!("sema checks that a tuple pattern matches a tuple"),
+        }
     }
 
     /// Evaluates `ExprKind::JsonDecode`, called by `eval` (ADR 0020): the text, decoded to the schema's type.
@@ -1511,10 +1548,10 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_match` is called for its kind only")
         };
         Ok({
-                let value = self.eval_value(scrutinee, locals)?;
+                let value = self.eval(scrutinee, locals)?;
                 let mut chosen = None;
                 for arm in arms {
-                    if !match_pattern(&arm.pat, &value, locals) {
+                    if !self.matches(&arm.pat, value.clone(), locals) {
                         continue;
                     }
                     if let Some(guard) = &arm.guard {
