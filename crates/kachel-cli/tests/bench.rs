@@ -43,3 +43,20 @@ fn compile_only_runs_nothing_and_reports_null_run_times() {
     assert!(entry["run_ms"].is_null(), "run_ms is null");
     assert!(entry["compile_ms"].as_f64().is_some(), "compile_ms is a number");
 }
+
+/// ADR 0035 point 11: the sample bar compiles in under 150 ms. The default suite asserts it with a generous margin (a
+/// debug build of `kachel` on a noisy machine); the release number is in `docs/STATUS.md`.
+#[test]
+fn the_sample_bar_compiles_well_within_its_budget() {
+    let bar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
+    let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+        .args(["bench", "--json", "--compile-only", "--backend", "jit"])
+        .arg(&bar)
+        .output()
+        .expect("kachel starts");
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    let value: Value = serde_json::from_slice(&output.stdout).expect("the output is one JSON document");
+    let ms = value["benches"][0]["compile_ms"].as_f64().expect("compile_ms is a number");
+    println!("sample bar compile: {ms:.1} ms");
+    assert!(ms < 1500.0, "the sample bar compiled in {ms} ms (budget 150 ms, asserted with a 10x margin)");
+}
