@@ -374,7 +374,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let on_change: Rc<dyn Fn()> = Rc::new(move || pending.set(true));
             let on_quiet: Rc<dyn Fn()> = Rc::new(move || due.set(true));
             if let Err(e) = self.tree.runtime().watch_files(&root, QUIET_MS, on_change, on_quiet) {
-                eprintln!("kachel: cannot watch the project {}: {e}", root.display());
+                eprintln!("warning[W0010]: hot reload cannot watch the project root {}: {e}", root.display());
             }
         }
     }

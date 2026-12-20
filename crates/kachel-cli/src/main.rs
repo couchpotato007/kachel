@@ -55,7 +55,7 @@ fn dispatch() -> ExitCode {
 }
 
 fn usage_error() -> ExitCode {
-    eprint!("{USAGE}");
+    eprint!("error[E0024]: malformed command line\n{USAGE}");
     ExitCode::from(2)
 }
 
@@ -93,7 +93,7 @@ fn analyse(paths: &[&str], report: &mut Report) -> Result<Analysis, ExitCode> {
     match analyze(&args) {
         Ok(analysis) => Ok(analysis),
         Err(e) => {
-            eprintln!("kachel: {e}");
+            eprintln!("error[E0023]: cannot read a project directory: {e}");
             Err(ExitCode::from(1))
         }
     }
@@ -1427,7 +1427,7 @@ fn finish(attempt: Attempt, request: &RenderRequest, json: bool, mut report: Rep
             match written {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
-                    eprintln!("kachel: {e}");
+                    eprintln!("error[E0022]: cannot write an output file: {e}");
                     ExitCode::from(1)
                 }
             }
@@ -1914,7 +1914,7 @@ fn annotate(args: &[String]) -> ExitCode {
         }
         out.push_str(&file.text[last..]);
         if let Err(e) = std::fs::write(&file.disk_path, out) {
-            eprintln!("kachel: {}: {e}", file.path);
+            eprintln!("error[E0022]: cannot write an output file: {}: {e}", file.path);
             return ExitCode::from(1);
         }
     }
@@ -2049,7 +2049,7 @@ fn project(root: &Path) -> Result<Analysis, ExitCode> {
     match analyze(&[Arg { display: String::new(), path: root.to_path_buf() }]) {
         Ok(analysis) => Ok(analysis),
         Err(e) => {
-            eprintln!("kachel: {e}");
+            eprintln!("error[E0023]: cannot read a project directory: {e}");
             Err(ExitCode::from(1))
         }
     }
@@ -2176,7 +2176,7 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
         let analysis = match analyze_std(path) {
             Ok(analysis) => analysis,
             Err(e) => {
-                eprintln!("kachel: {e}");
+                eprintln!("error[E0023]: cannot read a project directory: {e}");
                 return ExitCode::from(1);
             }
         };
@@ -2537,7 +2537,7 @@ fn explain(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         None => {
-            eprintln!("unknown code: {code}");
+            eprintln!("error[E0024]: unknown code: {code}");
             ExitCode::from(1)
         }
     }

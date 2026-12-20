@@ -61,7 +61,7 @@ pub fn inspect_command(args: &[String]) -> ExitCode {
         return usage();
     };
     if method == "screenshot" && out.is_none() {
-        eprintln!("error: `screenshot` writes its PNG to a file: give it `--out FILE`");
+        eprintln!("error[E0024]: `screenshot` writes its PNG to a file: give it `--out FILE`");
         return ExitCode::from(1);
     }
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": Json::Object(params)});
@@ -79,7 +79,7 @@ pub fn inspect_command(args: &[String]) -> ExitCode {
         } else {
             match error.pointer("/data/code").and_then(Json::as_str) {
                 Some(code) => eprintln!("error[{code}]: {}", error["data"]["message"].as_str().unwrap_or("")),
-                None => eprintln!("error: {}", error["message"].as_str().unwrap_or("")),
+                None => eprintln!("error[E0025]: {}", error["message"].as_str().unwrap_or("")),
             }
         }
         return ExitCode::from(1);
@@ -102,7 +102,7 @@ pub fn inspect_command(args: &[String]) -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprint!("{USAGE}");
+    eprint!("error[E0024]: malformed command line\n{USAGE}");
     ExitCode::from(2)
 }
 

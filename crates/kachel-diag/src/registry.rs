@@ -2362,7 +2362,8 @@ W0010: hot reload cannot watch a directory
 Hot reload watches the `.kl` files of the project directory and its subdirectories (ADR 0034). When inotify cannot watch a
 directory (it cannot be read, or the user's watch limit is reached), the warning names the directory and the cause, once
 for each directory. The run goes on, but a change in that directory is not seen, so it needs a restart. The exit code is
-not changed.
+not changed. The project root of a shell run is watched the same way: when the root cannot be watched, the warning names
+it, and a change to the program is not seen until the shell is restarted.
 
 Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
 
@@ -2386,6 +2387,130 @@ Wrong: the bar has no height.
     shell.bar({output = \"DP-1\", anchor = Top, height = 0px}, Bar {})
 
 Corrected: give the bar a height of at least 1px, such as `height = 30px`.
+",
+    },
+    CodeInfo {
+        code: "E0022",
+        title: "cannot write an output file",
+        explain: "\
+E0022: cannot write an output file
+
+`kachel render` writes the PNG to the file given with `--out`, and the scene as JSON next to it (the same name with the
+extension `.json`). `kachel annotate` writes the files it changes in place. A write fails when the directory of the file
+does not exist, or when the file or its directory cannot be written. The command stops with exit code 1, and the message
+names the cause.
+
+Wrong: the directory `out` does not exist, so the PNG cannot be written there.
+
+    kachel render main.kl --component Bar --size 300x30 --out out/bar.png
+
+Corrected: create the directory first.
+
+    mkdir out
+    kachel render main.kl --component Bar --size 300x30 --out out/bar.png
+",
+    },
+    CodeInfo {
+        code: "E0023",
+        title: "cannot read a project directory",
+        explain: "\
+E0023: cannot read a project directory
+
+The commands that read a program (`kachel check`, `kachel run`, `kachel query` and the others) read the `.kl` files of
+the directory they are given and of its subdirectories. A directory that exists but cannot be read (its permissions do
+not let the user list it) stops the command with exit code 1 and this error. The message names the cause.
+
+Wrong: the subdirectory `src/old` cannot be read by the user who runs the command.
+
+    chmod 000 src/old
+    kachel check src
+
+Corrected: make the directory readable, or move it out of the project.
+",
+    },
+    CodeInfo {
+        code: "E0024",
+        title: "malformed command line",
+        explain: "\
+E0024: malformed command line
+
+`kachel` takes a subcommand, then its flags and arguments. A command line without a known subcommand, with a flag the
+subcommand does not take, or without a required argument prints E0024, then the usage, and exits with code 2. The
+same code is printed by `kachel explain CODE` for a code that is not registered (with exit code 1), and by
+`kachel inspect screenshot` without `--out`.
+
+Wrong: `chek` is not a subcommand.
+
+    kachel chek main.kl
+
+Corrected: the subcommand is `check`.
+
+    kachel check main.kl
+",
+    },
+    CodeInfo {
+        code: "E0025",
+        title: "the inspector rejected the request",
+        explain: "\
+E0025: the inspector rejected the request
+
+`kachel inspect` sends one request to the inspector socket of a running shell (ADR 0031). When the inspector answers
+with an error that carries no kachel code, the command prints E0025 and the message of the error, and exits with code 1.
+An error that carries a kachel code (such as E0013) is printed with that code instead.
+
+Wrong: `no_such_method` is not a method of the inspector.
+
+    kachel inspect --socket SOCK no_such_method
+
+Corrected: give the name of a method the inspector has. The methods are listed in `docs/SPEC.md`, section 11.2.
+",
+    },
+    CodeInfo {
+        code: "E0026",
+        title: "internal error",
+        explain: "\
+E0026: internal error
+
+A state that kachel should never reach: a bug in kachel itself, not in the program. The command stops with exit code 70
+and prints the message. One example is a run with `KACHEL_LEAK_CHECK=1` that ends with a heap object still alive
+(ADR 0054, point 6). Such a run is not caused by a mistake in the program, so no change to the program fixes it.
+
+Wrong: the program is correct, and the run still ends with E0026 (`KACHEL_LEAK_CHECK=1 kachel run main.kl`).
+
+Corrected: report the program and the command to the kachel repository. Until it is fixed, run without
+`KACHEL_LEAK_CHECK=1`.
+",
+    },
+    CodeInfo {
+        code: "W0012",
+        title: "the aarch64 cross check failed",
+        explain: "\
+W0012: the aarch64 cross check failed
+
+With `KACHEL_JIT_CROSS_CHECK` set, the JIT also generates the machine code of the program for aarch64 and checks that
+it can be generated (a development check, ADR 0059). When that generation fails, the warning names the cause. The run
+goes on, and the exit code is not changed. The check does not change the output of the program.
+
+Wrong: `KACHEL_JIT_CROSS_CHECK=1 kachel run main.kl` on a program whose aarch64 code cannot be generated.
+
+Corrected: the warning is a report for kachel's developers. Run without `KACHEL_JIT_CROSS_CHECK` for the normal run, and
+report the program if the check fails.
+",
+    },
+    CodeInfo {
+        code: "W0013",
+        title: "cannot write the perf map",
+        explain: "\
+W0013: cannot write the perf map
+
+With `KACHEL_PERF_MAP=1`, the JIT writes a perf map (`/tmp/perf-PID.map`) for `perf`, so that the compiled functions get
+their names in profiles. When the map cannot be written (the directory is not writable, or the disk is full), the warning
+names the cause. The run goes on, the output of the program is the same, and the exit code is not changed. Profiles then
+show the compiled functions without names.
+
+Wrong: `/tmp` is not writable for the user who runs `KACHEL_PERF_MAP=1 kachel run main.kl`.
+
+Corrected: make the directory writable, or run without `KACHEL_PERF_MAP`.
 ",
     },
 ];
