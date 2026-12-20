@@ -1,0 +1,224 @@
+{
+  "size": {
+    "w": 160,
+    "h": 120
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Pixels",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 160.0,
+      "h": 120.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Column",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 160.0,
+          "h": 120.0
+        },
+        "props": {
+          "align": "Start",
+          "padding": 0.0,
+          "spacing": 0.0
+        },
+        "children": [
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 7.0,
+              "y": 7.0,
+              "w": 32.0,
+              "h": 18.0
+            },
+            "props": {
+              "align": "Start",
+              "background": "#00000000",
+              "padding": 0.0,
+              "radius": 0.0
+            },
+            "children": [
+              {
+                "type": "Text",
+                "component": false,
+                "bounds": {
+                  "x": 10.0,
+                  "y": 7.0,
+                  "w": 26.0,
+                  "h": 18.0
+                },
+                "props": {
+                  "color": "#ffffffff",
+                  "size": 14.0,
+                  "text": "one"
+                },
+                "children": [],
+                "bindings": {},
+                "style": [],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "background": "#00000000",
+                  "color": "#ffffffff"
+                }
+              }
+            ],
+            "bindings": {},
+            "style": [
+              {
+                "utility": "px_px(3px)",
+                "overridden": false
+              },
+              {
+                "utility": "bg(#fbbf24ff)",
+                "overridden": false
+              }
+            ],
+            "computed": {
+              "padding": [
+                0.0,
+                3.0,
+                0.0,
+                3.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#fbbf24ff"
+            }
+          },
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 7.0,
+              "y": 30.0,
+              "w": 26.0,
+              "h": 35.0
+            },
+            "props": {
+              "align": "Start",
+              "background": "#00000000",
+              "padding": 0.0,
+              "radius": 0.0
+            },
+            "children": [
+              {
+                "type": "Text",
+                "component": false,
+                "bounds": {
+                  "x": 7.0,
+                  "y": 39.0,
+                  "w": 26.0,
+                  "h": 17.0
+                },
+                "props": {
+                  "color": "#ffffffff",
+                  "size": 14.0,
+                  "text": "two"
+                },
+                "children": [],
+                "bindings": {},
+                "style": [],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "background": "#00000000",
+                  "color": "#ffffffff"
+                }
+              }
+            ],
+            "bindings": {},
+            "style": [
+              {
+                "utility": "py_px(9px)",
+                "overridden": false
+              },
+              {
+                "utility": "bg(#7dd3fcff)",
+                "overridden": false
+              }
+            ],
+            "computed": {
+              "padding": [
+                9.0,
+                0.0,
+                9.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#7dd3fcff"
+            }
+          }
+        ],
+        "bindings": {},
+        "style": [
+          {
+            "utility": "gap_px(5px)",
+            "overridden": false
+          },
+          {
+            "utility": "p_px(7px)",
+            "overridden": false
+          }
+        ],
+        "computed": {
+          "padding": [
+            7.0,
+            7.0,
+            7.0,
+            7.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 5.0,
+          "background": "#00000000"
+        }
+      }
+    ],
+    "bindings": {},
+    "path": "Pixels",
+    "state": {},
+    "derived": {}
+  }
+}

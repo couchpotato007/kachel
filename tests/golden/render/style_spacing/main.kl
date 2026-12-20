@@ -1,0 +1,12 @@
+import "kachel/style" as s
+
+component Spacing()
+  Box { style = [s.p(2), s.bg(s.slate_800)],
+    Row { style = [s.gap(2), s.mt(1)],
+      Box { style = [s.p(1), s.bg(s.blue_500)], Text { text = "p1" } },
+      Box { style = [s.px(2), s.py(1), s.bg(s.red_500)], Text { text = "px py" } },
+      Box { style = [s.pt(3), s.pr(2), s.pb(1), s.pl(4), s.bg(s.emerald_500)], Text { text = "sides" } },
+      Box { style = [s.ml(3), s.bg(s.amber_400)], Text { text = "ml" } },
+    },
+  }
+end

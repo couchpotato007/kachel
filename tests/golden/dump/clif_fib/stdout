@@ -1,5 +1,5 @@
 ; function main
-function u0:4(i64) tail {
+function u0:249(i64) tail {
     sig0 = (i64, i64) -> i64 tail
     sig1 = (i64, i32) system_v
     sig2 = (i64, i32) system_v
@@ -17,19 +17,19 @@ function u0:4(i64) tail {
     sig14 = (i64, i32) system_v
     sig15 = (i64, i64) system_v
     sig16 = (i64, i8) system_v
-    fn0 = colocated u0:5 sig0
+    fn0 = colocated u0:250 sig0
     fn1 = u0:0 sig1
     fn2 = u0:1 sig2
     fn3 = u0:2 sig3
-    fn4 = colocated u0:5 sig4
+    fn4 = colocated u0:250 sig4
     fn5 = u0:0 sig5
     fn6 = u0:1 sig6
     fn7 = u0:2 sig7
-    fn8 = colocated u0:5 sig8
+    fn8 = colocated u0:250 sig8
     fn9 = u0:0 sig9
     fn10 = u0:1 sig10
     fn11 = u0:2 sig11
-    fn12 = colocated u0:5 sig12
+    fn12 = colocated u0:250 sig12
     fn13 = u0:0 sig13
     fn14 = u0:1 sig14
     fn15 = u0:2 sig15
@@ -180,7 +180,7 @@ block1:
 }
 
 ; function fib
-function u0:5(i64, i64) -> i64 tail {
+function u0:250(i64, i64) -> i64 tail {
     sig0 = (i64, i32) system_v
     sig1 = (i64, i64) -> i64 tail
     sig2 = (i64, i32) system_v
@@ -191,11 +191,11 @@ function u0:5(i64, i64) -> i64 tail {
     sig7 = (i64, i32) system_v
     sig8 = (i64, i32) system_v
     fn0 = u0:0 sig0
-    fn1 = colocated u0:5 sig1
+    fn1 = colocated u0:250 sig1
     fn2 = u0:0 sig2
     fn3 = u0:1 sig3
     fn4 = u0:0 sig4
-    fn5 = colocated u0:5 sig5
+    fn5 = colocated u0:250 sig5
     fn6 = u0:0 sig6
     fn7 = u0:1 sig7
     fn8 = u0:0 sig8
@@ -311,4 +311,2454 @@ block18:
 
 block1(v2: i64):
     return v2
+}
+
+; function kachel/style.transparent
+function u0:248(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0
+    jump block1(v2)  ; v2 = 0
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.white
+function u0:247(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_ffff
+    jump block1(v2)  ; v2 = 0xffff_ffff
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.black
+function u0:246(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff00_0000
+    jump block1(v2)  ; v2 = 0xff00_0000
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.rose_950
+function u0:245(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff19_054c
+    jump block1(v2)  ; v2 = 0xff19_054c
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.rose_900
+function u0:244(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff37_1388
+    jump block1(v2)  ; v2 = 0xff37_1388
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.rose_800
+function u0:243(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff39_129f
+    jump block1(v2)  ; v2 = 0xff39_129f
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.rose_700
+function u0:242(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff3c_12be
+    jump block1(v2)  ; v2 = 0xff3c_12be
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.rose_600
+function u0:241(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff48_1de1
+    jump block1(v2)  ; v2 = 0xff48_1de1
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.rose_500
+function u0:240(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff5e_3ff4
+    jump block1(v2)  ; v2 = 0xff5e_3ff4
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.rose_400
+function u0:239(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff85_71fb
+    jump block1(v2)  ; v2 = 0xff85_71fb
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.rose_300
+function u0:238(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffaf_a4fd
+    jump block1(v2)  ; v2 = 0xffaf_a4fd
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.rose_200
+function u0:237(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd3_cdfe
+    jump block1(v2)  ; v2 = 0xffd3_cdfe
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.rose_100
+function u0:236(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe6_e4ff
+    jump block1(v2)  ; v2 = 0xffe6_e4ff
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.rose_50
+function u0:235(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff2_f1ff
+    jump block1(v2)  ; v2 = 0xfff2_f1ff
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.pink_950
+function u0:234(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff24_0750
+    jump block1(v2)  ; v2 = 0xff24_0750
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.pink_900
+function u0:233(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff43_1883
+    jump block1(v2)  ; v2 = 0xff43_1883
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.pink_800
+function u0:232(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff4d_179d
+    jump block1(v2)  ; v2 = 0xff4d_179d
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.pink_700
+function u0:231(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff5d_18be
+    jump block1(v2)  ; v2 = 0xff5d_18be
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.pink_600
+function u0:230(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff77_27db
+    jump block1(v2)  ; v2 = 0xff77_27db
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.pink_500
+function u0:229(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff99_48ec
+    jump block1(v2)  ; v2 = 0xff99_48ec
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.pink_400
+function u0:228(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffb6_72f4
+    jump block1(v2)  ; v2 = 0xffb6_72f4
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.pink_300
+function u0:227(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd4_a8f9
+    jump block1(v2)  ; v2 = 0xffd4_a8f9
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.pink_200
+function u0:226(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe8_cffb
+    jump block1(v2)  ; v2 = 0xffe8_cffb
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.pink_100
+function u0:225(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff3_e7fc
+    jump block1(v2)  ; v2 = 0xfff3_e7fc
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.pink_50
+function u0:224(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff8_f2fd
+    jump block1(v2)  ; v2 = 0xfff8_f2fd
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.fuchsia_950
+function u0:223(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff4e_044a
+    jump block1(v2)  ; v2 = 0xff4e_044a
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.fuchsia_900
+function u0:222(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff75_1a70
+    jump block1(v2)  ; v2 = 0xff75_1a70
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.fuchsia_800
+function u0:221(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff8f_1986
+    jump block1(v2)  ; v2 = 0xff8f_1986
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.fuchsia_700
+function u0:220(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffaf_1ca2
+    jump block1(v2)  ; v2 = 0xffaf_1ca2
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.fuchsia_600
+function u0:219(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd3_26c0
+    jump block1(v2)  ; v2 = 0xffd3_26c0
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.fuchsia_500
+function u0:218(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffef_46d9
+    jump block1(v2)  ; v2 = 0xffef_46d9
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.fuchsia_400
+function u0:217(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff9_79e8
+    jump block1(v2)  ; v2 = 0xfff9_79e8
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.fuchsia_300
+function u0:216(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffc_abf0
+    jump block1(v2)  ; v2 = 0xfffc_abf0
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.fuchsia_200
+function u0:215(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffe_d0f5
+    jump block1(v2)  ; v2 = 0xfffe_d0f5
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.fuchsia_100
+function u0:214(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_e8fa
+    jump block1(v2)  ; v2 = 0xffff_e8fa
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.fuchsia_50
+function u0:213(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_f4fd
+    jump block1(v2)  ; v2 = 0xffff_f4fd
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.purple_950
+function u0:212(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff64_073b
+    jump block1(v2)  ; v2 = 0xff64_073b
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.purple_900
+function u0:211(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff87_1c58
+    jump block1(v2)  ; v2 = 0xff87_1c58
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.purple_800
+function u0:210(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffa8_216b
+    jump block1(v2)  ; v2 = 0xffa8_216b
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.purple_700
+function u0:209(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffce_227e
+    jump block1(v2)  ; v2 = 0xffce_227e
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.purple_600
+function u0:208(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffea_3393
+    jump block1(v2)  ; v2 = 0xffea_3393
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.purple_500
+function u0:207(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff7_55a8
+    jump block1(v2)  ; v2 = 0xfff7_55a8
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.purple_400
+function u0:206(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffc_84c0
+    jump block1(v2)  ; v2 = 0xfffc_84c0
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.purple_300
+function u0:205(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffe_b4d8
+    jump block1(v2)  ; v2 = 0xfffe_b4d8
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.purple_200
+function u0:204(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_d5e9
+    jump block1(v2)  ; v2 = 0xffff_d5e9
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.purple_100
+function u0:203(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_e8f3
+    jump block1(v2)  ; v2 = 0xffff_e8f3
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.purple_50
+function u0:202(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_f5fa
+    jump block1(v2)  ; v2 = 0xffff_f5fa
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.violet_950
+function u0:201(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff65_102e
+    jump block1(v2)  ; v2 = 0xff65_102e
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.violet_900
+function u0:200(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff95_1d4c
+    jump block1(v2)  ; v2 = 0xff95_1d4c
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.violet_800
+function u0:199(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffb6_215b
+    jump block1(v2)  ; v2 = 0xffb6_215b
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.violet_700
+function u0:198(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd9_286d
+    jump block1(v2)  ; v2 = 0xffd9_286d
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.violet_600
+function u0:197(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffed_3a7c
+    jump block1(v2)  ; v2 = 0xffed_3a7c
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.violet_500
+function u0:196(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff6_5c8b
+    jump block1(v2)  ; v2 = 0xfff6_5c8b
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.violet_400
+function u0:195(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffa_8ba7
+    jump block1(v2)  ; v2 = 0xfffa_8ba7
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.violet_300
+function u0:194(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffd_b5c4
+    jump block1(v2)  ; v2 = 0xfffd_b5c4
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.violet_200
+function u0:193(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffe_d6dd
+    jump block1(v2)  ; v2 = 0xfffe_d6dd
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.violet_100
+function u0:192(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffe_e9ed
+    jump block1(v2)  ; v2 = 0xfffe_e9ed
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.violet_50
+function u0:191(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_f3f5
+    jump block1(v2)  ; v2 = 0xffff_f3f5
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.indigo_950
+function u0:190(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff4b_1b1e
+    jump block1(v2)  ; v2 = 0xff4b_1b1e
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.indigo_900
+function u0:189(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff81_2e31
+    jump block1(v2)  ; v2 = 0xff81_2e31
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.indigo_800
+function u0:188(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffa3_3037
+    jump block1(v2)  ; v2 = 0xffa3_3037
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.indigo_700
+function u0:187(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffca_3843
+    jump block1(v2)  ; v2 = 0xffca_3843
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.indigo_600
+function u0:186(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe5_464f
+    jump block1(v2)  ; v2 = 0xffe5_464f
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.indigo_500
+function u0:185(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff1_6663
+    jump block1(v2)  ; v2 = 0xfff1_6663
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.indigo_400
+function u0:184(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff8_8c81
+    jump block1(v2)  ; v2 = 0xfff8_8c81
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.indigo_300
+function u0:183(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffc_b4a5
+    jump block1(v2)  ; v2 = 0xfffc_b4a5
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.indigo_200
+function u0:182(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffe_d2c7
+    jump block1(v2)  ; v2 = 0xfffe_d2c7
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.indigo_100
+function u0:181(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_e7e0
+    jump block1(v2)  ; v2 = 0xffff_e7e0
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.indigo_50
+function u0:180(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_f2ee
+    jump block1(v2)  ; v2 = 0xffff_f2ee
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.blue_950
+function u0:179(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff54_2517
+    jump block1(v2)  ; v2 = 0xff54_2517
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.blue_900
+function u0:178(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff8a_3a1e
+    jump block1(v2)  ; v2 = 0xff8a_3a1e
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.blue_800
+function u0:177(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffaf_401e
+    jump block1(v2)  ; v2 = 0xffaf_401e
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.blue_700
+function u0:176(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd8_4e1d
+    jump block1(v2)  ; v2 = 0xffd8_4e1d
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.blue_600
+function u0:175(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffeb_6325
+    jump block1(v2)  ; v2 = 0xffeb_6325
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.blue_500
+function u0:174(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff6_823b
+    jump block1(v2)  ; v2 = 0xfff6_823b
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.blue_400
+function u0:173(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffa_a560
+    jump block1(v2)  ; v2 = 0xfffa_a560
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.blue_300
+function u0:172(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffd_c593
+    jump block1(v2)  ; v2 = 0xfffd_c593
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.blue_200
+function u0:171(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffe_dbbf
+    jump block1(v2)  ; v2 = 0xfffe_dbbf
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.blue_100
+function u0:170(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffe_eadb
+    jump block1(v2)  ; v2 = 0xfffe_eadb
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.blue_50
+function u0:169(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_f6ef
+    jump block1(v2)  ; v2 = 0xffff_f6ef
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.sky_950
+function u0:168(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff49_2f08
+    jump block1(v2)  ; v2 = 0xff49_2f08
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.sky_900
+function u0:167(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff6e_4a0c
+    jump block1(v2)  ; v2 = 0xff6e_4a0c
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.sky_800
+function u0:166(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff85_5907
+    jump block1(v2)  ; v2 = 0xff85_5907
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.sky_700
+function u0:165(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffa1_6903
+    jump block1(v2)  ; v2 = 0xffa1_6903
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.sky_600
+function u0:164(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffc7_8402
+    jump block1(v2)  ; v2 = 0xffc7_8402
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.sky_500
+function u0:163(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe9_a50e
+    jump block1(v2)  ; v2 = 0xffe9_a50e
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.sky_400
+function u0:162(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff8_bd38
+    jump block1(v2)  ; v2 = 0xfff8_bd38
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.sky_300
+function u0:161(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffc_d37d
+    jump block1(v2)  ; v2 = 0xfffc_d37d
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.sky_200
+function u0:160(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffd_e6ba
+    jump block1(v2)  ; v2 = 0xfffd_e6ba
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.sky_100
+function u0:159(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffe_f2e0
+    jump block1(v2)  ; v2 = 0xfffe_f2e0
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.sky_50
+function u0:158(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_f9f0
+    jump block1(v2)  ; v2 = 0xffff_f9f0
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.cyan_950
+function u0:157(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff44_3308
+    jump block1(v2)  ; v2 = 0xff44_3308
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.cyan_900
+function u0:156(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff63_4e16
+    jump block1(v2)  ; v2 = 0xff63_4e16
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.cyan_800
+function u0:155(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff75_5e15
+    jump block1(v2)  ; v2 = 0xff75_5e15
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.cyan_700
+function u0:154(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff90_740e
+    jump block1(v2)  ; v2 = 0xff90_740e
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.cyan_600
+function u0:153(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffb2_9108
+    jump block1(v2)  ; v2 = 0xffb2_9108
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.cyan_500
+function u0:152(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd4_b606
+    jump block1(v2)  ; v2 = 0xffd4_b606
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.cyan_400
+function u0:151(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffee_d322
+    jump block1(v2)  ; v2 = 0xffee_d322
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.cyan_300
+function u0:150(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff9_e867
+    jump block1(v2)  ; v2 = 0xfff9_e867
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.cyan_200
+function u0:149(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffc_f3a5
+    jump block1(v2)  ; v2 = 0xfffc_f3a5
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.cyan_100
+function u0:148(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffe_facf
+    jump block1(v2)  ; v2 = 0xfffe_facf
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.cyan_50
+function u0:147(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffff_feec
+    jump block1(v2)  ; v2 = 0xffff_feec
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.teal_950
+function u0:146(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff2e_2f04
+    jump block1(v2)  ; v2 = 0xff2e_2f04
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.teal_900
+function u0:145(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff4a_4e13
+    jump block1(v2)  ; v2 = 0xff4a_4e13
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.teal_800
+function u0:144(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff59_5e11
+    jump block1(v2)  ; v2 = 0xff59_5e11
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.teal_700
+function u0:143(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff6e_760f
+    jump block1(v2)  ; v2 = 0xff6e_760f
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.teal_600
+function u0:142(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff88_940d
+    jump block1(v2)  ; v2 = 0xff88_940d
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.teal_500
+function u0:141(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffa6_b814
+    jump block1(v2)  ; v2 = 0xffa6_b814
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.teal_400
+function u0:140(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffbf_d42d
+    jump block1(v2)  ; v2 = 0xffbf_d42d
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.teal_300
+function u0:139(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd4_ea5e
+    jump block1(v2)  ; v2 = 0xffd4_ea5e
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.teal_200
+function u0:138(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe4_f699
+    jump block1(v2)  ; v2 = 0xffe4_f699
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.teal_100
+function u0:137(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff1_fbcc
+    jump block1(v2)  ; v2 = 0xfff1_fbcc
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.teal_50
+function u0:136(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffa_fdf0
+    jump block1(v2)  ; v2 = 0xfffa_fdf0
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.emerald_950
+function u0:135(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff22_2c02
+    jump block1(v2)  ; v2 = 0xff22_2c02
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.emerald_900
+function u0:134(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff3b_4e06
+    jump block1(v2)  ; v2 = 0xff3b_4e06
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.emerald_800
+function u0:133(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff46_5f06
+    jump block1(v2)  ; v2 = 0xff46_5f06
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.emerald_700
+function u0:132(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff57_7804
+    jump block1(v2)  ; v2 = 0xff57_7804
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.emerald_600
+function u0:131(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff69_9605
+    jump block1(v2)  ; v2 = 0xff69_9605
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.emerald_500
+function u0:130(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff81_b910
+    jump block1(v2)  ; v2 = 0xff81_b910
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.emerald_400
+function u0:129(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff99_d334
+    jump block1(v2)  ; v2 = 0xff99_d334
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.emerald_300
+function u0:128(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffb7_e76e
+    jump block1(v2)  ; v2 = 0xffb7_e76e
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.emerald_200
+function u0:127(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd0_f3a7
+    jump block1(v2)  ; v2 = 0xffd0_f3a7
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.emerald_100
+function u0:126(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe5_fad1
+    jump block1(v2)  ; v2 = 0xffe5_fad1
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.emerald_50
+function u0:125(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff5_fdec
+    jump block1(v2)  ; v2 = 0xfff5_fdec
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.green_950
+function u0:124(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff16_2e05
+    jump block1(v2)  ; v2 = 0xff16_2e05
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.green_900
+function u0:123(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff2d_5314
+    jump block1(v2)  ; v2 = 0xff2d_5314
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.green_800
+function u0:122(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff34_6516
+    jump block1(v2)  ; v2 = 0xff34_6516
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.green_700
+function u0:121(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff3d_8015
+    jump block1(v2)  ; v2 = 0xff3d_8015
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.green_600
+function u0:120(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff4a_a316
+    jump block1(v2)  ; v2 = 0xff4a_a316
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.green_500
+function u0:119(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff5e_c522
+    jump block1(v2)  ; v2 = 0xff5e_c522
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.green_400
+function u0:118(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff80_de4a
+    jump block1(v2)  ; v2 = 0xff80_de4a
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.green_300
+function u0:117(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffac_ef86
+    jump block1(v2)  ; v2 = 0xffac_ef86
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.green_200
+function u0:116(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd0_f7bb
+    jump block1(v2)  ; v2 = 0xffd0_f7bb
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.green_100
+function u0:115(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe7_fcdc
+    jump block1(v2)  ; v2 = 0xffe7_fcdc
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.green_50
+function u0:114(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff4_fdf0
+    jump block1(v2)  ; v2 = 0xfff4_fdf0
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.lime_950
+function u0:113(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff05_2e1a
+    jump block1(v2)  ; v2 = 0xff05_2e1a
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.lime_900
+function u0:112(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff14_5336
+    jump block1(v2)  ; v2 = 0xff14_5336
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.lime_800
+function u0:111(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff12_623f
+    jump block1(v2)  ; v2 = 0xff12_623f
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.lime_700
+function u0:110(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff0f_7c4d
+    jump block1(v2)  ; v2 = 0xff0f_7c4d
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.lime_600
+function u0:109(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff0d_a365
+    jump block1(v2)  ; v2 = 0xff0d_a365
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.lime_500
+function u0:108(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff16_cc84
+    jump block1(v2)  ; v2 = 0xff16_cc84
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.lime_400
+function u0:107(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff35_e6a3
+    jump block1(v2)  ; v2 = 0xff35_e6a3
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.lime_300
+function u0:106(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff64_f2be
+    jump block1(v2)  ; v2 = 0xff64_f2be
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.lime_200
+function u0:105(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff9d_f9d9
+    jump block1(v2)  ; v2 = 0xff9d_f9d9
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.lime_100
+function u0:104(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffcb_fcec
+    jump block1(v2)  ; v2 = 0xffcb_fcec
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.lime_50
+function u0:103(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe7_fef7
+    jump block1(v2)  ; v2 = 0xffe7_fef7
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.yellow_950
+function u0:102(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff06_2042
+    jump block1(v2)  ; v2 = 0xff06_2042
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.yellow_900
+function u0:101(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff12_3f71
+    jump block1(v2)  ; v2 = 0xff12_3f71
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.yellow_800
+function u0:100(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff0e_4d85
+    jump block1(v2)  ; v2 = 0xff0e_4d85
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.yellow_700
+function u0:99(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff07_62a1
+    jump block1(v2)  ; v2 = 0xff07_62a1
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.yellow_600
+function u0:98(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff04_8aca
+    jump block1(v2)  ; v2 = 0xff04_8aca
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.yellow_500
+function u0:97(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff08_b3ea
+    jump block1(v2)  ; v2 = 0xff08_b3ea
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.yellow_400
+function u0:96(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff15_ccfa
+    jump block1(v2)  ; v2 = 0xff15_ccfa
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.yellow_300
+function u0:95(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff47_e0fd
+    jump block1(v2)  ; v2 = 0xff47_e0fd
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.yellow_200
+function u0:94(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff8a_f0fe
+    jump block1(v2)  ; v2 = 0xff8a_f0fe
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.yellow_100
+function u0:93(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffc3_f9fe
+    jump block1(v2)  ; v2 = 0xffc3_f9fe
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.yellow_50
+function u0:92(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe8_fcfe
+    jump block1(v2)  ; v2 = 0xffe8_fcfe
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.amber_950
+function u0:91(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff03_1a45
+    jump block1(v2)  ; v2 = 0xff03_1a45
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.amber_900
+function u0:90(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff0f_3578
+    jump block1(v2)  ; v2 = 0xff0f_3578
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.amber_800
+function u0:89(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff0e_4092
+    jump block1(v2)  ; v2 = 0xff0e_4092
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.amber_700
+function u0:88(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff09_53b4
+    jump block1(v2)  ; v2 = 0xff09_53b4
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.amber_600
+function u0:87(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff06_77d9
+    jump block1(v2)  ; v2 = 0xff06_77d9
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.amber_500
+function u0:86(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff0b_9ef5
+    jump block1(v2)  ; v2 = 0xff0b_9ef5
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.amber_400
+function u0:85(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff24_bffb
+    jump block1(v2)  ; v2 = 0xff24_bffb
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.amber_300
+function u0:84(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff4d_d3fc
+    jump block1(v2)  ; v2 = 0xff4d_d3fc
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.amber_200
+function u0:83(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff8a_e6fd
+    jump block1(v2)  ; v2 = 0xff8a_e6fd
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.amber_100
+function u0:82(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffc7_f3fe
+    jump block1(v2)  ; v2 = 0xffc7_f3fe
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.amber_50
+function u0:81(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffeb_fbff
+    jump block1(v2)  ; v2 = 0xffeb_fbff
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.orange_950
+function u0:80(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff07_1443
+    jump block1(v2)  ; v2 = 0xff07_1443
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.orange_900
+function u0:79(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff12_2d7c
+    jump block1(v2)  ; v2 = 0xff12_2d7c
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.orange_800
+function u0:78(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff12_349a
+    jump block1(v2)  ; v2 = 0xff12_349a
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.orange_700
+function u0:77(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff0c_41c2
+    jump block1(v2)  ; v2 = 0xff0c_41c2
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.orange_600
+function u0:76(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff0c_58ea
+    jump block1(v2)  ; v2 = 0xff0c_58ea
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.orange_500
+function u0:75(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff16_73f9
+    jump block1(v2)  ; v2 = 0xff16_73f9
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.orange_400
+function u0:74(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff3c_92fb
+    jump block1(v2)  ; v2 = 0xff3c_92fb
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.orange_300
+function u0:73(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff74_bafd
+    jump block1(v2)  ; v2 = 0xff74_bafd
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.orange_200
+function u0:72(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffaa_d7fe
+    jump block1(v2)  ; v2 = 0xffaa_d7fe
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.orange_100
+function u0:71(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd5_edff
+    jump block1(v2)  ; v2 = 0xffd5_edff
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.orange_50
+function u0:70(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffed_f7ff
+    jump block1(v2)  ; v2 = 0xffed_f7ff
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.red_950
+function u0:69(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff0a_0a45
+    jump block1(v2)  ; v2 = 0xff0a_0a45
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.red_900
+function u0:68(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff1d_1d7f
+    jump block1(v2)  ; v2 = 0xff1d_1d7f
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.red_800
+function u0:67(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff1b_1b99
+    jump block1(v2)  ; v2 = 0xff1b_1b99
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.red_700
+function u0:66(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff1c_1cb9
+    jump block1(v2)  ; v2 = 0xff1c_1cb9
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.red_600
+function u0:65(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff26_26dc
+    jump block1(v2)  ; v2 = 0xff26_26dc
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.red_500
+function u0:64(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff44_44ef
+    jump block1(v2)  ; v2 = 0xff44_44ef
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.red_400
+function u0:63(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff71_71f8
+    jump block1(v2)  ; v2 = 0xff71_71f8
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.red_300
+function u0:62(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffa5_a5fc
+    jump block1(v2)  ; v2 = 0xffa5_a5fc
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.red_200
+function u0:61(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffca_cafe
+    jump block1(v2)  ; v2 = 0xffca_cafe
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.red_100
+function u0:60(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe2_e2fe
+    jump block1(v2)  ; v2 = 0xffe2_e2fe
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.red_50
+function u0:59(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff2_f2fe
+    jump block1(v2)  ; v2 = 0xfff2_f2fe
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.stone_950
+function u0:58(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff09_0a0c
+    jump block1(v2)  ; v2 = 0xff09_0a0c
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.stone_900
+function u0:57(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff17_191c
+    jump block1(v2)  ; v2 = 0xff17_191c
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.stone_800
+function u0:56(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff24_2529
+    jump block1(v2)  ; v2 = 0xff24_2529
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.stone_700
+function u0:55(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff3c_4044
+    jump block1(v2)  ; v2 = 0xff3c_4044
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.stone_600
+function u0:54(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff4e_5357
+    jump block1(v2)  ; v2 = 0xff4e_5357
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.stone_500
+function u0:53(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff6c_7178
+    jump block1(v2)  ; v2 = 0xff6c_7178
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.stone_400
+function u0:52(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff9e_a2a8
+    jump block1(v2)  ; v2 = 0xff9e_a2a8
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.stone_300
+function u0:51(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd1_d3d6
+    jump block1(v2)  ; v2 = 0xffd1_d3d6
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.stone_200
+function u0:50(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe4_e5e7
+    jump block1(v2)  ; v2 = 0xffe4_e5e7
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.stone_100
+function u0:49(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff4_f5f5
+    jump block1(v2)  ; v2 = 0xfff4_f5f5
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.stone_50
+function u0:48(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff9_fafa
+    jump block1(v2)  ; v2 = 0xfff9_fafa
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.neutral_950
+function u0:47(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff0a_0a0a
+    jump block1(v2)  ; v2 = 0xff0a_0a0a
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.neutral_900
+function u0:46(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff17_1717
+    jump block1(v2)  ; v2 = 0xff17_1717
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.neutral_800
+function u0:45(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff26_2626
+    jump block1(v2)  ; v2 = 0xff26_2626
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.neutral_700
+function u0:44(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff40_4040
+    jump block1(v2)  ; v2 = 0xff40_4040
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.neutral_600
+function u0:43(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff52_5252
+    jump block1(v2)  ; v2 = 0xff52_5252
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.neutral_500
+function u0:42(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff73_7373
+    jump block1(v2)  ; v2 = 0xff73_7373
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.neutral_400
+function u0:41(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffa3_a3a3
+    jump block1(v2)  ; v2 = 0xffa3_a3a3
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.neutral_300
+function u0:40(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd4_d4d4
+    jump block1(v2)  ; v2 = 0xffd4_d4d4
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.neutral_200
+function u0:39(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe5_e5e5
+    jump block1(v2)  ; v2 = 0xffe5_e5e5
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.neutral_100
+function u0:38(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff5_f5f5
+    jump block1(v2)  ; v2 = 0xfff5_f5f5
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.neutral_50
+function u0:37(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffa_fafa
+    jump block1(v2)  ; v2 = 0xfffa_fafa
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.zinc_950
+function u0:36(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff0b_0909
+    jump block1(v2)  ; v2 = 0xff0b_0909
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.zinc_900
+function u0:35(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff1b_1818
+    jump block1(v2)  ; v2 = 0xff1b_1818
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.zinc_800
+function u0:34(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff2a_2727
+    jump block1(v2)  ; v2 = 0xff2a_2727
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.zinc_700
+function u0:33(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff46_3f3f
+    jump block1(v2)  ; v2 = 0xff46_3f3f
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.zinc_600
+function u0:32(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff5b_5252
+    jump block1(v2)  ; v2 = 0xff5b_5252
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.zinc_500
+function u0:31(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff7a_7171
+    jump block1(v2)  ; v2 = 0xff7a_7171
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.zinc_400
+function u0:30(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffaa_a1a1
+    jump block1(v2)  ; v2 = 0xffaa_a1a1
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.zinc_300
+function u0:29(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffd8_d4d4
+    jump block1(v2)  ; v2 = 0xffd8_d4d4
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.zinc_200
+function u0:28(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe7_e4e4
+    jump block1(v2)  ; v2 = 0xffe7_e4e4
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.zinc_100
+function u0:27(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff5_f4f4
+    jump block1(v2)  ; v2 = 0xfff5_f4f4
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.zinc_50
+function u0:26(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffa_fafa
+    jump block1(v2)  ; v2 = 0xfffa_fafa
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.gray_950
+function u0:25(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff12_0703
+    jump block1(v2)  ; v2 = 0xff12_0703
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.gray_900
+function u0:24(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff27_1811
+    jump block1(v2)  ; v2 = 0xff27_1811
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.gray_800
+function u0:23(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff37_291f
+    jump block1(v2)  ; v2 = 0xff37_291f
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.gray_700
+function u0:22(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff51_4137
+    jump block1(v2)  ; v2 = 0xff51_4137
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.gray_600
+function u0:21(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff63_554b
+    jump block1(v2)  ; v2 = 0xff63_554b
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.gray_500
+function u0:20(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff80_726b
+    jump block1(v2)  ; v2 = 0xff80_726b
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.gray_400
+function u0:19(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffaf_a39c
+    jump block1(v2)  ; v2 = 0xffaf_a39c
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.gray_300
+function u0:18(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffdb_d5d1
+    jump block1(v2)  ; v2 = 0xffdb_d5d1
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.gray_200
+function u0:17(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffeb_e7e5
+    jump block1(v2)  ; v2 = 0xffeb_e7e5
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.gray_100
+function u0:16(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff6_f4f3
+    jump block1(v2)  ; v2 = 0xfff6_f4f3
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.gray_50
+function u0:15(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffb_faf9
+    jump block1(v2)  ; v2 = 0xfffb_faf9
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.slate_950
+function u0:14(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff17_0602
+    jump block1(v2)  ; v2 = 0xff17_0602
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.slate_900
+function u0:13(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff2a_170f
+    jump block1(v2)  ; v2 = 0xff2a_170f
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.slate_800
+function u0:12(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff3b_291e
+    jump block1(v2)  ; v2 = 0xff3b_291e
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.slate_700
+function u0:11(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff55_4133
+    jump block1(v2)  ; v2 = 0xff55_4133
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.slate_600
+function u0:10(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff69_5547
+    jump block1(v2)  ; v2 = 0xff69_5547
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.slate_500
+function u0:9(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xff8b_7464
+    jump block1(v2)  ; v2 = 0xff8b_7464
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.slate_400
+function u0:8(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffb8_a394
+    jump block1(v2)  ; v2 = 0xffb8_a394
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.slate_300
+function u0:7(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xffe1_d5cb
+    jump block1(v2)  ; v2 = 0xffe1_d5cb
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.slate_200
+function u0:6(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff0_e8e2
+    jump block1(v2)  ; v2 = 0xfff0_e8e2
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.slate_100
+function u0:5(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfff9_f5f1
+    jump block1(v2)  ; v2 = 0xfff9_f5f1
+
+block1(v1: i64):
+    return v1
+}
+
+; function kachel/style.slate_50
+function u0:4(i64) -> i64 tail {
+block0(v0: i64):
+    v2 = iconst.i64 0xfffc_faf8
+    jump block1(v2)  ; v2 = 0xfffc_faf8
+
+block1(v1: i64):
+    return v1
 }

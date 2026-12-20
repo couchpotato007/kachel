@@ -51,6 +51,23 @@
               "text": [
                 "prop Bar.output"
               ]
+            },
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "color": "#ffffffff"
             }
           },
           {
@@ -68,10 +85,44 @@
               "text": "-"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "color": "#ffffffff"
+            }
           }
         ],
-        "bindings": {}
+        "bindings": {},
+        "style": [],
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 0.0,
+          "background": "#00000000"
+        }
       }
     ],
     "bindings": {},

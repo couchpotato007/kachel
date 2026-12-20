@@ -1,0 +1,8 @@
+import "kachel/style" as s
+
+component Colors()
+  Column { style = [s.p(1)],
+    Box { style = [s.bg(s.indigo_900)], Text { text = "indigo", style = [s.fg(s.white)] } },
+    Box { style = [s.bg(#2e3440)], Text { text = "custom", color = s.slate_200 } },
+  }
+end

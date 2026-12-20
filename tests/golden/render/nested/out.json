@@ -99,6 +99,23 @@
                           "text": [
                             "prop Main/Pair/Label[0].text"
                           ]
+                        },
+                        "style": [],
+                        "computed": {
+                          "padding": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "margin": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "background": "#00000000",
+                          "color": "#00ff00ff"
                         }
                       }
                     ],
@@ -147,6 +164,23 @@
                           "text": [
                             "prop Main/Pair/Label[1].text"
                           ]
+                        },
+                        "style": [],
+                        "computed": {
+                          "padding": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "margin": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "background": "#00000000",
+                          "color": "#ff8800ff"
                         }
                       }
                     ],
@@ -156,7 +190,24 @@
                     "derived": {}
                   }
                 ],
-                "bindings": {}
+                "bindings": {},
+                "style": [],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "gap": 4.0,
+                  "background": "#00000000"
+                }
               }
             ],
             "bindings": {},
@@ -165,7 +216,24 @@
             "derived": {}
           }
         ],
-        "bindings": {}
+        "bindings": {},
+        "style": [],
+        "computed": {
+          "padding": [
+            2.0,
+            2.0,
+            2.0,
+            2.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 0.0,
+          "background": "#00000000"
+        }
       }
     ],
     "bindings": {},

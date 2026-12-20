@@ -78,7 +78,24 @@
                   "text": "on"
                 },
                 "children": [],
-                "bindings": {}
+                "bindings": {},
+                "style": [],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "background": "#00000000",
+                  "color": "#a3be8cff"
+                }
               },
               {
                 "type": "Row",
@@ -110,7 +127,24 @@
                       "text": "alpha"
                     },
                     "children": [],
-                    "bindings": {}
+                    "bindings": {},
+                    "style": [],
+                    "computed": {
+                      "padding": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "margin": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "background": "#00000000",
+                      "color": "#ffffffff"
+                    }
                   },
                   {
                     "type": "Text",
@@ -127,10 +161,44 @@
                       "text": "1"
                     },
                     "children": [],
-                    "bindings": {}
+                    "bindings": {},
+                    "style": [],
+                    "computed": {
+                      "padding": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "margin": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "background": "#00000000",
+                      "color": "#ebcb8bff"
+                    }
                   }
                 ],
-                "bindings": {}
+                "bindings": {},
+                "style": [],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "gap": 8.0,
+                  "background": "#00000000"
+                }
               },
               {
                 "type": "Row",
@@ -162,7 +230,24 @@
                       "text": "beta"
                     },
                     "children": [],
-                    "bindings": {}
+                    "bindings": {},
+                    "style": [],
+                    "computed": {
+                      "padding": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "margin": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "background": "#00000000",
+                      "color": "#ffffffff"
+                    }
                   },
                   {
                     "type": "Text",
@@ -179,10 +264,44 @@
                       "text": "2"
                     },
                     "children": [],
-                    "bindings": {}
+                    "bindings": {},
+                    "style": [],
+                    "computed": {
+                      "padding": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "margin": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "background": "#00000000",
+                      "color": "#ebcb8bff"
+                    }
                   }
                 ],
-                "bindings": {}
+                "bindings": {},
+                "style": [],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "gap": 8.0,
+                  "background": "#00000000"
+                }
               },
               {
                 "type": "Row",
@@ -214,7 +333,24 @@
                       "text": "gamma"
                     },
                     "children": [],
-                    "bindings": {}
+                    "bindings": {},
+                    "style": [],
+                    "computed": {
+                      "padding": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "margin": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "background": "#00000000",
+                      "color": "#ffffffff"
+                    }
                   },
                   {
                     "type": "Text",
@@ -231,10 +367,44 @@
                       "text": "3"
                     },
                     "children": [],
-                    "bindings": {}
+                    "bindings": {},
+                    "style": [],
+                    "computed": {
+                      "padding": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "margin": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "background": "#00000000",
+                      "color": "#ebcb8bff"
+                    }
                   }
                 ],
-                "bindings": {}
+                "bindings": {},
+                "style": [],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "gap": 8.0,
+                  "background": "#00000000"
+                }
               },
               {
                 "type": "Text",
@@ -251,13 +421,63 @@
                   "text": "two"
                 },
                 "children": [],
-                "bindings": {}
+                "bindings": {},
+                "style": [],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "background": "#00000000",
+                  "color": "#88c0d0ff"
+                }
               }
             ],
-            "bindings": {}
+            "bindings": {},
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "gap": 6.0,
+              "background": "#00000000"
+            }
           }
         ],
-        "bindings": {}
+        "bindings": {},
+        "style": [],
+        "computed": {
+          "padding": [
+            8.0,
+            8.0,
+            8.0,
+            8.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "background": "#2e3440ff"
+        }
       }
     ],
     "bindings": {},

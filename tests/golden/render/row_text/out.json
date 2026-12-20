@@ -47,7 +47,24 @@
               "text": "Hello"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "color": "#ffffffff"
+            }
           },
           {
             "type": "Text",
@@ -68,10 +85,44 @@
               "text": [
                 "prop Greeting.name"
               ]
+            },
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "color": "#ff0000ff"
             }
           }
         ],
-        "bindings": {}
+        "bindings": {},
+        "style": [],
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 6.0,
+          "background": "#00000000"
+        }
       }
     ],
     "bindings": {},

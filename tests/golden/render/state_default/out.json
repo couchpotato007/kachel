@@ -51,6 +51,23 @@
               "text": [
                 "state Counter.count"
               ]
+            },
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "color": "#ffffffff"
             }
           },
           {
@@ -72,6 +89,23 @@
               "text": [
                 "derived Counter.doubled"
               ]
+            },
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "color": "#ffffffff"
             }
           },
           {
@@ -95,10 +129,44 @@
               "text": "up"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "style": [],
+            "computed": {
+              "padding": [
+                4.0,
+                4.0,
+                4.0,
+                4.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#333333ff",
+              "color": "#ffffffff"
+            }
           }
         ],
-        "bindings": {}
+        "bindings": {},
+        "style": [],
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 4.0,
+          "background": "#00000000"
+        }
       }
     ],
     "bindings": {},

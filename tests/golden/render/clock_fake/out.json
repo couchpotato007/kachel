@@ -39,6 +39,23 @@
           "text": [
             "source time.now(1s)"
           ]
+        },
+        "style": [],
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "background": "#00000000",
+          "color": "#ebcb8bff"
         }
       }
     ],

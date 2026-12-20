@@ -82,10 +82,43 @@
                       "text": [
                         "prop Shelf/Badge[0].label"
                       ]
+                    },
+                    "style": [],
+                    "computed": {
+                      "padding": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "margin": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "background": "#00000000",
+                      "color": "#ebcb8bff"
                     }
                   }
                 ],
-                "bindings": {}
+                "bindings": {},
+                "style": [],
+                "computed": {
+                  "padding": [
+                    4.0,
+                    4.0,
+                    4.0,
+                    4.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "background": "#3b4252ff"
+                }
               }
             ],
             "bindings": {},
@@ -145,10 +178,43 @@
                       "text": [
                         "prop Shelf/Badge[1].label"
                       ]
+                    },
+                    "style": [],
+                    "computed": {
+                      "padding": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "margin": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "background": "#00000000",
+                      "color": "#a3be8cff"
                     }
                   }
                 ],
-                "bindings": {}
+                "bindings": {},
+                "style": [],
+                "computed": {
+                  "padding": [
+                    4.0,
+                    4.0,
+                    4.0,
+                    4.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "background": "#3b4252ff"
+                }
               }
             ],
             "bindings": {},
@@ -157,7 +223,24 @@
             "derived": {}
           }
         ],
-        "bindings": {}
+        "bindings": {},
+        "style": [],
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 6.0,
+          "background": "#00000000"
+        }
       }
     ],
     "bindings": {},

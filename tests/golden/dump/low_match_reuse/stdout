@@ -1,12 +1,1237 @@
+; instance kachel/style.slate_50
+; params: none
+color [248, 250, 252, 255] : Color
+; exit: drop none
+
+; instance kachel/style.slate_100
+; params: none
+color [241, 245, 249, 255] : Color
+; exit: drop none
+
+; instance kachel/style.slate_200
+; params: none
+color [226, 232, 240, 255] : Color
+; exit: drop none
+
+; instance kachel/style.slate_300
+; params: none
+color [203, 213, 225, 255] : Color
+; exit: drop none
+
+; instance kachel/style.slate_400
+; params: none
+color [148, 163, 184, 255] : Color
+; exit: drop none
+
+; instance kachel/style.slate_500
+; params: none
+color [100, 116, 139, 255] : Color
+; exit: drop none
+
+; instance kachel/style.slate_600
+; params: none
+color [71, 85, 105, 255] : Color
+; exit: drop none
+
+; instance kachel/style.slate_700
+; params: none
+color [51, 65, 85, 255] : Color
+; exit: drop none
+
+; instance kachel/style.slate_800
+; params: none
+color [30, 41, 59, 255] : Color
+; exit: drop none
+
+; instance kachel/style.slate_900
+; params: none
+color [15, 23, 42, 255] : Color
+; exit: drop none
+
+; instance kachel/style.slate_950
+; params: none
+color [2, 6, 23, 255] : Color
+; exit: drop none
+
+; instance kachel/style.gray_50
+; params: none
+color [249, 250, 251, 255] : Color
+; exit: drop none
+
+; instance kachel/style.gray_100
+; params: none
+color [243, 244, 246, 255] : Color
+; exit: drop none
+
+; instance kachel/style.gray_200
+; params: none
+color [229, 231, 235, 255] : Color
+; exit: drop none
+
+; instance kachel/style.gray_300
+; params: none
+color [209, 213, 219, 255] : Color
+; exit: drop none
+
+; instance kachel/style.gray_400
+; params: none
+color [156, 163, 175, 255] : Color
+; exit: drop none
+
+; instance kachel/style.gray_500
+; params: none
+color [107, 114, 128, 255] : Color
+; exit: drop none
+
+; instance kachel/style.gray_600
+; params: none
+color [75, 85, 99, 255] : Color
+; exit: drop none
+
+; instance kachel/style.gray_700
+; params: none
+color [55, 65, 81, 255] : Color
+; exit: drop none
+
+; instance kachel/style.gray_800
+; params: none
+color [31, 41, 55, 255] : Color
+; exit: drop none
+
+; instance kachel/style.gray_900
+; params: none
+color [17, 24, 39, 255] : Color
+; exit: drop none
+
+; instance kachel/style.gray_950
+; params: none
+color [3, 7, 18, 255] : Color
+; exit: drop none
+
+; instance kachel/style.zinc_50
+; params: none
+color [250, 250, 250, 255] : Color
+; exit: drop none
+
+; instance kachel/style.zinc_100
+; params: none
+color [244, 244, 245, 255] : Color
+; exit: drop none
+
+; instance kachel/style.zinc_200
+; params: none
+color [228, 228, 231, 255] : Color
+; exit: drop none
+
+; instance kachel/style.zinc_300
+; params: none
+color [212, 212, 216, 255] : Color
+; exit: drop none
+
+; instance kachel/style.zinc_400
+; params: none
+color [161, 161, 170, 255] : Color
+; exit: drop none
+
+; instance kachel/style.zinc_500
+; params: none
+color [113, 113, 122, 255] : Color
+; exit: drop none
+
+; instance kachel/style.zinc_600
+; params: none
+color [82, 82, 91, 255] : Color
+; exit: drop none
+
+; instance kachel/style.zinc_700
+; params: none
+color [63, 63, 70, 255] : Color
+; exit: drop none
+
+; instance kachel/style.zinc_800
+; params: none
+color [39, 39, 42, 255] : Color
+; exit: drop none
+
+; instance kachel/style.zinc_900
+; params: none
+color [24, 24, 27, 255] : Color
+; exit: drop none
+
+; instance kachel/style.zinc_950
+; params: none
+color [9, 9, 11, 255] : Color
+; exit: drop none
+
+; instance kachel/style.neutral_50
+; params: none
+color [250, 250, 250, 255] : Color
+; exit: drop none
+
+; instance kachel/style.neutral_100
+; params: none
+color [245, 245, 245, 255] : Color
+; exit: drop none
+
+; instance kachel/style.neutral_200
+; params: none
+color [229, 229, 229, 255] : Color
+; exit: drop none
+
+; instance kachel/style.neutral_300
+; params: none
+color [212, 212, 212, 255] : Color
+; exit: drop none
+
+; instance kachel/style.neutral_400
+; params: none
+color [163, 163, 163, 255] : Color
+; exit: drop none
+
+; instance kachel/style.neutral_500
+; params: none
+color [115, 115, 115, 255] : Color
+; exit: drop none
+
+; instance kachel/style.neutral_600
+; params: none
+color [82, 82, 82, 255] : Color
+; exit: drop none
+
+; instance kachel/style.neutral_700
+; params: none
+color [64, 64, 64, 255] : Color
+; exit: drop none
+
+; instance kachel/style.neutral_800
+; params: none
+color [38, 38, 38, 255] : Color
+; exit: drop none
+
+; instance kachel/style.neutral_900
+; params: none
+color [23, 23, 23, 255] : Color
+; exit: drop none
+
+; instance kachel/style.neutral_950
+; params: none
+color [10, 10, 10, 255] : Color
+; exit: drop none
+
+; instance kachel/style.stone_50
+; params: none
+color [250, 250, 249, 255] : Color
+; exit: drop none
+
+; instance kachel/style.stone_100
+; params: none
+color [245, 245, 244, 255] : Color
+; exit: drop none
+
+; instance kachel/style.stone_200
+; params: none
+color [231, 229, 228, 255] : Color
+; exit: drop none
+
+; instance kachel/style.stone_300
+; params: none
+color [214, 211, 209, 255] : Color
+; exit: drop none
+
+; instance kachel/style.stone_400
+; params: none
+color [168, 162, 158, 255] : Color
+; exit: drop none
+
+; instance kachel/style.stone_500
+; params: none
+color [120, 113, 108, 255] : Color
+; exit: drop none
+
+; instance kachel/style.stone_600
+; params: none
+color [87, 83, 78, 255] : Color
+; exit: drop none
+
+; instance kachel/style.stone_700
+; params: none
+color [68, 64, 60, 255] : Color
+; exit: drop none
+
+; instance kachel/style.stone_800
+; params: none
+color [41, 37, 36, 255] : Color
+; exit: drop none
+
+; instance kachel/style.stone_900
+; params: none
+color [28, 25, 23, 255] : Color
+; exit: drop none
+
+; instance kachel/style.stone_950
+; params: none
+color [12, 10, 9, 255] : Color
+; exit: drop none
+
+; instance kachel/style.red_50
+; params: none
+color [254, 242, 242, 255] : Color
+; exit: drop none
+
+; instance kachel/style.red_100
+; params: none
+color [254, 226, 226, 255] : Color
+; exit: drop none
+
+; instance kachel/style.red_200
+; params: none
+color [254, 202, 202, 255] : Color
+; exit: drop none
+
+; instance kachel/style.red_300
+; params: none
+color [252, 165, 165, 255] : Color
+; exit: drop none
+
+; instance kachel/style.red_400
+; params: none
+color [248, 113, 113, 255] : Color
+; exit: drop none
+
+; instance kachel/style.red_500
+; params: none
+color [239, 68, 68, 255] : Color
+; exit: drop none
+
+; instance kachel/style.red_600
+; params: none
+color [220, 38, 38, 255] : Color
+; exit: drop none
+
+; instance kachel/style.red_700
+; params: none
+color [185, 28, 28, 255] : Color
+; exit: drop none
+
+; instance kachel/style.red_800
+; params: none
+color [153, 27, 27, 255] : Color
+; exit: drop none
+
+; instance kachel/style.red_900
+; params: none
+color [127, 29, 29, 255] : Color
+; exit: drop none
+
+; instance kachel/style.red_950
+; params: none
+color [69, 10, 10, 255] : Color
+; exit: drop none
+
+; instance kachel/style.orange_50
+; params: none
+color [255, 247, 237, 255] : Color
+; exit: drop none
+
+; instance kachel/style.orange_100
+; params: none
+color [255, 237, 213, 255] : Color
+; exit: drop none
+
+; instance kachel/style.orange_200
+; params: none
+color [254, 215, 170, 255] : Color
+; exit: drop none
+
+; instance kachel/style.orange_300
+; params: none
+color [253, 186, 116, 255] : Color
+; exit: drop none
+
+; instance kachel/style.orange_400
+; params: none
+color [251, 146, 60, 255] : Color
+; exit: drop none
+
+; instance kachel/style.orange_500
+; params: none
+color [249, 115, 22, 255] : Color
+; exit: drop none
+
+; instance kachel/style.orange_600
+; params: none
+color [234, 88, 12, 255] : Color
+; exit: drop none
+
+; instance kachel/style.orange_700
+; params: none
+color [194, 65, 12, 255] : Color
+; exit: drop none
+
+; instance kachel/style.orange_800
+; params: none
+color [154, 52, 18, 255] : Color
+; exit: drop none
+
+; instance kachel/style.orange_900
+; params: none
+color [124, 45, 18, 255] : Color
+; exit: drop none
+
+; instance kachel/style.orange_950
+; params: none
+color [67, 20, 7, 255] : Color
+; exit: drop none
+
+; instance kachel/style.amber_50
+; params: none
+color [255, 251, 235, 255] : Color
+; exit: drop none
+
+; instance kachel/style.amber_100
+; params: none
+color [254, 243, 199, 255] : Color
+; exit: drop none
+
+; instance kachel/style.amber_200
+; params: none
+color [253, 230, 138, 255] : Color
+; exit: drop none
+
+; instance kachel/style.amber_300
+; params: none
+color [252, 211, 77, 255] : Color
+; exit: drop none
+
+; instance kachel/style.amber_400
+; params: none
+color [251, 191, 36, 255] : Color
+; exit: drop none
+
+; instance kachel/style.amber_500
+; params: none
+color [245, 158, 11, 255] : Color
+; exit: drop none
+
+; instance kachel/style.amber_600
+; params: none
+color [217, 119, 6, 255] : Color
+; exit: drop none
+
+; instance kachel/style.amber_700
+; params: none
+color [180, 83, 9, 255] : Color
+; exit: drop none
+
+; instance kachel/style.amber_800
+; params: none
+color [146, 64, 14, 255] : Color
+; exit: drop none
+
+; instance kachel/style.amber_900
+; params: none
+color [120, 53, 15, 255] : Color
+; exit: drop none
+
+; instance kachel/style.amber_950
+; params: none
+color [69, 26, 3, 255] : Color
+; exit: drop none
+
+; instance kachel/style.yellow_50
+; params: none
+color [254, 252, 232, 255] : Color
+; exit: drop none
+
+; instance kachel/style.yellow_100
+; params: none
+color [254, 249, 195, 255] : Color
+; exit: drop none
+
+; instance kachel/style.yellow_200
+; params: none
+color [254, 240, 138, 255] : Color
+; exit: drop none
+
+; instance kachel/style.yellow_300
+; params: none
+color [253, 224, 71, 255] : Color
+; exit: drop none
+
+; instance kachel/style.yellow_400
+; params: none
+color [250, 204, 21, 255] : Color
+; exit: drop none
+
+; instance kachel/style.yellow_500
+; params: none
+color [234, 179, 8, 255] : Color
+; exit: drop none
+
+; instance kachel/style.yellow_600
+; params: none
+color [202, 138, 4, 255] : Color
+; exit: drop none
+
+; instance kachel/style.yellow_700
+; params: none
+color [161, 98, 7, 255] : Color
+; exit: drop none
+
+; instance kachel/style.yellow_800
+; params: none
+color [133, 77, 14, 255] : Color
+; exit: drop none
+
+; instance kachel/style.yellow_900
+; params: none
+color [113, 63, 18, 255] : Color
+; exit: drop none
+
+; instance kachel/style.yellow_950
+; params: none
+color [66, 32, 6, 255] : Color
+; exit: drop none
+
+; instance kachel/style.lime_50
+; params: none
+color [247, 254, 231, 255] : Color
+; exit: drop none
+
+; instance kachel/style.lime_100
+; params: none
+color [236, 252, 203, 255] : Color
+; exit: drop none
+
+; instance kachel/style.lime_200
+; params: none
+color [217, 249, 157, 255] : Color
+; exit: drop none
+
+; instance kachel/style.lime_300
+; params: none
+color [190, 242, 100, 255] : Color
+; exit: drop none
+
+; instance kachel/style.lime_400
+; params: none
+color [163, 230, 53, 255] : Color
+; exit: drop none
+
+; instance kachel/style.lime_500
+; params: none
+color [132, 204, 22, 255] : Color
+; exit: drop none
+
+; instance kachel/style.lime_600
+; params: none
+color [101, 163, 13, 255] : Color
+; exit: drop none
+
+; instance kachel/style.lime_700
+; params: none
+color [77, 124, 15, 255] : Color
+; exit: drop none
+
+; instance kachel/style.lime_800
+; params: none
+color [63, 98, 18, 255] : Color
+; exit: drop none
+
+; instance kachel/style.lime_900
+; params: none
+color [54, 83, 20, 255] : Color
+; exit: drop none
+
+; instance kachel/style.lime_950
+; params: none
+color [26, 46, 5, 255] : Color
+; exit: drop none
+
+; instance kachel/style.green_50
+; params: none
+color [240, 253, 244, 255] : Color
+; exit: drop none
+
+; instance kachel/style.green_100
+; params: none
+color [220, 252, 231, 255] : Color
+; exit: drop none
+
+; instance kachel/style.green_200
+; params: none
+color [187, 247, 208, 255] : Color
+; exit: drop none
+
+; instance kachel/style.green_300
+; params: none
+color [134, 239, 172, 255] : Color
+; exit: drop none
+
+; instance kachel/style.green_400
+; params: none
+color [74, 222, 128, 255] : Color
+; exit: drop none
+
+; instance kachel/style.green_500
+; params: none
+color [34, 197, 94, 255] : Color
+; exit: drop none
+
+; instance kachel/style.green_600
+; params: none
+color [22, 163, 74, 255] : Color
+; exit: drop none
+
+; instance kachel/style.green_700
+; params: none
+color [21, 128, 61, 255] : Color
+; exit: drop none
+
+; instance kachel/style.green_800
+; params: none
+color [22, 101, 52, 255] : Color
+; exit: drop none
+
+; instance kachel/style.green_900
+; params: none
+color [20, 83, 45, 255] : Color
+; exit: drop none
+
+; instance kachel/style.green_950
+; params: none
+color [5, 46, 22, 255] : Color
+; exit: drop none
+
+; instance kachel/style.emerald_50
+; params: none
+color [236, 253, 245, 255] : Color
+; exit: drop none
+
+; instance kachel/style.emerald_100
+; params: none
+color [209, 250, 229, 255] : Color
+; exit: drop none
+
+; instance kachel/style.emerald_200
+; params: none
+color [167, 243, 208, 255] : Color
+; exit: drop none
+
+; instance kachel/style.emerald_300
+; params: none
+color [110, 231, 183, 255] : Color
+; exit: drop none
+
+; instance kachel/style.emerald_400
+; params: none
+color [52, 211, 153, 255] : Color
+; exit: drop none
+
+; instance kachel/style.emerald_500
+; params: none
+color [16, 185, 129, 255] : Color
+; exit: drop none
+
+; instance kachel/style.emerald_600
+; params: none
+color [5, 150, 105, 255] : Color
+; exit: drop none
+
+; instance kachel/style.emerald_700
+; params: none
+color [4, 120, 87, 255] : Color
+; exit: drop none
+
+; instance kachel/style.emerald_800
+; params: none
+color [6, 95, 70, 255] : Color
+; exit: drop none
+
+; instance kachel/style.emerald_900
+; params: none
+color [6, 78, 59, 255] : Color
+; exit: drop none
+
+; instance kachel/style.emerald_950
+; params: none
+color [2, 44, 34, 255] : Color
+; exit: drop none
+
+; instance kachel/style.teal_50
+; params: none
+color [240, 253, 250, 255] : Color
+; exit: drop none
+
+; instance kachel/style.teal_100
+; params: none
+color [204, 251, 241, 255] : Color
+; exit: drop none
+
+; instance kachel/style.teal_200
+; params: none
+color [153, 246, 228, 255] : Color
+; exit: drop none
+
+; instance kachel/style.teal_300
+; params: none
+color [94, 234, 212, 255] : Color
+; exit: drop none
+
+; instance kachel/style.teal_400
+; params: none
+color [45, 212, 191, 255] : Color
+; exit: drop none
+
+; instance kachel/style.teal_500
+; params: none
+color [20, 184, 166, 255] : Color
+; exit: drop none
+
+; instance kachel/style.teal_600
+; params: none
+color [13, 148, 136, 255] : Color
+; exit: drop none
+
+; instance kachel/style.teal_700
+; params: none
+color [15, 118, 110, 255] : Color
+; exit: drop none
+
+; instance kachel/style.teal_800
+; params: none
+color [17, 94, 89, 255] : Color
+; exit: drop none
+
+; instance kachel/style.teal_900
+; params: none
+color [19, 78, 74, 255] : Color
+; exit: drop none
+
+; instance kachel/style.teal_950
+; params: none
+color [4, 47, 46, 255] : Color
+; exit: drop none
+
+; instance kachel/style.cyan_50
+; params: none
+color [236, 254, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.cyan_100
+; params: none
+color [207, 250, 254, 255] : Color
+; exit: drop none
+
+; instance kachel/style.cyan_200
+; params: none
+color [165, 243, 252, 255] : Color
+; exit: drop none
+
+; instance kachel/style.cyan_300
+; params: none
+color [103, 232, 249, 255] : Color
+; exit: drop none
+
+; instance kachel/style.cyan_400
+; params: none
+color [34, 211, 238, 255] : Color
+; exit: drop none
+
+; instance kachel/style.cyan_500
+; params: none
+color [6, 182, 212, 255] : Color
+; exit: drop none
+
+; instance kachel/style.cyan_600
+; params: none
+color [8, 145, 178, 255] : Color
+; exit: drop none
+
+; instance kachel/style.cyan_700
+; params: none
+color [14, 116, 144, 255] : Color
+; exit: drop none
+
+; instance kachel/style.cyan_800
+; params: none
+color [21, 94, 117, 255] : Color
+; exit: drop none
+
+; instance kachel/style.cyan_900
+; params: none
+color [22, 78, 99, 255] : Color
+; exit: drop none
+
+; instance kachel/style.cyan_950
+; params: none
+color [8, 51, 68, 255] : Color
+; exit: drop none
+
+; instance kachel/style.sky_50
+; params: none
+color [240, 249, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.sky_100
+; params: none
+color [224, 242, 254, 255] : Color
+; exit: drop none
+
+; instance kachel/style.sky_200
+; params: none
+color [186, 230, 253, 255] : Color
+; exit: drop none
+
+; instance kachel/style.sky_300
+; params: none
+color [125, 211, 252, 255] : Color
+; exit: drop none
+
+; instance kachel/style.sky_400
+; params: none
+color [56, 189, 248, 255] : Color
+; exit: drop none
+
+; instance kachel/style.sky_500
+; params: none
+color [14, 165, 233, 255] : Color
+; exit: drop none
+
+; instance kachel/style.sky_600
+; params: none
+color [2, 132, 199, 255] : Color
+; exit: drop none
+
+; instance kachel/style.sky_700
+; params: none
+color [3, 105, 161, 255] : Color
+; exit: drop none
+
+; instance kachel/style.sky_800
+; params: none
+color [7, 89, 133, 255] : Color
+; exit: drop none
+
+; instance kachel/style.sky_900
+; params: none
+color [12, 74, 110, 255] : Color
+; exit: drop none
+
+; instance kachel/style.sky_950
+; params: none
+color [8, 47, 73, 255] : Color
+; exit: drop none
+
+; instance kachel/style.blue_50
+; params: none
+color [239, 246, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.blue_100
+; params: none
+color [219, 234, 254, 255] : Color
+; exit: drop none
+
+; instance kachel/style.blue_200
+; params: none
+color [191, 219, 254, 255] : Color
+; exit: drop none
+
+; instance kachel/style.blue_300
+; params: none
+color [147, 197, 253, 255] : Color
+; exit: drop none
+
+; instance kachel/style.blue_400
+; params: none
+color [96, 165, 250, 255] : Color
+; exit: drop none
+
+; instance kachel/style.blue_500
+; params: none
+color [59, 130, 246, 255] : Color
+; exit: drop none
+
+; instance kachel/style.blue_600
+; params: none
+color [37, 99, 235, 255] : Color
+; exit: drop none
+
+; instance kachel/style.blue_700
+; params: none
+color [29, 78, 216, 255] : Color
+; exit: drop none
+
+; instance kachel/style.blue_800
+; params: none
+color [30, 64, 175, 255] : Color
+; exit: drop none
+
+; instance kachel/style.blue_900
+; params: none
+color [30, 58, 138, 255] : Color
+; exit: drop none
+
+; instance kachel/style.blue_950
+; params: none
+color [23, 37, 84, 255] : Color
+; exit: drop none
+
+; instance kachel/style.indigo_50
+; params: none
+color [238, 242, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.indigo_100
+; params: none
+color [224, 231, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.indigo_200
+; params: none
+color [199, 210, 254, 255] : Color
+; exit: drop none
+
+; instance kachel/style.indigo_300
+; params: none
+color [165, 180, 252, 255] : Color
+; exit: drop none
+
+; instance kachel/style.indigo_400
+; params: none
+color [129, 140, 248, 255] : Color
+; exit: drop none
+
+; instance kachel/style.indigo_500
+; params: none
+color [99, 102, 241, 255] : Color
+; exit: drop none
+
+; instance kachel/style.indigo_600
+; params: none
+color [79, 70, 229, 255] : Color
+; exit: drop none
+
+; instance kachel/style.indigo_700
+; params: none
+color [67, 56, 202, 255] : Color
+; exit: drop none
+
+; instance kachel/style.indigo_800
+; params: none
+color [55, 48, 163, 255] : Color
+; exit: drop none
+
+; instance kachel/style.indigo_900
+; params: none
+color [49, 46, 129, 255] : Color
+; exit: drop none
+
+; instance kachel/style.indigo_950
+; params: none
+color [30, 27, 75, 255] : Color
+; exit: drop none
+
+; instance kachel/style.violet_50
+; params: none
+color [245, 243, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.violet_100
+; params: none
+color [237, 233, 254, 255] : Color
+; exit: drop none
+
+; instance kachel/style.violet_200
+; params: none
+color [221, 214, 254, 255] : Color
+; exit: drop none
+
+; instance kachel/style.violet_300
+; params: none
+color [196, 181, 253, 255] : Color
+; exit: drop none
+
+; instance kachel/style.violet_400
+; params: none
+color [167, 139, 250, 255] : Color
+; exit: drop none
+
+; instance kachel/style.violet_500
+; params: none
+color [139, 92, 246, 255] : Color
+; exit: drop none
+
+; instance kachel/style.violet_600
+; params: none
+color [124, 58, 237, 255] : Color
+; exit: drop none
+
+; instance kachel/style.violet_700
+; params: none
+color [109, 40, 217, 255] : Color
+; exit: drop none
+
+; instance kachel/style.violet_800
+; params: none
+color [91, 33, 182, 255] : Color
+; exit: drop none
+
+; instance kachel/style.violet_900
+; params: none
+color [76, 29, 149, 255] : Color
+; exit: drop none
+
+; instance kachel/style.violet_950
+; params: none
+color [46, 16, 101, 255] : Color
+; exit: drop none
+
+; instance kachel/style.purple_50
+; params: none
+color [250, 245, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.purple_100
+; params: none
+color [243, 232, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.purple_200
+; params: none
+color [233, 213, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.purple_300
+; params: none
+color [216, 180, 254, 255] : Color
+; exit: drop none
+
+; instance kachel/style.purple_400
+; params: none
+color [192, 132, 252, 255] : Color
+; exit: drop none
+
+; instance kachel/style.purple_500
+; params: none
+color [168, 85, 247, 255] : Color
+; exit: drop none
+
+; instance kachel/style.purple_600
+; params: none
+color [147, 51, 234, 255] : Color
+; exit: drop none
+
+; instance kachel/style.purple_700
+; params: none
+color [126, 34, 206, 255] : Color
+; exit: drop none
+
+; instance kachel/style.purple_800
+; params: none
+color [107, 33, 168, 255] : Color
+; exit: drop none
+
+; instance kachel/style.purple_900
+; params: none
+color [88, 28, 135, 255] : Color
+; exit: drop none
+
+; instance kachel/style.purple_950
+; params: none
+color [59, 7, 100, 255] : Color
+; exit: drop none
+
+; instance kachel/style.fuchsia_50
+; params: none
+color [253, 244, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.fuchsia_100
+; params: none
+color [250, 232, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.fuchsia_200
+; params: none
+color [245, 208, 254, 255] : Color
+; exit: drop none
+
+; instance kachel/style.fuchsia_300
+; params: none
+color [240, 171, 252, 255] : Color
+; exit: drop none
+
+; instance kachel/style.fuchsia_400
+; params: none
+color [232, 121, 249, 255] : Color
+; exit: drop none
+
+; instance kachel/style.fuchsia_500
+; params: none
+color [217, 70, 239, 255] : Color
+; exit: drop none
+
+; instance kachel/style.fuchsia_600
+; params: none
+color [192, 38, 211, 255] : Color
+; exit: drop none
+
+; instance kachel/style.fuchsia_700
+; params: none
+color [162, 28, 175, 255] : Color
+; exit: drop none
+
+; instance kachel/style.fuchsia_800
+; params: none
+color [134, 25, 143, 255] : Color
+; exit: drop none
+
+; instance kachel/style.fuchsia_900
+; params: none
+color [112, 26, 117, 255] : Color
+; exit: drop none
+
+; instance kachel/style.fuchsia_950
+; params: none
+color [74, 4, 78, 255] : Color
+; exit: drop none
+
+; instance kachel/style.pink_50
+; params: none
+color [253, 242, 248, 255] : Color
+; exit: drop none
+
+; instance kachel/style.pink_100
+; params: none
+color [252, 231, 243, 255] : Color
+; exit: drop none
+
+; instance kachel/style.pink_200
+; params: none
+color [251, 207, 232, 255] : Color
+; exit: drop none
+
+; instance kachel/style.pink_300
+; params: none
+color [249, 168, 212, 255] : Color
+; exit: drop none
+
+; instance kachel/style.pink_400
+; params: none
+color [244, 114, 182, 255] : Color
+; exit: drop none
+
+; instance kachel/style.pink_500
+; params: none
+color [236, 72, 153, 255] : Color
+; exit: drop none
+
+; instance kachel/style.pink_600
+; params: none
+color [219, 39, 119, 255] : Color
+; exit: drop none
+
+; instance kachel/style.pink_700
+; params: none
+color [190, 24, 93, 255] : Color
+; exit: drop none
+
+; instance kachel/style.pink_800
+; params: none
+color [157, 23, 77, 255] : Color
+; exit: drop none
+
+; instance kachel/style.pink_900
+; params: none
+color [131, 24, 67, 255] : Color
+; exit: drop none
+
+; instance kachel/style.pink_950
+; params: none
+color [80, 7, 36, 255] : Color
+; exit: drop none
+
+; instance kachel/style.rose_50
+; params: none
+color [255, 241, 242, 255] : Color
+; exit: drop none
+
+; instance kachel/style.rose_100
+; params: none
+color [255, 228, 230, 255] : Color
+; exit: drop none
+
+; instance kachel/style.rose_200
+; params: none
+color [254, 205, 211, 255] : Color
+; exit: drop none
+
+; instance kachel/style.rose_300
+; params: none
+color [253, 164, 175, 255] : Color
+; exit: drop none
+
+; instance kachel/style.rose_400
+; params: none
+color [251, 113, 133, 255] : Color
+; exit: drop none
+
+; instance kachel/style.rose_500
+; params: none
+color [244, 63, 94, 255] : Color
+; exit: drop none
+
+; instance kachel/style.rose_600
+; params: none
+color [225, 29, 72, 255] : Color
+; exit: drop none
+
+; instance kachel/style.rose_700
+; params: none
+color [190, 18, 60, 255] : Color
+; exit: drop none
+
+; instance kachel/style.rose_800
+; params: none
+color [159, 18, 57, 255] : Color
+; exit: drop none
+
+; instance kachel/style.rose_900
+; params: none
+color [136, 19, 55, 255] : Color
+; exit: drop none
+
+; instance kachel/style.rose_950
+; params: none
+color [76, 5, 25, 255] : Color
+; exit: drop none
+
+; instance kachel/style.black
+; params: none
+color [0, 0, 0, 255] : Color
+; exit: drop none
+
+; instance kachel/style.white
+; params: none
+color [255, 255, 255, 255] : Color
+; exit: drop none
+
+; instance kachel/style.transparent
+; params: none
+color [0, 0, 0, 0] : Color
+; exit: drop none
+
 ; instance main
 ; params: none
 block : ()
   let 0 =
     call tail=false : List
-      instance 1 : fn(List) -> List
-      variant enum 5 tag 1 : List
+      instance 246 : fn(List) -> List
+      variant enum 7 tag 1 : List
         int 1 : int
-        variant enum 5 tag 0 : List
+        variant enum 7 tag 0 : List
   call tail=true : () ; tail
     builtin print : fn(int) -> ()
     int 0 : int
@@ -17,14 +1242,14 @@ block : ()
 block : List
   match : List ; drop_reuse s0
     local 0 : List ; move s0
-    arm Variant { enum_id: 5, tag: 0, args: [] }
-      variant enum 5 tag 0 : List ; reuse
-    arm Variant { enum_id: 5, tag: 1, args: [Bind(1), Bind(2)] }
-      variant enum 5 tag 1 : List ; reuse
+    arm Variant { enum_id: 7, tag: 0, args: [] }
+      variant enum 7 tag 0 : List ; reuse
+    arm Variant { enum_id: 7, tag: 1, args: [Bind(1), Bind(2)] }
+      variant enum 7 tag 1 : List ; reuse
         binary Add : int
           local 1 : int ; move s1
           int 1 : int
         call tail=false : List
-          instance 1 : fn(List) -> List
+          instance 246 : fn(List) -> List
           local 2 : List ; move s2
 ; exit: drop s0

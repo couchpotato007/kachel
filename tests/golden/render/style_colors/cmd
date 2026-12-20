@@ -1,0 +1,1 @@
+render main.kl --component Colors --size 200x80 --out out.png

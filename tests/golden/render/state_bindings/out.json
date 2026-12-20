@@ -66,6 +66,23 @@
                     "prop Panel/Badge.label",
                     "prop Panel/Badge.n"
                   ]
+                },
+                "style": [],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "background": "#00000000",
+                  "color": "#ffffffff"
                 }
               }
             ],
@@ -89,7 +106,24 @@
               "text": "even"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "color": "#ffffffff"
+            }
           },
           {
             "type": "Text",
@@ -106,7 +140,24 @@
               "text": "item 4"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "color": "#ffffffff"
+            }
           },
           {
             "type": "Text",
@@ -123,7 +174,24 @@
               "text": "item 5"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "color": "#ffffffff"
+            }
           },
           {
             "type": "Button",
@@ -146,10 +214,44 @@
               "text": "+"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "style": [],
+            "computed": {
+              "padding": [
+                4.0,
+                4.0,
+                4.0,
+                4.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#333333ff",
+              "color": "#ffffffff"
+            }
           }
         ],
-        "bindings": {}
+        "bindings": {},
+        "style": [],
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 4.0,
+          "background": "#00000000"
+        }
       }
     ],
     "bindings": {},
