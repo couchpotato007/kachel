@@ -32,8 +32,23 @@ pub enum JitError {
 /// Runs the entry `entry` (a function given to `monomorphize`, a test or `main`) after the initializers of the top-level
 /// lets: the JIT counterpart of `kachel_ir::run`.
 pub fn run_entry(mono: &MonoProgram, entry: FnId, out: &mut dyn Write) -> Result<(), JitError> {
+    refuse_components(mono)?;
     let compiled = Compiled::compile(mono)?;
     compiled.run(entry, out).map_err(JitError::Panic)
+}
+
+/// The refusal of a program with components on the paths that run it without a session: `run` and `test` on the JIT keep
+/// the interpreter for shell programs until M3-20 (ADR 0049). A session compiles its components (`Compiled::compile`).
+pub fn refuse_components(mono: &MonoProgram) -> Result<(), JitError> {
+    let Some((name, instance)) = mono.components.first() else {
+        return Ok(());
+    };
+    let function = &mono.instances[*instance].func;
+    Err(JitError::Unsupported {
+        what: format!("the component `{name}` (a shell program)"),
+        file: function.file.clone(),
+        span: function.body.span,
+    })
 }
 
 /// A compiled Kachel function as `dump_clif` returns it: its name as panic stack frames show it, and its Cranelift IR.
@@ -48,6 +63,7 @@ pub struct ClifFunction {
 /// initializers and the functions they reach) and returns each compiled Kachel function, in the order the JIT compiles
 /// them. The shims are not included. Nothing runs.
 pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
+    refuse_components(mono)?;
     let product = lower::compile(mono, &mut JitCache::default())?;
     Ok(product
         .clif

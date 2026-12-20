@@ -7,6 +7,7 @@ use kachel_diag::{span_of, Span};
 use kachel_ir::{lower, monomorphize, owned_int, owned_signal, Clock, FnId, Owned, Panic, Program, Runtime, Session, ROOT_OWNER};
 use kachel_rt::{live_objects, value_ops};
 use kachel_sema::{analyze, Arg};
+use kachel_ui::{Kind, Node, Tree};
 
 const SOURCE: &str = "\
 let greeting = announce()
@@ -145,9 +146,9 @@ fn an_initializer_that_panics_gives_the_same_panic() {
     assert_eq!(jit.code, "E0503");
 }
 
-// The signal nodes (ADR 0049, 69-C): `state`, `derived`, tracked and untracked reads and writes. `state` and `derived`
-// belong to components, which the JIT refuses until 69-D, so the programs here are built as IR: the functions that make
-// a `state` or a `derived` value are ordinary functions of the IR, and the session runs them on both backends.
+// The signal nodes (ADR 0049, 69-C): `state`, `derived`, tracked and untracked reads and writes. The programs here are
+// built as IR: the functions that make a `state` or a `derived` value are ordinary functions of the IR, and the session
+// runs them on both backends. Components with signals are the component tests at the end of this file.
 
 use kachel_ir::{BinOp, Builtin, Expr, ExprKind, Function, NodeId, Stmt, StrPart, Ty};
 use std::rc::Rc;
@@ -386,4 +387,146 @@ fn a_session_of_signals_gives_back_every_object_it_made_on_the_thread_that_ran_i
         assert!(matches!(&steps[2], Step::Panic(p) if p.code == "E0510"), "a write of a string in a derived value: {:?}", steps[2]);
     }
     assert_eq!(live_objects(), before, "the session leaves no object alive, its states and derived values included");
+}
+
+// The components (ADR 0049, 69-D): elements, regions, component calls with props and defaults, and the error placeholder
+// of a component that panics while it is built. A session builds the tree of a component through the UI tree
+// (`kachel_ui::Tree`), on the JIT and on the interpreter, and the two element trees must be the same.
+
+const COMPONENT_SOURCE: &str = r#"component Badge({label = "", n = 0})
+  Text { text = "{label}: {n}" }
+end
+
+component Boom({n = 0})
+  let half = 10 / n
+  Text { text = "{half}" }
+end
+
+component Panel({start = 1})
+  state count = start
+  derived even = count % 2 == 0
+  derived shown = [count, count + 1]
+  Column { spacing = 4px,
+    Badge { label = "count", n = count },
+    Badge { n = 9 },
+    if even then
+      Text { text = "even" },
+    else
+      Text { text = "odd" },
+    end,
+    match count
+      1 => Text { text = "one" }
+      n if n > 2 => Text { text = "big" }
+      _ => Text { text = "other" }
+    end,
+    for i in shown key i do
+      Text { text = "item {i}" },
+    end,
+    for (k, s) in [(1, "a"), (2, "b")] key k do
+      Text { text = "{k}{s}" },
+    end,
+    Boom { n = count - 1 },
+    Button { text = "+", on_click = fn() count = count + 1 end },
+  }
+end
+"#;
+
+fn fake_clock() -> Clock {
+    Clock::Fake(kachel_ir::Fake { start: 0, until: 60_000, zone: None })
+}
+
+/// The functions a session calls for the components of `program`: each component's body and its prop defaults.
+fn component_entries(program: &Program) -> Vec<FnId> {
+    program.components.iter().flat_map(|c| std::iter::once(c.function).chain(c.props.iter().filter_map(|p| p.default))).collect()
+}
+
+fn component_named<'p>(program: &'p Program, name: &str) -> &'p kachel_ir::Component {
+    program.components.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("the program has no component `{name}`"))
+}
+
+/// The values of named signals, as text: each value as `show` gives it (a `Debug` of an object would show its address).
+fn named_text(named: &[(std::rc::Rc<str>, Owned)]) -> String {
+    let items: Vec<String> = named.iter().map(|(name, value)| format!("{name}={}", value_ops::show(value.info().ty(), value.words()))).collect();
+    items.join(", ")
+}
+
+/// The text of a scene node and its children: its kind, its props as values, and the signals its bindings read.
+fn node_text(node: &Node, depth: usize, out: &mut String) {
+    let kind = match &node.kind {
+        Kind::Component { scope } => format!(
+            "Component {} at {} state[{}] derived[{}]",
+            scope.component,
+            scope.path,
+            named_text(&scope.state),
+            named_text(&scope.derived)
+        ),
+        other => format!("{other:?}"),
+    };
+    let props: Vec<String> = node.props.iter().map(|(name, value)| format!("{name}={}", value_ops::show(value.info().ty(), value.words()))).collect();
+    out.push_str(&format!("{:indent$}{kind} [{}] {:?}\n", "", props.join(", "), node.deps, indent = depth * 2));
+    for child in &node.children {
+        node_text(child, depth + 1, out);
+    }
+}
+
+/// The trees of `Panel` in a session: built, then after its state is set, as texts.
+fn panel_steps<'a>(program: &'a Program, runtime: &mut Runtime<'a>) -> Vec<String> {
+    let mut tree = Tree::new(runtime, program);
+    tree.build_root(component_named(program, "Panel"), Vec::new());
+    let mut steps = Vec::new();
+    let mut text = String::new();
+    node_text(&tree.snapshot(), 0, &mut text);
+    steps.push(text);
+    tree.set_state("Panel", "count", "4").expect("the state is set");
+    let mut text = String::new();
+    node_text(&tree.snapshot(), 0, &mut text);
+    steps.push(text);
+    steps
+}
+
+#[test]
+fn a_component_tree_on_the_jit_is_the_tree_of_the_interpreter() {
+    let program = compile("components", COMPONENT_SOURCE);
+    let entries = component_entries(&program);
+
+    let mut interp_out: Vec<u8> = Vec::new();
+    let interp = {
+        let mut runtime = Runtime::new(&program, &mut interp_out, fake_clock()).expect("the initializers run");
+        panel_steps(&program, &mut runtime)
+    };
+
+    let mono = monomorphize(&program, &entries);
+    let compiled = Compiled::compile(&mono).expect("the components compile");
+    let mut jit_out: Vec<u8> = Vec::new();
+    let jit = {
+        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
+            .expect("the initializers run");
+        panel_steps(&program, &mut runtime)
+    };
+
+    assert_eq!(jit, interp, "the element trees of the JIT and the interpreter");
+    assert_eq!(jit_out, interp_out, "the output of the two sessions");
+    assert!(jit[0].contains("E0502"), "the panicking child is an error placeholder: {}", jit[0]);
+    assert!(jit[1].contains("E0502"), "the child is still a placeholder after the state is set: {}", jit[1]);
+    assert!(jit[0].contains("text: \": 9\""), "the omitted prop takes its default: {}", jit[0]);
+    assert!(jit[0].contains("text: \"one\""), "the match takes the branch of 1: {}", jit[0]);
+    assert!(jit[1].contains("text: \"big\""), "the match takes the branch of 4: {}", jit[1]);
+    assert!(jit[0].contains("text: \"1a\"") && jit[0].contains("text: \"2b\""), "the tuple pattern of a for: {}", jit[0]);
+}
+
+#[test]
+fn a_component_tree_on_the_jit_gives_back_every_object_it_made() {
+    let program = compile("components_leak", COMPONENT_SOURCE);
+    let entries = component_entries(&program);
+    let before = live_objects();
+    let mono = monomorphize(&program, &entries);
+    let compiled = Compiled::compile(&mono).expect("the components compile");
+    let mut jit_out: Vec<u8> = Vec::new();
+    {
+        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
+            .expect("the initializers run");
+        let steps = panel_steps(&program, &mut runtime);
+        assert!(steps[0].contains("E0502"));
+    }
+    assert_eq!(live_objects(), before, "the tree leaves no object alive: its state, derived values, regions and placeholder included");
 }

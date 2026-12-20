@@ -18,7 +18,7 @@
 
 mod collections;
 
-use crate::runtime::{self, ClosureSite, FrameSite, JitCtx, PanicSite, SignalSite, Tables};
+use crate::runtime::{self, ChildSite, ClosureSite, ElementSite, FrameSite, JitCtx, PanicSite, SignalSite, Tables};
 use crate::keys::{closure_word, instance_keys};
 use crate::{JitCache, JitError};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
@@ -31,7 +31,7 @@ use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
 use kachel_rt::subst;
 use kachel_rt::{NativeFn, Part, TypeInfo, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, CLOSURE_FUNC, UNBOXED_WORDS, VARIANT_BODY, VARIANT_TAG};
-use kachel_ir::{builtin_signature, native_type_args, runs_on_words, Arm, BinOp, Builtin, Expr, ExprKind, FnId, Function, Literal, MatchPat, MonoProgram, Native, PathStep, RefusalKind, Stmt, StrPart, Ty};
+use kachel_ir::{builtin_signature, native_type_args, runs_on_words, Arm, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, Function, Literal, MatchPat, MonoProgram, Native, PathStep, RefusalKind, Stmt, StrPart, Ty};
 use std::collections::HashMap;
 use std::mem::offset_of;
 use std::rc::Rc;
@@ -181,10 +181,6 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache) -> Result<Produc
         };
         return Err(unsupported(what, &refused.file, &refused.span));
     }
-    if let Some((name, instance)) = mono.components.first() {
-        let function = &mono.instances[*instance].func;
-        return Err(unsupported(format!("the component `{name}` (a shell program)"), &function.file, &function.body.span));
-    }
     let globals = global_layout(mono)?;
     // The code of an instance reads the globals at their words, so cached code is only valid while the globals it was
     // compiled with keep their words. A global that is new (past the old ones) is read by no cached code.
@@ -312,6 +308,9 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_new_derived", runtime::kachel_jit_new_derived as *const u8);
         builder.symbol("kachel_jit_signal_read", runtime::kachel_jit_signal_read as *const u8);
         builder.symbol("kachel_jit_write_state", runtime::kachel_jit_write_state as *const u8);
+        builder.symbol("kachel_jit_binding", runtime::kachel_jit_binding as *const u8);
+        builder.symbol("kachel_jit_element", runtime::kachel_jit_element as *const u8);
+        builder.symbol("kachel_jit_children", runtime::kachel_jit_children as *const u8);
         builder.symbol("kachel_jit_panic", runtime::kachel_jit_panic as *const u8);
         builder.symbol("kachel_jit_panic_text", runtime::kachel_jit_panic_text as *const u8);
         builder.symbol("kachel_jit_push_frame", runtime::kachel_jit_push_frame as *const u8);
@@ -1188,6 +1187,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Signal(slot) => self.signal_read(e, *slot),
             ExprKind::NewState { value, name, schema, ty } => self.new_state(e, value, name, schema, ty),
             ExprKind::NewDerived { thunk, name } => self.new_derived(e, thunk, name),
+            ExprKind::Element { kind, props, children } => self.element(*kind, props, children),
+            ExprKind::Children(list) => self.children_array(list),
             other => Err(self.unsupported(&describe(other), &e.span)),
         }
     }
@@ -2999,6 +3000,119 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         Ok(Out::Unit)
     }
 
+    /// `ExprKind::Element` (ADR 0036, "Signals and UI"): each prop is a binding of its closure, made in order, and then the
+    /// children in order. The helper builds the description from the words, which the call moves into it.
+    fn element(&mut self, kind: ElementKind, props: &[(Rc<str>, Expr)], children: &[Child]) -> Result<Out, JitError> {
+        let mut words = Vec::with_capacity(props.len());
+        let mut labels = Vec::with_capacity(props.len());
+        for (label, x) in props {
+            let Some(closure) = self.value(x)? else {
+                return Ok(Out::Diverged);
+            };
+            words.push(self.binding_of(x, closure));
+            labels.push(label.clone());
+        }
+        let Some(sites) = self.child_sites(children, &mut words)? else {
+            return Ok(Out::Diverged);
+        };
+        let site = self.element_site(Some(kind), labels, sites);
+        Ok(Out::Value(vec![self.words_call("kachel_jit_element", site, &words)]))
+    }
+
+    /// `ExprKind::Children`: the children of a branch or an item, as an array of `Element` values.
+    fn children_array(&mut self, children: &[Child]) -> Result<Out, JitError> {
+        let mut words = Vec::new();
+        let Some(sites) = self.child_sites(children, &mut words)? else {
+            return Ok(Out::Diverged);
+        };
+        let site = self.element_site(None, Vec::new(), sites);
+        Ok(Out::Value(vec![self.words_call("kachel_jit_children", site, &words)]))
+    }
+
+    /// The children of an element or a branch, in order, with the words they store (see `runtime::ChildSite`): an element,
+    /// or a region's binding of its selector or items and the closures of its branches or its key and body. None when the
+    /// control flow leaves before the end.
+    fn child_sites(&mut self, children: &[Child], words: &mut Vec<Value>) -> Result<Option<Vec<ChildSite>>, JitError> {
+        let mut sites = Vec::with_capacity(children.len());
+        for child in children {
+            let site = match child {
+                Child::One(x) => {
+                    let Some(value) = self.value(x)? else {
+                        return Ok(None);
+                    };
+                    words.push(value);
+                    ChildSite::One
+                }
+                Child::Select { select, branches } => {
+                    let Some(closure) = self.value(select)? else {
+                        return Ok(None);
+                    };
+                    words.push(self.binding_of(select, closure));
+                    let mut infos = Vec::with_capacity(branches.len());
+                    for branch in branches {
+                        let Some(closure) = self.value(branch)? else {
+                            return Ok(None);
+                        };
+                        words.push(closure);
+                        infos.push(kachel_rt::type_info(&branch.ty));
+                    }
+                    ChildSite::Select { branches: infos, span: select.span }
+                }
+                Child::Each { items, key, body, key_span, in_place } => {
+                    let Some(closure) = self.value(items)? else {
+                        return Ok(None);
+                    };
+                    words.push(self.binding_of(items, closure));
+                    let Some(key_closure) = self.value(key)? else {
+                        return Ok(None);
+                    };
+                    words.push(key_closure);
+                    let Some(body_closure) = self.value(body)? else {
+                        return Ok(None);
+                    };
+                    words.push(body_closure);
+                    ChildSite::Each {
+                        key: kachel_rt::type_info(&key.ty),
+                        body: kachel_rt::type_info(&body.ty),
+                        key_span: *key_span,
+                        span: items.span,
+                        in_place: *in_place,
+                    }
+                }
+            };
+            sites.push(site);
+        }
+        Ok(Some(sites))
+    }
+
+    /// The site of an element or of the children of a branch, in the tables: the index the helpers take.
+    fn element_site(&mut self, kind: Option<ElementKind>, labels: Vec<Rc<str>>, children: Vec<ChildSite>) -> Value {
+        let site = self.unit.tables.elements.len() as u32;
+        self.unit.tables.elements.push(ElementSite { kind, labels, children });
+        self.b.ins().iconst(types::I32, i64::from(site))
+    }
+
+    /// The binding of the closure `closure` of expression `x` (`kachel_jit_binding`): its handle, one word.
+    fn binding_of(&mut self, x: &Expr, closure: Value) -> Value {
+        let info = kachel_rt::type_info(&x.ty);
+        let site = self.signal_site(&x.span, Some(info), None, "");
+        let ptr = self.unit.ptr;
+        let id = self.unit.helper("kachel_jit_binding", &[ptr, types::I32, types::I64], Some(types::I64));
+        let make = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(make, &[self.ctx, site, closure]);
+        self.b.inst_results(inst)[0]
+    }
+
+    /// Calls the helper `name` of `site` with the words the code stores for it, in a stack slot; the helper returns one word.
+    fn words_call(&mut self, name: &'static str, site: Value, words: &[Value]) -> Value {
+        let addr = self.words_slot(words);
+        let ptr = self.unit.ptr;
+        let id = self.unit.helper(name, &[ptr, types::I32, ptr], Some(types::I64));
+        let call = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(call, &[self.ctx, site, addr]);
+        self.b.inst_results(inst)[0]
+    }
+
     /// `trap_if` for the panic of a native call: the native has recorded its panic, which becomes the pending one.
     fn native_panic_if(&mut self, flag: Value, span: &Span) {
         let panic_block = self.b.create_block();
@@ -3104,7 +3218,7 @@ fn unaliased(ty: &Ty) -> &Ty {
 /// Whether a value of the type is a reference-counted object, which the code retains and releases: a string, or a
 /// function value (a closure object, ADR 0036). Behind any aliases.
 fn counted(ty: &Ty) -> bool {
-    matches!(unaliased(ty), Ty::Str | Ty::Fn(..) | Ty::Array(_) | Ty::Map(..))
+    matches!(unaliased(ty), Ty::Str | Ty::Fn(..) | Ty::Array(_) | Ty::Map(..) | Ty::Element)
 }
 
 /// The parameter and result types of a function type (a closure's or a function item's), behind any aliases.
@@ -3122,6 +3236,8 @@ fn machine_repr(ty: &Ty) -> Option<Option<types::Type>> {
         Ty::Int | Ty::Duration | Ty::Time | Ty::Color | Ty::Str => Some(Some(types::I64)),
         // A signal is its handle: one word, not counted (ADR 0036, "Signals and UI").
         Ty::Signal => Some(Some(types::I64)),
+        // An element or a region is one counted pointer to its object (`nodes::element_words`).
+        Ty::Element => Some(Some(types::I64)),
         // A function value is its closure object: one word, the pointer.
         Ty::Fn(..) | Ty::Array(_) | Ty::Map(..) => Some(Some(types::I64)),
         Ty::Float | Ty::Length => Some(Some(types::F64)),
@@ -3174,7 +3290,6 @@ fn describe(kind: &ExprKind) -> String {
         ExprKind::Assert { .. } => "`assert`",
         ExprKind::JsonDecode { .. } => "`json.decode`",
         ExprKind::Match { .. } => "`match`",
-        ExprKind::Element { .. } | ExprKind::Children(_) => "an element",
         ExprKind::Signal(_) => "a signal",
         ExprKind::NewState { .. } => "`state`",
         ExprKind::NewDerived { .. } => "`derived`",

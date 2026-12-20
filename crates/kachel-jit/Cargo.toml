@@ -16,3 +16,4 @@ cranelift-native = "0.138.2"
 [dev-dependencies]
 kachel-sema = { path = "../kachel-sema" }
 kachel-std = { path = "../kachel-std" }
+kachel-ui = { path = "../kachel-ui" }

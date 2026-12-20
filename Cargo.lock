@@ -680,6 +680,7 @@ dependencies = [
  "kachel-rt",
  "kachel-sema",
  "kachel-std",
+ "kachel-ui",
 ]
 
 [[package]]

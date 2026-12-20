@@ -482,7 +482,7 @@ fn first_difference(interp: &Captured, jit: &Captured) -> Option<Difference> {
 /// first: a construct the JIT refuses is E0017, as with `--backend=jit`, and nothing runs.
 fn run_main_both(program: &Program, main: FnId, file: &str, json: bool) -> RunEnd {
     let mono = kachel_ir::monomorphize(program, &[main]);
-    let compiled = match kachel_jit::Compiled::compile(&mono) {
+    let compiled = match kachel_jit::refuse_components(&mono).and_then(|()| kachel_jit::Compiled::compile(&mono)) {
         Ok(compiled) => compiled,
         Err(unsupported) => return RunEnd::Driver(Box::new(jit_unsupported(unsupported))),
     };
@@ -1146,7 +1146,7 @@ fn run_tests(analysis: &Analysis, filter: &str, backend: Backend) -> Result<Test
     } else {
         let entries: Vec<FnId> = selected.iter().map(|t| t.function).collect();
         let mono = kachel_ir::monomorphize(&program, &entries);
-        match kachel_jit::Compiled::compile(&mono) {
+        match kachel_jit::refuse_components(&mono).and_then(|()| kachel_jit::Compiled::compile(&mono)) {
             Ok(compiled) => Some(compiled),
             Err(unsupported) => return Err(Box::new(jit_unsupported(unsupported))),
         }

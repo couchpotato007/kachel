@@ -7,10 +7,11 @@
 
 use kachel_diag::Span;
 use kachel_ir::signal::{Host, NodeId};
-use kachel_ir::{nodes, Declared, Frame, Panic, SessionState, Ty, MAX_DEPTH};
+use kachel_ir::{nodes, owned_signal, Declared, ElementKind, ElementValue, Frame, Panic, Region, SessionState, Ty, MAX_DEPTH};
 use kachel_rt::{value_ops, Owned, RtCtx, Step, TypeInfo};
 
 use std::io::Write;
+use std::rc::Rc;
 
 /// The site of a panic in compiled code: what `kachel_jit_panic` records, indexed by the id the code passes.
 pub(crate) struct PanicSite {
@@ -57,8 +58,8 @@ pub(crate) struct SignalSite {
 /// The tables of one compiled program. The code refers to them by index.
 #[derive(Default)]
 pub(crate) struct Tables {
-    /// The signal nodes: the sites of `kachel_jit_new_state`, `kachel_jit_new_derived`, `kachel_jit_signal_read` and
-    /// `kachel_jit_write_state`.
+    /// The signal nodes: the sites of `kachel_jit_new_state`, `kachel_jit_new_derived`, `kachel_jit_signal_read`,
+    /// `kachel_jit_write_state` and `kachel_jit_binding`.
     pub signals: Vec<SignalSite>,
     pub sites: Vec<PanicSite>,
     pub frames: Vec<FrameSite>,
@@ -75,6 +76,41 @@ pub(crate) struct Tables {
     pub literals: Vec<u64>,
     /// The place of each `Stmt::Update` (`kachel_jit_update`).
     pub updates: Vec<UpdateSite>,
+    /// The elements and the children of branches (`kachel_jit_element`, `kachel_jit_children`), by site.
+    pub elements: Vec<ElementSite>,
+}
+
+/// The site of an element (`ExprKind::Element`) or of the children of a branch or item (`ExprKind::Children`): the kind
+/// (None for the children), the label of each prop, and the children. The words the code stores for the site are the
+/// binding of each prop, then the words of each child (see `ChildSite`).
+pub(crate) struct ElementSite {
+    pub kind: Option<ElementKind>,
+    pub labels: Vec<Rc<str>>,
+    pub children: Vec<ChildSite>,
+}
+
+/// One child of an element site: an element (one word), or a region whose words are the binding of its selector (or of
+/// its items) and the closures of its branches (or of its key and body). `span` and `key_span` are those of the region.
+pub(crate) enum ChildSite {
+    One,
+    Select { branches: Vec<&'static TypeInfo>, span: Span },
+    Each { key: &'static TypeInfo, body: &'static TypeInfo, key_span: Span, span: Span, in_place: bool },
+}
+
+impl ElementSite {
+    /// The number of words the code stores for the site.
+    fn words(&self) -> usize {
+        let children: usize = self
+            .children
+            .iter()
+            .map(|child| match child {
+                ChildSite::One => 1,
+                ChildSite::Select { branches, .. } => 1 + branches.len(),
+                ChildSite::Each { .. } => 3,
+            })
+            .sum();
+        self.labels.len() + children
+    }
 }
 
 /// One step of the path of a `Stmt::Update`: a field by its label, or an index, which is read from the index words of the
@@ -712,4 +748,83 @@ pub(crate) extern "C" fn kachel_jit_write_state(ctx: *mut u8, site: u32, handle:
             1
         }
     }
+}
+
+/// A binding (`ExprKind::Element`'s prop, or a region's selector or items): the closure object `closure` (moved into the
+/// call) is computed now as a computation of the session's owner, at the site's span. Returns the handle of the binding.
+pub(crate) extern "C" fn kachel_jit_binding(ctx: *mut u8, site: u32, closure: u64) -> u64 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let site_info = &ctx.tables().signals[site as usize];
+    let thunk = Owned::new(vec![closure], site_info.info.expect("a binding is a closure"));
+    let span = site_info.span;
+    let state = session_state(ctx);
+    let signals = state.signals();
+    let owner = state.owner();
+    let mut host = CtxHost { ctx, reader: Some(site) };
+    let id = nodes::binding(&signals, &mut host, owner, thunk, span);
+    state.log_made(id, None);
+    id.to_word()
+}
+
+/// An element (`ExprKind::Element`) of site `site`: the words the code stored at `words` (the bindings of its props, then
+/// its children, see `ElementSite`) are moved into the description. Returns its one word, an object of type `Element`.
+pub(crate) extern "C" fn kachel_jit_element(ctx: *mut u8, site: u32, words: *const u64) -> u64 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let table = &ctx.tables().elements[site as usize];
+    // SAFETY: the code stored the words of the site for this call in a stack slot.
+    let mut next = unsafe { words_of(words, table.words()) }.iter().copied();
+    let props: Vec<(Rc<str>, Owned)> = table
+        .labels
+        .iter()
+        .map(|label| (label.clone(), owned_signal(NodeId::from_word(word(&mut next)))))
+        .collect();
+    let children = build_children(&table.children, &mut next);
+    let kind = table.kind.expect("an element has a kind");
+    nodes::element_words(ElementValue { kind, props, children }).into_words()[0]
+}
+
+/// The children of a branch or item (`ExprKind::Children`) of site `site`: the words of the code, moved into an array of
+/// `Element` values. Returns the one word of the array.
+pub(crate) extern "C" fn kachel_jit_children(ctx: *mut u8, site: u32, words: *const u64) -> u64 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let table = &ctx.tables().elements[site as usize];
+    // SAFETY: as in `kachel_jit_element`.
+    let mut next = unsafe { words_of(words, table.words()) }.iter().copied();
+    let children = build_children(&table.children, &mut next);
+    nodes::children_words(children).into_words()[0]
+}
+
+/// The next word of the words the code stored for a site.
+fn word(next: &mut impl Iterator<Item = u64>) -> u64 {
+    next.next().expect("the code stores the words of its site")
+}
+
+/// The children of a site, from its words in order (see `ChildSite`): an element is moved in, and each closure is owned by
+/// the region it makes.
+fn build_children(sites: &[ChildSite], next: &mut impl Iterator<Item = u64>) -> Vec<Owned> {
+    let mut out = Vec::with_capacity(sites.len());
+    for site in sites {
+        let child = match site {
+            ChildSite::One => Owned::new(vec![word(next)], kachel_rt::type_info(&Ty::Element)),
+            ChildSite::Select { branches, span } => {
+                let select = NodeId::from_word(word(next));
+                let mut closures = Vec::with_capacity(branches.len());
+                for info in branches {
+                    closures.push(Owned::new(vec![word(next)], info));
+                }
+                nodes::region_words(Region::Select { select, branches: closures, span: *span })
+            }
+            ChildSite::Each { key, body, key_span, span, in_place } => {
+                let items = NodeId::from_word(word(next));
+                let key = Owned::new(vec![word(next)], key);
+                let body = Owned::new(vec![word(next)], body);
+                nodes::region_words(Region::Each { items, key, body, key_span: *key_span, span: *span, in_place: *in_place })
+            }
+        };
+        out.push(child);
+    }
+    out
 }
