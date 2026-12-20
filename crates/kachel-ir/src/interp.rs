@@ -3,10 +3,12 @@
 
 use crate::event::{Action, ProcKind, Sched};
 use crate::shell::{Anchor, Watcher};
+use crate::rt_conv;
 use crate::signal::{self, EqFn, Host, NodeId, Signals};
 use crate::{proc as process, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
 use indexmap::IndexMap;
 use kachel_diag::Span;
+use kachel_rt::Owned;
 use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
@@ -94,8 +96,8 @@ pub struct Declared {
 }
 
 /// The equality that cuts off a memo or a binding whose new value equals the old one.
-fn value_eq() -> EqFn<Value> {
-    Rc::new(|a: &Value, b: &Value| a == b)
+fn value_eq() -> EqFn<Owned> {
+    Rc::new(|a: &Owned, b: &Owned| a == b)
 }
 
 /// An element description: what it builds, its props (by label) and its children, in order.
@@ -252,8 +254,10 @@ pub(crate) struct Machine<'a> {
     globals: Vec<Option<Value>>,
     /// The functions being run, innermost last.
     stack: Vec<FnId>,
-    /// The signals of the program: cells, memos and bindings (SPEC 10.2).
-    signals: Signals<Value, Panic>,
+    /// The signals of the program: cells, memos and bindings (SPEC 10.2). They hold the words of the runtime layout (ADR
+    /// 0036, "Signals and UI"); the interpreter converts at its reads and writes (`owned` and `value_of`). M3-08 removes
+    /// the conversions with the interpreter's own values.
+    signals: Signals<Owned, Panic>,
     /// Every signal made so far, in order, with its declaration if it is a `state` or `derived` value. The UI takes the
     /// ones made by a closure from the position before the call.
     made: Vec<(NodeId, Option<Declared>)>,
@@ -280,14 +284,28 @@ struct Source {
     niri: Option<NiriOp>,
 }
 
-impl<'a> Host<Value, Panic> for Machine<'a> {
-    fn run_thunk(&mut self, thunk: &Value, span: Span) -> Result<Value, Panic> {
-        self.call_closure(thunk, Vec::new(), span)
+impl<'a> Machine<'a> {
+    /// The words of a value, for the signal graph (see the field `signals`).
+    pub(crate) fn owned(&self, value: &Value) -> Owned {
+        rt_conv::owned_of(value, self.program).unwrap_or_else(|err| panic!("internal error: {err}"))
     }
 
-    fn run_thunk_in(&mut self, owner: usize, thunk: &Value, span: Span) -> Result<Value, Panic> {
+    /// The value of words the signal graph holds (see `owned`).
+    pub(crate) fn value_of(&self, owned: &Owned) -> Value {
+        rt_conv::value_from(owned, self.program).unwrap_or_else(|err| panic!("internal error: {err}"))
+    }
+}
+
+impl<'a> Host<Owned, Panic> for Machine<'a> {
+    fn run_thunk(&mut self, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
+        let closure = self.value_of(thunk);
+        let value = self.call_closure(&closure, Vec::new(), span)?;
+        Ok(self.owned(&value))
+    }
+
+    fn run_thunk_in(&mut self, owner: usize, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
         let saved = std::mem::replace(&mut self.owner, owner);
-        let result = self.call_closure(thunk, Vec::new(), span);
+        let result = self.run_thunk(thunk, span);
         self.owner = saved;
         result
     }
@@ -403,26 +421,27 @@ impl<'a> Session<'a> {
             .collect();
         for (cell, op) in cells {
             let value = self.machine.niri_value(op);
-            self.machine.signals.write(cell, value);
+            self.machine.signals.write(cell, self.machine.owned(&value));
         }
     }
 
     /// The outcome a signal holds now, without refreshing it: its value, or the panic of its computation.
     pub fn peek(&self, id: NodeId) -> Result<Value, Panic> {
-        self.machine.signals.peek(id)
+        self.machine.signals.peek(id).map(|owned| self.machine.value_of(&owned))
     }
 
     /// A new cell holding `value`, made by the UI (the prop of a component instance). It is logged like the cells of the
     /// program, so that the instance that owns it can release it.
     pub fn new_cell(&mut self, value: Value) -> NodeId {
-        let id = self.machine.signals.cell(value);
+        let owned = self.machine.owned(&value);
+        let id = self.machine.signals.cell(owned);
         self.machine.made.push((id, None));
         id
     }
 
     /// Stores a value in a cell (a prop, or a `state` written by the UI). Its readers run at the next `flush`.
     pub fn write(&self, id: NodeId, value: Value) {
-        self.machine.signals.write(id, value)
+        self.machine.signals.write(id, self.machine.owned(&value))
     }
 
     /// Starts a transaction of writes (ADR 0031): until `commit_writes` or `rollback_writes`, the writes are logged.
@@ -759,7 +778,7 @@ impl<'a> Machine<'a> {
     /// Makes a binding of the closure `thunk`: its value is the closure's, and it is recomputed when what it read changes.
     fn binding(&mut self, thunk: &Value, span: Span) -> NodeId {
         let sig = self.signals.clone();
-        let thunk = thunk.clone();
+        let thunk = self.owned(thunk);
         let owner = self.owner;
         let id = sig.binding(self, span, Some(value_eq()), move |_sig, cx| {
             cx.run_thunk_in(owner, &thunk, span)
@@ -795,7 +814,8 @@ impl<'a> Machine<'a> {
             unreachable!("a signal slot holds a signal")
         };
         let sig = self.signals.clone();
-        sig.read(self, id).map_err(|p| Flow::Panic(Box::new(p)))
+        let owned = sig.read(self, id).map_err(|p| Flow::Panic(Box::new(p)))?;
+        Ok(self.value_of(&owned))
     }
 
     /// Evaluates `ExprKind::NewState`, called by `eval`: a new cell holding the value.
@@ -804,7 +824,8 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_new_state` is called for its kind only")
         };
         let v = self.eval(value, locals)?;
-        let id = self.signals.clone().cell(v);
+        let owned = self.owned(&v);
+        let id = self.signals.clone().cell(owned);
         self.made.push((
             id,
             Some(Declared {
@@ -823,6 +844,7 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_new_derived` is called for its kind only")
         };
         let closure = self.eval(thunk, locals)?;
+        let closure = self.owned(&closure);
         let span = e.span;
         let sig = self.signals.clone();
         let owner = self.owner;
@@ -1351,7 +1373,8 @@ impl<'a> Machine<'a> {
                                     *span,
                                 ));
                             }
-                            self.signals.clone().write(id, v);
+                            let owned = self.owned(&v);
+                            self.signals.clone().write(id, owned);
                         }
                         Stmt::Assign { slot, value } => {
                             // `xs = append(xs, v)` takes the array out of its variable, so that it is
@@ -1595,7 +1618,8 @@ impl<'a> Machine<'a> {
         }
         let now = self.sched.borrow().now_ms();
         let start = now - now.rem_euclid(interval);
-        let cell = self.signals.clone().cell(Value::Time(start));
+        let owned = self.owned(&Value::Time(start));
+        let cell = self.signals.clone().cell(owned);
         let name = format!("source time.now({})", self.show(&Value::Duration(interval)));
         self.record_source(args.to_vec(), span, name, cell);
         let delay = start.saturating_add(interval).saturating_sub(now);
@@ -1630,7 +1654,8 @@ impl<'a> Machine<'a> {
     /// A tracked read of a source's cell: reading it makes the binding depend on the source (SPEC 9.2).
     fn read_source(&mut self, cell: NodeId) -> Result<Value, Flow> {
         let sig = self.signals.clone();
-        sig.read(self, cell).map_err(|p| Flow::Panic(Box::new(p)))
+        let owned = sig.read(self, cell).map_err(|p| Flow::Panic(Box::new(p)))?;
+        Ok(self.value_of(&owned))
     }
 
     /// The error of an action that is called in a binding or a `derived` value (E0510), if it is one.
@@ -1656,7 +1681,8 @@ impl<'a> Machine<'a> {
             Some(source) => source.cell,
             None => {
                 let value = self.niri_value(op);
-                let cell = self.signals.clone().cell(value);
+                let owned = self.owned(&value);
+                let cell = self.signals.clone().cell(owned);
                 let name = format!("source niri.{}", niri_source_name(op));
                 self.sources.push(Source {
                     owner: self.owner,
@@ -1813,7 +1839,8 @@ impl<'a> Machine<'a> {
                     None => {
                         let pending = process::pending(self.program);
                         let pending = crate::rt_conv::value_of(&pending, &process::async_ty(self.program), self.program);
-                        let cell = self.signals.clone().cell(pending);
+                        let owned = self.owned(&pending);
+                        let cell = self.signals.clone().cell(owned);
                         self.record_source(args.clone(), span, name, cell);
                         let spec = process::spec(&self.spec_args(&args));
                         self.sched.borrow_mut().open_proc(ProcKind::Run { cell }, spec);
@@ -1834,7 +1861,8 @@ impl<'a> Machine<'a> {
                 let cell = match self.open_source(&args, span) {
                     Some(cell) => cell,
                     None => {
-                        let cell = self.signals.clone().cell(Value::Array(Rc::new(Vec::new())));
+                        let owned = self.owned(&Value::Array(Rc::new(Vec::new())));
+                        let cell = self.signals.clone().cell(owned);
                         let name = format!("source proc.lines({})", self.show_nested(&args[0]));
                         self.record_source(args.clone(), span, name, cell);
                         let keep = usize::try_from(keep).unwrap_or(0);
