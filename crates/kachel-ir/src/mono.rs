@@ -1015,10 +1015,14 @@ fn for_each_child_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         }
         ExprKind::Call { callee, args, .. } => {
             f(callee);
-            args.iter_mut().for_each(|a| f(a));
+            for a in args {
+                f(a);
+            }
         }
         ExprKind::Native { args, .. } | ExprKind::Tuple(args) | ExprKind::Array(args) | ExprKind::Variant { args, .. } => {
-            args.iter_mut().for_each(|a| f(a));
+            for a in args {
+                f(a);
+            }
         }
         ExprKind::Index { base, index } => {
             f(base);
@@ -1086,7 +1090,9 @@ fn child_mut(c: &mut Child, f: &mut dyn FnMut(&mut Expr)) {
         Child::One(e) => f(e),
         Child::Select { select, branches } => {
             f(select);
-            branches.iter_mut().for_each(|b| f(b));
+            for b in branches {
+                f(b);
+            }
         }
         Child::Each { items, key, body, .. } => {
             f(items);
