@@ -15,8 +15,6 @@ run/proc_lines_restart_fake
 run/proc_run_source
 run/proc_spawn_basic
 run/proc_spawn_options
-run/re_basic
-run/re_captures
 run/time_after_fake
 run/time_after_real
 run/time_callback_panic_fake

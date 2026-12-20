@@ -3204,7 +3204,7 @@ fn append_item(slot: usize, value: &Expr) -> Option<(&Ty, &Expr)> {
 
 /// Whether a comparison of values of `ty` is structural (a tuple, a record or an enum), not a machine comparison.
 fn is_structural(ty: &Ty) -> bool {
-    matches!(unaliased(ty), Ty::Unit | Ty::Tuple(_) | Ty::Record(_, None) | Ty::Enum { .. } | Ty::Array(_) | Ty::Map(..) | Ty::Range)
+    matches!(unaliased(ty), Ty::Unit | Ty::Tuple(_) | Ty::Record(_, None) | Ty::Enum { .. } | Ty::Array(_) | Ty::Map(..) | Ty::Range | Ty::Regex)
 }
 
 /// The built-ins with no native that the backends run themselves: `print`, `assert` and `panic`. They are compiled as
@@ -3224,7 +3224,7 @@ fn unaliased(ty: &Ty) -> &Ty {
 /// Whether a value of the type is a reference-counted object, which the code retains and releases: a string, or a
 /// function value (a closure object, ADR 0036). Behind any aliases.
 fn counted(ty: &Ty) -> bool {
-    matches!(unaliased(ty), Ty::Str | Ty::Fn(..) | Ty::Array(_) | Ty::Map(..) | Ty::Element)
+    matches!(unaliased(ty), Ty::Str | Ty::Regex | Ty::Fn(..) | Ty::Array(_) | Ty::Map(..) | Ty::Element)
 }
 
 /// The parameter and result types of a function type (a closure's or a function item's), behind any aliases.
@@ -3240,6 +3240,8 @@ fn fn_type(ty: &Ty, file: &str, span: &Span) -> Result<(Vec<Ty>, Ty), JitError> 
 fn machine_repr(ty: &Ty) -> Option<Option<types::Type>> {
     match ty {
         Ty::Int | Ty::Duration | Ty::Time | Ty::Color | Ty::Str => Some(Some(types::I64)),
+        // A regular expression is one counted pointer to its object (ADR 0036, the layout of `Regex`).
+        Ty::Regex => Some(Some(types::I64)),
         // A signal is its handle: one word, not counted (ADR 0036, "Signals and UI").
         Ty::Signal => Some(Some(types::I64)),
         // An element or a region is one counted pointer to its object (`nodes::element_words`).
@@ -3263,10 +3265,11 @@ fn machine_type(ty: &Ty, file: &str, span: &Span) -> Result<Option<types::Type>,
     }
 }
 
-/// Whether the JIT compiles the standard library native `native` (the float, math, string, array and map natives). The
-/// services (time, niri, processes, JSON, regular expressions) are M3-20.
+/// Whether the JIT compiles the standard library native `native`: the float, math, string, array, map, regular expression
+/// and JSON natives (`json.decode` is lowered with its type, not as a native). The services (time, niri, processes,
+/// shell) are M3-20, 70-B.
 fn native_compiled(native: Native) -> bool {
-    matches!(native, Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_))
+    matches!(native, Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) | Native::Re(_) | Native::Json(_))
 }
 
 fn unsupported(what: String, file: &str, span: &Span) -> JitError {

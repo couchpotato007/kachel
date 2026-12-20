@@ -18,7 +18,6 @@ const JIT_SKIPPED: &[(&str, &str)] = &[
         "polymorphic recursion of `wrap` (ADR 0044): a pending user decision, refused by the JIT until it is made",
     ),
     ("import \"std/json\"", "`json.decode` is M2 (M3-19/M3-20)"),
-    ("import \"std/re\"", "the Regex type is M2 (M3-19/M3-20)"),
 ];
 
 /// One fenced code block: its opening line (1-based), its info string and its body.
