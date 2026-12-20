@@ -80,6 +80,10 @@ pub struct Node {
     pub deps: Vec<(Rc<str>, Vec<String>)>,
     pub children: Vec<Node>,
     pub bounds: Bounds,
+    /// The pointer is over the node or a node below it (SPEC 11.4), set by the surface before `layout`.
+    pub(crate) hovered: bool,
+    /// The node is pressed by the pointer (SPEC 11.4), set by the surface before `layout`.
+    pub(crate) pressed: bool,
     /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an error).
     pub(crate) folded: Option<style::Folded>,
 }
@@ -466,6 +470,8 @@ fn node_json(node: &Node) -> Json {
         "props": Json::Object(props),
         "children": children,
         "bindings": Json::Object(bindings),
+        "hovered": node.hovered,
+        "pressed": node.pressed,
     });
     if let Kind::Component { scope } = &node.kind {
         let object = out.as_object_mut().expect("the node is an object");
@@ -475,12 +481,25 @@ fn node_json(node: &Node) -> Json {
     }
     if let Some(folded) = &node.folded {
         let object = out.as_object_mut().expect("the node is an object");
-        let utilities: Vec<Json> =
-            folded.entries.iter().map(|e| json!({"utility": e.written, "overridden": e.overridden})).collect();
+        let utilities: Vec<Json> = folded.entries.iter().map(entry_json).collect();
         object.insert("style".into(), Json::Array(utilities));
         object.insert("computed".into(), computed_json(&node.kind, &folded.computed, &folded.inherited));
     }
     out
+}
+
+/// One entry of a `style` list as the scene shows it (ADR 0062, ADR 0033 point 5): a utility with its written form, or a
+/// modifier with whether it applies and its own entries.
+fn entry_json(entry: &style::Entry) -> Json {
+    match entry.active {
+        None => json!({"utility": entry.written, "overridden": entry.overridden}),
+        Some(active) => json!({
+            "utility": entry.written,
+            "active": active,
+            "styles": entry.styles.iter().map(entry_json).collect::<Vec<Json>>(),
+            "overridden": entry.overridden,
+        }),
+    }
 }
 
 /// The computed values as the scene shows them (ADR 0033): padding and margin as `[top, right, bottom, left]`, the

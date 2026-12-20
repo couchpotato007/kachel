@@ -23,6 +23,8 @@ pub enum Payload {
     Int,
     /// No payload: the utility is a constant of the package (`s.grow`, `s.justify_between`).
     None,
+    /// A list of utilities: a modifier (`s.hover([...])`, `s.pressed([...])`), see `Item`.
+    Styles,
 }
 
 /// One utility of `kachel/style`: its variant of `Style`, the name of its function (the written name), its payload, and
@@ -127,6 +129,8 @@ pub const UTILITIES: &[Spec] = &[
         named: &[("font_normal", 400.0), ("font_medium", 500.0), ("font_semibold", 600.0), ("font_bold", 700.0)],
     },
     Spec { variant: "Opacity", written: "opacity", payload: Payload::Int, named: &[] },
+    Spec { variant: "Hover", written: "hover", payload: Payload::Styles, named: &[] },
+    Spec { variant: "Pressed", written: "pressed", payload: Payload::Styles, named: &[] },
 ];
 
 /// The value of a utility: a step of the 4px scale, a free length in logical pixels, a color, an int (a font weight, a
@@ -145,6 +149,58 @@ pub enum Value {
 pub struct Applied {
     pub spec: Spec,
     pub value: Value,
+}
+
+/// An entry of an element's list: a utility, or a modifier that wraps a list (ADR 0033, point 5).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Item {
+    Utility(Applied),
+    Modifier(Modifier),
+}
+
+/// A modifier: its list applies while its state holds for the node (`hover` while hovered, `pressed` while pressed).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Modifier {
+    pub kind: ModifierKind,
+    pub styles: Vec<Item>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModifierKind {
+    Hover,
+    Pressed,
+}
+
+impl ModifierKind {
+    /// The variant of `Style` and the written name of the modifier.
+    fn variant(self) -> &'static str {
+        match self {
+            ModifierKind::Hover => "Hover",
+            ModifierKind::Pressed => "Pressed",
+        }
+    }
+
+    fn written(self) -> &'static str {
+        match self {
+            ModifierKind::Hover => "hover",
+            ModifierKind::Pressed => "pressed",
+        }
+    }
+
+    /// Whether the state of the node makes the modifier apply.
+    fn holds(self, state: State) -> bool {
+        match self {
+            ModifierKind::Hover => state.hovered,
+            ModifierKind::Pressed => state.pressed,
+        }
+    }
+}
+
+/// The interaction state of a node that the modifiers read (the surface session, not program state).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct State {
+    pub hovered: bool,
+    pub pressed: bool,
 }
 
 /// The main-axis alignment of a flex container (`s.justify_*`).
@@ -228,6 +284,11 @@ pub struct Entry {
     pub variant: &'static str,
     pub written: String,
     pub overridden: bool,
+    /// For a modifier: whether it applies, that is its state holds and every modifier around it applies too. `None` for a
+    /// utility.
+    pub active: Option<bool>,
+    /// For a modifier: its entries, as written. Empty for a utility.
+    pub styles: Vec<Entry>,
 }
 
 /// An inherited value and whether it came from a utility (its own or one it inherited). A value that does not come from a
@@ -388,8 +449,13 @@ impl Applied {
 
 /// Folds the utilities in order into `start` (later wins), and marks each entry that a later one fully overrides. The text
 /// color, text size and font weight are first taken from `parent` where the list does not write them (ADR 0033, point 8).
-pub fn fold(start: Computed, applied: &[Applied], parent: Inherit) -> Folded {
-    let masks: Vec<u32> = applied.iter().map(|a| writes(a.spec.written)).collect();
+pub fn fold(start: Computed, items: &[Item], parent: Inherit, state: State) -> Folded {
+    let mut leaves = Vec::new();
+    flatten(items, state, true, &mut leaves);
+    let masks: Vec<u32> = leaves.iter().map(|a| writes(a.spec.written)).collect();
+    let overridden: Vec<bool> = (0..masks.len())
+        .map(|i| masks[i] & !masks[i + 1..].iter().fold(0, |acc, m| acc | m) == 0)
+        .collect();
     let written = masks.iter().fold(0, |acc, m| acc | m);
     let mut computed = start;
     let mut inherited = Vec::new();
@@ -411,17 +477,11 @@ pub fn fold(start: Computed, applied: &[Applied], parent: Inherit) -> Folded {
             inherited.push("font_weight");
         }
     }
-    for a in applied {
+    for a in leaves {
         apply(&mut computed, a);
     }
-    let entries = applied
-        .iter()
-        .enumerate()
-        .map(|(i, a)| {
-            let later = masks[i + 1..].iter().fold(0, |acc, m| acc | m);
-            Entry { variant: a.spec.variant, written: a.written(), overridden: masks[i] & !later == 0 }
-        })
-        .collect();
+    let mut next = 0;
+    let entries = entries_of(items, state, true, &overridden, &mut next);
     let passes = |bit: u32, name: &'static str| written & bit != 0 || inherited.contains(&name);
     let inherit = Inherit {
         color: Passed { value: computed.color, utility: passes(COLOR, "color") },
@@ -429,6 +489,68 @@ pub fn fold(start: Computed, applied: &[Applied], parent: Inherit) -> Folded {
         font_weight: Passed { value: computed.font_weight, utility: passes(FONT_WEIGHT, "font_weight") },
     };
     Folded { entries, computed, inherited, inherit }
+}
+
+/// The utilities that apply, in order: the utilities of the list, and inside a modifier its utilities while the modifier
+/// applies (`live` is false inside a modifier that does not).
+fn flatten<'a>(items: &'a [Item], state: State, live: bool, out: &mut Vec<&'a Applied>) {
+    for item in items {
+        match item {
+            Item::Utility(a) => {
+                if live {
+                    out.push(a);
+                }
+            }
+            Item::Modifier(m) => flatten(&m.styles, state, live && m.kind.holds(state), out),
+        }
+    }
+}
+
+/// The entries of a list as the scene shows them. `overridden` holds one flag per applied utility, in `flatten` order,
+/// and `next` counts them: an entry that does not apply is not overridden (it was not folded).
+fn entries_of(items: &[Item], state: State, live: bool, overridden: &[bool], next: &mut usize) -> Vec<Entry> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let entry = match item {
+            Item::Utility(a) => {
+                let over = live && {
+                    *next += 1;
+                    overridden[*next - 1]
+                };
+                Entry { variant: a.spec.variant, written: a.written(), overridden: over, active: None, styles: Vec::new() }
+            }
+            Item::Modifier(m) => {
+                let on = live && m.kind.holds(state);
+                let first = *next;
+                let styles = entries_of(&m.styles, state, on, overridden, next);
+                let folded = &overridden[first..*next];
+                let over = on && !folded.is_empty() && folded.iter().all(|o| *o);
+                Entry {
+                    variant: m.kind.variant(),
+                    written: m.kind.written().to_string(),
+                    overridden: over,
+                    active: Some(on),
+                    styles,
+                }
+            }
+        };
+        out.push(entry);
+    }
+    out
+}
+
+/// Whether a list has a modifier of `kind` (any kind for `None`), also inside another modifier.
+fn has_modifier(items: &[Item], kind: Option<ModifierKind>) -> bool {
+    items.iter().any(|item| match item {
+        Item::Utility(_) => false,
+        Item::Modifier(m) => kind.is_none_or(|k| k == m.kind) || has_modifier(&m.styles, kind),
+    })
+}
+
+/// Whether the style of a node has a modifier of `kind` (any kind for `None`): a node that has one can change its look
+/// when its state changes (ADR 0033, point 5).
+pub fn node_has_modifier(node: &Node, kind: Option<ModifierKind>) -> bool {
+    has_modifier(&node_items(node), kind)
 }
 
 /// Writes one utility into the computed values.
@@ -515,9 +637,31 @@ fn apply(c: &mut Computed, a: &Applied) {
     }
 }
 
-/// The utilities of a `style` value (a list of `Style`), in order. A value that is not a known utility is skipped.
-pub fn applied_of(list: &Owned) -> Vec<Applied> {
-    (0..list.array_len()).filter_map(|i| applied_one(&list.element(i))).collect()
+/// The entries of a `style` value (a list of `Style`), in order. A value that is not a known utility is skipped.
+pub fn items_of(list: &Owned) -> Vec<Item> {
+    (0..list.array_len()).filter_map(|i| item_one(&list.element(i))).collect()
+}
+
+/// The entries of the `style` prop of a node, or none.
+pub fn node_items(node: &Node) -> Vec<Item> {
+    match node.props.iter().find(|(label, _)| &**label == "style") {
+        Some((_, list)) => items_of(list),
+        None => Vec::new(),
+    }
+}
+
+fn item_one(value: &Owned) -> Option<Item> {
+    let spec = *UTILITIES.get(value.tag() as usize)?;
+    if spec.payload == Payload::Styles {
+        let kind = match spec.written {
+            "hover" => ModifierKind::Hover,
+            "pressed" => ModifierKind::Pressed,
+            _ => return None,
+        };
+        let list = value.payload().into_iter().next()?;
+        return Some(Item::Modifier(Modifier { kind, styles: items_of(&list) }));
+    }
+    applied_one(value).map(Item::Utility)
 }
 
 fn applied_one(value: &Owned) -> Option<Applied> {
@@ -527,7 +671,7 @@ fn applied_one(value: &Owned) -> Option<Applied> {
     }
     let arg = value.payload().into_iter().next()?;
     let value = match spec.payload {
-        Payload::None => unreachable!("handled above"),
+        Payload::None | Payload::Styles => unreachable!("handled by the callers"),
         Payload::Size => {
             let size = arg.payload().into_iter().next()?;
             match arg.tag() {
@@ -581,11 +725,8 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
 /// The folded style of a built-in element under `parent`, or `None` for a component and an error node, which have none.
 pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
     let start = start(&node.kind, &node.props)?;
-    let applied = match node.props.iter().find(|(label, _)| &**label == "style") {
-        Some((_, list)) => applied_of(list),
-        None => Vec::new(),
-    };
-    Some(fold(start, &applied, parent))
+    let state = State { hovered: node.hovered, pressed: node.pressed };
+    Some(fold(start, &node_items(node), parent, state))
 }
 
 /// The `#rrggbbaa` text of a color.
@@ -648,7 +789,96 @@ mod tests {
 
     /// A fold with no parent.
     fn fold0(start: Computed, applied: &[Applied]) -> Folded {
-        fold(start, applied, Inherit::default())
+        fold(start, &utilities(applied), Inherit::default(), State::default())
+    }
+
+    fn utilities(applied: &[Applied]) -> Vec<Item> {
+        applied.iter().cloned().map(Item::Utility).collect()
+    }
+
+    fn hover(styles: Vec<Item>) -> Item {
+        Item::Modifier(Modifier { kind: ModifierKind::Hover, styles })
+    }
+
+    fn pressed(styles: Vec<Item>) -> Item {
+        Item::Modifier(Modifier { kind: ModifierKind::Pressed, styles })
+    }
+
+    /// A fold of a list with modifiers, in the given state.
+    fn fold_with(items: &[Item], state: State) -> Folded {
+        fold(NONE, items, Inherit::default(), state)
+    }
+
+    const HOVERED: State = State { hovered: true, pressed: false };
+    const PRESSED: State = State { hovered: true, pressed: true };
+
+    /// `hover` writes its utilities while the node is hovered, and nothing otherwise; the entry is listed either way, with
+    /// `active` telling which.
+    #[test]
+    fn a_hover_applies_only_while_hovered() {
+        let items = [utilities(&[app("p", steps(1))])[0].clone(), hover(utilities(&[app("p", steps(3))]))];
+        let idle = fold_with(&items, State::default());
+        assert_eq!(idle.computed.padding, [4.0; 4], "the hover writes nothing while idle");
+        assert_eq!(idle.entries[1].active, Some(false));
+        assert_eq!(idle.entries[1].written, "hover");
+        assert_eq!(idle.entries[1].styles[0].written, "p(3)");
+        assert!(!idle.entries[1].styles[0].overridden, "nothing folded, nothing overridden");
+        assert!(!idle.entries[1].overridden);
+        assert!(!idle.entries[0].overridden, "a later utility that does not apply does not override");
+        let on = fold_with(&items, HOVERED);
+        assert_eq!(on.computed.padding, [12.0; 4]);
+        assert_eq!(on.entries[1].active, Some(true));
+        assert!(on.entries[0].overridden, "the hovered p(3) overrides the p(1) before it");
+        assert!(!on.entries[1].overridden, "its only utility is overridden by nothing, so the hover is not overridden");
+    }
+
+    /// A modifier is folded at its position: a utility after it, or in the same list, wins over it.
+    #[test]
+    fn a_later_utility_wins_over_a_modifier_before_it() {
+        let items = [hover(utilities(&[app("p", steps(3))])), utilities(&[app("p", steps(1))])[0].clone()];
+        let f = fold_with(&items, HOVERED);
+        assert_eq!(f.computed.padding, [4.0; 4]);
+        assert!(f.entries[0].overridden, "the hover is fully overridden by the later p");
+        assert!(!f.entries[1].overridden);
+    }
+
+    /// `pressed` follows the pressed state, not the hovered one; a nested modifier applies only while both hold.
+    #[test]
+    fn pressed_and_nested_modifiers_need_their_states() {
+        let nested = hover(vec![pressed(utilities(&[app("bg", Value::Color([1, 2, 3, 4]))]))]);
+        let hovered_only = fold_with(std::slice::from_ref(&nested), HOVERED);
+        assert_eq!(hovered_only.computed.background, [0; 4], "the inner pressed does not apply");
+        assert_eq!(hovered_only.entries[0].active, Some(true));
+        assert_eq!(hovered_only.entries[0].styles[0].active, Some(false));
+        let both = fold_with(std::slice::from_ref(&nested), PRESSED);
+        assert_eq!(both.computed.background, [1, 2, 3, 4]);
+        assert_eq!(both.entries[0].styles[0].written, "pressed");
+        assert_eq!(both.entries[0].styles[0].active, Some(true));
+        let only_pressed = fold_with(&[pressed(vec![])], PRESSED);
+        assert!(!only_pressed.entries[0].overridden, "an empty modifier overrides nothing");
+    }
+
+    /// A modifier inside a modifier that does not apply is not folded, though its own state holds.
+    #[test]
+    fn a_modifier_inside_an_inactive_one_does_not_apply() {
+        let items = [hover(vec![pressed(utilities(&[app("gap", steps(2))]))])];
+        let f = fold_with(&items, State { hovered: false, pressed: true });
+        assert_eq!(f.computed.gap, 0.0);
+        assert_eq!(f.entries[0].active, Some(false));
+        assert_eq!(f.entries[0].styles[0].active, Some(false));
+        assert!(!f.entries[0].styles[0].styles[0].overridden);
+    }
+
+    /// The inherited color of a parent counts only the utilities that apply: an idle `hover(fg)` does not stop the child
+    /// from taking the parent's color.
+    #[test]
+    fn an_inactive_modifier_does_not_stop_inheritance() {
+        let parent = fold_with(&[hover(utilities(&[app("fg", Value::Color([9, 9, 9, 9]))]))], State::default());
+        let child = fold(NONE, &[], parent.inherit, State::default());
+        assert_eq!(child.computed.color, DEFAULT_COLOR, "no color flows from an idle hover");
+        let hovered = fold_with(&[hover(utilities(&[app("fg", Value::Color([9, 9, 9, 9]))]))], HOVERED);
+        let child = fold(NONE, &[], hovered.inherit, State::default());
+        assert_eq!(child.computed.color, [9, 9, 9, 9]);
     }
 
     fn steps(n: i64) -> Value {
@@ -812,7 +1042,7 @@ mod tests {
         assert_eq!(parent.inherit.color, Passed { value: [1, 2, 3, 4], utility: true });
         assert_eq!(parent.inherit.text_size, Passed { value: 14.0, utility: true });
         assert_eq!(parent.inherit.font_weight, Passed { value: 400, utility: false }, "the parent sets no weight");
-        let child = fold(NONE, &[], parent.inherit);
+        let child = fold(NONE, &[], parent.inherit, State::default());
         assert_eq!(child.computed.color, [1, 2, 3, 4]);
         assert_eq!(child.computed.text_size, 14.0);
         assert_eq!(child.inherited, vec!["color", "text_size"]);
@@ -821,7 +1051,7 @@ mod tests {
             Passed { value: 400, utility: false },
             "a child without a weight passes none on"
         );
-        let own = fold(NONE, &[app("fg", Value::Color([5, 6, 7, 8]))], parent.inherit);
+        let own = fold(NONE, &utilities(&[app("fg", Value::Color([5, 6, 7, 8]))]), parent.inherit, State::default());
         assert_eq!(own.computed.color, [5, 6, 7, 8]);
         assert_eq!(own.inherited, vec!["text_size"]);
     }
@@ -831,7 +1061,7 @@ mod tests {
     fn a_root_default_is_passed_on_but_not_listed_as_inherited() {
         let parent = fold0(NONE, &[]);
         assert_eq!(parent.inherit, Inherit::default());
-        let child = fold(NONE, &[], parent.inherit);
+        let child = fold(NONE, &[], parent.inherit, State::default());
         assert_eq!(child.computed.color, [0xff, 0xff, 0xff, 0xff]);
         assert_eq!(child.computed.text_size, 14.0);
         assert!(child.inherited.is_empty());
@@ -841,9 +1071,9 @@ mod tests {
     #[test]
     fn inherited_values_pass_on_down_the_tree() {
         let top = fold0(NONE, &[app("font_weight", Value::Int(700))]);
-        let middle = fold(NONE, &[], top.inherit);
+        let middle = fold(NONE, &[], top.inherit, State::default());
         assert_eq!(middle.inherited, vec!["font_weight"]);
-        let bottom = fold(NONE, &[], middle.inherit);
+        let bottom = fold(NONE, &[], middle.inherit, State::default());
         assert_eq!(bottom.computed.font_weight, 700);
         assert_eq!(bottom.inherited, vec!["font_weight"]);
     }

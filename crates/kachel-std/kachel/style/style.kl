@@ -61,6 +61,8 @@ pub enum Style
   TextSize(Length)
   FontWeight(int)
   Opacity(int)
+  Hover([Style])
+  Pressed([Style])
 end
 
 -- The step of the scale, checked by the native (E0514 for a negative step).
@@ -485,6 +487,18 @@ end
 --- multiplies down the tree. A value outside 0 to 100 panics (E0515).
 pub fn opacity(n: int): Style
   Opacity(percent(n))
+end
+
+--- The utilities of `styles` while the pointer is over the element (ADR 0033, point 5): `s.hover([s.bg(s.slate_500)])`.
+--- They are folded in place, later still wins; nothing is written while the element is not hovered. Program code cannot
+--- read the state.
+pub fn hover(styles: [Style]): Style
+  Hover(styles)
+end
+
+--- The utilities of `styles` while the element is pressed: from a press on it until the release or the pointer leaves.
+pub fn pressed(styles: [Style]): Style
+  Pressed(styles)
 end
 
 -- The palette: Tailwind CSS v3.4.17 colors (hex values from its `colors.js`). Generated, see the M4-04 notes.

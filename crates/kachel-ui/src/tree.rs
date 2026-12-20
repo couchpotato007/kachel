@@ -1003,6 +1003,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                     props: values,
                     children: kids,
                     bounds: Bounds::default(),
+                    hovered: false,
+                    pressed: false,
                     folded: None,
                 });
             }
@@ -1033,6 +1035,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                     props: values,
                     children: kids,
                     bounds: Bounds::default(),
+                    hovered: false,
+                    pressed: false,
                     folded: None,
                 });
             }
@@ -1050,6 +1054,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                     props: Vec::new(),
                     children: Vec::new(),
                     bounds: Bounds::default(),
+                    hovered: false,
+                    pressed: false,
                     folded: None,
                 });
             }
