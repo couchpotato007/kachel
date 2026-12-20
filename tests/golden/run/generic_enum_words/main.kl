@@ -1,0 +1,38 @@
+-- Enums in generic code: a payload takes the type of the call, literal and variant patterns bind the parts of a
+-- payload, and `try` in a lambda of a generic function returns None from the lambda.
+enum Pair[a, b]
+  Both(a, b)
+  Single(a)
+  Nothing
+end
+
+fn describe(p)
+  match p
+    Both(x, 0) => "zero with {x}"
+    Both(x, n) => "{n} with {x}"
+    Single(x) => "single {x}"
+    Nothing => "nothing"
+  end
+end
+
+fn half(n: int): Option[int]
+  if n % 2 == 0 then Some(n / 2) else None end
+end
+
+fn quarter_of(x, n)
+  let f = fn(m: int)
+    let h = try half(m)
+    Some((x, h))
+  end
+  f(n)
+end
+
+pub fn main()
+  print(describe(Both("a", 0)))
+  print(describe(Both("a", 7)))
+  print(describe(Single("s")))
+  print(describe(Nothing))
+  print(quarter_of("q", 8))
+  print(quarter_of(3, 6))
+  print(quarter_of(3, 7))
+end

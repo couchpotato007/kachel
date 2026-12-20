@@ -26,6 +26,7 @@ run/for_full_range
 run/for_loops
 run/for_map_order
 run/for_unannotated_param
+run/generic_enum_words
 run/generic_lambda_words
 run/hash_keys
 run/higher_order
