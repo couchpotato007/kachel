@@ -18,11 +18,11 @@
 
 mod collections;
 
-use crate::runtime::{self, ClosureSite, FrameSite, JitCtx, PanicSite, Tables};
+use crate::runtime::{self, ClosureSite, FrameSite, JitCtx, PanicSite, SignalSite, Tables};
 use crate::keys::{closure_word, instance_keys};
 use crate::{JitCache, JitError};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, SigRef, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
+use cranelift_codegen::ir::{types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, SigRef, StackSlot, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
@@ -308,6 +308,10 @@ impl<'p> Unit<'p> {
             .finish(settings::Flags::new(flags))
             .expect("the host ISA is built with the default flags");
         let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+        builder.symbol("kachel_jit_new_state", runtime::kachel_jit_new_state as *const u8);
+        builder.symbol("kachel_jit_new_derived", runtime::kachel_jit_new_derived as *const u8);
+        builder.symbol("kachel_jit_signal_read", runtime::kachel_jit_signal_read as *const u8);
+        builder.symbol("kachel_jit_write_state", runtime::kachel_jit_write_state as *const u8);
         builder.symbol("kachel_jit_panic", runtime::kachel_jit_panic as *const u8);
         builder.symbol("kachel_jit_panic_text", runtime::kachel_jit_panic_text as *const u8);
         builder.symbol("kachel_jit_push_frame", runtime::kachel_jit_push_frame as *const u8);
@@ -1172,7 +1176,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Not(x) => self.not(e, x),
             ExprKind::Binary { op, lhs, rhs } => self.binary(e, *op, lhs, rhs),
             ExprKind::If { cond, then, els } => self.if_(e, cond, then, els),
-            ExprKind::Block { stmts, tail } => self.block(&e.span, stmts, tail.as_deref()),
+            ExprKind::Block { stmts, tail } => self.block(stmts, tail.as_deref()),
             ExprKind::While { cond, body } => self.while_loop(cond, body),
             ExprKind::Variant { enum_id, tag, args } => self.variant(e, *enum_id, *tag, args),
             ExprKind::Match { scrutinee, arms } => self.match_(e, scrutinee, arms),
@@ -1181,6 +1185,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Index { base, index } => self.index(e, base, index),
             ExprKind::Assert { cond, text } => self.assert_(e, cond, text),
             ExprKind::For { pat, iter, body } => self.for_loop(pat, iter, body),
+            ExprKind::Signal(slot) => self.signal_read(e, *slot),
+            ExprKind::NewState { value, name, schema, ty } => self.new_state(e, value, name, schema, ty),
+            ExprKind::NewDerived { thunk, name } => self.new_derived(e, thunk, name),
             other => Err(self.unsupported(&describe(other), &e.span)),
         }
     }
@@ -2149,7 +2156,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         Ok(out_of(&e.ty, values))
     }
 
-    fn block(&mut self, span: &Span, stmts: &[Stmt], tail: Option<&Expr>) -> Result<Out, JitError> {
+    fn block(&mut self, stmts: &[Stmt], tail: Option<&Expr>) -> Result<Out, JitError> {
         for stmt in stmts {
             match stmt {
                 Stmt::Let { slot, value } => match self.expr(value)? {
@@ -2207,7 +2214,11 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                         return Ok(Out::Diverged);
                     }
                 }
-                other => return Err(self.unsupported(&describe_stmt(other), span)),
+                Stmt::WriteState { slot, value, name, span } => {
+                    if let Out::Diverged = self.write_state(*slot, value, name, span)? {
+                        return Ok(Out::Diverged);
+                    }
+                }
             }
         }
         match tail {
@@ -2881,6 +2892,113 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         Ok(vec![self.b.inst_results(inst)[0]])
     }
 
+    /// The site of a signal node in the current function (`runtime::SignalSite`): the index the helpers take.
+    fn signal_site(&mut self, span: &Span, info: Option<&'static kachel_rt::TypeInfo>, declared: Option<kachel_ir::Declared>, name: &str) -> Value {
+        let site = self.unit.tables.signals.len() as u32;
+        self.unit.tables.signals.push(SignalSite {
+            function: self.name.clone(),
+            file: self.file.clone(),
+            span: *span,
+            info,
+            declared,
+            name: name.to_string(),
+        });
+        self.b.ins().iconst(types::I32, i64::from(site))
+    }
+
+    /// A stack slot of `n` words for a helper to store the words of a value in, and its address for the call.
+    fn out_words(&mut self, n: usize) -> (StackSlot, Value) {
+        let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (8 * n.max(1)) as u32, 3));
+        let ptr = self.unit.ptr;
+        let addr = self.b.ins().stack_addr(ptr, slot, 0);
+        (slot, addr)
+    }
+
+    /// After a helper that may leave a panic pending (`flag` is its result): the function returns, with no frame of this
+    /// call site, as the interpreter adds none where a signal fails. Continues after the check.
+    fn propagate_panic(&mut self, flag: Value) {
+        let panic_block = self.b.create_block();
+        self.b.set_cold_block(panic_block);
+        let cont = self.b.create_block();
+        self.b.ins().brif(flag, panic_block, &[], cont, &[]);
+
+        self.b.switch_to_block(panic_block);
+        self.return_dummy();
+
+        self.b.switch_to_block(cont);
+    }
+
+    /// `ExprKind::Signal(slot)`: a tracked read of the signal whose handle is in `slot`. The helper stores the value's
+    /// words in a stack slot, owned by the code.
+    fn signal_read(&mut self, e: &Expr, slot: usize) -> Result<Out, JitError> {
+        let leaves = leaves(&e.ty, &self.file, &e.span)?;
+        let handle = self.use_slot(slot, &[Leaf { t: types::I64, counted: false }])[0];
+        let site = self.signal_site(&e.span, None, None, "");
+        let (words, addr) = self.out_words(leaves.len());
+        let ptr = self.unit.ptr;
+        let id = self.unit.helper("kachel_jit_signal_read", &[ptr, types::I32, types::I64, ptr], Some(types::I32));
+        let read = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(read, &[self.ctx, site, handle, addr]);
+        let flag = self.b.inst_results(inst)[0];
+        self.propagate_panic(flag);
+        let mut values = Vec::with_capacity(leaves.len());
+        for (i, leaf) in leaves.iter().enumerate() {
+            let raw = self.b.ins().stack_load(self.unit.ptr, types::I64, words, (8 * i) as i32);
+            values.push(from_word(&mut self.b, raw, leaf.t));
+        }
+        Ok(out_of(&e.ty, values))
+    }
+
+    /// `ExprKind::NewState`: a new cell holding the value, which the call moves into the cell. Its handle is one word.
+    fn new_state(&mut self, e: &Expr, value: &Expr, name: &str, schema: &Option<kachel_ir::JsonSchema>, ty: &Option<String>) -> Result<Out, JitError> {
+        let Some(words) = self.values(value)? else {
+            return Ok(Out::Diverged);
+        };
+        let addr = self.words_slot(&words);
+        let info = kachel_rt::type_info(&value.ty);
+        let declared = kachel_ir::Declared { name: name.into(), derived: false, schema: schema.clone(), ty: ty.clone() };
+        let site = self.signal_site(&e.span, Some(info), Some(declared), "");
+        let ptr = self.unit.ptr;
+        let id = self.unit.helper("kachel_jit_new_state", &[ptr, types::I32, ptr], Some(types::I64));
+        let make = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(make, &[self.ctx, site, addr]);
+        Ok(Out::Value(vec![self.b.inst_results(inst)[0]]))
+    }
+
+    /// `ExprKind::NewDerived`: a memo of the closure `thunk`, computed now. Its handle is one word.
+    fn new_derived(&mut self, e: &Expr, thunk: &Expr, name: &str) -> Result<Out, JitError> {
+        let Some(closure) = self.value(thunk)? else {
+            return Ok(Out::Diverged);
+        };
+        let info = kachel_rt::type_info(&thunk.ty);
+        let declared = kachel_ir::Declared { name: name.into(), derived: true, schema: None, ty: None };
+        let site = self.signal_site(&e.span, Some(info), Some(declared), "");
+        let ptr = self.unit.ptr;
+        let id = self.unit.helper("kachel_jit_new_derived", &[ptr, types::I32, types::I64], Some(types::I64));
+        let make = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(make, &[self.ctx, site, closure]);
+        Ok(Out::Value(vec![self.b.inst_results(inst)[0]]))
+    }
+
+    /// `Stmt::WriteState`: the cell whose handle is in `slot` gets the value. A write in a binding or a `derived` value is
+    /// E0510, a panic of this function.
+    fn write_state(&mut self, slot: usize, value: &Expr, name: &str, span: &Span) -> Result<Out, JitError> {
+        let Some(words) = self.values(value)? else {
+            return Ok(Out::Diverged);
+        };
+        let handle = self.use_slot(slot, &[Leaf { t: types::I64, counted: false }])[0];
+        let addr = self.words_slot(&words);
+        let info = kachel_rt::type_info(&value.ty);
+        let site = self.signal_site(span, Some(info), None, name);
+        let ptr = self.unit.ptr;
+        let id = self.unit.helper("kachel_jit_write_state", &[ptr, types::I32, types::I64, ptr], Some(types::I32));
+        let write = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(write, &[self.ctx, site, handle, addr]);
+        let flag = self.b.inst_results(inst)[0];
+        self.propagate_panic(flag);
+        Ok(Out::Unit)
+    }
+
     /// `trap_if` for the panic of a native call: the native has recorded its panic, which becomes the pending one.
     fn native_panic_if(&mut self, flag: Value, span: &Span) {
         let panic_block = self.b.create_block();
@@ -3002,6 +3120,8 @@ fn fn_type(ty: &Ty, file: &str, span: &Span) -> Result<(Vec<Ty>, Ty), JitError> 
 fn machine_repr(ty: &Ty) -> Option<Option<types::Type>> {
     match ty {
         Ty::Int | Ty::Duration | Ty::Time | Ty::Color | Ty::Str => Some(Some(types::I64)),
+        // A signal is its handle: one word, not counted (ADR 0036, "Signals and UI").
+        Ty::Signal => Some(Some(types::I64)),
         // A function value is its closure object: one word, the pointer.
         Ty::Fn(..) | Ty::Array(_) | Ty::Map(..) => Some(Some(types::I64)),
         Ty::Float | Ty::Length => Some(Some(types::F64)),
@@ -3063,14 +3183,3 @@ fn describe(kind: &ExprKind) -> String {
     name.to_string()
 }
 
-fn describe_stmt(stmt: &Stmt) -> String {
-    match stmt {
-        Stmt::Assign { .. } => "an assignment to a variable",
-        Stmt::WriteState { .. } => "a write of a state",
-        Stmt::Update { .. } => "an update of a place",
-        Stmt::Break => "`break`",
-        Stmt::Continue => "`continue`",
-        Stmt::Let { .. } | Stmt::Expr(_) | Stmt::Return(_) => "this statement",
-    }
-    .to_string()
-}

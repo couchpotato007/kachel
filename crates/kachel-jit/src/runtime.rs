@@ -6,7 +6,8 @@
 //! interpreter builds it (`kachel_ir::Panic`).
 
 use kachel_diag::Span;
-use kachel_ir::{Frame, Panic, SessionState};
+use kachel_ir::signal::{Host, NodeId};
+use kachel_ir::{nodes, Declared, Frame, Panic, SessionState, Ty, MAX_DEPTH};
 use kachel_rt::{value_ops, Owned, RtCtx, Step, TypeInfo};
 
 use std::io::Write;
@@ -39,9 +40,26 @@ pub(crate) struct ClosureSite {
     pub env: Vec<kachel_rt::Part>,
 }
 
+/// The site of a signal node in compiled code (ADR 0049): the function that holds the node, which is the frame a panic in
+/// its thunks and in its writes gets, and the type or declaration the helper needs.
+pub(crate) struct SignalSite {
+    pub function: String,
+    pub file: String,
+    pub span: Span,
+    /// The type the helper works on: the value of a `state` or of a write, or the closure of a `derived` value.
+    pub info: Option<&'static TypeInfo>,
+    /// The declaration a `state` or `derived` value is logged with (`SessionState::log_made`).
+    pub declared: Option<Declared>,
+    /// The name of the state a write changes (E0510 names it).
+    pub name: String,
+}
+
 /// The tables of one compiled program. The code refers to them by index.
 #[derive(Default)]
 pub(crate) struct Tables {
+    /// The signal nodes: the sites of `kachel_jit_new_state`, `kachel_jit_new_derived`, `kachel_jit_signal_read` and
+    /// `kachel_jit_write_state`.
+    pub signals: Vec<SignalSite>,
     pub sites: Vec<PanicSite>,
     pub frames: Vec<FrameSite>,
     pub closures: Vec<ClosureSite>,
@@ -532,6 +550,166 @@ pub(crate) extern "C" fn kachel_jit_map_item(key: *const TypeInfo, value: *const
             // SAFETY: `out` has room for the key's and the value's words.
             unsafe { *out.add(at) = *word };
             at += 1;
+        }
+    }
+}
+
+/// The session's state, which the signal helpers reach through the context (`JitCtx::state`).
+///
+/// # Safety
+/// The caller uses the state only while the run it is in lasts (the session owns it and outlives every run).
+fn session_state<'s>(ctx: &JitCtx<'_>) -> &'s mut SessionState {
+    assert!(!ctx.state.is_null(), "a signal node runs in a session");
+    // SAFETY: `ctx.state` points to the session's state, which lives as long as the context (see the field).
+    unsafe { &mut *ctx.state }
+}
+
+/// The host of the signal helpers (ADR 0049): runs the thunk of a signal through its adapter in the context, so the code
+/// of a `derived` value runs as compiled code. A panic of the thunk gets the frame of `reader` (the function that holds
+/// the node, as the interpreter's call from it adds one), at the span of the call.
+pub(crate) struct CtxHost<'c, 'a> {
+    pub ctx: &'c mut JitCtx<'a>,
+    /// The signal site of the function that reads or makes the signal. None when no program function runs (a flush of the
+    /// session), as the interpreter then has no caller to add.
+    pub reader: Option<u32>,
+}
+
+impl CtxHost<'_, '_> {
+    /// The panic of a call beyond the depth limit (E0506), as `Machine::overflow` gives it at `span`: the reader's frame.
+    fn overflow(&self, span: Span) -> Panic {
+        let reader = self.reader.expect("a call from the program has a caller");
+        let site = &self.ctx.tables().signals[reader as usize];
+        Panic {
+            code: "E0506",
+            message: format!("stack overflow (depth {MAX_DEPTH})"),
+            file: site.file.clone(),
+            span,
+            stack: vec![Frame { function: site.function.clone(), file: site.file.clone(), span }],
+        }
+    }
+}
+
+impl Host<Owned, Panic> for CtxHost<'_, '_> {
+    fn run_thunk(&mut self, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
+        let Ty::Fn(_, ret) = thunk.info().ty() else {
+            unreachable!("a thunk is a closure of no parameters")
+        };
+        let ret = (**ret).clone();
+        if self.ctx.depth >= MAX_DEPTH as i64 {
+            return Err(self.overflow(span));
+        }
+        let closure = thunk.words()[0];
+        self.ctx.depth += 1;
+        let result = crate::call_adapter(self.ctx, closure, &[], crate::lower::word_count(&ret));
+        self.ctx.depth -= 1;
+        match result {
+            Ok(words) => Ok(Owned::new(words, kachel_rt::type_info(&ret))),
+            Err(mut panic) => {
+                if let Some(site) = self.reader {
+                    let site = &self.ctx.tables().signals[site as usize];
+                    panic.stack.push(Frame { function: site.function.clone(), file: site.file.clone(), span });
+                }
+                Err(panic)
+            }
+        }
+    }
+
+    fn run_thunk_in(&mut self, owner: usize, thunk: &Owned, span: Span) -> Result<Owned, Panic> {
+        let state = session_state(self.ctx);
+        let saved = state.replace_owner(owner);
+        let result = self.run_thunk(thunk, span);
+        state.replace_owner(saved);
+        result
+    }
+}
+
+/// Makes the pending panic of the signal site `site` with `code` and `message`, at the site's span, and raises the flag.
+fn raise_at_site(ctx: &mut JitCtx<'_>, site: u32, code: &'static str, message: String) {
+    let site = &ctx.tables().signals[site as usize];
+    ctx.pending = Some(Panic {
+        code,
+        message,
+        file: site.file.clone(),
+        span: site.span,
+        stack: vec![Frame { function: site.function.clone(), file: site.file.clone(), span: site.span }],
+    });
+    ctx.rt.panicking = 1;
+}
+
+/// `state x = value` (`ExprKind::NewState`): a new cell holding the value, whose words the code moved into the call. Logs
+/// the declaration of the site. Returns the handle of the cell (a word of `Ty::Signal`).
+pub(crate) extern "C" fn kachel_jit_new_state(ctx: *mut u8, site: u32, words: *const u64) -> u64 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let site = &ctx.tables().signals[site as usize];
+    let info = site.info.expect("a state holds a value");
+    // SAFETY: the code stored the value's words in a stack slot for this call.
+    let owned = Owned::new(unsafe { words_of(words, info.layout().words()) }.to_vec(), info);
+    let state = session_state(ctx);
+    let id = nodes::new_state(&state.signals(), owned);
+    state.log_made(id, site.declared.clone());
+    id.to_word()
+}
+
+/// `derived x = thunk` (`ExprKind::NewDerived`): a memo of the closure object `closure` (owned by the call), computed now.
+/// Its failure is kept as the memo's outcome, as the interpreter keeps it. Returns the handle of the memo.
+pub(crate) extern "C" fn kachel_jit_new_derived(ctx: *mut u8, site: u32, closure: u64) -> u64 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let site_info = &ctx.tables().signals[site as usize];
+    let thunk = Owned::new(vec![closure], site_info.info.expect("a derived value is a closure"));
+    let declared = site_info.declared.clone();
+    let span = site_info.span;
+    let state = session_state(ctx);
+    let signals = state.signals();
+    let owner = state.owner();
+    let mut host = CtxHost { ctx, reader: Some(site) };
+    let id = nodes::new_derived(&signals, owner, &mut host, thunk, span);
+    state.log_made(id, declared);
+    id.to_word()
+}
+
+/// A tracked read of the signal `handle` (`Signal`): the value's words are stored at `out`, owned by the caller. A panic
+/// of the signal (a failed `derived` value) is left pending, and the function returns it without a frame of its own (as
+/// the interpreter does). Returns 1 when a panic is pending, else 0.
+pub(crate) extern "C" fn kachel_jit_signal_read(ctx: *mut u8, site: u32, handle: u64, out: *mut u64) -> i32 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let state = session_state(ctx);
+    let signals = state.signals();
+    let mut host = CtxHost { ctx, reader: Some(site) };
+    match nodes::read(&signals, &mut host, NodeId::from_word(handle)) {
+        Ok(owned) => {
+            let words = owned.into_words();
+            // SAFETY: `out` has room for the words of the value, which the code reserved for this call.
+            unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), out, words.len()) };
+            0
+        }
+        Err(panic) => {
+            ctx.pending = Some(panic);
+            ctx.rt.panicking = 1;
+            1
+        }
+    }
+}
+
+/// `state = value` (`Stmt::WriteState`): the cell `handle` gets the value, whose words the call moved. A write inside a
+/// binding or a `derived` value is E0510, a panic of the site's function. Returns 1 when a panic is pending, else 0.
+pub(crate) extern "C" fn kachel_jit_write_state(ctx: *mut u8, site: u32, handle: u64, value: *const u64) -> i32 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let site_info = &ctx.tables().signals[site as usize];
+    let info = site_info.info.expect("a write holds a value");
+    // SAFETY: the code stored the value's words in a stack slot for this call.
+    let owned = Owned::new(unsafe { words_of(value, info.layout().words()) }.to_vec(), info);
+    let signals = session_state(ctx).signals();
+    let name = site_info.name.clone();
+    let span = site_info.span;
+    match nodes::write_state(&signals, NodeId::from_word(handle), owned, &name, span) {
+        Ok(()) => 0,
+        Err((code, message)) => {
+            raise_at_site(ctx, site, code, message);
+            1
         }
     }
 }

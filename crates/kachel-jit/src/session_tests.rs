@@ -4,7 +4,7 @@
 
 use crate::{Compiled, JitEvaluator};
 use kachel_diag::{span_of, Span};
-use kachel_ir::{lower, monomorphize, owned_int, Clock, FnId, Owned, Panic, Program, Runtime, Session, ROOT_OWNER};
+use kachel_ir::{lower, monomorphize, owned_int, owned_signal, Clock, FnId, Owned, Panic, Program, Runtime, Session, ROOT_OWNER};
 use kachel_rt::{live_objects, value_ops};
 use kachel_sema::{analyze, Arg};
 
@@ -143,4 +143,247 @@ fn an_initializer_that_panics_gives_the_same_panic() {
         .expect("the initializer panics");
     assert_eq!(jit, interp);
     assert_eq!(jit.code, "E0503");
+}
+
+// The signal nodes (ADR 0049, 69-C): `state`, `derived`, tracked and untracked reads and writes. `state` and `derived`
+// belong to components, which the JIT refuses until 69-D, so the programs here are built as IR: the functions that make
+// a `state` or a `derived` value are ordinary functions of the IR, and the session runs them on both backends.
+
+use kachel_ir::{BinOp, Builtin, Expr, ExprKind, Function, NodeId, Stmt, StrPart, Ty};
+use std::rc::Rc;
+
+fn sig_span() -> Span {
+    span_of("", 0..0)
+}
+
+fn sig_expr(ty: Ty, kind: ExprKind) -> Expr {
+    Expr { ty, span: sig_span(), kind }
+}
+
+fn sig_int(n: i64) -> Expr {
+    sig_expr(Ty::Int, ExprKind::Int(n))
+}
+
+fn sig_local(slot: usize, ty: Ty) -> Expr {
+    sig_expr(ty, ExprKind::Local(slot))
+}
+
+fn sig_signal(slot: usize, ty: Ty) -> Expr {
+    sig_expr(ty, ExprKind::Signal(slot))
+}
+
+fn sig_binary(op: BinOp, lhs: Expr, rhs: Expr) -> Expr {
+    sig_expr(Ty::Int, ExprKind::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs) })
+}
+
+fn sig_block(stmts: Vec<Stmt>, tail: Option<Expr>, ty: Ty) -> Expr {
+    sig_expr(ty, ExprKind::Block { stmts, tail: tail.map(Box::new) })
+}
+
+/// `print(arg)` as a statement: a `derived` value that prints shows each time it is computed, on both backends.
+fn sig_print(arg: Expr) -> Stmt {
+    let callee = sig_expr(Ty::Unit, ExprKind::Builtin(Builtin::Print));
+    Stmt::Expr(sig_expr(Ty::Unit, ExprKind::Call { callee: Box::new(callee), args: vec![arg], tail: false }))
+}
+
+fn sig_function(name: &str, params: Vec<Ty>, ret: Ty, captures: Vec<usize>, capture_tys: Vec<Ty>, slots: usize, mut body: Expr) -> Function {
+    body.ty = ret.clone();
+    Function {
+        name: name.into(),
+        file: "signals.kl".into(),
+        ty: Ty::Fn(params.clone(), Box::new(ret)),
+        params: params.len(),
+        slots,
+        captures,
+        capture_tys,
+        body,
+    }
+}
+
+/// A closure of no parameters that computes `body`, and captures the signal in slot 0 of its creating frame.
+fn sig_thunk(name: &str, ret: Ty, body: Expr) -> Function {
+    sig_function(name, Vec::new(), ret, vec![0], vec![Ty::Signal], 1, body)
+}
+
+/// `fn make(s: signal): signal` that makes `derived x = <lambda func>` over `s` and gives its handle.
+fn sig_make_derived(name: &str, func: usize, ret: Ty) -> Function {
+    let thunk = sig_expr(Ty::Fn(Vec::new(), Box::new(ret)), ExprKind::Lambda { func, captures: vec![0] });
+    let make = ExprKind::NewDerived { thunk: Box::new(thunk), name: Rc::from(name) };
+    let body = sig_block(vec![Stmt::Let { slot: 1, value: sig_expr(Ty::Signal, make) }], Some(sig_local(1, Ty::Signal)), Ty::Signal);
+    sig_function(name, vec![Ty::Signal], Ty::Signal, Vec::new(), Vec::new(), 2, body)
+}
+
+/// `fn make(start: t): signal` that makes `state x = start` and gives its handle.
+fn sig_make_state(name: &str, ty: Ty, label: &str) -> Function {
+    let make = ExprKind::NewState {
+        value: Box::new(sig_local(0, ty.clone())),
+        name: Rc::from(label),
+        schema: None,
+        ty: None,
+    };
+    let body = sig_block(vec![Stmt::Let { slot: 1, value: sig_expr(Ty::Signal, make) }], Some(sig_local(1, Ty::Signal)), Ty::Signal);
+    sig_function(name, vec![ty], Ty::Signal, Vec::new(), Vec::new(), 2, body)
+}
+
+/// `fn write(s: signal, v: t)`: a write of the state, outside any computation.
+fn sig_write(name: &str, ty: Ty, label: &str) -> Function {
+    let write = Stmt::WriteState { slot: 0, value: sig_local(1, ty.clone()), name: Rc::from(label), span: sig_span() };
+    sig_function(name, vec![Ty::Signal, ty], Ty::Unit, Vec::new(), Vec::new(), 2, sig_block(vec![write], None, Ty::Unit))
+}
+
+/// `fn read(s: signal): t`: the tracked read of the state.
+fn sig_read(name: &str, ty: Ty) -> Function {
+    sig_function(name, vec![Ty::Signal], ty.clone(), Vec::new(), Vec::new(), 1, sig_signal(0, ty))
+}
+
+/// The signal program of the session tests: integer and string states, `derived` values that print when they are
+/// computed, a chain of them, writes that recompute them, and derived values that panic (a division by zero, and a write
+/// in a computation, E0510). Its entries are the functions a session calls.
+fn signal_program() -> Program {
+    let twice = || sig_binary(BinOp::Mul, sig_signal(0, Ty::Int), sig_int(2));
+    let bad_write = Stmt::WriteState { slot: 0, value: sig_int(1), name: Rc::from("count"), span: sig_span() };
+    let bad_text_write = Stmt::WriteState {
+        slot: 0,
+        value: sig_expr(Ty::Str, ExprKind::Str(vec![StrPart::Text(Rc::from("written"))])),
+        name: Rc::from("text"),
+        span: sig_span(),
+    };
+    let functions = vec![
+        sig_make_state("make_count", Ty::Int, "count"), // 0
+        sig_read("read", Ty::Int),                       // 1
+        sig_write("write", Ty::Int, "count"),            // 2
+        sig_thunk("twice", Ty::Int, sig_block(vec![sig_print(twice())], Some(twice()), Ty::Int)), // 3
+        sig_make_derived("make_twice", 3, Ty::Int),      // 4
+        sig_thunk("ratio", Ty::Int, sig_binary(BinOp::Div, sig_int(100), sig_signal(0, Ty::Int))), // 5
+        sig_make_derived("make_ratio", 5, Ty::Int),      // 6
+        sig_thunk("bad", Ty::Int, sig_block(vec![bad_write], Some(sig_int(0)), Ty::Int)), // 7
+        sig_make_derived("make_bad", 7, Ty::Int),        // 8
+        sig_make_state("make_text", Ty::Str, "text"),    // 9
+        sig_read("read_text", Ty::Str),                  // 10
+        sig_write("write_text", Ty::Str, "text"),        // 11
+        sig_thunk("bad_text", Ty::Str, sig_block(vec![bad_text_write], Some(sig_expr(Ty::Str, ExprKind::Str(Vec::new()))), Ty::Str)), // 12
+        sig_make_derived("make_bad_text", 12, Ty::Str),  // 13
+    ];
+    Program {
+        functions,
+        global_count: 0,
+        inits: Vec::new(),
+        main: None,
+        enums: Vec::new(),
+        tests: Vec::new(),
+        components: Vec::new(),
+        sources: Vec::new(),
+    }
+}
+
+/// The handle a session call gave back for a signal.
+fn handle(owned: &Owned) -> NodeId {
+    NodeId::from_word(owned.words()[0])
+}
+
+/// A string value, for the session's calls.
+fn owned_text(s: &str) -> Owned {
+    Owned::new(vec![kachel_rt::str_new(s)], kachel_rt::type_info(&Ty::Str))
+}
+
+/// The steps of the integer signal script. Every write, read and flush is a step, in order: the expected values are in
+/// the tests.
+fn signal_script(session: &mut Session, program: &Program) -> Vec<Step> {
+    let mut steps = Vec::new();
+    let call = |session: &mut Session, name: &str, args: Vec<Owned>| session.call(ROOT_OWNER, index(program, name), args);
+    let s = handle(&call(session, "make_count", vec![owned_int(5)]).expect("a state"));
+    let d = handle(&call(session, "make_twice", vec![owned_signal(s)]).expect("a derived value"));
+    let dd = handle(&call(session, "make_twice", vec![owned_signal(d)]).expect("a derived chain"));
+    steps.push(step(call(session, "read", vec![owned_signal(dd)]))); // 0: 20
+    steps.push(step(call(session, "write", vec![owned_signal(s), owned_int(7)]).map(|_| owned_int(0)))); // 1
+    session.flush(); // recomputes d and dd: 14, 28
+    steps.push(step(call(session, "read", vec![owned_signal(dd)]))); // 2: 28
+    steps.push(step(call(session, "write", vec![owned_signal(s), owned_int(9)]).map(|_| owned_int(0)))); // 3
+    steps.push(step(session.peek(d))); // 4: 14, what d holds before anything refreshes it
+    steps.push(step(session.read_untracked(d))); // 5: 18, refreshed (prints 18), no dependency made
+    session.flush(); // dd is recomputed: 36
+    steps.push(step(call(session, "read", vec![owned_signal(d)]))); // 6: 18
+    let bad = handle(&call(session, "make_bad", vec![owned_signal(s)]).expect("a derived value"));
+    steps.push(step(call(session, "read", vec![owned_signal(bad)]))); // 7: E0510
+    let ratio = handle(&call(session, "make_ratio", vec![owned_signal(s)]).expect("a derived value"));
+    steps.push(step(call(session, "read", vec![owned_signal(ratio)]))); // 8: 11
+    steps.push(step(call(session, "write", vec![owned_signal(s), owned_int(0)]).map(|_| owned_int(0)))); // 9
+    session.flush(); // the division by zero is stored by the flush
+    steps.push(step(call(session, "read", vec![owned_signal(ratio)]))); // 10: E0502
+    steps.push(step(call(session, "write", vec![owned_signal(s), owned_int(4)]).map(|_| owned_int(0)))); // 11
+    session.flush();
+    steps.push(step(call(session, "read", vec![owned_signal(ratio)]))); // 12: 25
+    steps
+}
+
+/// The steps of the text script: a string state written and read, and a write in a derived value that fails.
+fn text_script(session: &mut Session, program: &Program) -> Vec<Step> {
+    let mut steps = Vec::new();
+    let call = |session: &mut Session, name: &str, args: Vec<Owned>| session.call(ROOT_OWNER, index(program, name), args);
+    let s = handle(&call(session, "make_text", vec![owned_text("hello")]).expect("a state"));
+    steps.push(step(call(session, "write_text", vec![owned_signal(s), owned_text("world")]).map(|_| owned_int(0)))); // 0
+    steps.push(step(call(session, "read_text", vec![owned_signal(s)]))); // 1: world
+    let bad = handle(&call(session, "make_bad_text", vec![owned_signal(s)]).expect("a derived value"));
+    steps.push(step(call(session, "read_text", vec![owned_signal(bad)]))); // 2: E0510
+    steps
+}
+
+/// Runs `script` on the interpreter and on the JIT (a session each), with the output of each.
+fn run_signals(script: fn(&mut Session, &Program) -> Vec<Step>, program: &Program, entries: &[FnId]) -> ((Vec<Step>, String), (Vec<Step>, String)) {
+    let mut interp_out: Vec<u8> = Vec::new();
+    let interp = {
+        let mut runtime = Runtime::new(program, &mut interp_out, Clock::Real).expect("the initializers run");
+        script(runtime.session(), program)
+    };
+    let mono = monomorphize(program, entries);
+    let compiled = Compiled::compile(&mono).expect("the signal program compiles");
+    let mut jit_out: Vec<u8> = Vec::new();
+    let jit = {
+        let mut runtime = Runtime::with_evaluator(program, Clock::Real, |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
+            .expect("the initializers run");
+        script(runtime.session(), program)
+    };
+    ((interp, String::from_utf8(interp_out).expect("text")), (jit, String::from_utf8(jit_out).expect("text")))
+}
+
+#[test]
+fn signals_on_the_jit_agree_with_the_interpreter_in_values_recomputations_and_panics() {
+    let program = signal_program();
+    let entries: Vec<FnId> = ["make_count", "make_twice", "read", "write", "make_bad", "make_ratio"].iter().map(|name| index(&program, name)).collect();
+    let ((interp, interp_out), (jit, jit_out)) = run_signals(signal_script, &program, &entries);
+    assert_eq!(jit, interp, "the values and the panics of the steps");
+    assert_eq!(jit_out, interp_out, "the output: each recomputation prints on both backends");
+    assert_eq!(
+        jit_out, "10\n20\n14\n28\n18\n36\n0\n0\n8\n16\n",
+        "the recomputations: the chain at creation, at each flush, and once per untracked refresh"
+    );
+    let values: Vec<&Step> = jit.iter().collect();
+    assert_eq!(values[0], &Step::Value("20".into()));
+    assert_eq!(values[2], &Step::Value("28".into()));
+    assert_eq!(values[4], &Step::Value("14".into()), "a peek shows the value stored before the refresh");
+    assert_eq!(values[5], &Step::Value("18".into()), "an untracked read refreshes the value");
+    assert_eq!(values[6], &Step::Value("18".into()));
+    assert!(matches!(values[7], Step::Panic(p) if p.code == "E0510"), "a write in a derived value: {:?}", values[7]);
+    assert_eq!(values[8], &Step::Value("11".into()));
+    assert!(matches!(values[10], Step::Panic(p) if p.code == "E0502"), "a division by zero, stored by the flush: {:?}", values[10]);
+    assert_eq!(values[12], &Step::Value("25".into()));
+}
+
+#[test]
+fn a_session_of_signals_gives_back_every_object_it_made_on_the_thread_that_ran_it() {
+    let program = signal_program();
+    let entries: Vec<FnId> = ["make_text", "write_text", "read_text", "make_bad_text"].iter().map(|name| index(&program, name)).collect();
+    let before = live_objects();
+    let mono = monomorphize(&program, &entries);
+    let compiled = Compiled::compile(&mono).expect("the signal program compiles");
+    let mut jit_out: Vec<u8> = Vec::new();
+    {
+        let mut runtime = Runtime::with_evaluator(&program, Clock::Real, |state| Box::new(JitEvaluator::new(compiled, &mut jit_out, state)))
+            .expect("the initializers run");
+        let steps = text_script(runtime.session(), &program);
+        assert_eq!(steps[0], Step::Value("0".into()));
+        assert_eq!(steps[1], Step::Value("world".into()));
+        assert!(matches!(&steps[2], Step::Panic(p) if p.code == "E0510"), "a write of a string in a derived value: {:?}", steps[2]);
+    }
+    assert_eq!(live_objects(), before, "the session leaves no object alive, its states and derived values included");
 }
