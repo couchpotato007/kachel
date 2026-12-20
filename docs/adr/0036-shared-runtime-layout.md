@@ -225,8 +225,8 @@ deviations below where they did not fit the code.
 evaluation, so it goes with M3-08); and the re-export in `lib.rs`.
 
 ## Interpreter (M3-08)
-Status: proposed (decided by Claude, for review). Binding decisions from `0058-interpreter-decisions.md`. **Partial:**
-steps 1 and 2 are in, and step 3 up to G5; G6 is open (see the end of this section).
+Status: proposed (decided by Claude, for review). Binding decisions from `0058-interpreter-decisions.md`. Steps 1 to 3 are in (G0 to G6 step 3), and G6 step 5 is
+described at the end of this section.
 
 - **Function types in the IR.** `Function.ty` is the function's type in the variables its body uses. `EnumDef` keeps
   the enum's type parameters (`params`) and the payload types of each variant (`variants: (name, Vec<Ty>)`). Sema exports
@@ -345,6 +345,11 @@ steps 1 and 2 are in, and step 3 up to G5; G6 is open (see the end of this secti
   the call boundary and the pattern matcher changed in one commit: they share the words signatures. Golden suite: 9.80 s
   before this step, 9.1 to 10.2 s after (five runs, the machine is noisy).
 
-**Open (M3-08 not finished):** step 4 (the old variants, `legacy`, and the value-based inference and writer of rt_conv),
-the leak test (G6), and the final measurement. Until then the old variants are only built by rt_conv and by the lowering of
-literal patterns.
+- **G6 step 5 (leak test, timing).** `kachel-ir` `leak_tests` runs a whole program through `run_program` (the entry of
+  `kachel run` without a shell) and asserts that `live_objects()` is back at its start: one program with arrays grown by
+  `append`, records and tuples on both sides of the threshold, closures, enums with payloads, maps and strings, in loops
+  and recursion; one that panics in a nested call. Both pass without a fix, so no leak was found. The deletion of `Value`,
+  `legacy`/`legacy_in`, `rt_conv` and the IR literals `Lit(Value)`/`StrPart::Value` moves to M3-09 (#59). Golden suite:
+  9.73 s now (one run) against 9.7 s before #58.
+
+**Open:** nothing in M3-08 itself; the deletions listed in G6 step 5 are M3-09 (#59).
