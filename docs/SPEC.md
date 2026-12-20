@@ -492,6 +492,7 @@ and a golden test.
   `{"benches": [{"name", "backend", "runs", "compile_ms", "run_ms": {"min", "median"}}]}`. The repo keeps C references
   of the benchmarks, compiled with `-O2` in the devshell, for the 2× comparison. `--compile-only` measures `compile_ms` alone
   (`runs: 0`, `run_ms: null`), also for a program with a shell. A PATH without a benchmark program is E0021 (ADR 0056).
+- `KACHEL_PERF_MAP=1` (ADR 0057, 83-A): the JIT appends a perf JIT map of the compiled functions to `/tmp/perf-<pid>.map`, for profiling a `kachel bench` or `kachel run --backend=jit` with `perf record`. Diagnostic only; it changes no output.
 
 ### 11.4 Later (provisional)
 `kachel serve` (JSON-RPC over stdio with cached results) and an LSP adapter over it; an MCP server over the inspector

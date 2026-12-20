@@ -27,3 +27,14 @@ profiling one's own processes is possible.
 ## Consequences
 - ADR 0042's depth counter stays as it is.
 - The numbers of each round go in the closing comment of its ticket and in `docs/STATUS.md`.
+
+## 83-A: profiling (M3-29, #83)
+Profiling only; no compiled code changed. The devshell has `perf` (`nix develop -c perf --version`, 7.3.9).
+- `KACHEL_PERF_MAP=1`: after each JIT compilation, `kachel` appends one line per defined Kachel function to
+  `/tmp/perf-<pid>.map`, in perf's JIT map format `<start hex> <size hex> kachel:<instance name>`. The size is the
+  machine code size from Cranelift (`CodeInfo::total_size`). The line format is a unit test (`perf_map`).
+- Profile a benchmark with `KACHEL_PERF_MAP=1 perf record -F 10000 -g -o DATA -- env -u PERF_BUILDID_DIR kachel run --backend=jit PATH`.
+  `perf record` sets `PERF_BUILDID_DIR` for its child, and then Cranelift writes its own unprefixed lines into the same
+  map file, so the child must be started with that variable unset.
+- `perf annotate` cannot show JIT code: it needs the code bytes, which a perf map does not carry (`jitdump` would).
+  Instruction-level hot spots are therefore given as offsets from the function start (`perf script -F ip,sym,symoff`).

@@ -21,6 +21,7 @@ mod collections;
 use crate::rc::{self, Read, RcPlan};
 use crate::runtime::{self, ChildSite, ClosureSite, ElementSite, FrameSite, JitCtx, PanicSite, SignalSite, Tables};
 use crate::keys::{closure_word, instance_keys};
+use crate::perf_map;
 use crate::unit::CodeUnit;
 use crate::{JitCache, JitError};
 use std::sync::Arc;
@@ -173,6 +174,8 @@ struct Unit<'p> {
     closures: HashMap<ClosureKey, ClosureCode>,
     /// The Kachel name and the CLIF text of each compiled function, in compile order (see `Product::clif`).
     clif: Vec<(String, String)>,
+    /// The size in bytes of the machine code of each defined function, by its id (for the perf map, `perf_map`).
+    code_sizes: HashMap<FuncId, usize>,
     panic_fn: FuncId,
     push_frame_fn: FuncId,
     print_int_fn: FuncId,
@@ -320,6 +323,9 @@ impl<'p> Unit<'p> {
         self.module
             .finalize_definitions()
             .unwrap_or_else(|e| panic!("the JIT cannot link its functions: {e}"));
+        if perf_map::enabled() {
+            self.write_perf_map();
+        }
         let mono = self.mono;
         let inits = mono
             .inits
@@ -427,6 +433,7 @@ impl<'p> Unit<'p> {
             pending_closures: Vec::new(),
             closures: HashMap::new(),
             clif: Vec::new(),
+            code_sizes: HashMap::new(),
             panic_fn,
             push_frame_fn,
             print_int_fn,
@@ -547,6 +554,26 @@ impl<'p> Unit<'p> {
         Ok(signature)
     }
 
+    /// Appends the defined Kachel functions of this module to the perf map (`perf_map`), after the module is finalized.
+    /// A function whose size was not recorded gets size 0. A write error is reported on stderr and ignored: the perf
+    /// map is a diagnostic, and the program must run without it.
+    fn write_perf_map(&self) {
+        let functions: Vec<(usize, usize, String)> = self
+            .module
+            .declarations()
+            .get_functions()
+            .filter(|(_, decl)| decl.linkage == Linkage::Local)
+            .filter_map(|(id, decl)| {
+                let name = decl.name.clone()?;
+                let start = self.module.get_finalized_function(id) as usize;
+                Some((start, self.code_sizes.get(&id).copied().unwrap_or(0), name))
+            })
+            .collect();
+        if let Err(e) = perf_map::append(&functions) {
+            eprintln!("kachel: cannot write the perf map: {e}");
+        }
+    }
+
     /// Compiles the declared functions and closure entries until none is left: compiling one may declare more.
     fn compile_pending(&mut self) -> Result<(), JitError> {
         loop {
@@ -590,6 +617,7 @@ impl<'p> Unit<'p> {
         self.module
             .define_function(declared.id, &mut cl)
             .unwrap_or_else(|e| panic!("the JIT cannot compile {}: {e:?}", function.name));
+        self.record_size(declared.id, &cl);
         self.module.clear_context(&mut cl);
         Ok(())
     }
@@ -608,7 +636,15 @@ impl<'p> Unit<'p> {
         self.module
             .define_function(id, &mut cl)
             .unwrap_or_else(|e| panic!("the JIT cannot compile {name}: {e:?}"));
+        self.record_size(id, &cl);
         self.module.clear_context(&mut cl);
+    }
+
+    /// Records the machine code size of the function `id` that `cl` was defined as (before the context is cleared).
+    fn record_size(&mut self, id: FuncId, cl: &cranelift_codegen::Context) {
+        if let Some(code) = cl.compiled_code() {
+            self.code_sizes.insert(id, code.code_info().total_size as usize);
+        }
     }
 
     /// The body of lambda instance `instance`, as its closure entry (ADR 0011: the captured values are copied into the
@@ -956,6 +992,7 @@ impl<'p> Unit<'p> {
         self.module
             .define_function(id, &mut cl)
             .unwrap_or_else(|e| panic!("the JIT cannot compile {name}: {e}"));
+        self.record_size(id, &cl);
         self.module.clear_context(&mut cl);
         Ok(id)
     }

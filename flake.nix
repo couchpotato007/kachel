@@ -28,6 +28,8 @@
             # Headless Wayland compositor and screenshot tool for the integration test of the Wayland backend (ADR 0032).
             pkgs.sway
             pkgs.grim
+            # Profiler for the JIT (ADR 0057, 83-A): `perf record` / `perf report` on `kachel run`.
+            pkgs.perf
           ];
           # Build output goes to disk, not the RAM-backed /tmp; 2 cores, so 2 jobs.
           CARGO_BUILD_JOBS = "2";

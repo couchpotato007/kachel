@@ -7,6 +7,7 @@
 //! their first argument; Rust calls them only through the SystemV shims generated for each entry point.
 
 mod keys;
+mod perf_map;
 mod lower;
 mod rc;
 mod runtime;
