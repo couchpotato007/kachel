@@ -35,7 +35,7 @@ fn record(fields: &[(&str, Ty)]) -> Ty {
 
 #[test]
 fn scalars_are_one_unboxed_word() {
-    for ty in [Ty::Int, Ty::Float, Ty::Length, Ty::Duration, Ty::Time, Ty::Bool, Ty::Color] {
+    for ty in [Ty::Int, Ty::Float, Ty::Length, Ty::Duration, Ty::Time, Ty::Bool, Ty::Color, Ty::Signal] {
         assert_eq!(ptrs(&ty), vec![false], "{ty}");
     }
 }

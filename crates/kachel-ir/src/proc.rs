@@ -308,7 +308,7 @@ pub fn pending(program: &Program) -> Owned {
     let ty = async_ty(program);
     let info = type_info(&ty);
     let (_, tag) = crate::json::prelude_variant(program, "Async", "Pending");
-    Owned::new(variant(info, tag as u64, Vec::new(), &[]), info.layout().clone())
+    Owned::new(variant(info, tag as u64, Vec::new(), &[]), info)
 }
 
 /// The `Result[Output, string]` of a finished process, as words (ADR 0036, "Services (M3-06)").
@@ -332,7 +332,7 @@ pub fn result_of(program: &Program, outcome: Result<Output, String>) -> Owned {
         }
         Err(message) => variant(info, err as u64, vec![part_of(&Ty::Str)], &[str_new(&message)]),
     };
-    Owned::new(words, info.layout().clone())
+    Owned::new(words, info)
 }
 
 /// The words of `Done(result)` of the `Async` type: a one-shot run that has finished.
@@ -342,7 +342,7 @@ pub fn done(program: &Program, outcome: Result<Output, String>) -> Owned {
     let (_, tag) = crate::json::prelude_variant(program, "Async", "Done");
     let result = result_of(program, outcome);
     let words = variant(info, tag as u64, vec![part_of(&result_ty(program))], &result.into_words());
-    Owned::new(words, info.layout().clone())
+    Owned::new(words, info)
 }
 
 /// A part of a value: its type and its pointer mask.

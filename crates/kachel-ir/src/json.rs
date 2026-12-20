@@ -38,7 +38,7 @@ pub fn decode(program: &Program, schema: &JsonSchema, text: &str) -> Owned {
         Ok(value) => variant(info, ok as u64, vec![part_of(&root)], &value.into_words()),
         Err(message) => variant(info, err as u64, vec![part_of(&Ty::Str)], &[str_new(&message)]),
     };
-    Owned::new(words, info.layout().clone())
+    Owned::new(words, info)
 }
 
 /// The props of a component decoded from the JSON text of `kachel render --props` (SPEC 10.1, ADR 0020): one entry
@@ -195,7 +195,7 @@ impl<'a> Decoder<'a> {
     fn value(&self, shape: &JsonShape, json: &Json, path: &str) -> Decoded {
         let ty = self.ty_of(shape);
         let words = self.words(shape, &ty, json, path)?;
-        Ok(Owned::new(words, type_info(&ty).layout().clone()))
+        Ok(Owned::new(words, type_info(&ty)))
     }
 
     /// The words of the value of `shape` (of type `ty`) read from `json`.

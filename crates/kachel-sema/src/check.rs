@@ -489,7 +489,7 @@ fn has_var(t: &Ty) -> bool {
         Ty::Alias { args, ty, .. } => args.iter().any(has_var) || has_var(ty),
         Ty::Array(item) => has_var(item),
         Ty::Map(k, v) => has_var(k) || has_var(v),
-        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Regex | Ty::Time | Ty::Element | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range => {
+        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Regex | Ty::Time | Ty::Element | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range | Ty::Signal => {
             false
         }
     }
@@ -3827,6 +3827,7 @@ impl<'a> Checker<'a> {
             Ty::Array(item) => format!("[{}]", self.ann_text(item, file, namer)),
             Ty::Map(k, v) => format!("Map[{}, {}]", self.ann_text(k, file, namer), self.ann_text(v, file, namer)),
             Ty::Range => "Range".into(),
+            Ty::Signal => "signal".into(),
             Ty::Var(v) => self.var_name(*v, false, namer),
         }
     }
@@ -5486,7 +5487,7 @@ impl<'a> Checker<'a> {
             Ty::Fn(..) if need.constraint == Constraint::Serde => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
             // A regex has no constraint at all (ADR 0021): it is neither equal, ordered, hashed, numeric nor data.
-            Ty::Regex | Ty::Element => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+            Ty::Regex | Ty::Element | Ty::Signal => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Time | Ty::Str | Ty::Bool | Ty::Unit => {
                 if scalar_holds(need.constraint, &t) {
                     Ok(())
@@ -5764,8 +5765,8 @@ impl<'a> Checker<'a> {
                 enums[index].variants = variants;
                 JsonShape::Enum(index)
             }
-            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Element | Ty::Var(_) => {
-                unreachable!("serde rejects functions, ranges, regexes, elements and variables")
+            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Element | Ty::Signal | Ty::Var(_) => {
+                unreachable!("serde rejects functions, ranges, regexes, elements, signals and variables")
             }
         }
     }
@@ -6090,6 +6091,7 @@ impl<'a> Checker<'a> {
             Ty::Array(item) => format!("[{}]", self.render_ty(item, names)),
             Ty::Map(k, v) => format!("Map[{}, {}]", self.render_ty(k, names), self.render_ty(v, names)),
             Ty::Range => "Range".into(),
+            Ty::Signal => "signal".into(),
             Ty::Tuple(items) => {
                 let parts: Vec<String> = items.iter().map(|i| self.render_ty(i, names)).collect();
                 format!("({})", parts.join(", "))

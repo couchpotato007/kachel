@@ -13,6 +13,7 @@ use kachel_rt::{self as rt, Decls, Layout, Owned, Part};
 use kachel_sema::Ty;
 
 use crate::interp::{Closure, Key, Value};
+use crate::signal::NodeId;
 use kachel_rt::natives::re::Compiled;
 use crate::{Builtin, EnumDef, Program};
 
@@ -35,12 +36,9 @@ pub fn to_rt(value: &Value, ty: &Ty, program: &Program) -> Result<Owned, Unsuppo
     let mut out = Out::default();
     write(value, ty, program, &mut out)?;
     let (words, ptrs) = out.take();
-    debug_assert_eq!(
-        Layout::of(ty, &ProgramDecls(program)).ptrs(),
-        ptrs.as_slice(),
-        "the words of a value follow the layout of its type"
-    );
-    Ok(Owned::new(words, Layout::from_ptrs(ptrs)))
+    let info = rt::type_info_with(ty, &ProgramDecls(program));
+    debug_assert_eq!(info.layout().ptrs(), ptrs.as_slice(), "the words of a value follow the layout of its type");
+    Ok(Owned::new(words, info))
 }
 
 /// The value whose words are `owned`, of type `ty`.
@@ -100,7 +98,7 @@ impl Out {
 impl Drop for Out {
     fn drop(&mut self) {
         let (words, ptrs) = self.take();
-        drop(Owned::new(words, Layout::from_ptrs(ptrs)));
+        rt::release_pointers(&words, &ptrs);
     }
 }
 
@@ -190,7 +188,7 @@ fn write(value: &Value, ty: &Ty, program: &Program, out: &mut Out) -> Result<(),
             out.ptr(rt::closure_new(BUILTIN_BASE + index as u64, Vec::new(), &[]));
         }
         Value::Element(_) => return unsupported("an element"),
-        Value::Signal(_) => return unsupported("a signal"),
+        Value::Signal(id) => out.word(id.to_word()),
         Value::Region(_) => return unsupported("a control-flow region"),
     }
     Ok(())
@@ -309,7 +307,7 @@ pub fn infer_holes(value: &Value, program: &Program) -> Result<Ty, Unsupported> 
         }
         Value::Builtin(_) => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
         Value::Element(_) => return unsupported("an element"),
-        Value::Signal(_) => return unsupported("a signal"),
+        Value::Signal(_) => Ty::Signal,
         Value::Region(_) => return unsupported("a control-flow region"),
     })
 }
@@ -488,6 +486,7 @@ fn read(ty: &Ty, words: &[u64], pos: &mut usize, program: &Program) -> Result<Va
                 Value::Variant { enum_id: index, tag, payload: Rc::from(Vec::new()) }
             }
         }
+        Ty::Signal => Value::Signal(NodeId::from_word(next(words, pos))),
         Ty::Var(_) => return unsupported("a type variable"),
         Ty::Element => return unsupported("an element"),
         Ty::Record(_, Some(_)) => return unsupported("a record with an open row"),

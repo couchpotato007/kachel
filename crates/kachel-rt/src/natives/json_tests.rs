@@ -40,7 +40,7 @@ fn int_part() -> Part {
 
 /// The text `encode` gives for the words `words` of type `ty`; the words are released afterwards.
 fn text(ty: &Ty, words: Vec<u64>) -> String {
-    let owned = Owned::new(words, type_info(ty).layout().clone());
+    let owned = Owned::new(words, type_info(ty));
     encode(ty, owned.words())
 }
 

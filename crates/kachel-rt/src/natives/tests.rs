@@ -5,8 +5,8 @@ use std::ptr;
 use kachel_sema::{Builtin, Ty};
 
 use super::builtin_fn;
-use crate::typeinfo::{type_info, Installed};
-use crate::{array_new, live_objects, str_new, Layout, NativeFn, Owned, RtCtx, TypeInfo, OK};
+use crate::typeinfo::type_info;
+use crate::{array_new, live_objects, str_new, NativeFn, Owned, RtCtx, TypeInfo, OK};
 
 /// Calls `native` with the type arguments `tys`, the words of its parameters `args`, and room for `ret_words` result
 /// words. Returns the return code and the result words.
@@ -27,12 +27,12 @@ fn len_counts_the_elements_of_an_array() {
         let len = builtin_fn(Builtin::Len).expect("len is a native");
         let ints = Ty::Array(Box::new(Ty::Int));
         let elem = type_info(&Ty::Int);
-        let array = Owned::new(vec![array_new(Ty::Int, vec![false], 3, vec![1, 2, 3])], Layout::of(&ints, &Installed));
+        let array = Owned::new(vec![array_new(Ty::Int, vec![false], 3, vec![1, 2, 3])], type_info(&ints));
         let (code, ret) = call(len, &[elem], array.words(), 1);
         assert_eq!(code, OK);
         assert_eq!(ret, vec![3]);
 
-        let empty = Owned::new(vec![array_new(Ty::Int, vec![false], 0, vec![])], Layout::of(&ints, &Installed));
+        let empty = Owned::new(vec![array_new(Ty::Int, vec![false], 0, vec![])], type_info(&ints));
         let (_, ret) = call(len, &[elem], empty.words(), 1);
         assert_eq!(ret, vec![0]);
     }
@@ -81,7 +81,7 @@ fn math_predicates_and_wrapping_integers() {
 
 /// The text of a string object that a native returned, released afterwards.
 fn text_of(p: u64) -> String {
-    let owned = Owned::new(vec![p], Layout::of(&Ty::Str, &Installed));
+    let owned = Owned::new(vec![p], type_info(&Ty::Str));
     // SAFETY: `p` is the string the native returned, live until `owned` is dropped.
     let text = unsafe { crate::str_get(p) }.to_string();
     drop(owned);
@@ -90,7 +90,7 @@ fn text_of(p: u64) -> String {
 
 /// The int elements of an array that a native returned, released afterwards.
 fn ints_of(p: u64) -> Vec<i64> {
-    let owned = Owned::new(vec![p], Layout::of(&Ty::Array(Box::new(Ty::Int)), &Installed));
+    let owned = Owned::new(vec![p], type_info(&Ty::Array(Box::new(Ty::Int))));
     // SAFETY: `p` is the array the native returned, live until `owned` is dropped.
     let items = unsafe { crate::array_words(p) }.iter().map(|w| *w as i64).collect();
     drop(owned);
@@ -107,7 +107,7 @@ fn show_writes_the_text_of_its_argument() {
         assert_eq!(text_of(ret[0]), "-3");
 
         let text = str_new("a\"b");
-        let arg = Owned::new(vec![text], Layout::of(&Ty::Str, &Installed));
+        let arg = Owned::new(vec![text], type_info(&Ty::Str));
         let (_, ret) = call(show, &[type_info(&Ty::Str)], arg.words(), 1);
         assert_eq!(text_of(ret[0]), "a\"b", "a top-level string is written as it is");
     }
@@ -147,7 +147,7 @@ fn append_adds_at_the_end_and_range_keeps_its_bounds() {
     {
         let append = builtin_fn(Builtin::Append).expect("append is a native");
         let ints = Ty::Array(Box::new(Ty::Int));
-        let xs = Owned::new(vec![array_new(Ty::Int, vec![false], 2, vec![1, 2])], Layout::of(&ints, &Installed));
+        let xs = Owned::new(vec![array_new(Ty::Int, vec![false], 2, vec![1, 2])], type_info(&ints));
         let (code, ret) = call(append, &[type_info(&Ty::Int)], &[xs.words()[0], 3], 1);
         assert_eq!(code, OK);
         assert_eq!(ints_of(ret[0]), vec![1, 2, 3]);
@@ -167,7 +167,7 @@ fn sort_orders_ints_and_min_max_pick_one_argument() {
     {
         let sort = builtin_fn(Builtin::Sort).expect("sort is a native");
         let ints = Ty::Array(Box::new(Ty::Int));
-        let xs = Owned::new(vec![array_new(Ty::Int, vec![false], 3, vec![3, 1, 2])], Layout::of(&ints, &Installed));
+        let xs = Owned::new(vec![array_new(Ty::Int, vec![false], 3, vec![3, 1, 2])], type_info(&ints));
         let (_, ret) = call(sort, &[type_info(&Ty::Int)], xs.words(), 1);
         assert_eq!(ints_of(ret[0]), vec![1, 2, 3]);
 
@@ -184,12 +184,12 @@ fn sort_orders_ints_and_min_max_pick_one_argument() {
 
 /// An owned string object holding `text`.
 fn string(text: &str) -> Owned {
-    Owned::new(vec![str_new(text)], Layout::of(&Ty::Str, &Installed))
+    Owned::new(vec![str_new(text)], type_info(&Ty::Str))
 }
 
 /// The strings of an array of strings that a native returned, released afterwards.
 fn strings_of(p: u64) -> Vec<String> {
-    let owned = Owned::new(vec![p], Layout::of(&Ty::Array(Box::new(Ty::Str)), &Installed));
+    let owned = Owned::new(vec![p], type_info(&Ty::Array(Box::new(Ty::Str))));
     // SAFETY: `p` is the array the native returned, live until `owned` is dropped; its elements are string objects.
     let items = unsafe {
         let parts = crate::array_words(p);
@@ -252,7 +252,7 @@ fn slice_panics_out_of_range_and_cuts_by_scalar_values() {
 
 /// The text of one string object that a native returned, released afterwards.
 fn strings_of_one(p: u64) -> String {
-    let owned = Owned::new(vec![p], Layout::of(&Ty::Str, &Installed));
+    let owned = Owned::new(vec![p], type_info(&Ty::Str));
     // SAFETY: `p` is the string the native returned, live until `owned` is dropped.
     let text = unsafe { crate::str_get(p) }.to_string();
     drop(owned);
@@ -274,7 +274,7 @@ fn split_join_and_parse_follow_the_std_str_rules() {
 
         let parts = Owned::new(
             vec![array_new(Ty::Str, vec![true], 2, vec![str_new("a"), str_new("b")])],
-            Layout::of(&Ty::Array(Box::new(Ty::Str)), &Installed),
+            type_info(&Ty::Array(Box::new(Ty::Str))),
         );
         let dash = string("-");
         let (_, ret) = call(str_fn(StrOp::Join), &[], &[parts.words()[0], dash.words()[0]], 1);
@@ -328,7 +328,7 @@ fn slice_and_sort_by_on_arrays() {
     let start = live_objects();
     {
         let ints = Ty::Array(Box::new(Ty::Int));
-        let xs = Owned::new(vec![array_new(Ty::Int, vec![false], 4, vec![4, 1, 3, 2])], Layout::of(&ints, &Installed));
+        let xs = Owned::new(vec![array_new(Ty::Int, vec![false], 4, vec![4, 1, 3, 2])], type_info(&ints));
         let (code, ret) = call(array_fn(ArrayOp::Slice), &[type_info(&Ty::Int)], &[xs.words()[0], 1, 3], 1);
         assert_eq!(code, OK);
         assert_eq!(ints_of(ret[0]), vec![1, 3]);
@@ -357,7 +357,7 @@ fn map_operations_keep_insertion_order() {
     {
         let map_ty = Ty::Map(Box::new(Ty::Int), Box::new(Ty::Int));
         let tys = [type_info(&Ty::Int), type_info(&Ty::Int)];
-        let adopt = |ret: Vec<u64>| Owned::new(ret, Layout::of(&map_ty, &Installed));
+        let adopt = |ret: Vec<u64>| Owned::new(ret, type_info(&map_ty));
 
         let (_, ret) = call(map_fn(MapOp::New), &tys, &[], 1);
         let empty = adopt(ret);
@@ -393,7 +393,7 @@ fn map_operations_keep_insertion_order() {
         let pair = Ty::Tuple(vec![Ty::Int, Ty::Int]);
         let pairs = Owned::new(
             vec![array_new(pair.clone(), vec![false, false], 3, vec![1, 5, 1, 6, 2, 7])],
-            Layout::of(&Ty::Array(Box::new(pair)), &Installed),
+            type_info(&Ty::Array(Box::new(pair))),
         );
         let (_, ret) = call(map_fn(MapOp::From), &tys, pairs.words(), 1);
         let from_pairs = adopt(ret);

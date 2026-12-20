@@ -57,7 +57,7 @@ impl Layout {
 fn ptrs_of(ty: &Ty, decls: &dyn Decls) -> Vec<bool> {
     match ty {
         Ty::Alias { ty, .. } => ptrs_of(ty, decls),
-        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Time | Ty::Bool | Ty::Color => vec![false],
+        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Time | Ty::Bool | Ty::Color | Ty::Signal => vec![false],
         Ty::Unit => Vec::new(),
         Ty::Range => vec![false, false],
         Ty::Str | Ty::Array(_) | Ty::Map(..) | Ty::Regex | Ty::Fn(..) => vec![true],

@@ -210,7 +210,7 @@ impl Niri {
     /// The `Output` record of the output `name`, as `kachel/niri` gives it (of `output_ty`), if it is listed.
     pub(crate) fn output_record(&self, name: &str) -> Option<Owned> {
         let words = output_words(name, self.outputs.get(name)?)?;
-        Some(Owned::new(words, type_info(&output_ty()).layout().clone()))
+        Some(Owned::new(words, type_info(&output_ty())))
     }
 
     /// The words of a source now (SPEC 9.2), of the type `source_ty`: the list of records, or the focused window as an
@@ -236,7 +236,7 @@ impl Niri {
             }
             NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
         };
-        Owned::new(words, type_info(&source_ty(program, op)).layout().clone())
+        Owned::new(words, type_info(&source_ty(program, op)))
     }
 
     /// Applies an event of the stream to the state. Returns false for an event the state cannot take: niri's state panics

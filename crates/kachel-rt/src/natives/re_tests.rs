@@ -7,7 +7,7 @@ use kachel_std::ReOp;
 use super::re::re_fn;
 use crate::heap::{array_len, array_words, str_get, variant_payload, variant_tag};
 use crate::typeinfo::{install_enums, type_info, EnumDecl, TypeInfo};
-use crate::{live_objects, str_new, Layout, NativeFn, Owned, RtCtx, OK};
+use crate::{live_objects, str_new, NativeFn, Owned, RtCtx, OK};
 
 const RESULT: usize = 301;
 const OPTION: usize = 302;
@@ -33,7 +33,7 @@ fn option_of(item: Ty) -> Ty {
 
 /// A string object owned by the returned value, as an argument of a native.
 fn string(s: &str) -> Owned {
-    Owned::new(vec![str_new(s)], Layout::of(&Ty::Str, &crate::typeinfo::Installed))
+    Owned::new(vec![str_new(s)], crate::type_info(&Ty::Str))
 }
 
 /// Calls the `std/re` native `op` with the type arguments `tys` (the result, then the parameters) and the argument words.
@@ -54,7 +54,7 @@ fn compile(pattern: &str) -> (Owned, u64) {
     let subject = string(pattern);
     let (code, ret) = call(ReOp::Compile, &[info, type_info(&Ty::Str)], subject.words(), 1);
     assert_eq!(code, OK);
-    let owned = Owned::new(ret, info.layout().clone());
+    let owned = Owned::new(ret, info);
     // SAFETY: the result is a live variant object while `owned` lives.
     let tag = unsafe { variant_tag(owned.words()[0]) };
     (owned, tag)
@@ -106,7 +106,7 @@ fn captures_give_an_option_of_the_groups_in_order() {
         let tys = [info, type_info(&Ty::Regex), type_info(&Ty::Str)];
         let (code, ret) = call(ReOp::Captures, &tys, &[regex, subject.words()[0]], 1);
         assert_eq!(code, OK);
-        let found = Owned::new(ret, info.layout().clone());
+        let found = Owned::new(ret, info);
         // SAFETY: the result object and its array are live while `found` lives.
         unsafe {
             assert_eq!(variant_tag(found.words()[0]), SOME_TAG);
@@ -135,7 +135,7 @@ fn find_returns_none_without_a_match() {
         let tys = [info, type_info(&Ty::Regex), type_info(&Ty::Str)];
         let (code, ret) = call(ReOp::Find, &tys, &[regex, subject.words()[0]], 1);
         assert_eq!(code, OK);
-        let found = Owned::new(ret, info.layout().clone());
+        let found = Owned::new(ret, info);
         // SAFETY: the result object is live while `found` lives.
         assert_eq!(unsafe { variant_tag(found.words()[0]) }, NONE_TAG);
     }

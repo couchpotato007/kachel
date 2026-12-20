@@ -120,7 +120,7 @@ pub(crate) fn call(machine: &mut Machine<'_>, native: NativeFn, sig: Signature<'
         return Err(machine.fail(panic.code, &panic.message, *span));
     }
     debug_assert_eq!(code, OK);
-    let result = Owned::new(ret, ret_info.layout().clone());
+    let result = Owned::new(ret, ret_info);
     let value = rt_conv::from_rt(&result, &ret_ty, program).unwrap_or_else(unsupported);
     drop(result);
     debug_assert_eq!(rt::live_objects(), live, "a native call releases everything it converted");

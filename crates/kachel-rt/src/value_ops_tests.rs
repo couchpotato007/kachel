@@ -6,8 +6,7 @@ use std::cmp::Ordering::{Equal, Greater, Less};
 use kachel_sema::Ty;
 
 use super::*;
-use crate::typeinfo::Installed;
-use crate::{array_new, boxed_new, install_enums, live_objects, map_new, str_new, variant_new, EnumDecl, Layout, Owned};
+use crate::{array_new, boxed_new, install_enums, live_objects, map_new, str_new, variant_new, EnumDecl, Owned};
 
 const OPTION: usize = 1;
 const COLOR: usize = 2;
@@ -38,7 +37,7 @@ fn none() -> u64 {
 
 /// The words of a value of `ty`, owned: dropping it releases its objects.
 fn owned(ty: &Ty, words: Vec<u64>) -> Owned {
-    Owned::new(words, Layout::of(ty, &Installed))
+    Owned::new(words, type_info(ty))
 }
 
 fn float(x: f64) -> u64 {

@@ -86,13 +86,20 @@ impl Decls for Installed {
     }
 }
 
-/// The interned information of the concrete type `ty`. Panics when `ty` has no layout (a type variable, an open row).
+/// The interned information of the concrete type `ty`, with the enums of the installed program. Panics when `ty` has no
+/// layout (a type variable, an open row).
 pub fn type_info(ty: &Ty) -> &'static TypeInfo {
+    type_info_with(ty, &Installed)
+}
+
+/// The interned information of the concrete type `ty`, whose layout takes its enum facts from `decls`. The enum facts of
+/// one program do not change within a run, so every caller gives the same answer for one type.
+pub fn type_info_with(ty: &Ty, decls: &dyn Decls) -> &'static TypeInfo {
     let key = format!("{ty:?}");
     if let Some(found) = TABLE.with(|t| t.borrow().types.get(&key).copied()) {
         return found;
     }
-    let info: &'static TypeInfo = Box::leak(Box::new(TypeInfo { ty: ty.clone(), layout: Layout::of(ty, &Installed) }));
+    let info: &'static TypeInfo = Box::leak(Box::new(TypeInfo { ty: ty.clone(), layout: Layout::of(ty, decls) }));
     TABLE.with(|t| t.borrow_mut().types.insert(key, info));
     info
 }

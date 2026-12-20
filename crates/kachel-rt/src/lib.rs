@@ -20,8 +20,8 @@ pub use heap::{
     str_new, variant_new, variant_payload, variant_tag, Descriptor, MapEntry, ObjKind, Part,
 };
 pub use layout::{Decls, Layout, UNBOXED_WORDS};
-pub use owned::Owned;
-pub use typeinfo::{install_enums, install_option, is_option, type_info, EnumDecl, TypeInfo};
+pub use owned::{release_pointers, Owned};
+pub use typeinfo::{install_enums, install_option, is_option, type_info, type_info_with, EnumDecl, TypeInfo};
 
 #[cfg(test)]
 mod layout_tests;

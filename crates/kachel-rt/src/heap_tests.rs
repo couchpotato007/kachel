@@ -1,7 +1,9 @@
 //! Heap objects: reference counts, release, the live-object counter, and the owned wrapper.
 
 use crate::heap::{release, retain, str_get, str_new};
-use crate::{live_objects, Layout, Owned};
+use crate::typeinfo::type_info;
+use crate::{live_objects, Owned};
+use kachel_sema::Ty;
 
 #[test]
 fn a_string_is_counted_while_it_lives() {
@@ -32,7 +34,6 @@ fn an_empty_string_is_an_object_too() {
 }
 
 use crate::{array_len, array_new, boxed_new, closure_new, map_new, opaque_new, variant_new, Part};
-use kachel_sema::Ty;
 
 fn str_part() -> Part {
     (Ty::Str, vec![true])
@@ -121,9 +122,40 @@ fn an_object_shared_by_two_owners_is_freed_once() {
 #[test]
 fn dropping_an_owned_releases_its_pointer_words() {
     let start = live_objects();
-    let owned = Owned::new(vec![str_new("a"), 7, str_new("b")], Layout::from_ptrs(vec![true, false, true]));
+    let ty = Ty::Tuple(vec![Ty::Str, Ty::Int, Ty::Str]);
+    let owned = Owned::new(vec![str_new("a"), 7, str_new("b")], type_info(&ty));
     assert_eq!(live_objects(), start + 2);
     assert_eq!(owned.words()[1], 7);
     drop(owned);
+    assert_eq!(live_objects(), start);
+}
+
+#[test]
+fn a_clone_of_an_owned_holds_its_own_references() {
+    let start = live_objects();
+    let ty = Ty::Str;
+    let owned = Owned::new(vec![str_new("shared")], type_info(&ty));
+    let copy = owned.clone();
+    assert_eq!(live_objects(), start + 1, "the clone shares the string object");
+    assert_eq!(copy.words(), owned.words());
+    drop(owned);
+    assert_eq!(live_objects(), start + 1, "the clone keeps the string alive");
+    drop(copy);
+    assert_eq!(live_objects(), start);
+}
+
+#[test]
+fn owned_values_are_equal_by_their_type_not_their_words() {
+    let start = live_objects();
+    let ty = Ty::Str;
+    let a = Owned::new(vec![str_new("same")], type_info(&ty));
+    let b = Owned::new(vec![str_new("same")], type_info(&ty));
+    let c = Owned::new(vec![str_new("other")], type_info(&ty));
+    assert_ne!(a.words(), b.words(), "two strings are two objects");
+    assert!(a == b);
+    assert!(a != c);
+    let ints = Ty::Int;
+    assert!(Owned::new(vec![5], type_info(&ints)) == Owned::new(vec![5], type_info(&ints)));
+    drop((a, b, c));
     assert_eq!(live_objects(), start);
 }

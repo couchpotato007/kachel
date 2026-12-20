@@ -40,7 +40,7 @@ fn small_record_is_unboxed_in_label_order() {
         let info = type_info(&ty);
         let words = record(info, vec![("b", vec![2]), ("a", vec![1])]);
         assert_eq!(words, vec![1, 2]);
-        let owned = Owned::new(words, info.layout().clone());
+        let owned = Owned::new(words, info);
         assert_eq!(owned.words(), &[1, 2]);
     }
     assert_eq!(live_objects(), start);
@@ -57,7 +57,7 @@ fn record_fields_keep_their_pointer_words() {
         let words = record(info, vec![("s", vec![str_new("hi")]), ("n", vec![7])]);
         assert_eq!(words.len(), 2);
         assert_eq!(words[0], 7);
-        let owned = Owned::new(words, info.layout().clone());
+        let owned = Owned::new(words, info);
         // SAFETY: the record owns the string word, which is live until `owned` is dropped.
         assert_eq!(unsafe { str_get(owned.words()[1]) }, "hi");
     }
@@ -76,7 +76,7 @@ fn small_tuple_is_its_items_in_order_and_a_wide_one_is_boxed() {
         let info = type_info(&wide);
         let words = tuple(info, (1..=5).map(|n| vec![n]).collect());
         assert_eq!(words.len(), 1);
-        let owned = Owned::new(words, info.layout().clone());
+        let owned = Owned::new(words, info);
         // SAFETY: the boxed tuple is live until `owned` is dropped.
         assert_eq!(unsafe { boxed_words(owned.words()[0]) }, &[1, 2, 3, 4, 5]);
     }
@@ -98,7 +98,7 @@ fn wide_record_is_one_boxed_pointer() {
             vec![("e", vec![5]), ("d", vec![4]), ("c", vec![3]), ("b", vec![2]), ("a", vec![1])],
         );
         assert_eq!(words.len(), 1);
-        let owned = Owned::new(words, info.layout().clone());
+        let owned = Owned::new(words, info);
         // SAFETY: the boxed object is live until `owned` is dropped.
         assert_eq!(unsafe { boxed_words(owned.words()[0]) }, &[1, 2, 3, 4, 5]);
     }
@@ -143,7 +143,7 @@ fn variant_with_payload_is_a_pointer_to_its_tag_and_payload() {
         let info = type_info(&payload_enum());
         let words = variant(info, 1, vec![(Ty::Str, vec![true])], &[str_new("hi")]);
         assert_eq!(words.len(), 1);
-        let owned = Owned::new(words, info.layout().clone());
+        let owned = Owned::new(words, info);
         // SAFETY: the variant object is live until `owned` is dropped.
         let (tag, payload) = unsafe { (variant_tag(owned.words()[0]), variant_payload(owned.words()[0])) };
         assert_eq!(tag, 1);
@@ -161,7 +161,7 @@ fn fieldless_variant_of_an_enum_with_payload_is_still_a_pointer() {
         let info = type_info(&payload_enum());
         let words = variant(info, 0, Vec::new(), &[]);
         assert_eq!(words.len(), 1);
-        let owned = Owned::new(words, info.layout().clone());
+        let owned = Owned::new(words, info);
         // SAFETY: the variant object is live until `owned` is dropped.
         assert_eq!(unsafe { variant_tag(owned.words()[0]) }, 0);
     }

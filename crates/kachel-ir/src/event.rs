@@ -876,7 +876,7 @@ impl<'a> Runtime<'a> {
                 let array = Ty::Array(Box::new(Ty::Str));
                 let owned = Owned::new(
                     vec![array_new(Ty::Str, vec![true], items.len(), items)],
-                    type_info(&array).layout().clone(),
+                    type_info(&array),
                 );
                 let value = rt_conv::value_of(&owned, &array, self.program);
                 let cell = *cell;

@@ -246,3 +246,17 @@ fn a_builtin_round_trips_as_a_function_value() {
     check(Value::Builtin(Builtin::Print), Ty::Fn(vec![], Box::new(Ty::Unit)));
     check(Value::Builtin(Builtin::Sort), Ty::Fn(vec![], Box::new(Ty::Unit)));
 }
+
+#[test]
+fn a_signal_handle_is_one_unboxed_word_and_round_trips() {
+    // M3-07: a signal handle is one scalar word (ADR 0036, "Signals and UI"); the id keeps its generation.
+    let id = crate::signal::NodeId::from_word((7u64 << 32) | 3);
+    let value = Value::Signal(id);
+    let prog = program();
+    let owned = to_rt(&value, &Ty::Signal, &prog).expect("a signal converts");
+    assert_eq!(owned.words(), &[(7u64 << 32) | 3]);
+    assert_eq!(owned.layout(), &Layout::from_ptrs(vec![false]));
+    assert_eq!(from_rt(&owned, &Ty::Signal, &prog).expect("the word reads back"), value);
+    assert_eq!(super::infer(&value, &prog).expect("a signal has a type"), Ty::Signal);
+    check(value, Ty::Signal);
+}
