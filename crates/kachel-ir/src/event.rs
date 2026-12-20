@@ -267,8 +267,8 @@ impl Sched {
         }
     }
 
-    /// The value of a niri source now (ADR 0027).
-    pub(crate) fn niri_value(&mut self, program: &Program, op: NiriOp) -> Value {
+    /// The words of a niri source now (ADR 0027, ADR 0036 "Services (M3-06)").
+    pub(crate) fn niri_value(&mut self, program: &Program, op: NiriOp) -> Owned {
         self.niri_start();
         self.niri.value(program, op)
     }

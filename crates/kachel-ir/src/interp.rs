@@ -1647,7 +1647,9 @@ impl<'a> Machine<'a> {
     /// The value of a niri source now, from the service (ADR 0027).
     fn niri_value(&mut self, op: NiriOp) -> Value {
         let program = self.program;
-        self.sched.borrow_mut().niri_value(program, op)
+        let owned = self.sched.borrow_mut().niri_value(program, op);
+        // M3-07: a source's cell holds the interpreter's value, so the words are converted where they enter the cell.
+        crate::rt_conv::value_of(&owned, &crate::niri::source_ty(program, op), program)
     }
 
     /// A read of a niri source (ADR 0027): the cell of the source that the owner opened, which is opened now if it is not
@@ -1781,6 +1783,7 @@ impl<'a> Machine<'a> {
                 let Some(record) = self.sched.borrow().niri.output_record(&name) else {
                     continue;
                 };
+                let record = crate::rt_conv::value_of(&record, &crate::niri::output_ty(), self.program);
                 // The name is known before the callback runs, so that a call that reenters the check does not call it again.
                 self.sched.borrow_mut().surfaces.watchers[index].known.push(name.clone());
                 let saved = self.sched.borrow_mut().surfaces.group.replace(name.clone());

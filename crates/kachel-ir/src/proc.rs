@@ -295,22 +295,12 @@ pub fn output_ty() -> Ty {
 
 /// The type `Result[Output, string]` of a finished process, with the global id of the prelude's `Result`.
 pub fn result_ty(program: &Program) -> Ty {
-    Ty::Enum { id: prelude_id(program, "Result"), name: "Result".to_string(), args: vec![output_ty(), Ty::Str] }
+    Ty::Enum { id: crate::json::prelude_id(program, "Result"), name: "Result".to_string(), args: vec![output_ty(), Ty::Str] }
 }
 
 /// The type `Async[Result[Output, string]]` of a one-shot run, with the global id of the prelude's `Async`.
 pub fn async_ty(program: &Program) -> Ty {
-    Ty::Enum { id: prelude_id(program, "Async"), name: "Async".to_string(), args: vec![result_ty(program)] }
-}
-
-/// The global id of a prelude enum.
-fn prelude_id(program: &Program, name: &str) -> usize {
-    let index = program
-        .enums
-        .iter()
-        .position(|d| d.prelude && d.name == name)
-        .expect("the prelude declares Result and Async");
-    program.enums[index].id
+    Ty::Enum { id: crate::json::prelude_id(program, "Async"), name: "Async".to_string(), args: vec![result_ty(program)] }
 }
 
 /// The words of `Pending` of the `Async` type: the value of a `proc.run` source before its process ends.

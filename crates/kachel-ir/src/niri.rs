@@ -7,16 +7,17 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
-use std::rc::Rc;
 
+use kachel_rt::{array_new, str_new, type_info, Owned};
+use kachel_sema::Ty;
 use kachel_std::NiriOp;
 use niri_ipc::state::{EventStreamState, EventStreamStatePart};
 use niri_ipc::{Action, Event, Output, Window, Workspace, WorkspaceReferenceArg};
 
 use crate::event::Sched;
-use crate::json::prelude_variant;
+use crate::json::prelude_id;
 use crate::niri_socket::SocketBackend;
-use crate::{Program, Value};
+use crate::Program;
 
 /// The fake file of `--fake niri=FILE` (ADR 0027): niri's own JSON shapes. `outputs` is by name, as niri's `Outputs` reply.
 #[derive(Debug, serde::Deserialize)]
@@ -206,31 +207,36 @@ impl Niri {
         Some((f64::from(logical.width), f64::from(logical.height), logical.scale))
     }
 
-    /// The `Output` record of the output `name`, as `kachel/niri` gives it, if it is listed.
-    pub(crate) fn output_record(&self, name: &str) -> Option<Value> {
-        output_value(name, self.outputs.get(name)?)
+    /// The `Output` record of the output `name`, as `kachel/niri` gives it (of `output_ty`), if it is listed.
+    pub(crate) fn output_record(&self, name: &str) -> Option<Owned> {
+        let words = output_words(name, self.outputs.get(name)?)?;
+        Some(Owned::new(words, type_info(&output_ty()).layout().clone()))
     }
 
-    /// The value of a source now (SPEC 9.2): the list of records, or the focused window as an `Option`.
-    pub fn value(&mut self, program: &Program, op: NiriOp) -> Value {
-        match op {
-            NiriOp::Outputs => list(self.outputs.iter().filter_map(|(name, o)| output_value(name, o))),
+    /// The words of a source now (SPEC 9.2), of the type `source_ty`: the list of records, or the focused window as an
+    /// `Option`.
+    pub fn value(&mut self, program: &Program, op: NiriOp) -> Owned {
+        let words = match op {
+            NiriOp::Outputs => {
+                list_words(&output_ty(), self.outputs.iter().filter_map(|(name, o)| output_words(name, o)).collect())
+            }
             NiriOp::Workspaces => {
                 let mut all: Vec<&Workspace> = self.state.workspaces.workspaces.values().collect();
                 all.sort_by_key(|w| (w.output.clone(), w.idx, w.id));
-                list(all.into_iter().map(|w| workspace_value(program, w)))
+                list_words(&workspace_ty(program), all.into_iter().map(|w| workspace_words(program, w)).collect())
             }
             NiriOp::Windows => {
                 let mut all: Vec<&Window> = self.state.windows.windows.values().collect();
                 all.sort_by_key(|w| w.id);
-                list(all.into_iter().map(|w| window_value(program, w)))
+                list_words(&window_ty(program), all.into_iter().map(|w| window_words(program, w)).collect())
             }
             NiriOp::FocusedWindow => {
                 let focused = self.state.windows.windows.values().find(|w| w.is_focused);
-                option(program, focused.map(|w| window_value(program, w)))
+                option_words(program, &window_ty(program), focused.map(|w| window_words(program, w)))
             }
             NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
-        }
+        };
+        Owned::new(words, type_info(&source_ty(program, op)).layout().clone())
     }
 
     /// Applies an event of the stream to the state. Returns false for an event the state cannot take: niri's state panics
@@ -260,76 +266,152 @@ impl Niri {
     }
 }
 
-/// A list value of the records or values given.
-fn list(items: impl Iterator<Item = Value>) -> Value {
-    Value::Array(Rc::new(items.collect()))
+// The runtime types of the niri values (ADR 0036, "Services (M3-06)"). A record's fields are in label order, as the
+// checker sorts them; an `Option` is the prelude's.
+
+/// The type of an output record of `kachel/niri` (`Output`).
+pub(crate) fn output_ty() -> Ty {
+    record_ty(&[
+        ("height", Ty::Int),
+        ("make", Ty::Str),
+        ("model", Ty::Str),
+        ("name", Ty::Str),
+        ("scale", Ty::Float),
+        ("width", Ty::Int),
+        ("x", Ty::Int),
+        ("y", Ty::Int),
+    ])
 }
 
-/// A record value: its fields are sorted by label, as the interpreter keeps them.
-fn record(fields: Vec<(&str, Value)>) -> Value {
-    let mut fields: Vec<(Rc<str>, Value)> = fields.into_iter().map(|(k, v)| (k.into(), v)).collect();
-    fields.sort_by(|a, b| a.0.cmp(&b.0));
-    Value::Record(Rc::new(fields))
+/// The type of a workspace record of `kachel/niri` (`Workspace`).
+pub(crate) fn workspace_ty(program: &Program) -> Ty {
+    record_ty(&[
+        ("active_window_id", option_ty(program, &Ty::Int)),
+        ("id", Ty::Int),
+        ("idx", Ty::Int),
+        ("is_active", Ty::Bool),
+        ("is_focused", Ty::Bool),
+        ("is_urgent", Ty::Bool),
+        ("name", option_ty(program, &Ty::Str)),
+        ("output", option_ty(program, &Ty::Str)),
+    ])
 }
 
-fn text(s: &str) -> Value {
-    Value::Str(s.into())
+/// The type of a window record of `kachel/niri` (`Window`).
+pub(crate) fn window_ty(program: &Program) -> Ty {
+    record_ty(&[
+        ("app_id", option_ty(program, &Ty::Str)),
+        ("id", Ty::Int),
+        ("is_floating", Ty::Bool),
+        ("is_focused", Ty::Bool),
+        ("is_urgent", Ty::Bool),
+        ("pid", option_ty(program, &Ty::Int)),
+        ("title", option_ty(program, &Ty::Str)),
+        ("workspace_id", option_ty(program, &Ty::Int)),
+    ])
 }
 
-fn int(n: impl TryInto<i64>) -> Value {
-    Value::Int(n.try_into().unwrap_or(i64::MAX))
-}
-
-/// An `Option` of the prelude: `Some(value)` or `None`.
-fn option(program: &Program, value: Option<Value>) -> Value {
-    let (enum_id, tag) = match value {
-        Some(_) => prelude_variant(program, "Option", "Some"),
-        None => prelude_variant(program, "Option", "None"),
-    };
-    Value::Variant {
-        enum_id,
-        tag,
-        payload: value.into_iter().collect::<Vec<_>>().into(),
+/// The type of a source of `kachel/niri` (`outputs`, `workspaces`, `windows`, `focused_window`).
+pub(crate) fn source_ty(program: &Program, op: NiriOp) -> Ty {
+    match op {
+        NiriOp::Outputs => Ty::Array(Box::new(output_ty())),
+        NiriOp::Workspaces => Ty::Array(Box::new(workspace_ty(program))),
+        NiriOp::Windows => Ty::Array(Box::new(window_ty(program))),
+        NiriOp::FocusedWindow => option_ty(program, &window_ty(program)),
+        NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
     }
 }
 
+fn record_ty(fields: &[(&str, Ty)]) -> Ty {
+    Ty::Record(fields.iter().map(|(label, ty)| (label.to_string(), ty.clone())).collect(), None)
+}
+
+fn option_ty(program: &Program, item: &Ty) -> Ty {
+    Ty::Enum { id: prelude_id(program, "Option"), name: "Option".to_string(), args: vec![item.clone()] }
+}
+
+/// The words of a record of `ty` from its fields, by label.
+fn record_of(ty: &Ty, fields: Vec<(&str, Vec<u64>)>) -> Vec<u64> {
+    kachel_rt::build::record(type_info(ty), fields)
+}
+
+/// The words of `Some(value)` or `None` of `Option[item]`.
+fn option_words(program: &Program, item: &Ty, value: Option<Vec<u64>>) -> Vec<u64> {
+    let info = type_info(&option_ty(program, item));
+    match value {
+        Some(words) => {
+            let part = (item.clone(), type_info(item).layout().ptrs().to_vec());
+            kachel_rt::build::variant(info, kachel_rt::build::tag_of(info, "Some"), vec![part], &words)
+        }
+        None => kachel_rt::build::variant(info, kachel_rt::build::tag_of(info, "None"), Vec::new(), &[]),
+    }
+}
+
+/// The words of a list of `item`: one array object.
+fn list_words(item: &Ty, items: Vec<Vec<u64>>) -> Vec<u64> {
+    let len = items.len();
+    let words: Vec<u64> = items.into_iter().flatten().collect();
+    vec![array_new(item.clone(), type_info(item).layout().ptrs().to_vec(), len, words)]
+}
+
+fn str_word(s: &str) -> Vec<u64> {
+    vec![str_new(s)]
+}
+
+fn int_word(n: impl TryInto<i64>) -> Vec<u64> {
+    vec![n.try_into().unwrap_or(i64::MAX) as u64]
+}
+
+fn bool_word(b: bool) -> Vec<u64> {
+    vec![u64::from(b)]
+}
+
 /// An output of the logical layout (`Output` of `kachel/niri`). An output without a logical size is not listed.
-fn output_value(name: &str, output: &Output) -> Option<Value> {
+fn output_words(name: &str, output: &Output) -> Option<Vec<u64>> {
     let logical = output.logical?;
-    Some(record(vec![
-        ("name", text(name)),
-        ("make", text(&output.make)),
-        ("model", text(&output.model)),
-        ("x", int(logical.x)),
-        ("y", int(logical.y)),
-        ("width", int(logical.width)),
-        ("height", int(logical.height)),
-        ("scale", Value::Float(logical.scale)),
-    ]))
+    Some(record_of(
+        &output_ty(),
+        vec![
+            ("name", str_word(name)),
+            ("make", str_word(&output.make)),
+            ("model", str_word(&output.model)),
+            ("x", int_word(logical.x)),
+            ("y", int_word(logical.y)),
+            ("width", int_word(logical.width)),
+            ("height", int_word(logical.height)),
+            ("scale", vec![logical.scale.to_bits()]),
+        ],
+    ))
 }
 
-fn workspace_value(program: &Program, w: &Workspace) -> Value {
-    record(vec![
-        ("id", int(w.id)),
-        ("idx", int(w.idx)),
-        ("name", option(program, w.name.as_deref().map(text))),
-        ("output", option(program, w.output.as_deref().map(text))),
-        ("is_active", Value::Bool(w.is_active)),
-        ("is_focused", Value::Bool(w.is_focused)),
-        ("is_urgent", Value::Bool(w.is_urgent)),
-        ("active_window_id", option(program, w.active_window_id.map(int))),
-    ])
+fn workspace_words(program: &Program, w: &Workspace) -> Vec<u64> {
+    record_of(
+        &workspace_ty(program),
+        vec![
+            ("id", int_word(w.id)),
+            ("idx", int_word(w.idx)),
+            ("name", option_words(program, &Ty::Str, w.name.as_deref().map(str_word))),
+            ("output", option_words(program, &Ty::Str, w.output.as_deref().map(str_word))),
+            ("is_active", bool_word(w.is_active)),
+            ("is_focused", bool_word(w.is_focused)),
+            ("is_urgent", bool_word(w.is_urgent)),
+            ("active_window_id", option_words(program, &Ty::Int, w.active_window_id.map(int_word))),
+        ],
+    )
 }
 
-fn window_value(program: &Program, w: &Window) -> Value {
-    record(vec![
-        ("id", int(w.id)),
-        ("title", option(program, w.title.as_deref().map(text))),
-        ("app_id", option(program, w.app_id.as_deref().map(text))),
-        ("pid", option(program, w.pid.map(int))),
-        ("workspace_id", option(program, w.workspace_id.map(int))),
-        ("is_focused", Value::Bool(w.is_focused)),
-        ("is_floating", Value::Bool(w.is_floating)),
-        ("is_urgent", Value::Bool(w.is_urgent)),
-    ])
+fn window_words(program: &Program, w: &Window) -> Vec<u64> {
+    record_of(
+        &window_ty(program),
+        vec![
+            ("id", int_word(w.id)),
+            ("title", option_words(program, &Ty::Str, w.title.as_deref().map(str_word))),
+            ("app_id", option_words(program, &Ty::Str, w.app_id.as_deref().map(str_word))),
+            ("pid", option_words(program, &Ty::Int, w.pid.map(int_word))),
+            ("workspace_id", option_words(program, &Ty::Int, w.workspace_id.map(int_word))),
+            ("is_focused", bool_word(w.is_focused)),
+            ("is_floating", bool_word(w.is_floating)),
+            ("is_urgent", bool_word(w.is_urgent)),
+        ],
+    )
 }

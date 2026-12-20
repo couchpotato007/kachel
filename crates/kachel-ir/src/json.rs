@@ -87,6 +87,16 @@ pub fn decode_value(program: &Program, schema: &JsonSchema, text: &str) -> Resul
     Ok(to_value(program, &owned, &decoder.ty_of(&schema.root)))
 }
 
+/// The global id of a prelude enum, the id a `Ty::Enum` of it carries (`Option`, `Result`, `Async`).
+pub(crate) fn prelude_id(program: &Program, name: &str) -> usize {
+    let index = program
+        .enums
+        .iter()
+        .position(|d| d.prelude && d.name == name)
+        .unwrap_or_else(|| panic!("the prelude declares {name}"));
+    program.enums[index].id
+}
+
 /// The enum index and the tag of a variant of a prelude enum.
 pub(crate) fn prelude_variant(program: &Program, enum_name: &str, variant: &str) -> (usize, usize) {
     let id = program
