@@ -32,6 +32,23 @@ pub enum Style
   Gap(Size)
   Bg(Color)
   Fg(Color)
+  JustifyStart
+  JustifyCenter
+  JustifyEnd
+  JustifyBetween
+  ItemsStart
+  ItemsCenter
+  ItemsEnd
+  Grow
+  Grow0
+  Shrink
+  Shrink0
+  W(Size)
+  H(Size)
+  MinW(Size)
+  MinH(Size)
+  MaxW(Size)
+  MaxH(Size)
 end
 
 -- The step of the scale, checked by the native (E0514 for a negative step).
@@ -198,6 +215,99 @@ end
 --- The text color of the element and of its text children.
 pub fn fg(c: Color): Style
   Fg(c)
+end
+
+--- Children packed at the start of the main axis of a `Row`, `Column` or `Box`.
+pub let justify_start: Style = JustifyStart
+
+--- Children centered on the main axis.
+pub let justify_center: Style = JustifyCenter
+
+--- Children packed at the end of the main axis.
+pub let justify_end: Style = JustifyEnd
+
+--- The first child at the start, the last at the end, the rest spread evenly between them.
+pub let justify_between: Style = JustifyBetween
+
+--- Children at the start of the cross axis (top of a `Row`, left of a `Column`).
+pub let items_start: Style = ItemsStart
+
+--- Children centered on the cross axis.
+pub let items_center: Style = ItemsCenter
+
+--- Children at the end of the cross axis.
+pub let items_end: Style = ItemsEnd
+
+--- The child takes the free space of its container on the main axis (flex-grow 1). A `Box` with `grow` is a spacer.
+pub let grow: Style = Grow
+
+--- The child does not take free space on the main axis (flex-grow 0).
+pub let grow_0: Style = Grow0
+
+--- The child shrinks when its container is too small (flex-shrink 1).
+pub let shrink: Style = Shrink
+
+--- The child keeps its size when its container is too small (flex-shrink 0).
+pub let shrink_0: Style = Shrink0
+
+--- The width of the element: a step of the 4px scale, or a free length with `w_px`.
+pub fn w(n: int): Style
+  W(Steps(step(n)))
+end
+
+--- The same as `w`, with a free length instead of steps.
+pub fn w_px(l: Length): Style
+  W(Pixels(l))
+end
+
+--- The height of the element: a step of the 4px scale, or a free length with `h_px`.
+pub fn h(n: int): Style
+  H(Steps(step(n)))
+end
+
+--- The same as `h`, with a free length instead of steps.
+pub fn h_px(l: Length): Style
+  H(Pixels(l))
+end
+
+--- The minimum width of the element: a step of the 4px scale, or a free length with `min_w_px`.
+pub fn min_w(n: int): Style
+  MinW(Steps(step(n)))
+end
+
+--- The same as `min_w`, with a free length instead of steps.
+pub fn min_w_px(l: Length): Style
+  MinW(Pixels(l))
+end
+
+--- The minimum height of the element: a step of the 4px scale, or a free length with `min_h_px`.
+pub fn min_h(n: int): Style
+  MinH(Steps(step(n)))
+end
+
+--- The same as `min_h`, with a free length instead of steps.
+pub fn min_h_px(l: Length): Style
+  MinH(Pixels(l))
+end
+
+--- The maximum width of the element: a step of the 4px scale, or a free length with `max_w_px`.
+pub fn max_w(n: int): Style
+  MaxW(Steps(step(n)))
+end
+
+--- The same as `max_w`, with a free length instead of steps.
+pub fn max_w_px(l: Length): Style
+  MaxW(Pixels(l))
+end
+
+--- The maximum height of the element: a step of the 4px scale, or a free length with `max_h_px`.
+pub fn max_h(n: int): Style
+  MaxH(Steps(step(n)))
+end
+
+--- The same as `max_h`, with a free length instead of steps.
+pub fn max_h_px(l: Length): Style
+  MaxH(Pixels(l))
 end
 
 -- The palette: Tailwind CSS v3.4.17 colors (hex values from its `colors.js`). Generated, see the M4-04 notes.

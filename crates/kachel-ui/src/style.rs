@@ -10,8 +10,12 @@ use crate::{Kind, Node};
 /// What the payload of a utility is: a spacing `Size` (a step or a free length), or a `Color`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Payload {
+    /// A spacing `Size` or a sizing `Size` (a step or a free length).
     Size,
+    /// A `Color`.
     Color,
+    /// No payload: the utility is a constant of the package (`s.grow`, `s.justify_between`).
+    None,
 }
 
 /// One utility of `kachel/style`: its variant of `Style`, the name of its function (the written name) and its payload.
@@ -43,14 +47,33 @@ pub const UTILITIES: &[Spec] = &[
     Spec { variant: "Gap", written: "gap", payload: Payload::Size },
     Spec { variant: "Bg", written: "bg", payload: Payload::Color },
     Spec { variant: "Fg", written: "fg", payload: Payload::Color },
+    Spec { variant: "JustifyStart", written: "justify_start", payload: Payload::None },
+    Spec { variant: "JustifyCenter", written: "justify_center", payload: Payload::None },
+    Spec { variant: "JustifyEnd", written: "justify_end", payload: Payload::None },
+    Spec { variant: "JustifyBetween", written: "justify_between", payload: Payload::None },
+    Spec { variant: "ItemsStart", written: "items_start", payload: Payload::None },
+    Spec { variant: "ItemsCenter", written: "items_center", payload: Payload::None },
+    Spec { variant: "ItemsEnd", written: "items_end", payload: Payload::None },
+    Spec { variant: "Grow", written: "grow", payload: Payload::None },
+    Spec { variant: "Grow0", written: "grow_0", payload: Payload::None },
+    Spec { variant: "Shrink", written: "shrink", payload: Payload::None },
+    Spec { variant: "Shrink0", written: "shrink_0", payload: Payload::None },
+    Spec { variant: "W", written: "w", payload: Payload::Size },
+    Spec { variant: "H", written: "h", payload: Payload::Size },
+    Spec { variant: "MinW", written: "min_w", payload: Payload::Size },
+    Spec { variant: "MinH", written: "min_h", payload: Payload::Size },
+    Spec { variant: "MaxW", written: "max_w", payload: Payload::Size },
+    Spec { variant: "MaxH", written: "max_h", payload: Payload::Size },
 ];
 
-/// The value of a utility: a step of the 4px scale, a free length in logical pixels, or a color.
+/// The value of a utility: a step of the 4px scale, a free length in logical pixels, a color, or nothing (a constant
+/// utility such as `grow`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Value {
     Steps(i64),
     Pixels(f32),
     Color([u8; 4]),
+    Unit,
 }
 
 /// A utility of an element's list, read from its value.
@@ -91,23 +114,44 @@ pub struct Folded {
 }
 
 // The fields a utility writes, as bits: the padding sides (top, right, bottom, left), the margin sides in the same order
-// shifted by four, then the gap, the background and the color.
-const SIDE_TOP: u16 = 1;
-const SIDE_RIGHT: u16 = 2;
-const SIDE_BOTTOM: u16 = 4;
-const SIDE_LEFT: u16 = 8;
-const MARGIN_SHIFT: u16 = 4;
-const GAP: u16 = 1 << 8;
-const BACKGROUND: u16 = 1 << 9;
-const COLOR: u16 = 1 << 10;
+// shifted by four, then the gap, the background, the color, the main-axis and cross-axis alignment, the grow and shrink
+// factors, and the width, height and their minimum and maximum.
+const SIDE_TOP: u32 = 1;
+const SIDE_RIGHT: u32 = 2;
+const SIDE_BOTTOM: u32 = 4;
+const SIDE_LEFT: u32 = 8;
+const MARGIN_SHIFT: u32 = 4;
+const GAP: u32 = 1 << 8;
+const BACKGROUND: u32 = 1 << 9;
+const COLOR: u32 = 1 << 10;
+const JUSTIFY: u32 = 1 << 11;
+const ITEMS: u32 = 1 << 12;
+const GROW: u32 = 1 << 13;
+const SHRINK: u32 = 1 << 14;
+const WIDTH: u32 = 1 << 15;
+const HEIGHT: u32 = 1 << 16;
+const MIN_WIDTH: u32 = 1 << 17;
+const MIN_HEIGHT: u32 = 1 << 18;
+const MAX_WIDTH: u32 = 1 << 19;
+const MAX_HEIGHT: u32 = 1 << 20;
 
 /// The fields a utility writes, by its written name: `p` all sides, `px` left and right, `pt` the top, and likewise for
-/// the margin `m*`; `gap`, `bg` and `fg`.
-fn writes(written: &str) -> u16 {
+/// the margin `m*`; `gap`, `bg` and `fg`; the alignments, grow and shrink; the sizes.
+fn writes(written: &str) -> u32 {
     match written {
         "gap" => GAP,
         "bg" => BACKGROUND,
         "fg" => COLOR,
+        "justify_start" | "justify_center" | "justify_end" | "justify_between" => JUSTIFY,
+        "items_start" | "items_center" | "items_end" => ITEMS,
+        "grow" | "grow_0" => GROW,
+        "shrink" | "shrink_0" => SHRINK,
+        "w" => WIDTH,
+        "h" => HEIGHT,
+        "min_w" => MIN_WIDTH,
+        "min_h" => MIN_HEIGHT,
+        "max_w" => MAX_WIDTH,
+        "max_h" => MAX_HEIGHT,
         _ => {
             let (shift, sides) = match written.as_bytes().first() {
                 Some(b'p') => (0, &written[1..]),
@@ -136,22 +180,23 @@ impl Applied {
             Value::Steps(n) => format!("{}({n})", self.spec.written),
             Value::Pixels(x) => format!("{}_px({x}px)", self.spec.written),
             Value::Color([r, g, b, a]) => format!("{}(#{r:02x}{g:02x}{b:02x}{a:02x})", self.spec.written),
+            Value::Unit => self.spec.written.to_string(),
         }
     }
 
-    /// The amount of a spacing utility in logical pixels: a step is 4px.
+    /// The amount of a spacing or size utility in logical pixels: a step is 4px.
     fn amount(&self) -> f32 {
         match self.value {
             Value::Steps(n) => n as f32 * 4.0,
             Value::Pixels(x) => x,
-            Value::Color(_) => unreachable!("a color utility has no amount"),
+            Value::Color(_) | Value::Unit => unreachable!("a color or constant utility has no amount"),
         }
     }
 }
 
 /// Folds the utilities in order into `start` (later wins), and marks each entry that a later one fully overrides.
 pub fn fold(start: Computed, applied: &[Applied]) -> Folded {
-    let masks: Vec<u16> = applied.iter().map(|a| writes(a.spec.written)).collect();
+    let masks: Vec<u32> = applied.iter().map(|a| writes(a.spec.written)).collect();
     let mut computed = start;
     for a in applied {
         apply(&mut computed, a);
@@ -179,6 +224,8 @@ fn apply(c: &mut Computed, a: &Applied) {
                 c.color = color;
             }
         }
+        // The constant utilities and the sizes write their own fields (M4-05, step 2).
+        Value::Unit => {}
         _ => {
             let amount = a.amount();
             if mask & GAP != 0 {
@@ -204,8 +251,12 @@ pub fn applied_of(list: &Owned) -> Vec<Applied> {
 
 fn applied_one(value: &Owned) -> Option<Applied> {
     let spec = *UTILITIES.get(value.tag() as usize)?;
+    if spec.payload == Payload::None {
+        return Some(Applied { spec, value: Value::Unit });
+    }
     let arg = value.payload().into_iter().next()?;
     let value = match spec.payload {
+        Payload::None => unreachable!("handled above"),
         Payload::Size => {
             let size = arg.payload().into_iter().next()?;
             match arg.tag() {
@@ -288,8 +339,8 @@ mod tests {
             .collect();
         let functions = text
             .lines()
-            .filter_map(|l| l.strip_prefix("pub fn "))
-            .filter_map(|rest| rest.split('(').next())
+            .filter_map(|l| l.strip_prefix("pub fn ").or_else(|| l.strip_prefix("pub let ")))
+            .filter_map(|rest| rest.split(['(', ':']).next())
             .map(str::to_string)
             .collect();
         (variants, functions)
