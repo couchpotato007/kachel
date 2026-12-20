@@ -99,3 +99,30 @@ fn with_field_releases_the_string_it_replaces_in_an_unboxed_record() {
     }
     assert_eq!(live_objects(), start);
 }
+
+#[test]
+fn payload_reads_the_parts_of_a_variant_and_is_empty_for_a_fieldless_one() {
+    use crate::build::variant;
+    use crate::typeinfo::{install_enums, EnumDecl};
+    install_enums(&[EnumDecl { id: 7, variants: vec![("None".to_string(), 0), ("Pair".to_string(), 2)] }]);
+    let ty = Ty::Enum { id: 7, name: "Pair".to_string(), args: Vec::new() };
+    let info = type_info(&ty);
+    let start = live_objects();
+    {
+        let pair = Owned::new(
+            variant(info, 1, vec![(Ty::Int, vec![false]), (Ty::Str, vec![true])], &[7, str_new("hi")]),
+            info,
+        );
+        assert_eq!(pair.tag(), 1);
+        let parts = pair.payload();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].words(), &[7]);
+        assert_eq!(parts[0].info().ty(), &Ty::Int);
+        // SAFETY: the part's string is kept alive by `parts`, which `pair` also keeps alive.
+        assert_eq!(unsafe { str_get(parts[1].words()[0]) }, "hi");
+        let none = Owned::new(variant(info, 0, Vec::new(), &[]), info);
+        assert_eq!(none.tag(), 0);
+        assert!(none.payload().is_empty());
+    }
+    assert_eq!(live_objects(), start, "the parts and the variant release their strings");
+}

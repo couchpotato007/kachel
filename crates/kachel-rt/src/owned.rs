@@ -3,7 +3,9 @@
 use kachel_sema::Ty;
 
 use crate::build;
-use crate::heap::{array_len, array_words, boxed_set, boxed_words, is_unique, release, retain, variant_tag};
+use crate::heap::{
+    array_len, array_words, boxed_set, boxed_words, descriptor_of, is_unique, release, retain, variant_payload, variant_tag,
+};
 use crate::typeinfo::{type_info, Installed, TypeInfo};
 use crate::value_ops;
 use crate::Layout;
@@ -127,6 +129,29 @@ impl Owned {
         // SAFETY: `p` is the live array object that `self` keeps alive, and its buffer holds `len` elements of `w` words.
         let (len, all) = unsafe { (array_len(p), array_words(p)) };
         (0..len).map(|i| share(&all[i * w..(i + 1) * w], info)).collect()
+    }
+
+    /// The payload of an enum value, each part owning its own references: the parts of its variant object, read from
+    /// the object's description. A fieldless variant, or an enum without payloads, has none.
+    pub fn payload(&self) -> Vec<Owned> {
+        if !self.layout().ptrs()[0] {
+            return Vec::new();
+        }
+        let p = self.words[0];
+        // SAFETY: a pointer word of an enum value is a live variant object that `self` keeps alive, and its description
+        // and payload words live as long as it does.
+        let (parts, words) = unsafe { (descriptor_of(p).parts(), variant_payload(p)) };
+        let mut pos = 0;
+        parts
+            .iter()
+            .map(|ty| {
+                let info = type_info(ty);
+                let n = info.layout().words();
+                let part = share(&words[pos..pos + n], info);
+                pos += n;
+                part
+            })
+            .collect()
     }
 
     /// The tag of an enum value: its word, or the tag of its variant object when the enum has a payload somewhere.
