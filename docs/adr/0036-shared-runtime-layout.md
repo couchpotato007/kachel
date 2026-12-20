@@ -160,8 +160,8 @@ stay for M3-07. Binding decisions from `0056-service-decisions.md`, with the dev
   `kachel_rt::natives::re`. `RegexObj` is gone. `Compile` returns `Result[Regex, string]` built with `tag_of`.
 - **Encode.** `json.encode` is `kachel_rt::natives::json`: it walks the words with the type. The payload types of a
   variant come from its object's descriptor (enums have none of their own). Records skip `None` fields; `Option` is
-  recognised by its name `Option` (deviation: `Ty` does not carry the prelude flag; a user enum of that name would be
-  encoded as an option, which sema should reject. Not checked here).
+  recognised by its id: `rt_conv::install` marks the prelude's `Option` with `install_option`, so a user enum of the
+  same name is encoded as an ordinary enum.
 - **Decode.** The decoder stays in kachel-ir, since it needs the schema. It builds the words of `Result[T, string]`
   from the shapes (`ty_of`, with labels sorted as the checker sorts them) and the builders. The interpreter converts
   the words at the call. A generic enum's `Ty` has no arguments here: its layout depends on its id only.

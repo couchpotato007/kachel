@@ -9,7 +9,7 @@ use serde_json::{Map, Number, Value as Json};
 use crate::heap::{array_len, array_words, boxed_words, descriptor_of, map_entries, str_get, str_new, variant_payload, variant_tag};
 use crate::layout::Layout;
 use crate::natives::put_words;
-use crate::typeinfo::{enum_variants, type_info, Installed, TypeInfo};
+use crate::typeinfo::{enum_variants, is_option, type_info, Installed, TypeInfo};
 use crate::{NativeFn, RtCtx, OK};
 
 /// The native of a `std/json` operation. `decode` is lowered with the type its call expects and is not a native.
@@ -77,13 +77,13 @@ pub fn to_json(ty: &Ty, words: &[u64]) -> Json {
             }
             Json::Object(map)
         }
-        Ty::Enum { name, .. } => enum_json(ty, name, words),
+        Ty::Enum { .. } => enum_json(ty, words),
         other => panic!("internal error: {other:?} has no JSON encoding"),
     }
 }
 
 /// `Option` is `null` or its item; other enums are a variant name, or the name with the payload.
-fn enum_json(ty: &Ty, name: &str, words: &[u64]) -> Json {
+fn enum_json(ty: &Ty, words: &[u64]) -> Json {
     let Ty::Enum { id, .. } = ty else { unreachable!("enum_json is given an enum") };
     let variants = enum_variants(*id).expect("the enum of a value is installed");
     let (tag, parts): (usize, Vec<(&Ty, &[u64])>) = if type_info(ty).layout().ptrs() == [true] {
@@ -93,7 +93,7 @@ fn enum_json(ty: &Ty, name: &str, words: &[u64]) -> Json {
     } else {
         (words[0] as usize, Vec::new())
     };
-    if name == "Option" {
+    if is_option(*id) {
         return match parts.first() {
             Some((item, words)) => to_json(item, words),
             None => Json::Null,
@@ -116,7 +116,7 @@ fn tagged(name: String, payload: Json) -> Json {
 /// Whether the words are a `None` of an `Option` type: an absent record field when it is encoded.
 fn is_none(ty: &Ty, words: &[u64]) -> bool {
     match unalias(ty) {
-        Ty::Enum { name, .. } if name == "Option" && type_info(ty).layout().ptrs() == [true] => {
+        Ty::Enum { id, .. } if is_option(*id) && type_info(ty).layout().ptrs() == [true] => {
             // SAFETY: the word of an option with a payload type is a live variant object.
             unsafe { variant_payload(words[0]) }.is_empty()
         }

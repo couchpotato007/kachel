@@ -37,6 +37,8 @@ pub struct EnumDecl {
 #[derive(Default)]
 struct Table {
     enums: HashMap<usize, Vec<(String, usize)>>,
+    /// The id of the prelude's `Option`, which JSON encodes as `null` or its item (ADR 0020).
+    option: Option<usize>,
     /// Keyed by the `Debug` text of the type, which is unique for a type.
     types: HashMap<String, &'static TypeInfo>,
 }
@@ -50,8 +52,19 @@ pub fn install_enums(enums: &[EnumDecl]) {
     TABLE.with(|t| {
         let mut t = t.borrow_mut();
         t.enums = enums.iter().map(|e| (e.id, e.variants.clone())).collect();
+        t.option = None;
         t.types.clear();
     });
+}
+
+/// Marks the installed enum `id` as the prelude's `Option`. A user enum of the same name is not it.
+pub fn install_option(id: usize) {
+    TABLE.with(|t| t.borrow_mut().option = Some(id));
+}
+
+/// Whether `id` is the prelude's `Option` (see `install_option`).
+pub fn is_option(id: usize) -> bool {
+    TABLE.with(|t| t.borrow().option == Some(id))
 }
 
 /// The variants of the installed enum `id`, by tag, if it is installed.

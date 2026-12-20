@@ -21,7 +21,7 @@ pub use heap::{
 };
 pub use layout::{Decls, Layout, UNBOXED_WORDS};
 pub use owned::Owned;
-pub use typeinfo::{install_enums, type_info, EnumDecl, TypeInfo};
+pub use typeinfo::{install_enums, install_option, is_option, type_info, EnumDecl, TypeInfo};
 
 #[cfg(test)]
 mod layout_tests;

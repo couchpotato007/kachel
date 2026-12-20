@@ -350,6 +350,9 @@ pub fn install(program: &Program) {
         .map(|e| rt::EnumDecl { id: e.id, variants: e.variants.clone() })
         .collect();
     rt::install_enums(&enums);
+    if let Some(option) = program.enums.iter().find(|d| d.prelude && d.name == "Option") {
+        rt::install_option(option.id);
+    }
 }
 
 /// The values whose words are `words`, of the types `tys` in order, read without taking ownership of the objects: the

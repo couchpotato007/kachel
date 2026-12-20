@@ -6,11 +6,13 @@ use kachel_sema::Ty;
 use super::json::encode;
 use crate::build::{record, variant};
 use crate::heap::{array_new, map_new, str_new, Part};
-use crate::typeinfo::{install_enums, type_info, EnumDecl};
+use crate::typeinfo::{install_enums, install_option, type_info, EnumDecl};
 use crate::{live_objects, Owned};
 
 const OPTION: usize = 401;
 const MODE: usize = 402;
+/// A user enum that is also called `Option`: it is not the prelude's.
+const USER_OPTION: usize = 403;
 
 fn install() {
     install_enums(&[
@@ -19,7 +21,9 @@ fn install() {
             id: MODE,
             variants: vec![("Off".to_string(), 0), ("Shape".to_string(), 1), ("Pair".to_string(), 2)],
         },
+        EnumDecl { id: USER_OPTION, variants: vec![("None".to_string(), 0), ("Some".to_string(), 1)] },
     ]);
+    install_option(OPTION);
 }
 
 fn option(item: Ty) -> Ty {
@@ -106,4 +110,12 @@ fn arrays_and_maps_keep_their_order() {
     let map = Ty::Map(Box::new(Ty::Str), Box::new(Ty::Int));
     let entries = vec![(vec![str_new("k")], vec![1]), (vec![str_new("j")], vec![2])];
     assert_eq!(text(&map, vec![map_new((Ty::Str, vec![true]), int_part(), entries)]), "{\"k\":1,\"j\":2}");
+}
+
+#[test]
+fn a_user_enum_called_option_encodes_as_an_enum() {
+    install();
+    let user = Ty::Enum { id: USER_OPTION, name: "Option".to_string(), args: vec![Ty::Int] };
+    assert_eq!(text(&user, variant(type_info(&user), 1, vec![int_part()], &[7])), r#"{"Some":7}"#);
+    assert_eq!(text(&user, variant(type_info(&user), 0, Vec::new(), &[])), r#""None""#);
 }
