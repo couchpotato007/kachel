@@ -89,7 +89,12 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
 - #95 (M4-08) done: `s.hover([...])`, `s.pressed([...])`; hover/pressed state per surface session; inspector
   `pointer {surface, x, y | node, action}` (ADR 0031 amendment); scene nodes carry `hovered`/`pressed`; sample bar
   hover on workspace buttons. Found: the sample bar golden had recorded a failed click since #94 (fixed; guarded in #96).
-- Next: #96 (pointer on Wayland).
+- User check on real niri (2026-12-20, at 56e8fa6, CPU renderer): sample bar idle VmRSS 19.5 MB, 0.0 % CPU idle, clicks
+  and hot reload work.
+- #96 (M4-09) implemented: `wl_pointer` enter/motion/leave/left button feed the same session path as `pointer`
+  (ADR 0032 amendment), tested on headless sway; golden `steps` lines that must fail start with `! `. Waiting for the
+  user's hover check on niri.
+- Next: #97 (wgpu headless).
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
