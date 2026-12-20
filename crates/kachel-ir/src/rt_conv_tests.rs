@@ -1,8 +1,9 @@
 //! Round trips `Value -> kachel-rt words -> Value` for every value kind of the layout table (ADR 0036, M3-04).
 //! After each round trip the live-object counter is back at its start.
 
-use super::{from_rt, to_rt, ProgramDecls};
-use crate::interp::{Closure, ElementValue, Key, Value};
+use super::{from_rt, infer_holes, to_rt, ProgramDecls};
+use crate::interp::{legacy_in, CallFrame, Closure, ElementValue, Key, Value};
+use kachel_rt::subst::Subst;
 use kachel_rt::natives::re::Compiled;
 use crate::{EnumDef, Program};
 use indexmap::IndexMap;
@@ -285,4 +286,37 @@ fn an_element_is_an_opaque_object_with_its_props_and_children() {
     assert_eq!(back, value);
     drop((owned, back, value));
     assert_eq!(kachel_rt::live_objects(), start, "no heap object is left after the round trip");
+}
+
+/// `legacy` reads an owned value back as the value it holds, at the type of its expression (ADR 0036, "Interpreter
+/// (M3-08)", group G0). `to_rt` of an owned value gives its words again, and its type is the type it was made with.
+#[test]
+fn an_owned_value_is_read_back_by_legacy() {
+    let prog = program();
+    let frame = CallFrame {
+        func: 0,
+        instance: 0,
+        subst: Subst::new(),
+    };
+    let start = kachel_rt::live_objects();
+    let cases = [
+        (Value::Int(-7), Ty::Int),
+        (str_value("kachel"), Ty::Str),
+        (Value::Tuple(Rc::from(vec![Value::Int(1), Value::Bool(true)])), Ty::Tuple(vec![Ty::Int, Ty::Bool])),
+        (
+            record_value(&[("a", Value::Int(1)), ("b", str_value("x"))]),
+            record_ty(&[("a", Ty::Int), ("b", Ty::Str)]),
+        ),
+        (Value::Variant { enum_id: 0, tag: 1, payload: Rc::from(Vec::<Value>::new()) }, plain_ty()),
+    ];
+    for (value, ty) in cases {
+        let owned = to_rt(&value, &ty, &prog).expect("the value converts");
+        let words = owned.words().to_vec();
+        let back = legacy_in(&prog, &frame, Value::Rt(owned.clone()), &ty);
+        assert_eq!(back, value);
+        let again = to_rt(&Value::Rt(owned.clone()), &ty, &prog).expect("an owned value converts");
+        assert_eq!(again.words(), words.as_slice());
+        assert_eq!(infer_holes(&Value::Rt(owned), &prog).expect("the type is known"), ty);
+    }
+    assert_eq!(kachel_rt::live_objects(), start, "no heap object is left after the round trips");
 }

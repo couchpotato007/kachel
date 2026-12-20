@@ -2,7 +2,9 @@
 //! its body mentions also occurs in the function's own type. The interpreter finds the concrete types of a call by matching
 //! the callee's type with the caller's substitution, so a variable that is missing from the signature could not be solved.
 
-use crate::{lower, Arm, Child, Expr, ExprKind, Function, Program, Stmt, StrPart};
+use crate::interp::{callee_subst_in, concrete_in, CallFrame};
+use crate::{lower, Arm, Child, Expr, ExprKind, FnId, Function, Program, Stmt, StrPart};
+use kachel_rt::subst::Subst;
 use kachel_sema::{analyze, Arg, Ty};
 use std::collections::BTreeSet;
 
@@ -198,4 +200,78 @@ fn a_generic_enum_has_its_parameters_and_payload_types_in_them() {
     assert_eq!(name, "Full");
     assert_eq!(payload, &vec![Ty::Var(def.params[0])]);
     assert!(def.variants[1].1.is_empty());
+}
+
+const SRC_CALLS: &str = r#"fn id(v)
+  v
+end
+
+fn outer(x)
+  id(x)
+end
+
+pub fn main()
+  print(outer(1))
+end
+"#;
+
+fn function_id(program: &Program, name: &str) -> FnId {
+    program.functions.iter().position(|f| f.name == name).expect("the program has the function")
+}
+
+/// The callee of the first call of `id` in `e`, in the children's order.
+fn callee_to(e: &Expr, id: FnId) -> Option<&Expr> {
+    if let ExprKind::Call { callee, .. } = &e.kind {
+        if matches!(&callee.kind, ExprKind::Function(f) if *f == id) {
+            return Some(callee);
+        }
+    }
+    children(e).into_iter().find_map(|c| callee_to(c, id))
+}
+
+/// Calls of a polymorphic function get the substitution that matching their callee's type gives (ADR 0036, "Interpreter
+/// (M3-08)"): the caller's substitution is applied to the callee's type first, and a variable that stays open is `unit`.
+#[test]
+fn a_call_of_a_polymorphic_function_gets_the_matched_substitution() {
+    let program = compile(SRC_CALLS);
+    let main = function_id(&program, "main");
+    let outer = function_id(&program, "outer");
+    let id = function_id(&program, "id");
+    let root = CallFrame {
+        func: main,
+        instance: 0,
+        subst: Subst::new(),
+    };
+    // `outer` has the type `fn(x) -> x`: its parameter's variable is what its body's call of `id` is in.
+    let outer_ty = &program.functions[outer].ty;
+    let Ty::Fn(params, _) = outer_ty else {
+        panic!("outer is a function, found {outer_ty:?}")
+    };
+    let Ty::Var(x) = params[0] else {
+        panic!("the parameter of outer is a variable, found {:?}", params[0])
+    };
+
+    // In the monomorphic `main`, the call of `outer(1)` binds outer's variable to `Int`.
+    let call = callee_to(&program.functions[main].body, outer).expect("main calls outer");
+    let s = callee_subst_in(&program, &root, outer, &call.ty);
+    assert_eq!(s.values().collect::<Vec<_>>(), vec![&Ty::Int]);
+
+    // Inside `outer` with its variable bound to `Int`, the call of `id` binds id's variable to `Int`.
+    let inner = CallFrame {
+        func: outer,
+        instance: 1,
+        subst: Subst::from([(x, Ty::Int)]),
+    };
+    let call = callee_to(&program.functions[outer].body, id).expect("outer calls id");
+    assert_eq!(concrete_in(&inner, &call.ty), Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)));
+    let s = callee_subst_in(&program, &inner, id, &call.ty);
+    assert_eq!(s.values().collect::<Vec<_>>(), vec![&Ty::Int]);
+
+    // A monomorphic frame uses the callee's type as it is.
+    assert_eq!(concrete_in(&root, &call.ty), call.ty);
+
+    // A variable that the caller does not bind stays open in the match, and becomes `unit`.
+    let open = Ty::Fn(vec![Ty::Var(x)], Box::new(Ty::Var(x)));
+    let s = callee_subst_in(&program, &root, id, &open);
+    assert_eq!(s.values().collect::<Vec<_>>(), vec![&Ty::Unit]);
 }
