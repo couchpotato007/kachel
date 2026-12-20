@@ -49,6 +49,9 @@ effect system; agent tools in every milestone.
 Reviewed and accepted by the user (2026-12-19). They are recorded in `docs/SPEC.md` and the ADRs. Arithmetic with
 units and single-line strings are on the list of the validation shell (SPEC 14).
 
+## M3 done
+M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
+
 ## M3 specified
 M3 "Speed" was settled with the user in a grilling session (2026-12-19): spec issue #34, tickets #51–#74 (milestone
 M3, native "blocked by" dependencies). Decisions: ADR 0035 (the JIT: whole language, monomorphization with an
@@ -97,22 +100,15 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
      (now 1.76×). The 2× goal for n-body and arrays is #85 (later, not M3).
    - #84 (ADR 0058): after a JIT shell starts, `kachel` pages out its own text and trims malloc; idle VmRSS of the
      sample bar: JIT 14.8 MB, interpreter 15.3 MB (`scripts/idle-memory.sh`).
-   - #74 74-A done (ADR 0059): the JIT is the default; without `--backend`, a JIT refusal falls back to the
-     interpreter with W0011; the golden harness runs every case on the JIT and again on the interpreter (oracle).
-     Paused here (user, 2026-12-20). Left for #74: 74-B aarch64 code generation (work order
-     `/home/dev/.cache/kachel-m3-notes/0074-decisions.md`); LANGUAGE.md is 1085 lines, over its 1 000-line target
-     (SPEC), needs trimming; a golden for a reload that switches engines (JIT -> interpreter) with carried state; the
-     final branch review (follow-ups noted on #71, #78, #84), closing #34, and removing the agent worktrees.
+   - #74 (ADR 0059): the JIT is the default; without `--backend`, a JIT refusal falls back to the interpreter with
+     W0011 (per shell generation, tested both ways in `hot_reload.rs`); every golden case is also compiled for aarch64
+     (`KACHEL_JIT_CROSS_CHECK`, set by the golden harness; nothing runs on aarch64); LANGUAGE.md is 990 lines. A final
+     review (mechanical, Haiku; `/home/dev/.cache/kachel-m3-notes/review-m3.md`) led to 74-E: SAFETY comments, dead code,
+     `Child::Each.in_place` removed, CLIF text built only for `dump`.
    - `tests/golden/jit_unsupported.txt` and the LANGUAGE.md `JIT_SKIPPED` list are empty: every golden case runs on
      both backends.
-   - Carried, open: idle VmRSS of the sample bar is 19.0–19.2 MB on the JIT against 15.0–15.2 MB on the interpreter,
-     and #59's goal (not above 14.4 MB) is missed too: both are on #73. Still refused on the JIT (`RefusalKind::
-     DynamicUse`): a polymorphically recursive function as a value or component, or passing functions/signals/
-     elements to one: #74 decides.
-   - Next, one ticket at a time (one cargo process): #74 completion (JIT default,
-     aarch64, language reference). At the end: review the branch (inline or a Haiku agent, not the `code-review`
-     skill), fix in one implementer, close #34, and remove the agent worktrees under `.claude/worktrees/` with their
-     `worktree-agent-*` branches (some are locked: `git worktree remove -f -f`).
+   - **M3 is done** (#34 closed, 2026-12-20). Known gaps are in the closing comment of #34. Next: merge `m3-speed` into
+     `main` (PR, user decision), then the M4 spec ("Styles and GPU", ADR 0033 draft, ADR 0037).
    - Tests started from a niri or Wayland session: every CLI test removes `NIRI_SOCKET` and `WAYLAND_DISPLAY`
      (`tests/common::kachel()`), as the golden harness does.
    - Work orders and measurements outside the repo: `/home/dev/.cache/kachel-m3-notes/`.
