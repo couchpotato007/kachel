@@ -4,8 +4,8 @@ use kachel_sema::Ty;
 
 use crate::build;
 use crate::heap::{
-    array_copy, array_len, array_push, array_set, array_words, boxed_set, boxed_words, descriptor_of, is_unique, map_entries,
-    release, retain, variant_payload, variant_tag,
+    array_copy, array_len, array_new, array_push, array_set, array_words, boxed_set, boxed_words, descriptor_of, is_unique,
+    map_entries, map_new, release, retain, variant_payload, variant_tag,
 };
 use crate::typeinfo::{type_info, Installed, TypeInfo};
 use crate::value_ops;
@@ -325,6 +325,40 @@ impl Owned {
             unsafe { boxed_set(self.words[0], offset, words) };
         } else {
             self.words[offset..offset + words.len()].copy_from_slice(words);
+        }
+    }
+
+    /// The value of `self` at the type `ty`. A generalised value (`let nothing = []`) is one value for every type its uses
+    /// give it: its empty arrays and maps are rebuilt empty with the element types of `ty`, and tuples and records part by
+    /// part. Any other value keeps its words under the new type, so enums (whose payload types are not known here) keep
+    /// their words. A non-empty array or map of another element type is a bug.
+    pub fn retype(self, ty: &Ty) -> Owned {
+        if self.info.ty() == ty {
+            return self;
+        }
+        let info = type_info(ty);
+        match resolve(ty) {
+            Ty::Array(elem) => {
+                assert_eq!(self.array_len(), 0, "kachel-rt: a non-empty array of {} has another element type", self.info.ty());
+                let mask = type_info(elem).layout().ptrs().to_vec();
+                Owned::new(vec![array_new(elem.as_ref().clone(), mask, 0, Vec::new())], info)
+            }
+            Ty::Map(key, value) => {
+                assert_eq!(self.map_len(), 0, "kachel-rt: a non-empty map of {} has another type", self.info.ty());
+                let key_part = (key.as_ref().clone(), type_info(key).layout().ptrs().to_vec());
+                let value_part = (value.as_ref().clone(), type_info(value).layout().ptrs().to_vec());
+                Owned::new(vec![map_new(key_part, value_part, Vec::new())], info)
+            }
+            Ty::Tuple(_) | Ty::Record(..) => {
+                let targets: Vec<Ty> = items_of(ty).into_iter().map(|(_, t)| t.clone()).collect();
+                let parts: Vec<Vec<u64>> = self.parts().into_iter().zip(&targets).map(|(part, t)| part.retype(t).into_words()).collect();
+                let words = match resolve(ty) {
+                    Ty::Tuple(_) => build::tuple(info, parts),
+                    _ => build::record(info, labels(ty).into_iter().zip(parts).collect()),
+                };
+                Owned::new(words, info)
+            }
+            _ => Owned::new(self.into_words(), info),
         }
     }
 

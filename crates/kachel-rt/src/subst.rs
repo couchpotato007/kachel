@@ -64,6 +64,21 @@ pub fn close(ty: &Ty, s: &Subst) -> Ty {
     }
 }
 
+/// Whether `ty` has a type variable, or an open row: the types that `close` changes.
+pub fn has_var(ty: &Ty) -> bool {
+    match ty {
+        Ty::Var(_) => true,
+        Ty::Record(fields, tail) => tail.is_some() || fields.iter().any(|(_, t)| has_var(t)),
+        Ty::Fn(params, ret) => params.iter().any(has_var) || has_var(ret),
+        Ty::Tuple(items) => items.iter().any(has_var),
+        Ty::Enum { args, .. } => args.iter().any(has_var),
+        Ty::Alias { ty, .. } => has_var(ty),
+        Ty::Array(t) => has_var(t),
+        Ty::Map(k, v) => has_var(k) || has_var(v),
+        _ => false,
+    }
+}
+
 /// Matches the generic `pattern` against the concrete `concrete` and extends `s` with the variables of `pattern` (one-way:
 /// `concrete` is not inferred). Row variables take the fields that the pattern does not name. False when the two do not
 /// match, or when a variable is already bound to a different type.

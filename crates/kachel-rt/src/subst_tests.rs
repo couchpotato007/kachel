@@ -1,6 +1,6 @@
 //! Matching, application and instance ids of the frame substitution (ADR 0036, "Interpreter (M3-08)").
 
-use crate::subst::{apply, close, instance, instance_of, matches, Subst};
+use crate::subst::{apply, close, has_var, instance, instance_of, matches, Subst};
 use kachel_sema::Ty;
 
 fn rec(fields: &[(&str, Ty)], tail: Option<u32>) -> Ty {
@@ -84,4 +84,14 @@ fn instances_are_interned_by_function_and_substitution() {
     assert_ne!(instance(40, &b), first);
     assert_ne!(instance(41, &a), first);
     assert_eq!(instance_of(first), (40, a));
+}
+
+#[test]
+fn a_type_with_a_variable_or_an_open_row_has_variables() {
+    let row = Ty::Record(vec![("a".to_string(), Ty::Int)], Some(3));
+    assert!(has_var(&Ty::Array(Box::new(Ty::Var(1)))));
+    assert!(has_var(&Ty::Tuple(vec![Ty::Int, Ty::Map(Box::new(Ty::Str), Box::new(Ty::Var(2)))])));
+    assert!(has_var(&row));
+    assert!(!has_var(&Ty::Record(vec![("a".to_string(), Ty::Int)], None)));
+    assert!(!has_var(&Ty::Fn(vec![Ty::Int], Box::new(Ty::Array(Box::new(Ty::Str))))));
 }
