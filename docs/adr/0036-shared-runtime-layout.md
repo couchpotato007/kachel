@@ -182,3 +182,44 @@ stay for M3-07. Binding decisions from `0056-service-decisions.md`, with the dev
 - **Niri.** The values are records and options of the niri types (`output_ty`, `workspace_ty`, `window_ty`, `source_ty`),
   with the labels in order. The socket backend never touched values, so it is unchanged. Its tests and the fake's pass.
 - **Not in scope.** `Shell` ops (`shell.bar`, `each_output` registration), signals and the UI tree (M3-07).
+
+## Signals and UI (M3-07)
+Status: proposed (decided by Claude, for review). Binding decisions from `0057-signal-ui-decisions.md`, with the
+deviations below where they did not fit the code.
+
+- **Signal handles.** `Ty::Signal` is a runtime-only type (no arguments); the checker never produces it. Its layout is
+  one scalar word: the `NodeId` as `generation << 32 | index` (`NodeId::to_word`, `from_word`). Cells are not reference
+  counted; the session releases them with their scope, as before.
+- **Signal graph.** `Signals<Owned, Panic>`: cells and memos hold `Owned` values, and change detection compares them
+  with `Owned`'s equality (`value_ops::eq` under the value's `TypeInfo`). Sources (niri, proc lines, `time.now`) write
+  `Owned` directly. The `rt_conv::value_of` entry points marked `M3-07` are gone.
+- **Owned.** `Owned` is words plus `&'static TypeInfo`. `Clone` retains the pointers of its words, `Drop` releases them,
+  and `PartialEq` compares by type and then by words. `TypeInfo` is interned from the printed type; `type_info_with`
+  takes the declarations of a program, `type_info` the installed ones.
+- **Elements and regions.** `Ty::Element` is one pointer word to an `Opaque` object holding the Rust `ElementValue` or
+  `Region`. Its props and children are `Owned`, and its closures are `Owned` (`element_or_region` reads the object back).
+- **Callbacks and source identity.** The callbacks of `time.after`, `proc.spawn` and `shell.each_output`, and the
+  source registry, hold `Owned`. Session calls (`call`, `call_closure`) take and return `Owned`.
+- **UI tree.** The tree, its props, keys, bindings, state and `for` items hold `Owned`. Scene JSON is produced from the
+  words by `to_json_value`, the same encoder the JSON natives use. Surface roots (`SurfaceRequest.root`) are `Owned`.
+- **Inspector.** `state.get` reads and `state.set` writes through the state's type: a test checks that the words read
+  back as the JSON they were written from.
+- **Interpreter boundary.** The interpreter still evaluates with its own `Value`. It converts at its boundary with the
+  rt layout (`Machine::owned`, `Machine::value_of`, `owned_args`), each marked `M3-08`. M3-08 removes them.
+
+### Deviations
+- **Carried state stays JSON across a reload.** The notes say the carried state is `Owned`. The words of a state depend on
+  the layout of the program that made them, and a reload may change that layout while the type text stays the same. So
+  `CarriedState.value` stays a JSON value; the type-text check is unchanged. Restoring it goes through the new program's
+  type, as `state.set` does.
+- **Values without a static type.** An `Owned` made from an interpreter `Value` takes its type from `infer`, because
+  the interpreter has no static type at that point. The layout depends only on the outer shape of the value, so the
+  words are the same.
+- **Element objects hold the Rust description.** The notes say the opaque object holds "the Rust element description".
+  It holds `ElementValue` and `Region` directly (not a word-level encoding), with `Owned` parts, since the UI needs
+  them as they are.
+
+### Remaining uses of `kachel_ir::Value` outside the interpreter
+`kachel-ui` and `kachel-cli` no longer name `Value`. In `kachel-ir`, these still do: the IR constants in `lib.rs` (`Lit`,
+`StrPart::Value`) and their construction in `lower.rs`; the native bridge in `natives.rs` (it runs in the interpreter's
+evaluation, so it goes with M3-08); and the re-export in `lib.rs`.
