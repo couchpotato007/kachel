@@ -4,10 +4,10 @@
 //! with the actual output. A missing expected file means empty output (`stdout`, `stderr`) or exit
 //! code 0 (`exit`). With `UPDATE_GOLDEN=1` the expected files are rewritten instead.
 //!
-//! The differential pass (M3-01): a `run` or `test` case without a `steps` file and without a `--backend` flag runs a
-//! second time with `--backend=jit` after the subcommand, against the same expected files. The cases the JIT does not
-//! pass yet are listed in `jit_unsupported.txt`: such a case must differ on the JIT, and an unlisted case must match.
-//! The JIT pass only compares; blessing never writes its output.
+//! The differential pass (M3-01): a `run`, `test` or `render` case without a `steps` file and without a `--backend` flag
+//! runs a second time with `--backend=jit` after the subcommand, against the same expected files and artifacts. The cases
+//! the JIT does not pass yet are listed in `jit_unsupported.txt`: such a case must differ on the JIT, and an unlisted case
+//! must match. The JIT pass only compares; blessing never runs it, so it never writes its output.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -221,17 +221,26 @@ fn unsupported_list() -> Vec<String> {
         .collect()
 }
 
-/// Whether a case takes part in the JIT pass: it runs `run` or `test`, it has no `steps` file, it names no backend
+/// Whether a case takes part in the JIT pass: it runs `run`, `test` or `render`, it has no `steps` file, it names no backend
 /// itself (the cases that test the JIT's own diagnostics), and it has no `env` file (the cases that set the JIT's
 /// test-only fault switch, which would make the JIT differ on purpose).
 fn has_jit_pass(dir: &Path) -> bool {
     let Ok(cmd) = fs::read_to_string(dir.join("cmd")) else {
         return false;
     };
-    matches!(cmd.split_whitespace().next(), Some("run" | "test"))
+    matches!(cmd.split_whitespace().next(), Some("run" | "test" | "render"))
         && !dir.join("steps").exists()
         && !dir.join("env").exists()
         && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
+}
+
+/// The artifacts (`read_artifacts`) that differ from the files now in the case directory, byte for byte.
+fn artifact_differences(case: &Path, artifacts: &[(String, Option<Vec<u8>>)]) -> Vec<String> {
+    artifacts
+        .iter()
+        .filter(|(file, expected)| fs::read(case.join(file)).ok() != *expected)
+        .map(|(file, _)| format!("  artifact {file} differs (byte for byte)"))
+        .collect()
 }
 
 /// The differences of a result from the expected stdout, stderr and exit code of a case (artifacts are not compared).
@@ -273,22 +282,19 @@ fn golden_cases() {
             // Blessing takes only the interpreter's output; the JIT pass below never writes.
             write_expected(case, &actual);
         } else {
-            let mut problems = Vec::new();
-            for (file, expected) in &artifacts {
-                let produced = fs::read(case.join(file)).ok();
-                if produced != *expected {
-                    problems.push(format!("  artifact {file} differs (byte for byte)"));
-                }
-            }
+            let mut problems = artifact_differences(case, &artifacts);
             problems.extend(differences(case, &actual));
             if !problems.is_empty() {
                 failures.push(format!("case {name}\n{}", problems.join("\n")));
             }
         }
 
-        if has_jit_pass(case) {
+        // Blessing does not run the JIT pass: its command would overwrite the artifacts that were just blessed.
+        if !update && has_jit_pass(case) {
             let jit = run_case(case, Some("--backend=jit"));
-            let problems = differences(case, &jit);
+            // The artifacts the interpreter pass read are the expected ones: the JIT must write the same bytes.
+            let mut problems = artifact_differences(case, &artifacts);
+            problems.extend(differences(case, &jit));
             let listed = unsupported.contains(name);
             if listed && problems.is_empty() {
                 failures.push(format!("case {name} matches on the JIT: remove {name} from jit_unsupported.txt"));
