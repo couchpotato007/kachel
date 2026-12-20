@@ -126,8 +126,9 @@ pub enum Child {
     Select { select: Box<Expr>, branches: Vec<Expr> },
     /// `for`. `items` is a closure of no parameters that gives the items; `key` and `body` are closures of one parameter,
     /// an item: the key (E0508 when two items share one) and the children of the item. `key_span` is where the key is.
-    /// `in_place`: the pattern is a name, so the body gets the item as a signal and an item whose key is kept keeps its
-    /// instance when its value changes (ADR 0028). Otherwise the body gets the plain item, and a changed item is rebuilt.
+    /// `in_place`: the body gets the item as a signal (its cell), so an item whose key is kept keeps its instance when its
+    /// value changes (ADR 0028). Every pattern is lowered so: a name is the cell, and each name of a destructuring pattern
+    /// is a derived value of it (ADR 0028, amendment).
     Each {
         items: Box<Expr>,
         key: Box<Expr>,

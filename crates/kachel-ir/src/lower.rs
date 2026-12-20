@@ -1072,6 +1072,71 @@ impl<'a> Lowerer<'a> {
         })
     }
 
+    /// The body of a `for` whose pattern destructures the item (ADR 0028, amendment). Parameter 0 is the item's cell. Each
+    /// name the pattern binds becomes a `derived` value that reads the cell and projects the name's part of the item, so
+    /// the names are signals like a plain name; a name the pattern does not bind is not made.
+    fn destructured_item(&mut self, pattern: &Pattern, item: Ty, body: &[ElementEntry], span: Span) -> Expr {
+        let top = self.top();
+        let cell = cell_id(top);
+        self.ctxs[top].slots.insert(cell, 0);
+        self.signal_ids.insert(cell);
+        let mut stmts = Vec::new();
+        for (leaf, name) in pattern_names(pattern) {
+            let leaf_ty = self.ty(leaf);
+            let thunk = self.closure(0, span, |lw| {
+                let top = lw.top();
+                let cell_slot = lw.local_slot(cell, top);
+                // The pattern binds every name in this frame: the leaf's own slot is the one it reads.
+                let pat = lw.match_pat(pattern);
+                let leaf_slot = lw.local_slot(leaf, top);
+                let value = Expr {
+                    ty: leaf_ty.clone(),
+                    span,
+                    kind: ExprKind::Local(leaf_slot),
+                };
+                let scrutinee = Expr {
+                    ty: item.clone(),
+                    span,
+                    kind: ExprKind::Signal(cell_slot),
+                };
+                Expr {
+                    ty: leaf_ty.clone(),
+                    span,
+                    kind: ExprKind::Match {
+                        scrutinee: Box::new(scrutinee),
+                        arms: vec![Arm {
+                            pat,
+                            guard: None,
+                            body: value,
+                        }],
+                    },
+                }
+            });
+            let slot = self.bind(leaf);
+            self.signal_ids.insert(leaf);
+            stmts.push(Stmt::Let {
+                slot,
+                value: Expr {
+                    ty: Ty::Signal,
+                    span,
+                    kind: ExprKind::NewDerived {
+                        thunk: Box::new(thunk),
+                        name: label(&name),
+                    },
+                },
+            });
+        }
+        let kids = self.children_expr(body, span);
+        Expr {
+            ty: kids.ty.clone(),
+            span,
+            kind: ExprKind::Block {
+                stmts,
+                tail: Some(Box::new(kids)),
+            },
+        }
+    }
+
     /// The children of a list of entries, as one expression: the children of a branch, an item or an arm (SPEC 10.2). Its
     /// value is the array of the children (`nodes::children_words`), so the closure that gives it returns that array.
     fn children_expr(&mut self, entries: &[ElementEntry], span: Span) -> Expr {
@@ -1247,18 +1312,16 @@ impl<'a> Lowerer<'a> {
                     let value = lw.expr(key);
                     lw.match_one(pat, value, item.clone(), key_span)
                 });
-                // A name is bound to the item's signal (parameter 0), so its readers follow the item (ADR 0028).
-                let in_place = matches!(pattern, Pattern::Bind { .. });
-                let param = if in_place { Ty::Signal } else { item.clone() };
-                let body = self.closure_of(vec![param], key_span, |lw| {
+                // Every item is a signal: the body gets its cell (parameter 0), so its readers follow the item (ADR 0028,
+                // amendment). A name is the cell itself; a destructuring pattern binds derived values of it.
+                let in_place = true;
+                let body = self.closure_of(vec![Ty::Signal], key_span, |lw| {
                     if let Pattern::Bind { id, .. } = pattern {
                         lw.ctxs.last_mut().expect("a frame is open").slots.insert(*id, 0);
                         lw.signal_ids.insert(*id);
                         return lw.children_expr(body, key_span);
                     }
-                    let pat = lw.match_pat(pattern);
-                    let kids = lw.children_expr(body, key_span);
-                    lw.match_one(pat, kids, item.clone(), key_span)
+                    lw.destructured_item(pattern, item.clone(), body, key_span)
                 });
                 Child::Each {
                     items: Box::new(items),
@@ -1615,6 +1678,28 @@ fn prop_types(first: Option<&AStmt>, types: &[Ty]) -> Vec<(Rc<str>, Ty)> {
             _ => None,
         })
         .collect()
+}
+
+/// The node of the cell of a `for` item whose body is at frame `depth`. A cell is not a node of the source, so its id is
+/// taken from the top of the range; frames of one chain have different depths, so the ids of one chain differ.
+fn cell_id(depth: usize) -> NodeId {
+    NodeId(u32::MAX - depth as u32)
+}
+
+/// The names a pattern binds, each with its binding node, in the order of the pattern.
+fn pattern_names(pattern: &Pattern) -> Vec<(NodeId, String)> {
+    fn collect(pattern: &Pattern, out: &mut Vec<(NodeId, String)>) {
+        match pattern {
+            Pattern::Bind { name, id } => out.push((*id, name.name.clone())),
+            Pattern::Tuple { items, .. } => items.iter().for_each(|p| collect(p, out)),
+            Pattern::Record { fields, .. } => fields.iter().for_each(|f| collect(&f.pattern, out)),
+            Pattern::Variant { args, .. } => args.iter().for_each(|p| collect(p, out)),
+            Pattern::Wild { .. } | Pattern::Lit { .. } => {}
+        }
+    }
+    let mut out = Vec::new();
+    collect(pattern, &mut out);
+    out
 }
 
 /// The bindings of the fields of a record pattern: the props of a component (SPEC 10.2).
