@@ -54,7 +54,7 @@ pub struct ClifFunction {
 /// initializers and the functions they reach) and returns each compiled Kachel function, in the order the JIT compiles
 /// them. The shims are not included. Nothing runs.
 pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
-    let product = lower::compile(mono, &mut JitCache::default(), false)?;
+    let product = lower::compile(mono, &mut JitCache::default(), false, true)?;
     Ok(product
         .clif
         .into_iter()
@@ -238,7 +238,7 @@ impl Compiled {
     }
 
     fn compile_in(mono: &MonoProgram, cache: &mut JitCache, session: bool) -> Result<Compiled, JitError> {
-        let product = lower::compile(mono, cache, session)?;
+        let product = lower::compile(mono, cache, session, false)?;
         // An interpreter call site is in the unit, or in a unit it calls (ADR 0050).
         let interp = product.interp || product.deps.iter().any(|dep| dep.interp);
         let unit = Arc::new(CodeUnit::new(product.module, product.closures, product.globals.base.clone(), interp, product.deps));
@@ -436,6 +436,7 @@ fn call_adapter(ctx: &mut JitCtx<'_>, closure: u64, args: &[u64], ret_words: usi
     // SAFETY: the instance word of a closure object of compiled code is the address of its adapter (`kachel_jit_closure_new`),
     // which has this signature (`lower::adapter`).
     let adapter: extern "C" fn(*mut u8, u64, *const u64, *mut u64) -> u32 =
+        // SAFETY: the instance word of the closure is the adapter's address, with the signature of `lower::adapter`.
         unsafe { std::mem::transmute(kachel_rt::closure_instance(closure) as *const u8) };
     let mut out = vec![0u64; ret_words];
     adapter(ctx_ptr(ctx), closure, args.as_ptr(), out.as_mut_ptr());
@@ -832,6 +833,19 @@ mod tests {
             assert!(function.clif.starts_with("function "), "{} has CLIF text: {}", function.name, function.clif);
         }
         assert!(dumped[1].clif.contains("sadd_overflow"), "the addition of `big` checks overflow: {}", dumped[1].clif);
+    }
+
+    #[test]
+    fn compile_keeps_no_clif_text_unless_asked() {
+        // The same program as the dump test: the CLIF text is built only for `dump_clif`, which asks for it.
+        let add = binary(BinOp::Add, Ty::Int, int(i64::MAX), expr(Ty::Int, ExprKind::Local(0)));
+        let main = block(vec![Stmt::Expr(print(call(1, Ty::Int, vec![int(1)])))], None);
+        let functions = vec![function("main", 0, Ty::Unit, main), function("big", 1, Ty::Int, add)];
+        let mono = mono_of(&program(functions, 0));
+        let quiet = lower::compile(&mono, &mut JitCache::default(), false, false).expect("the program compiles");
+        assert!(quiet.clif.is_empty(), "no CLIF text without a request: {:?}", quiet.clif);
+        let asked = lower::compile(&mono, &mut JitCache::default(), false, true).expect("the program compiles");
+        assert_eq!(asked.clif.len(), 2, "one text per compiled function when asked");
     }
 
     #[test]

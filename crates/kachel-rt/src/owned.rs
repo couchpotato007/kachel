@@ -242,6 +242,7 @@ impl Owned {
         // SAFETY: `p` is live; the copy takes the references the copy's elements hold.
         let copy = unsafe { array_copy(p) };
         drop(self);
+        // SAFETY: `copy` is a fresh array that nothing else holds, so pushing into it is sound.
         unsafe { array_push(copy, &words) };
         Owned::new(vec![copy], info)
     }

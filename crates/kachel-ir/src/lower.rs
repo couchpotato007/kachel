@@ -1314,7 +1314,6 @@ impl<'a> Lowerer<'a> {
                 });
                 // Every item is a signal: the body gets its cell (parameter 0), so its readers follow the item (ADR 0028,
                 // amendment). A name is the cell itself; a destructuring pattern binds derived values of it.
-                let in_place = true;
                 let body = self.closure_of(vec![Ty::Signal], key_span, |lw| {
                     if let Pattern::Bind { id, .. } = pattern {
                         lw.ctxs.last_mut().expect("a frame is open").slots.insert(*id, 0);
@@ -1328,7 +1327,6 @@ impl<'a> Lowerer<'a> {
                     key: Box::new(key),
                     body: Box::new(body),
                     key_span,
-                    in_place,
                 }
             }
             ElementEntry::Match { scrutinee, arms } => {

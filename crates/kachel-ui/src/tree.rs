@@ -460,8 +460,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 body,
                 key_span,
                 span,
-                in_place,
-            } => self.each_groups(*items, key, body, *key_span, *span, scope, *in_place),
+            } => self.each_groups(*items, key, body, *key_span, *span, scope),
         };
         match built {
             Ok(groups) => {
@@ -492,7 +491,6 @@ impl<'s, 'a> Tree<'s, 'a> {
         key_span: Span,
         span: Span,
         scope: usize,
-        in_place: bool,
     ) -> Result<Vec<Group>, Panic> {
         let source = self.session().peek(items)?;
         let mut keyed: Vec<(Owned, Owned)> = Vec::new();
@@ -505,7 +503,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         }
         let mut groups = Vec::with_capacity(keyed.len());
         for (k, item) in keyed {
-            groups.push(self.item_group(body, item, k, span, scope, in_place)?);
+            groups.push(self.item_group(body, item, k, span, scope)?);
         }
         Ok(groups)
     }
@@ -518,15 +516,10 @@ impl<'s, 'a> Tree<'s, 'a> {
         key: Owned,
         span: Span,
         scope: usize,
-        in_place: bool,
     ) -> Result<Group, Panic> {
         let shown = self.session().show(&key);
         let saved = self.key_context.replace(shown);
-        let built = if in_place {
-            self.signal_group(body, item, key, span, scope)
-        } else {
-            self.group(body, vec![item.clone()], span, key, item, scope)
-        };
+        let built = self.signal_group(body, item, key, span, scope);
         self.key_context = saved;
         built
     }
@@ -679,7 +672,6 @@ impl<'s, 'a> Tree<'s, 'a> {
             body,
             key_span,
             span,
-            in_place,
         } = &*region
         else {
             unreachable!("an items binding belongs to a for region")
@@ -715,7 +707,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 }
                 self.destroy_group(kept);
             }
-            match self.item_group(body, item, k, *span, scope, *in_place) {
+            match self.item_group(body, item, k, *span, scope) {
                 Ok(group) => groups.push(group),
                 Err(panic) => {
                     // Keep what is built, so that the failing scope releases it with its tree.
@@ -927,7 +919,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// The states of the instances of the tree, by value, for the next generation (ADR 0034, ADR 0053 points 3 and 4): the
-    /// states whose type is carriable, and those that no instance has taken yet.
+    /// states whose type reaches no closure, element or signal, and those that no instance has taken yet.
     pub fn carry_out(&self) -> Vec<CarriedState> {
         let paths = self.paths();
         let mut out = Vec::new();

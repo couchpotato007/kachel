@@ -20,11 +20,6 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// A layout from the pointer mask of its words.
-    pub fn from_ptrs(ptrs: Vec<bool>) -> Layout {
-        Layout { ptrs }
-    }
-
     /// The layout of the concrete type `ty`.
     ///
     /// Panics on a type variable or an open record row: those have no layout, and reaching one is a bug.

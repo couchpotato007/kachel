@@ -802,13 +802,11 @@ impl<'p> Mono<'p> {
                 key,
                 body,
                 key_span,
-                in_place,
             } => Child::Each {
                 items: self.boxed(items, s),
                 key: self.boxed(key, s),
                 body: self.boxed(body, s),
                 key_span: *key_span,
-                in_place: *in_place,
             },
         }
     }
@@ -1244,14 +1242,8 @@ fn child_lines(c: &Child, depth: usize, out: &mut Vec<String>, note: &dyn Fn(&Ex
                 expr_lines(branch, depth + 1, out, note);
             }
         }
-        Child::Each {
-            items,
-            key,
-            body,
-            in_place,
-            ..
-        } => {
-            line(out, depth, format!("each in_place={in_place}"));
+        Child::Each { items, key, body, .. } => {
+            line(out, depth, "each".to_string());
             expr_lines(items, depth + 1, out, note);
             expr_lines(key, depth + 1, out, note);
             expr_lines(body, depth + 1, out, note);

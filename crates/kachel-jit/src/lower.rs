@@ -179,6 +179,8 @@ struct Unit<'p, M: Module = JITModule> {
     closures: HashMap<ClosureKey, ClosureCode>,
     /// The Kachel name and the CLIF text of each compiled function, in compile order (see `Product::clif`).
     clif: Vec<(String, String)>,
+    /// Whether `clif` gets the text: only a compilation that asks for it (`dump_clif`) builds it.
+    want_clif: bool,
     /// The size in bytes of the machine code of each defined function, by its id (for the perf map, `perf_map`).
     code_sizes: HashMap<FuncId, usize>,
     panic_fn: FuncId,
@@ -208,8 +210,8 @@ struct Unit<'p, M: Module = JITModule> {
 
 /// Compiles the initializers of `mono` and the functions reached from them and from its entries. An instance whose key
 /// `cache` has is not compiled again: its code is called by its absolute address (ADR 0044, Part B). The instances
-/// compiled here are added to the cache.
-pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -> Result<Product, JitError> {
+/// compiled here are added to the cache. `want_clif` asks for the CLIF text of each function (`Product::clif`).
+pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool, want_clif: bool) -> Result<Product, JitError> {
     // The layouts of the enums are read from the installed declarations (`leaves`), so they are installed first.
     kachel_ir::install_enum_defs(&mono.enums);
     if let Some(refused) = &mono.refused {
@@ -256,6 +258,7 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -
     let tables = std::mem::take(&mut *cache.tables.borrow_mut());
     let mut unit = Unit::new(mono, keys, cache.code.clone(), tables, session);
     unit.global_base = globals.base.clone();
+    unit.want_clif = want_clif;
     let outcome = unit.lower_roots(&roots);
     *cache.tables.borrow_mut() = std::mem::take(&mut unit.tables);
     let (inits, shims, instance_shims, compiled) = outcome?;
@@ -501,6 +504,7 @@ impl<'p, M: Module> Unit<'p, M> {
             pending_closures: Vec::new(),
             closures: HashMap::new(),
             clif: Vec::new(),
+            want_clif: false,
             code_sizes: HashMap::new(),
             panic_fn,
             push_frame_fn,
@@ -661,7 +665,9 @@ impl<'p, M: Module> Unit<'p, M> {
             compiler.finish_body(&function.body, plan)?;
         }
         // The CLIF text is taken before the context is compiled, which optimizes it in place.
-        self.clif.push((function.name.clone(), cl.func.to_string()));
+        if self.want_clif {
+            self.clif.push((function.name.clone(), cl.func.to_string()));
+        }
         self.module
             .define_function(declared.id, &mut cl)
             .unwrap_or_else(|e| panic!("the JIT cannot compile {}: {e:?}", function.name));
@@ -719,7 +725,9 @@ impl<'p, M: Module> Unit<'p, M> {
             compiler.bind_captures(function)?;
             compiler.finish_body(&function.body, plan)?;
         }
-        self.clif.push((function.name.clone(), cl.func.to_string()));
+        if self.want_clif {
+            self.clif.push((function.name.clone(), cl.func.to_string()));
+        }
         self.define(id, cl, &function.name);
         Ok(())
     }
@@ -797,7 +805,9 @@ impl<'p, M: Module> Unit<'p, M> {
             compiler.bind_params(params, 1, &owned)?;
             compiler.finish_body(&function.body, plan)?;
         }
-        self.clif.push((function.name.clone(), cl.func.to_string()));
+        if self.want_clif {
+            self.clif.push((function.name.clone(), cl.func.to_string()));
+        }
         self.define(id, cl, &name);
         Ok(id)
     }
@@ -3973,7 +3983,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
                     }
                     ChildSite::Select { branches: infos, span: select.span }
                 }
-                Child::Each { items, key, body, key_span, in_place } => {
+                Child::Each { items, key, body, key_span } => {
                     let Some(closure) = self.value(items)? else {
                         return Ok(None);
                     };
@@ -3991,7 +4001,6 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
                         body: kachel_rt::type_info(&body.ty),
                         key_span: *key_span,
                         span: items.span,
-                        in_place: *in_place,
                     }
                 }
             };

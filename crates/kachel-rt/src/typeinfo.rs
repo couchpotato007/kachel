@@ -133,13 +133,6 @@ pub struct Reach {
     pub regex: bool,
 }
 
-impl Reach {
-    /// Whether a value of the type is carried to the next generation: it reaches no closure and no element or signal.
-    pub fn carriable(&self) -> bool {
-        !self.closure && !self.element
-    }
-}
-
 /// What `ty` reaches (see `Reach`).
 pub fn reach(ty: &Ty) -> Reach {
     let mut out = Reach::default();

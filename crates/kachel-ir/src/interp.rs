@@ -34,7 +34,6 @@ pub enum Region {
         body: Owned,
         key_span: Span,
         span: Span,
-        in_place: bool,
     },
 }
 
@@ -1087,7 +1086,6 @@ impl<'a> Machine<'a> {
                     key,
                     body,
                     key_span,
-                    in_place,
                 } => {
                     let thunk = self.eval_owned(items, locals)?;
                     let items_id = self.binding(thunk, items.span);
@@ -1099,7 +1097,6 @@ impl<'a> Machine<'a> {
                         body,
                         key_span: *key_span,
                         span: items.span,
-                        in_place: *in_place,
                     })
                 }
             };

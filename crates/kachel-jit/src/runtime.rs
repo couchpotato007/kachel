@@ -131,7 +131,7 @@ pub(crate) struct ElementSite {
 pub(crate) enum ChildSite {
     One,
     Select { branches: Vec<&'static TypeInfo>, span: Span },
-    Each { key: &'static TypeInfo, body: &'static TypeInfo, key_span: Span, span: Span, in_place: bool },
+    Each { key: &'static TypeInfo, body: &'static TypeInfo, key_span: Span, span: Span },
 }
 
 impl ElementSite {
@@ -250,6 +250,7 @@ impl<'a> JitCtx<'a> {
 /// `ctx` must point to a live `JitCtx` created by `Compiled::run` or by `JitEvaluator`, which are the only callers of
 /// compiled code.
 unsafe fn context<'c>(ctx: *mut u8) -> &'c mut JitCtx<'static> {
+    // SAFETY: `ctx` is a live context by the contract above, and the helpers use the borrow only during the run.
     unsafe { &mut *(ctx as *mut JitCtx<'static>) }
 }
 
@@ -412,6 +413,7 @@ unsafe fn words_of<'a>(words: *const u64, n: usize) -> &'a [u64] {
     if n == 0 {
         &[]
     } else {
+        // SAFETY: `n` is not 0 here, so the contract above gives `n` readable words at `words`.
         unsafe { std::slice::from_raw_parts(words, n) }
     }
 }
@@ -554,6 +556,7 @@ pub(crate) extern "C" fn kachel_jit_equal_words(info: *const TypeInfo, a: *const
     // SAFETY: `info` is an interned type of the run; the words are stored in stack slots of the caller for this call.
     let info = unsafe { &*info };
     let n = info.layout().words();
+    // SAFETY: `a` and `b` are the stack-slot words of this call, `n` words each.
     let (a, b) = unsafe { (words_of(a, n), words_of(b, n)) };
     i8::from(value_ops::eq(info.ty(), a, b))
 }
@@ -563,6 +566,7 @@ pub(crate) extern "C" fn kachel_jit_order_words(info: *const TypeInfo, a: *const
     // SAFETY: as in `kachel_jit_equal_words`.
     let info = unsafe { &*info };
     let n = info.layout().words();
+    // SAFETY: as in `kachel_jit_equal_words`: `a` and `b` are the stack-slot words of this call, `n` words each.
     let (a, b) = unsafe { (words_of(a, n), words_of(b, n)) };
     match value_ops::order(info.ty(), a, b) {
         std::cmp::Ordering::Less => -1,
@@ -577,6 +581,7 @@ pub(crate) extern "C" fn kachel_jit_array_new(elem: *const TypeInfo, n: i64, wor
     // SAFETY: `elem` is an interned type of the run; the code stored the elements' words in a stack slot for this call.
     let elem = unsafe { &*elem };
     let count = n as usize * elem.layout().words();
+    // SAFETY: the code stored `count` words at `words` in a stack slot for this call.
     let items = unsafe { words_of(words, count) }.to_vec();
     kachel_rt::array_new(elem.ty().clone(), elem.layout().ptrs().to_vec(), n as usize, items)
 }
@@ -589,6 +594,7 @@ pub(crate) extern "C" fn kachel_jit_push(elem: *const TypeInfo, array: u64, item
     let item = unsafe { words_of(item, elem.layout().words()) };
     // An empty array of a generalised literal (`let nothing = []`) has the element type of its literal, and takes the
     // element type of this use, as the interpreter's retype does (ADR 0036, G4): it has no elements to change.
+    // SAFETY: the caller's reference to `array` is live; the release below gives it up and `fresh` replaces it.
     let array = unsafe {
         if kachel_rt::array_len(array) == 0 && kachel_rt::descriptor_of(array).masks()[0].as_slice() != elem.layout().ptrs() {
             let fresh = kachel_rt::array_new(elem.ty().clone(), elem.layout().ptrs().to_vec(), 0, Vec::new());
@@ -598,6 +604,8 @@ pub(crate) extern "C" fn kachel_jit_push(elem: *const TypeInfo, array: u64, item
             array
         }
     };
+    // SAFETY: a unique array has no other holder, so pushing in place changes nothing else; otherwise `array_copy`
+    // gives a fresh unique copy, and the release gives up the caller's reference to the shared array.
     unsafe {
         if kachel_rt::is_unique(array) {
             kachel_rt::array_push(array, item);
@@ -628,7 +636,9 @@ pub(crate) extern "C" fn kachel_jit_update(ctx: *mut u8, site: u32, root: *mut u
     let ctx = unsafe { context(ctx) };
     let tables: &Tables = ctx.tables();
     let site = &tables.updates[site as usize];
+    // SAFETY: the code stored the root's words at `root` in a stack slot for this call, as many as the root's layout has.
     let root_words = unsafe { words_of(root, site.root.layout().words()) }.to_vec();
+    // SAFETY: as above, for the value's words at `value` and the value's layout.
     let value_words = unsafe { words_of(value, site.value.layout().words()) }.to_vec();
     let count = site.steps.iter().filter(|step| matches!(step, UpdateStep::Index)).count();
     // SAFETY: the code stored one index per index step in a stack slot for this call.
@@ -1035,11 +1045,11 @@ fn build_children(sites: &[ChildSite], next: &mut impl Iterator<Item = u64>) -> 
                 }
                 nodes::region_words(Region::Select { select, branches: closures, span: *span })
             }
-            ChildSite::Each { key, body, key_span, span, in_place } => {
+            ChildSite::Each { key, body, key_span, span } => {
                 let items = NodeId::from_word(word(next));
                 let key = Owned::new(vec![word(next)], key);
                 let body = Owned::new(vec![word(next)], body);
-                nodes::region_words(Region::Each { items, key, body, key_span: *key_span, span: *span, in_place: *in_place })
+                nodes::region_words(Region::Each { items, key, body, key_span: *key_span, span: *span })
             }
         };
         out.push(child);
