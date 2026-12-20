@@ -189,10 +189,12 @@ mod tests {
 
     fn function(name: &str, params: usize, ret: Ty, body: Expr) -> Function {
         let mut body = body;
-        body.ty = ret;
+        body.ty = ret.clone();
         Function {
             name: name.into(),
             file: "t.kl".into(),
+            // The test programs are integer-only: every parameter is an int.
+            ty: Ty::Fn(vec![Ty::Int; params], Box::new(ret)),
             params,
             slots: params,
             captures: Vec::new(),
