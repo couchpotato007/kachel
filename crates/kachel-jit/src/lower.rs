@@ -12,14 +12,15 @@ use crate::runtime::{self, FrameSite, JitCtx, PanicSite, Tables};
 use kachel_ir::MAX_DEPTH;
 use crate::JitError;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, AbiParam, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, TrapCode, UserFuncName, Value};
+use cranelift_codegen::ir::{types, AbiParam, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
-use kachel_ir::{BinOp, Builtin, Expr, ExprKind, FnId, Function, Program, Stmt, Ty};
+use kachel_rt::NativeFn;
+use kachel_ir::{builtin_signature, native_type_args, runs_on_words, BinOp, Builtin, Expr, ExprKind, FnId, Function, Native, Program, Stmt, Ty};
 use std::collections::HashMap;
 use std::mem::offset_of;
 
@@ -126,6 +127,7 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_print_word", runtime::kachel_jit_print_word as *const u8);
         builder.symbol("kachel_jit_fmod", runtime::kachel_jit_fmod as *const u8);
         builder.symbol("kachel_jit_float_order", runtime::kachel_jit_float_order as *const u8);
+        builder.symbol("kachel_jit_native_panic", runtime::kachel_jit_native_panic as *const u8);
         let mut module = JITModule::new(builder);
         let ptr = module.target_config().pointer_type();
         let panic_fn = declare_import(&mut module, "kachel_jit_panic", &[ptr, types::I32]);
@@ -406,6 +408,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Local(slot) => self.local(*slot, e),
             ExprKind::Global(global) => self.global(*global, e),
             ExprKind::Call { callee, args, tail } => self.call(e, callee, args, *tail),
+            ExprKind::Native { native, args } => self.native_expr(e, *native, args),
             ExprKind::Neg(x) => self.neg(e, x),
             ExprKind::Not(x) => self.not(e, x),
             ExprKind::Binary { op, lhs, rhs } => self.binary(e, *op, lhs, rhs),
@@ -452,6 +455,11 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Builtin(Builtin::Print) => self.print(e, args),
             ExprKind::Builtin(builtin @ (Builtin::Int | Builtin::Float | Builtin::Px | Builtin::Ms)) => {
                 self.conversion(e, *builtin, args)
+            }
+            ExprKind::Builtin(builtin) if runs_on_words(*builtin) => {
+                let native = kachel_rt::natives::builtin_fn(*builtin).expect("a built-in on words has a native");
+                let (params, ret) = builtin_signature(*builtin).expect("a built-in on words has a signature");
+                self.native_call(e, native, &params, &ret, args)
             }
             ExprKind::Builtin(builtin) => Err(self.unsupported(&format!("the built-in `{}`", builtin.name()), &e.span)),
             _ => Err(self.unsupported("a call of a value (a closure or a function held in a variable)", &e.span)),
@@ -870,6 +878,111 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             Some(tail) => self.expr(tail),
             None => Ok(Out::Unit),
         }
+    }
+
+    /// A call of a native of the standard library (`std/math` and the float natives, `std/str`). Its signature is the one
+    /// the call gives: the argument types as parameters and the type of the call as the result.
+    fn native_expr(&mut self, e: &Expr, native: Native, args: &[Expr]) -> Result<Out, JitError> {
+        match native {
+            Native::Float(_) | Native::Math(_) | Native::Str(_) => {}
+            _ => return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span)),
+        }
+        let Some(function) = kachel_rt::natives::native_fn(native) else {
+            return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span));
+        };
+        let params: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+        self.native_call(e, function, &params, &e.ty, args)
+    }
+
+    /// Calls the native `native` with the argument values of `args`, following the native calling convention (ADR 0036):
+    /// the words of the arguments in a stack slot, the room for the result in another, the type arguments of the call
+    /// in a table of the program, and the `RtCtx` (this context, whose first field it is). `sig_params` and `sig_ret` are
+    /// the signature of the native, whose variables the call's types solve. A native's panic becomes the pending panic at
+    /// the call (`kachel_jit_native_panic`), as the interpreter reports it.
+    fn native_call(&mut self, e: &Expr, native: NativeFn, sig_params: &[Ty], sig_ret: &Ty, args: &[Expr]) -> Result<Out, JitError> {
+        let mut values = Vec::with_capacity(args.len());
+        let mut arg_tys = Vec::with_capacity(args.len());
+        for arg in args {
+            machine_type(&arg.ty, &self.function.file, &arg.span)?
+                .ok_or_else(|| self.unsupported(&format!("a native with an argument of type {}", arg.ty), &arg.span))?;
+            arg_tys.push(arg.ty.clone());
+            match self.expr(arg)? {
+                Out::Value(v) => values.push(v),
+                Out::Unit => unreachable!("sema checks that a native's argument has a value"),
+                Out::Diverged => return Ok(Out::Diverged),
+            }
+        }
+        let ret = machine_type(&e.ty, &self.function.file, &e.span)?;
+        let type_args = native_type_args(sig_params, sig_ret, &arg_tys, &e.ty).into_boxed_slice();
+        let type_args_ptr = type_args.as_ptr() as i64;
+        self.unit.tables.type_args.push(type_args);
+
+        // The argument words, then the result, in stack slots of the calling function.
+        let args_slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            (8 * values.len().max(1)) as u32,
+            3,
+        ));
+        for (i, value) in values.iter().enumerate() {
+            let word = self.to_word(*value);
+            let ptr_ty = self.unit.ptr;
+            self.b.ins().stack_store(ptr_ty, word, args_slot, (8 * i) as i32);
+        }
+        let ret_slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
+
+        let ptr = self.unit.ptr;
+        let mut signature = self.unit.module.make_signature();
+        for _ in 0..4 {
+            signature.params.push(AbiParam::new(ptr));
+        }
+        signature.returns.push(AbiParam::new(types::I32));
+        let sig_ref = self.b.import_signature(signature);
+        let function = self.b.ins().iconst(ptr, native as usize as i64);
+        let tys = self.b.ins().iconst(ptr, type_args_ptr);
+        let args_addr = self.b.ins().stack_addr(ptr, args_slot, 0);
+        let ret_addr = self.b.ins().stack_addr(ptr, ret_slot, 0);
+        let inst = self.b.ins().call_indirect(sig_ref, function, &[self.ctx, tys, args_addr, ret_addr]);
+        let code = self.b.inst_results(inst)[0];
+        let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, code, 0);
+        self.native_panic_if(failed, &e.span);
+
+        let Some(t) = ret else {
+            return Ok(Out::Unit);
+        };
+        let ptr_ty = self.unit.ptr;
+        let raw = self.b.ins().stack_load(ptr_ty, types::I64, ret_slot, 0);
+        let value = match t {
+            t if t == types::I8 => self.b.ins().ireduce(types::I8, raw),
+            t if t == types::F64 => self.b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
+            _ => raw,
+        };
+        Ok(Out::Value(value))
+    }
+
+    /// `trap_if` for the panic of a native call: the native has recorded its panic, which becomes the pending one.
+    fn native_panic_if(&mut self, flag: Value, span: &Span) {
+        let panic_block = self.b.create_block();
+        self.b.set_cold_block(panic_block);
+        let cont = self.b.create_block();
+        self.b.ins().brif(flag, panic_block, &[], cont, &[]);
+
+        self.b.switch_to_block(panic_block);
+        let site = self.unit.tables.sites.len() as u32;
+        self.unit.tables.sites.push(PanicSite {
+            code: "",
+            message: String::new(),
+            function: self.function.name.clone(),
+            file: self.function.file.clone(),
+            span: *span,
+        });
+        let site_id = self.b.ins().iconst(types::I32, i64::from(site));
+        let ptr = self.unit.ptr;
+        let id = self.unit.helper("kachel_jit_native_panic", &[ptr, types::I32], None);
+        let panic = self.unit.module.declare_func_in_func(id, self.b.func);
+        self.b.ins().call(panic, &[self.ctx, site_id]);
+        self.return_dummy();
+
+        self.b.switch_to_block(cont);
     }
 
     /// Branches to a cold block when `flag` is set: the block records the panic of a new site and returns. Continues in

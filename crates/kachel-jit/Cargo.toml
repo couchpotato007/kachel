@@ -12,3 +12,6 @@ cranelift-frontend = "0.138.2"
 cranelift-jit = "0.138.2"
 cranelift-module = "0.138.2"
 cranelift-native = "0.138.2"
+
+[dev-dependencies]
+kachel-std = { path = "../kachel-std" }

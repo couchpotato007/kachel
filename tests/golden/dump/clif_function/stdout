@@ -45,10 +45,10 @@ block4 cold:
     return v10  ; v10 = 0
 
 block5:
-    v11 = load.i64 notrap aligned v0+168
+    v11 = load.i64 notrap aligned v0+256
     v12 = iconst.i64 1
     v13 = iadd v11, v12  ; v12 = 1
-    store notrap aligned v13, v0+168
+    store notrap aligned v13, v0+256
     v14 = iconst.i64 0x4e20
     v15 = icmp sge v13, v14  ; v14 = 0x4e20
     brif v15, block6, block7
@@ -61,10 +61,10 @@ block6 cold:
 
 block7:
     v18 = call fn1(v0, v7)
-    v19 = load.i64 notrap aligned v0+168
+    v19 = load.i64 notrap aligned v0+256
     v20 = iconst.i64 -1
     v21 = iadd v19, v20  ; v20 = -1
-    store notrap aligned v21, v0+168
+    store notrap aligned v21, v0+256
     v22 = load.i8 notrap aligned v0
     brif v22, block8, block9
 
@@ -86,10 +86,10 @@ block10 cold:
     return v30  ; v30 = 0
 
 block11:
-    v31 = load.i64 notrap aligned v0+168
+    v31 = load.i64 notrap aligned v0+256
     v32 = iconst.i64 1
     v33 = iadd v31, v32  ; v32 = 1
-    store notrap aligned v33, v0+168
+    store notrap aligned v33, v0+256
     v34 = iconst.i64 0x4e20
     v35 = icmp sge v33, v34  ; v34 = 0x4e20
     brif v35, block12, block13
@@ -102,10 +102,10 @@ block12 cold:
 
 block13:
     v38 = call fn5(v0, v27)
-    v39 = load.i64 notrap aligned v0+168
+    v39 = load.i64 notrap aligned v0+256
     v40 = iconst.i64 -1
     v41 = iadd v39, v40  ; v40 = -1
-    store notrap aligned v41, v0+168
+    store notrap aligned v41, v0+256
     v42 = load.i8 notrap aligned v0
     brif v42, block14, block15
 

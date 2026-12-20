@@ -11,6 +11,7 @@ mod runtime;
 
 use kachel_diag::Span;
 use kachel_ir::{FnId, Panic, Program};
+use kachel_rt::RtCtx;
 use runtime::{JitCtx, Tables};
 use cranelift_jit::JITModule;
 use std::collections::HashMap;
@@ -99,7 +100,7 @@ impl Compiled {
     fn run_here(&self, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
         let mut globals = vec![0i64; self.global_count];
         let mut ctx = JitCtx {
-            panicking: 0,
+            rt: RtCtx::default(),
             globals: globals.as_mut_ptr(),
             out,
             tables: &self.tables,
@@ -111,7 +112,7 @@ impl Compiled {
         let globals_ptr = ctx.globals;
         for &(global, shim) in &self.inits {
             let value = call_shim(shim, ctx_ptr);
-            if ctx.panicking != 0 {
+            if ctx.rt.panicking != 0 {
                 return Err(ctx.take_panic());
             }
             // SAFETY: `global` is below `global_count`, the length of `globals`, which outlives the run.
@@ -119,7 +120,7 @@ impl Compiled {
         }
         let shim = *self.shims.get(&entry).expect("the entry was given to compile");
         call_shim(shim, ctx_ptr);
-        if ctx.panicking != 0 {
+        if ctx.rt.panicking != 0 {
             return Err(ctx.take_panic());
         }
         Ok(())
@@ -291,7 +292,9 @@ mod tests {
 
     #[test]
     fn the_panic_flag_is_the_first_field_of_the_context() {
-        assert_eq!(std::mem::offset_of!(runtime::JitCtx<'static>, panicking), 0);
+        // The context starts with the runtime's context, which starts with the panic flag (ADR 0039, point 5).
+        assert_eq!(std::mem::offset_of!(runtime::JitCtx<'static>, rt), 0);
+        assert_eq!(std::mem::offset_of!(kachel_rt::RtCtx, panicking), 0);
     }
 
     #[test]
@@ -493,6 +496,44 @@ mod tests {
             assert_eq!(panic.code, "E0507");
             assert_eq!(panic.message, message);
         }
+    }
+
+    #[test]
+    fn min_and_max_agree_with_the_interpreter() {
+        // print(min(3, 5)), print(max(3, 5)), print(min(nan, 1.0)), print(max(1.0, nan)), print(min(-0.0, 0.0)),
+        // print(max(0.0, -0.0)), print(min(true, false)), print(max(false, true))
+        let nan = || float(f64::NAN);
+        let boolean = |b: bool| expr(Ty::Bool, ExprKind::Bool(b));
+        let body = block(
+            vec![
+                Stmt::Expr(print(builtin_call(Builtin::Min, Ty::Int, vec![int(3), int(5)]))),
+                Stmt::Expr(print(builtin_call(Builtin::Max, Ty::Int, vec![int(3), int(5)]))),
+                Stmt::Expr(print(builtin_call(Builtin::Min, Ty::Float, vec![nan(), float(1.0)]))),
+                Stmt::Expr(print(builtin_call(Builtin::Max, Ty::Float, vec![float(1.0), nan()]))),
+                Stmt::Expr(print(builtin_call(Builtin::Min, Ty::Float, vec![float(-0.0), float(0.0)]))),
+                Stmt::Expr(print(builtin_call(Builtin::Max, Ty::Float, vec![float(0.0), float(-0.0)]))),
+                Stmt::Expr(print(builtin_call(Builtin::Min, Ty::Bool, vec![boolean(true), boolean(false)]))),
+                Stmt::Expr(print(builtin_call(Builtin::Max, Ty::Bool, vec![boolean(false), boolean(true)]))),
+            ],
+            None,
+        );
+        let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
+        assert_eq!(out.as_deref(), Ok("3\n5\n1.0\nNaN\n-0.0\n0.0\nfalse\ntrue\n"));
+    }
+
+    #[test]
+    fn a_native_of_the_standard_library_agrees_with_the_interpreter() {
+        // print(sqrt(2.0)) through the native of std/math
+        let sqrt = expr(
+            Ty::Float,
+            ExprKind::Native {
+                native: kachel_ir::Native::Float(kachel_std::FloatOp::Sqrt),
+                args: vec![float(2.0)],
+            },
+        );
+        let body = block(vec![Stmt::Expr(print(sqrt))], None);
+        let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
+        assert_eq!(out.as_deref(), Ok("1.4142135623730951\n"));
     }
 
     #[test]

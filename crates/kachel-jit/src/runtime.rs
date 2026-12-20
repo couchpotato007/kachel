@@ -7,7 +7,7 @@
 
 use kachel_diag::Span;
 use kachel_ir::{Frame, Panic};
-use kachel_rt::{value_ops, TypeInfo};
+use kachel_rt::{value_ops, RtCtx, TypeInfo};
 use std::io::Write;
 
 /// The site of a panic in compiled code: what `kachel_jit_panic` records, indexed by the id the code passes.
@@ -35,13 +35,18 @@ pub(crate) struct FrameSite {
 pub(crate) struct Tables {
     pub sites: Vec<PanicSite>,
     pub frames: Vec<FrameSite>,
+    /// The type arguments of each native call site (`kachel_ir::native_type_args`), one boxed slice per site. The boxes
+    /// do not move, so the code can embed their addresses.
+    pub type_args: Vec<Box<[&'static TypeInfo]>>,
 }
 
-/// The context of one run of the program. Its address is the first argument of every compiled function.
+/// The context of one run of the program. Its address is the first argument of every compiled function, and the first
+/// argument of every native (the runtime's `RtCtx` is its first field, so the two addresses are the same).
 #[repr(C)]
 pub(crate) struct JitCtx<'a> {
-    /// Set to 1 when a panic is pending. Must stay at offset 0: the code loads it after every call.
-    pub panicking: u8,
+    /// The runtime's context of natives. Its panic flag is the byte at offset 0, which the code loads after every call
+    /// (ADR 0039, point 5), and the pending panic of a native is in `rt.panic` until its call site takes it.
+    pub rt: RtCtx,
     /// The values of the top-level lets, one `i64` each (a `bool` is 0 or 1).
     pub globals: *mut i64,
     pub out: &'a mut dyn Write,
@@ -58,9 +63,9 @@ pub(crate) struct JitCtx<'a> {
 }
 
 impl JitCtx<'_> {
-    /// The pending panic. Only called when `panicking` is set, which a panic site does after it records the panic.
+    /// The pending panic. Only called when the flag is set, which a panic site does after it records the panic.
     pub fn take_panic(&mut self) -> Panic {
-        self.panicking = 0;
+        self.rt.panicking = 0;
         self.pending.take().expect("a set panic flag has a pending panic")
     }
 }
@@ -91,7 +96,29 @@ pub(crate) extern "C" fn kachel_jit_panic(ctx: *mut u8, site: u32) {
             span,
         }],
     });
-    ctx.panicking = 1;
+    ctx.rt.panicking = 1;
+}
+
+/// Turns the panic that a native raised (in `rt.panic`, with its code and message) into the pending panic of site `site`:
+/// it is reported where the native is called, as the interpreter reports a native's panic (`Machine::fail`).
+pub(crate) extern "C" fn kachel_jit_native_panic(ctx: *mut u8, site: u32) {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let site = &ctx.tables.sites[site as usize];
+    let raised = ctx.rt.panic.take().expect("a native that returns PANIC has set its panic");
+    let span = site.span;
+    ctx.pending = Some(Panic {
+        code: raised.code,
+        message: raised.message,
+        file: site.file.clone(),
+        span,
+        stack: vec![Frame {
+            function: site.function.clone(),
+            file: site.file.clone(),
+            span,
+        }],
+    });
+    ctx.rt.panicking = 1;
 }
 
 /// Adds the frame of call site `frame` to the pending panic, as the caller returns it.

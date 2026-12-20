@@ -15,7 +15,7 @@ pub(crate) struct Signature<'s> {
 }
 
 /// The signature of a built-in that runs on the runtime layout (`kachel_rt::natives::builtin_fn`).
-pub(crate) fn builtin_signature(builtin: Builtin) -> Option<(Vec<Ty>, Ty)> {
+pub fn builtin_signature(builtin: Builtin) -> Option<(Vec<Ty>, Ty)> {
     let a = || Ty::Var(0);
     let array = || Ty::Array(Box::new(a()));
     Some(match builtin {
@@ -46,7 +46,7 @@ pub(crate) fn builtin_signature(builtin: Builtin) -> Option<(Vec<Ty>, Ty)> {
 
 /// Whether the built-in `builtin` runs on the runtime layout: its arguments are passed as words. The others (`print`,
 /// `assert`, `panic`) take their arguments as values.
-pub(crate) fn runs_on_words(builtin: Builtin) -> bool {
+pub fn runs_on_words(builtin: Builtin) -> bool {
     kachel_rt::natives::builtin_fn(builtin).is_some() && builtin_signature(builtin).is_some()
 }
 
@@ -161,6 +161,22 @@ pub(crate) fn instantiate(pattern: &Ty, solution: &Solution) -> Ty {
         }
         other => other.clone(),
     }
+}
+
+/// The type arguments of a native call, as the interpreter passes them (ADR 0036, "Services (M3-06)"): the solved type
+/// variables of the signature, then the result type, then the parameter types. `params` and `ret` are the signature (its
+/// variables are `Ty::Var`), `arg_tys` the concrete argument types and `call_ret` the type of the call. The JIT passes
+/// the same words to the natives as the interpreter does.
+pub fn native_type_args(params: &[Ty], ret: &Ty, arg_tys: &[Ty], call_ret: &Ty) -> Vec<&'static kachel_rt::TypeInfo> {
+    let mut solved = solve(params, arg_tys);
+    bind(ret, call_ret, &mut solved, false);
+    let ret_ty = instantiate(ret, &solved);
+    type_vars(params, ret)
+        .iter()
+        .map(|v| kachel_rt::type_info(&instantiate(&Ty::Var(*v), &solved)))
+        .chain(std::iter::once(kachel_rt::type_info(&ret_ty)))
+        .chain(params.iter().map(|p| kachel_rt::type_info(&instantiate(p, &solved))))
+        .collect()
 }
 
 #[cfg(test)]

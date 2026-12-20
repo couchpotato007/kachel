@@ -32,6 +32,7 @@ pub use words::{element_or_region, function_of, owned_int, owned_record, owned_s
 pub use signal::NodeId;
 pub use json::{decode_props, decode_value, to_json_value};
 pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
+pub use signature::{builtin_signature, native_type_args, runs_on_words};
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;

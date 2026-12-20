@@ -77,7 +77,6 @@ run/std_array
 run/std_array_slice_json
 run/std_map
 run/std_math
-run/std_math_abs_overflow
 run/std_option
 run/std_pipes
 run/std_result
