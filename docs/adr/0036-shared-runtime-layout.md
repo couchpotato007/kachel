@@ -337,6 +337,14 @@ steps 1 and 2 are in, and step 3 up to G5; G6 is open (see the end of this secti
   gets the payload types of each enum (`install_enum_types`) and rebuilds the variant with them (`Owned::retype_variant`).
   Golden case `run/generic_global_enum_words` (listed in `jit_unsupported.txt`), unit tests in `kachel-rt` and `kachel-ir`.
 
-**Open (M3-08 not finished):** the removal of the native bridge and of `natives::call`'s `Value` arguments, the
-`// M3-08:` points, and the leak test (G6), and the final measurement. Until then `Value` and `rt_conv` are used by the
-interpreter as in M3-07, with the words of `Value::Rt` at the boundaries.
+- **G6 step 3 (producers and boundary).** Every construct and native emits `Value::Rt`; the `// M3-08:` points and the
+  conversions of `Session::call` and `call_closure` are gone; the rt_conv helpers without callers are removed. Deviations:
+  (1) `legacy` and `legacy_in` stay with `#[allow(dead_code)]`, and the old variants with them, for step 4. (2) rt_conv's
+  value-based inference and legacy writer stay: its tests use them, and the seams fixed for this step keep the tests as
+  they are. (3) `MatchPat::Lit` keeps its `Value` constants until M3-09, as the decisions allow. (4) The native operations,
+  the call boundary and the pattern matcher changed in one commit: they share the words signatures. Golden suite: 9.80 s
+  before this step, 9.1 to 10.2 s after (five runs, the machine is noisy).
+
+**Open (M3-08 not finished):** step 4 (the old variants, `legacy`, and the value-based inference and writer of rt_conv),
+the leak test (G6), and the final measurement. Until then the old variants are only built by rt_conv and by the lowering of
+literal patterns.
