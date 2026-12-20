@@ -530,3 +530,83 @@ fn a_component_tree_on_the_jit_gives_back_every_object_it_made() {
     }
     assert_eq!(live_objects(), before, "the tree leaves no object alive: its state, derived values, regions and placeholder included");
 }
+
+/// A component whose button writes its state and then panics: the writes of a handler that panics are discarded
+/// (ADR 0009, ADR 0031), as the interpreter discards them.
+const CLICKER_SOURCE: &str = r#"component Clicker()
+  state n = 0
+  Row { spacing = 6px,
+    Button { text = "ok", on_click = fn() n = n + 1 end },
+    Button { text = "boom", on_click = fn()
+      n = n + 100
+      panic("boom")
+    end },
+  }
+end
+"#;
+
+/// The `on_click` handlers of a scene, in order.
+fn handlers_of(node: &Node, out: &mut Vec<Owned>) {
+    for (label, value) in &node.props {
+        if &**label == "on_click" {
+            out.push(value.clone());
+        }
+    }
+    for child in &node.children {
+        handlers_of(child, out);
+    }
+}
+
+/// Clicks the `boom` and then the `ok` button, as the UI runs a handler: as a transaction of its writes. The text of the
+/// scene is taken after each click, with the code of its panic if it has one.
+fn click_steps<'a>(program: &'a Program, runtime: &mut Runtime<'a>) -> Vec<String> {
+    let mut tree = Tree::new(runtime, program);
+    tree.build_root(component_named(program, "Clicker"), Vec::new());
+    let mut handlers = Vec::new();
+    handlers_of(&tree.snapshot(), &mut handlers);
+    let mut steps = Vec::new();
+    for handler in [handlers[1].clone(), handlers[0].clone()] {
+        let session = tree.runtime().session();
+        session.begin_writes();
+        let outcome = session.call_closure(ROOT_OWNER, &handler, Vec::new(), span_of("", 0..0));
+        match &outcome {
+            Ok(_) => session.commit_writes(),
+            Err(_) => session.rollback_writes(),
+        }
+        steps.push(match outcome {
+            Ok(_) => "ok".to_string(),
+            Err(panic) => panic.code.to_string(),
+        });
+        let mut text = String::new();
+        node_text(&tree.snapshot(), 0, &mut text);
+        steps.push(text);
+    }
+    steps
+}
+
+#[test]
+fn a_click_handler_that_panics_discards_its_writes_on_both_backends() {
+    let program = compile("clicker", CLICKER_SOURCE);
+    let entries = component_entries(&program);
+
+    let mut interp_out: Vec<u8> = Vec::new();
+    let interp = {
+        let mut runtime = Runtime::new(&program, &mut interp_out, fake_clock()).expect("the initializers run");
+        click_steps(&program, &mut runtime)
+    };
+
+    let mono = monomorphize(&program, &entries);
+    let compiled = Compiled::compile_session(&mono).expect("the components compile");
+    let mut jit_out: Vec<u8> = Vec::new();
+    let jit = {
+        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state)))
+            .expect("the initializers run");
+        click_steps(&program, &mut runtime)
+    };
+
+    assert_eq!(jit, interp, "the clicks of the JIT and the interpreter");
+    assert_eq!(jit[0], "E0505", "the handler that writes and panics panics: {jit:?}");
+    assert!(jit[1].contains("n=0"), "its write is discarded: {}", jit[1]);
+    assert_eq!(jit[2], "ok", "the handler that does not panic runs");
+    assert!(jit[3].contains("n=1"), "its write is kept: {}", jit[3]);
+}
