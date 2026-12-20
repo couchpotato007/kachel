@@ -1,7 +1,7 @@
 # 0050: Polymorphic recursion on the JIT by runtime types
 
-Status: accepted (decided by the user: run it like Rust's `dyn` instead of forbidding it); the details below are
-proposed (decided by Claude, for review)
+Status: accepted (decided by the user: run it like Rust's `dyn` instead of forbidding it; then, on 2026-12-20, run the
+dynamic components in the interpreter, see "Amendment"); the details are proposed (decided by Claude, for review)
 
 ## Context
 
@@ -80,3 +80,22 @@ Not done (what is left of M3-25, 81-C points 2 to 7 and 81-D):
   test-only switch that refuses the program in the JIT (point 4), which is not written.
 - Leak tests with a mutation check (point 5), `jit_unsupported.txt` and `JIT_SKIPPED` (`language_md.rs`) still list the
   `wrap` program.
+
+## Amendment: dynamic components run in the interpreter (decided by the user)
+
+Two runs of the compiled scheme above (points 2–4) got only the detection and the helpers done: uniform words reach
+through the whole JIT lowering. The user decided the smaller way, which keeps the direction (types at run time):
+
+1. Mono keeps detecting dynamic components (`dynamic_functions`, only growing cycles). It makes **no** instance of a
+   dynamic function. A call from monomorphic code to a dynamic function is lowered in the mono IR as an interpreter
+   call: the callee's `FnId` and the call's concrete substitution σ (always concrete at that boundary).
+2. The JIT compiles such a call as a call of a runtime helper (`kachel_jit_interp_call`): it converts the argument
+   words to `Owned` (the shared kachel-rt layout, ADR 0036), runs the function on the interpreter with σ (the
+   interpreter carries σ per frame, M3-08), and writes the result words back. Everything the dynamic function calls
+   runs on the interpreter too.
+3. The interpreter call shares the run's output, its session state (signals, scheduler) when there is one, the depth
+   counter (E0506 counts both kinds of frames) and the panic path: a panic in interpreted code becomes the JIT's
+   pending panic with the interpreter's frames, so the trace equals the interpreter-only run.
+4. `kachel dump --stage=mono` marks the interpreter calls; an agent sees which code runs interpreted.
+5. Points 2–4 of the Decision (hidden `TypeInfo` parameters, uniform words in compiled code) are not built.
+   `kachel_rt::uniform` stays for a later compiled scheme or is removed if unused (M3-24 decides).
