@@ -3,6 +3,7 @@
 //! A value is a sequence of 8-byte words. Heap objects start with a two-word header. This crate knows nothing of the
 //! interpreter's `Value`; the conversions live in `kachel-ir` (`rt_conv`).
 
+pub mod build;
 mod ctx;
 mod heap;
 mod layout;
@@ -24,5 +25,7 @@ pub use typeinfo::{install_enums, type_info, EnumDecl, TypeInfo};
 
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod build_tests;
 #[cfg(test)]
 mod heap_tests;
