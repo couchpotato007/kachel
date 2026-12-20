@@ -48,7 +48,7 @@ enum Source {
     /// The binding of the element that sets the prop, owned by the scope of that element.
     Binding { id: NodeId, owner: usize },
     /// A plain value: the props given to the root (`--props`).
-    Value(Owned),
+    Given(Owned),
 }
 
 /// A `state` or `derived` declaration of a body: its name, its signal, whether it is derived, the schema of a state, and
@@ -182,7 +182,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     pub fn build_root(&mut self, component: &Component, given: Vec<(Rc<str>, Option<Owned>)>) {
         let sources = given
             .into_iter()
-            .filter_map(|(name, value)| value.map(|v| (name, Source::Value(v))))
+            .filter_map(|(name, value)| value.map(|v| (name, Source::Given(v))))
             .collect();
         self.root = self.instance(component, sources, usize::MAX);
         self.settle();
@@ -348,7 +348,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 _ => None,
             };
             let value = match source {
-                Some(Source::Value(v)) => v,
+                Some(Source::Given(v)) => v,
                 Some(Source::Binding { id, .. }) => self.session().peek(id)?,
                 None => {
                     let default = prop.default.expect("an omitted prop has a default");

@@ -1,7 +1,7 @@
 //! The runtime value layout of Kachel (ADR 0036): one C-ABI memory layout shared by all backends.
 //!
-//! A value is a sequence of 8-byte words. Heap objects start with a two-word header. This crate knows nothing of the
-//! interpreter's `Value`; the conversions live in `kachel-ir` (`rt_conv`).
+//! A value is a sequence of 8-byte words. Heap objects start with a two-word header. This crate does not depend on the
+//! IR: the caller installs the enums it needs (`install_enums`), and an `Owned` pairs the words with their `TypeInfo`.
 
 pub mod build;
 mod ctx;
