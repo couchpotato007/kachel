@@ -257,7 +257,6 @@ unsafe fn release_words(words: &[u64], mask: &[bool]) {
 /// `p` must be a live object of this runtime with no references left.
 unsafe fn free_object(p: u64) {
     let desc = descriptor_of(p);
-    let total = object_words(p);
     let kind = kind_of(p);
     if kind == ObjKind::Closure {
         // The tokens of the pins (ADR 0053, point 7) go with the closure.
@@ -290,9 +289,7 @@ unsafe fn free_object(p: u64) {
         ObjKind::Boxed => release_words(body(p, BOXED_BODY), desc.flat()),
         ObjKind::Opaque => drop(Box::from_raw(word(p, OPAQUE_BOX) as *mut Box<dyn Any>)),
     }
-    LIVE.with(|c| c.set(c.get() - 1));
-    LIVE_TOTAL.fetch_sub(1, Ordering::SeqCst);
-    drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p as *mut u64, total)));
+    free_memory(p);
 }
 
 /// The number of words of the object `p`, header included.
@@ -508,6 +505,97 @@ pub unsafe fn boxed_set(p: u64, at: usize, words: &[u64]) {
     fill(p, BOXED_BODY + at, words);
 }
 
+/// Drops the scrutinee `p` of a reuse arm (ADR 0054, 67-D point 3). When `p` is unique, the arm owns its only reference:
+/// the counted words of its fields are released, and `p` is returned as a token. Its memory is still live (not counted as
+/// freed), and a constructor of the same size builds its new object in it (`variant_new_at`, `boxed_new_at`), or
+/// `free_token` frees it. When `p` is shared, one reference is released and the token is 0: the constructor allocates.
+///
+/// # Safety
+/// `p` must be a live variant or boxed object of this runtime, and the caller gives up the reference it owns.
+pub unsafe fn drop_reuse(p: u64) -> u64 {
+    if !is_unique(p) {
+        release(p);
+        return 0;
+    }
+    let desc = descriptor_of(p);
+    match kind_of(p) {
+        ObjKind::Variant => release_words(body(p, VARIANT_BODY), desc.flat()),
+        ObjKind::Boxed => release_words(body(p, BOXED_BODY), desc.flat()),
+        other => panic!("kachel-rt: a {other:?} object is not reused"),
+    }
+    p
+}
+
+/// Frees the memory of the token `t` that `drop_reuse` returned and no constructor took (its fields were released then).
+/// A token of 0 is nothing.
+///
+/// # Safety
+/// `t` must be 0 or a token of `drop_reuse` that the caller owns and that nothing else refers to.
+pub unsafe fn free_token(t: u64) {
+    if t != 0 {
+        free_memory(t);
+    }
+}
+
+/// Makes the new object of a constructor (`variant_new`) in `token`, the token of `drop_reuse` for an object of the same
+/// kind and size, or allocates it when `token` is 0. The live and allocation counts are those of the object the token
+/// holds: a reuse neither allocates nor frees.
+///
+/// # Safety
+/// `token` must be 0 or a token of `drop_reuse` for a variant object, which the caller owns and gives up.
+pub unsafe fn variant_new_at(payload: Vec<Part>, tag: u64, words: &[u64], token: u64) -> u64 {
+    if token == 0 {
+        return variant_new(payload, tag, words);
+    }
+    let (parts, masks) = split(payload);
+    let desc = intern(ObjKind::Variant, parts, masks);
+    assert_eq!(words.len(), desc.flat().len(), "kachel-rt: payload words do not match the payload layout");
+    reuse_memory(token, ObjKind::Variant, desc, VARIANT_BODY + words.len());
+    set_word(token, VARIANT_TAG, tag);
+    fill(token, VARIANT_BODY, words);
+    token
+}
+
+/// Makes the new object of a constructor (`boxed_new`) in `token` (see `variant_new_at`).
+///
+/// # Safety
+/// `token` must be 0 or a token of `drop_reuse` for a boxed object, which the caller owns and gives up.
+pub unsafe fn boxed_new_at(parts: Vec<Part>, words: &[u64], token: u64) -> u64 {
+    if token == 0 {
+        return boxed_new(parts, words);
+    }
+    let (tys, masks) = split(parts);
+    let desc = intern(ObjKind::Boxed, tys, masks);
+    assert_eq!(words.len(), desc.flat().len(), "kachel-rt: boxed words do not match the layout");
+    reuse_memory(token, ObjKind::Boxed, desc, BOXED_BODY + words.len());
+    fill(token, BOXED_BODY, words);
+    token
+}
+
+/// Writes the header of a new object of `kind` with descriptor `desc` and `words` words into the token `p`, whose memory
+/// has the same size and kind (checked): the object is counted once, as before.
+///
+/// # Safety
+/// `p` must be a token of `drop_reuse` that the caller owns.
+unsafe fn reuse_memory(p: u64, kind: ObjKind, desc: &'static Descriptor, words: usize) {
+    assert_eq!(kind_of(p), kind, "kachel-rt: a token is reused for an object of its kind");
+    assert_eq!(object_words(p), words, "kachel-rt: a token is reused for an object of its size");
+    // SAFETY: `p` is a token of `drop_reuse`, so its memory holds the header and the body of an object of `words` words
+    // (checked above), which nothing else refers to.
+    (p as *mut Header).write(Header { rc: 1, kind, flags: 0, desc });
+}
+
+/// Frees the memory of the object `p`, whose count is 0 and whose contents are released: the memory only.
+///
+/// # Safety
+/// `p` must be a live object of this runtime whose contents are released, and nothing refers to it.
+unsafe fn free_memory(p: u64) {
+    let total = object_words(p);
+    LIVE.with(|c| c.set(c.get() - 1));
+    LIVE_TOTAL.fetch_sub(1, Ordering::SeqCst);
+    drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p as *mut u64, total)));
+}
+
 /// The instance word of a built-in used as a value: a built-in has no substitution, its types come from the call (see
 /// `closure_with_instance`).
 pub const NO_INSTANCE: u64 = u64::MAX;
@@ -591,5 +679,83 @@ pub fn opaque_new(value: Box<dyn Any>) -> u64 {
 pub unsafe fn opaque_get<'a>(p: u64) -> &'a dyn Any {
     let data = word(p, OPAQUE_BOX) as *const Box<dyn Any>;
     &**data
+}
+
+#[cfg(test)]
+mod reuse_tests {
+    use super::*;
+
+    /// A variant with one string payload part, holding `s` (the reference is given to the variant).
+    fn variant_of(s: u64) -> u64 {
+        variant_new(vec![(Ty::Str, vec![true])], 1, &[s])
+    }
+
+    #[test]
+    fn drop_reuse_of_a_unique_variant_keeps_its_memory_and_releases_its_fields() {
+        let start = live_objects();
+        let p = variant_of(str_new("a"));
+        // SAFETY: `p` is a live variant whose only reference is ours.
+        let token = unsafe { drop_reuse(p) };
+        assert_eq!(token, p, "a unique object is its own token");
+        assert_eq!(live_objects(), start + 1, "the field was released, the memory is kept");
+        let before = allocations();
+        // SAFETY: `token` is the token of `drop_reuse` above, and nothing else holds it.
+        let q = unsafe { variant_new_at(vec![(Ty::Str, vec![true])], 2, &[str_new("b")], token) };
+        assert_eq!(q, token, "the constructor builds at the token");
+        assert_eq!(allocations(), before + 1, "only the new string is allocated");
+        // SAFETY: `q` is a live variant of this runtime, and the reference is ours.
+        unsafe { release(q) };
+        assert_eq!(live_objects(), start);
+    }
+
+    #[test]
+    fn drop_reuse_of_a_shared_variant_releases_one_reference_and_gives_no_token() {
+        let start = live_objects();
+        let p = variant_of(str_new("a"));
+        // SAFETY: `p` is live, and the reference added here is the one the other owner keeps.
+        unsafe { retain(p) };
+        // SAFETY: `p` is live and the reference given up is ours.
+        let token = unsafe { drop_reuse(p) };
+        assert_eq!(token, 0, "a shared object is not reused");
+        assert_eq!(live_objects(), start + 2, "the other reference keeps the object alive");
+        let before = allocations();
+        // SAFETY: a token of 0 allocates as usual.
+        let q = unsafe { variant_new_at(vec![(Ty::Str, vec![true])], 2, &[str_new("b")], token) };
+        assert_eq!(allocations(), before + 2, "the constructor allocates the variant and its string");
+        // SAFETY: the remaining reference of `p` and the variant `q` are ours.
+        unsafe {
+            release(p);
+            release(q);
+        }
+        assert_eq!(live_objects(), start);
+    }
+
+    #[test]
+    fn free_token_frees_a_token_that_no_constructor_took() {
+        let start = live_objects();
+        let p = variant_of(str_new("a"));
+        // SAFETY: `p` is a live variant whose only reference is ours.
+        let token = unsafe { drop_reuse(p) };
+        // SAFETY: `token` is a token of `drop_reuse` that nothing else holds.
+        unsafe { free_token(token) };
+        assert_eq!(live_objects(), start);
+    }
+
+    #[test]
+    fn boxed_objects_are_reused_the_same_way() {
+        let start = live_objects();
+        let p = boxed_new(vec![(Ty::Str, vec![true]), (Ty::Int, vec![false])], &[str_new("a"), 7]);
+        // SAFETY: `p` is a live boxed object whose only reference is ours.
+        let token = unsafe { drop_reuse(p) };
+        assert_eq!(token, p);
+        // SAFETY: the token is consumed by `boxed_new_at`, which builds a boxed object of the same size.
+        let q = unsafe { boxed_new_at(vec![(Ty::Int, vec![false]), (Ty::Str, vec![true])], &[3, str_new("b")], token) };
+        assert_eq!(q, token);
+        // SAFETY: `q` is a live boxed object and the reference is ours.
+        assert_eq!(unsafe { boxed_words(q) }[0], 3);
+        // SAFETY: as above.
+        unsafe { release(q) };
+        assert_eq!(live_objects(), start);
+    }
 }
 
