@@ -49,6 +49,8 @@
                 "props": {},
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "w(8)",
@@ -111,6 +113,8 @@
                 "props": {},
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "w(8)",
@@ -163,6 +167,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "h(26)",
@@ -235,6 +241,8 @@
                 "props": {},
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "w(8)",
@@ -297,6 +305,8 @@
                 "props": {},
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "w(8)",
@@ -349,6 +359,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "h(26)",
@@ -421,6 +433,8 @@
                 "props": {},
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "w(8)",
@@ -483,6 +497,8 @@
                 "props": {},
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "w(8)",
@@ -535,6 +551,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "h(26)",
@@ -586,6 +604,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "gap(2)",
@@ -632,6 +652,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Items",
     "state": {},
     "derived": {}

@@ -51,6 +51,8 @@
                 },
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "bg(#22c55eff)",
@@ -94,6 +96,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "p(1)",
@@ -163,6 +167,8 @@
                 },
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "bg(#0f172aff)",
@@ -206,6 +212,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "p(1)",
@@ -252,6 +260,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "p(1)",
@@ -298,6 +308,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Bg",
     "state": {},
     "derived": {}

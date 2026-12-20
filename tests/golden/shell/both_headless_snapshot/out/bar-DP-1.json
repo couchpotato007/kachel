@@ -46,6 +46,8 @@
                 "prop Bar.output"
               ]
             },
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "text_base",
@@ -97,6 +99,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [],
             "computed": {
               "padding": [
@@ -143,6 +147,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [],
             "computed": {
               "padding": [
@@ -177,6 +183,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [],
         "computed": {
           "padding": [
@@ -214,6 +222,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Bar",
     "state": {},
     "derived": {}

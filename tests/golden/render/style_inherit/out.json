@@ -40,6 +40,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [],
             "computed": {
               "padding": [
@@ -90,6 +92,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "fg(#f59e0bff)",
@@ -155,6 +159,8 @@
                 },
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [],
                 "computed": {
                   "padding": [
@@ -193,6 +199,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "p(1)",
@@ -239,6 +247,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "fg(#38bdf8ff)",
@@ -301,6 +311,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Inherit",
     "state": {},
     "derived": {}

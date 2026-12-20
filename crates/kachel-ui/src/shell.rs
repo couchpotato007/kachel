@@ -11,7 +11,7 @@ use kachel_ir::{Anchor, FnId, Panic, Program, Runtime, SurfaceEvent, SurfaceRequ
 use kachel_render::{font_system, FontSystem, Painter, Pixmap};
 use serde_json::{json, Value as Json};
 
-use crate::inspect::Inspector;
+use crate::inspect::{mark, Inspector, Pointer};
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
 use crate::{layout, paint, scene, Node, Tree};
 
@@ -135,6 +135,8 @@ pub(crate) struct Open {
     pub(crate) frames: u64,
     /// The laid-out tree and the frame of the last render (set by `frame`).
     pub(crate) last: Option<(Node, Pixmap)>,
+    /// The pointer over the surface: the hovered and the pressed nodes (SPEC 11.4), applied to each render.
+    pub(crate) pointer: Pointer,
 }
 
 /// One open surface as the snapshot of a run shows it (ADR 0030): its output, the number of frames rendered for it, its scene
@@ -362,7 +364,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             },
         };
         let scope = self.tree.add_surface(&request.root);
-        self.open.push(Open { request: request.id, scope, id, desc, frames, last: None });
+        self.open.push(Open { request: request.id, scope, id, desc, frames, last: None, pointer: Pointer::default() });
         if let Some((path, hold_clock)) = self.inspect_path.take() {
             match Inspector::open(path.clone(), self.tree.runtime(), hold_clock) {
                 Ok(inspector) => self.inspector = Some(inspector),
@@ -411,7 +413,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.desc.width = width;
             open.desc.height = height;
             let scale = open.desc.scale;
+            let pointer = open.pointer.clone();
             let mut node = self.tree.surface_snapshot(scope);
+            mark(&mut node, "0", &pointer);
             layout(&mut node, width, height, &mut self.fonts);
             let mut painter = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
                 .expect("a non-empty surface");

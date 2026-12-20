@@ -88,6 +88,8 @@
                             "prop Main/Pair/Label[0].text"
                           ]
                         },
+                        "hovered": false,
+                        "pressed": false,
                         "style": [
                           {
                             "utility": "fg(#00ff00ff)",
@@ -131,6 +133,8 @@
                       }
                     ],
                     "bindings": {},
+                    "hovered": false,
+                    "pressed": false,
                     "path": "Main/Pair/Label[0]",
                     "state": {},
                     "derived": {}
@@ -172,6 +176,8 @@
                             "prop Main/Pair/Label[1].text"
                           ]
                         },
+                        "hovered": false,
+                        "pressed": false,
                         "style": [
                           {
                             "utility": "fg(#ff8800ff)",
@@ -215,12 +221,16 @@
                       }
                     ],
                     "bindings": {},
+                    "hovered": false,
+                    "pressed": false,
                     "path": "Main/Pair/Label[1]",
                     "state": {},
                     "derived": {}
                   }
                 ],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "gap(1)",
@@ -263,12 +273,16 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "path": "Main/Pair",
             "state": {},
             "derived": {}
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "p_px(2px)",
@@ -311,6 +325,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Main",
     "state": {},
     "derived": {}

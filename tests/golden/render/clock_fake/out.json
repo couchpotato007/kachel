@@ -38,6 +38,8 @@
             "source time.now(1s)"
           ]
         },
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "text_px(32px)",
@@ -81,6 +83,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Clock",
     "state": {},
     "derived": {}

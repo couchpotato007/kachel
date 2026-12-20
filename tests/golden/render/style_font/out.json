@@ -40,6 +40,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "font_normal",
@@ -94,6 +96,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "font_medium",
@@ -148,6 +152,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "font_semibold",
@@ -202,6 +208,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "font_bold",
@@ -256,6 +264,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "font_weight(550)",
@@ -298,6 +308,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "p(2)",
@@ -356,6 +368,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Fonts",
     "state": {},
     "derived": {}

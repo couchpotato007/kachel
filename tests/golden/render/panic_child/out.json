@@ -40,6 +40,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [],
             "computed": {
               "padding": [
@@ -99,10 +101,14 @@
                   "at": "main.kl:4:19"
                 },
                 "children": [],
-                "bindings": {}
+                "bindings": {},
+                "hovered": false,
+                "pressed": false
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "path": "Mixed/Boom",
             "state": {},
             "derived": {}
@@ -121,6 +127,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [],
             "computed": {
               "padding": [
@@ -155,6 +163,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "gap(2)",
@@ -197,6 +207,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Mixed",
     "state": {},
     "derived": {}

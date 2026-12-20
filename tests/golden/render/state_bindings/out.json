@@ -61,6 +61,8 @@
                     "prop Panel/Badge.n"
                   ]
                 },
+                "hovered": false,
+                "pressed": false,
                 "style": [],
                 "computed": {
                   "padding": [
@@ -95,6 +97,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "path": "Panel/Badge",
             "state": {},
             "derived": {}
@@ -113,6 +117,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [],
             "computed": {
               "padding": [
@@ -159,6 +165,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [],
             "computed": {
               "padding": [
@@ -205,6 +213,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [],
             "computed": {
               "padding": [
@@ -253,6 +263,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "p(1)",
@@ -304,6 +316,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "gap(1)",
@@ -346,6 +360,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Panel",
     "state": {
       "count": 4

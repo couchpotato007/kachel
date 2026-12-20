@@ -40,6 +40,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "fg(#ebcb8bff)",
@@ -108,6 +110,8 @@
                 },
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "p_px(6px)",
@@ -176,6 +180,8 @@
                 },
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "p(1)",
@@ -227,6 +233,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "gap_px(6px)",
@@ -302,6 +310,8 @@
                 },
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [],
                 "computed": {
                   "padding": [
@@ -348,6 +358,8 @@
                 },
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [],
                 "computed": {
                   "padding": [
@@ -382,6 +394,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "p_px(6px)",
@@ -437,6 +451,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "gap(2)",
@@ -487,6 +503,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Set",
     "state": {},
     "derived": {}

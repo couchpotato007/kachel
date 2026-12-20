@@ -72,6 +72,8 @@
                         "prop Shelf/Badge[0].label"
                       ]
                     },
+                    "hovered": false,
+                    "pressed": false,
                     "style": [
                       {
                         "utility": "fg(#ebcb8bff)",
@@ -111,6 +113,8 @@
                   }
                 ],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "p(1)",
@@ -161,6 +165,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "path": "Shelf/Badge[0]",
             "state": {},
             "derived": {}
@@ -211,6 +217,8 @@
                         "prop Shelf/Badge[1].label"
                       ]
                     },
+                    "hovered": false,
+                    "pressed": false,
                     "style": [
                       {
                         "utility": "fg(#a3be8cff)",
@@ -250,6 +258,8 @@
                   }
                 ],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "p(1)",
@@ -300,12 +310,16 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "path": "Shelf/Badge[1]",
             "state": {},
             "derived": {}
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "gap_px(6px)",
@@ -348,6 +362,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Shelf",
     "state": {},
     "derived": {}

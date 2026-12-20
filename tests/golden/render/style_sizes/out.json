@@ -38,6 +38,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(12)",
@@ -100,6 +102,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w_px(30px)",
@@ -162,6 +166,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "min_w(20)",
@@ -224,6 +230,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "min_w_px(50px)",
@@ -286,6 +294,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(40)",
@@ -353,6 +363,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(40)",
@@ -420,6 +432,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "h(12)",
@@ -487,6 +501,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "h(40)",
@@ -544,6 +560,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "gap(2)",
@@ -590,6 +608,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Sizes",
     "state": {},
     "derived": {}

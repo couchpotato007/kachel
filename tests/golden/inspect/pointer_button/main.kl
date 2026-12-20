@@ -1,0 +1,21 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A bar with one button: its look changes while the pointer is over it (hover) and while it is pressed (pressed). Its
+-- handler counts the presses in the state of the bar.
+component Bar({output})
+  state presses = 0
+  Row { style = [s.p(1)],
+    Button {
+      text = "presses {presses}",
+      on_click = fn()
+        presses = presses + 1
+      end,
+      style = [s.p(2), s.bg(s.slate_700), s.hover([s.bg(s.slate_500)]), s.pressed([s.bg(s.slate_300)])],
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

@@ -31,10 +31,14 @@
           "at": "main.kl:4:3"
         },
         "children": [],
-        "bindings": {}
+        "bindings": {},
+        "hovered": false,
+        "pressed": false
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Bad",
     "state": {},
     "derived": {}

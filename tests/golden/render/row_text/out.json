@@ -42,6 +42,8 @@
             },
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [],
             "computed": {
               "padding": [
@@ -92,6 +94,8 @@
                 "prop Greeting.name"
               ]
             },
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "fg(#ff0000ff)",
@@ -131,6 +135,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "gap_px(6px)",
@@ -173,6 +179,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Greeting",
     "state": {},
     "derived": {}

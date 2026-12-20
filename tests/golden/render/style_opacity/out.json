@@ -51,6 +51,8 @@
                 },
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "fg(#000000ff)",
@@ -100,6 +102,8 @@
                 "props": {},
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "bg(#3b82f6ff)",
@@ -152,6 +156,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "opacity(50)",
@@ -227,6 +233,8 @@
                 "props": {},
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "opacity(25)",
@@ -304,6 +312,8 @@
                     "props": {},
                     "children": [],
                     "bindings": {},
+                    "hovered": false,
+                    "pressed": false,
                     "style": [
                       {
                         "utility": "opacity(50)",
@@ -360,6 +370,8 @@
                   }
                 ],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "opacity(50)",
@@ -420,6 +432,8 @@
                 "props": {},
                 "children": [],
                 "bindings": {},
+                "hovered": false,
+                "pressed": false,
                 "style": [
                   {
                     "utility": "opacity(0)",
@@ -476,6 +490,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "gap(2)",
@@ -518,6 +534,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "p(2)",
@@ -568,6 +586,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Fade",
     "state": {},
     "derived": {}

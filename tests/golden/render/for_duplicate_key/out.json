@@ -31,10 +31,14 @@
           "at": "main.kl:3:29"
         },
         "children": [],
-        "bindings": {}
+        "bindings": {},
+        "hovered": false,
+        "pressed": false
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Dup",
     "state": {},
     "derived": {}

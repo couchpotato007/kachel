@@ -1,0 +1,25 @@
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=move
+{"hovered":["0","0/0","0/0/0"],"pressed":null,"clicked":null}
+$ inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out hover.png
+wrote hover.png (1920x60)
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=down
+{"hovered":["0","0/0","0/0/0"],"pressed":"0/0/0","clicked":null}
+$ inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out pressed.png
+wrote pressed.png (1920x60)
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+{"hovered":["0","0/0","0/0/0"],"pressed":null,"clicked":"0/0/0"}
+$ inspect --socket {socket} state.get path=Bar
+state presses = 1
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/9 action=move
+error[E0025]: no node at `0/9`
+exit 1
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=jump
+error[E0025]: unknown pointer action `jump`
+exit 1
+$ inspect --socket {socket} pointer surface=bar-NOPE x=1 y=1 action=move
+error[E0025]: no open surface `bar-NOPE`
+exit 1
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+{"hovered":[],"pressed":null,"clicked":null}
+$ inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out left.png
+wrote left.png (1920x60)

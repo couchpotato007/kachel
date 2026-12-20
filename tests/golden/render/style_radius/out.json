@@ -38,6 +38,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(10)",
@@ -104,6 +106,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(10)",
@@ -170,6 +174,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(10)",
@@ -236,6 +242,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(10)",
@@ -302,6 +310,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(10)",
@@ -368,6 +378,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(10)",
@@ -434,6 +446,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(10)",
@@ -500,6 +514,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(10)",
@@ -566,6 +582,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(10)",
@@ -632,6 +650,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(20)",
@@ -698,6 +718,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(10)",
@@ -764,6 +786,8 @@
             "props": {},
             "children": [],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "style": [
               {
                 "utility": "w(10)",
@@ -820,6 +844,8 @@
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [
           {
             "utility": "gap(2)",
@@ -874,6 +900,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Radius",
     "state": {},
     "derived": {}

@@ -57,6 +57,8 @@
                     "prop Pair/Show[0].v"
                   ]
                 },
+                "hovered": false,
+                "pressed": false,
                 "style": [],
                 "computed": {
                   "padding": [
@@ -91,6 +93,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "path": "Pair/Show[0]",
             "state": {},
             "derived": {}
@@ -126,6 +130,8 @@
                     "prop Pair/Show[1].v"
                   ]
                 },
+                "hovered": false,
+                "pressed": false,
                 "style": [],
                 "computed": {
                   "padding": [
@@ -160,6 +166,8 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "path": "Pair/Show[1]",
             "state": {},
             "derived": {}
@@ -195,6 +203,8 @@
                     "prop Pair/Show[2].v"
                   ]
                 },
+                "hovered": false,
+                "pressed": false,
                 "style": [],
                 "computed": {
                   "padding": [
@@ -229,12 +239,16 @@
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "path": "Pair/Show[2]",
             "state": {},
             "derived": {}
           }
         ],
         "bindings": {},
+        "hovered": false,
+        "pressed": false,
         "style": [],
         "computed": {
           "padding": [
@@ -272,6 +286,8 @@
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Pair",
     "state": {},
     "derived": {}

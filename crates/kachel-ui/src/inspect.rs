@@ -17,7 +17,8 @@ use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
 use crate::shell::{Open, SurfaceBackend, SurfaceId};
-use crate::{named_values, Node, Shell, StateError};
+use crate::style::{self, ModifierKind};
+use crate::{named_values, Bounds, Node, Shell, StateError};
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -257,6 +258,100 @@ fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Owne
     }
 }
 
+/// The pointer of a surface (SPEC 11.4, ADR 0033 point 5): its last position, the paths of the hovered nodes (the topmost
+/// node under the pointer and its ancestors, from the root) and the path of the pressed node. The surface session keeps it;
+/// program code cannot read it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Pointer {
+    pub(crate) at: Option<(f32, f32)>,
+    pub(crate) hovered: Vec<String>,
+    pub(crate) pressed: Option<String>,
+}
+
+fn contains(b: Bounds, x: f32, y: f32) -> bool {
+    x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h
+}
+
+/// The topmost node at (x, y), of any kind, as its index path: the last one in paint order (pre-order), as `hit` walks.
+fn topmost(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<String>) {
+    if contains(node.bounds, x, y) {
+        *found = Some(path.to_string());
+    }
+    for (i, child) in node.children.iter().enumerate() {
+        topmost(child, &format!("{path}/{i}"), x, y, found);
+    }
+}
+
+/// A node path and its ancestors, from the root: `0/1/2` gives `0`, `0/1` and `0/1/2`.
+fn chain(path: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for (i, part) in path.split('/').enumerate() {
+        if i > 0 {
+            current.push('/');
+        }
+        current.push_str(part);
+        out.push(current.clone());
+    }
+    out
+}
+
+/// The hovered paths at (x, y): the topmost node there and its ancestors, from the root (none outside the surface).
+fn pointed_at(root: &Node, x: f32, y: f32) -> Vec<String> {
+    let mut found = None;
+    topmost(root, "0", x, y, &mut found);
+    found.map_or_else(Vec::new, |path| chain(&path))
+}
+
+/// The node a press at (x, y) presses: the topmost node there that has a pressed modifier or a handler, searched from it
+/// up through its ancestors (the first one found).
+fn pressed_at(root: &Node, x: f32, y: f32) -> Option<String> {
+    let mut found = None;
+    topmost(root, "0", x, y, &mut found);
+    chain(&found?).into_iter().rev().find(|path| {
+        node_at(root, path)
+            .is_ok_and(|node| style::node_has_modifier(node, Some(ModifierKind::Pressed)) || handler(node).is_some())
+    })
+}
+
+fn has(paths: &[String], path: &str) -> bool {
+    paths.iter().any(|p| p == path)
+}
+
+/// Sets the hovered and pressed flags of a snapshot from the pointer of its surface, before layout reads them.
+pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer) {
+    node.hovered = has(&pointer.hovered, path);
+    node.pressed = pointer.pressed.as_deref() == Some(path);
+    for (i, child) in node.children.iter_mut().enumerate() {
+        mark(child, &format!("{path}/{i}"), pointer);
+    }
+}
+
+/// Whether a change from `before` to `after` restyles the nodes: a node whose hovered or pressed state changes and whose
+/// style has a modifier (a node without one looks the same). A change that restyles nothing schedules no frame.
+fn restyles(node: &Node, path: &str, before: &Pointer, after: &Pointer) -> bool {
+    let hover_changed = has(&before.hovered, path) != has(&after.hovered, path);
+    let press_changed = (before.pressed.as_deref() == Some(path)) != (after.pressed.as_deref() == Some(path));
+    if (hover_changed || press_changed) && style::node_has_modifier(node, None) {
+        return true;
+    }
+    node.children.iter().enumerate().any(|(i, child)| restyles(child, &format!("{path}/{i}"), before, after))
+}
+
+/// The point of a `pointer` request: the centre of the `node` named, or the `x` and `y` given. None when neither is given,
+/// which is an error for `move` only (`down` and `up` then act at the last position).
+fn pointer_position(params: &Json, root: &Node, action: &str) -> Result<Option<(f32, f32)>, RpcError> {
+    if let Some(path) = params.get("node") {
+        let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
+        let b = node_at(root, path)?.bounds;
+        return Ok(Some((b.x + b.w / 2.0, b.y + b.h / 2.0)));
+    }
+    if params.get("x").is_some() || params.get("y").is_some() || action == "move" {
+        return Ok(Some((num_param(params, "x")? as f32, num_param(params, "y")? as f32)));
+    }
+    Ok(None)
+}
+
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Answers the requests that arrived since the last iteration (ADR 0031). Each request runs; then the shell settles and
     /// renders, as after an event, and only then the answer is sent.
@@ -299,6 +394,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "state.set" => self.state_set(params),
             "screenshot" => self.screenshot(params),
             "click" => self.click(params),
+            "pointer" => self.pointer(params),
             "time.advance" => self.time_advance(params),
             "fake.log" => self.fake_log(params),
             "reload.status" => Ok(self.reload_status()),
@@ -439,6 +535,63 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         };
         self.run_handler(&value)?;
         Ok(json!({"clicked": path}))
+    }
+
+    /// `pointer {surface, x, y | node, action}` with `action` `move`, `down`, `up` or `leave` (SPEC 11.4, ADR 0033 point 5):
+    /// drives the hover and pressed state of the surface. `down` presses the node `pointer_position` names; `up` over the
+    /// pressed node runs its handler, as `click` does. The result is the hovered paths, the pressed path and the clicked path.
+    fn pointer(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let index = self.open_index(str_param(params, "surface")?)?;
+        let action = str_param(params, "action")?;
+        if !matches!(action, "move" | "down" | "up" | "leave") {
+            return Err(invalid(format!("unknown pointer action `{action}`")));
+        }
+        let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
+        let before = self.open[index].pointer.clone();
+        let mut pointer = before.clone();
+        let mut clicked = None;
+        let mut handler_to_run = None;
+        if action == "leave" {
+            pointer = Pointer::default();
+        } else {
+            if let Some((x, y)) = pointer_position(params, &root, action)? {
+                pointer.at = Some((x, y));
+                pointer.hovered = pointed_at(&root, x, y);
+            }
+            match action {
+                "down" => pointer.pressed = pointer.at.and_then(|(x, y)| pressed_at(&root, x, y)),
+                "up" => {
+                    if let Some(path) = pointer.pressed.take() {
+                        if let (Ok(node), Some((x, y))) = (node_at(&root, &path), pointer.at) {
+                            if contains(node.bounds, x, y) {
+                                if let Some(value) = handler(node) {
+                                    handler_to_run = Some(value);
+                                    clicked = Some(path);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let scope = self.open[index].scope;
+        if restyles(&root, "0", &before, &pointer) {
+            self.tree.damage(scope);
+        }
+        self.open[index].pointer = pointer.clone();
+        if let Some(value) = handler_to_run {
+            self.run_handler(&value)?;
+        }
+        Ok(json!({"hovered": pointer.hovered, "pressed": pointer.pressed, "clicked": clicked}))
+    }
+
+    /// The index of the open surface named `name` in `open` (`bar-OUTPUT`).
+    fn open_index(&self, name: &str) -> Result<usize, RpcError> {
+        self.open
+            .iter()
+            .position(|open| format!("bar-{}", open.desc.output) == name)
+            .ok_or_else(|| invalid(format!("no open surface `{name}`")))
     }
 
     /// Runs a handler as a transaction (ADR 0009, ADR 0031): if it panics, its writes to state are undone, the panic is

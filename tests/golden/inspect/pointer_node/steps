@@ -1,0 +1,13 @@
+# The same button, driven by node paths: a move and a press onto the node 0/0/0 (its centre), its release, and the errors of
+# a node that does not exist, an unknown action and a surface that is not open.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=move
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out hover.png
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=down
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out pressed.png
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+inspect --socket {socket} state.get path=Bar
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/9 action=move
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=jump
+inspect --socket {socket} pointer surface=bar-NOPE x=1 y=1 action=move
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out left.png
