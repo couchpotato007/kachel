@@ -396,18 +396,6 @@ pub fn fill_holes(ty: &Ty) -> Ty {
     }
 }
 
-/// The interpreter's value of owned words, read with their own type (`Owned::info`).
-pub fn value_from(owned: &Owned, program: &Program) -> Result<Value, Unsupported> {
-    from_rt(owned, owned.info().ty(), program)
-}
-
-/// The owned words of a value, of the type the value has (see `infer`). The signal graph holds these, so a value that
-/// enters it is converted here; a value whose type the layout does not cover panics as an internal error.
-pub fn owned_of(value: &Value, program: &Program) -> Result<Owned, Unsupported> {
-    let ty = infer(value, program)?;
-    to_rt(value, &ty, program)
-}
-
 /// Installs the enums of `program` for the runtime of this thread: the layouts and `show` of `kachel-rt` need them.
 pub fn install(program: &Program) {
     let enums: Vec<rt::EnumDecl> = program
@@ -432,17 +420,6 @@ pub fn install(program: &Program) {
     if let Some(option) = program.enums.iter().find(|d| d.prelude && d.name == "Option") {
         rt::install_option(option.id);
     }
-}
-
-/// The values whose words are `words`, of the types `tys` in order, read without taking ownership of the objects: the
-/// words stay with the caller.
-pub fn values_of_words(tys: &[&Ty], words: &[u64], program: &Program) -> Result<Vec<Value>, Unsupported> {
-    let mut pos = 0;
-    let mut values = Vec::with_capacity(tys.len());
-    for ty in tys {
-        values.push(read(ty, words, &mut pos, program)?);
-    }
-    Ok(values)
 }
 
 /// The next word of `words`, advancing `pos`.
