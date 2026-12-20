@@ -1579,9 +1579,6 @@ impl<'a> Machine<'a> {
                 };
                 let delay = *delay;
                 let callback = args.pop().expect("two arguments");
-                // The callback is kept as a closure of the runtime layout until it runs (ADR 0036, "Services (M3-06)").
-                let fn_ty = Ty::Fn(Vec::new(), Box::new(Ty::Unit));
-                let callback = crate::rt_conv::to_rt(&callback, &fn_ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}"));
                 self.sched.borrow_mut().schedule(delay, Action::Once { callback, span });
                 Ok(Value::Unit)
             }
@@ -1806,8 +1803,6 @@ impl<'a> Machine<'a> {
                 }
                 let callback = args.pop().expect("five arguments");
                 let spec = process::spec(&self.spec_args(&args));
-                let fn_ty = Ty::Fn(vec![process::result_ty(self.program)], Box::new(Ty::Unit));
-                let callback = crate::rt_conv::to_rt(&callback, &fn_ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}"));
                 self.sched.borrow_mut().open_proc(ProcKind::Spawn { callback, span }, spec);
                 Ok(Value::Unit)
             }

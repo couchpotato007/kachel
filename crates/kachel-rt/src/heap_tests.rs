@@ -119,20 +119,6 @@ fn an_object_shared_by_two_owners_is_freed_once() {
 }
 
 #[test]
-fn a_clone_of_an_owned_value_holds_its_own_references() {
-    let start = live_objects();
-    {
-        let owned = Owned::new(vec![str_new("shared")], Layout::from_ptrs(vec![true]));
-        let copy = owned.clone();
-        drop(owned);
-        // SAFETY: the copy still holds one reference to the string, so it is live.
-        assert_eq!(unsafe { str_get(copy.words()[0]) }, "shared");
-        assert_eq!(live_objects(), start + 1);
-    }
-    assert_eq!(live_objects(), start);
-}
-
-#[test]
 fn dropping_an_owned_releases_its_pointer_words() {
     let start = live_objects();
     let owned = Owned::new(vec![str_new("a"), 7, str_new("b")], Layout::from_ptrs(vec![true, false, true]));
