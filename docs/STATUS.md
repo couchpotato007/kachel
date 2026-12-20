@@ -74,7 +74,10 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   `kachel-ui/src/style.rs`), spacing utilities on the 4px scale and `_px`, `bg`/`fg`, Tailwind v3.4.17 palette (generated),
   E0514; `style` on every element; scene JSON `style` (with `overridden`) and `computed`. Lets of embedded packages are
   initialized only when reached (mono), so programs without styles compile as before. LANGUAGE.md budget 1100 (ADR 0061).
-- Next: #92 (flex), then #93.
+- #92 (M4-05) done: `justify_*`, `items_*`, `grow`/`shrink` and `_0` forms, sizes `w h min_* max_*`; containers show
+  `direction`, `gap`, `justify`, `items` in the scene JSON; old PNGs unchanged. Found: `bg` is painted only on Box and
+  Button (fixed in #93).
+- Next: #93.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
