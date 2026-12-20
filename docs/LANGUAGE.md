@@ -52,8 +52,8 @@ true
 -7
 ```
 
-Integers are `int` (64-bit): `42`, `1_000`, `0xff`, `0b1010`. Operators are `+ - * / %` and unary `-`; `/` truncates
-toward zero and `%` has the sign of the dividend. Comparisons `== != < <= > >=` need values of one type. `and`, `or` and
+Integers are `int` (64-bit signed): `42`, `1_000`, `0xff`, `0b1010`. Operators are `+ - * / %` and unary `-`; `/`
+truncates toward zero and `%` has the sign of the dividend. Comparisons `== != < <= > >=` need values of one type. `and`, `or` and
 `not` work on `bool` and short-circuit. `print` writes a value and a newline. `return` leaves the function (in functions
 only).
 
