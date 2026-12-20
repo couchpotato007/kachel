@@ -49,6 +49,18 @@ pub enum Style
   MinH(Size)
   MaxW(Size)
   MaxH(Size)
+  Border(Length)
+  BorderX(Length)
+  BorderY(Length)
+  BorderT(Length)
+  BorderR(Length)
+  BorderB(Length)
+  BorderL(Length)
+  BorderColor(Color)
+  Rounded(Length)
+  TextSize(Length)
+  FontWeight(int)
+  Opacity(int)
 end
 
 -- The step of the scale, checked by the native (E0514 for a negative step).
@@ -308,6 +320,171 @@ end
 --- The same as `max_h`, with a free length instead of steps.
 pub fn max_h_px(l: Length): Style
   MaxH(Pixels(l))
+end
+
+--- The border width of all four sides, in pixels (not the 4px scale): `s.border` is 1px.
+pub let border: Style = Border(1px)
+
+--- No border.
+pub let border_0: Style = Border(0px)
+
+--- A 2px border on all four sides.
+pub let border_2: Style = Border(2px)
+
+--- A 4px border on all four sides.
+pub let border_4: Style = Border(4px)
+
+--- An 8px border on all four sides.
+pub let border_8: Style = Border(8px)
+
+--- A 1px border on the left and right.
+pub let border_x: Style = BorderX(1px)
+
+--- A 1px border on the top and bottom.
+pub let border_y: Style = BorderY(1px)
+
+--- A 1px border on the top.
+pub let border_t: Style = BorderT(1px)
+
+--- A 1px border on the right.
+pub let border_r: Style = BorderR(1px)
+
+--- A 1px border on the bottom.
+pub let border_b: Style = BorderB(1px)
+
+--- A 1px border on the left.
+pub let border_l: Style = BorderL(1px)
+
+--- The border width on all four sides, in pixels: `s.border_px(3px)`.
+pub fn border_px(l: Length): Style
+  Border(l)
+end
+
+--- The border width on the left and right, in pixels.
+pub fn border_x_px(l: Length): Style
+  BorderX(l)
+end
+
+--- The border width on the top and bottom, in pixels.
+pub fn border_y_px(l: Length): Style
+  BorderY(l)
+end
+
+--- The border width on the top, in pixels.
+pub fn border_t_px(l: Length): Style
+  BorderT(l)
+end
+
+--- The border width on the right, in pixels.
+pub fn border_r_px(l: Length): Style
+  BorderR(l)
+end
+
+--- The border width on the bottom, in pixels.
+pub fn border_b_px(l: Length): Style
+  BorderB(l)
+end
+
+--- The border width on the left, in pixels.
+pub fn border_l_px(l: Length): Style
+  BorderL(l)
+end
+
+--- The color of the border. Without it the border has the text color of the element (`currentColor`).
+pub fn border_color(c: Color): Style
+  BorderColor(c)
+end
+
+--- The corner radius: none.
+pub let rounded_none: Style = Rounded(0px)
+
+--- A corner radius of 2px.
+pub let rounded_xs: Style = Rounded(2px)
+
+--- A corner radius of 4px.
+pub let rounded_sm: Style = Rounded(4px)
+
+--- A corner radius of 4px (the same as `rounded_sm`).
+pub let rounded: Style = Rounded(4px)
+
+--- A corner radius of 6px.
+pub let rounded_md: Style = Rounded(6px)
+
+--- A corner radius of 8px.
+pub let rounded_lg: Style = Rounded(8px)
+
+--- A corner radius of 12px.
+pub let rounded_xl: Style = Rounded(12px)
+
+--- A corner radius of 16px.
+pub let rounded_2xl: Style = Rounded(16px)
+
+--- A corner radius of 24px.
+pub let rounded_3xl: Style = Rounded(24px)
+
+--- A corner radius of 32px.
+pub let rounded_4xl: Style = Rounded(32px)
+
+--- A corner radius that makes a box round (a pill, a circle when the box is square).
+pub let rounded_full: Style = Rounded(9999px)
+
+--- The corner radius in pixels: `s.rounded_px(5px)`. Corners are clamped to half the shorter side.
+pub fn rounded_px(l: Length): Style
+  Rounded(l)
+end
+
+--- The font size of the text, in pixels: 12px.
+pub let text_xs: Style = TextSize(12px)
+
+--- The font size of the text: 14px.
+pub let text_sm: Style = TextSize(14px)
+
+--- The font size of the text: 16px.
+pub let text_base: Style = TextSize(16px)
+
+--- The font size of the text: 18px.
+pub let text_lg: Style = TextSize(18px)
+
+--- The font size of the text: 20px.
+pub let text_xl: Style = TextSize(20px)
+
+--- The font size of the text: 24px.
+pub let text_2xl: Style = TextSize(24px)
+
+--- The font size of the text: 30px.
+pub let text_3xl: Style = TextSize(30px)
+
+--- The font size of the text in pixels: `s.text_px(15px)`.
+pub fn text_px(l: Length): Style
+  TextSize(l)
+end
+
+--- The font weight 400: the regular face.
+pub let font_normal: Style = FontWeight(400)
+
+--- The font weight 500: the regular face.
+pub let font_medium: Style = FontWeight(500)
+
+--- The font weight 600: the bold face.
+pub let font_semibold: Style = FontWeight(600)
+
+--- The font weight 700: the bold face.
+pub let font_bold: Style = FontWeight(700)
+
+--- The font weight `n`: below 600 the regular face, from 600 the bold face.
+pub fn font_weight(n: int): Style
+  FontWeight(n)
+end
+
+-- The percent of an opacity, checked by the native (E0515 outside 0 to 100).
+fn percent(n: int): int
+  percent_raw(n)
+end
+
+--- The opacity of the element and everything it paints, in percent (0 to 100): `s.opacity(50)` is half. Opacity
+--- multiplies down the tree. A value outside 0 to 100 panics (E0515).
+pub fn opacity(n: int): Style
+  Opacity(percent(n))
 end
 
 -- The palette: Tailwind CSS v3.4.17 colors (hex values from its `colors.js`). Generated, see the M4-04 notes.

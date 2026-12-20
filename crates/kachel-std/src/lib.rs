@@ -26,6 +26,8 @@ pub enum Native {
 pub enum StyleOp {
     /// `step_raw(n: int): int`: `n` for `n >= 0`; panics (E0514) otherwise.
     StepRaw,
+    /// `percent_raw(n: int): int`: `n` for `0 <= n <= 100`; panics (E0515) otherwise.
+    PercentRaw,
 }
 
 impl Native {
@@ -277,6 +279,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Style(StyleOp::StepRaw),
         public: false,
         doc: "The step of the spacing scale, `n` for `n >= 0`. A negative step panics (E0514), at the call that gives it.",
+    },
+    Intrinsic {
+        package: "kachel/style",
+        name: "percent_raw",
+        signature: "fn(int) -> int",
+        native: Native::Style(StyleOp::PercentRaw),
+        public: false,
+        doc: "The percent of an opacity, `n` for `0 <= n <= 100`. A value outside that range panics (E0515), at the call that gives it.",
     },
     Intrinsic {
         package: "kachel/niri",

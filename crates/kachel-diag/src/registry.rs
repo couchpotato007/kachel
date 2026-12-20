@@ -2249,6 +2249,33 @@ Corrected: use a step of 0 or more, or a free length.
 ",
     },
     CodeInfo {
+        code: "E0515",
+        title: "an opacity outside 0 to 100",
+        explain: "\
+E0515: opacity must be between 0 and 100, found 150
+
+The `opacity` utility of `kachel/style` takes a percent: `s.opacity(50)` paints the element and everything in it at half
+strength (ADR 0033). A value below 0 or above 100 has no meaning, so the call panics when it is made. The panic is reported
+like any other (exit code 101). Use a value from 0 to 100.
+
+Wrong: the percent is above 100.
+
+    import \"kachel/style\" as s
+
+    pub fn main()
+      print(s.opacity(150))
+    end
+
+Corrected: use a percent from 0 to 100.
+
+    import \"kachel/style\" as s
+
+    pub fn main()
+      print(s.opacity(50))
+    end
+",
+    },
+    CodeInfo {
         code: "W0002",
         title: "a service has no backend",
         explain: "\

@@ -9,72 +9,134 @@ use kachel_ir::Owned;
 
 use crate::{Align, Kind, Node};
 
-/// What the payload of a utility is: a spacing `Size` (a step or a free length), or a `Color`.
+/// What the payload of a utility is: a spacing `Size` (a step or a free length), a sizing `Size`, a `Color`, a `Length`
+/// (a border width, a radius, a text size, in pixels) or an `int` (a font weight, an opacity in percent).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Payload {
     /// A spacing `Size` or a sizing `Size` (a step or a free length).
     Size,
     /// A `Color`.
     Color,
+    /// A `Length` in logical pixels, not on the 4px scale (`s.border_px(3px)`).
+    Length,
+    /// An `int` (`s.font_weight(500)`, `s.opacity(50)`).
+    Int,
     /// No payload: the utility is a constant of the package (`s.grow`, `s.justify_between`).
     None,
 }
 
-/// One utility of `kachel/style`: its variant of `Style`, the name of its function (the written name) and its payload.
-/// The table `UTILITIES` is in the order of the variants of `Style`: the UI reads a value by its tag (ADR 0033).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One utility of `kachel/style`: its variant of `Style`, the name of its function (the written name), its payload, and
+/// its named constants with their values. The table `UTILITIES` is in the order of the variants of `Style`: the UI reads a
+/// value by its tag (ADR 0033).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spec {
     pub variant: &'static str,
     pub written: &'static str,
     pub payload: Payload,
+    /// The named constants of this variant with their value, in the order of the package. The first one with the value
+    /// of a utility is its written name (`rounded_sm` for 4px, not `rounded`).
+    pub named: &'static [(&'static str, f64)],
 }
 
 /// The utilities of `kachel/style` in the order of the variants of `Style`. A unit test checks the table against the
 /// source of the package.
 pub const UTILITIES: &[Spec] = &[
-    Spec { variant: "P", written: "p", payload: Payload::Size },
-    Spec { variant: "Px", written: "px", payload: Payload::Size },
-    Spec { variant: "Py", written: "py", payload: Payload::Size },
-    Spec { variant: "Pt", written: "pt", payload: Payload::Size },
-    Spec { variant: "Pr", written: "pr", payload: Payload::Size },
-    Spec { variant: "Pb", written: "pb", payload: Payload::Size },
-    Spec { variant: "Pl", written: "pl", payload: Payload::Size },
-    Spec { variant: "M", written: "m", payload: Payload::Size },
-    Spec { variant: "Mx", written: "mx", payload: Payload::Size },
-    Spec { variant: "My", written: "my", payload: Payload::Size },
-    Spec { variant: "Mt", written: "mt", payload: Payload::Size },
-    Spec { variant: "Mr", written: "mr", payload: Payload::Size },
-    Spec { variant: "Mb", written: "mb", payload: Payload::Size },
-    Spec { variant: "Ml", written: "ml", payload: Payload::Size },
-    Spec { variant: "Gap", written: "gap", payload: Payload::Size },
-    Spec { variant: "Bg", written: "bg", payload: Payload::Color },
-    Spec { variant: "Fg", written: "fg", payload: Payload::Color },
-    Spec { variant: "JustifyStart", written: "justify_start", payload: Payload::None },
-    Spec { variant: "JustifyCenter", written: "justify_center", payload: Payload::None },
-    Spec { variant: "JustifyEnd", written: "justify_end", payload: Payload::None },
-    Spec { variant: "JustifyBetween", written: "justify_between", payload: Payload::None },
-    Spec { variant: "ItemsStart", written: "items_start", payload: Payload::None },
-    Spec { variant: "ItemsCenter", written: "items_center", payload: Payload::None },
-    Spec { variant: "ItemsEnd", written: "items_end", payload: Payload::None },
-    Spec { variant: "Grow", written: "grow", payload: Payload::None },
-    Spec { variant: "Grow0", written: "grow_0", payload: Payload::None },
-    Spec { variant: "Shrink", written: "shrink", payload: Payload::None },
-    Spec { variant: "Shrink0", written: "shrink_0", payload: Payload::None },
-    Spec { variant: "W", written: "w", payload: Payload::Size },
-    Spec { variant: "H", written: "h", payload: Payload::Size },
-    Spec { variant: "MinW", written: "min_w", payload: Payload::Size },
-    Spec { variant: "MinH", written: "min_h", payload: Payload::Size },
-    Spec { variant: "MaxW", written: "max_w", payload: Payload::Size },
-    Spec { variant: "MaxH", written: "max_h", payload: Payload::Size },
+    Spec { variant: "P", written: "p", payload: Payload::Size, named: &[] },
+    Spec { variant: "Px", written: "px", payload: Payload::Size, named: &[] },
+    Spec { variant: "Py", written: "py", payload: Payload::Size, named: &[] },
+    Spec { variant: "Pt", written: "pt", payload: Payload::Size, named: &[] },
+    Spec { variant: "Pr", written: "pr", payload: Payload::Size, named: &[] },
+    Spec { variant: "Pb", written: "pb", payload: Payload::Size, named: &[] },
+    Spec { variant: "Pl", written: "pl", payload: Payload::Size, named: &[] },
+    Spec { variant: "M", written: "m", payload: Payload::Size, named: &[] },
+    Spec { variant: "Mx", written: "mx", payload: Payload::Size, named: &[] },
+    Spec { variant: "My", written: "my", payload: Payload::Size, named: &[] },
+    Spec { variant: "Mt", written: "mt", payload: Payload::Size, named: &[] },
+    Spec { variant: "Mr", written: "mr", payload: Payload::Size, named: &[] },
+    Spec { variant: "Mb", written: "mb", payload: Payload::Size, named: &[] },
+    Spec { variant: "Ml", written: "ml", payload: Payload::Size, named: &[] },
+    Spec { variant: "Gap", written: "gap", payload: Payload::Size, named: &[] },
+    Spec { variant: "Bg", written: "bg", payload: Payload::Color, named: &[] },
+    Spec { variant: "Fg", written: "fg", payload: Payload::Color, named: &[] },
+    Spec { variant: "JustifyStart", written: "justify_start", payload: Payload::None, named: &[] },
+    Spec { variant: "JustifyCenter", written: "justify_center", payload: Payload::None, named: &[] },
+    Spec { variant: "JustifyEnd", written: "justify_end", payload: Payload::None, named: &[] },
+    Spec { variant: "JustifyBetween", written: "justify_between", payload: Payload::None, named: &[] },
+    Spec { variant: "ItemsStart", written: "items_start", payload: Payload::None, named: &[] },
+    Spec { variant: "ItemsCenter", written: "items_center", payload: Payload::None, named: &[] },
+    Spec { variant: "ItemsEnd", written: "items_end", payload: Payload::None, named: &[] },
+    Spec { variant: "Grow", written: "grow", payload: Payload::None, named: &[] },
+    Spec { variant: "Grow0", written: "grow_0", payload: Payload::None, named: &[] },
+    Spec { variant: "Shrink", written: "shrink", payload: Payload::None, named: &[] },
+    Spec { variant: "Shrink0", written: "shrink_0", payload: Payload::None, named: &[] },
+    Spec { variant: "W", written: "w", payload: Payload::Size, named: &[] },
+    Spec { variant: "H", written: "h", payload: Payload::Size, named: &[] },
+    Spec { variant: "MinW", written: "min_w", payload: Payload::Size, named: &[] },
+    Spec { variant: "MinH", written: "min_h", payload: Payload::Size, named: &[] },
+    Spec { variant: "MaxW", written: "max_w", payload: Payload::Size, named: &[] },
+    Spec { variant: "MaxH", written: "max_h", payload: Payload::Size, named: &[] },
+    Spec {
+        variant: "Border",
+        written: "border",
+        payload: Payload::Length,
+        named: &[("border", 1.0), ("border_0", 0.0), ("border_2", 2.0), ("border_4", 4.0), ("border_8", 8.0)],
+    },
+    Spec { variant: "BorderX", written: "border_x", payload: Payload::Length, named: &[("border_x", 1.0)] },
+    Spec { variant: "BorderY", written: "border_y", payload: Payload::Length, named: &[("border_y", 1.0)] },
+    Spec { variant: "BorderT", written: "border_t", payload: Payload::Length, named: &[("border_t", 1.0)] },
+    Spec { variant: "BorderR", written: "border_r", payload: Payload::Length, named: &[("border_r", 1.0)] },
+    Spec { variant: "BorderB", written: "border_b", payload: Payload::Length, named: &[("border_b", 1.0)] },
+    Spec { variant: "BorderL", written: "border_l", payload: Payload::Length, named: &[("border_l", 1.0)] },
+    Spec { variant: "BorderColor", written: "border_color", payload: Payload::Color, named: &[] },
+    Spec {
+        variant: "Rounded",
+        written: "rounded",
+        payload: Payload::Length,
+        named: &[
+            ("rounded_none", 0.0),
+            ("rounded_xs", 2.0),
+            ("rounded_sm", 4.0),
+            ("rounded", 4.0),
+            ("rounded_md", 6.0),
+            ("rounded_lg", 8.0),
+            ("rounded_xl", 12.0),
+            ("rounded_2xl", 16.0),
+            ("rounded_3xl", 24.0),
+            ("rounded_4xl", 32.0),
+            ("rounded_full", 9999.0),
+        ],
+    },
+    Spec {
+        variant: "TextSize",
+        written: "text",
+        payload: Payload::Length,
+        named: &[
+            ("text_xs", 12.0),
+            ("text_sm", 14.0),
+            ("text_base", 16.0),
+            ("text_lg", 18.0),
+            ("text_xl", 20.0),
+            ("text_2xl", 24.0),
+            ("text_3xl", 30.0),
+        ],
+    },
+    Spec {
+        variant: "FontWeight",
+        written: "font_weight",
+        payload: Payload::Int,
+        named: &[("font_normal", 400.0), ("font_medium", 500.0), ("font_semibold", 600.0), ("font_bold", 700.0)],
+    },
+    Spec { variant: "Opacity", written: "opacity", payload: Payload::Int, named: &[] },
 ];
 
-/// The value of a utility: a step of the 4px scale, a free length in logical pixels, a color, or nothing (a constant
-/// utility such as `grow`).
+/// The value of a utility: a step of the 4px scale, a free length in logical pixels, a color, an int (a font weight, a
+/// percent), or nothing (a constant utility such as `grow`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Value {
     Steps(i64),
     Pixels(f32),
     Color([u8; 4]),
+    Int(i64),
     Unit,
 }
 
@@ -153,7 +215,8 @@ pub struct Folded {
 
 // The fields a utility writes, as bits: the padding sides (top, right, bottom, left), the margin sides in the same order
 // shifted by four, then the gap, the background, the color, the main-axis and cross-axis alignment, the grow and shrink
-// factors, and the width, height and their minimum and maximum.
+// factors, and the width, height and their minimum and maximum. The M4-06 fields follow (the borders, the radius, the
+// text size, the font weight, the opacity).
 const SIDE_TOP: u32 = 1;
 const SIDE_RIGHT: u32 = 2;
 const SIDE_BOTTOM: u32 = 4;
@@ -172,9 +235,19 @@ const MIN_WIDTH: u32 = 1 << 17;
 const MIN_HEIGHT: u32 = 1 << 18;
 const MAX_WIDTH: u32 = 1 << 19;
 const MAX_HEIGHT: u32 = 1 << 20;
+const BORDER_TOP: u32 = 1 << 21;
+const BORDER_RIGHT: u32 = 1 << 22;
+const BORDER_BOTTOM: u32 = 1 << 23;
+const BORDER_LEFT: u32 = 1 << 24;
+const BORDER_COLOR: u32 = 1 << 25;
+const RADIUS: u32 = 1 << 26;
+const TEXT_SIZE: u32 = 1 << 27;
+const FONT_WEIGHT: u32 = 1 << 28;
+const OPACITY: u32 = 1 << 29;
 
 /// The fields a utility writes, by its written name: `p` all sides, `px` left and right, `pt` the top, and likewise for
-/// the margin `m*`; `gap`, `bg` and `fg`; the alignments, grow and shrink; the sizes.
+/// the margin `m*`; `gap`, `bg` and `fg`; the alignments, grow and shrink; the sizes; the borders (`border` all sides,
+/// `border_x` left and right, `border_t` the top, ...); `border_color`; `rounded`; `text`; `font_weight`; `opacity`.
 fn writes(written: &str) -> u32 {
     match written {
         "gap" => GAP,
@@ -190,6 +263,18 @@ fn writes(written: &str) -> u32 {
         "min_h" => MIN_HEIGHT,
         "max_w" => MAX_WIDTH,
         "max_h" => MAX_HEIGHT,
+        "border" => BORDER_TOP | BORDER_RIGHT | BORDER_BOTTOM | BORDER_LEFT,
+        "border_x" => BORDER_LEFT | BORDER_RIGHT,
+        "border_y" => BORDER_TOP | BORDER_BOTTOM,
+        "border_t" => BORDER_TOP,
+        "border_r" => BORDER_RIGHT,
+        "border_b" => BORDER_BOTTOM,
+        "border_l" => BORDER_LEFT,
+        "border_color" => BORDER_COLOR,
+        "rounded" => RADIUS,
+        "text" => TEXT_SIZE,
+        "font_weight" => FONT_WEIGHT,
+        "opacity" => OPACITY,
         _ => {
             let (shift, sides) = match written.as_bytes().first() {
                 Some(b'p') => (0, &written[1..]),
@@ -211,14 +296,28 @@ fn writes(written: &str) -> u32 {
     }
 }
 
+/// The named constant of a utility with the value `x`, if the package has one (the first in its order).
+fn named(spec: &Spec, x: f64) -> Option<&'static str> {
+    spec.named.iter().find(|(_, value)| *value == x).map(|(name, _)| *name)
+}
+
 impl Applied {
-    /// The utility as the scene writes it: `p(2)` for a step, `p_px(7px)` for a free length, `bg(#1e293bff)` for a color.
+    /// The utility as the scene writes it: a named constant if its value has one (`rounded_sm`), else `p(2)` for a step,
+    /// `p_px(7px)` for a free length, `bg(#1e293bff)` for a color, `font_weight(550)` or `opacity(37)` for an int.
     pub fn written(&self) -> String {
+        let name = self.spec.written;
         match self.value {
-            Value::Steps(n) => format!("{}({n})", self.spec.written),
-            Value::Pixels(x) => format!("{}_px({x}px)", self.spec.written),
-            Value::Color([r, g, b, a]) => format!("{}(#{r:02x}{g:02x}{b:02x}{a:02x})", self.spec.written),
-            Value::Unit => self.spec.written.to_string(),
+            Value::Steps(n) => format!("{name}({n})"),
+            Value::Pixels(x) => match named(&self.spec, f64::from(x)) {
+                Some(constant) => constant.to_string(),
+                None => format!("{name}_px({x}px)"),
+            },
+            Value::Color([r, g, b, a]) => format!("{name}(#{r:02x}{g:02x}{b:02x}{a:02x})"),
+            Value::Int(n) => match named(&self.spec, n as f64) {
+                Some(constant) => constant.to_string(),
+                None => format!("{name}({n})"),
+            },
+            Value::Unit => name.to_string(),
         }
     }
 
@@ -227,7 +326,7 @@ impl Applied {
         match self.value {
             Value::Steps(n) => n as f32 * 4.0,
             Value::Pixels(x) => x,
-            Value::Color(_) | Value::Unit => unreachable!("a color or constant utility has no amount"),
+            Value::Color(_) | Value::Int(_) | Value::Unit => unreachable!("a color or constant utility has no amount"),
         }
     }
 }
@@ -276,6 +375,8 @@ fn apply(c: &mut Computed, a: &Applied) {
             "shrink_0" => c.shrink = 0.0,
             other => unreachable!("`{other}` is not a constant utility"),
         },
+        // The M4-06 fields are written in M4-06 (below); the int and border utilities are not yet folded.
+        Value::Int(_) => {}
         Value::Steps(_) | Value::Pixels(_) => {
             let amount = a.amount();
             if mask & GAP != 0 {
@@ -334,6 +435,8 @@ fn applied_one(value: &Owned) -> Option<Applied> {
             }
         }
         Payload::Color => Value::Color((arg.words()[0] as u32).to_le_bytes()),
+        Payload::Length => Value::Pixels(f64::from_bits(arg.words()[0]) as f32),
+        Payload::Int => Value::Int(arg.words()[0] as i64),
     };
     Some(Applied { spec, value })
 }
@@ -404,7 +507,7 @@ mod tests {
         include_str!("../../kachel-std/kachel/style/style.kl")
     }
 
-    /// The variants of `pub enum Style` in the package source, in order, and the names of its `pub fn`s.
+    /// The variants of `pub enum Style` in the package source, in order, and the names of its `pub fn`s and `pub let`s.
     fn source_variants_and_functions() -> (Vec<String>, Vec<String>) {
         let text = style_source();
         let body = text
@@ -428,7 +531,8 @@ mod tests {
         (variants, functions)
     }
 
-    /// The table has the variants of `Style` in order, and every one of its written names is a function of the package.
+    /// The table has the variants of `Style` in order, and every one of its written names is a function of the package, or
+    /// a function with the `_px` suffix (`text` is `text_px(l)`, and its named constants are constants of the package).
     #[test]
     fn table_matches_the_style_enum_and_its_functions() {
         let (variants, functions) = source_variants_and_functions();
@@ -436,10 +540,13 @@ mod tests {
         assert_eq!(table, variants, "the table must list the variants of `Style` in order");
         for spec in UTILITIES {
             assert!(
-                functions.iter().any(|f| f == spec.written),
+                functions.iter().any(|f| f == spec.written || *f == format!("{}_px", spec.written)),
                 "`{}` is not a function of kachel/style",
                 spec.written
             );
+            for (name, _) in spec.named {
+                assert!(functions.iter().any(|f| f == name), "`{name}` is not a constant of kachel/style");
+            }
         }
     }
 
@@ -546,5 +653,22 @@ mod tests {
         let g = fold(NONE, &[app("min_w", steps(2))]);
         assert_eq!(g.computed.margin, [0.0; 4]);
         assert_eq!(g.computed.min_width, Some(8.0));
+    }
+
+    /// A named constant is its written name: `rounded_sm` and `rounded` are both 4px, the first one wins; `border_0` is
+    /// 0px. A value without a name is `_px`, and an int is written in brackets.
+    #[test]
+    fn written_names_prefer_the_named_constants() {
+        let rounded = |x: f32| app("rounded", Value::Pixels(x));
+        assert_eq!(rounded(4.0).written(), "rounded_sm");
+        assert_eq!(rounded(9999.0).written(), "rounded_full");
+        assert_eq!(rounded(5.0).written(), "rounded_px(5px)");
+        assert_eq!(app("border", Value::Pixels(0.0)).written(), "border_0");
+        assert_eq!(app("border_t", Value::Pixels(3.0)).written(), "border_t_px(3px)");
+        assert_eq!(app("font_weight", Value::Int(700)).written(), "font_bold");
+        assert_eq!(app("font_weight", Value::Int(550)).written(), "font_weight(550)");
+        assert_eq!(app("opacity", Value::Int(37)).written(), "opacity(37)");
+        assert_eq!(app("border_color", Value::Color([1, 2, 3, 4])).written(), "border_color(#01020304)");
+        assert_eq!(app("text", Value::Pixels(15.0)).written(), "text_px(15px)");
     }
 }

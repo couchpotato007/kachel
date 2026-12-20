@@ -11,6 +11,7 @@ use crate::{NativeFn, RtCtx, OK};
 pub fn style_fn(op: StyleOp) -> NativeFn {
     match op {
         StyleOp::StepRaw => step_raw,
+        StyleOp::PercentRaw => percent_raw,
     }
 }
 
@@ -19,6 +20,21 @@ unsafe extern "C" fn step_raw(ctx: *mut RtCtx, _tys: *const &'static TypeInfo, a
     let n = *args as i64;
     if n < 0 {
         return (*ctx).raise("E0514", format!("the step of the spacing scale must be >= 0, found {n}"));
+    }
+    put_words(ret, &[n as u64]);
+    OK
+}
+
+/// `percent_raw(n: int): int`: `n` for `0 <= n <= 100`; panics (E0515) otherwise.
+unsafe extern "C" fn percent_raw(
+    ctx: *mut RtCtx,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
+    let n = *args as i64;
+    if !(0..=100).contains(&n) {
+        return (*ctx).raise("E0515", format!("opacity must be between 0 and 100, found {n}"));
     }
     put_words(ret, &[n as u64]);
     OK
