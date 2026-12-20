@@ -364,9 +364,9 @@ E0019: unknown stage
 
 `kachel dump PATH --stage=STAGE` prints the IR of the program at one stage (ADR 0041). `--stage` is required. The stage
 `clif` is the Cranelift IR that the JIT makes of each function; the stage `mono` is the program after monomorphization,
-one instance per function and concrete type arguments (ADR 0044). This error means that `--stage` is missing or names
-no stage, or that it names a stage that is not available yet: `low` comes later, with the ticket M3-17. The message
-lists the stages that exist.
+one instance per function and concrete type arguments (ADR 0044). The stage `low` is each instance with its reference
+counts: `dup` or `move` at each read of a local, `reuse` at a record update that reuses its base, `tail` at a tail call
+(ADR 0054). This error means that `--stage` is missing or names no stage. The message lists the stages that exist.
 
 Wrong: a stage that does not exist.
 

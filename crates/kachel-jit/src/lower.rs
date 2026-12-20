@@ -940,7 +940,7 @@ fn item_types(ty: &Ty) -> Vec<Ty> {
 }
 
 /// Whether a tuple or record is one boxed pointer: its items take more than `UNBOXED_WORDS` words together.
-fn is_boxed(ty: &Ty, file: &str, span: &Span) -> Result<bool, JitError> {
+pub(crate) fn is_boxed(ty: &Ty, file: &str, span: &Span) -> Result<bool, JitError> {
     match unaliased(ty) {
         Ty::Tuple(_) | Ty::Record(_, None) => {
             let mut words = 0;

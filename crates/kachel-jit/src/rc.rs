@@ -28,6 +28,8 @@ pub(crate) enum Read {
 #[derive(Debug, Default)]
 pub(crate) struct RcPlan {
     reads: HashMap<usize, Read>,
+    /// The slots the frame owns, in slot order: the counted words of these are released when the function leaves.
+    owned: Vec<usize>,
 }
 
 /// The slots of a frame (indexed by slot) that a set of live slots holds.
@@ -47,9 +49,15 @@ impl RcPlan {
                 *flag = false;
             }
         }
+        let owned_slots = owned.iter().enumerate().filter(|(_, flag)| **flag).map(|(slot, _)| slot).collect();
         let mut analysis = Analysis { owned, slots, reads: HashMap::new(), loops: Vec::new() };
         analysis.live(body, vec![false; slots]);
-        RcPlan { reads: analysis.reads }
+        RcPlan { reads: analysis.reads, owned: owned_slots }
+    }
+
+    /// The slots the frame owns, in slot order (the ones released when the function leaves).
+    pub(crate) fn owned_slots(&self) -> &[usize] {
+        &self.owned
     }
 
     /// How the read `e` of a local is compiled. A read the plan does not know is a `Dup`.

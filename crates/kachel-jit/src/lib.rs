@@ -61,6 +61,60 @@ pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
         .collect())
 }
 
+/// One instance of the mono program as `kachel dump --stage=low` shows it (ADR 0054, point 7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LowInstance {
+    /// The source function of the instance, as the mono dump names it (`--function` filters by it).
+    pub function: String,
+    /// The name of the instance, with its type arguments.
+    pub name: String,
+    /// The slots of the parameters: the frame owns them.
+    pub params: Vec<usize>,
+    /// The slots the frame owns, released when the function leaves.
+    pub drops: Vec<usize>,
+    /// The body with the reference counts: `dup sN` or `move sN` at each read of a local, `reuse` at a record update
+    /// whose base is reused when unshared, `tail` at a tail call.
+    pub body: Vec<String>,
+}
+
+/// The instances of the mono program with their reference counts (`kachel dump --stage=low`, ADR 0054). Nothing is
+/// compiled or run: the plan of each instance is computed from its body (`rc::RcPlan`).
+pub fn dump_low(mono: &MonoProgram) -> Vec<LowInstance> {
+    use kachel_ir::{Expr, ExprKind};
+    mono.instances
+        .iter()
+        .map(|instance| {
+            let func = &instance.func;
+            let plan = rc::RcPlan::for_body(&func.body, func.slots, func.params, &func.captures);
+            let note = |e: &Expr| -> Option<String> {
+                match &e.kind {
+                    ExprKind::Local(slot) => Some(match plan.read(e) {
+                        rc::Read::Dup => format!("dup s{slot}"),
+                        rc::Read::Move => format!("move s{slot}"),
+                    }),
+                    ExprKind::Call { tail: true, .. } => Some("tail".to_string()),
+                    ExprKind::RecordUpdate { base, .. } => {
+                        let owned_base = match base.kind {
+                            ExprKind::Local(_) => plan.read(base) == rc::Read::Move,
+                            _ => true,
+                        };
+                        let boxed = lower::is_boxed(&base.ty, &func.file, &e.span).unwrap_or(false);
+                        (owned_base && boxed).then(|| "reuse".to_string())
+                    }
+                    _ => None,
+                }
+            };
+            LowInstance {
+                function: func.name.clone(),
+                name: instance.name.clone(),
+                params: (0..func.params).collect(),
+                drops: plan.owned_slots().to_vec(),
+                body: kachel_ir::body_lines_with(&func.body, &note),
+            }
+        })
+        .collect()
+}
+
 /// A compiled program: the initializers and every function reached from them and from the entries of the mono program.
 pub struct Compiled {
     /// The unit of this compilation, which owns its machine code. The shims below point into it, and the units it calls

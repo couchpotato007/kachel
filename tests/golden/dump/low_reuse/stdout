@@ -1,0 +1,43 @@
+; instance main
+; params: none
+block : ()
+  let 0 =
+    record {x, a, b, c, d} : {a: string, b: string, c: string, d: string, x: int}
+      x =
+        int 0 : int
+      a =
+        string : string
+          text "a"
+      b =
+        string : string
+          text "b"
+      c =
+        string : string
+          text "c"
+      d =
+        string : string
+          text "d"
+  let 1 =
+    int 0 : int
+  while : ()
+    binary Lt : bool
+      local 1 : int ; dup s1
+      int 3 : int
+    block : ()
+      set 0 =
+        record update {x} : {a: string, b: string, c: string, d: string, x: int} ; reuse
+          local 0 : {a: string, b: string, c: string, d: string, x: int} ; move s0
+          x =
+            binary Add : int
+              field x : int
+                local 0 : {a: string, b: string, c: string, d: string, x: int} ; dup s0
+              int 1 : int
+      set 1 =
+        binary Add : int
+          local 1 : int ; move s1
+          int 1 : int
+  call tail=true : () ; tail
+    builtin print : fn(int) -> ()
+    field x : int
+      local 0 : {a: string, b: string, c: string, d: string, x: int} ; move s0
+; exit: drop s0, s1

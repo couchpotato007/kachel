@@ -1,0 +1,16 @@
+fn join(a: string, b: string): string
+  "{a}{b}"
+end
+
+pub fn main()
+  let s = "ab"
+  print(join(s, s))
+  var t = "x"
+  var i = 0
+  while i < 3 do
+    print(t)
+    t = "{t}y"
+    i = i + 1
+  end
+  print(t)
+end

@@ -2218,8 +2218,8 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
     })
 }
 
-/// The stages `kachel dump --stage=STAGE` knows; `low` comes with M3-17 (E0019 until then).
-const DUMP_STAGES: &str = "clif, mono";
+/// The stages `kachel dump --stage=STAGE` knows (ADR 0041, ADR 0044, ADR 0054).
+const DUMP_STAGES: &str = "clif, mono, low";
 
 /// `kachel dump --stage=STAGE [--function NAME] [--json] PATH` (SPEC 11.3, ADR 0041): the IR of the program at one stage.
 /// `clif` is the Cranelift IR of each function the JIT compiles from `main`, in compile order. The text is per function, a
@@ -2252,13 +2252,7 @@ fn dump_command(args: &[String]) -> ExitCode {
         files_checked: 0,
     };
     match stage.as_deref() {
-        Some("clif" | "mono") => {}
-        Some(name @ "low") => {
-            let message = format!("stage `{name}` is not available yet; the stages are: {DUMP_STAGES}");
-            report.diagnostics.push(driver_error("E0019", message, path));
-            print_report(&report, json);
-            return ExitCode::from(1);
-        }
+        Some("clif" | "mono" | "low") => {}
         Some(name) => {
             let message = format!("unknown stage `{name}`; the stages are: {DUMP_STAGES}");
             report.diagnostics.push(driver_error("E0019", message, path));
@@ -2282,6 +2276,33 @@ fn dump_command(args: &[String]) -> ExitCode {
     if report.has_errors() {
         print_report(&report, json);
         return ExitCode::from(1);
+    }
+    if stage.as_deref() == Some("low") {
+        // The reference counts of each instance (ADR 0054, point 7). Rendered on the thread that makes the instances.
+        let dumped = on_big_stack(move || {
+            let program = lower(&analysis);
+            let main = program.main?;
+            let mono = kachel_ir::monomorphize(&program, &[main]);
+            if let Some(refused) = mono.refused {
+                let what = format!("the polymorphic recursion of `{}` (its types grow at each call)", refused.function);
+                return Some(Err((what, refused.file, refused.span)));
+            }
+            Some(Ok(kachel_jit::dump_low(&mono)))
+        });
+        let instances = match dumped {
+            None => {
+                report.diagnostics.push(missing_main(path));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+            Some(Err((what, file, span))) => {
+                report.diagnostics.push(jit_unsupported(kachel_jit::JitError::Unsupported { what, file, span }));
+                print_report(&report, json);
+                return ExitCode::from(1);
+            }
+            Some(Ok(instances)) => instances,
+        };
+        return print_low(instances, function, path, json, &mut report);
     }
     if stage.as_deref() == Some("mono") {
         // The instances hold reference-counted nodes, so they are rendered on the thread that makes them.
@@ -2419,6 +2440,62 @@ fn print_mono(instances: Vec<DumpedInstance>, function: Option<String>, path: &s
             .iter()
             .map(|i| {
                 format!("; instance {}\n{}\n", i.name, i.body.join("\n"))
+            })
+            .collect();
+        print!("{}", blocks.join("\n"));
+    }
+    ExitCode::SUCCESS
+}
+
+/// Prints the instances of `kachel dump --stage=low` (ADR 0054, point 7), those of `--function NAME` only when it is
+/// given. The text is one block per instance: `; instance NAME`, the parameters the frame owns, the body, and the slots
+/// released when it leaves; a blank line between blocks. The JSON is one line with an `instances` array whose bodies are
+/// strings of lines.
+fn print_low(instances: Vec<kachel_jit::LowInstance>, function: Option<String>, path: &str, json: bool, report: &mut Report) -> ExitCode {
+    let kept: Vec<&kachel_jit::LowInstance> = match &function {
+        None => instances.iter().collect(),
+        Some(name) => instances.iter().filter(|i| &i.function == name).collect(),
+    };
+    if kept.is_empty() {
+        let mut names: Vec<&str> = Vec::new();
+        for i in &instances {
+            if !names.contains(&i.function.as_str()) {
+                names.push(&i.function);
+            }
+        }
+        let name = function.unwrap_or_default();
+        let message = format!("no compiled function named `{name}`; the compiled functions are: {}", names.join(", "));
+        report.diagnostics.push(driver_error("E0020", message, path));
+        print_report(report, json);
+        return ExitCode::from(1);
+    }
+    let slots = |list: &[usize], mode: &str| -> String {
+        if list.is_empty() {
+            "none".to_string()
+        } else {
+            list.iter().map(|slot| format!("s{slot}{mode}")).collect::<Vec<_>>().join(", ")
+        }
+    };
+    if json {
+        let entries: Vec<serde_json::Value> = kept
+            .iter()
+            .map(|i| {
+                serde_json::json!({"name": i.name, "params": i.params, "drops": i.drops, "body": i.body.join("\n")})
+            })
+            .collect();
+        let value = serde_json::json!({"stage": "low", "instances": entries});
+        println!("{}", serde_json::to_string(&value).expect("the dump is JSON"));
+    } else {
+        let blocks: Vec<String> = kept
+            .iter()
+            .map(|i| {
+                format!(
+                    "; instance {}\n; params: {}\n{}\n; exit: drop {}\n",
+                    i.name,
+                    slots(&i.params, " owned"),
+                    i.body.join("\n"),
+                    slots(&i.drops, "")
+                )
             })
             .collect();
         print!("{}", blocks.join("\n"));
