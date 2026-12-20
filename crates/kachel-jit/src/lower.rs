@@ -135,7 +135,7 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache) -> Result<Produc
                 format!("the polymorphic recursion of `{}` (its types grow at each call)", refused.function)
             }
             RefusalKind::PolymorphicLocal => {
-                "a local function of a polymorphic type (its instances per use are not made yet)".to_string()
+                "a polymorphic local that a lambda captures (its copies per use are not captured yet)".to_string()
             }
         };
         return Err(unsupported(what, &refused.file, &refused.span));

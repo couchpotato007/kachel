@@ -32,7 +32,6 @@ run/index_panic_json
 run/index_panic_negative
 run/json_decode_errors
 run/json_round_trip
-run/local_polymorphism
 run/map_ops
 run/match_guards
 run/match_literals

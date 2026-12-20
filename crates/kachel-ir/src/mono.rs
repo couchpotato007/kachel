@@ -32,8 +32,8 @@ pub struct Refused {
 pub enum RefusalKind {
     /// A call whose type arguments nest deeper than `MAX_TYPE_DEPTH`: a polymorphic recursion that grows its types.
     PolymorphicRecursion,
-    /// A lambda whose type keeps a type variable its creator does not bind: a local function of a let-polymorphic type.
-    /// Its instances per use are not made yet, so the program is refused rather than given a `unit` instance.
+    /// A let-polymorphic local (a `let` whose value has variables of its own, used at several types) that a lambda
+    /// captures. Its copies per use type are made in the creating frame, and a capture cannot tell them apart yet.
     PolymorphicLocal,
 }
 
@@ -93,6 +93,9 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         queue: Vec::new(),
         refused: None,
         file: String::new(),
+        outer: BTreeSet::new(),
+        renames: HashMap::new(),
+        next_slot: 0,
     };
     let root = |mono: &mut Mono, function: FnId| mono.instance(function, &Subst::new(), program.functions[function].body.span);
     let inits = program
@@ -133,6 +136,12 @@ struct Mono<'p> {
     refused: Option<Refused>,
     /// The file of the instance whose body is being made, for `Refused`.
     file: String,
+    /// The variables of the type of the function whose body is being made (see `split_let`).
+    outer: BTreeSet<u32>,
+    /// The copies of the let-polymorphic locals of the body being made: per slot, the slot of each use type.
+    renames: HashMap<usize, Vec<(Ty, usize)>>,
+    /// The next free slot of the body being made: its own slots, then the copies made for it.
+    next_slot: usize,
 }
 
 impl<'p> Mono<'p> {
@@ -203,54 +212,131 @@ impl<'p> Mono<'p> {
             let s = self.substs[id].clone();
             let func = &program.functions[function];
             self.file = func.file.clone();
+            self.outer = BTreeSet::new();
+            ty_vars(&func.ty, &mut self.outer);
+            self.renames.clear();
+            self.next_slot = func.slots;
             let body = self.rewrite(&func.body, &s);
             let ty = subst::close(&func.ty, &s);
             self.instances[id].func.ty = ty;
             self.instances[id].func.capture_tys = func.capture_tys.iter().map(|t| subst::close(t, &s)).collect();
             self.instances[id].func.body = body;
+            self.instances[id].func.slots = self.next_slot;
         }
     }
 
-    /// A lambda bound by a `let` and read at another type than its own: a local function of a let-polymorphic type. The
-    /// checker closes the lambda's type, so the reads show the types it is used at; its instances per use are not made
-    /// yet, so the program is refused (see `RefusalKind::PolymorphicLocal`).
-    fn check_let_lambdas(&mut self, stmts: &[Stmt], tail: Option<&Expr>, s: &Subst) {
-        if self.refused.is_some() {
-            return;
-        }
+    /// The statements of a block under `s`. A `let` whose value is pure and has variables of its own (sema generalises
+    /// it, SPEC 6.2) is split into one copy per type its local is read at (see `split_let`).
+    fn block(&mut self, stmts: &[Stmt], tail: Option<&Expr>, s: &Subst) -> ExprKind {
+        let mut out = Vec::with_capacity(stmts.len());
         for (i, st) in stmts.iter().enumerate() {
-            let Stmt::Let { slot, value } = st else {
-                continue;
+            let split = match st {
+                Stmt::Let { slot, value } => self.split_let(*slot, value, &stmts[i + 1..], tail, s),
+                _ => None,
             };
-            let ExprKind::Lambda { func, .. } = &value.kind else {
-                continue;
-            };
-            let lambda_ty = subst::close(&value.ty, s);
-            let read_elsewhere = stmts[i + 1..]
-                .iter()
-                .flat_map(stmt_exprs)
-                .chain(tail)
-                .any(|e| read_at_other_type(e, *slot, &lambda_ty, s));
-            if read_elsewhere {
-                self.refused = Some(Refused {
-                    kind: RefusalKind::PolymorphicLocal,
-                    function: self.program.functions[*func].name.clone(),
-                    file: self.file.clone(),
-                    span: value.span,
-                });
-                return;
+            match (st, split) {
+                (Stmt::Let { value, .. }, Some(copies)) => {
+                    for (copy_slot, copy_s) in copies {
+                        out.push(Stmt::Let {
+                            slot: copy_slot,
+                            value: self.rewrite(value, &copy_s),
+                        });
+                    }
+                }
+                _ => out.push(self.stmt(st, s)),
             }
+        }
+        ExprKind::Block {
+            stmts: out,
+            tail: tail.map(|t| self.boxed(t, s)),
+        }
+    }
+
+    /// Splits the `let` of `slot` (value `value`, read by `rest` and `tail`) into one copy per concrete type the local is
+    /// read at, when its value has variables that the `let` generalises (none of the enclosing function's). Each copy is
+    /// the value under a substitution that binds those variables to the use's type. A copy gets a slot of its own, except
+    /// for a single copy, which keeps the slot. The reads of `slot` are renamed to the copy of their type (`renames`).
+    /// Returns the copies (slot, substitution), or `None` when the `let` is not split.
+    fn split_let(&mut self, slot: usize, value: &Expr, rest: &[Stmt], tail: Option<&Expr>, s: &Subst) -> Option<Vec<(usize, Subst)>> {
+        if !pure_value(value) {
+            return None;
+        }
+        let mut generalised = BTreeSet::new();
+        ty_vars(&value.ty, &mut generalised);
+        generalised.retain(|v| !self.outer.contains(v));
+        if generalised.is_empty() {
+            return None;
+        }
+        let mut uses = Vec::new();
+        let mut captured = false;
+        for e in rest.iter().flat_map(stmt_exprs).chain(tail) {
+            collect_uses(e, slot, s, &mut uses, &mut captured);
+        }
+        let name = match &value.kind {
+            ExprKind::Lambda { func, .. } => self.program.functions[*func].name.clone(),
+            _ => "a local".to_string(),
+        };
+        if captured {
+            self.refuse(RefusalKind::PolymorphicLocal, name, value.span);
+            return None;
+        }
+        if uses.is_empty() {
+            return None;
+        }
+        let base: Subst = s.iter().filter(|(v, _)| !generalised.contains(v)).map(|(v, t)| (*v, t.clone())).collect();
+        let pattern = subst::apply(&value.ty, &base);
+        let mut copies = Vec::with_capacity(uses.len());
+        for ty in &uses {
+            let mut bound = Subst::new();
+            if !subst::matches(&pattern, ty, &mut bound) {
+                self.refuse(RefusalKind::PolymorphicLocal, name, value.span);
+                return None;
+            }
+            let mut copy = base.clone();
+            copy.extend(bound);
+            copies.push(copy);
+        }
+        let slots: Vec<usize> = if copies.len() == 1 {
+            vec![slot]
+        } else {
+            copies.iter().map(|_| self.fresh_slot()).collect()
+        };
+        self.renames.insert(slot, uses.into_iter().zip(slots.iter().copied()).collect());
+        Some(slots.into_iter().zip(copies).collect())
+    }
+
+    /// A slot of the body being made that no other binding uses.
+    fn fresh_slot(&mut self) -> usize {
+        let slot = self.next_slot;
+        self.next_slot += 1;
+        slot
+    }
+
+    /// The read of `slot` at type `ty`: the copy of the `let` that has that type (see `split_let`).
+    fn local(&self, slot: usize, ty: &Ty) -> ExprKind {
+        let copy = self.renames.get(&slot).and_then(|copies| copies.iter().find(|(t, _)| t == ty)).map(|(_, s)| *s);
+        ExprKind::Local(copy.unwrap_or(slot))
+    }
+
+    /// Records a refusal (the first one is kept, see `Refused`).
+    fn refuse(&mut self, kind: RefusalKind, function: String, span: Span) {
+        if self.refused.is_none() {
+            self.refused = Some(Refused {
+                kind,
+                function,
+                file: self.file.clone(),
+                span,
+            });
         }
     }
 
     /// The expression `e` under `s`: its type is concrete, and each function, lambda and call of a function item refers
     /// to its instance.
     fn rewrite(&mut self, e: &Expr, s: &Subst) -> Expr {
-        if let ExprKind::Block { stmts, tail } = &e.kind {
-            self.check_let_lambdas(stmts, tail.as_deref(), s);
-        }
         let ty = subst::close(&e.ty, s);
         let kind = match &e.kind {
+            ExprKind::Local(slot) => self.local(*slot, &ty),
+            ExprKind::Block { stmts, tail } => self.block(stmts, tail.as_deref(), s),
             ExprKind::Function(function) => ExprKind::Instance(self.item_instance(*function, &ty, e.span)),
             ExprKind::Lambda { func, captures } => ExprKind::LambdaInstance {
                 instance: self.instance(*func, s, e.span),
@@ -351,10 +437,7 @@ impl<'p> Mono<'p> {
                 cond: self.boxed(cond, s),
                 body: self.boxed(body, s),
             },
-            K::Block { stmts, tail } => K::Block {
-                stmts: stmts.iter().map(|st| self.stmt(st, s)).collect(),
-                tail: tail.as_ref().map(|t| self.boxed(t, s)),
-            },
+            K::Block { stmts, tail } => self.block(stmts, tail.as_deref(), s),
             K::Variant { enum_id, tag, args } => K::Variant {
                 enum_id: *enum_id,
                 tag: *tag,
@@ -493,12 +576,12 @@ fn ty_depth(ty: &Ty) -> usize {
     }
 }
 
-/// The variables of a function's instances: those of its type and of its body (lambdas included), ascending.
-/// The checker puts every variable of a body in the type of its function, so for a function item this is its type's.
+/// The variables of a function's instances: those of its type, ascending. The checker puts the variables of a body in the
+/// type of its function, except those of a `let` it generalises (SPEC 6.2): `split_let` gives those to the copies of
+/// the `let`, so an instance of the function does not bind them (its name stays `main`, not `main[()]`).
 fn vars_of(program: &Program, function: FnId) -> BTreeSet<u32> {
     let mut out = BTreeSet::new();
     ty_vars(&program.functions[function].ty, &mut out);
-    body_vars(program, &program.functions[function].body, &mut out);
     out
 }
 
@@ -532,6 +615,8 @@ pub(crate) fn ty_vars(ty: &Ty, out: &mut BTreeSet<u32>) {
 }
 
 /// Every variable of the body `e`, and of the lambdas it creates (their bodies share the variables of the function).
+/// Only the checker's invariant test looks at them: instances take the variables of their type (`vars_of`).
+#[cfg(test)]
 pub(crate) fn body_vars(program: &Program, e: &Expr, out: &mut BTreeSet<u32>) {
     ty_vars(&e.ty, out);
     if let ExprKind::Lambda { func, .. } = &e.kind {
@@ -552,12 +637,46 @@ pub(crate) fn walk(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     }
 }
 
-/// Whether `e` reads `slot` at a type other than `ty` (closed under `s`), anywhere inside it.
-fn read_at_other_type(e: &Expr, slot: usize, ty: &Ty, s: &Subst) -> bool {
-    if matches!(e.kind, ExprKind::Local(v) if v == slot) && subst::close(&e.ty, s) != *ty {
-        return true;
+/// Whether `e` can be copied without changing the program: a literal, a function or built-in, a read of a local, or a
+/// lambda, and a tuple, array, record or variant of such values. A `let` is split only when its value is pure.
+fn pure_value(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Length(_)
+        | ExprKind::Duration(_)
+        | ExprKind::Color(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Unit
+        | ExprKind::Local(_)
+        | ExprKind::Function(_)
+        | ExprKind::Builtin(_)
+        | ExprKind::Lambda { .. } => true,
+        ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
+        ExprKind::Tuple(items) | ExprKind::Array(items) | ExprKind::Variant { args: items, .. } => items.iter().all(pure_value),
+        ExprKind::Record(fields) => fields.iter().all(|(_, x)| pure_value(x)),
+        _ => false,
     }
-    children(e).into_iter().any(|child| read_at_other_type(child, slot, ty, s))
+}
+
+/// Collects the concrete types (under `s`) at which `e` reads `slot` of its frame, and sets `captured` when a lambda in
+/// `e` captures `slot`. A lambda's body is another frame, so it is not searched.
+fn collect_uses(e: &Expr, slot: usize, s: &Subst, uses: &mut Vec<Ty>, captured: &mut bool) {
+    match &e.kind {
+        ExprKind::Local(v) if *v == slot => {
+            let ty = subst::close(&e.ty, s);
+            if !uses.contains(&ty) {
+                uses.push(ty);
+            }
+        }
+        ExprKind::Lambda { captures, .. } | ExprKind::LambdaInstance { captures, .. } if captures.contains(&slot) => {
+            *captured = true;
+        }
+        _ => {}
+    }
+    for child in children(e) {
+        collect_uses(child, slot, s, uses, captured);
+    }
 }
 
 /// The expressions directly inside `e` (a lambda's body is reached through the program, not here).

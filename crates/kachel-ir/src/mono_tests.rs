@@ -203,3 +203,92 @@ fn the_entries_are_found_by_their_function() {
     let instance = mono.entry(main).expect("main is an entry");
     assert_eq!(mono.instances[instance].name, "main");
 }
+
+/// The `(slot, type)` of each call of a local in `e`, in source order.
+fn local_callees(e: &Expr) -> Vec<(usize, Ty)> {
+    let mut out = Vec::new();
+    crate::mono::walk(e, &mut |x| {
+        if let ExprKind::Call { callee, .. } = &x.kind {
+            if let ExprKind::Local(slot) = callee.kind {
+                out.push((slot, callee.ty.clone()));
+            }
+        }
+    });
+    out
+}
+
+/// The number of `let` statements in the blocks of an instance's body (its lambdas are other instances).
+fn top_lets(instance: &crate::mono::Instance) -> usize {
+    let mut lets = 0;
+    crate::mono::walk(&instance.func.body, &mut |e| {
+        if let ExprKind::Block { stmts, .. } = &e.kind {
+            lets += stmts.iter().filter(|s| matches!(s, crate::Stmt::Let { .. })).count();
+        }
+    });
+    lets
+}
+
+#[test]
+fn a_let_polymorphic_lambda_has_one_copy_and_one_instance_per_use_type() {
+    let (_, mono) = mono(
+        "let-split",
+        "pub fn main()\n  let pair_id = fn(x) x end\n  print(pair_id(1))\n  print(pair_id(\"b\"))\nend\n",
+    );
+    let main = mono.instances.iter().find(|i| i.name == "main").expect("main");
+    assert_eq!(top_lets(main), 2, "one copy of the let per use type");
+    let calls = local_callees(&main.func.body);
+    assert_eq!(calls.len(), 2);
+    assert_ne!(calls[0].0, calls[1].0, "each use reads its own copy");
+    assert_eq!(calls[0].1, Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)));
+    assert_eq!(calls[1].1, Ty::Fn(vec![Ty::Str], Box::new(Ty::Str)));
+    let lambdas: Vec<_> = mono.instances.iter().filter(|i| i.func.captures.is_empty() && i.func.params == 1).collect();
+    let mut types: Vec<Ty> = lambdas.iter().map(|i| i.func.ty.clone()).collect();
+    types.sort_by_key(|t| format!("{t}"));
+    assert_eq!(
+        types,
+        [Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)), Ty::Fn(vec![Ty::Str], Box::new(Ty::Str))],
+        "one lambda instance per use type, each concrete"
+    );
+    for instance in &mono.instances {
+        assert!(!has_var(&instance.func.ty), "{} has no variables in its type", instance.name);
+        let mut bad = false;
+        crate::mono::walk(&instance.func.body, &mut |e| bad |= has_var(&e.ty));
+        assert!(!bad, "{} has no variables in its body", instance.name);
+    }
+    assert!(mono.refused.is_none(), "the program is not refused");
+}
+
+#[test]
+fn a_let_polymorphic_lambda_used_at_one_type_is_one_copy_at_that_type() {
+    let (_, mono) = mono("let-once", "pub fn main()\n  let id = fn(x) x end\n  print(id(2))\nend\n");
+    let main = mono.instances.iter().find(|i| i.name == "main").expect("main");
+    assert_eq!(top_lets(main), 1);
+    let calls = local_callees(&main.func.body);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].1, Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)));
+    let lambda = mono.instances.iter().find(|i| i.func.captures.is_empty() && i.func.params == 1).expect("the lambda");
+    assert_eq!(lambda.func.ty, Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)));
+}
+
+#[test]
+fn a_let_polymorphic_lambda_in_a_generic_function_is_copied_per_instance() {
+    let (_, mono) = mono(
+        "let-generic",
+        "fn show_both(x)\n  let id = fn(y) y end\n  print(id(1))\n  print(id(x))\nend\n\npub fn main()\n  show_both(\"a\")\n  show_both(2)\nend\n",
+    );
+    // `show_both[string]` uses `id` at int and string: two copies. `show_both[int]` uses it at int only: one copy.
+    let mut counts: Vec<usize> = instances_of(&mono, "show_both").iter().map(|i| top_lets(i)).collect();
+    counts.sort_unstable();
+    assert_eq!(counts, [1, 2], "copies per instance of show_both");
+    assert!(mono.refused.is_none());
+}
+
+#[test]
+fn a_let_polymorphic_lambda_captured_by_a_lambda_is_refused_for_now() {
+    let (_, mono) = mono(
+        "let-captured",
+        "pub fn main()\n  let pair_id = fn(x) x end\n  let twice = fn() pair_id(1) end\n  print(twice())\nend\n",
+    );
+    let refused = mono.refused.expect("the program is refused");
+    assert_eq!(refused.kind, crate::mono::RefusalKind::PolymorphicLocal);
+}
