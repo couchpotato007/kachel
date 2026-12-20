@@ -43,8 +43,8 @@ runs a `dyn Trait`: one compiled body, and the type behind a value described at 
 
 ## Implementation
 
-Status of M3-25 (#81): partly done, stopped at a green commit after point 1 of 81-C (8d58c06). The JIT still refuses
-polymorphic recursion with E0017, so the acceptance of #81 does not hold yet.
+Status of M3-25 (#81): the first version below (81-C, 8d58c06) is superseded by the amendment; its state is described in
+"Implementation of the amendment" at the end of this document.
 
 Done:
 - **Detection (point 1).** `kachel_ir::mono` finds the dynamic components by a Tarjan pass over the call graph of the
@@ -99,3 +99,38 @@ through the whole JIT lowering. The user decided the smaller way, which keeps th
 4. `kachel dump --stage=mono` marks the interpreter calls; an agent sees which code runs interpreted.
 5. Points 2–4 of the Decision (hidden `TypeInfo` parameters, uniform words in compiled code) are not built.
    `kachel_rt::uniform` stays for a later compiled scheme or is removed if unused (M3-24 decides).
+
+## Implementation of the amendment (M3-25, #81)
+
+Done (the M3-25 commits after the amendment):
+
+- **Mono.** `dynamic_functions` returns the dynamic set and the first growing call (`MonoProgram::polymorphic_recursion`).
+  There is no instance of a dynamic function, and `Instance::dynamic` is gone. A call of one from monomorphic code is
+  `ExprKind::InterpCall { function, subst, args, tail }`, with the closed substitution. `kachel dump --stage=mono` shows it
+  as `interp call FN [types]`. `MonoProgram::program` is the program the instances were made from (an `Rc`, cloned once).
+- **Interpreter.** `kachel_ir::call_from_compiled` runs a function with a substitution on a `Machine` that borrows the
+  output and the session state (`SessionSlot::Borrowed`) and starts with the frames of the compiled code below it
+  (`Machine::depth`, so E0506 counts both kinds). `DetachedSession` is the session of a run without one.
+- **JIT.** `kachel_jit_interp_call` shares the argument words as `Owned`, copies the globals the interpreter reads (the
+  words of each global, not the sources), and writes the result words back. A panic is pending with the interpreter's
+  frames; the call adds its own frame, or none for a tail call (SPEC 7). Argument objects are released after the call.
+  The depth check of the call is the JIT's own (`enter_depth`, `leave_depth`).
+- **E0017.** The refusal is gone. `KACHEL_JIT_REFUSE_POLYMORPHIC_RECURSION`, read only by the JIT's compile step, restores it
+  for the fixtures `run/backend_both_unsupported` and `run/backend_jit_unsupported` (their `env` files).
+- **Stack.** `kachel_jit::PROGRAM_STACK` is 512 MiB (it was 64 MiB): a dynamic recursion of 19000 frames overflowed it,
+  since the interpreter's frames are larger than the compiled ones. The stack is reserved, not committed.
+- **Tests.** `polymorphic_recursion_annotated` leaves `jit_unsupported.txt` (now empty) and `JIT_SKIPPED` is empty.
+  New goldens: `run/dynamic_panic`, `run/dynamic_records_options`, `run/dynamic_calls_monomorphic`, `run/dynamic_both`,
+  `run/dynamic_overflow` (E0506 at the same frame on both backends), `render/dynamic_in_component`. The unit test
+  `interp_call_tests` counts the objects of the session's thread through a dynamic call with strings and a panic; a
+  mutation that skips the release of the arguments fails it (2 objects left), and the code is restored.
+
+Not done, so the JIT refuses these with the `DynamicUse` refusal (its own message, the span of the use):
+
+- A dynamic function used as a value, as a component, or as an init, entry or component root. Its closures would be
+  JIT closure objects, which the interpreter cannot call. Points 2–4 of the Decision are still not built.
+- A call that passes or returns a function, signal or element (`crosses_to_interp`), and a program with a global of
+  such a type: a closure of compiled code is not a closure of the interpreter.
+- The globals are copied on every interpreter call (all non-source globals). That is linear in the globals per call and
+  is the cost of this scheme; a dynamic function in a hot loop pays it.
+- `kachel_rt::uniform` is still unused by the JIT (M3-24 decides).
