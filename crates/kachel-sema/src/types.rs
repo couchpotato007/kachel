@@ -28,10 +28,18 @@ pub enum Ty {
     Record(Vec<(String, Ty)>, Option<u32>),
     /// A nominal enum type: the global id of its declaration, its name (for messages) and its type
     /// arguments (SPEC 6.4). Two enum types are equal when the ids and the arguments are.
-    Enum { id: usize, name: String, args: Vec<Ty> },
+    Enum {
+        id: usize,
+        name: String,
+        args: Vec<Ty>,
+    },
     /// A type written with an alias (SPEC 6.2): the alias name, its arguments and the type it stands for.
     /// Transparent to unification (`shallow` removes it); diagnostics print the name.
-    Alias { name: String, args: Vec<Ty>, ty: Box<Ty> },
+    Alias {
+        name: String,
+        args: Vec<Ty>,
+        ty: Box<Ty>,
+    },
     /// `[a]`: an array of one element type (M1 ticket #11).
     Array(Box<Ty>),
     /// `Map[k, v]`: a map from keys to values (M1 ticket #11). Keys need `hash`.

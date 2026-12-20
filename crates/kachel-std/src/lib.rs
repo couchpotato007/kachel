@@ -239,58 +239,19 @@ pub const PRELUDE_PATH: &str = "std/prelude";
 
 /// The standard packages. The prelude is loaded with every program (see `kachel-sema`).
 pub const PACKAGES: &[StdPackage] = &[
-    StdPackage {
-        path: PRELUDE_PATH,
-        files: &[("prelude.kl", include_str!("../std/prelude/prelude.kl"))],
-    },
-    StdPackage {
-        path: "std/math",
-        files: &[("math.kl", include_str!("../std/math/math.kl"))],
-    },
-    StdPackage {
-        path: "std/map",
-        files: &[("map.kl", include_str!("../std/map/map.kl"))],
-    },
-    StdPackage {
-        path: "std/array",
-        files: &[("array.kl", include_str!("../std/array/array.kl"))],
-    },
-    StdPackage {
-        path: "std/str",
-        files: &[("str.kl", include_str!("../std/str/str.kl"))],
-    },
-    StdPackage {
-        path: "std/option",
-        files: &[("option.kl", include_str!("../std/option/option.kl"))],
-    },
-    StdPackage {
-        path: "std/result",
-        files: &[("result.kl", include_str!("../std/result/result.kl"))],
-    },
-    StdPackage {
-        path: "std/json",
-        files: &[("json.kl", include_str!("../std/json/json.kl"))],
-    },
-    StdPackage {
-        path: "std/re",
-        files: &[("re.kl", include_str!("../std/re/re.kl"))],
-    },
-    StdPackage {
-        path: "std/time",
-        files: &[("time.kl", include_str!("../std/time/time.kl"))],
-    },
-    StdPackage {
-        path: "std/proc",
-        files: &[("proc.kl", include_str!("../std/proc/proc.kl"))],
-    },
-    StdPackage {
-        path: "kachel/niri",
-        files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))],
-    },
-    StdPackage {
-        path: "kachel/shell",
-        files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))],
-    },
+    StdPackage { path: PRELUDE_PATH, files: &[("prelude.kl", include_str!("../std/prelude/prelude.kl"))] },
+    StdPackage { path: "std/math", files: &[("math.kl", include_str!("../std/math/math.kl"))] },
+    StdPackage { path: "std/map", files: &[("map.kl", include_str!("../std/map/map.kl"))] },
+    StdPackage { path: "std/array", files: &[("array.kl", include_str!("../std/array/array.kl"))] },
+    StdPackage { path: "std/str", files: &[("str.kl", include_str!("../std/str/str.kl"))] },
+    StdPackage { path: "std/option", files: &[("option.kl", include_str!("../std/option/option.kl"))] },
+    StdPackage { path: "std/result", files: &[("result.kl", include_str!("../std/result/result.kl"))] },
+    StdPackage { path: "std/json", files: &[("json.kl", include_str!("../std/json/json.kl"))] },
+    StdPackage { path: "std/re", files: &[("re.kl", include_str!("../std/re/re.kl"))] },
+    StdPackage { path: "std/time", files: &[("time.kl", include_str!("../std/time/time.kl"))] },
+    StdPackage { path: "std/proc", files: &[("proc.kl", include_str!("../std/proc/proc.kl"))] },
+    StdPackage { path: "kachel/niri", files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))] },
+    StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
 ];
 
 /// The intrinsics of all standard packages.

@@ -94,7 +94,8 @@ impl WaylandBackend {
     /// E0016.
     pub fn connect() -> Result<WaylandBackend, String> {
         let conn = Connection::connect_to_env().map_err(|e| format!("there is no Wayland display: {e}"))?;
-        let (globals, mut queue) = registry_queue_init::<App>(&conn).map_err(|e| format!("the Wayland display failed: {e}"))?;
+        let (globals, mut queue) =
+            registry_queue_init::<App>(&conn).map_err(|e| format!("the Wayland display failed: {e}"))?;
         let qh = queue.handle();
         let missing = |what: &str| format!("the Wayland display has no {what}");
         let compositor = CompositorState::bind(&globals, &qh).map_err(|_| missing("wl_compositor"))?;
@@ -118,9 +119,7 @@ impl WaylandBackend {
             queue.roundtrip(&mut app).map_err(|e| format!("the Wayland display failed: {e}"))?;
         }
         app.events.clear();
-        Ok(WaylandBackend {
-            client: Rc::new(RefCell::new(Client { conn, queue, app, next: 0 })),
-        })
+        Ok(WaylandBackend { client: Rc::new(RefCell::new(Client { conn, queue, app, next: 0 })) })
     }
 
     /// The outputs of the display, by name, as they are now.
@@ -163,7 +162,8 @@ impl SurfaceBackend for WaylandBackend {
         let qh = client.queue.handle();
         let surface = client.app.compositor.create_surface(&qh);
         surface.set_buffer_scale(buffer_scale(desc.scale));
-        let layer = client.app.layer_shell.create_layer_surface(&qh, surface, Layer::Top, Some(NAMESPACE), Some(&output));
+        let layer =
+            client.app.layer_shell.create_layer_surface(&qh, surface, Layer::Top, Some(NAMESPACE), Some(&output));
         let edge = match desc.anchor {
             Anchor::Top => EdgeAnchor::TOP,
             Anchor::Bottom => EdgeAnchor::BOTTOM,

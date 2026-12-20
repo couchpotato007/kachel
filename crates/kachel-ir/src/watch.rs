@@ -36,11 +36,7 @@ impl FileWatch {
         }
         // SAFETY: `raw` is a new descriptor that nothing else owns.
         let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-        let mut watch = FileWatch {
-            fd,
-            root: root.to_path_buf(),
-            reported: HashSet::new(),
-        };
+        let mut watch = FileWatch { fd, root: root.to_path_buf(), reported: HashSet::new() };
         watch.add_tree(root);
         Ok(watch)
     }

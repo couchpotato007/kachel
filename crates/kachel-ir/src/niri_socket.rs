@@ -137,8 +137,8 @@ impl Backend for SocketBackend {
 /// that arrive before the loop watches the stream are applied now, so the state is complete when the program first reads
 /// it. A failure is returned as the message of W0004.
 fn open(path: &Path, sched: &mut Sched) -> Result<(), String> {
-    let mut stream = UnixStream::connect(path)
-        .map_err(|e| format!("cannot connect to $NIRI_SOCKET ({}): {e}", path.display()))?;
+    let mut stream =
+        UnixStream::connect(path).map_err(|e| format!("cannot connect to $NIRI_SOCKET ({}): {e}", path.display()))?;
     stream
         .set_read_timeout(Some(TIMEOUT))
         .and_then(|_| stream.set_write_timeout(Some(TIMEOUT)))
@@ -256,10 +256,7 @@ fn outputs(path: &Path) -> Result<BTreeMap<String, Output>, String> {
 /// One request on a connection of its own. The outer error is the connection, the inner one is niri's reply.
 fn request(path: &Path, request: &Request) -> Result<Reply, String> {
     let mut stream = UnixStream::connect(path).map_err(|e| e.to_string())?;
-    stream
-        .set_read_timeout(Some(TIMEOUT))
-        .and_then(|_| stream.set_write_timeout(Some(TIMEOUT)))
-        .map_err(io_message)?;
+    stream.set_read_timeout(Some(TIMEOUT)).and_then(|_| stream.set_write_timeout(Some(TIMEOUT))).map_err(io_message)?;
     send(&mut stream, request)?;
     read_reply(&mut stream, &mut Vec::new())
 }
@@ -274,7 +271,8 @@ fn send(stream: &mut UnixStream, request: &Request) -> Result<(), String> {
 fn read_reply(stream: &mut UnixStream, pending: &mut Vec<u8>) -> Result<Reply, String> {
     loop {
         if let Some(line) = take_line(pending) {
-            return serde_json::from_str::<Reply>(&line).map_err(|e| format!("niri sent a reply that is not valid: {e}"));
+            return serde_json::from_str::<Reply>(&line)
+                .map_err(|e| format!("niri sent a reply that is not valid: {e}"));
         }
         match fill(stream, pending) {
             Ok(0) => return Err("the connection is closed".into()),
@@ -338,4 +336,3 @@ mod tests {
         assert!(pending.borrow().len() <= 2 << 20, "the buffer does not grow without a line break");
     }
 }
-

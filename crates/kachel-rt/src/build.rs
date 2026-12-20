@@ -13,9 +13,7 @@ use crate::typeinfo::{enum_variants, type_info, Installed, TypeInfo};
 ///
 /// Panics when the number of items is not the type's, or an item has the wrong number of words: those are bugs.
 pub fn tuple(info: &TypeInfo, items: Vec<Vec<u64>>) -> Vec<u64> {
-    let Ty::Tuple(types) = unalias(info.ty()) else {
-        panic!("kachel-rt: tuple is given a type that is not a tuple")
-    };
+    let Ty::Tuple(types) = unalias(info.ty()) else { panic!("kachel-rt: tuple is given a type that is not a tuple") };
     assert_eq!(items.len(), types.len(), "kachel-rt: the tuple has {} items", types.len());
     let mut parts: Vec<Part> = Vec::with_capacity(types.len());
     let mut words: Vec<u64> = Vec::new();
@@ -33,9 +31,7 @@ pub fn tuple(info: &TypeInfo, items: Vec<Vec<u64>>) -> Vec<u64> {
 ///
 /// Panics when `info` is not an array, or an element has the wrong number of words.
 pub fn array(info: &TypeInfo, elems: Vec<Vec<u64>>) -> Vec<u64> {
-    let Ty::Array(elem) = unalias(info.ty()) else {
-        panic!("kachel-rt: array is given a type that is not an array")
-    };
+    let Ty::Array(elem) = unalias(info.ty()) else { panic!("kachel-rt: array is given a type that is not an array") };
     let elem_info = type_info(elem);
     let w = elem_info.layout().words();
     let len = elems.len();

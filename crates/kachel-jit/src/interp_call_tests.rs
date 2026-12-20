@@ -40,12 +40,20 @@ fn compile(name: &str, source: &str) -> Program {
     std::fs::write(&path, source).expect("the program can be written");
     let analysis = analyze(&[Arg { display: "main.kl".into(), path }]).expect("the program can be read");
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(analysis.diagnostics.is_empty(), "the program has diagnostics: {:?}", analysis.diagnostics.first().map(|d| d.message.clone()));
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "the program has diagnostics: {:?}",
+        analysis.diagnostics.first().map(|d| d.message.clone())
+    );
     lower(&analysis)
 }
 
 fn index(program: &Program, name: &str) -> FnId {
-    program.functions.iter().position(|f| f.name == name).unwrap_or_else(|| panic!("the program has no function `{name}`"))
+    program
+        .functions
+        .iter()
+        .position(|f| f.name == name)
+        .unwrap_or_else(|| panic!("the program has no function `{name}`"))
 }
 
 /// What one call of the script returned: the value as `show` gives it, or the panic.
@@ -98,7 +106,11 @@ fn a_dynamic_function_on_the_interpreter_gives_its_results_and_panics_and_leaves
     };
 
     assert!(matches!(&jit_steps[0], Step::Value(text) if text == "s"), "quiet returns \"s\": {:?}", jit_steps[0]);
-    assert!(matches!(&jit_steps[2], Step::Panic(p) if p.code == "E0505" && p.message == "bottom 2"), "loud panics: {:?}", jit_steps[2]);
+    assert!(
+        matches!(&jit_steps[2], Step::Panic(p) if p.code == "E0505" && p.message == "bottom 2"),
+        "loud panics: {:?}",
+        jit_steps[2]
+    );
     assert_eq!(jit_steps, interp_steps, "the JIT gives the interpreter's results and panics, frames included");
     assert_eq!(jit_out, interp_out, "the output of the calls is the same");
     assert_eq!(live_objects(), before, "the calls leave no object alive on the session's thread");

@@ -19,7 +19,13 @@ fn element_of(ty: &Ty) -> Ty {
 
 impl<M: Module> FnCompiler<'_, '_, '_, M> {
     /// Calls the helper `name` with `args`; its result, if it has one.
-    fn call_helper(&mut self, name: &'static str, params: &[types::Type], ret: Option<types::Type>, args: &[Value]) -> Option<Value> {
+    fn call_helper(
+        &mut self,
+        name: &'static str,
+        params: &[types::Type],
+        ret: Option<types::Type>,
+        args: &[Value],
+    ) -> Option<Value> {
         let id = self.unit.helper(name, params, ret);
         let func = self.unit.module.declare_func_in_func(id, self.b.func);
         let inst = self.b.ins().call(func, args);
@@ -29,7 +35,8 @@ impl<M: Module> FnCompiler<'_, '_, '_, M> {
     /// A stack slot of `n` words and its address, for a call that reads or writes words through it.
     fn out_slot(&mut self, n: usize) -> (StackSlot, Value) {
         let ptr = self.unit.ptr;
-        let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (8 * n.max(1)) as u32, 3));
+        let slot =
+            self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (8 * n.max(1)) as u32, 3));
         let addr = self.b.ins().stack_addr(ptr, slot, 0);
         (slot, addr)
     }
@@ -134,7 +141,14 @@ impl<M: Module> FnCompiler<'_, '_, '_, M> {
     /// One index into an array variable is written inline (`update_element`); any other place goes to the runtime, which
     /// checks the bounds and then replaces the part, copying each shared object on the path first (`kachel_jit_update`).
     /// The variable holds the words that come back.
-    pub(super) fn update_place(&mut self, slot: usize, root: &Ty, path: &[PathStep], value: &Expr, span: &Span) -> Result<Out, JitError> {
+    pub(super) fn update_place(
+        &mut self,
+        slot: usize,
+        root: &Ty,
+        path: &[PathStep],
+        value: &Expr,
+        span: &Span,
+    ) -> Result<Out, JitError> {
         let Some(words) = self.values(value)? else {
             return Ok(Out::Diverged);
         };
@@ -164,7 +178,15 @@ impl<M: Module> FnCompiler<'_, '_, '_, M> {
     /// checked, so a panic releases it; the check is the one of `index`. An unshared array is written in place: the old
     /// element's references are released and the new words are stored at `buf + i * elem_words * 8` (ADR 0054, point 5).
     /// A shared array is copied by the runtime (`call_update`), as before.
-    fn update_element(&mut self, slot: usize, root: &Ty, index_slot: usize, value: &Expr, words: &[Value], span: &Span) -> Result<Out, JitError> {
+    fn update_element(
+        &mut self,
+        slot: usize,
+        root: &Ty,
+        index_slot: usize,
+        value: &Expr,
+        words: &[Value],
+        span: &Span,
+    ) -> Result<Out, JitError> {
         let int = Leaf { t: types::I64, counted: false };
         let elem = element_of(root);
         let elem_leaves = leaves(&elem, &self.file, span)?;
@@ -219,7 +241,16 @@ impl<M: Module> FnCompiler<'_, '_, '_, M> {
     /// The runtime's update of the place `slot` (`kachel_jit_update`): the root's words, the path's indexes and the value's
     /// words are given in stack slots. The variable holds the root's words that come back.
     #[allow(clippy::too_many_arguments)]
-    fn call_update(&mut self, slot: usize, root: &Ty, value_ty: &Ty, steps: Vec<UpdateStep>, indexes: &[Value], words: &[Value], span: &Span) -> Result<(), JitError> {
+    fn call_update(
+        &mut self,
+        slot: usize,
+        root: &Ty,
+        value_ty: &Ty,
+        steps: Vec<UpdateStep>,
+        indexes: &[Value],
+        words: &[Value],
+        span: &Span,
+    ) -> Result<(), JitError> {
         let root_leaves = leaves(root, &self.file, span)?;
         let root_values = self.use_slot(slot, &root_leaves);
         let root_addr = self.scratch(&root_values);
@@ -309,7 +340,8 @@ impl<M: Module> FnCompiler<'_, '_, '_, M> {
                 (count, Some(buf), (**elem).clone())
             }
             Ty::Map(key, value) => {
-                let count = self.call_helper("kachel_jit_map_len", &[ptr], Some(types::I64), &[source[0]]).expect("a count");
+                let count =
+                    self.call_helper("kachel_jit_map_len", &[ptr], Some(types::I64), &[source[0]]).expect("a count");
                 (count, None, Ty::Tuple(vec![(**key).clone(), (**value).clone()]))
             }
             other => unreachable!("sema checks that a for loop iterates, found {other}"),

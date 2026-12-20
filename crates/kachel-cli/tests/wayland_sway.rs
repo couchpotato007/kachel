@@ -104,12 +104,8 @@ impl Sway {
             .stderr(log)
             .spawn()
             .expect("sway starts");
-        let mut sway = Sway {
-            _process: Process(child),
-            dir: dir.to_path_buf(),
-            display: String::new(),
-            ipc: PathBuf::new(),
-        };
+        let mut sway =
+            Sway { _process: Process(child), dir: dir.to_path_buf(), display: String::new(), ipc: PathBuf::new() };
         wait_for("the sway display", || {
             let display = names_in(dir, "wayland-").into_iter().find(|name| !name.ends_with(".lock"));
             let ipc = names_in(dir, "sway-ipc.").into_iter().find(|name| name.ends_with(".sock"));
@@ -180,15 +176,39 @@ fn wait_for(what: &str, mut check: impl FnMut() -> bool) {
 struct Nothing;
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Nothing {
-    fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for Nothing {
-    fn event(_: &mut Self, _: &ZwlrVirtualPointerManagerV1, _: <ZwlrVirtualPointerManagerV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerManagerV1,
+        _: <ZwlrVirtualPointerManagerV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<ZwlrVirtualPointerV1, ()> for Nothing {
-    fn event(_: &mut Self, _: &ZwlrVirtualPointerV1, _: <ZwlrVirtualPointerV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerV1,
+        _: <ZwlrVirtualPointerV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 /// A virtual pointer of sway (wlr-virtual-pointer-unstable-v1). A headless seat has no input device, so it has no pointer
@@ -206,14 +226,10 @@ impl VirtualPointer {
         let conn = Connection::from_socket(stream).expect("the connection to the display is made");
         let (globals, queue) = registry_queue_init::<Nothing>(&conn).expect("the globals are listed");
         let qh = queue.handle();
-        let manager: ZwlrVirtualPointerManagerV1 = globals.bind(&qh, 1..=2, ()).expect("sway has the virtual pointer manager");
+        let manager: ZwlrVirtualPointerManagerV1 =
+            globals.bind(&qh, 1..=2, ()).expect("sway has the virtual pointer manager");
         let pointer = manager.create_virtual_pointer(None, &qh, ());
-        let mut virtual_pointer = VirtualPointer {
-            conn,
-            queue,
-            state: Nothing,
-            pointer,
-        };
+        let mut virtual_pointer = VirtualPointer { conn, queue, state: Nothing, pointer };
         virtual_pointer.flush();
         virtual_pointer
     }

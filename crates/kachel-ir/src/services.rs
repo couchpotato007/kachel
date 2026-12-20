@@ -40,11 +40,7 @@ pub fn fail(caller: Caller<'_>, code: &'static str, message: &str, span: Span) -
         message: message.to_string(),
         file: function.file.clone(),
         span,
-        stack: vec![crate::Frame {
-            function: function.name.clone(),
-            file: function.file.clone(),
-            span,
-        }],
+        stack: vec![crate::Frame { function: function.name.clone(), file: function.file.clone(), span }],
     }
 }
 
@@ -62,7 +58,13 @@ pub(crate) struct Source {
 
 /// The operations of `std/time` (ADR 0025). `now` is a source: reading it is a tracked read of its cell. `after` is an
 /// action, which a binding may not run (E0510).
-pub fn time_op<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: TimeOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+pub fn time_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: TimeOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
     match op {
         TimeOp::Format => unreachable!("kachel-rt runs time.format"),
         TimeOp::Now => {
@@ -118,16 +120,16 @@ fn open_source<H: ServiceHost>(h: &H, caller: Caller<'_>, args: &[Owned], span: 
 }
 
 /// Records a source that the call at `span` of `caller` just opened, owned by the current owner.
-fn record_source<H: ServiceHost>(h: &mut H, caller: Caller<'_>, args: Vec<Owned>, span: Span, name: String, cell: NodeId) {
+fn record_source<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    args: Vec<Owned>,
+    span: Span,
+    name: String,
+    cell: NodeId,
+) {
     let owner = h.state().owner;
-    h.state_mut().sources.push(Source {
-        owner,
-        site: Some((caller.func, span)),
-        args,
-        cell,
-        name,
-        niri: None,
-    });
+    h.state_mut().sources.push(Source { owner, site: Some((caller.func, span)), args, cell, name, niri: None });
 }
 
 /// A tracked read of a source's cell: reading it makes the binding depend on the source (SPEC 9.2).
@@ -154,14 +156,7 @@ pub fn niri_source<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: NiriOp) ->
             let cell = h.state().signals.clone().cell(owned);
             let name = format!("source niri.{}", niri_source_name(op));
             let owner = h.state().owner;
-            h.state_mut().sources.push(Source {
-                owner,
-                site: None,
-                args: Vec::new(),
-                cell,
-                name,
-                niri: Some(op),
-            });
+            h.state_mut().sources.push(Source { owner, site: None, args: Vec::new(), cell, name, niri: Some(op) });
             cell
         }
     };
@@ -170,7 +165,13 @@ pub fn niri_source<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: NiriOp) ->
 
 /// The actions of `kachel/niri` (ADR 0027). A source operation is read as a source. An action is an error inside a
 /// binding (E0510); otherwise the service applies it, and the events it reports run on the loop.
-pub fn niri_native<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: NiriOp, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+pub fn niri_native<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: NiriOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
     if op.is_source() {
         return niri_source(h, caller, op);
     }
@@ -188,9 +189,7 @@ pub fn niri_native<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: NiriOp, ar
         return Ok(words::owned_unit());
     };
     let action = match op {
-        NiriOp::FocusWorkspace => NiriAction::FocusWorkspace {
-            reference: WorkspaceReferenceArg::Id(id),
-        },
+        NiriOp::FocusWorkspace => NiriAction::FocusWorkspace { reference: WorkspaceReferenceArg::Id(id) },
         _ => NiriAction::FocusWindow { id },
     };
     let events = h.state().sched.borrow_mut().niri_act(action);
@@ -201,7 +200,13 @@ pub fn niri_native<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: NiriOp, ar
 }
 
 /// The actions of `kachel/shell` (ADR 0030). Both are errors inside a binding (E0510).
-pub fn shell_op<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: ShellOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+pub fn shell_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: ShellOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
     match op {
         ShellOp::Bar => {
             if let Some(panic) = action_in_computation(caller, "shell.bar", span) {
@@ -220,11 +225,7 @@ pub fn shell_op<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: ShellOp, mut 
                 return Err(panic);
             }
             let callback = args.pop().expect("one argument");
-            h.state().sched.borrow_mut().surfaces.watchers.push(Watcher {
-                callback,
-                span,
-                known: Vec::new(),
-            });
+            h.state().sched.borrow_mut().surfaces.watchers.push(Watcher { callback, span, known: Vec::new() });
             check_outputs(h);
             Ok(words::owned_unit())
         }
@@ -233,7 +234,13 @@ pub fn shell_op<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: ShellOp, mut 
 
 /// The operations of `std/proc` (SPEC 9.3, ADR 0026). `run_raw` and `lines_raw` are sources, identified like `time.now`;
 /// `spawn_raw` is an action, which starts a process each time it is called.
-pub fn proc_op<H: ServiceHost>(h: &mut H, caller: Caller<'_>, op: ProcOp, mut args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
+pub fn proc_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: ProcOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
     match op {
         ProcOp::Spawn => {
             if let Some(panic) = action_in_computation(caller, "proc.spawn", span) {
@@ -311,12 +318,7 @@ pub fn check_outputs<H: ServiceHost + ?Sized>(h: &mut H) {
         };
         let gone: Vec<String> = {
             let sched = h.state().sched.borrow();
-            sched.surfaces.watchers[index]
-                .known
-                .iter()
-                .filter(|name| !names.contains(name))
-                .cloned()
-                .collect()
+            sched.surfaces.watchers[index].known.iter().filter(|name| !names.contains(name)).cloned().collect()
         };
         for name in gone {
             let state = h.state();

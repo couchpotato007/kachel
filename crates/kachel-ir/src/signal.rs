@@ -70,9 +70,7 @@ pub struct Signals<V, E> {
 
 impl<V, E> Clone for Signals<V, E> {
     fn clone(&self) -> Self {
-        Signals {
-            inner: Rc::clone(&self.inner),
-        }
+        Signals { inner: Rc::clone(&self.inner) }
     }
 }
 
@@ -86,12 +84,7 @@ enum State {
 
 enum Kind<V, E> {
     Cell,
-    Computed {
-        compute: ComputeFn<V, E>,
-        eq: Option<EqFn<V>>,
-        binding: bool,
-        origin: Span,
-    },
+    Computed { compute: ComputeFn<V, E>, eq: Option<EqFn<V>>, binding: bool, origin: Span },
 }
 
 struct Node<V, E> {
@@ -233,16 +226,10 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
         if let Some(index) = st.free.pop() {
             let slot = &mut st.slots[index as usize];
             slot.node = Some(node);
-            NodeId {
-                index,
-                generation: slot.generation,
-            }
+            NodeId { index, generation: slot.generation }
         } else {
             let index = st.slots.len() as u32;
-            st.slots.push(Slot {
-                generation: 0,
-                node: Some(node),
-            });
+            st.slots.push(Slot { generation: 0, node: Some(node) });
             NodeId { index, generation: 0 }
         }
     }
@@ -284,16 +271,7 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
         binding: bool,
     ) -> NodeId {
         let compute: ComputeFn<V, E> = Rc::new(compute);
-        let id = self.alloc(
-            Kind::Computed {
-                compute,
-                eq,
-                binding,
-                origin,
-            },
-            None,
-            State::Dirty,
-        );
+        let id = self.alloc(Kind::Computed { compute, eq, binding, origin }, None, State::Dirty);
         self.rerun(cx, id);
         id
     }
@@ -303,10 +281,7 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
     }
 
     fn is_binding(&self, id: NodeId) -> bool {
-        matches!(
-            self.inner.borrow().node(id).map(|n| &n.kind),
-            Some(Kind::Computed { binding: true, .. })
-        )
+        matches!(self.inner.borrow().node(id).map(|n| &n.kind), Some(Kind::Computed { binding: true, .. }))
     }
 
     /// Brings a computed node up to date: runs it if a dependency changed, and otherwise makes it clean.
@@ -350,18 +325,14 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
             };
             n.state = State::Clean;
             match &n.kind {
-                Kind::Computed {
-                    compute, eq, origin, ..
-                } => (compute.clone(), eq.clone(), *origin),
+                Kind::Computed { compute, eq, origin, .. } => (compute.clone(), eq.clone(), *origin),
                 Kind::Cell => unreachable!("cells are not computed"),
             }
         };
         let rt = self.rt_id();
         FRAMES.with(|f| f.borrow_mut().push(Frame { rt, origin, deps: Vec::new() }));
         let new = compute(self, cx);
-        let frame = FRAMES
-            .with(|f| f.borrow_mut().pop())
-            .expect("the frame pushed for this run");
+        let frame = FRAMES.with(|f| f.borrow_mut().pop()).expect("the frame pushed for this run");
 
         let mut st = self.inner.borrow_mut();
         let old_deps = match st.node_mut(id) {
@@ -496,10 +467,8 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
             let next = {
                 let mut st = self.inner.borrow_mut();
                 let queue = std::mem::take(&mut st.queue);
-                let mut stale: Vec<NodeId> = queue
-                    .into_iter()
-                    .filter(|id| st.node(*id).is_some_and(|n| n.state != State::Clean))
-                    .collect();
+                let mut stale: Vec<NodeId> =
+                    queue.into_iter().filter(|id| st.node(*id).is_some_and(|n| n.state != State::Clean)).collect();
                 let best = stale
                     .iter()
                     .enumerate()
@@ -562,12 +531,7 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
 
     /// The number of live nodes (released cells are not counted).
     pub fn live_count(&self) -> usize {
-        self.inner
-            .borrow()
-            .slots
-            .iter()
-            .filter(|s| s.node.as_ref().is_some_and(|n| !n.released))
-            .count()
+        self.inner.borrow().slots.iter().filter(|s| s.node.as_ref().is_some_and(|n| !n.released)).count()
     }
 
     /// Whether a node is still alive.
@@ -577,11 +541,7 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
 
     /// The dependencies a computed node read on its last run, in the order it read them.
     pub fn deps(&self, id: NodeId) -> Vec<NodeId> {
-        self.inner
-            .borrow()
-            .node(id)
-            .map(|n| n.deps.iter().map(|(d, _)| *d).collect())
-            .unwrap_or_default()
+        self.inner.borrow().node(id).map(|n| n.deps.iter().map(|(d, _)| *d).collect()).unwrap_or_default()
     }
 }
 
@@ -595,11 +555,7 @@ impl<V: Clone + 'static, E: Clone + 'static> Default for Signals<V, E> {
 pub fn forbid_in_computation(what: &str, write: Span) -> Result<(), Forbidden> {
     FRAMES.with(|f| match f.borrow().last() {
         None => Ok(()),
-        Some(top) => Err(Forbidden {
-            what: what.to_string(),
-            write,
-            origin: top.origin,
-        }),
+        Some(top) => Err(Forbidden { what: what.to_string(), write, origin: top.origin }),
     })
 }
 
@@ -687,9 +643,8 @@ mod tests {
         let s: Sig = Signals::new();
         let cx = &mut ();
         let a = s.cell(1);
-        let parity = s.memo(cx, span(), Some(Rc::new(|x: &i64, y: &i64| x == y)), move |sig, cx| {
-            Ok(sig.read(cx, a)? % 2)
-        });
+        let parity =
+            s.memo(cx, span(), Some(Rc::new(|x: &i64, y: &i64| x == y)), move |sig, cx| Ok(sig.read(cx, a)? % 2));
         let runs = Rc::new(Cell::new(0));
         let r = runs.clone();
         let _b = s.binding(cx, span(), None, move |sig, cx| {
@@ -725,9 +680,8 @@ mod tests {
         let cx = &mut ();
         let a = s.cell(1);
         let b = s.binding(cx, span(), None, move |sig, cx| Ok(sig.read(cx, a)? + 10));
-        let _c = s.binding(cx, span(), Some(Rc::new(|x: &i64, y: &i64| x == y)), move |sig, cx| {
-            Ok(sig.read(cx, a)? / 10)
-        });
+        let _c =
+            s.binding(cx, span(), Some(Rc::new(|x: &i64, y: &i64| x == y)), move |sig, cx| Ok(sig.read(cx, a)? / 10));
         s.write(a, 2);
         assert_eq!(s.flush(cx), vec![b]);
         assert_eq!(s.peek(b), Ok(12));
@@ -789,13 +743,18 @@ mod tests {
         let flag = s.cell(1);
         let x = s.cell(10);
         let y = s.cell(20);
-        let picked = s.memo(cx, span(), None, move |sig, cx| {
-            if sig.read(cx, flag)? != 0 {
-                sig.read(cx, x)
-            } else {
-                sig.read(cx, y)
-            }
-        });
+        let picked = s.memo(
+            cx,
+            span(),
+            None,
+            move |sig, cx| {
+                if sig.read(cx, flag)? != 0 {
+                    sig.read(cx, x)
+                } else {
+                    sig.read(cx, y)
+                }
+            },
+        );
         assert_eq!(s.deps(picked), vec![flag, x]);
         s.write(flag, 0);
         s.flush(cx);
@@ -806,10 +765,7 @@ mod tests {
     fn a_write_inside_a_computation_is_forbidden_with_both_locations() {
         let s: Sig = Signals::new();
         let cx = &mut ();
-        let loc = Span {
-            start: kachel_diag::Pos { line: 3, col: 5 },
-            end: kachel_diag::Pos { line: 3, col: 9 },
-        };
+        let loc = Span { start: kachel_diag::Pos { line: 3, col: 5 }, end: kachel_diag::Pos { line: 3, col: 9 } };
         let seen: Rc<RefCell<Option<Forbidden>>> = Rc::new(RefCell::new(None));
         let sink = seen.clone();
         let _m = s.memo(cx, loc, None, move |_sig, _cx| {

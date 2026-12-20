@@ -18,20 +18,9 @@ const ITEM_STARTS: &[&str] = &["fn", "component", "let", "pub", "local", "import
 /// Parses one file whose node ids start at `first_id`. Returns the next free id.
 pub(crate) fn parse(src: &str, first_id: u32) -> (File, Vec<SyntaxError>, u32) {
     let (tokens, mut errors) = lex(src);
-    let toks: Vec<Token> = tokens
-        .into_iter()
-        .filter(|t| !matches!(t.kind, Kind::LineComment | Kind::DocComment))
-        .collect();
-    let mut parser = Parser {
-        src,
-        toks,
-        pos: 0,
-        next_id: first_id,
-        open: 0,
-        in_fn: false,
-        loop_depth: 0,
-        prev_end: 0,
-    };
+    let toks: Vec<Token> =
+        tokens.into_iter().filter(|t| !matches!(t.kind, Kind::LineComment | Kind::DocComment)).collect();
+    let mut parser = Parser { src, toks, pos: 0, next_id: first_id, open: 0, in_fn: false, loop_depth: 0, prev_end: 0 };
     let (file, parse_errors) = parser.file();
     errors.extend(parse_errors);
     errors.sort_by_key(|e| e.span.start);
@@ -45,20 +34,9 @@ pub(crate) fn parse_type(src: &str) -> Result<TypeExpr, SyntaxError> {
     if let Some(e) = errors.into_iter().next() {
         return Err(e);
     }
-    let toks: Vec<Token> = tokens
-        .into_iter()
-        .filter(|t| !matches!(t.kind, Kind::LineComment | Kind::DocComment))
-        .collect();
-    let mut parser = Parser {
-        src,
-        toks,
-        pos: 0,
-        next_id: 0,
-        open: 0,
-        in_fn: false,
-        loop_depth: 0,
-        prev_end: 0,
-    };
+    let toks: Vec<Token> =
+        tokens.into_iter().filter(|t| !matches!(t.kind, Kind::LineComment | Kind::DocComment)).collect();
+    let mut parser = Parser { src, toks, pos: 0, next_id: 0, open: 0, in_fn: false, loop_depth: 0, prev_end: 0 };
     let ty = parser.type_expr()?;
     if !parser.at_eof() {
         return Err(parser.unexpected("end of type"));
@@ -72,20 +50,9 @@ pub(crate) fn parse_signature(src: &str) -> Result<(TypeExpr, Vec<WhereConstrain
     if let Some(e) = errors.into_iter().next() {
         return Err(e);
     }
-    let toks: Vec<Token> = tokens
-        .into_iter()
-        .filter(|t| !matches!(t.kind, Kind::LineComment | Kind::DocComment))
-        .collect();
-    let mut parser = Parser {
-        src,
-        toks,
-        pos: 0,
-        next_id: 0,
-        open: 0,
-        in_fn: false,
-        loop_depth: 0,
-        prev_end: 0,
-    };
+    let toks: Vec<Token> =
+        tokens.into_iter().filter(|t| !matches!(t.kind, Kind::LineComment | Kind::DocComment)).collect();
+    let mut parser = Parser { src, toks, pos: 0, next_id: 0, open: 0, in_fn: false, loop_depth: 0, prev_end: 0 };
     let ty = parser.type_expr()?;
     let wheres = parser.where_clause()?;
     if !parser.at_eof() {
@@ -167,12 +134,7 @@ impl<'a> Parser<'a> {
         let body = self.block()?;
         let end = self.expect_kw("end")?;
         self.open -= 1;
-        Ok(TestItem {
-            name,
-            name_span: tok.span,
-            body,
-            span: start..end.end,
-        })
+        Ok(TestItem { name, name_span: tok.span, body, span: start..end.end })
     }
 
     /// `import "path" [as name]`
@@ -190,12 +152,7 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        Ok(Import {
-            path,
-            path_span: tok.span,
-            alias,
-            span: start..self.prev_end,
-        })
+        Ok(Import { path, path_span: tok.span, alias, span: start..self.prev_end })
     }
 
     /// Skips to the next item start, or past the `end`s that close the blocks open at the error.
@@ -375,24 +332,14 @@ impl<'a> Parser<'a> {
                 .iter()
                 .map(|p| FieldPattern {
                     name: p.name.clone(),
-                    pattern: Pattern::Bind {
-                        name: p.name.clone(),
-                        id: self.id(),
-                    },
+                    pattern: Pattern::Bind { name: p.name.clone(), id: self.id() },
                 })
                 .collect();
-            let value = Expr {
-                id: self.id(),
-                span: head.clone(),
-                kind: ExprKind::Name(COMPONENT_PARAM.to_string()),
-            };
+            let value = Expr { id: self.id(), span: head.clone(), kind: ExprKind::Name(COMPONENT_PARAM.to_string()) };
             body.stmts.insert(
                 0,
                 Stmt::Let {
-                    pattern: Pattern::Record {
-                        fields,
-                        span: head.clone(),
-                    },
+                    pattern: Pattern::Record { fields, span: head.clone() },
                     ty: None,
                     value,
                     span: head.clone(),
@@ -402,10 +349,7 @@ impl<'a> Parser<'a> {
         let end = self.expect_kw("end")?;
         self.open -= 1;
         let param = Param {
-            name: Ident {
-                name: COMPONENT_PARAM.to_string(),
-                span: head.clone(),
-            },
+            name: Ident { name: COMPONENT_PARAM.to_string(), span: head.clone() },
             ty: props_ty,
             id: self.id(),
         };
@@ -415,10 +359,7 @@ impl<'a> Parser<'a> {
             name,
             params: vec![param],
             params_end,
-            ret: Some(TypeExpr {
-                kind: TypeKind::Element,
-                span: head.clone(),
-            }),
+            ret: Some(TypeExpr { kind: TypeKind::Element, span: head.clone() }),
             where_clause: Vec::new(),
             sig_end: params_end,
             body,
@@ -440,7 +381,10 @@ impl<'a> Parser<'a> {
             if !matches!(class.name.as_str(), "num" | "eq" | "ord" | "hash" | "serde" | "show") {
                 return Err(SyntaxError {
                     code: "E0101",
-                    message: format!("expected a constraint (num, eq, ord, hash, serde or show), found `{}`", class.name),
+                    message: format!(
+                        "expected a constraint (num, eq, ord, hash, serde or show), found `{}`",
+                        class.name
+                    ),
                     span: class.span.clone(),
                 });
             }
@@ -496,14 +440,7 @@ impl<'a> Parser<'a> {
         }
         self.expect_punct("=")?;
         let body = self.type_expr()?;
-        Ok(AliasItem {
-            vis,
-            vis_span,
-            name,
-            params,
-            body,
-            span: start..self.prev_end,
-        })
+        Ok(AliasItem { vis, vis_span, name, params, body, span: start..self.prev_end })
     }
 
     /// `enum Name[a, b] Variant(T, ...) ... end` (SPEC 4). At least one variant is required.
@@ -536,14 +473,7 @@ impl<'a> Parser<'a> {
         }
         let end = self.expect_kw("end")?;
         self.open -= 1;
-        Ok(EnumItem {
-            vis,
-            vis_span,
-            name,
-            params,
-            variants,
-            span: start..end.end,
-        })
+        Ok(EnumItem { vis, vis_span, name, params, variants, span: start..end.end })
     }
 
     /// `Name` or `Name(field, name: type, ...)`: a variant of an enum.
@@ -577,11 +507,7 @@ impl<'a> Parser<'a> {
             }
             self.expect_punct(")")?;
         }
-        Ok(Variant {
-            name,
-            fields,
-            span: start..self.prev_end,
-        })
+        Ok(Variant { name, fields, span: start..self.prev_end })
     }
 
     /// The parenthesised parameter list of a function or lambda: `(a, b: int, c: fn(int) -> int)`.
@@ -621,14 +547,7 @@ impl<'a> Parser<'a> {
         let ty = self.opt_type()?;
         self.expect_punct("=")?;
         let value = self.expr()?;
-        Ok(LetItem {
-            vis,
-            vis_span,
-            pattern,
-            ty,
-            value,
-            span: start..self.prev_end,
-        })
+        Ok(LetItem { vis, vis_span, pattern, ty, value, span: start..self.prev_end })
     }
 
     // ----- types and patterns -------------------------------------------------------------------
@@ -659,10 +578,7 @@ impl<'a> Parser<'a> {
                 };
                 if let (Some(kind), false) = (unit_type, matches!(self.kind_at(1), Kind::Punct("."))) {
                     self.bump();
-                    return Ok(TypeExpr {
-                        kind,
-                        span: tok.span,
-                    });
+                    return Ok(TypeExpr { kind, span: tok.span });
                 }
                 if self.upper_at(0) || (matches!(self.kind_at(1), Kind::Punct(".")) && self.upper_at(2)) {
                     return self.named_type();
@@ -676,19 +592,13 @@ impl<'a> Parser<'a> {
                     _ => return Err(self.unexpected("type")),
                 };
                 self.bump();
-                Ok(TypeExpr {
-                    kind,
-                    span: tok.span,
-                })
+                Ok(TypeExpr { kind, span: tok.span })
             }
             Kind::Punct("(") => {
                 self.bump();
                 if self.at_punct(")") {
                     self.bump();
-                    return Ok(TypeExpr {
-                        kind: TypeKind::Unit,
-                        span: tok.span.start..self.prev_end,
-                    });
+                    return Ok(TypeExpr { kind: TypeKind::Unit, span: tok.span.start..self.prev_end });
                 }
                 let mut items = vec![self.type_expr()?];
                 self.expect_punct(",")?;
@@ -704,10 +614,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.expect_punct(")")?;
-                Ok(TypeExpr {
-                    kind: TypeKind::Tuple(items),
-                    span: tok.span.start..self.prev_end,
-                })
+                Ok(TypeExpr { kind: TypeKind::Tuple(items), span: tok.span.start..self.prev_end })
             }
             Kind::Punct("{") => {
                 self.bump();
@@ -740,19 +647,13 @@ impl<'a> Parser<'a> {
                     row = Some(var);
                 }
                 self.expect_punct("}")?;
-                Ok(TypeExpr {
-                    kind: TypeKind::Record { fields, row },
-                    span: tok.span.start..self.prev_end,
-                })
+                Ok(TypeExpr { kind: TypeKind::Record { fields, row }, span: tok.span.start..self.prev_end })
             }
             Kind::Punct("[") => {
                 self.bump();
                 let item = self.type_expr()?;
                 self.expect_punct("]")?;
-                Ok(TypeExpr {
-                    kind: TypeKind::Array(Box::new(item)),
-                    span: tok.span.start..self.prev_end,
-                })
+                Ok(TypeExpr { kind: TypeKind::Array(Box::new(item)), span: tok.span.start..self.prev_end })
             }
             Kind::Keyword("fn") => {
                 self.bump();
@@ -774,10 +675,7 @@ impl<'a> Parser<'a> {
                 self.expect_punct(")")?;
                 self.expect_punct("->")?;
                 let ret = self.type_expr()?;
-                Ok(TypeExpr {
-                    kind: TypeKind::Fn(params, Box::new(ret)),
-                    span: tok.span.start..self.prev_end,
-                })
+                Ok(TypeExpr { kind: TypeKind::Fn(params, Box::new(ret)), span: tok.span.start..self.prev_end })
             }
             _ => Err(self.unexpected("type")),
         }
@@ -809,10 +707,7 @@ impl<'a> Parser<'a> {
             }
             self.expect_punct("]")?;
         }
-        Ok(TypeExpr {
-            kind: TypeKind::Named { qual, name, args },
-            span: start..self.prev_end,
-        })
+        Ok(TypeExpr { kind: TypeKind::Named { qual, name, args }, span: start..self.prev_end })
     }
 
     /// `_`, a name, a literal, `(p, q, ...)`, `{x, y = p}` or a variant (SPEC 4). `(p)` is not a pattern:
@@ -826,10 +721,7 @@ impl<'a> Parser<'a> {
             let start = self.bump().span.start;
             let tok = self.bump();
             let value = LitValue::Int(-int_value(self.text(&tok.span)).unwrap_or(0));
-            return Ok(Pattern::Lit {
-                value,
-                span: start..tok.span.end,
-            });
+            return Ok(Pattern::Lit { value, span: start..tok.span.end });
         }
         let tok = self.peek().clone();
         let literal = match &tok.kind {
@@ -855,10 +747,7 @@ impl<'a> Parser<'a> {
         };
         if let Some(value) = literal {
             self.bump();
-            return Ok(Pattern::Lit {
-                value,
-                span: tok.span.start..self.prev_end,
-            });
+            return Ok(Pattern::Lit { value, span: tok.span.start..self.prev_end });
         }
         self.pattern_structure()
     }
@@ -897,13 +786,7 @@ impl<'a> Parser<'a> {
             }
             self.expect_punct(")")?;
         }
-        Ok(Pattern::Variant {
-            qual,
-            name,
-            args,
-            id,
-            span: start..self.prev_end,
-        })
+        Ok(Pattern::Variant { qual, name, args, id, span: start..self.prev_end })
     }
 
     /// The tuple, record or name patterns, which the literal and variant forms do not cover.
@@ -924,10 +807,7 @@ impl<'a> Parser<'a> {
                 }
             }
             let close = self.expect_punct(")")?;
-            return Ok(Pattern::Tuple {
-                items,
-                span: start..close.end,
-            });
+            return Ok(Pattern::Tuple { items, span: start..close.end });
         }
         if self.at_punct("{") {
             let start = self.bump().span.start;
@@ -951,10 +831,7 @@ impl<'a> Parser<'a> {
                 }
             }
             let close = self.expect_punct("}")?;
-            return Ok(Pattern::Record {
-                fields,
-                span: start..close.end,
-            });
+            return Ok(Pattern::Record { fields, span: start..close.end });
         }
         let name = self.ident()?;
         Ok(self.name_pattern(name))
@@ -1005,11 +882,7 @@ impl<'a> Parser<'a> {
             };
             stmts.push(stmt);
         }
-        let span = if stmts.is_empty() {
-            start..start
-        } else {
-            start..self.prev_end
-        };
+        let span = if stmts.is_empty() { start..start } else { start..self.prev_end };
         Ok(Block { id, stmts, span })
     }
 
@@ -1019,46 +892,26 @@ impl<'a> Parser<'a> {
         let ty = self.opt_type()?;
         self.expect_punct("=")?;
         let value = self.expr()?;
-        Ok(Stmt::Let {
-            pattern,
-            ty,
-            value,
-            span: start..self.prev_end,
-        })
+        Ok(Stmt::Let { pattern, ty, value, span: start..self.prev_end })
     }
 
     /// `state name [: type] = value` or `derived name [: type] = value`. Where it may appear is sema's business.
     fn reactive_stmt(&mut self) -> PResult<Stmt> {
         let kw = self.bump();
         let start = kw.span.start;
-        let kind = if self.text(&kw.span) == "state" {
-            ReactiveKind::State
-        } else {
-            ReactiveKind::Derived
-        };
+        let kind = if self.text(&kw.span) == "state" { ReactiveKind::State } else { ReactiveKind::Derived };
         let name = self.ident()?;
         let id = self.id();
         let ty = self.opt_type()?;
         self.expect_punct("=")?;
         let value = self.expr()?;
-        Ok(Stmt::Reactive {
-            kind,
-            name,
-            id,
-            ty,
-            value,
-            span: start..self.prev_end,
-        })
+        Ok(Stmt::Reactive { kind, name, id, ty, value, span: start..self.prev_end })
     }
 
     fn var_stmt(&mut self) -> PResult<Stmt> {
         let kw = self.peek().span.clone();
         if !self.in_fn {
-            return Err(SyntaxError {
-                code: "E0106",
-                message: "`var` outside a function body".into(),
-                span: kw,
-            });
+            return Err(SyntaxError { code: "E0106", message: "`var` outside a function body".into(), span: kw });
         }
         let start = self.bump().span.start;
         let name = self.ident()?;
@@ -1066,13 +919,7 @@ impl<'a> Parser<'a> {
         let ty = self.opt_type()?;
         self.expect_punct("=")?;
         let value = self.expr()?;
-        Ok(Stmt::Var {
-            name,
-            id,
-            ty,
-            value,
-            span: start..self.prev_end,
-        })
+        Ok(Stmt::Var { name, id, ty, value, span: start..self.prev_end })
     }
 
     /// `break` and `continue`, which are only allowed inside a `while` loop.
@@ -1080,24 +927,13 @@ impl<'a> Parser<'a> {
         let kw = self.bump().span;
         if self.loop_depth == 0 {
             let word = self.text(&kw);
-            return Err(SyntaxError {
-                code: "E0105",
-                message: format!("`{word}` outside a loop"),
-                span: kw,
-            });
+            return Err(SyntaxError { code: "E0105", message: format!("`{word}` outside a loop"), span: kw });
         }
-        Ok(if self.text(&kw) == "break" {
-            Stmt::Break { span: kw }
-        } else {
-            Stmt::Continue { span: kw }
-        })
+        Ok(if self.text(&kw) == "break" { Stmt::Break { span: kw } } else { Stmt::Continue { span: kw } })
     }
 
     fn at_assign_op(&self) -> bool {
-        matches!(
-            self.kind(),
-            Kind::Punct("=" | "+=" | "-=" | "*=" | "/=")
-        )
+        matches!(self.kind(), Kind::Punct("=" | "+=" | "-=" | "*=" | "/="))
     }
 
     /// The rest of an assignment whose target expression `target` has been parsed. The target is a place:
@@ -1122,13 +958,7 @@ impl<'a> Parser<'a> {
             });
         }
         let value = self.expr()?;
-        Ok(Stmt::Assign {
-            span: target.span.start..self.prev_end,
-            target,
-            op,
-            op_span,
-            value,
-        })
+        Ok(Stmt::Assign { span: target.span.start..self.prev_end, target, op, op_span, value })
     }
 
     fn return_stmt(&mut self) -> PResult<Stmt> {
@@ -1141,15 +971,8 @@ impl<'a> Parser<'a> {
             });
         }
         self.bump();
-        let value = if self.can_start_expr() {
-            Some(self.expr()?)
-        } else {
-            None
-        };
-        Ok(Stmt::Return {
-            value,
-            span: kw.start..self.prev_end,
-        })
+        let value = if self.can_start_expr() { Some(self.expr()?) } else { None };
+        Ok(Stmt::Return { value, span: kw.start..self.prev_end })
     }
 
     fn can_start_expr(&self) -> bool {
@@ -1217,27 +1040,12 @@ impl<'a> Parser<'a> {
         match kind {
             ExprKind::Call { callee, mut args } if !parenthesised => {
                 args.insert(0, lhs);
-                Expr {
-                    id,
-                    span,
-                    kind: ExprKind::Call { callee, args },
-                }
+                Expr { id, span, kind: ExprKind::Call { callee, args } }
             }
             kind => {
-                let callee = Expr {
-                    id,
-                    span: rhs_span,
-                    kind,
-                };
+                let callee = Expr { id, span: rhs_span, kind };
                 let call = self.id();
-                Expr {
-                    id: call,
-                    span,
-                    kind: ExprKind::Call {
-                        callee: Box::new(callee),
-                        args: vec![lhs],
-                    },
-                }
+                Expr { id: call, span, kind: ExprKind::Call { callee: Box::new(callee), args: vec![lhs] } }
             }
         }
     }
@@ -1328,14 +1136,7 @@ impl<'a> Parser<'a> {
             let operand = self.unary()?;
             let span = op_span.start..operand.span.end;
             let id = self.id();
-            return Ok(Expr {
-                id,
-                span,
-                kind: ExprKind::Try {
-                    op_span,
-                    operand: Box::new(operand),
-                },
-            });
+            return Ok(Expr { id, span, kind: ExprKind::Try { op_span, operand: Box::new(operand) } });
         }
         let op = if self.at_punct("-") {
             UnOp::Neg
@@ -1348,15 +1149,7 @@ impl<'a> Parser<'a> {
         let operand = self.unary()?;
         let span = op_span.start..operand.span.end;
         let id = self.id();
-        Ok(Expr {
-            id,
-            span,
-            kind: ExprKind::Unary {
-                op,
-                op_span,
-                operand: Box::new(operand),
-            },
-        })
+        Ok(Expr { id, span, kind: ExprKind::Unary { op, op_span, operand: Box::new(operand) } })
     }
 
     fn postfix(&mut self) -> PResult<Expr> {
@@ -1367,14 +1160,7 @@ impl<'a> Parser<'a> {
                 let name = self.ident()?;
                 let span = e.span.start..name.span.end;
                 let id = self.id();
-                e = Expr {
-                    id,
-                    span,
-                    kind: ExprKind::Member {
-                        base: Box::new(e),
-                        name,
-                    },
-                };
+                e = Expr { id, span, kind: ExprKind::Member { base: Box::new(e), name } };
                 continue;
             }
             // A `[` or `(` that starts a line begins a new statement or arm (ADR 0013), not an index or a call.
@@ -1384,14 +1170,7 @@ impl<'a> Parser<'a> {
                 let close = self.expect_punct("]")?;
                 let span = e.span.start..close.end;
                 let id = self.id();
-                e = Expr {
-                    id,
-                    span,
-                    kind: ExprKind::Index {
-                        base: Box::new(e),
-                        index: Box::new(index),
-                    },
-                };
+                e = Expr { id, span, kind: ExprKind::Index { base: Box::new(e), index: Box::new(index) } };
                 continue;
             }
             if !self.at_punct("(") || self.toks[self.pos].newline_before {
@@ -1415,14 +1194,7 @@ impl<'a> Parser<'a> {
             let close = self.expect_punct(")")?;
             let span = e.span.start..close.end;
             let id = self.id();
-            e = Expr {
-                id,
-                span,
-                kind: ExprKind::Call {
-                    callee: Box::new(e),
-                    args,
-                },
-            };
+            e = Expr { id, span, kind: ExprKind::Call { callee: Box::new(e), args } };
         }
         Ok(e)
     }
@@ -1473,11 +1245,7 @@ impl<'a> Parser<'a> {
                 let name = self.ident()?;
                 self.bump();
                 let entries = self.element_entries()?;
-                ExprKind::Element {
-                    qual: Some(qual),
-                    name,
-                    entries,
-                }
+                ExprKind::Element { qual: Some(qual), name, entries }
             }
             Kind::Ident => {
                 self.bump();
@@ -1504,10 +1272,7 @@ impl<'a> Parser<'a> {
                 self.loop_depth -= 1;
                 self.expect_kw("end")?;
                 self.open -= 1;
-                ExprKind::While {
-                    cond: Box::new(cond),
-                    body,
-                }
+                ExprKind::While { cond: Box::new(cond), body }
             }
             Kind::Keyword("do") => {
                 self.bump();
@@ -1567,11 +1332,7 @@ impl<'a> Parser<'a> {
                 self.loop_depth -= 1;
                 self.expect_kw("end")?;
                 self.open -= 1;
-                ExprKind::For {
-                    pattern,
-                    iter: Box::new(iter),
-                    body,
-                }
+                ExprKind::For { pattern, iter: Box::new(iter), body }
             }
             Kind::Invalid => {
                 self.bump();
@@ -1580,11 +1341,7 @@ impl<'a> Parser<'a> {
             _ => return Err(self.unexpected("expression")),
         };
         let id = self.id();
-        Ok(Expr {
-            id,
-            span: tok.span.start..self.prev_end,
-            kind,
-        })
+        Ok(Expr { id, span: tok.span.start..self.prev_end, kind })
     }
 
     /// A record literal or a record update, at `{`: `{}`, `{x = a, y}` or `{base with x = a}`.
@@ -1601,10 +1358,7 @@ impl<'a> Parser<'a> {
         let base = self.expr()?;
         self.expect_kw("with")?;
         let fields = self.field_inits()?;
-        Ok(ExprKind::RecordUpdate {
-            base: Box::new(base),
-            fields,
-        })
+        Ok(ExprKind::RecordUpdate { base: Box::new(base), fields })
     }
 
     /// The entries of an element, up to and including the closing `}` (SPEC 10.1). At the top level a bare name is a
@@ -1708,12 +1462,7 @@ impl<'a> Parser<'a> {
         let body = self.entries(true)?;
         self.expect_kw("end")?;
         self.open -= 1;
-        Ok(ElementEntry::For {
-            pattern,
-            iter: Box::new(iter),
-            key: Box::new(key),
-            body,
-        })
+        Ok(ElementEntry::For { pattern, iter: Box::new(iter), key: Box::new(key), body })
     }
 
     /// `match scrutinee (pattern [if guard] => entry)+ end` as an element entry.
@@ -1736,10 +1485,7 @@ impl<'a> Parser<'a> {
         }
         self.expect_kw("end")?;
         self.open -= 1;
-        Ok(ElementEntry::Match {
-            scrutinee: Box::new(scrutinee),
-            arms,
-        })
+        Ok(ElementEntry::Match { scrutinee: Box::new(scrutinee), arms })
     }
 
     /// The fields of a record, up to and including the closing `}`. A field is `name = value` or
@@ -1753,11 +1499,7 @@ impl<'a> Parser<'a> {
                 self.expr()?
             } else {
                 let id = self.id();
-                Expr {
-                    id,
-                    span: name.span.clone(),
-                    kind: ExprKind::Name(name.name.clone()),
-                }
+                Expr { id, span: name.span.clone(), kind: ExprKind::Name(name.name.clone()) }
             };
             fields.push(FieldInit { name, value });
             if self.at_punct(",") {
@@ -1820,11 +1562,8 @@ impl<'a> Parser<'a> {
     /// `"` or `{`. A piece the lexer reported as unterminated has no trailing delimiter.
     fn piece_text(&self, span: &Range<usize>) -> &'a str {
         let text = self.text(span);
-        let end = if text.len() > 1 && (text.ends_with('"') || text.ends_with('{')) {
-            text.len() - 1
-        } else {
-            text.len()
-        };
+        let end =
+            if text.len() > 1 && (text.ends_with('"') || text.ends_with('{')) { text.len() - 1 } else { text.len() };
         &text[1..end]
     }
 
@@ -1846,24 +1585,12 @@ impl<'a> Parser<'a> {
             };
             self.expect_punct("=>")?;
             let body = self.expr()?;
-            arms.push(Arm {
-                pattern,
-                guard,
-                body,
-                span: start..self.prev_end,
-            });
+            arms.push(Arm { pattern, guard, body, span: start..self.prev_end });
         }
         let end = self.expect_kw("end")?;
         self.open -= 1;
         let id = self.id();
-        Ok(Expr {
-            id,
-            span: kw.start..end.end,
-            kind: ExprKind::Match {
-                scrutinee: Box::new(scrutinee),
-                arms,
-            },
-        })
+        Ok(Expr { id, span: kw.start..end.end, kind: ExprKind::Match { scrutinee: Box::new(scrutinee), arms } })
     }
 
     fn if_expr(&mut self) -> PResult<Expr> {
@@ -1887,11 +1614,7 @@ impl<'a> Parser<'a> {
                 let block = self.block()?;
                 let span = block.span.clone();
                 let id = self.id();
-                els = Some(Expr {
-                    id,
-                    span,
-                    kind: ExprKind::Block(block),
-                });
+                els = Some(Expr { id, span, kind: ExprKind::Block(block) });
                 break;
             } else {
                 break;
@@ -1906,12 +1629,7 @@ impl<'a> Parser<'a> {
             let node = Expr {
                 id,
                 span: kw.start..end.end,
-                kind: ExprKind::If {
-                    kw_span: kw,
-                    cond: Box::new(cond),
-                    then,
-                    els: acc.take(),
-                },
+                kind: ExprKind::If { kw_span: kw, cond: Box::new(cond), then, els: acc.take() },
             };
             acc = Some(Box::new(node));
         }
@@ -1921,16 +1639,7 @@ impl<'a> Parser<'a> {
     fn binary(&mut self, op: BinOp, op_span: Range<usize>, lhs: Expr, rhs: Expr) -> Expr {
         let span = lhs.span.start..rhs.span.end;
         let id = self.id();
-        Expr {
-            id,
-            span,
-            kind: ExprKind::Binary {
-                op,
-                op_span,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            },
-        }
+        Expr { id, span, kind: ExprKind::Binary { op, op_span, lhs: Box::new(lhs), rhs: Box::new(rhs) } }
     }
 
     // ----- token helpers ------------------------------------------------------------------------
@@ -2033,10 +1742,7 @@ impl<'a> Parser<'a> {
         if matches!(self.kind(), Kind::Ident) {
             let tok = self.bump();
             let name = self.text(&tok.span).to_string();
-            Ok(Ident {
-                name,
-                span: tok.span,
-            })
+            Ok(Ident { name, span: tok.span })
         } else {
             Err(self.unexpected("identifier"))
         }

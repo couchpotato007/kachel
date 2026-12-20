@@ -253,13 +253,7 @@ pub enum Pattern {
     /// An enum variant, optionally qualified (`Option.Some(x)`, `shapes.Circle(r)`), with positional
     /// sub-patterns (none for a variant without payload). `id` is the node of the pattern: sema records
     /// which variant it resolved to there.
-    Variant {
-        qual: Option<Ident>,
-        name: Ident,
-        args: Vec<Pattern>,
-        id: NodeId,
-        span: Range<usize>,
-    },
+    Variant { qual: Option<Ident>, name: Ident, args: Vec<Pattern>, id: NodeId, span: Range<usize> },
 }
 
 /// The value of a literal pattern.

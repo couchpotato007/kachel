@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 use common::{flag, BACKENDS};
 
-
 /// A scratch directory of one test. Its name is short: a Unix socket path has a length limit.
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("kt-{}-{name}", std::process::id()));

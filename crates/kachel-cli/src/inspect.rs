@@ -21,10 +21,7 @@ struct Failure {
 }
 
 fn fail(code: &str, message: String) -> Failure {
-    Failure {
-        code: code.to_string(),
-        message,
-    }
+    Failure { code: code.to_string(), message }
 }
 
 pub fn inspect_command(args: &[String]) -> ExitCode {
@@ -204,9 +201,8 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
         }
         "screenshot" => {
             let path = out.expect("the caller checked --out");
-            let bytes = kachel_ui::unbase64(result["png"].as_str().unwrap_or("")).ok_or_else(|| {
-                fail("E0013", "the screenshot is not base64".into())
-            })?;
+            let bytes = kachel_ui::unbase64(result["png"].as_str().unwrap_or(""))
+                .ok_or_else(|| fail("E0013", "the screenshot is not base64".into()))?;
             fs::write(path, &bytes).map_err(|e| fail("E0013", format!("cannot write {}: {e}", path.display())))?;
             format!("wrote {} ({}x{})\n", path.display(), result["w"], result["h"])
         }
@@ -216,12 +212,7 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
         },
         "state.set" => "ok\n".to_string(),
         "time.advance" => format!("advanced {}\n", result["advanced"]),
-        "fake.log" => result
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|action| format!("{action}\n"))
-            .collect(),
+        "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
         _ => format!("{result}\n"),
     })
 }

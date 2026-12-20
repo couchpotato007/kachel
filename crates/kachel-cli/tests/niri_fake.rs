@@ -43,15 +43,10 @@ fn an_action_called_from_a_handler_is_recorded_by_the_fake() {
             .current_dir(&dir)
             .output()
             .expect("kachel runs");
-        assert!(
-            output.status.success(),
-            "{backend}: the run succeeds: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{backend}: the run succeeds: {}", String::from_utf8_lossy(&output.stderr));
         let recorded = fs::read_to_string(&log).expect("the log exists");
         assert_eq!(
-            recorded,
-            "{\"FocusWorkspace\":{\"reference\":{\"Id\":3}}}\n{\"FocusWindow\":{\"id\":2}}\n",
+            recorded, "{\"FocusWorkspace\":{\"reference\":{\"Id\":3}}}\n{\"FocusWindow\":{\"id\":2}}\n",
             "{backend}: the actions of the handler"
         );
     }

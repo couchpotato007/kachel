@@ -59,7 +59,13 @@ pub type CallHook = unsafe extern "C" fn(
 /// # Safety
 /// `ctx` is the context of the running native, with `call` set; `closure` is a live closure object; `args` and `ret`
 /// have the words that `sig` gives.
-pub unsafe fn call_closure(ctx: *mut RtCtx, closure: u64, sig: &[&'static TypeInfo], args: &[u64], ret: &mut [u64]) -> u32 {
+pub unsafe fn call_closure(
+    ctx: *mut RtCtx,
+    closure: u64,
+    sig: &[&'static TypeInfo],
+    args: &[u64],
+    ret: &mut [u64],
+) -> u32 {
     let hook = (*ctx).call.expect("kachel-rt: the backend installs the callback before it runs a native");
     hook(ctx, closure, sig.as_ptr(), args.as_ptr(), ret.as_mut_ptr())
 }
@@ -72,4 +78,5 @@ pub unsafe fn call_closure(ctx: *mut RtCtx, closure: u64, sig: &[&'static TypeIn
 /// # Safety
 /// The caller passes a valid context, `tys` with one entry per type variable of the native, an args array with the
 /// words of the parameters, and a ret array with room for the words of the result.
-pub type NativeFn = unsafe extern "C" fn(ctx: *mut RtCtx, tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32;
+pub type NativeFn =
+    unsafe extern "C" fn(ctx: *mut RtCtx, tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32;

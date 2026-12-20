@@ -2404,9 +2404,7 @@ pub fn missing_coverage(codes: &[CodeInfo], golden_texts: &[String]) -> Vec<Stri
         .filter(|info| {
             let json = format!("\"code\": \"{}\"", info.code);
             let text = format!("[{}]", info.code);
-            let covered = golden_texts
-                .iter()
-                .any(|t| t.contains(&json) || t.contains(&text));
+            let covered = golden_texts.iter().any(|t| t.contains(&json) || t.contains(&text));
             info.explain.trim().is_empty() || !covered
         })
         .map(|info| info.code.to_string())
@@ -2440,14 +2438,9 @@ mod tests {
 
     #[test]
     fn coverage_counts_json_and_text_golden_mentions() {
-        let codes = [
-            CodeInfo { code: "E1", title: "t", explain: "e" },
-            CodeInfo { code: "E2", title: "t", explain: "e" },
-        ];
-        let golden = vec![
-            r#"{"diagnostics": [{"code": "E1"}]}"#.to_string(),
-            "x.kl:1:1: error[E2]: m\n".to_string(),
-        ];
+        let codes =
+            [CodeInfo { code: "E1", title: "t", explain: "e" }, CodeInfo { code: "E2", title: "t", explain: "e" }];
+        let golden = vec![r#"{"diagnostics": [{"code": "E1"}]}"#.to_string(), "x.kl:1:1: error[E2]: m\n".to_string()];
         assert!(missing_coverage(&codes, &golden).is_empty());
         assert_eq!(missing_coverage(&codes, &[]), vec!["E1", "E2"]);
     }

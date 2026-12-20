@@ -11,8 +11,8 @@ use serde_json::{json, Map, Value as Json};
 use taffy::prelude::*;
 
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
+pub use reload::{CarriedState, CarriedSurface, Carry, Check, QUIET_MS};
 pub use shell::{BackendEvent, Headless, NoDisplay, Shell, SurfaceBackend, SurfaceDesc, SurfaceId, SurfaceView};
-pub use reload::{Carry, CarriedState, CarriedSurface, Check, QUIET_MS};
 pub use tree::{StateError, Tree};
 
 mod inspect;
@@ -64,12 +64,7 @@ pub enum Kind {
     /// A component instance. Its only child is the element the component returned.
     Component { scope: Scope },
     /// A component that panicked while it was built: its subtree is replaced by this node (ADR 0009 point 5, ADR 0023).
-    Error {
-        component: String,
-        code: &'static str,
-        message: String,
-        at: String,
-    },
+    Error { component: String, code: &'static str, message: String, at: String },
 }
 
 /// A rectangle in logical pixels, relative to the surface.
@@ -133,7 +128,9 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
             radius: length_prop(props, "radius"),
             size: length_prop(props, "size"),
         },
-        ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => unreachable!("a component is built by its instance"),
+        ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => {
+            unreachable!("a component is built by its instance")
+        }
     }
 }
 
@@ -189,10 +186,7 @@ pub fn layout(root: &mut Node, width: f32, height: f32, fs: &mut FontSystem) {
     let surface = tree
         .new_with_children(
             Style {
-                size: Size {
-                    width: length(width),
-                    height: length(height),
-                },
+                size: Size { width: length(width), height: length(height) },
                 align_items: AlignItems::START,
                 ..Default::default()
             },
@@ -201,10 +195,7 @@ pub fn layout(root: &mut Node, width: f32, height: f32, fs: &mut FontSystem) {
         .expect("taffy root");
     tree.compute_layout(
         surface,
-        Size {
-            width: AvailableSpace::Definite(width),
-            height: AvailableSpace::Definite(height),
-        },
+        Size { width: AvailableSpace::Definite(width), height: AvailableSpace::Definite(height) },
     )
     .expect("taffy layout");
     place(root, &tree, top, (0.0, 0.0));
@@ -264,7 +255,13 @@ fn add(node: &Node, tree: &mut TaffyTree<()>, fs: &mut FontSystem, surface: (f32
 }
 
 /// The taffy node of a flex container with the children of `node`.
-fn add_children(node: &Node, style: Style, tree: &mut TaffyTree<()>, fs: &mut FontSystem, surface: (f32, f32)) -> NodeId {
+fn add_children(
+    node: &Node,
+    style: Style,
+    tree: &mut TaffyTree<()>,
+    fs: &mut FontSystem,
+    surface: (f32, f32),
+) -> NodeId {
     let children: Vec<NodeId> = node.children.iter().map(|c| add(c, tree, fs, surface, false)).collect();
     tree.new_with_children(style, &children).expect("taffy container")
 }
@@ -286,26 +283,15 @@ fn container(
         Align::End => AlignItems::END,
     };
     let gap = match direction {
-        FlexDirection::Row => Size {
-            width: length(spacing),
-            height: length(0.0),
-        },
-        _ => Size {
-            width: length(0.0),
-            height: length(spacing),
-        },
+        FlexDirection::Row => Size { width: length(spacing), height: length(0.0) },
+        _ => Size { width: length(0.0), height: length(spacing) },
     };
     let pad = length(padding);
     Style {
         flex_direction: direction,
         align_items: cross,
         gap,
-        padding: taffy::Rect {
-            left: pad,
-            right: pad,
-            top: pad,
-            bottom: pad,
-        },
+        padding: taffy::Rect { left: pad, right: pad, top: pad, bottom: pad },
         size: Size {
             width: dimension(&node.props, "width", root.then_some(surface.0), None),
             height: dimension(&node.props, "height", root.then_some(surface.1), None),
@@ -330,12 +316,7 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32)) 
             node.bounds = node.children[0].bounds;
         }
         _ => {
-            node.bounds = Bounds {
-                x,
-                y,
-                w: layout.size.width,
-                h: layout.size.height,
-            };
+            node.bounds = Bounds { x, y, w: layout.size.width, h: layout.size.height };
             let child_ids = tree.children(id).expect("taffy children");
             for (child, child_id) in node.children.iter_mut().zip(child_ids) {
                 place(child, tree, child_id, (x, y));
@@ -350,23 +331,12 @@ pub fn paint(node: &Node, painter: &mut Painter) {
     let b = node.bounds;
     match &node.kind {
         Kind::Text { text, color, size } => painter.text(text, b.x, b.y, *size, *color),
-        Kind::Box {
-            background, radius, ..
-        } => {
+        Kind::Box { background, radius, .. } => {
             if background[3] > 0 {
                 painter.rect(b.x, b.y, b.w, b.h, *radius, *background);
             }
         }
-        Kind::Button {
-            text,
-            active,
-            color,
-            background,
-            active_background,
-            radius,
-            size,
-            ..
-        } => {
+        Kind::Button { text, active, color, background, active_background, radius, size, .. } => {
             let fill = if *active { *active_background } else { *background };
             painter.rect(b.x, b.y, b.w, b.h, *radius, fill);
             centred_text(painter, b, text, *size, *color);
@@ -410,12 +380,7 @@ fn node_json(node: &Node) -> Json {
     };
     let mut props = Map::new();
     match &node.kind {
-        Kind::Error {
-            component,
-            code,
-            message,
-            at,
-        } => {
+        Kind::Error { component, code, message, at } => {
             props.insert("component".into(), json!(component));
             props.insert("code".into(), json!(code));
             props.insert("message".into(), json!(message));
@@ -429,11 +394,8 @@ fn node_json(node: &Node) -> Json {
     }
     let bounds = node.bounds;
     let children: Vec<Json> = node.children.iter().map(node_json).collect();
-    let bindings: Map<String, Json> = node
-        .deps
-        .iter()
-        .map(|(label, names)| (label.to_string(), json!(names)))
-        .collect();
+    let bindings: Map<String, Json> =
+        node.deps.iter().map(|(label, names)| (label.to_string(), json!(names))).collect();
     let mut out = json!({
         "type": kind,
         "component": component,
@@ -453,12 +415,7 @@ fn node_json(node: &Node) -> Json {
 
 /// The values of named signals (`state`, `derived`) as the scene shows them.
 fn named_values(values: &[(Rc<str>, Owned)]) -> Json {
-    Json::Object(
-        values
-            .iter()
-            .map(|(name, value)| (name.to_string(), scene_value(value)))
-            .collect(),
-    )
+    Json::Object(values.iter().map(|(name, value)| (name.to_string(), scene_value(value))).collect())
 }
 
 /// A prop as the scene shows it: its std/json value, or `true` for a function (an `on_click` that is set, ADR 0023).
@@ -541,9 +498,5 @@ pub fn render<'a>(
     let mut painter = Painter::new(&mut fs, width, height, scale, background).expect("a non-empty surface");
     paint(&root, &mut painter);
     let png = painter.into_pixmap().encode_png().expect("a PNG of the surface");
-    Ok(Rendered {
-        png,
-        scene: scene(&root, width, height, scale),
-        panics,
-    })
+    Ok(Rendered { png, scene: scene(&root, width, height, scale), panics })
 }

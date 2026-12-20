@@ -29,7 +29,13 @@ pub fn children_words(children: Vec<Owned>) -> Owned {
 
 /// A binding of the closure `thunk` (`ExprKind::Element`'s props and the selectors of regions): its value is the closure's,
 /// computed now as a computation of `owner` and recomputed when what it read changes. The caller logs it as made.
-pub fn binding(signals: &Signals<Owned, Panic>, host: &mut dyn Host<Owned, Panic>, owner: usize, thunk: Owned, span: Span) -> NodeId {
+pub fn binding(
+    signals: &Signals<Owned, Panic>,
+    host: &mut dyn Host<Owned, Panic>,
+    owner: usize,
+    thunk: Owned,
+    span: Span,
+) -> NodeId {
     signals.binding(host, span, Some(value_eq()), move |_sig, cx| cx.run_thunk_in(owner, &thunk, span))
 }
 
@@ -64,14 +70,24 @@ pub fn read(signals: &Signals<Owned, Panic>, host: &mut dyn Host<Owned, Panic>, 
 }
 
 /// An untracked read of the signal `id`: as `read`, without becoming a dependency (`Signals::read_untracked`).
-pub fn read_untracked(signals: &Signals<Owned, Panic>, host: &mut dyn Host<Owned, Panic>, id: NodeId) -> Result<Owned, Panic> {
+pub fn read_untracked(
+    signals: &Signals<Owned, Panic>,
+    host: &mut dyn Host<Owned, Panic>,
+    id: NodeId,
+) -> Result<Owned, Panic> {
     signals.read_untracked(host, id)
 }
 
 /// `state x = value` written by a statement (`Stmt::WriteState`): the cell `id` gets `value`. A write inside a binding or
 /// a `derived` value is E0510. Gives the code and the message of that panic; the backend reports it at `span`, in its
 /// current function.
-pub fn write_state(signals: &Signals<Owned, Panic>, id: NodeId, value: Owned, name: &str, span: Span) -> Result<(), (&'static str, String)> {
+pub fn write_state(
+    signals: &Signals<Owned, Panic>,
+    id: NodeId,
+    value: Owned,
+    name: &str,
+    span: Span,
+) -> Result<(), (&'static str, String)> {
     if let Err(forbidden) = signal::forbid_in_computation(&format!("state {name}"), span) {
         let at = forbidden.origin.start;
         return Err((

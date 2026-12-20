@@ -30,7 +30,10 @@ pub enum Res {
     Item(usize),
     Builtin(Builtin),
     /// A variant of an enum: the global id of the enum and the tag (the declaration index) of the variant.
-    Variant { enum_id: usize, tag: usize },
+    Variant {
+        enum_id: usize,
+        tag: usize,
+    },
     /// The element an element expression builds (SPEC 10.1).
     Element(ElementRef),
 }
@@ -423,24 +426,14 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
             files: files
                 .into_iter()
                 .zip(asts)
-                .map(|(f, ast)| CheckedFile {
-                    path: f.display,
-                    disk_path: f.path,
-                    text: f.text,
-                    file: ast,
-                })
+                .map(|(f, ast)| CheckedFile { path: f.display, disk_path: f.path, text: f.text, file: ast })
                 .collect(),
             item_base,
             intrinsics: intrinsics
                 .iter()
                 .zip(natives)
                 .zip(intrinsic_tys)
-                .map(|((i, native), ty)| CheckedIntrinsic {
-                    name: i.name.clone(),
-                    global: i.global,
-                    ty,
-                    native,
-                })
+                .map(|((i, native), ty)| CheckedIntrinsic { name: i.name.clone(), global: i.global, ty, native })
                 .collect(),
             model: out.model,
             enums,
@@ -451,13 +444,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     }
 
     let root = loaded.roots.first().and_then(|&r| checked_index[r]);
-    Ok(Analysis {
-        diagnostics,
-        packages: checked,
-        root,
-        files_checked,
-        item_count: item_base,
-    })
+    Ok(Analysis { diagnostics, packages: checked, root, files_checked, item_count: item_base })
 }
 
 /// Whether a package lies under one of the arguments: a file argument is the package itself, a directory argument

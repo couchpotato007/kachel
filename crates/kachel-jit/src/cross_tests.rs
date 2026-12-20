@@ -11,11 +11,7 @@ fn mono_of(name: &str, source: &str) -> kachel_ir::MonoProgram {
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     let path = dir.join("main.kl");
     std::fs::write(&path, source).expect("the program can be written");
-    let analysis = analyze(&[Arg {
-        display: "main.kl".into(),
-        path,
-    }])
-    .expect("the program can be read");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path }]).expect("the program can be read");
     assert!(
         analysis.diagnostics.is_empty(),
         "the program has diagnostics: {:?}",

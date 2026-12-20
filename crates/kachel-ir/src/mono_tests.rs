@@ -11,11 +11,7 @@ fn program(tag: &str, src: &str) -> Program {
     std::fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join("main.kl");
     std::fs::write(&file, src).expect("the program is written");
-    let analysis = analyze(&[Arg {
-        display: "main.kl".into(),
-        path: file,
-    }])
-    .expect("the program is read");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
     crate::lower(&analysis)
 }
@@ -48,10 +44,7 @@ fn has_var(ty: &Ty) -> bool {
 
 #[test]
 fn a_generic_function_at_two_types_has_one_instance_per_type_argument() {
-    let (_, mono) = mono(
-        "two-types",
-        "fn id(x)\n  x\nend\n\npub fn main()\n  print(id(1))\n  print(id(\"a\"))\nend\n",
-    );
+    let (_, mono) = mono("two-types", "fn id(x)\n  x\nend\n\npub fn main()\n  print(id(1))\n  print(id(\"a\"))\nend\n");
     let ids = instances_of(&mono, "id");
     assert_eq!(ids.len(), 2, "one instance per type: {:?}", mono.instances.iter().map(|i| &i.name).collect::<Vec<_>>());
     let names: Vec<&str> = ids.iter().map(|i| i.name.as_str()).collect();
@@ -65,10 +58,7 @@ fn a_generic_function_at_two_types_has_one_instance_per_type_argument() {
 
 #[test]
 fn a_call_in_a_body_names_the_instance_of_its_callee_and_no_function_is_left() {
-    let (_, mono) = mono(
-        "callee-ids",
-        "fn id(x)\n  x\nend\n\npub fn main()\n  print(id(1))\nend\n",
-    );
+    let (_, mono) = mono("callee-ids", "fn id(x)\n  x\nend\n\npub fn main()\n  print(id(1))\nend\n");
     let main = mono.instances.iter().find(|i| i.func.name == "main").expect("main is an instance");
     let call = any_expr(&main.func.body, &|e| matches!(e.kind, ExprKind::Call { .. }));
     assert!(call, "main calls id");
@@ -175,10 +165,7 @@ fn mutually_recursive_generic_functions_get_finitely_many_instances() {
 
 #[test]
 fn a_generic_function_that_is_never_called_has_no_instance() {
-    let (_, mono) = mono(
-        "unused",
-        "fn unused(x)\n  x\nend\n\npub fn main()\n  print(1)\nend\n",
-    );
+    let (_, mono) = mono("unused", "fn unused(x)\n  x\nend\n\npub fn main()\n  print(1)\nend\n");
     assert!(instances_of(&mono, "unused").is_empty());
     assert!(mono.entries.iter().all(|(_, instance)| mono.instances[*instance].name == "main"));
 }

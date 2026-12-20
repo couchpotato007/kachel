@@ -6,9 +6,12 @@
 //! interpreter builds it (`kachel_ir::Panic`).
 
 use kachel_diag::Span;
-use kachel_ir::signal::{Host, NodeId};
 use kachel_ir::services::{self, Caller, ServiceHost};
-use kachel_ir::{call_from_compiled, nodes, owned_signal, Declared, DetachedSession, ElementKind, ElementValue, Frame, FnId, Native, Panic, Program, Region, SessionState, Ty, MAX_DEPTH};
+use kachel_ir::signal::{Host, NodeId};
+use kachel_ir::{
+    call_from_compiled, nodes, owned_signal, Declared, DetachedSession, ElementKind, ElementValue, FnId, Frame, Native,
+    Panic, Program, Region, SessionState, Ty, MAX_DEPTH,
+};
 use kachel_rt::subst::Subst;
 use kachel_rt::{value_ops, Owned, RtCtx, Step, TypeInfo};
 
@@ -280,11 +283,7 @@ fn record_panic(ctx: &mut JitCtx<'_>, site: u32, message: String) {
         message,
         file: site.file.clone(),
         span,
-        stack: vec![Frame {
-            function: site.function.clone(),
-            file: site.file.clone(),
-            span,
-        }],
+        stack: vec![Frame { function: site.function.clone(), file: site.file.clone(), span }],
     });
     ctx.rt.panicking = 1;
 }
@@ -300,11 +299,7 @@ pub(crate) extern "C" fn kachel_jit_native_panic(ctx: *mut u8, site: u32) {
         // A closure that the native called panicked: its panic, with its own stack, stays the pending one, and this call
         // site adds its frame to it (as `kachel_jit_push_frame` does for a call of a Kachel function).
         ctx.rt.panic = None;
-        panic.stack.push(Frame {
-            function: site.function.clone(),
-            file: site.file.clone(),
-            span,
-        });
+        panic.stack.push(Frame { function: site.function.clone(), file: site.file.clone(), span });
         return;
     }
     let raised = ctx.rt.panic.take().expect("a native that returns PANIC has set its panic");
@@ -313,11 +308,7 @@ pub(crate) extern "C" fn kachel_jit_native_panic(ctx: *mut u8, site: u32) {
         message: raised.message,
         file: site.file.clone(),
         span,
-        stack: vec![Frame {
-            function: site.function.clone(),
-            file: site.file.clone(),
-            span,
-        }],
+        stack: vec![Frame { function: site.function.clone(), file: site.file.clone(), span }],
     });
     ctx.rt.panicking = 1;
 }
@@ -336,11 +327,7 @@ pub(crate) extern "C" fn kachel_jit_push_frame(ctx: *mut u8, frame: u32) {
         panic.file = site.file.clone();
         panic.span = site.span;
     }
-    panic.stack.push(Frame {
-        function: site.function.clone(),
-        file: site.file.clone(),
-        span: site.span,
-    });
+    panic.stack.push(Frame { function: site.function.clone(), file: site.file.clone(), span: site.span });
 }
 
 /// The callback of `RtCtx::call` (ADR 0036, "Callbacks"): calls the closure `closure` (borrowed) from a native through its
@@ -446,7 +433,13 @@ pub(crate) extern "C" fn kachel_jit_json_decode(ctx: *mut u8, site: u32, text: u
 /// Makes the closure object of site `site`: its environment is the `env` words (owned by the object: the code retained
 /// them), its code word is `entry` and its instance word is `adapter` (ADR 0036, Part B). Returns the object, owned by
 /// the caller.
-pub(crate) extern "C" fn kachel_jit_closure_new(ctx: *mut u8, site: u32, env: *const u64, entry: *const u8, adapter: *const u8) -> u64 {
+pub(crate) extern "C" fn kachel_jit_closure_new(
+    ctx: *mut u8,
+    site: u32,
+    env: *const u64,
+    entry: *const u8,
+    adapter: *const u8,
+) -> u64 {
     // SAFETY: as in `kachel_jit_panic`.
     let ctx = unsafe { context(ctx) };
     let site = &ctx.tables().closures[site as usize];
@@ -596,7 +589,9 @@ pub(crate) extern "C" fn kachel_jit_push(elem: *const TypeInfo, array: u64, item
     // element type of this use, as the interpreter's retype does (ADR 0036, G4): it has no elements to change.
     // SAFETY: the caller's reference to `array` is live; the release below gives it up and `fresh` replaces it.
     let array = unsafe {
-        if kachel_rt::array_len(array) == 0 && kachel_rt::descriptor_of(array).masks()[0].as_slice() != elem.layout().ptrs() {
+        if kachel_rt::array_len(array) == 0
+            && kachel_rt::descriptor_of(array).masks()[0].as_slice() != elem.layout().ptrs()
+        {
             let fresh = kachel_rt::array_new(elem.ty().clone(), elem.layout().ptrs().to_vec(), 0, Vec::new());
             kachel_rt::release(array);
             fresh
@@ -631,7 +626,13 @@ pub(crate) extern "C" fn kachel_jit_index_panic(ctx: *mut u8, index: i64, len: i
 /// objects on the path are unshared and copied first when shared (`Owned::set_path`, the interpreter's own code). The
 /// indexes of the path are read from `indexes` in order, and the value's words at `value` are given to the call. The
 /// bounds are checked before anything moves. Returns 0, or 1 with the E0503 panic raised (the root is then unchanged).
-pub(crate) extern "C" fn kachel_jit_update(ctx: *mut u8, site: u32, root: *mut u64, indexes: *const i64, value: *const u64) -> i32 {
+pub(crate) extern "C" fn kachel_jit_update(
+    ctx: *mut u8,
+    site: u32,
+    root: *mut u64,
+    indexes: *const i64,
+    value: *const u64,
+) -> i32 {
     // SAFETY: as in `kachel_jit_panic`. The tables outlive the run, so the reference is taken apart from the context.
     let ctx = unsafe { context(ctx) };
     let tables: &Tables = ctx.tables();
@@ -678,7 +679,13 @@ pub(crate) extern "C" fn kachel_jit_map_len(map: u64) -> i64 {
 
 /// Entry `n` of the map `map` (borrowed) as the words of its key and then its value, each retained once more: the caller
 /// owns them. `key` and `value` are the interned types of the key and the value; `out` has room for both.
-pub(crate) extern "C" fn kachel_jit_map_item(key: *const TypeInfo, value: *const TypeInfo, map: u64, n: i64, out: *mut u64) {
+pub(crate) extern "C" fn kachel_jit_map_item(
+    key: *const TypeInfo,
+    value: *const TypeInfo,
+    map: u64,
+    n: i64,
+    out: *mut u64,
+) {
     // SAFETY: the types are interned for the run; `map` is live and `n` below its entry count (the loop checks it).
     let (key, value) = unsafe { (&*key, &*value) };
     let (k, v) = &unsafe { kachel_rt::map_entries(map) }[n as usize];
@@ -758,9 +765,7 @@ impl ServiceHost for CtxHost<'_, '_> {
     /// Calls the closure `f` with `args` through its adapter, as a closure of the caller's frame: a panic in it gets the
     /// frame of the reader, at `span` (as `Machine::call_closure` adds the caller's frame).
     fn call_closure(&mut self, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
-        let Ty::Fn(_, ret) = f.info().ty() else {
-            unreachable!("a closure value has a function type")
-        };
+        let Ty::Fn(_, ret) = f.info().ty() else { unreachable!("a closure value has a function type") };
         let ret = (**ret).clone();
         if self.ctx.depth >= MAX_DEPTH as i64 {
             return Err(self.overflow(span));
@@ -899,11 +904,8 @@ pub(crate) extern "C" fn kachel_jit_element(ctx: *mut u8, site: u32, words: *con
     let table = &ctx.tables().elements[site as usize];
     // SAFETY: the code stored the words of the site for this call in a stack slot.
     let mut next = unsafe { words_of(words, table.words()) }.iter().copied();
-    let props: Vec<(Rc<str>, Owned)> = table
-        .labels
-        .iter()
-        .map(|label| (label.clone(), owned_signal(NodeId::from_word(word(&mut next)))))
-        .collect();
+    let props: Vec<(Rc<str>, Owned)> =
+        table.labels.iter().map(|label| (label.clone(), owned_signal(NodeId::from_word(word(&mut next))))).collect();
     let children = build_children(&table.children, &mut next);
     let kind = table.kind.expect("an element has a kind");
     nodes::element_words(ElementValue { kind, props, children }).into_words()[0]
@@ -1008,7 +1010,16 @@ pub(crate) extern "C" fn kachel_jit_interp_call(ctx: *mut u8, site: u32, args: *
             // SAFETY: a session's state is the one of the evaluator that runs this code, which keeps it alive for the run.
             unsafe { &mut *ctx.state }
         };
-        call_from_compiled(&site.program, &mut *ctx.out, state, globals, depth, site.function, site.subst.clone(), owned)
+        call_from_compiled(
+            &site.program,
+            &mut *ctx.out,
+            state,
+            globals,
+            depth,
+            site.function,
+            site.subst.clone(),
+            owned,
+        )
     };
     match result {
         Ok(value) => {

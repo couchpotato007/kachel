@@ -55,7 +55,10 @@ fn timed_c_runs(binary: &Path) -> (String, Vec<f64>) {
         let output = Command::new(binary).output().expect("the C binary starts");
         assert!(output.status.success(), "{} failed", binary.display());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let ms: f64 = stderr.trim().parse().unwrap_or_else(|_| panic!("{} prints its time on stderr: {stderr:?}", binary.display()));
+        let ms: f64 = stderr
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("{} prints its time on stderr: {stderr:?}", binary.display()));
         times.push(ms);
         stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     }

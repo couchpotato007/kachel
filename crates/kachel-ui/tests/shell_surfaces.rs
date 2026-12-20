@@ -65,24 +65,21 @@ fn run_headless(name: &str, fake: &str) -> Vec<(String, u64, u32, u32)> {
     fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join("main.kl");
     fs::write(&file, PROGRAM).expect("the program is written");
-    let analysis = analyze(&[Arg {
-        display: "main.kl".into(),
-        path: file,
-    }])
-    .expect("the program is read");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
     let program = lower(&analysis);
     let main = program.main.expect("a main");
     let niri = parse_fake_niri(fake).expect("the fake file parses");
-    let clock = Clock::Fake(Fake {
-        start: 0,
-        until: 1_000,
-        zone: None,
-    });
+    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
     let mut out: Vec<u8> = Vec::new();
     let result = {
-        let mut runtime = Runtime::with_niri(&program, &mut out, clock, Some(FakeNiri { file: niri, log: None, recorded: Vec::new() }))
-            .expect("a runtime");
+        let mut runtime = Runtime::with_niri(
+            &program,
+            &mut out,
+            clock,
+            Some(FakeNiri { file: niri, log: None, recorded: Vec::new() }),
+        )
+        .expect("a runtime");
         let mut shell = Shell::new(&mut runtime, &program, Headless::default());
         let panics = shell.run(main).expect("main runs");
         assert!(panics.is_empty(), "no panic: {panics:?}");

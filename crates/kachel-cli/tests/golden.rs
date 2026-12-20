@@ -73,7 +73,9 @@ fn case_command(dir: &Path, args: &[String]) -> Command {
         .args(args)
         .env("KACHEL_LEAK_CHECK", "1")
         .env("KACHEL_JIT_CROSS_CHECK", "1")
-        .env_remove("NIRI_SOCKET").env_remove("WAYLAND_DISPLAY").current_dir(dir);
+        .env_remove("NIRI_SOCKET")
+        .env_remove("WAYLAND_DISPLAY")
+        .current_dir(dir);
     if let Ok(env) = fs::read_to_string(dir.join("env")) {
         for line in env.lines().filter(|line| !line.trim().is_empty()) {
             let (name, value) = line
@@ -111,11 +113,8 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let substitute = |line: &str| line.replace("{socket}", &socket.display().to_string());
     let shell_args: Vec<String> = substitute(cmd).split_whitespace().map(str::to_string).collect();
     let shell_err = fs::File::create(scratch.join("shell.err")).expect("a file for the stderr of the shell");
-    let child = case_command(dir, &shell_args)
-        .stdout(Stdio::null())
-        .stderr(shell_err)
-        .spawn()
-        .expect("the shell starts");
+    let child =
+        case_command(dir, &shell_args).stdout(Stdio::null()).stderr(shell_err).spawn().expect("the shell starts");
     let mut shell = Shell(child);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !socket.exists() {
@@ -141,17 +140,13 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let stderr = fs::read_to_string(scratch.join("shell.err")).unwrap_or_default();
     let _ = fs::remove_dir_all(&scratch);
     drop(shell);
-    Actual {
-        stdout: normalize(&transcript),
-        stderr: normalize(&stderr),
-        exit: "0".to_string(),
-    }
+    Actual { stdout: normalize(&transcript), stderr: normalize(&stderr), exit: "0".to_string() }
 }
 
 /// Runs a case. `backend` is a flag inserted right after the subcommand (the interpreter pass passes `--backend=interp`).
 fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
-    let cmd = fs::read_to_string(dir.join("cmd"))
-        .unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
+    let cmd =
+        fs::read_to_string(dir.join("cmd")).unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
     if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
         return run_steps(dir, &cmd, &steps);
     }
@@ -272,10 +267,8 @@ fn golden_cases() {
     assert!(!cases.is_empty(), "no golden cases found under {GOLDEN_ROOT}");
 
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
-    let names: Vec<String> = cases
-        .iter()
-        .map(|case| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string())
-        .collect();
+    let names: Vec<String> =
+        cases.iter().map(|case| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string()).collect();
     let mut failures = Vec::new();
 
     for (case, name) in cases.iter().zip(&names) {

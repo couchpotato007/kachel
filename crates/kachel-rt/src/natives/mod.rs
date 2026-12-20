@@ -4,21 +4,21 @@
 
 mod array;
 mod builtins;
-mod map;
 pub mod json;
+mod map;
 mod math;
 pub mod re;
-pub mod time;
 mod str;
+pub mod time;
 
 #[cfg(test)]
 mod json_tests;
 #[cfg(test)]
-mod time_tests;
-#[cfg(test)]
 mod re_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod time_tests;
 
 use kachel_std::Native;
 

@@ -59,7 +59,9 @@ fn ptrs_of(ty: &Ty, decls: &dyn Decls) -> Vec<bool> {
         Ty::Enum { id, .. } => vec![decls.has_payload(*id)],
         Ty::Tuple(items) => aggregate(items.iter(), decls),
         Ty::Record(fields, None) => aggregate(fields.iter().map(|(_, t)| t), decls),
-        Ty::Record(_, Some(_)) => panic!("kachel-rt: a record with an open row has no layout (a type variable is a bug)"),
+        Ty::Record(_, Some(_)) => {
+            panic!("kachel-rt: a record with an open row has no layout (a type variable is a bug)")
+        }
         Ty::Var(_) => panic!("kachel-rt: a type variable has no layout (a type variable is a bug)"),
         // An element or a control-flow region is an opaque object (ADR 0036, "Signals and UI").
         Ty::Element => vec![true],

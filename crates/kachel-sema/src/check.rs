@@ -455,7 +455,6 @@ fn record_of(mut fields: Vec<(String, Ty)>) -> Ty {
     Ty::Record(fields, None)
 }
 
-
 /// The description of a value in origin records ("this literal", "this function", ...).
 fn value_desc(e: &Expr) -> &'static str {
     match &e.kind {
@@ -493,9 +492,19 @@ fn has_var(t: &Ty) -> bool {
         Ty::Alias { args, ty, .. } => args.iter().any(has_var) || has_var(ty),
         Ty::Array(item) => has_var(item),
         Ty::Map(k, v) => has_var(k) || has_var(v),
-        Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Regex | Ty::Time | Ty::Element | Ty::Bool | Ty::Str | Ty::Unit | Ty::Range | Ty::Signal => {
-            false
-        }
+        Ty::Int
+        | Ty::Float
+        | Ty::Length
+        | Ty::Duration
+        | Ty::Color
+        | Ty::Regex
+        | Ty::Time
+        | Ty::Element
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Unit
+        | Ty::Range
+        | Ty::Signal => false,
     }
 }
 
@@ -508,11 +517,9 @@ pub(crate) fn unalias(t: &Ty) -> Ty {
         Ty::Array(item) => Ty::Array(Box::new(unalias(item))),
         Ty::Map(k, v) => Ty::Map(Box::new(unalias(k)), Box::new(unalias(v))),
         Ty::Record(fields, tail) => Ty::Record(fields.iter().map(|(l, t)| (l.clone(), unalias(t))).collect(), *tail),
-        Ty::Enum { id, name, args } => Ty::Enum {
-            id: *id,
-            name: name.clone(),
-            args: args.iter().map(unalias).collect(),
-        },
+        Ty::Enum { id, name, args } => {
+            Ty::Enum { id: *id, name: name.clone(), args: args.iter().map(unalias).collect() }
+        }
         other => other.clone(),
     }
 }
@@ -537,16 +544,8 @@ fn fully_annotated(f: &FnItem) -> bool {
 /// Where the `where` clause of a function goes: after its last constraint, or after the signature.
 fn where_spot(file: usize, f: &FnItem) -> WhereSpot {
     match f.where_clause.last() {
-        Some(w) => WhereSpot {
-            file,
-            at: w.span.end,
-            extend: true,
-        },
-        None => WhereSpot {
-            file,
-            at: f.sig_end,
-            extend: false,
-        },
+        Some(w) => WhereSpot { file, at: w.span.end, extend: true },
+        None => WhereSpot { file, at: f.sig_end, extend: false },
     }
 }
 
@@ -565,10 +564,7 @@ fn compound_text(op: BinOp) -> &'static str {
 /// The name of a top-level `let` (`_` for a pattern that binds nothing).
 fn let_name(item: &Item) -> String {
     match item {
-        Item::Let(LetItem {
-            pattern: Pattern::Bind { name, .. },
-            ..
-        }) => name.name.clone(),
+        Item::Let(LetItem { pattern: Pattern::Bind { name, .. }, .. }) => name.name.clone(),
         _ => "_".to_string(),
     }
 }
@@ -640,11 +636,9 @@ fn substitute_exported(t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
             let fields = fields.iter().map(|(l, t)| (l.clone(), substitute_exported(t, map))).collect();
             substitute_row(fields, *tail, map)
         }
-        Ty::Enum { id, name, args } => Ty::Enum {
-            id: *id,
-            name: name.clone(),
-            args: args.iter().map(|a| substitute_exported(a, map)).collect(),
-        },
+        Ty::Enum { id, name, args } => {
+            Ty::Enum { id: *id, name: name.clone(), args: args.iter().map(|a| substitute_exported(a, map)).collect() }
+        }
         Ty::Alias { name, args, ty } => Ty::Alias {
             name: name.clone(),
             args: args.iter().map(|a| substitute_exported(a, map)).collect(),
@@ -776,30 +770,20 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         c.diags.extend(ambiguous);
     }
     let init_order: Vec<usize> = c.order_inits().into_iter().map(|i| input.base + i).collect();
-    let types = c
-        .types
-        .iter()
-        .map(|t| t.as_ref().map_or(Ty::Unit, |t| unalias(&c.zonk(t))))
-        .collect();
+    let types = c.types.iter().map(|t| t.as_ref().map_or(Ty::Unit, |t| unalias(&c.zonk(t)))).collect();
     let annotations = c.annotations();
     let intrinsic_tys = c.intrinsic_schemes.iter().map(|s| c.zonk(&s.ty)).collect();
     let export = c.export();
     let texts = c.texts(input.asts, &export.enums);
-    let model = Model {
-        types,
-        res: c.res.clone(),
-        init_order,
-        texts,
-        json,
-        components,
-        states,
-        state_types,
-    };
+    let model = Model { types, res: c.res.clone(), init_order, texts, json, components, states, state_types };
     PackageOut {
         diags: c.diags,
         model,
         export,
-        annotations: annotations.into_iter().map(|a| Annotation { file: a.file, public: a.public, edits: a.edits }).collect(),
+        annotations: annotations
+            .into_iter()
+            .map(|a| Annotation { file: a.file, public: a.public, edits: a.edits })
+            .collect(),
         intrinsic_tys,
     }
 }
@@ -1237,7 +1221,10 @@ impl<'a> Checker<'a> {
                         Pattern::Bind { name, .. } => self.declare(i, name),
                         Pattern::Wild { .. } => {}
                         // The parser rejects every other top-level `let` pattern (E0101).
-                        Pattern::Tuple { .. } | Pattern::Record { .. } | Pattern::Lit { .. } | Pattern::Variant { .. } => {
+                        Pattern::Tuple { .. }
+                        | Pattern::Record { .. }
+                        | Pattern::Lit { .. }
+                        | Pattern::Variant { .. } => {
                             unreachable!("the parser rejects a destructuring top-level let")
                         }
                     }
@@ -1273,11 +1260,7 @@ impl<'a> Checker<'a> {
                     "E0212",
                     format!("`{}` is already imported in this file", imp.name),
                     imp.span.clone(),
-                    vec![Mark {
-                        loc: Loc::Own(file),
-                        span: first.span.clone(),
-                        msg: "first imported here".into(),
-                    }],
+                    vec![Mark { loc: Loc::Own(file), span: first.span.clone(), msg: "first imported here".into() }],
                     vec![],
                     vec![],
                 );
@@ -1374,11 +1357,7 @@ impl<'a> Checker<'a> {
                 "E0202",
                 format!("`{}` is already defined", en.name.name),
                 en.name.span.clone(),
-                vec![Mark {
-                    loc: Loc::Own(self.cur_file),
-                    span: first,
-                    msg: "first defined here".into(),
-                }],
+                vec![Mark { loc: Loc::Own(self.cur_file), span: first, msg: "first defined here".into() }],
                 vec![],
                 vec![],
             );
@@ -1405,11 +1384,7 @@ impl<'a> Checker<'a> {
                 "E0202",
                 format!("`{}` is already defined", a.name.name),
                 a.name.span.clone(),
-                vec![Mark {
-                    loc: Loc::Own(self.cur_file),
-                    span: first,
-                    msg: "first defined here".into(),
-                }],
+                vec![Mark { loc: Loc::Own(self.cur_file), span: first, msg: "first defined here".into() }],
                 vec![],
                 vec![],
             );
@@ -1441,11 +1416,7 @@ impl<'a> Checker<'a> {
                     "E0202",
                     format!("`{name}` is already defined"),
                     span,
-                    vec![Mark {
-                        loc: Loc::Own(file),
-                        span: en,
-                        msg: "first defined here".into(),
-                    }],
+                    vec![Mark { loc: Loc::Own(file), span: en, msg: "first defined here".into() }],
                     vec![],
                     vec![],
                 );
@@ -1466,9 +1437,7 @@ impl<'a> Checker<'a> {
         }
         let items = self.items;
         let index = self.aliases[k].item;
-        let Item::Alias(a) = items[index] else {
-            unreachable!("an alias is an alias item")
-        };
+        let Item::Alias(a) = items[index] else { unreachable!("an alias is an alias item") };
         let saved_file = std::mem::replace(&mut self.cur_file, self.item_file[index]);
         self.alias_stack.push(k);
         let params: Vec<u32> = a
@@ -1529,9 +1498,7 @@ impl<'a> Checker<'a> {
         let items = self.items;
         for k in 0..self.own_enums.len() {
             let index = self.own_enums[k].global - self.base;
-            let Item::Enum(en) = items[index] else {
-                unreachable!("an own enum is an enum item")
-            };
+            let Item::Enum(en) = items[index] else { unreachable!("an own enum is an enum item") };
             self.cur_file = self.item_file[index];
             let params: Vec<u32> = en
                 .params
@@ -1541,19 +1508,11 @@ impl<'a> Checker<'a> {
                     _ => unreachable!("fresh makes a variable"),
                 })
                 .collect();
-            self.type_env = en
-                .params
-                .iter()
-                .zip(&params)
-                .map(|(p, v)| (p.name.clone(), Ty::Var(*v)))
-                .collect();
+            self.type_env = en.params.iter().zip(&params).map(|(p, v)| (p.name.clone(), Ty::Var(*v))).collect();
             self.closed = Some("its enum");
             let global = self.own_enums[k].global;
-            let enum_ty = Ty::Enum {
-                id: global,
-                name: en.name.name.clone(),
-                args: params.iter().map(|v| Ty::Var(*v)).collect(),
-            };
+            let enum_ty =
+                Ty::Enum { id: global, name: en.name.name.clone(), args: params.iter().map(|v| Ty::Var(*v)).collect() };
             let mut variants: Vec<VariantExport> = Vec::new();
             for (tag, v) in en.variants.iter().enumerate() {
                 let name = v.name.name.clone();
@@ -1562,11 +1521,7 @@ impl<'a> Checker<'a> {
                         "E0202",
                         format!("variant `{name}` is already defined"),
                         v.name.span.clone(),
-                        vec![Mark {
-                            loc: Loc::Own(self.cur_file),
-                            span: first,
-                            msg: "first defined here".into(),
-                        }],
+                        vec![Mark { loc: Loc::Own(self.cur_file), span: first, msg: "first defined here".into() }],
                         vec![],
                         vec![],
                     );
@@ -1589,21 +1544,15 @@ impl<'a> Checker<'a> {
                     );
                 }
                 let fields: Vec<Ty> = v.fields.iter().map(|f| self.ann(&f.ty)).collect();
-                let ty = if fields.is_empty() {
-                    enum_ty.clone()
-                } else {
-                    Ty::Fn(fields.clone(), Box::new(enum_ty.clone()))
-                };
+                let ty =
+                    if fields.is_empty() { enum_ty.clone() } else { Ty::Fn(fields.clone(), Box::new(enum_ty.clone())) };
                 variants.push(VariantExport {
                     name,
                     tag,
                     name_span: v.name.span.clone(),
                     fields: fields.len(),
                     payload: fields.clone(),
-                    scheme: Scheme {
-                        vars: params.iter().map(|v| (*v, Vec::new())).collect(),
-                        ty,
-                    },
+                    scheme: Scheme { vars: params.iter().map(|v| (*v, Vec::new())).collect(), ty },
                 });
             }
             self.type_env.clear();
@@ -1632,10 +1581,7 @@ impl<'a> Checker<'a> {
     /// name, those of the prelude (package items shadow prelude variants, SPEC 6.4).
     fn variant_candidates(&self, name: &str) -> Vec<(EnumExport, usize)> {
         let found = |enums: &[EnumExport]| -> Vec<(EnumExport, usize)> {
-            enums
-                .iter()
-                .filter_map(|e| e.variant(name).map(|v| (e.clone(), v.tag)))
-                .collect()
+            enums.iter().filter_map(|e| e.variant(name).map(|v| (e.clone(), v.tag))).collect()
         };
         let own = found(&self.own_enums);
         if !own.is_empty() {
@@ -1695,11 +1641,9 @@ impl<'a> Checker<'a> {
             return Err(());
         };
         let cands: Vec<(EnumExport, usize)> = match self.exports[target].as_ref() {
-            Some(export) => export
-                .enums
-                .iter()
-                .filter_map(|e| e.variant(&name.name).map(|v| (e.clone(), v.tag)))
-                .collect(),
+            Some(export) => {
+                export.enums.iter().filter_map(|e| e.variant(&name.name).map(|v| (e.clone(), v.tag))).collect()
+            }
             None => return Err(()),
         };
         match cands.len() {
@@ -1751,14 +1695,7 @@ impl<'a> Checker<'a> {
                 });
             }
         }
-        self.push_marks(
-            "E0213",
-            format!("ambiguous variant `{}`", name.name),
-            name.span.clone(),
-            marks,
-            vec![],
-            fixes,
-        );
+        self.push_marks("E0213", format!("ambiguous variant `{}`", name.name), name.span.clone(), marks, vec![], fixes);
     }
 
     /// E0208 for an enum of an imported package that is not pub; the fix makes it pub.
@@ -1782,14 +1719,7 @@ impl<'a> Checker<'a> {
             span: en.name_span.clone(),
             msg: format!("`{}` is declared here", en.name),
         };
-        self.push_marks(
-            "E0208",
-            format!("`{}` is not pub", en.name),
-            name.span.clone(),
-            vec![mark],
-            vec![],
-            vec![fix],
-        );
+        self.push_marks("E0208", format!("`{}` is not pub", en.name), name.span.clone(), vec![mark], vec![], vec![fix]);
     }
 
     /// The type a name in an annotation refers to: an enum or an alias of this package or the prelude, or of an
@@ -1802,7 +1732,8 @@ impl<'a> Checker<'a> {
             if let Some(k) = self.aliases.iter().position(|a| a.name == name.name) {
                 return self.own_alias_ref(k, span);
             }
-            if let Some(en) = self.prelude_export().and_then(|p| p.enums.iter().find(|e| e.name == name.name)).cloned() {
+            if let Some(en) = self.prelude_export().and_then(|p| p.enums.iter().find(|e| e.name == name.name)).cloned()
+            {
                 return Some(TypeRef::Enum(en));
             }
             self.error(
@@ -1878,14 +1809,7 @@ impl<'a> Checker<'a> {
             span: al.name_span.clone(),
             msg: format!("`{}` is declared here", al.name),
         };
-        self.push_marks(
-            "E0208",
-            format!("`{}` is not pub", al.name),
-            name.span.clone(),
-            vec![mark],
-            vec![],
-            vec![fix],
-        );
+        self.push_marks("E0208", format!("`{}` is not pub", al.name), name.span.clone(), vec![mark], vec![], vec![fix]);
     }
 
     /// Whether `e` is a value in the sense of SPEC 6.2 (the right-hand sides a `let` is generalised for):
@@ -1961,11 +1885,8 @@ impl<'a> Checker<'a> {
     fn check_scc(&mut self, component: &[usize]) {
         let items = self.items;
         // Enums and aliases are declared before inference and have no type of their own to infer.
-        let component: Vec<usize> = component
-            .iter()
-            .copied()
-            .filter(|&i| !matches!(items[i], Item::Enum(_) | Item::Alias(_)))
-            .collect();
+        let component: Vec<usize> =
+            component.iter().copied().filter(|&i| !matches!(items[i], Item::Enum(_) | Item::Alias(_))).collect();
         let component = component.as_slice();
         self.level = 1;
         for &i in component {
@@ -2068,17 +1989,11 @@ impl<'a> Checker<'a> {
         self.scopes = vec![bindings];
         let origin = f.ret.as_ref().map(|t| t.span.clone());
         self.ret = Some((ret.clone(), origin.clone()));
-        let saved_body = std::mem::replace(
-            &mut self.component_body,
-            f.component.as_ref().map(|_| f.body.id),
-        );
+        let saved_body = std::mem::replace(&mut self.component_body, f.component.as_ref().map(|_| f.body.id));
         let body = self.block(&f.body);
         self.component_body = saved_body;
-        let body_reason = Reason {
-            span: f.body.span.clone(),
-            origin: origin.map(|o| (o, "this annotation")),
-            desc: "this body",
-        };
+        let body_reason =
+            Reason { span: f.body.span.clone(), origin: origin.map(|o| (o, "this annotation")), desc: "this body" };
         self.unify(&ret, &body, &body_reason);
         if let Some(spec) = &f.component {
             self.component_props(&params[0], spec, f.name.span.clone());
@@ -2092,15 +2007,7 @@ impl<'a> Checker<'a> {
         let value = self.expr(&l.value);
         let declared = self.item_tys[index].clone();
         let origin = l.ty.as_ref().map(|t| (t.span.clone(), "this annotation"));
-        self.unify(
-            &declared,
-            &value,
-            &Reason {
-                span: l.value.span.clone(),
-                origin,
-                desc: value_desc(&l.value),
-            },
-        );
+        self.unify(&declared, &value, &Reason { span: l.value.span.clone(), origin, desc: value_desc(&l.value) });
     }
 
     /// A `test` block (SPEC 4) is checked like a function body that returns `()`. Its unresolved `num` variables
@@ -2115,15 +2022,7 @@ impl<'a> Checker<'a> {
         self.level = 1;
         let before = self.subst.len();
         let body = self.block(&test.body);
-        self.unify(
-            &Ty::Unit,
-            &body,
-            &Reason {
-                span: test.body.span.clone(),
-                origin: None,
-                desc: "this body",
-            },
-        );
+        self.unify(&Ty::Unit, &body, &Reason { span: test.body.span.clone(), origin: None, desc: "this body" });
         self.level = 0;
         self.scopes.clear();
         self.default_nums_from(before);
@@ -2138,11 +2037,7 @@ impl<'a> Checker<'a> {
             "E0202",
             format!("test \"{}\" is already defined", test.name),
             test.name_span.clone(),
-            vec![Mark {
-                loc: Loc::Own(first_file),
-                span: first,
-                msg: "first defined here".into(),
-            }],
+            vec![Mark { loc: Loc::Own(first_file), span: first, msg: "first defined here".into() }],
             vec![],
             vec![],
         );
@@ -2155,12 +2050,7 @@ impl<'a> Checker<'a> {
         let mut result = Ty::Unit;
         for s in &b.stmts {
             result = match s {
-                Stmt::Let {
-                    pattern,
-                    ty,
-                    value,
-                    span,
-                } => {
+                Stmt::Let { pattern, ty, value, span } => {
                     // The value is one level deeper: its variables are generalised below if it is a value.
                     self.level += 1;
                     let vt = self.expr(value);
@@ -2169,15 +2059,7 @@ impl<'a> Checker<'a> {
                         Some(t) => {
                             let at = self.ann(t);
                             let origin = Some((t.span.clone(), "this annotation"));
-                            self.unify(
-                                &at,
-                                &vt,
-                                &Reason {
-                                    span: value.span.clone(),
-                                    origin,
-                                    desc: value_desc(value),
-                                },
-                            );
+                            self.unify(&at, &vt, &Reason { span: value.span.clone(), origin, desc: value_desc(value) });
                             at
                         }
                         None => vt,
@@ -2217,14 +2099,7 @@ impl<'a> Checker<'a> {
                     }
                     Ty::Unit
                 }
-                Stmt::Reactive {
-                    kind,
-                    name,
-                    id,
-                    ty,
-                    value,
-                    span,
-                } => {
+                Stmt::Reactive { kind, name, id, ty, value, span } => {
                     let keyword = match kind {
                         ReactiveKind::State => "state",
                         ReactiveKind::Derived => "derived",
@@ -2243,15 +2118,7 @@ impl<'a> Checker<'a> {
                         Some(t) => {
                             let at = self.ann(t);
                             let origin = Some((t.span.clone(), "this annotation"));
-                            self.unify(
-                                &at,
-                                &vt,
-                                &Reason {
-                                    span: value.span.clone(),
-                                    origin,
-                                    desc: value_desc(value),
-                                },
-                            );
+                            self.unify(&at, &vt, &Reason { span: value.span.clone(), origin, desc: value_desc(value) });
                             at
                         }
                         None => vt,
@@ -2279,15 +2146,7 @@ impl<'a> Checker<'a> {
                         Some(t) => {
                             let at = self.ann(t);
                             let origin = Some((t.span.clone(), "this annotation"));
-                            self.unify(
-                                &at,
-                                &vt,
-                                &Reason {
-                                    span: value.span.clone(),
-                                    origin,
-                                    desc: value_desc(value),
-                                },
-                            );
+                            self.unify(&at, &vt, &Reason { span: value.span.clone(), origin, desc: value_desc(value) });
                             at
                         }
                         None => vt,
@@ -2307,13 +2166,7 @@ impl<'a> Checker<'a> {
                     self.declare_local(local);
                     Ty::Unit
                 }
-                Stmt::Assign {
-                    target,
-                    op,
-                    op_span,
-                    value,
-                    ..
-                } => {
+                Stmt::Assign { target, op, op_span, value, .. } => {
                     self.assign(target, *op, op_span, value);
                     Ty::Unit
                 }
@@ -2332,11 +2185,7 @@ impl<'a> Checker<'a> {
                         self.unify(
                             &ret,
                             &vt,
-                            &Reason {
-                                span: at,
-                                origin: origin.map(|o| (o, "this annotation")),
-                                desc,
-                            },
+                            &Reason { span: at, origin: origin.map(|o| (o, "this annotation")), desc },
                         );
                     }
                     // A block that ends in `return` diverges, so it fits any type.
@@ -2381,11 +2230,7 @@ impl<'a> Checker<'a> {
                     self.unify(
                         &elem,
                         &item_ty,
-                        &Reason {
-                            span: item.span.clone(),
-                            origin: None,
-                            desc: value_desc(item),
-                        },
+                        &Reason { span: item.span.clone(), origin: None, desc: value_desc(item) },
                     );
                 }
                 Ty::Array(Box::new(elem))
@@ -2438,9 +2283,7 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::Binary { op, op_span, lhs, rhs } => self.binary(*op, op_span, lhs, rhs),
-            ExprKind::If { kw_span, cond, then, els } => {
-                self.if_expr(kw_span, cond, then, els.as_deref())
-            }
+            ExprKind::If { kw_span, cond, then, els } => self.if_expr(kw_span, cond, then, els.as_deref()),
             ExprKind::Block(b) => self.block(b),
             ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms),
             ExprKind::Try { op_span, operand } => self.try_expr(op_span, operand),
@@ -2448,15 +2291,7 @@ impl<'a> Checker<'a> {
             ExprKind::Element { qual, name, entries } => self.element(e, qual.as_ref(), name, entries),
             ExprKind::While { cond, body } => {
                 let ct = self.expr(cond);
-                self.unify(
-                    &Ty::Bool,
-                    &ct,
-                    &Reason {
-                        span: cond.span.clone(),
-                        origin: None,
-                        desc: "this condition",
-                    },
-                );
+                self.unify(&Ty::Bool, &ct, &Reason { span: cond.span.clone(), origin: None, desc: "this condition" });
                 // The body's value is discarded, so it can have any type.
                 self.block(body);
                 Ty::Unit
@@ -2507,7 +2342,8 @@ impl<'a> Checker<'a> {
                             Item::Fn(f) => f.component.clone().expect("a component has props"),
                             _ => unreachable!("a component is a function item"),
                         };
-                        let spec_props = spec.props.iter().map(|p| (p.name.name.clone(), p.default.is_some())).collect();
+                        let spec_props =
+                            spec.props.iter().map(|p| (p.name.name.clone(), p.default.is_some())).collect();
                         (self.item_use(i), spec_props)
                     }
                 };
@@ -2577,11 +2413,7 @@ impl<'a> Checker<'a> {
                         self.unify(
                             &ty,
                             &t,
-                            &Reason {
-                                span: value.span.clone(),
-                                origin: None,
-                                desc: value_desc(value),
-                            },
+                            &Reason { span: value.span.clone(), origin: None, desc: value_desc(value) },
                         );
                     }
                     _ => {
@@ -2620,22 +2452,10 @@ impl<'a> Checker<'a> {
         }
         if let Some(props_ty) = open_props {
             // The component's props record is not known yet: it is the record of the props this element sets.
-            let fields = expected
-                .iter()
-                .zip(&set)
-                .filter(|(_, s)| **s)
-                .map(|((n, t, _), _)| (n.clone(), t.clone()))
-                .collect();
+            let fields =
+                expected.iter().zip(&set).filter(|(_, s)| **s).map(|((n, t, _), _)| (n.clone(), t.clone())).collect();
             let closed = record_of(fields);
-            self.unify(
-                &props_ty,
-                &closed,
-                &Reason {
-                    span: e.span.clone(),
-                    origin: None,
-                    desc: "this element",
-                },
-            );
+            self.unify(&props_ty, &closed, &Reason { span: e.span.clone(), origin: None, desc: "this element" });
         }
         if let Some(target) = target {
             self.res[e.id.0 as usize] = Some(Res::Element(target));
@@ -2721,11 +2541,7 @@ impl<'a> Checker<'a> {
     /// The type `Align` of the prelude (SPEC 10.1).
     fn align_ty(&self) -> Ty {
         let en = self.prelude_enum("Align").expect("the prelude declares Align");
-        Ty::Enum {
-            id: en.global,
-            name: en.name.clone(),
-            args: Vec::new(),
-        }
+        Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
     }
 
     /// An entry that is a child, or control flow that yields children (SPEC 10.1). `rule` says what the element allows;
@@ -2740,11 +2556,7 @@ impl<'a> Checker<'a> {
                     ChildRule::Allowed => self.unify(
                         &Ty::Element,
                         &t,
-                        &Reason {
-                            span: child.span.clone(),
-                            origin: None,
-                            desc: value_desc(child),
-                        },
+                        &Reason { span: child.span.clone(), origin: None, desc: value_desc(child) },
                     ),
                     ChildRule::Refused => self.error(
                         "E0307",
@@ -2760,11 +2572,7 @@ impl<'a> Checker<'a> {
                     self.unify(
                         &Ty::Bool,
                         &ct,
-                        &Reason {
-                            span: cond.span.clone(),
-                            origin: None,
-                            desc: "this condition",
-                        },
+                        &Reason { span: cond.span.clone(), origin: None, desc: "this condition" },
                     );
                     for entry in body {
                         self.child_entry(entry, rule, elem);
@@ -2817,11 +2625,7 @@ impl<'a> Checker<'a> {
         self.unify(
             props_ty,
             &Ty::Record(fields.clone(), None),
-            &Reason {
-                span: name_span,
-                origin: None,
-                desc: "this component",
-            },
+            &Reason { span: name_span, origin: None, desc: "this component" },
         );
         for prop in &spec.props {
             let Some(default) = &prop.default else {
@@ -2835,11 +2639,7 @@ impl<'a> Checker<'a> {
                 self.unify(
                     &ty,
                     &found,
-                    &Reason {
-                        span: default.span.clone(),
-                        origin: None,
-                        desc: value_desc(default),
-                    },
+                    &Reason { span: default.span.clone(), origin: None, desc: value_desc(default) },
                 );
             }
         }
@@ -2942,54 +2742,27 @@ impl<'a> Checker<'a> {
         } else {
             (&option, vec![payload.clone()])
         };
-        let operand_want = Ty::Enum {
-            id: own.global,
-            name: own.name.clone(),
-            args: want_args,
-        };
-        self.unify(
-            &operand_want,
-            &ot,
-            &Reason {
-                span: operand.span.clone(),
-                origin: None,
-                desc: value_desc(operand),
-            },
-        );
+        let operand_want = Ty::Enum { id: own.global, name: own.name.clone(), args: want_args };
+        self.unify(&operand_want, &ot, &Reason { span: operand.span.clone(), origin: None, desc: value_desc(operand) });
 
         match ret {
             None => {
                 let labels = vec![(op_span.clone(), "`try` is used here".to_string())];
-                let notes = vec![
-                    "`try` returns early from a function; a top-level `let` and a `test` block are not functions".into(),
-                ];
+                let notes =
+                    vec!["`try` returns early from a function; a top-level `let` and a `test` block are not functions"
+                        .into()];
                 self.push_marks(
                     "E0322",
                     "try needs a function that returns Option or Result".into(),
                     op_span.clone(),
-                    labels
-                        .into_iter()
-                        .map(|(span, msg)| Mark {
-                            loc: Loc::Own(self.cur_file),
-                            span,
-                            msg,
-                        })
-                        .collect(),
+                    labels.into_iter().map(|(span, msg)| Mark { loc: Loc::Own(self.cur_file), span, msg }).collect(),
                     notes,
                     vec![],
                 );
             }
             Some((rt, origin)) => {
-                let back_args = if kind_is_result {
-                    vec![self.fresh(), err.clone()]
-                } else {
-                    vec![self.fresh()]
-                };
-                let back = Ty::Enum {
-                    id: own.global,
-                    name: own.name.clone(),
-                    args: back_args,
-                };
+                let back_args = if kind_is_result { vec![self.fresh(), err.clone()] } else { vec![self.fresh()] };
+                let back = Ty::Enum { id: own.global, name: own.name.clone(), args: back_args };
                 let rs = self.shallow(&rt);
                 if matches!(rs, Ty::Var(_)) || is_kind(&rs, own) {
                     self.unify(
@@ -3019,11 +2792,7 @@ impl<'a> Checker<'a> {
                         op_span.clone(),
                         labels
                             .into_iter()
-                            .map(|(span, msg)| Mark {
-                                loc: Loc::Own(self.cur_file),
-                                span,
-                                msg,
-                            })
+                            .map(|(span, msg)| Mark { loc: Loc::Own(self.cur_file), span, msg })
                             .collect(),
                         vec![format!("the function must return {needed}")],
                         vec![],
@@ -3212,10 +2981,7 @@ impl<'a> Checker<'a> {
     fn place(&mut self, target: &Expr) -> Ty {
         let ty = match &target.kind {
             ExprKind::Name(name) => {
-                let ident = Ident {
-                    name: name.clone(),
-                    span: target.span.clone(),
-                };
+                let ident = Ident { name: name.clone(), span: target.span.clone() };
                 self.assign_target(&ident, target.id)
             }
             ExprKind::Member { base, name } => {
@@ -3246,11 +3012,7 @@ impl<'a> Checker<'a> {
             AssignOp::Set => self.unify(
                 &target_ty,
                 &value_ty,
-                &Reason {
-                    span: value.span.clone(),
-                    origin: Some((label_span, label)),
-                    desc: value_desc(value),
-                },
+                &Reason { span: value.span.clone(), origin: Some((label_span, label)), desc: value_desc(value) },
             ),
             AssignOp::Compound(bin) => {
                 let need = Need {
@@ -3268,15 +3030,7 @@ impl<'a> Checker<'a> {
     /// The element type of `base` indexed by `index` (SPEC 4, M1 ticket #11): the index is an int, and the base an
     /// array. A base that is still unknown becomes an array. Anything else is E0321.
     fn element_ty(&mut self, base: Ty, base_span: Range<usize>, index: &Expr, index_ty: Ty) -> Ty {
-        self.unify(
-            &Ty::Int,
-            &index_ty,
-            &Reason {
-                span: index.span.clone(),
-                origin: None,
-                desc: "this index",
-            },
-        );
+        self.unify(&Ty::Int, &index_ty, &Reason { span: index.span.clone(), origin: None, desc: "this index" });
         match self.shallow(&base) {
             Ty::Array(item) => *item,
             Ty::Var(_) => {
@@ -3284,11 +3038,7 @@ impl<'a> Checker<'a> {
                 self.unify(
                     &Ty::Array(Box::new(item.clone())),
                     &base,
-                    &Reason {
-                        span: base_span,
-                        origin: None,
-                        desc: "this indexed value",
-                    },
+                    &Reason { span: base_span, origin: None, desc: "this indexed value" },
                 );
                 item
             }
@@ -3317,11 +3067,7 @@ impl<'a> Checker<'a> {
                 self.unify(
                     &Ty::Array(Box::new(item.clone())),
                     t,
-                    &Reason {
-                        span: iter.span.clone(),
-                        origin: None,
-                        desc: "this iterable",
-                    },
+                    &Reason { span: iter.span.clone(), origin: None, desc: "this iterable" },
                 );
                 item
             }
@@ -3363,26 +3109,14 @@ impl<'a> Checker<'a> {
             let Some(&(_, v)) = vars.iter().find(|(n, _)| *n == w.var.name) else {
                 unreachable!("internal error: an intrinsic constrains a variable its signature lacks")
             };
-            self.push_need(
-                v,
-                Need {
-                    constraint,
-                    from_scheme: false,
-                    op: constraint.text(),
-                    op_span: 0..0,
-                    at: 0..0,
-                },
-            );
+            self.push_need(v, Need { constraint, from_scheme: false, op: constraint.text(), op_span: 0..0, at: 0..0 });
         }
         let mut quantified = Vec::new();
         for &(_, v) in &vars {
             self.quantified.push(v);
             quantified.push((v, self.cons[v as usize].clone()));
         }
-        Scheme {
-            vars: quantified,
-            ty,
-        }
+        Scheme { vars: quantified, ty }
     }
 
     /// The type of an intrinsic signature. Each lower-case name is a variable, made once per signature.
@@ -3392,9 +3126,7 @@ impl<'a> Checker<'a> {
                 if let Some(&(_, v)) = vars.iter().find(|(n, _)| n == name) {
                     return Ty::Var(v);
                 }
-                let Ty::Var(v) = self.fresh() else {
-                    unreachable!("fresh makes a variable")
-                };
+                let Ty::Var(v) = self.fresh() else { unreachable!("fresh makes a variable") };
                 vars.push((name.clone(), v));
                 Ty::Var(v)
             }
@@ -3412,27 +3144,15 @@ impl<'a> Checker<'a> {
             TypeKind::Named { qual: None, name, args } if name.name == "Range" && args.is_empty() => Ty::Range,
             // `Result[a, e]` in a signature of the standard library (`std/json`): the prelude's enum.
             TypeKind::Named { qual: None, name, args } if name.name == "Result" && args.len() == 2 => {
-                let Some(result) = self.prelude_enum("Result") else {
-                    unreachable!("the prelude declares Result")
-                };
+                let Some(result) = self.prelude_enum("Result") else { unreachable!("the prelude declares Result") };
                 let args = args.iter().map(|a| self.intrinsic_ty(a, vars)).collect();
-                Ty::Enum {
-                    id: result.global,
-                    name: result.name.clone(),
-                    args,
-                }
+                Ty::Enum { id: result.global, name: result.name.clone(), args }
             }
             // `Option[a]` in a signature of the standard library (`std/re`): the prelude's enum.
             TypeKind::Named { qual: None, name, args } if name.name == "Option" && args.len() == 1 => {
-                let Some(option) = self.prelude_enum("Option") else {
-                    unreachable!("the prelude declares Option")
-                };
+                let Some(option) = self.prelude_enum("Option") else { unreachable!("the prelude declares Option") };
                 let args = args.iter().map(|a| self.intrinsic_ty(a, vars)).collect();
-                Ty::Enum {
-                    id: option.global,
-                    name: option.name.clone(),
-                    args,
-                }
+                Ty::Enum { id: option.global, name: option.name.clone(), args }
             }
             _ => ty_of(t),
         }
@@ -3492,16 +3212,10 @@ impl<'a> Checker<'a> {
             None => {}
         }
         // A variant of the package, or of the prelude (SPEC 6.4), comes after the package's own names.
-        let bare = Ident {
-            name: name.to_string(),
-            span: e.span.clone(),
-        };
+        let bare = Ident { name: name.to_string(), span: e.span.clone() };
         match self.resolve_variant(None, &bare) {
             Ok(Some((en, tag))) => {
-                self.res[e.id.0 as usize] = Some(Res::Variant {
-                    enum_id: en.global,
-                    tag,
-                });
+                self.res[e.id.0 as usize] = Some(Res::Variant { enum_id: en.global, tag });
                 let scheme = en.variants[tag].scheme.clone();
                 return self.instantiate_foreign(&scheme);
             }
@@ -3540,10 +3254,7 @@ impl<'a> Checker<'a> {
                 }
                 Builtin::Append => {
                     let item = self.fresh();
-                    Ty::Fn(
-                        vec![Ty::Array(Box::new(item.clone())), item.clone()],
-                        Box::new(Ty::Array(Box::new(item))),
-                    )
+                    Ty::Fn(vec![Ty::Array(Box::new(item.clone())), item.clone()], Box::new(Ty::Array(Box::new(item))))
                 }
                 Builtin::Range => Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Range)),
                 Builtin::Sort | Builtin::Min | Builtin::Max => {
@@ -3556,7 +3267,9 @@ impl<'a> Checker<'a> {
                         at: e.span.clone(),
                     });
                     match b {
-                        Builtin::Sort => Ty::Fn(vec![Ty::Array(Box::new(item.clone()))], Box::new(Ty::Array(Box::new(item)))),
+                        Builtin::Sort => {
+                            Ty::Fn(vec![Ty::Array(Box::new(item.clone()))], Box::new(Ty::Array(Box::new(item))))
+                        }
                         _ => Ty::Fn(vec![item.clone(), item.clone()], Box::new(item)),
                     }
                 }
@@ -3581,11 +3294,7 @@ impl<'a> Checker<'a> {
             "E0201",
             format!("undefined name `{name}`"),
             e.span.clone(),
-            vec![Mark {
-                loc: Loc::Own(self.cur_file),
-                span: e.span.clone(),
-                msg: "not defined in this scope".into(),
-            }],
+            vec![Mark { loc: Loc::Own(self.cur_file), span: e.span.clone(), msg: "not defined in this scope".into() }],
             vec![],
             fixes,
         );
@@ -3607,10 +3316,7 @@ impl<'a> Checker<'a> {
     fn variant_value(&mut self, e: &Expr, qual: Option<&Ident>, name: &Ident) -> Ty {
         match self.resolve_variant(qual, name) {
             Ok(Some((en, tag))) => {
-                self.res[e.id.0 as usize] = Some(Res::Variant {
-                    enum_id: en.global,
-                    tag,
-                });
+                self.res[e.id.0 as usize] = Some(Res::Variant { enum_id: en.global, tag });
                 let scheme = en.variants[tag].scheme.clone();
                 self.instantiate_foreign(&scheme)
             }
@@ -3621,11 +3327,9 @@ impl<'a> Checker<'a> {
     fn member(&mut self, e: &Expr, base: &Expr, name: &Ident) -> Ty {
         // `Option.Some`: a variant of an enum named by a bare name, unless a local or an item shadows it.
         if let ExprKind::Name(n) = &base.kind {
-            if self.lookup_local(n).is_none() && self.top_in(self.cur_file, n).is_none() && self.enum_named(n).is_some() {
-                let qual = Ident {
-                    name: n.clone(),
-                    span: base.span.clone(),
-                };
+            if self.lookup_local(n).is_none() && self.top_in(self.cur_file, n).is_none() && self.enum_named(n).is_some()
+            {
+                let qual = Ident { name: n.clone(), span: base.span.clone() };
                 return self.variant_value(e, Some(&qual), name);
             }
         }
@@ -3649,10 +3353,7 @@ impl<'a> Checker<'a> {
         };
         let Some(named) = export.names.get(&name.name) else {
             // Not an item: a variant of an enum of the package (`pkg.Name`), or E0210.
-            let qual = Ident {
-                name: base_name.clone(),
-                span: base.span.clone(),
-            };
+            let qual = Ident { name: base_name.clone(), span: base.span.clone() };
             return self.variant_value(e, Some(&qual), name);
         };
         if named.vis != Visibility::Pub {
@@ -3729,11 +3430,8 @@ impl<'a> Checker<'a> {
             };
             // A component without props has no props type to write (`component Name()`, ADR 0022).
             let no_props = f.component.as_ref().is_some_and(|c| c.props.is_empty());
-            let missing: Vec<usize> = if no_props {
-                Vec::new()
-            } else {
-                (0..f.params.len()).filter(|&k| f.params[k].ty.is_none()).collect()
-            };
+            let missing: Vec<usize> =
+                if no_props { Vec::new() } else { (0..f.params.len()).filter(|&k| f.params[k].ty.is_none()).collect() };
             // A component's `ret` is `Element`, implied by the header: it never gets a return type.
             if missing.is_empty() && f.ret.is_some() {
                 continue;
@@ -3749,14 +3447,9 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let file = self.item_file[i];
-            let mut namer = AnnNamer {
-                taken: self.item_scope[i].iter().map(|(n, _)| n.clone()).collect(),
-                ..AnnNamer::default()
-            };
-            let texts: Vec<String> = missing
-                .iter()
-                .map(|&k| self.ann_text(&params[k], file, &mut namer))
-                .collect();
+            let mut namer =
+                AnnNamer { taken: self.item_scope[i].iter().map(|(n, _)| n.clone()).collect(), ..AnnNamer::default() };
+            let texts: Vec<String> = missing.iter().map(|&k| self.ann_text(&params[k], file, &mut namer)).collect();
             let ret_text = match f.ret {
                 Some(_) => None,
                 None => Some(self.ann_text(&ret, file, &mut namer)),
@@ -3777,11 +3470,7 @@ impl<'a> Checker<'a> {
             let mut edits = Vec::new();
             for (text, &k) in texts.iter().zip(&missing) {
                 // A component's props type goes after the `}` of its props, before the `)` that `params_end` ends.
-                let at = if f.component.is_some() {
-                    f.params_end - 1
-                } else {
-                    f.params[k].name.span.end
-                };
+                let at = if f.component.is_some() { f.params_end - 1 } else { f.params[k].name.span.end };
                 edits.push((at, format!(": {text}")));
             }
             if let Some(text) = ret_text {
@@ -3793,11 +3482,7 @@ impl<'a> Checker<'a> {
                     None => edits.push((f.sig_end, format!(" where {}", clauses.join(", ")))),
                 }
             }
-            out.push(AnnotationOut {
-                file,
-                public: f.vis == Visibility::Pub,
-                edits,
-            });
+            out.push(AnnotationOut { file, public: f.vis == Visibility::Pub, edits });
         }
         out
     }
@@ -3826,10 +3511,8 @@ impl<'a> Checker<'a> {
                 format!("({})", parts.join(", "))
             }
             Ty::Record(fields, tail) => {
-                let parts: Vec<String> = fields
-                    .iter()
-                    .map(|(label, t)| format!("{label}: {}", self.ann_text(t, file, namer)))
-                    .collect();
+                let parts: Vec<String> =
+                    fields.iter().map(|(label, t)| format!("{label}: {}", self.ann_text(t, file, namer))).collect();
                 let mut text = parts.join(", ");
                 if let Some(v) = tail {
                     let name = self.var_name(*v, true, namer);
@@ -3927,29 +3610,20 @@ impl<'a> Checker<'a> {
         }
         for (file, ast) in asts.iter().enumerate() {
             for test in &ast.tests {
-                let mut namer = AnnNamer {
-                    keep_alias: true,
-                    ..AnnNamer::default()
-                };
+                let mut namer = AnnNamer { keep_alias: true, ..AnnNamer::default() };
                 let mut visit = |v: Node| self.visit_text(&mut texts, v, file, &mut namer);
                 visit_test(test, &mut visit);
             }
         }
         for s in self.intrinsic_schemes.iter() {
-            let mut namer = AnnNamer {
-                keep_alias: true,
-                ..AnnNamer::default()
-            };
+            let mut namer = AnnNamer { keep_alias: true, ..AnnNamer::default() };
             let ty = self.zonk(&s.ty);
             texts.intrinsics.push(self.typed_text(&ty, 0, &mut namer));
         }
         for en in enums {
             let index = en.global - self.base;
             for variant in &en.variants {
-                let mut namer = AnnNamer {
-                    keep_alias: true,
-                    ..AnnNamer::default()
-                };
+                let mut namer = AnnNamer { keep_alias: true, ..AnnNamer::default() };
                 let ty = self.zonk(&variant.scheme.ty);
                 let text = self.typed_text(&ty, 0, &mut namer);
                 texts.items[index].variants.push(text);
@@ -4072,9 +3746,7 @@ impl<'a> Checker<'a> {
             return Ty::Var(*v);
         }
         let t = self.fresh();
-        let Ty::Var(v) = t else {
-            unreachable!("fresh makes a variable")
-        };
+        let Ty::Var(v) = t else { unreachable!("fresh makes a variable") };
         self.rigid.insert(
             v,
             RigidInfo {
@@ -4143,20 +3815,12 @@ impl<'a> Checker<'a> {
             arg_tys.push(self.fresh());
         }
         match found {
-            TypeRef::Enum(en) => Ty::Enum {
-                id: en.global,
-                name: en.name.clone(),
-                args: arg_tys,
-            },
+            TypeRef::Enum(en) => Ty::Enum { id: en.global, name: en.name.clone(), args: arg_tys },
             TypeRef::Alias(al) => {
                 let body = al.body.clone().unwrap_or(Ty::Unit);
                 let map: HashMap<u32, Ty> = al.params.iter().copied().zip(arg_tys.iter().cloned()).collect();
                 let ty = substitute_exported(&body, &map);
-                Ty::Alias {
-                    name: al.name.clone(),
-                    args: arg_tys,
-                    ty: Box::new(ty),
-                }
+                Ty::Alias { name: al.name.clone(), args: arg_tys, ty: Box::new(ty) }
             }
         }
     }
@@ -4197,11 +3861,8 @@ impl<'a> Checker<'a> {
             self.cur_file = self.item_file[i];
             self.ann_scope.clear();
             self.cur_where = Some(where_spot(self.item_file[i], f));
-            let params: Vec<Ty> = f
-                .params
-                .iter()
-                .map(|p| self.ann(p.ty.as_ref().expect("a fully annotated parameter")))
-                .collect();
+            let params: Vec<Ty> =
+                f.params.iter().map(|p| self.ann(p.ty.as_ref().expect("a fully annotated parameter"))).collect();
             let ret = self.ann(f.ret.as_ref().expect("a fully annotated return type"));
             self.apply_where(&f.where_clause);
             let ty = Ty::Fn(params, Box::new(ret));
@@ -4273,12 +3934,7 @@ impl<'a> Checker<'a> {
             } else {
                 (format!("add `where {class} {}`", info.name), format!(" where {class} {}", info.name))
             };
-            fixes.push(FixEdit {
-                message,
-                loc: Loc::Own(spot.file),
-                span: spot.at..spot.at,
-                text,
-            });
+            fixes.push(FixEdit { message, loc: Loc::Own(spot.file), span: spot.at..spot.at, text });
         }
         self.push_marks("E0319", message, span, marks, vec![], fixes);
     }
@@ -4292,11 +3948,8 @@ impl<'a> Checker<'a> {
     fn check_duplicates(&mut self, names: &[&Ident], what: &str) {
         for (k, name) in names.iter().enumerate() {
             if let Some(first) = names[..k].iter().find(|n| n.name == name.name) {
-                let label = Mark {
-                    loc: Loc::Own(self.cur_file),
-                    span: first.span.clone(),
-                    msg: "first given here".into(),
-                };
+                let label =
+                    Mark { loc: Loc::Own(self.cur_file), span: first.span.clone(), msg: "first given here".into() };
                 self.push_marks(
                     "E0313",
                     format!("duplicate field `{}` in {what}", name.name),
@@ -4332,25 +3985,13 @@ impl<'a> Checker<'a> {
         for f in fields {
             let vt = self.expr(&f.value);
             let v = self.fresh();
-            let reason = Reason {
-                span: f.name.span.start..f.value.span.end,
-                origin: None,
-                desc: "this field",
-            };
+            let reason = Reason { span: f.name.span.start..f.value.span.end, origin: None, desc: "this field" };
             self.unify(&v, &vt, &reason);
             pairs.push((f.name.name.clone(), v));
         }
         let record = record_of(pairs);
         let t = self.fresh();
-        self.unify(
-            &t,
-            &record,
-            &Reason {
-                span: e.span.clone(),
-                origin: None,
-                desc: "this record",
-            },
-        );
+        self.unify(&t, &record, &Reason { span: e.span.clone(), origin: None, desc: "this record" });
         t
     }
 
@@ -4421,15 +4062,7 @@ impl<'a> Checker<'a> {
         let field = self.fresh();
         let row = self.fresh_row();
         let expected = Ty::Record(vec![(name.name.clone(), field.clone())], Some(row));
-        self.unify(
-            &expected,
-            &base,
-            &Reason {
-                span: name.span.clone(),
-                origin: None,
-                desc: "this field access",
-            },
-        );
+        self.unify(&expected, &base, &Reason { span: name.span.clone(), origin: None, desc: "this field access" });
         field
     }
 
@@ -4451,20 +4084,16 @@ impl<'a> Checker<'a> {
                 let (lit_ty, pat) = match value {
                     LitValue::Int(n) => (Ty::Int, Pat::Lit(n.to_string())),
                     LitValue::Str(s) => (Ty::Str, Pat::Lit(format!("{s:?}"))),
-                    LitValue::Bool(b) => (Ty::Bool, Pat::Ctor { enum_id: BOOL, tag: usize::from(*b), args: Vec::new() }),
+                    LitValue::Bool(b) => {
+                        (Ty::Bool, Pat::Ctor { enum_id: BOOL, tag: usize::from(*b), args: Vec::new() })
+                    }
                 };
-                self.unify(
-                    &t,
-                    &lit_ty,
-                    &Reason {
-                        span: span.clone(),
-                        origin: None,
-                        desc: "this pattern",
-                    },
-                );
+                self.unify(&t, &lit_ty, &Reason { span: span.clone(), origin: None, desc: "this pattern" });
                 pat
             }
-            Pattern::Variant { qual, name, args, id, span } => self.variant_pattern(qual.as_ref(), name, args, *id, span, t),
+            Pattern::Variant { qual, name, args, id, span } => {
+                self.variant_pattern(qual.as_ref(), name, args, *id, span, t)
+            }
             Pattern::Bind { name, id } => {
                 self.demote(&t);
                 self.declare_local(Local {
@@ -4489,11 +4118,7 @@ impl<'a> Checker<'a> {
                     );
                 }
                 let shape: Vec<Ty> = items.iter().map(|_| self.fresh()).collect();
-                let reason = Reason {
-                    span: span.clone(),
-                    origin: None,
-                    desc: "this pattern",
-                };
+                let reason = Reason { span: span.clone(), origin: None, desc: "this pattern" };
                 self.unify(&Ty::Tuple(shape.clone()), &t, &reason);
                 let subs = items.iter().zip(shape).map(|(item, v)| self.bind_pattern(item, v)).collect();
                 Pat::Tuple(subs)
@@ -4502,25 +4127,13 @@ impl<'a> Checker<'a> {
                 let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
                 self.check_duplicates(&names, "a record pattern");
                 let vars: Vec<Ty> = fields.iter().map(|_| self.fresh()).collect();
-                let labelled = fields
-                    .iter()
-                    .zip(&vars)
-                    .map(|(f, v)| (f.name.name.clone(), v.clone()))
-                    .collect();
+                let labelled = fields.iter().zip(&vars).map(|(f, v)| (f.name.name.clone(), v.clone())).collect();
                 let Ty::Record(sorted, _) = record_of(labelled) else {
                     unreachable!("record_of makes a record");
                 };
                 let row = self.fresh_row();
                 let shape = Ty::Record(sorted, Some(row));
-                self.unify(
-                    &shape,
-                    &t,
-                    &Reason {
-                        span: span.clone(),
-                        origin: None,
-                        desc: "this pattern",
-                    },
-                );
+                self.unify(&shape, &t, &Reason { span: span.clone(), origin: None, desc: "this pattern" });
                 let subs = fields
                     .iter()
                     .zip(vars)
@@ -4562,25 +4175,14 @@ impl<'a> Checker<'a> {
             }
             return Pat::Wild;
         };
-        self.res[id.0 as usize] = Some(Res::Variant {
-            enum_id: en.global,
-            tag,
-        });
+        self.res[id.0 as usize] = Some(Res::Variant { enum_id: en.global, tag });
         let scheme = en.variants[tag].scheme.clone();
         let inst = self.instantiate_foreign(&scheme);
         let (fields, enum_ty) = match inst {
             Ty::Fn(params, ret) => (params, *ret),
             other => (Vec::new(), other),
         };
-        self.unify(
-            &enum_ty,
-            &t,
-            &Reason {
-                span: span.clone(),
-                origin: None,
-                desc: "this pattern",
-            },
-        );
+        self.unify(&enum_ty, &t, &Reason { span: span.clone(), origin: None, desc: "this pattern" });
         if args.len() != fields.len() {
             let (n, m) = (fields.len(), args.len());
             let fields_word = if n == 1 { "field" } else { "fields" };
@@ -4597,11 +4199,7 @@ impl<'a> Checker<'a> {
             subs.push(self.bind_pattern(a, ft));
         }
         subs.resize(fields.len(), Pat::Wild);
-        Pat::Ctor {
-            enum_id: en.global,
-            tag,
-            args: subs,
-        }
+        Pat::Ctor { enum_id: en.global, tag, args: subs }
     }
 
     /// The constructors the exhaustiveness check needs, as a closure over the enums named so far.
@@ -4637,15 +4235,7 @@ impl<'a> Checker<'a> {
             let arm = &arms[i];
             let bt = s.expr(&arm.body);
             let origin = first_body.clone().map(|span| (span, "the first arm"));
-            s.unify(
-                &rt,
-                &bt,
-                &Reason {
-                    span: arm.body.span.clone(),
-                    origin,
-                    desc: value_desc(&arm.body),
-                },
-            );
+            s.unify(&rt, &bt, &Reason { span: arm.body.span.clone(), origin, desc: value_desc(&arm.body) });
             first_body.get_or_insert_with(|| arm.body.span.clone());
         });
         rt
@@ -4673,15 +4263,7 @@ impl<'a> Checker<'a> {
             unresolved |= self.unresolved_pattern;
             if let Some(g) = guard {
                 let gt = self.expr(g);
-                self.unify(
-                    &Ty::Bool,
-                    &gt,
-                    &Reason {
-                        span: g.span.clone(),
-                        origin: None,
-                        desc: "this guard",
-                    },
-                );
+                self.unify(&Ty::Bool, &gt, &Reason { span: g.span.clone(), origin: None, desc: "this guard" });
             }
             body(self, i);
             self.scopes.pop();
@@ -4744,10 +4326,7 @@ impl<'a> Checker<'a> {
                     let m = args.len();
                     self.error(
                         "E0302",
-                        format!(
-                            "expected {n} {}, found {m}",
-                            if n == 1 { "argument" } else { "arguments" }
-                        ),
+                        format!("expected {n} {}, found {m}", if n == 1 { "argument" } else { "arguments" }),
                         e.span.clone(),
                         vec![],
                     );
@@ -4755,15 +4334,7 @@ impl<'a> Checker<'a> {
                 }
                 for (i, (p, a)) in params.iter().zip(arg_tys.iter()).enumerate() {
                     let origin = origins.as_ref().and_then(|o| o.get(i)).map(|(s, desc)| (s.clone(), *desc));
-                    self.unify(
-                        p,
-                        a,
-                        &Reason {
-                            span: args[i].span.clone(),
-                            origin,
-                            desc: "this argument",
-                        },
-                    );
+                    self.unify(p, a, &Reason { span: args[i].span.clone(), origin, desc: "this argument" });
                 }
                 *ret
             }
@@ -4774,22 +4345,10 @@ impl<'a> Checker<'a> {
                 self.unify(
                     &callee_ty,
                     &shape,
-                    &Reason {
-                        span: callee.span.clone(),
-                        origin: None,
-                        desc: "this function",
-                    },
+                    &Reason { span: callee.span.clone(), origin: None, desc: "this function" },
                 );
                 for ((p, a), arg) in params.iter().zip(arg_tys.iter()).zip(args) {
-                    self.unify(
-                        p,
-                        a,
-                        &Reason {
-                            span: arg.span.clone(),
-                            origin: None,
-                            desc: "this argument",
-                        },
-                    );
+                    self.unify(p, a, &Reason { span: arg.span.clone(), origin: None, desc: "this argument" });
                 }
                 ret
             }
@@ -4815,21 +4374,9 @@ impl<'a> Checker<'a> {
                 self.unify(
                     &Ty::Str,
                     &lt,
-                    &Reason {
-                        span: lhs.span.clone(),
-                        origin: origin.clone(),
-                        desc: "this operand",
-                    },
+                    &Reason { span: lhs.span.clone(), origin: origin.clone(), desc: "this operand" },
                 );
-                self.unify(
-                    &Ty::Str,
-                    &rt,
-                    &Reason {
-                        span: rhs.span.clone(),
-                        origin,
-                        desc: "this operand",
-                    },
-                );
+                self.unify(&Ty::Str, &rt, &Reason { span: rhs.span.clone(), origin, desc: "this operand" });
                 Ty::Str
             }
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
@@ -4852,11 +4399,7 @@ impl<'a> Checker<'a> {
                         desc: "this operand",
                     },
                 );
-                let constraint = if matches!(op, BinOp::Eq | BinOp::Ne) {
-                    Constraint::Eq
-                } else {
-                    Constraint::Ord
-                };
+                let constraint = if matches!(op, BinOp::Eq | BinOp::Ne) { Constraint::Eq } else { Constraint::Ord };
                 let need = Need {
                     constraint,
                     from_scheme: false,
@@ -4874,21 +4417,9 @@ impl<'a> Checker<'a> {
                 self.unify(
                     &Ty::Bool,
                     &lt,
-                    &Reason {
-                        span: lhs.span.clone(),
-                        origin: op_origin.clone(),
-                        desc: "this operand",
-                    },
+                    &Reason { span: lhs.span.clone(), origin: op_origin.clone(), desc: "this operand" },
                 );
-                self.unify(
-                    &Ty::Bool,
-                    &rt,
-                    &Reason {
-                        span: rhs.span.clone(),
-                        origin: op_origin,
-                        desc: "this operand",
-                    },
-                );
+                self.unify(&Ty::Bool, &rt, &Reason { span: rhs.span.clone(), origin: op_origin, desc: "this operand" });
                 Ty::Bool
             }
         }
@@ -4903,22 +4434,10 @@ impl<'a> Checker<'a> {
         self.unify(
             &result,
             lt,
-            &Reason {
-                span: lhs.clone(),
-                origin: Some((op_span, "this operator")),
-                desc: "this operand",
-            },
+            &Reason { span: lhs.clone(), origin: Some((op_span, "this operator")), desc: "this operand" },
         );
         if self.diags.len() == before {
-            self.unify(
-                &result,
-                rt,
-                &Reason {
-                    span: rhs,
-                    origin: Some((lhs, "this operand")),
-                    desc: "this operand",
-                },
-            );
+            self.unify(&result, rt, &Reason { span: rhs, origin: Some((lhs, "this operand")), desc: "this operand" });
         }
         result
     }
@@ -4928,11 +4447,7 @@ impl<'a> Checker<'a> {
         self.unify(
             &Ty::Bool,
             &ct,
-            &Reason {
-                span: cond.span.clone(),
-                origin: Some((kw.clone(), "this `if`")),
-                desc: "this condition",
-            },
+            &Reason { span: cond.span.clone(), origin: Some((kw.clone(), "this `if`")), desc: "this condition" },
         );
         let tt = self.block(then);
         match els {
@@ -5060,14 +4575,7 @@ impl<'a> Checker<'a> {
         let first = cycle[0];
         let primary = name_span(self.items[first]);
         let saved = std::mem::replace(&mut self.cur_file, self.item_file[first]);
-        self.push_marks(
-            "E0204",
-            "cyclic initialization of top-level let".into(),
-            primary,
-            labels,
-            vec![],
-            vec![],
-        );
+        self.push_marks("E0204", "cyclic initialization of top-level let".into(), primary, labels, vec![], vec![]);
         self.cur_file = saved;
     }
 
@@ -5151,24 +4659,15 @@ impl<'a> Checker<'a> {
     /// The type with all bindings substituted. Aliases stay, so that messages print their names.
     fn zonk(&self, t: &Ty) -> Ty {
         match self.peel(t) {
-            Ty::Alias { name, args, ty } => Ty::Alias {
-                name,
-                args: args.iter().map(|a| self.zonk(a)).collect(),
-                ty: Box::new(self.zonk(&ty)),
-            },
+            Ty::Alias { name, args, ty } => {
+                Ty::Alias { name, args: args.iter().map(|a| self.zonk(a)).collect(), ty: Box::new(self.zonk(&ty)) }
+            }
             other => match self.shallow(&other) {
-                Ty::Fn(params, ret) => Ty::Fn(
-                    params.iter().map(|p| self.zonk(p)).collect(),
-                    Box::new(self.zonk(&ret)),
-                ),
+                Ty::Fn(params, ret) => Ty::Fn(params.iter().map(|p| self.zonk(p)).collect(), Box::new(self.zonk(&ret))),
                 Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.zonk(i)).collect()),
                 Ty::Array(item) => Ty::Array(Box::new(self.zonk(&item))),
                 Ty::Map(k, v) => Ty::Map(Box::new(self.zonk(&k)), Box::new(self.zonk(&v))),
-                Ty::Enum { id, name, args } => Ty::Enum {
-                    id,
-                    name,
-                    args: args.iter().map(|a| self.zonk(a)).collect(),
-                },
+                Ty::Enum { id, name, args } => Ty::Enum { id, name, args: args.iter().map(|a| self.zonk(a)).collect() },
                 Ty::Record(fields, tail) => {
                     Ty::Record(fields.iter().map(|(l, t)| (l.clone(), self.zonk(t))).collect(), tail)
                 }
@@ -5266,10 +4765,7 @@ impl<'a> Checker<'a> {
             .map(|v| (v, self.cons[v as usize].clone()))
             .collect();
         self.quantified.extend(vars.iter().map(|(v, _)| *v));
-        Scheme {
-            vars,
-            ty: self.zonk(t),
-        }
+        Scheme { vars, ty: self.zonk(t) }
     }
 
     /// A copy of a scheme with fresh variables (and their constraints) at the current level.
@@ -5314,11 +4810,9 @@ impl<'a> Checker<'a> {
                 Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.substitute(i, map)).collect()),
                 Ty::Array(item) => Ty::Array(Box::new(self.substitute(&item, map))),
                 Ty::Map(k, v) => Ty::Map(Box::new(self.substitute(&k, map)), Box::new(self.substitute(&v, map))),
-                Ty::Enum { id, name, args } => Ty::Enum {
-                    id,
-                    name,
-                    args: args.iter().map(|a| self.substitute(a, map)).collect(),
-                },
+                Ty::Enum { id, name, args } => {
+                    Ty::Enum { id, name, args: args.iter().map(|a| self.substitute(a, map)).collect() }
+                }
                 Ty::Record(fields, tail) => {
                     let fields = fields.iter().map(|(l, t)| (l.clone(), self.substitute(t, map))).collect();
                     substitute_row(fields, tail, map)
@@ -5389,11 +4883,7 @@ impl<'a> Checker<'a> {
                 None => only_a.push((label.clone(), t.clone())),
             }
         }
-        let only_b: Vec<(String, Ty)> = fb
-            .iter()
-            .filter(|(l, _)| !fa.iter().any(|(m, _)| m == l))
-            .cloned()
-            .collect();
+        let only_b: Vec<(String, Ty)> = fb.iter().filter(|(l, _)| !fa.iter().any(|(m, _)| m == l)).cloned().collect();
         if only_a.is_empty() && only_b.is_empty() {
             return match (*ta, *tb) {
                 (None, None) => Ok(()),
@@ -5569,11 +5059,7 @@ impl<'a> Checker<'a> {
                     match self.shallow(&k) {
                         Ty::Str => {}
                         Ty::Var(_) => {
-                            let reason = Reason {
-                                span: need.at.clone(),
-                                origin: None,
-                                desc: "this value",
-                            };
+                            let reason = Reason { span: need.at.clone(), origin: None, desc: "this value" };
                             self.try_unify(&k, &Ty::Str, &reason)?;
                         }
                         _ => return Err(Clash::Unsatisfied(need.clone(), t.clone())),
@@ -5747,9 +5233,7 @@ impl<'a> Checker<'a> {
             Ty::Bool => JsonShape::Bool,
             Ty::Str => JsonShape::Str,
             Ty::Unit => JsonShape::Unit,
-            Ty::Tuple(items) => {
-                JsonShape::Tuple(items.iter().map(|i| self.json_shape(i, enums, memo)).collect())
-            }
+            Ty::Tuple(items) => JsonShape::Tuple(items.iter().map(|i| self.json_shape(i, enums, memo)).collect()),
             Ty::Record(fields, _) => JsonShape::Record(
                 fields.iter().map(|(label, ft)| (label.clone(), self.json_shape(ft, enums, memo))).collect(),
             ),
@@ -5765,20 +5249,11 @@ impl<'a> Checker<'a> {
                     return JsonShape::Enum(*index);
                 }
                 let index = enums.len();
-                enums.push(JsonEnum {
-                    id: *id,
-                    name: name.clone(),
-                    variants: Vec::new(),
-                });
+                enums.push(JsonEnum { id: *id, name: name.clone(), variants: Vec::new() });
                 memo.push((*id, args.clone(), index));
-                let Some(en) = self.enum_export(*id) else {
-                    unreachable!("an enum type has an export")
-                };
-                let params: Vec<u32> = en
-                    .variants
-                    .first()
-                    .map(|v| v.scheme.vars.iter().map(|(p, _)| *p).collect())
-                    .unwrap_or_default();
+                let Some(en) = self.enum_export(*id) else { unreachable!("an enum type has an export") };
+                let params: Vec<u32> =
+                    en.variants.first().map(|v| v.scheme.vars.iter().map(|(p, _)| *p).collect()).unwrap_or_default();
                 let map: HashMap<u32, Ty> = params.into_iter().zip(args.iter().cloned()).collect();
                 let mut variants = Vec::new();
                 for v in &en.variants {
@@ -5803,18 +5278,12 @@ impl<'a> Checker<'a> {
     }
 
     fn enum_payloads(&self, id: usize) -> Option<(Vec<u32>, Vec<Vec<Ty>>)> {
-        let en = self.own_enums.iter().find(|e| e.global == id).or_else(|| {
-            self.exports
-                .iter()
-                .flatten()
-                .flat_map(|x| x.enums.iter())
-                .find(|e| e.global == id)
-        })?;
-        let params = en
-            .variants
-            .first()
-            .map(|v| v.scheme.vars.iter().map(|(p, _)| *p).collect())
-            .unwrap_or_default();
+        let en = self
+            .own_enums
+            .iter()
+            .find(|e| e.global == id)
+            .or_else(|| self.exports.iter().flatten().flat_map(|x| x.enums.iter()).find(|e| e.global == id))?;
+        let params = en.variants.first().map(|v| v.scheme.vars.iter().map(|(p, _)| *p).collect()).unwrap_or_default();
         let payloads = en
             .variants
             .iter()
@@ -5840,10 +5309,7 @@ impl<'a> Checker<'a> {
     fn report_function(&mut self, need: &Need, src: &Ty, span: Range<usize>, direct: bool) {
         let mut labels = Vec::new();
         if (direct || need.from_scheme) && !need.op_span.is_empty() {
-            labels.push((
-                need.op_span.clone(),
-                format!("{} required by this {}", need.constraint.text(), need.op),
-            ));
+            labels.push((need.op_span.clone(), format!("{} required by this {}", need.constraint.text(), need.op)));
         }
         labels.extend(self.chain(src));
         self.push("E0316", "functions cannot be compared".into(), span, labels, vec![], vec![]);
@@ -5870,10 +5336,7 @@ impl<'a> Checker<'a> {
             let needs = self.cons[v].clone();
             let shown = self.show(&Ty::Var(v as u32));
             let (span, labels) = match needs.iter().find(|n| !n.from_scheme) {
-                Some(n) => (
-                    n.at.clone(),
-                    vec![(n.at.clone(), "no type is known for this expression".to_string())],
-                ),
+                Some(n) => (n.at.clone(), vec![(n.at.clone(), "no type is known for this expression".to_string())]),
                 None => (fallback.clone(), vec![]),
             };
             self.push(
@@ -5917,14 +5380,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        self.push(
-            "E0312",
-            format!("{shown} has no field `{label}`"),
-            reason.span.clone(),
-            labels,
-            vec![],
-            vec![],
-        );
+        self.push("E0312", format!("{shown} has no field `{label}`"), reason.span.clone(), labels, vec![], vec![]);
     }
 
     /// `T does not support OP` (E0310). For `string` with `+` the fix is `..`. `direct` is a comparison at
@@ -5937,12 +5393,10 @@ impl<'a> Checker<'a> {
                 vec!["use .. to concatenate strings".to_string()],
                 vec![("replace + with ..".to_string(), need.op_span.clone(), "..".to_string())],
             ),
-            (Ty::Str, "+=") => (
-                vec!["use `x = x .. y` to concatenate strings".to_string()],
-                vec![],
-            ),
+            (Ty::Str, "+=") => (vec!["use `x = x .. y` to concatenate strings".to_string()], vec![]),
             _ if need.constraint == Constraint::Serde => (
-                vec!["a JSON value cannot hold a function, a range, a regex or a map whose keys are not strings".to_string()],
+                vec!["a JSON value cannot hold a function, a range, a regex or a map whose keys are not strings"
+                    .to_string()],
                 vec![],
             ),
             _ => (vec![], vec![]),
@@ -6000,14 +5454,7 @@ impl<'a> Checker<'a> {
                 fixes.push((format!("write {lit}.0"), span, format!("{lit}.0")));
             }
         }
-        self.push(
-            "E0301",
-            format!("expected {e}, found {f}{wh}"),
-            reason.span.clone(),
-            labels,
-            notes,
-            fixes,
-        );
+        self.push("E0301", format!("expected {e}, found {f}{wh}"), reason.span.clone(), labels, notes, fixes);
     }
 
     /// The origin records along the bindings of a type: the variable's own binding first, then the
@@ -6058,11 +5505,7 @@ impl<'a> Checker<'a> {
                 clauses.push(format!("{} {name}", kind.text()));
             }
         }
-        let wh = if clauses.is_empty() {
-            String::new()
-        } else {
-            format!(" where {}", clauses.join(", "))
-        };
+        let wh = if clauses.is_empty() { String::new() } else { format!(" where {}", clauses.join(", ")) };
         (texts, wh)
     }
 
@@ -6125,10 +5568,8 @@ impl<'a> Checker<'a> {
                 format!("({})", parts.join(", "))
             }
             Ty::Record(fields, tail) => {
-                let parts: Vec<String> = fields
-                    .iter()
-                    .map(|(label, t)| format!("{label}: {}", self.render_ty(t, names)))
-                    .collect();
+                let parts: Vec<String> =
+                    fields.iter().map(|(label, t)| format!("{label}: {}", self.render_ty(t, names))).collect();
                 let mut text = parts.join(", ");
                 if let Some(v) = tail {
                     let name = match self.rigid.get(v) {
@@ -6189,19 +5630,8 @@ impl<'a> Checker<'a> {
         fixes: Vec<(String, Range<usize>, String)>,
     ) {
         let loc = Loc::Own(self.cur_file);
-        let marks = labels
-            .into_iter()
-            .map(|(span, msg)| Mark { loc, span, msg })
-            .collect();
-        let fixes = fixes
-            .into_iter()
-            .map(|(message, span, text)| FixEdit {
-                message,
-                loc,
-                span,
-                text,
-            })
-            .collect();
+        let marks = labels.into_iter().map(|(span, msg)| Mark { loc, span, msg }).collect();
+        let fixes = fixes.into_iter().map(|(message, span, text)| FixEdit { message, loc, span, text }).collect();
         self.push_marks(code, message, span, marks, notes, fixes);
     }
 
@@ -6251,11 +5681,7 @@ impl<'a> Checker<'a> {
             let (display, text) = self.source(fix.loc);
             d.fixes.push(Fix {
                 message: fix.message,
-                edits: vec![Edit {
-                    file: display.to_string(),
-                    span: span_of(text, fix.span),
-                    text: fix.text,
-                }],
+                edits: vec![Edit { file: display.to_string(), span: span_of(text, fix.span), text: fix.text }],
             });
         }
         self.diags.push(d);
@@ -6334,9 +5760,6 @@ impl<'a> Checker<'a> {
         let ty = self.zonk(t);
         let mut vars = Vec::new();
         self.free_vars(&ty, &mut vars);
-        Scheme {
-            vars: vars.into_iter().map(|v| (v, self.cons[v as usize].clone())).collect(),
-            ty,
-        }
+        Scheme { vars: vars.into_iter().map(|v| (v, self.cons[v as usize].clone())).collect(), ty }
     }
 }

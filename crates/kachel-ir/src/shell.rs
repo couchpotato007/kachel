@@ -2,7 +2,6 @@
 //! outputs of niri. The runtime only queues what the program asks for: the UI (`kachel-ui`) takes the events, builds the
 //! trees of the surfaces and presents them. A surface that is open keeps the loop running.
 
-
 use kachel_diag::Span;
 
 use crate::event::Sched;
@@ -88,11 +87,15 @@ impl Sched {
         self.niri_start();
         let Some((width, _height, scale)) = self.niri.output_geometry(output) else {
             let known = self.niri.output_names().join(", ");
-            eprintln!("warning[W0007]: shell.bar: there is no output `{output}` (outputs: {known}); the bar is not opened");
+            eprintln!(
+                "warning[W0007]: shell.bar: there is no output `{output}` (outputs: {known}); the bar is not opened"
+            );
             return false;
         };
         if !self.surfaces.enabled {
-            eprintln!("error[E0016]: shell.bar: this run has no surface backend (use --headless); the bar is not opened");
+            eprintln!(
+                "error[E0016]: shell.bar: this run has no surface backend (use --headless); the bar is not opened"
+            );
             return false;
         }
         self.surfaces.next += 1;

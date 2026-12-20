@@ -91,11 +91,7 @@ fn compile(tag: &str) -> Program {
     std::fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join(format!("{tag}.kl"));
     std::fs::write(&file, SRC).expect("the program is written");
-    let analysis = analyze(&[Arg {
-        display: format!("{tag}.kl"),
-        path: file,
-    }])
-    .expect("the program is read");
+    let analysis = analyze(&[Arg { display: format!("{tag}.kl"), path: file }]).expect("the program is read");
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
     lower(&analysis)
 }

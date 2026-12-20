@@ -80,11 +80,7 @@ impl Mock {
                 }
             }
         });
-        Mock {
-            stop,
-            requests,
-            thread: Some(thread),
-        }
+        Mock { stop, requests, thread: Some(thread) }
     }
 
     /// The request lines received so far, in order.
@@ -105,9 +101,7 @@ impl Drop for Mock {
 /// Answers one connection: one request line, then the reply (and the script, for an event stream).
 fn serve(mut stream: UnixStream, stream_lines: &[String], requests: &Mutex<Vec<String>>) {
     stream.set_nonblocking(false).expect("a blocking connection");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .expect("a read timeout");
+    stream.set_read_timeout(Some(Duration::from_secs(5))).expect("a read timeout");
     let mut line = String::new();
     let read = BufReader::new(stream.try_clone().expect("a clone of the connection")).read_line(&mut line);
     if read.unwrap_or(0) == 0 {
@@ -208,11 +202,8 @@ fn the_initial_state_and_the_events_of_the_socket_match_the_fake() {
         let mock = Mock::start(&dir.join("s.sock"), stream);
 
         let real = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
-        let fake = kachel(
-            &dir,
-            &["run", &flag, "--fake", "time=clock.json", "--fake", "niri=fake.json", "main.kl"],
-            None,
-        );
+        let fake =
+            kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "--fake", "niri=fake.json", "main.kl"], None);
         drop(mock);
 
         assert!(real.status.success(), "{backend}: the run succeeds: {}", real.stderr);
@@ -228,11 +219,8 @@ fn an_action_is_sent_to_niri_in_its_own_format() {
     for backend in BACKENDS {
         let dir = test_dir("action", backend);
         let flag = flag(backend);
-        fs::write(
-            dir.join("main.kl"),
-            "import \"kachel/niri\"\n\npub fn main()\n  niri.focus_workspace(3)\nend\n",
-        )
-        .expect("the program is written");
+        fs::write(dir.join("main.kl"), "import \"kachel/niri\"\n\npub fn main()\n  niri.focus_workspace(3)\nend\n")
+            .expect("the program is written");
         let mock = Mock::start(&dir.join("s.sock"), initial_state());
 
         let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
@@ -246,12 +234,7 @@ fn an_action_is_sent_to_niri_in_its_own_format() {
             .unwrap_or_else(|| panic!("{backend}: niri received no action: {requests:?}"));
         let parsed: Request = serde_json::from_str(action).expect("the request is niri's JSON");
         assert!(
-            matches!(
-                parsed,
-                Request::Action(Action::FocusWorkspace {
-                    reference: WorkspaceReferenceArg::Id(3)
-                })
-            ),
+            matches!(parsed, Request::Action(Action::FocusWorkspace { reference: WorkspaceReferenceArg::Id(3) })),
             "{backend}: the action is focus workspace 3: {action}"
         );
         assert!(!result.stderr.contains("[W0005]"), "{backend}: the action was taken: {}", result.stderr);
@@ -297,12 +280,7 @@ fn a_missing_socket_is_reported_and_retried_without_a_panic() {
             "{backend}: the missing socket is reported: {}",
             result.stderr
         );
-        assert_eq!(
-            result.stderr.matches("[W0004]").count(),
-            1,
-            "{backend}: one warning per outage: {}",
-            result.stderr
-        );
+        assert_eq!(result.stderr.matches("[W0004]").count(), 1, "{backend}: one warning per outage: {}", result.stderr);
         assert!(!result.stderr.contains("panicked"), "{backend}: no panic: {}", result.stderr);
     }
 }

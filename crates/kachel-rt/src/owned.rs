@@ -4,8 +4,8 @@ use kachel_sema::Ty;
 
 use crate::build;
 use crate::heap::{
-    array_copy, array_len, array_new, array_push, array_set, array_words, boxed_set, boxed_words, closure_env, descriptor_of,
-    is_unique, map_entries, map_new, release, retain, variant_payload, variant_tag, Part,
+    array_copy, array_len, array_new, array_push, array_set, array_words, boxed_set, boxed_words, closure_env,
+    descriptor_of, is_unique, map_entries, map_new, release, retain, variant_payload, variant_tag, Part,
 };
 use crate::subst::{self, Subst};
 use crate::typeinfo::{enum_types, type_info, Installed, TypeInfo};
@@ -106,7 +106,8 @@ impl Owned {
         }
         let mut parts = self.parts();
         parts[index] = Owned::new(new, field);
-        let fields: Vec<(&str, Vec<u64>)> = labels(info.ty()).into_iter().zip(parts.into_iter().map(Owned::into_words)).collect();
+        let fields: Vec<(&str, Vec<u64>)> =
+            labels(info.ty()).into_iter().zip(parts.into_iter().map(Owned::into_words)).collect();
         Owned::new(build::record(info, fields), info)
     }
 
@@ -202,7 +203,11 @@ impl Owned {
 
     /// The bounds of a range value: its first integer and the integer it stops before.
     pub fn range(&self) -> (i64, i64) {
-        assert!(matches!(resolve(self.info.ty()), Ty::Range), "kachel-rt: a value of {} is not a range", self.info.ty());
+        assert!(
+            matches!(resolve(self.info.ty()), Ty::Range),
+            "kachel-rt: a value of {} is not a range",
+            self.info.ty()
+        );
         (self.words[0] as i64, self.words[1] as i64)
     }
 
@@ -332,7 +337,8 @@ impl Owned {
         match resolve(info.ty()) {
             Ty::Tuple(_) => build::tuple(info, parts.into_iter().map(Owned::into_words).collect()),
             _ => {
-                let fields: Vec<(&str, Vec<u64>)> = labels(info.ty()).into_iter().zip(parts.into_iter().map(Owned::into_words)).collect();
+                let fields: Vec<(&str, Vec<u64>)> =
+                    labels(info.ty()).into_iter().zip(parts.into_iter().map(Owned::into_words)).collect();
                 build::record(info, fields)
             }
         }
@@ -360,7 +366,12 @@ impl Owned {
         let info = type_info(ty);
         match resolve(ty) {
             Ty::Array(elem) => {
-                assert_eq!(self.array_len(), 0, "kachel-rt: a non-empty array of {} has another element type", self.info.ty());
+                assert_eq!(
+                    self.array_len(),
+                    0,
+                    "kachel-rt: a non-empty array of {} has another element type",
+                    self.info.ty()
+                );
                 let mask = type_info(elem).layout().ptrs().to_vec();
                 Owned::new(vec![array_new(elem.as_ref().clone(), mask, 0, Vec::new())], info)
             }
@@ -372,7 +383,8 @@ impl Owned {
             }
             Ty::Tuple(_) | Ty::Record(..) => {
                 let targets: Vec<Ty> = items_of(ty).into_iter().map(|(_, t)| t.clone()).collect();
-                let parts: Vec<Vec<u64>> = self.parts().into_iter().zip(&targets).map(|(part, t)| part.retype(t).into_words()).collect();
+                let parts: Vec<Vec<u64>> =
+                    self.parts().into_iter().zip(&targets).map(|(part, t)| part.retype(t).into_words()).collect();
                 let words = match resolve(ty) {
                     Ty::Tuple(_) => build::tuple(info, parts),
                     _ => build::record(info, labels(ty).into_iter().zip(parts).collect()),

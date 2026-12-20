@@ -18,16 +18,17 @@
 
 mod collections;
 
-use crate::rc::{self, Read, RcPlan};
-use crate::runtime::{self, ChildSite, ClosureSite, ElementSite, FrameSite, JitCtx, PanicSite, SignalSite, Tables};
 use crate::keys::{closure_word, instance_keys};
 use crate::perf_map;
+use crate::rc::{self, RcPlan, Read};
+use crate::runtime::{self, ChildSite, ClosureSite, ElementSite, FrameSite, JitCtx, PanicSite, SignalSite, Tables};
 use crate::unit::CodeUnit;
 use crate::{JitCache, JitError};
-use std::sync::Arc;
-use kachel_rt::REF_COUNT_OFFSET;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, SigRef, StackSlot, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
+use cranelift_codegen::ir::{
+    types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, SigRef, Signature, StackSlot, StackSlotData,
+    StackSlotKind, TrapCode, UserFuncName, Value,
+};
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
@@ -35,12 +36,21 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use kachel_diag::Span;
+use kachel_ir::{
+    builtin_signature, native_type_args, runs_on_words, Arm, BinOp, Builtin, Child, DecodeEnums, ElementKind, Expr,
+    ExprKind, FnId, Function, JsonSchema, Literal, MatchPat, MonoProgram, Native, PathStep, RefusalKind, Stmt, StrPart,
+    Ty,
+};
 use kachel_rt::subst;
-use kachel_rt::{NativeFn, Part, TypeInfo, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, CLOSURE_FUNC, UNBOXED_WORDS, VARIANT_BODY, VARIANT_TAG};
-use kachel_ir::{builtin_signature, native_type_args, runs_on_words, Arm, BinOp, Builtin, Child, DecodeEnums, ElementKind, Expr, ExprKind, FnId, Function, JsonSchema, Literal, MatchPat, MonoProgram, Native, PathStep, RefusalKind, Stmt, StrPart, Ty};
+use kachel_rt::REF_COUNT_OFFSET;
+use kachel_rt::{
+    NativeFn, Part, TypeInfo, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, CLOSURE_FUNC, UNBOXED_WORDS, VARIANT_BODY,
+    VARIANT_TAG,
+};
 use std::collections::HashMap;
 use std::mem::offset_of;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The test-only switch that refuses a polymorphic recursion in the JIT, as the first version of ADR 0050 did (E0017). Set
 /// in the `env` file of the two fixtures that name the refusal; `compile` reads it, and nothing else does.
@@ -211,7 +221,12 @@ struct Unit<'p, M: Module = JITModule> {
 /// Compiles the initializers of `mono` and the functions reached from them and from its entries. An instance whose key
 /// `cache` has is not compiled again: its code is called by its absolute address (ADR 0044, Part B). The instances
 /// compiled here are added to the cache. `want_clif` asks for the CLIF text of each function (`Product::clif`).
-pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool, want_clif: bool) -> Result<Product, JitError> {
+pub(crate) fn compile(
+    mono: &MonoProgram,
+    cache: &mut JitCache,
+    session: bool,
+    want_clif: bool,
+) -> Result<Product, JitError> {
     // The layouts of the enums are read from the installed declarations (`leaves`), so they are installed first.
     kachel_ir::install_enum_defs(&mono.enums);
     if let Some(refused) = &mono.refused {
@@ -296,7 +311,12 @@ pub(crate) fn roots_of(mono: &MonoProgram) -> Vec<FnId> {
 /// Lowers `roots` of `mono` for aarch64 (ADR 0059, point 3) with the flags of the host compilation, into an object module
 /// that nothing links or runs. The tables of the cache are not used: the lowering starts from fresh tables and no cached
 /// code. A failure of the lowering is returned as text.
-pub(crate) fn cross_check(mono: &MonoProgram, roots: &[FnId], globals: &GlobalLayout, session: bool) -> Result<(), String> {
+pub(crate) fn cross_check(
+    mono: &MonoProgram,
+    roots: &[FnId],
+    globals: &GlobalLayout,
+    session: bool,
+) -> Result<(), String> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(|e| format!("{e:?}"))?;
     // The frame pointers are preserved as on the host (ADR 0039, point 4).
@@ -306,7 +326,14 @@ pub(crate) fn cross_check(mono: &MonoProgram, roots: &[FnId], globals: &GlobalLa
         .finish(settings::Flags::new(flags))
         .map_err(|e| format!("{e:?}"))?;
     let builder = ObjectBuilder::new(isa, "kachel", default_libcall_names()).map_err(|e| format!("{e:?}"))?;
-    let mut unit = Unit::with_module(ObjectModule::new(builder), mono, instance_keys(mono), HashMap::new(), Tables::default(), session);
+    let mut unit = Unit::with_module(
+        ObjectModule::new(builder),
+        mono,
+        instance_keys(mono),
+        HashMap::new(),
+        Tables::default(),
+        session,
+    );
     unit.global_base = globals.base.clone();
     unit.define_roots(roots).map_err(|e| format!("{e:?}"))?;
     unit.module.finish().emit().map_err(|e| format!("{e:?}"))?;
@@ -346,20 +373,17 @@ impl<'p> Unit<'p, JITModule> {
     fn lower_roots(
         &mut self,
         roots: &[FnId],
-    ) -> Result<(Vec<(usize, *const u8)>, HashMap<FnId, Entry>, HashMap<usize, Entry>, Vec<(u64, usize, Signature, Vec<bool>)>), JitError> {
+    ) -> Result<
+        (Vec<(usize, *const u8)>, HashMap<FnId, Entry>, HashMap<usize, Entry>, Vec<(u64, usize, Signature, Vec<bool>)>),
+        JitError,
+    > {
         let shim_ids = self.define_roots(roots)?;
-        self.module
-            .finalize_definitions()
-            .unwrap_or_else(|e| panic!("the JIT cannot link its functions: {e}"));
+        self.module.finalize_definitions().unwrap_or_else(|e| panic!("the JIT cannot link its functions: {e}"));
         if perf_map::enabled() {
             self.write_perf_map();
         }
         let mono = self.mono;
-        let inits = mono
-            .inits
-            .iter()
-            .map(|(g, f)| (*g, self.module.get_finalized_function(shim_ids[f])))
-            .collect();
+        let inits = mono.inits.iter().map(|(g, f)| (*g, self.module.get_finalized_function(shim_ids[f]))).collect();
         let mut shims = HashMap::new();
         for (f, i) in &mono.entries {
             let shim = self.module.get_finalized_function(shim_ids[i]);
@@ -373,12 +397,25 @@ impl<'p> Unit<'p, JITModule> {
         let compiled = self
             .compiled
             .iter()
-            .map(|c| (self.keys[c.fid], self.module.get_finalized_function(c.id) as usize, c.signature.clone(), c.borrowed.clone()))
+            .map(|c| {
+                (
+                    self.keys[c.fid],
+                    self.module.get_finalized_function(c.id) as usize,
+                    c.signature.clone(),
+                    c.borrowed.clone(),
+                )
+            })
             .collect();
         Ok((inits, shims, instance_shims, compiled))
     }
 
-    fn new(mono: &'p MonoProgram, keys: Vec<u64>, cached: HashMap<u64, CachedFn>, tables: Tables, session: bool) -> Unit<'p, JITModule> {
+    fn new(
+        mono: &'p MonoProgram,
+        keys: Vec<u64>,
+        cached: HashMap<u64, CachedFn>,
+        tables: Tables,
+        session: bool,
+    ) -> Unit<'p, JITModule> {
         let mut flags = settings::builder();
         flags.set("opt_level", "speed").expect("`opt_level` is a setting of Cranelift");
         // Cranelift's x86_64 tail calls rely on frame pointers (ADR 0039, point 4).
@@ -473,7 +510,8 @@ impl<'p, M: Module> Unit<'p, M> {
         let function = &self.mono.instances[instance].func;
         let (file, span) = (&function.file, &function.body.span);
         let (params, _) = fn_type(&function.ty, file, span)?;
-        let arg_words = params.iter().map(|param| leaves(param, file, span).map(|l| l.len())).sum::<Result<usize, JitError>>()?;
+        let arg_words =
+            params.iter().map(|param| leaves(param, file, span).map(|l| l.len())).sum::<Result<usize, JitError>>()?;
         let ret = function.body.ty.clone();
         let ret_words = leaves(&ret, file, span)?.len();
         Ok(Entry { shim, arg_words, ret_words, ret })
@@ -481,7 +519,14 @@ impl<'p, M: Module> Unit<'p, M> {
 
     /// The unit over `module`, with the imports the code calls (the helpers of the runtime and the panic and frame
     /// functions). A JIT unit is built over a `JITModule`; a cross check over another module (`cross_check`).
-    fn with_module(mut module: M, mono: &'p MonoProgram, keys: Vec<u64>, cached: HashMap<u64, CachedFn>, tables: Tables, session: bool) -> Unit<'p, M> {
+    fn with_module(
+        mut module: M,
+        mono: &'p MonoProgram,
+        keys: Vec<u64>,
+        cached: HashMap<u64, CachedFn>,
+        tables: Tables,
+        session: bool,
+    ) -> Unit<'p, M> {
         let ptr = module.target_config().pointer_type();
         let panic_fn = declare_import(&mut module, "kachel_jit_panic", &[ptr, types::I32]);
         let push_frame_fn = declare_import(&mut module, "kachel_jit_push_frame", &[ptr, types::I32]);
@@ -588,7 +633,11 @@ impl<'p, M: Module> Unit<'p, M> {
         // Monomorphization closes every instance; an open variable left here is a broken program, and it is refused, never
         // compiled as `unit` (70-D).
         if params.iter().any(kachel_rt::subst::has_var) || kachel_rt::subst::has_var(ret) {
-            return Err(unsupported(format!("an unresolved type in {}", self.mono.instances[fid].func.name), file, span));
+            return Err(unsupported(
+                format!("an unresolved type in {}", self.mono.instances[fid].func.name),
+                file,
+                span,
+            ));
         }
         let signature = self.signature(params, ret, file, span)?;
         let name = format!("kachel_{fid}_{}", self.mono.instances[fid].func.name);
@@ -596,14 +645,7 @@ impl<'p, M: Module> Unit<'p, M> {
             .module
             .declare_function(&name, Linkage::Local, &signature)
             .unwrap_or_else(|e| panic!("the JIT cannot declare {name}: {e}"));
-        self.funcs.insert(
-            fid,
-            Declared {
-                id,
-                params: params.to_vec(),
-                ret: ret.clone(),
-            },
-        );
+        self.funcs.insert(fid, Declared { id, params: params.to_vec(), ret: ret.clone() });
         self.pending.push(fid);
         Ok(id)
     }
@@ -658,9 +700,25 @@ impl<'p, M: Module> Unit<'p, M> {
         let mut builder_ctx = FunctionBuilderContext::new();
         {
             let sigs = Rc::clone(&self.sigs);
-            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &borrowed, &sigs, &reuse_shape(mono));
+            let plan = RcPlan::for_body_with(
+                &function.body,
+                function.slots,
+                function.params,
+                &function.captures,
+                &borrowed,
+                &sigs,
+                &reuse_shape(mono),
+            );
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
-            let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &declared.ret, &function.body.span, Some(mono.instances[fid].function))?;
+            let mut compiler = FnCompiler::new(
+                self,
+                builder,
+                &function.name,
+                &function.file,
+                &declared.ret,
+                &function.body.span,
+                Some(mono.instances[fid].function),
+            )?;
             compiler.bind_params(&declared.params, 1, &borrowed)?;
             compiler.finish_body(&function.body, plan)?;
         }
@@ -687,9 +745,7 @@ impl<'p, M: Module> Unit<'p, M> {
 
     /// Defines the function `id` from the context `cl`, which a builder has filled, and clears the context.
     fn define(&mut self, id: FuncId, mut cl: cranelift_codegen::Context, name: &str) {
-        self.module
-            .define_function(id, &mut cl)
-            .unwrap_or_else(|e| panic!("the JIT cannot compile {name}: {e:?}"));
+        self.module.define_function(id, &mut cl).unwrap_or_else(|e| panic!("the JIT cannot compile {name}: {e:?}"));
         self.record_size(id, &cl);
         self.module.clear_context(&mut cl);
     }
@@ -717,9 +773,25 @@ impl<'p, M: Module> Unit<'p, M> {
             // A closure entry owns its parameters (its signature is all owned: `borrow_table`).
             let borrowed = self.sigs[instance].clone();
             let sigs = Rc::clone(&self.sigs);
-            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &borrowed, &sigs, &reuse_shape(mono));
+            let plan = RcPlan::for_body_with(
+                &function.body,
+                function.slots,
+                function.params,
+                &function.captures,
+                &borrowed,
+                &sigs,
+                &reuse_shape(mono),
+            );
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
-            let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &ret, &function.body.span, Some(mono.instances[instance].function))?;
+            let mut compiler = FnCompiler::new(
+                self,
+                builder,
+                &function.name,
+                &function.file,
+                &ret,
+                &function.body.span,
+                Some(mono.instances[instance].function),
+            )?;
             compiler.bind_closure();
             compiler.bind_params(&params, 2, &borrowed)?;
             compiler.bind_captures(function)?;
@@ -752,7 +824,15 @@ impl<'p, M: Module> Unit<'p, M> {
         cl.func.signature = signature;
         let mut builder_ctx = FunctionBuilderContext::new();
         {
-            let mut compiler = FnCompiler::new(self, FunctionBuilder::new(&mut cl.func, &mut builder_ctx), &function.name, &function.file, &ret, &function.body.span, Some(mono.instances[instance].function))?;
+            let mut compiler = FnCompiler::new(
+                self,
+                FunctionBuilder::new(&mut cl.func, &mut builder_ctx),
+                &function.name,
+                &function.file,
+                &ret,
+                &function.body.span,
+                Some(mono.instances[instance].function),
+            )?;
             let values = compiler.incoming.clone();
             compiler.release_string(values[1]);
             let mut args = vec![values[0]];
@@ -779,7 +859,14 @@ impl<'p, M: Module> Unit<'p, M> {
     /// parameter gets one. Its own recursive calls go to the variant (`direct_call`), and its signature is the instance's,
     /// since the conventions do not change the Cranelift signature. The variant is not cached: it is compiled once per unit,
     /// with its wrapper.
-    fn owned_variant(&mut self, instance: usize, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<FuncId, JitError> {
+    fn owned_variant(
+        &mut self,
+        instance: usize,
+        params: &[Ty],
+        ret: &Ty,
+        file: &str,
+        span: &Span,
+    ) -> Result<FuncId, JitError> {
         let mono = self.mono;
         let function = &mono.instances[instance].func;
         let mut view: Vec<Vec<bool>> = (*self.sigs).clone();
@@ -797,9 +884,25 @@ impl<'p, M: Module> Unit<'p, M> {
         let mut builder_ctx = FunctionBuilderContext::new();
         {
             let owned = vec![false; params.len()];
-            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &owned, &view, &reuse_shape(mono));
+            let plan = RcPlan::for_body_with(
+                &function.body,
+                function.slots,
+                function.params,
+                &function.captures,
+                &owned,
+                &view,
+                &reuse_shape(mono),
+            );
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
-            let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, ret, &function.body.span, Some(mono.instances[instance].function))?;
+            let mut compiler = FnCompiler::new(
+                self,
+                builder,
+                &function.name,
+                &function.file,
+                ret,
+                &function.body.span,
+                Some(mono.instances[instance].function),
+            )?;
             compiler.variant = Some((instance, id));
             compiler.sig_view = Some(view);
             compiler.bind_params(params, 1, &owned)?;
@@ -824,14 +927,23 @@ impl<'p, M: Module> Unit<'p, M> {
         cl.func.signature = signature;
         let mut builder_ctx = FunctionBuilderContext::new();
         {
-            let mut compiler = FnCompiler::new(self, FunctionBuilder::new(&mut cl.func, &mut builder_ctx), &name, "", &ret, &span, None)?;
+            let mut compiler = FnCompiler::new(
+                self,
+                FunctionBuilder::new(&mut cl.func, &mut builder_ctx),
+                &name,
+                "",
+                &ret,
+                &span,
+                None,
+            )?;
             let values = compiler.incoming.clone();
             compiler.release_string(values[1]);
             let out = if is_intrinsic_builtin(builtin) {
                 compiler.intrinsic_wrapper(builtin, &params, &values[2..], &span)
             } else {
                 let native = kachel_rt::natives::builtin_fn(builtin).expect("a built-in used as a value has a native");
-                let (sig_params, sig_ret) = builtin_signature(builtin).expect("a built-in used as a value has a signature");
+                let (sig_params, sig_ret) =
+                    builtin_signature(builtin).expect("a built-in used as a value has a signature");
                 let mut args: Vec<Vec<Value>> = Vec::new();
                 let mut arg_tys = Vec::new();
                 let mut next = 2;
@@ -857,7 +969,16 @@ impl<'p, M: Module> Unit<'p, M> {
     /// The closure code of `key`, declared on its first use: the entry (declared with `name`, compiled later from `job`)
     /// and the adapter, which is compiled now. A key has one code for the whole compilation.
     #[allow(clippy::too_many_arguments)]
-    fn closure_code(&mut self, key: ClosureKey, job: ClosureJob, name: &str, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<ClosureCode, JitError> {
+    fn closure_code(
+        &mut self,
+        key: ClosureKey,
+        job: ClosureJob,
+        name: &str,
+        params: &[Ty],
+        ret: &Ty,
+        file: &str,
+        span: &Span,
+    ) -> Result<ClosureCode, JitError> {
         if let Some(code) = self.closures.get(&key) {
             return Ok(*code);
         }
@@ -879,7 +1000,14 @@ impl<'p, M: Module> Unit<'p, M> {
     /// closure and the counted words of the arguments, which the entry consumes, stores the words of the result, and
     /// returns 1 when the entry left a panic pending (the callback's convention), 0 otherwise.
     #[allow(clippy::too_many_arguments)]
-    fn adapter(&mut self, entry: FuncId, params: &[Ty], file: &str, span: &Span, name: &str) -> Result<FuncId, JitError> {
+    fn adapter(
+        &mut self,
+        entry: FuncId,
+        params: &[Ty],
+        file: &str,
+        span: &Span,
+        name: &str,
+    ) -> Result<FuncId, JitError> {
         let ptr = self.ptr;
         let mut signature = self.module.make_signature();
         for _ in 0..4 {
@@ -1047,9 +1175,7 @@ impl<'p, M: Module> Unit<'p, M> {
             let config = self.module.target_config();
             b.finalize(config);
         }
-        self.module
-            .define_function(id, &mut cl)
-            .unwrap_or_else(|e| panic!("the JIT cannot compile {name}: {e}"));
+        self.module.define_function(id, &mut cl).unwrap_or_else(|e| panic!("the JIT cannot compile {name}: {e}"));
         self.record_size(id, &cl);
         self.module.clear_context(&mut cl);
         Ok(id)
@@ -1213,10 +1339,9 @@ pub(crate) fn is_boxed(ty: &Ty, file: &str, span: &Span) -> Result<bool, JitErro
 /// The index of field `label` of a record type.
 fn field_index(ty: &Ty, label: &str) -> usize {
     match unaliased(ty) {
-        Ty::Record(fields, _) => fields
-            .iter()
-            .position(|(name, _)| name == label)
-            .expect("sema checks that a field exists in its record"),
+        Ty::Record(fields, _) => {
+            fields.iter().position(|(name, _)| name == label).expect("sema checks that a field exists in its record")
+        }
         _ => unreachable!("sema checks that a field is taken of a record"),
     }
 }
@@ -1262,7 +1387,12 @@ fn declare_import<M: Module>(module: &mut M, name: &str, params: &[types::Type])
 }
 
 /// `declare_import` for a helper that returns a value of machine type `ret`.
-fn declare_import_returning<M: Module>(module: &mut M, name: &str, params: &[types::Type], ret: Option<types::Type>) -> FuncId {
+fn declare_import_returning<M: Module>(
+    module: &mut M,
+    name: &str,
+    params: &[types::Type],
+    ret: Option<types::Type>,
+) -> FuncId {
     let mut signature = module.make_signature();
     for &param in params {
         signature.params.push(AbiParam::new(param));
@@ -1579,7 +1709,9 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             ExprKind::Float(x) | ExprKind::Length(x) => Ok(Out::Value(vec![self.b.ins().f64const(*x)])),
             ExprKind::Duration(n) => Ok(Out::Value(vec![self.b.ins().iconst(types::I64, *n)])),
             // A color is its RGBA bytes in the low 32 bits, the red byte lowest (ADR 0036).
-            ExprKind::Color(rgba) => Ok(Out::Value(vec![self.b.ins().iconst(types::I64, i64::from(u32::from_le_bytes(*rgba)))])),
+            ExprKind::Color(rgba) => {
+                Ok(Out::Value(vec![self.b.ins().iconst(types::I64, i64::from(u32::from_le_bytes(*rgba)))]))
+            }
             ExprKind::Unit => Ok(Out::Unit),
             ExprKind::Local(slot) => self.local(*slot, e),
             ExprKind::Global(global) => self.global(*global, e),
@@ -2005,7 +2137,13 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     /// Makes a closure object with the environment `env` (one part per captured value, whose words are `words`, which the
     /// object owns), the code `code`, and `function` as its function id: `kachel_jit_closure_new` with the words in a
     /// stack slot.
-    fn closure_new(&mut self, function: u64, env: Vec<Part>, words: &[Value], code: ClosureCode) -> Result<Value, JitError> {
+    fn closure_new(
+        &mut self,
+        function: u64,
+        env: Vec<Part>,
+        words: &[Value],
+        code: ClosureCode,
+    ) -> Result<Value, JitError> {
         let ptr = self.unit.ptr;
         let site = self.unit.tables.closures.len() as u32;
         self.unit.tables.closures.push(ClosureSite { function, env });
@@ -2121,8 +2259,10 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
                     let params = self.b.block_params(block).to_vec();
                     self.b.seal_block(block);
                     // The closure object is held by the block (its argument), so its words can be read here.
-                    let func = self.b.ins().load(types::I64, MemFlagsData::trusted(), params[1], (8 * CLOSURE_FUNC) as i32);
-                    let code = self.b.ins().load(self.unit.ptr, MemFlagsData::trusted(), params[1], (8 * CLOSURE_CODE) as i32);
+                    let func =
+                        self.b.ins().load(types::I64, MemFlagsData::trusted(), params[1], (8 * CLOSURE_FUNC) as i32);
+                    let code =
+                        self.b.ins().load(self.unit.ptr, MemFlagsData::trusted(), params[1], (8 * CLOSURE_CODE) as i32);
                     let intrinsic = self.b.create_block();
                     let tail = self.b.create_block();
                     let is_builtin = self.b.ins().icmp_imm_s(IntCC::Equal, func, BUILTIN_FUNCTION as i64);
@@ -2261,9 +2401,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
 
     /// Whether each word of a value of type `ty` is counted (empty for a type without words).
     fn counted_of(&self, ty: &Ty) -> Vec<bool> {
-        leaves(ty, &self.file, &self.span)
-            .map(|leaves| leaves.iter().map(|l| l.counted).collect())
-            .unwrap_or_default()
+        leaves(ty, &self.file, &self.span).map(|leaves| leaves.iter().map(|l| l.counted).collect()).unwrap_or_default()
     }
 
     /// Frees the memory of the reuse token `token` that no constructor took (`kachel_rt::free_token`).
@@ -2344,9 +2482,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     /// `panic(message)`: raises E0505 with the text of the string at the call (the interpreter's `Builtin::Panic`). The
     /// call does not return, so the value is diverged.
     fn panic_call(&mut self, e: &Expr, args: &[Expr]) -> Result<Out, JitError> {
-        let [message] = args else {
-            unreachable!("sema checks the arity of panic")
-        };
+        let [message] = args else { unreachable!("sema checks the arity of panic") };
         let Some(values) = self.values(message)? else {
             return Ok(Out::Diverged);
         };
@@ -2370,9 +2506,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     /// `print(x)`: an int or a bool through its helper, any other value through `print_words`, which shows it as the
     /// interpreter does.
     fn print(&mut self, e: &Expr, args: &[Expr]) -> Result<Out, JitError> {
-        let [arg] = args else {
-            unreachable!("sema checks the arity of print")
-        };
+        let [arg] = args else { unreachable!("sema checks the arity of print") };
         if leaves(&arg.ty, &self.file, &e.span).is_err() {
             return Err(self.unsupported(&format!("`print` of a value of type {}", arg.ty), &e.span));
         }
@@ -2410,7 +2544,11 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     /// The address of a stack slot holding the words `values` (as words), for a call that reads them.
     fn words_slot(&mut self, values: &[Value]) -> Value {
         let ptr = self.unit.ptr;
-        let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (8 * values.len().max(1)) as u32, 3));
+        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            (8 * values.len().max(1)) as u32,
+            3,
+        ));
         for (i, value) in values.iter().enumerate() {
             let word = self.as_word(*value);
             self.b.ins().stack_store(ptr, word, slot, (8 * i) as i32);
@@ -2426,9 +2564,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     /// The conversions `int`, `float`, `px` and `ms` (ADR 0036 "Natives"): done inline, with the panics of the native
     /// (E0507 for `int` of NaN or of a value outside the range of int).
     fn conversion(&mut self, e: &Expr, builtin: Builtin, args: &[Expr]) -> Result<Out, JitError> {
-        let [arg] = args else {
-            unreachable!("sema checks the arity of {}", builtin.name())
-        };
+        let [arg] = args else { unreachable!("sema checks the arity of {}", builtin.name()) };
         let Some(value) = self.value(arg)? else {
             return Ok(Out::Diverged);
         };
@@ -2499,13 +2635,17 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let t = machine_type(&lhs.ty, &self.file, &e.span)?;
                 if t != Some(types::I64) && t != Some(types::I8) && t != Some(types::F64) {
-                    return Err(self.unsupported(&format!("the comparison `{op:?}` of a value of type {}", lhs.ty), &e.span));
+                    return Err(
+                        self.unsupported(&format!("the comparison `{op:?}` of a value of type {}", lhs.ty), &e.span)
+                    );
                 }
             }
             _ => {
                 let t = machine_type(&lhs.ty, &self.file, &e.span)?;
                 if t != Some(types::I64) && t != Some(types::F64) {
-                    return Err(self.unsupported(&format!("the operator `{op:?}` on a value of type {}", lhs.ty), &e.span));
+                    return Err(
+                        self.unsupported(&format!("the operator `{op:?}` on a value of type {}", lhs.ty), &e.span)
+                    );
                 }
             }
         }
@@ -2854,14 +2994,27 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     /// A call of a dynamic function (ADR 0050, Amendment): the interpreter runs it with the substitution of the call, in
     /// the output and the session of this run (`kachel_jit_interp_call`). The arguments are borrowed words, as for a service
     /// call, and are released after it. The call is a frame of its own: a panic of the interpreter gets this call's frame.
-    fn interp_call(&mut self, e: &Expr, function: FnId, subst: &kachel_rt::subst::Subst, args: &[Expr], tail: bool) -> Result<Out, JitError> {
+    fn interp_call(
+        &mut self,
+        e: &Expr,
+        function: FnId,
+        subst: &kachel_rt::subst::Subst,
+        args: &[Expr],
+        tail: bool,
+    ) -> Result<Out, JitError> {
         for arg in args {
             if crosses_to_interp(&arg.ty) {
-                return Err(self.unsupported("a function, signal or element passed to a dynamic function (not shared with the interpreter yet)", &arg.span));
+                return Err(self.unsupported(
+                    "a function, signal or element passed to a dynamic function (not shared with the interpreter yet)",
+                    &arg.span,
+                ));
             }
         }
         if crosses_to_interp(&e.ty) {
-            return Err(self.unsupported("a dynamic function that returns a function, signal or element (not shared with the interpreter yet)", &e.span));
+            return Err(self.unsupported(
+                "a dynamic function that returns a function, signal or element (not shared with the interpreter yet)",
+                &e.span,
+            ));
         }
         let mut values: Vec<Vec<Value>> = Vec::with_capacity(args.len());
         let mark = self.pending.len();
@@ -2888,7 +3041,11 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
 
         // The argument words, in a stack slot of the calling function, then the result slot.
         let words: usize = values.iter().map(Vec::len).sum();
-        let args_slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (8 * words.max(1)) as u32, 3));
+        let args_slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            (8 * words.max(1)) as u32,
+            3,
+        ));
         let ptr = self.unit.ptr;
         let mut next = 0;
         for value_words in &values {
@@ -2939,7 +3096,10 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     /// it (as a failed signal does, `propagate_panic`). Only a session runs services (E0017 otherwise).
     fn service_call(&mut self, e: &Expr, native: Native, args: &[Expr]) -> Result<Out, JitError> {
         if !self.unit.session {
-            return Err(self.unsupported("a service of the standard library (time, processes, niri, shell) outside a session", &e.span));
+            return Err(self.unsupported(
+                "a service of the standard library (time, processes, niri, shell) outside a session",
+                &e.span,
+            ));
         }
         let Some(func) = self.func else {
             return Err(self.unsupported("a service of the standard library in a built-in wrapper", &e.span));
@@ -2968,7 +3128,11 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
 
         // The argument words, in a stack slot of the calling function, then the result slot.
         let words: usize = values.iter().map(Vec::len).sum();
-        let args_slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (8 * words.max(1)) as u32, 3));
+        let args_slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            (8 * words.max(1)) as u32,
+            3,
+        ));
         let ptr = self.unit.ptr;
         let mut next = 0;
         for value_words in &values {
@@ -3250,7 +3414,8 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
         let info = self.info_of(&Ty::Str);
         let result = match op {
             BinOp::Eq | BinOp::Ne => {
-                let id = self.unit.helper("kachel_jit_equal", &[self.unit.ptr, types::I64, types::I64], Some(types::I8));
+                let id =
+                    self.unit.helper("kachel_jit_equal", &[self.unit.ptr, types::I64, types::I64], Some(types::I8));
                 let equal = self.unit.module.declare_func_in_func(id, self.b.func);
                 let inst = self.b.ins().call(equal, &[info, l, r]);
                 let same = self.b.inst_results(inst)[0];
@@ -3261,7 +3426,8 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
                 }
             }
             _ => {
-                let id = self.unit.helper("kachel_jit_order", &[self.unit.ptr, types::I64, types::I64], Some(types::I8));
+                let id =
+                    self.unit.helper("kachel_jit_order", &[self.unit.ptr, types::I64, types::I64], Some(types::I8));
                 let order = self.unit.module.declare_func_in_func(id, self.b.func);
                 let inst = self.b.ins().call(order, &[info, l, r]);
                 let o = self.b.inst_results(inst)[0];
@@ -3306,9 +3472,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
         if !self.unit.mono.enums[index].variants.iter().any(|(_, payload)| !payload.is_empty()) {
             return Ok(Out::Value(vec![self.b.ins().iconst(types::I64, tag as i64)]));
         }
-        let Ty::Enum { args: ty_args, .. } = unaliased(&e.ty) else {
-            unreachable!("sema types a variant as its enum")
-        };
+        let Ty::Enum { args: ty_args, .. } = unaliased(&e.ty) else { unreachable!("sema types a variant as its enum") };
         let payload = self.variant_payload(index, ty_args, tag);
         let mark = self.pending.len();
         let mut parts = Vec::with_capacity(args.len());
@@ -3346,7 +3510,11 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             }
             // The object is built in the reuse token of the arm (ADR 0054, 67-D point 3).
             Some(token) => {
-                let id = self.unit.helper("kachel_jit_variant_new_at", &[ptr, types::I32, ptr, types::I64], Some(types::I64));
+                let id = self.unit.helper(
+                    "kachel_jit_variant_new_at",
+                    &[ptr, types::I32, ptr, types::I64],
+                    Some(types::I64),
+                );
                 let make = self.unit.module.declare_func_in_func(id, self.b.func);
                 self.b.ins().call(make, &[self.ctx, site_id, words, token])
             }
@@ -3387,7 +3555,8 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
         let leaves = leaves(ty, &self.file, &self.span)?;
         let mut values = Vec::with_capacity(leaves.len());
         for (i, leaf) in leaves.iter().enumerate() {
-            let at = i32::try_from(8 * (VARIANT_BODY + offset + i)).expect("a variant has fewer words than fit an i32 offset");
+            let at = i32::try_from(8 * (VARIANT_BODY + offset + i))
+                .expect("a variant has fewer words than fit an i32 offset");
             let raw = self.b.ins().load(types::I64, MemFlagsData::trusted(), object, at);
             values.push(from_word(&mut self.b, raw, leaf.t));
         }
@@ -3516,7 +3685,11 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
                 let payload = self.variant_payload(*enum_id, ty_args, *tag);
                 let mut offset = 0;
                 for (p, part) in args.iter().zip(&payload) {
-                    let words = if self.has_payload(*enum_id) { self.payload_words(values[0], offset, part)? } else { Vec::new() };
+                    let words = if self.has_payload(*enum_id) {
+                        self.payload_words(values[0], offset, part)?
+                    } else {
+                        Vec::new()
+                    };
                     offset += leaves(part, &self.file, &self.span)?.len();
                     self.pattern(p, part, &words, fail)?;
                 }
@@ -3543,7 +3716,8 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
                 self.unit.tables.literals.push(object);
                 let literal = self.b.ins().iconst(types::I64, object as i64);
                 let info = self.info_of(&Ty::Str);
-                let id = self.unit.helper("kachel_jit_equal", &[self.unit.ptr, types::I64, types::I64], Some(types::I8));
+                let id =
+                    self.unit.helper("kachel_jit_equal", &[self.unit.ptr, types::I64, types::I64], Some(types::I8));
                 let equal = self.unit.module.declare_func_in_func(id, self.b.func);
                 let inst = self.b.ins().call(equal, &[info, values[0], literal]);
                 self.b.inst_results(inst)[0]
@@ -3763,7 +3937,8 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             let mut values = Vec::with_capacity(leaves.len());
             for (i, leaf) in leaves.iter().enumerate() {
                 if boxed {
-                    let at = i32::try_from(8 * (BOXED_BODY + offset + i)).expect("a boxed value has fewer words than fit an i32 offset");
+                    let at = i32::try_from(8 * (BOXED_BODY + offset + i))
+                        .expect("a boxed value has fewer words than fit an i32 offset");
                     let raw = self.b.ins().load(types::I64, MemFlagsData::trusted(), words[0], at);
                     values.push(from_word(&mut self.b, raw, leaf.t));
                 } else {
@@ -3785,7 +3960,13 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
 
     /// `aggregate` of a tuple or record literal `e`, built in the reuse token `token` when there is one (ADR 0054, 67-D
     /// point 3). A token is only given for a boxed value (the reuse shape checks it), so an inline value frees it.
-    fn aggregate_at(&mut self, span: &Span, ty: &Ty, parts: Vec<Vec<Value>>, token: Option<Value>) -> Result<Vec<Value>, JitError> {
+    fn aggregate_at(
+        &mut self,
+        span: &Span,
+        ty: &Ty,
+        parts: Vec<Vec<Value>>,
+        token: Option<Value>,
+    ) -> Result<Vec<Value>, JitError> {
         let flat: Vec<Value> = parts.into_iter().flatten().collect();
         if !is_boxed(ty, &self.file, span)? {
             if let Some(token) = token {
@@ -3810,7 +3991,8 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
                 self.b.ins().call(make, &[self.ctx, site_id, words])
             }
             Some(token) => {
-                let id = self.unit.helper("kachel_jit_boxed_new_at", &[ptr, types::I32, ptr, types::I64], Some(types::I64));
+                let id =
+                    self.unit.helper("kachel_jit_boxed_new_at", &[ptr, types::I32, ptr, types::I64], Some(types::I64));
                 let make = self.unit.module.declare_func_in_func(id, self.b.func);
                 self.b.ins().call(make, &[self.ctx, site_id, words, token])
             }
@@ -3819,7 +4001,13 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     }
 
     /// The site of a signal node in the current function (`runtime::SignalSite`): the index the helpers take.
-    fn signal_site(&mut self, span: &Span, info: Option<&'static kachel_rt::TypeInfo>, declared: Option<kachel_ir::Declared>, name: &str) -> Value {
+    fn signal_site(
+        &mut self,
+        span: &Span,
+        info: Option<&'static kachel_rt::TypeInfo>,
+        declared: Option<kachel_ir::Declared>,
+        name: &str,
+    ) -> Value {
         let site = self.unit.tables.signals.len() as u32;
         self.unit.tables.signals.push(SignalSite {
             function: self.name.clone(),
@@ -3834,7 +4022,8 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
 
     /// A stack slot of `n` words for a helper to store the words of a value in, and its address for the call.
     fn out_words(&mut self, n: usize) -> (StackSlot, Value) {
-        let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (8 * n.max(1)) as u32, 3));
+        let slot =
+            self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (8 * n.max(1)) as u32, 3));
         let ptr = self.unit.ptr;
         let addr = self.b.ins().stack_addr(ptr, slot, 0);
         (slot, addr)
@@ -3876,13 +4065,21 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     }
 
     /// `ExprKind::NewState`: a new cell holding the value, which the call moves into the cell. Its handle is one word.
-    fn new_state(&mut self, e: &Expr, value: &Expr, name: &str, schema: &Option<kachel_ir::JsonSchema>, ty: &Option<String>) -> Result<Out, JitError> {
+    fn new_state(
+        &mut self,
+        e: &Expr,
+        value: &Expr,
+        name: &str,
+        schema: &Option<kachel_ir::JsonSchema>,
+        ty: &Option<String>,
+    ) -> Result<Out, JitError> {
         let Some(words) = self.values(value)? else {
             return Ok(Out::Diverged);
         };
         let addr = self.words_slot(&words);
         let info = kachel_rt::type_info(&value.ty);
-        let declared = kachel_ir::Declared { name: name.into(), derived: false, schema: schema.clone(), ty: ty.clone() };
+        let declared =
+            kachel_ir::Declared { name: name.into(), derived: false, schema: schema.clone(), ty: ty.clone() };
         let site = self.signal_site(&e.span, Some(info), Some(declared), "");
         let ptr = self.unit.ptr;
         let id = self.unit.helper("kachel_jit_new_state", &[ptr, types::I32, ptr], Some(types::I64));
@@ -4122,7 +4319,17 @@ fn append_item(slot: usize, value: &Expr) -> Option<(&Ty, &Expr)> {
 
 /// Whether a comparison of values of `ty` is structural (a tuple, a record or an enum), not a machine comparison.
 fn is_structural(ty: &Ty) -> bool {
-    matches!(unaliased(ty), Ty::Unit | Ty::Tuple(_) | Ty::Record(_, None) | Ty::Enum { .. } | Ty::Array(_) | Ty::Map(..) | Ty::Range | Ty::Regex)
+    matches!(
+        unaliased(ty),
+        Ty::Unit
+            | Ty::Tuple(_)
+            | Ty::Record(_, None)
+            | Ty::Enum { .. }
+            | Ty::Array(_)
+            | Ty::Map(..)
+            | Ty::Range
+            | Ty::Regex
+    )
 }
 
 /// The built-ins with no native that the backends run themselves: `print`, `assert` and `panic`. They are compiled as
@@ -4206,7 +4413,14 @@ fn native_compiled(native: Native, session: bool) -> bool {
     }
     matches!(
         native,
-        Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) | Native::Re(_) | Native::Json(_) | Native::Time(_)
+        Native::Float(_)
+            | Native::Math(_)
+            | Native::Str(_)
+            | Native::Array(_)
+            | Native::Map(_)
+            | Native::Re(_)
+            | Native::Json(_)
+            | Native::Time(_)
     )
 }
 
@@ -4222,11 +4436,7 @@ fn is_service(native: Native) -> bool {
 }
 
 fn unsupported(what: String, file: &str, span: &Span) -> JitError {
-    JitError::Unsupported {
-        what,
-        file: file.to_string(),
-        span: *span,
-    }
+    JitError::Unsupported { what, file: file.to_string(), span: *span }
 }
 
 /// The name of an expression the JIT does not compile, for the diagnostic.
@@ -4260,4 +4470,3 @@ fn describe(kind: &ExprKind) -> String {
     };
     name.to_string()
 }
-

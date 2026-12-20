@@ -173,20 +173,12 @@ struct RpcError {
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {
-    RpcError {
-        code: INVALID_PARAMS,
-        message: message.into(),
-        data: None,
-    }
+    RpcError { code: INVALID_PARAMS, message: message.into(), data: None }
 }
 
 /// An error that carries a diagnostic code (E0006, E0007, E0008, E0010, E0014).
 fn diagnostic(code: &str, message: String) -> RpcError {
-    RpcError {
-        code: APP_ERROR,
-        data: Some(json!({"code": code, "message": message})),
-        message,
-    }
+    RpcError { code: APP_ERROR, data: Some(json!({"code": code, "message": message})), message }
 }
 
 fn state_error(error: StateError) -> RpcError {
@@ -216,24 +208,15 @@ fn response(id: Json, outcome: Result<Json, RpcError>) -> Json {
 }
 
 fn str_param<'j>(params: &'j Json, key: &str) -> Result<&'j str, RpcError> {
-    params
-        .get(key)
-        .and_then(Json::as_str)
-        .ok_or_else(|| invalid(format!("`{key}` must be a string")))
+    params.get(key).and_then(Json::as_str).ok_or_else(|| invalid(format!("`{key}` must be a string")))
 }
 
 fn int_param(params: &Json, key: &str) -> Result<i64, RpcError> {
-    params
-        .get(key)
-        .and_then(Json::as_i64)
-        .ok_or_else(|| invalid(format!("`{key}` must be an integer")))
+    params.get(key).and_then(Json::as_i64).ok_or_else(|| invalid(format!("`{key}` must be an integer")))
 }
 
 fn num_param(params: &Json, key: &str) -> Result<f64, RpcError> {
-    params
-        .get(key)
-        .and_then(Json::as_f64)
-        .ok_or_else(|| invalid(format!("`{key}` must be a number")))
+    params.get(key).and_then(Json::as_f64).ok_or_else(|| invalid(format!("`{key}` must be a number")))
 }
 
 /// The node at an index path from the surface root: `0` is the root, `0/2/1` the first child of the third child of the
@@ -245,13 +228,8 @@ fn node_at<'n>(root: &'n Node, path: &str) -> Result<&'n Node, RpcError> {
     }
     let mut node = root;
     for part in parts {
-        let index: usize = part
-            .parse()
-            .map_err(|_| invalid(format!("`{path}` is not an index path")))?;
-        node = node
-            .children
-            .get(index)
-            .ok_or_else(|| invalid(format!("no node at `{path}`")))?;
+        let index: usize = part.parse().map_err(|_| invalid(format!("`{path}` is not an index path")))?;
+        node = node.children.get(index).ok_or_else(|| invalid(format!("no node at `{path}`")))?;
     }
     Ok(node)
 }
@@ -300,21 +278,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let request: Json = match serde_json::from_str(line) {
             Ok(request) => request,
             Err(e) => {
-                let error = RpcError {
-                    code: PARSE_ERROR,
-                    message: format!("parse error: {e}"),
-                    data: None,
-                };
+                let error = RpcError { code: PARSE_ERROR, message: format!("parse error: {e}"), data: None };
                 return response(Json::Null, Err(error));
             }
         };
         let id = request.get("id").cloned().unwrap_or(Json::Null);
         let Some(method) = request.get("method").and_then(Json::as_str) else {
-            let error = RpcError {
-                code: INVALID_REQUEST,
-                message: "a request needs a `method`".into(),
-                data: None,
-            };
+            let error = RpcError { code: INVALID_REQUEST, message: "a request needs a `method`".into(), data: None };
             return response(id, Err(error));
         };
         let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -332,11 +302,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "time.advance" => self.time_advance(params),
             "fake.log" => self.fake_log(params),
             "reload.status" => Ok(self.reload_status()),
-            _ => Err(RpcError {
-                code: METHOD_NOT_FOUND,
-                message: format!("no method `{method}`"),
-                data: None,
-            }),
+            _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
         }
     }
 
@@ -426,16 +392,19 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     .ok_or_else(|| invalid(format!("the node `{path}` has no area on the surface")))?
             }
         };
-        let png = image
-            .encode_png()
-            .map_err(|e| invalid(format!("cannot encode the screenshot: {e}")))?;
+        let png = image.encode_png().map_err(|e| invalid(format!("cannot encode the screenshot: {e}")))?;
         Ok(json!({"png": base64(&png), "w": image.width(), "h": image.height()}))
     }
 
     /// A click of the backend at (x, y) of the open surface `id` (ADR 0032): runs the handler of the topmost node there, then
     /// settles and renders. A point with no handler does nothing; a panic is reported and the run goes on.
     pub(crate) fn click_surface(&mut self, id: SurfaceId, x: f32, y: f32) {
-        let Some(root) = self.open.iter().find(|open| open.id == id).and_then(|open| open.last.as_ref()).map(|(node, _)| node.clone())
+        let Some(root) = self
+            .open
+            .iter()
+            .find(|open| open.id == id)
+            .and_then(|open| open.last.as_ref())
+            .map(|(node, _)| node.clone())
         else {
             return;
         };
@@ -567,9 +536,7 @@ mod tests {
             let _ = done.send(());
         });
         let started = std::time::Instant::now();
-        finished
-            .recv_timeout(Duration::from_secs(30))
-            .expect("the reply gives up on a client that does not read");
+        finished.recv_timeout(Duration::from_secs(30)).expect("the reply gives up on a client that does not read");
         assert!(started.elapsed() >= Duration::from_secs(4), "the write waits for the client first");
         drop(reader);
     }

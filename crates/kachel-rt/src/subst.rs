@@ -32,11 +32,9 @@ pub fn apply(ty: &Ty, s: &Subst) -> Ty {
                 _ => Ty::Record(out, *tail),
             }
         }
-        Ty::Enum { id, name, args } => Ty::Enum {
-            id: *id,
-            name: name.clone(),
-            args: args.iter().map(|t| apply(t, s)).collect(),
-        },
+        Ty::Enum { id, name, args } => {
+            Ty::Enum { id: *id, name: name.clone(), args: args.iter().map(|t| apply(t, s)).collect() }
+        }
         Ty::Alias { ty, .. } => apply(ty, s),
         Ty::Array(t) => Ty::Array(Box::new(apply(t, s))),
         Ty::Map(k, v) => Ty::Map(Box::new(apply(k, s)), Box::new(apply(v, s))),
@@ -49,14 +47,16 @@ pub fn apply(ty: &Ty, s: &Subst) -> Ty {
 pub fn close(ty: &Ty, s: &Subst) -> Ty {
     match apply(ty, s) {
         Ty::Var(_) => Ty::Unit,
-        Ty::Fn(params, ret) => Ty::Fn(params.iter().map(|p| close(p, &Subst::new())).collect(), Box::new(close(&ret, &Subst::new()))),
+        Ty::Fn(params, ret) => {
+            Ty::Fn(params.iter().map(|p| close(p, &Subst::new())).collect(), Box::new(close(&ret, &Subst::new())))
+        }
         Ty::Tuple(items) => Ty::Tuple(items.iter().map(|t| close(t, &Subst::new())).collect()),
-        Ty::Record(fields, _) => Ty::Record(fields.iter().map(|(l, t)| (l.clone(), close(t, &Subst::new()))).collect(), None),
-        Ty::Enum { id, name, args } => Ty::Enum {
-            id,
-            name,
-            args: args.iter().map(|t| close(t, &Subst::new())).collect(),
-        },
+        Ty::Record(fields, _) => {
+            Ty::Record(fields.iter().map(|(l, t)| (l.clone(), close(t, &Subst::new()))).collect(), None)
+        }
+        Ty::Enum { id, name, args } => {
+            Ty::Enum { id, name, args: args.iter().map(|t| close(t, &Subst::new())).collect() }
+        }
         Ty::Alias { ty, .. } => close(&ty, &Subst::new()),
         Ty::Array(t) => Ty::Array(Box::new(close(&t, &Subst::new()))),
         Ty::Map(k, v) => Ty::Map(Box::new(close(&k, &Subst::new())), Box::new(close(&v, &Subst::new()))),
@@ -109,9 +109,9 @@ pub fn matches(pattern: &Ty, concrete: &Ty, s: &mut Subst) -> bool {
             _ => false,
         },
         Ty::Enum { id, args, .. } => match concrete {
-            Ty::Enum {
-                id: cid, args: cargs, ..
-            } => id == cid && args.len() == cargs.len() && args.iter().zip(cargs).all(|(p, c)| matches(p, c, s)),
+            Ty::Enum { id: cid, args: cargs, .. } => {
+                id == cid && args.len() == cargs.len() && args.iter().zip(cargs).all(|(p, c)| matches(p, c, s))
+            }
             _ => false,
         },
         Ty::Array(t) => match concrete {
@@ -128,7 +128,13 @@ pub fn matches(pattern: &Ty, concrete: &Ty, s: &mut Subst) -> bool {
 
 /// The record row of `pattern` against `concrete`: each pattern field is matched by label; the fields the pattern does not
 /// name go to its row variable, which is bound to the rest of the row (or the row must have no rest when it is closed).
-fn match_row(fields: &[(String, Ty)], tail: Option<u32>, cfields: &[(String, Ty)], ctail: Option<u32>, s: &mut Subst) -> bool {
+fn match_row(
+    fields: &[(String, Ty)],
+    tail: Option<u32>,
+    cfields: &[(String, Ty)],
+    ctail: Option<u32>,
+    s: &mut Subst,
+) -> bool {
     let mut rest = Vec::new();
     for (label, cty) in cfields {
         match fields.iter().find(|(l, _)| l == label) {

@@ -49,13 +49,7 @@ fn options(args: &[String]) -> Option<Options> {
         Backend::Both => vec![Backend::Jit, Backend::Interp],
         single => vec![single],
     };
-    Some(Options {
-        json,
-        runs: runs.unwrap_or(DEFAULT_RUNS),
-        compile_only,
-        backends,
-        path: path.to_string(),
-    })
+    Some(Options { json, runs: runs.unwrap_or(DEFAULT_RUNS), compile_only, backends, path: path.to_string() })
 }
 
 fn positive(text: &str) -> Option<usize> {
@@ -89,19 +83,13 @@ struct Bench {
 fn benchmarks(path: &str) -> Result<Vec<Bench>, Box<Diagnostic>> {
     let given = Path::new(path);
     if given.is_file() {
-        return Ok(vec![Bench {
-            name: name_of(given),
-            path: path.to_string(),
-        }]);
+        return Ok(vec![Bench { name: name_of(given), path: path.to_string() }]);
     }
     if !given.is_dir() {
         return Err(Box::new(file_not_found(path)));
     }
     if has_kl_files(given) {
-        return Ok(vec![Bench {
-            name: name_of(given),
-            path: path.to_string(),
-        }]);
+        return Ok(vec![Bench { name: name_of(given), path: path.to_string() }]);
     }
     let mut subdirs: Vec<PathBuf> = match fs::read_dir(given) {
         Ok(entries) => entries
@@ -115,10 +103,7 @@ fn benchmarks(path: &str) -> Result<Vec<Bench>, Box<Diagnostic>> {
     let found: Vec<Bench> = subdirs
         .into_iter()
         .filter(|sub| has_kl_files(sub) && has_main_or_error(sub))
-        .map(|sub| Bench {
-            name: name_of(&sub),
-            path: sub.display().to_string(),
-        })
+        .map(|sub| Bench { name: name_of(&sub), path: sub.display().to_string() })
         .collect();
     if found.is_empty() {
         return Err(Box::new(driver_error("E0021", format!("no benchmark program in `{path}`"), path)));
@@ -159,10 +144,7 @@ fn has_main_or_error(dir: &Path) -> bool {
 }
 
 fn arg_of(path: &str) -> Arg {
-    Arg {
-        display: path.to_string(),
-        path: PathBuf::from(path),
-    }
+    Arg { display: path.to_string(), path: PathBuf::from(path) }
 }
 
 /// What one backend measured of one benchmark.
@@ -187,9 +169,8 @@ fn measure(path: String, backend: Backend, runs: usize, compile_only: bool) -> R
 fn measure_here(path: &str, backend: Backend, runs: usize, compile_only: bool) -> Result<Measured, Vec<Diagnostic>> {
     let started = Instant::now();
     let mut analysis = analyze(&[arg_of(path)]).map_err(|e| vec![driver_error("E0001", e.to_string(), path)])?;
-    let (errors, _warnings): (Vec<Diagnostic>, Vec<Diagnostic>) = std::mem::take(&mut analysis.diagnostics)
-        .into_iter()
-        .partition(|d| d.severity == Severity::Error);
+    let (errors, _warnings): (Vec<Diagnostic>, Vec<Diagnostic>) =
+        std::mem::take(&mut analysis.diagnostics).into_iter().partition(|d| d.severity == Severity::Error);
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -198,7 +179,8 @@ fn measure_here(path: &str, backend: Backend, runs: usize, compile_only: bool) -
         return Err(vec![missing_main(path)]);
     };
     if !program.components.is_empty() && !compile_only {
-        let message = "`kachel bench` does not run a program with a shell; use `--compile-only` to measure its compile".to_string();
+        let message = "`kachel bench` does not run a program with a shell; use `--compile-only` to measure its compile"
+            .to_string();
         return Err(vec![driver_error("E0010", message, path)]);
     }
     // The JIT compiles what `main` reaches; a shell is compiled as a session, with its component entries (as `run` does).
@@ -206,23 +188,15 @@ fn measure_here(path: &str, backend: Backend, runs: usize, compile_only: bool) -
         Backend::Jit => {
             let entries: Vec<FnId> = std::iter::once(main).chain(component_entries(&program)).collect();
             let mono = kachel_ir::monomorphize(&program, &entries);
-            let result = if program.components.is_empty() {
-                Compiled::compile(&mono)
-            } else {
-                Compiled::compile_session(&mono)
-            };
+            let result =
+                if program.components.is_empty() { Compiled::compile(&mono) } else { Compiled::compile_session(&mono) };
             Some(result.map_err(|unsupported| vec![jit_unsupported(unsupported)])?)
         }
         Backend::Interp | Backend::Both => None,
     };
     let compile_ms = started.elapsed().as_secs_f64() * 1000.0;
 
-    let mut measured = Measured {
-        compile_ms,
-        runs: 0,
-        times: Vec::new(),
-        panic: None,
-    };
+    let mut measured = Measured { compile_ms, runs: 0, times: Vec::new(), panic: None };
     if compile_only {
         return Ok(measured);
     }
@@ -257,11 +231,7 @@ fn min_and_median(times: &[f64]) -> (f64, f64) {
     let mut sorted = times.to_vec();
     sorted.sort_by(|a, b| a.total_cmp(b));
     let n = sorted.len();
-    let median = if n % 2 == 1 {
-        sorted[n / 2]
-    } else {
-        (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
-    };
+    let median = if n % 2 == 1 { sorted[n / 2] } else { (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0 };
     (sorted[0], median)
 }
 
@@ -338,10 +308,7 @@ fn show(rows: &[Row], json: bool) -> ExitCode {
 
 /// Prints the diagnostics that stop the command (exit code 1).
 fn refuse(diagnostics: Vec<Diagnostic>, json: bool) -> ExitCode {
-    let report = Report {
-        diagnostics,
-        files_checked: 0,
-    };
+    let report = Report { diagnostics, files_checked: 0 };
     print_report(&report, json);
     ExitCode::from(1)
 }
@@ -359,11 +326,7 @@ pub fn bench_command(args: &[String]) -> ExitCode {
     for bench in &benches {
         for &backend in &options.backends {
             match measure(bench.path.clone(), backend, options.runs, options.compile_only) {
-                Ok(measured) => rows.push(Row {
-                    name: bench.name.clone(),
-                    backend,
-                    measured,
-                }),
+                Ok(measured) => rows.push(Row { name: bench.name.clone(), backend, measured }),
                 Err(diagnostics) => return refuse(diagnostics, options.json),
             }
         }

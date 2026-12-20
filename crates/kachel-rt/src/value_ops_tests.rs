@@ -181,7 +181,8 @@ fn equality_follows_the_interpreter() {
         assert!(eq(&map, m1.words(), m2.words()));
         assert!(!eq(&map, m1.words(), m3.words()));
 
-        let (s1, s2, n) = (owned(&option(), vec![some(1)]), owned(&option(), vec![some(1)]), owned(&option(), vec![some(2)]));
+        let (s1, s2, n) =
+            (owned(&option(), vec![some(1)]), owned(&option(), vec![some(1)]), owned(&option(), vec![some(2)]));
         assert!(eq(&option(), s1.words(), s2.words()));
         assert!(!eq(&option(), s1.words(), n.words()));
         let nothing = owned(&option(), vec![none()]);

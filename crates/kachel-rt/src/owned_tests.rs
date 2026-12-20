@@ -6,8 +6,8 @@ use kachel_sema::Ty;
 
 use crate::build::{record, tuple};
 use crate::heap::{str_get, str_new};
-use crate::Step;
 use crate::typeinfo::type_info;
+use crate::Step;
 use crate::{live_objects, Owned};
 
 fn label(name: &str) -> String {
@@ -133,7 +133,12 @@ fn retype_gives_an_enum_payload_the_type_of_the_use() {
     use crate::build::variant;
     use crate::typeinfo::{install_enum_types, install_enums, EnumDecl, EnumTypes};
     install_enums(&[EnumDecl { id: 9, variants: vec![("None".to_string(), 0), ("Some".to_string(), 1)] }]);
-    install_enum_types(&[EnumTypes { id: 9, name: "Option".to_string(), params: vec![0], variants: vec![Vec::new(), vec![Ty::Var(0)]] }]);
+    install_enum_types(&[EnumTypes {
+        id: 9,
+        name: "Option".to_string(),
+        params: vec![0],
+        variants: vec![Vec::new(), vec![Ty::Var(0)]],
+    }]);
     let unit_array = Ty::Array(Box::new(Ty::Unit));
     let int_array_ty = Ty::Array(Box::new(Ty::Int));
     let generic = Ty::Enum { id: 9, name: "Option".to_string(), args: vec![unit_array.clone()] };
@@ -144,7 +149,10 @@ fn retype_gives_an_enum_payload_the_type_of_the_use() {
         let arr_info = type_info(&unit_array);
         let empty = Owned::new(crate::build::array(arr_info, Vec::new()), arr_info);
         let mask = arr_info.layout().ptrs().to_vec();
-        let some = Owned::new(variant(type_info(&generic), 1, vec![(unit_array.clone(), mask)], &empty.into_words()), type_info(&generic));
+        let some = Owned::new(
+            variant(type_info(&generic), 1, vec![(unit_array.clone(), mask)], &empty.into_words()),
+            type_info(&generic),
+        );
         let retyped = some.retype(&used);
         assert_eq!(retyped.info().ty(), &used);
         assert_eq!(retyped.tag(), 1);
@@ -273,7 +281,10 @@ fn map_item_gives_the_key_and_the_value_of_an_entry() {
     {
         let ty = Ty::Map(Box::new(Ty::Int), Box::new(Ty::Str));
         let entries = vec![(vec![5], vec![str_new("five")]), (vec![6], vec![str_new("six")])];
-        let m = Owned::new(vec![crate::heap::map_new((Ty::Int, vec![false]), (Ty::Str, vec![true]), entries)], type_info(&ty));
+        let m = Owned::new(
+            vec![crate::heap::map_new((Ty::Int, vec![false]), (Ty::Str, vec![true]), entries)],
+            type_info(&ty),
+        );
         assert_eq!(m.map_len(), 2);
         let item = m.map_item(1);
         assert_eq!(item.info().ty(), &Ty::Tuple(vec![Ty::Int, Ty::Str]));

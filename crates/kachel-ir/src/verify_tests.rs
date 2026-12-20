@@ -48,21 +48,13 @@ fn compile(src: &str) -> Program {
     std::fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join("main.kl");
     std::fs::write(&file, src).expect("the program is written");
-    let analysis = analyze(&[Arg {
-        display: "main.kl".into(),
-        path: file,
-    }])
-    .expect("the program is read");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
     lower(&analysis)
 }
 
 fn function_named<'a>(program: &'a Program, name: &str) -> &'a Function {
-    program
-        .functions
-        .iter()
-        .find(|f| f.name == name)
-        .unwrap_or_else(|| panic!("the program has {name}"))
+    program.functions.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("the program has {name}"))
 }
 
 #[test]
@@ -129,19 +121,11 @@ fn a_call_of_a_polymorphic_function_gets_the_matched_substitution() {
     let main = function_id(&program, "main");
     let outer = function_id(&program, "outer");
     let id = function_id(&program, "id");
-    let root = CallFrame {
-        func: main,
-        instance: 0,
-        subst: Subst::new(),
-    };
+    let root = CallFrame { func: main, instance: 0, subst: Subst::new() };
     // `outer` has the type `fn(x) -> x`: its parameter's variable is what its body's call of `id` is in.
     let outer_ty = &program.functions[outer].ty;
-    let Ty::Fn(params, _) = outer_ty else {
-        panic!("outer is a function, found {outer_ty:?}")
-    };
-    let Ty::Var(x) = params[0] else {
-        panic!("the parameter of outer is a variable, found {:?}", params[0])
-    };
+    let Ty::Fn(params, _) = outer_ty else { panic!("outer is a function, found {outer_ty:?}") };
+    let Ty::Var(x) = params[0] else { panic!("the parameter of outer is a variable, found {:?}", params[0]) };
 
     // In the monomorphic `main`, the call of `outer(1)` binds outer's variable to `Int`.
     let call = callee_to(&program.functions[main].body, outer).expect("main calls outer");
@@ -149,11 +133,7 @@ fn a_call_of_a_polymorphic_function_gets_the_matched_substitution() {
     assert_eq!(s.values().collect::<Vec<_>>(), vec![&Ty::Int]);
 
     // Inside `outer` with its variable bound to `Int`, the call of `id` binds id's variable to `Int`.
-    let inner = CallFrame {
-        func: outer,
-        instance: 1,
-        subst: Subst::from([(x, Ty::Int)]),
-    };
+    let inner = CallFrame { func: outer, instance: 1, subst: Subst::from([(x, Ty::Int)]) };
     let call = callee_to(&program.functions[outer].body, id).expect("outer calls id");
     assert_eq!(concrete_in(&inner, &call.ty), Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)));
     let s = callee_subst_in(&program, &inner, id, &call.ty);
@@ -174,9 +154,7 @@ fn a_call_of_a_polymorphic_function_gets_the_matched_substitution() {
 fn a_props_record_has_the_signal_of_each_prop_in_its_fields() {
     let program = compile("component Label({text, size = 14px})\n  Text { text = text, size = size }\nend\n\npub fn main()\n  print(1)\nend\n");
     let label = function_named(&program, "Label");
-    let Ty::Fn(params, _) = &label.ty else {
-        panic!("a component is a function of its props record")
-    };
+    let Ty::Fn(params, _) = &label.ty else { panic!("a component is a function of its props record") };
     let Ty::Record(fields, None) = &params[0] else {
         panic!("the props of a component are a closed record, found {:?}", params[0])
     };

@@ -156,9 +156,11 @@ pub fn owned_signal(id: NodeId) -> Owned {
 /// A record of the given fields, in any order: its labels are sorted, as the checker sorts a record type's fields.
 pub fn owned_record(mut fields: Vec<(Rc<str>, Owned)>) -> Owned {
     fields.sort_by(|a, b| a.0.cmp(&b.0));
-    let ty = Ty::Record(fields.iter().map(|(label, value)| (label.to_string(), value.info().ty().clone())).collect(), None);
+    let ty =
+        Ty::Record(fields.iter().map(|(label, value)| (label.to_string(), value.info().ty().clone())).collect(), None);
     let info = rt::type_info(&ty);
-    let parts: Vec<(String, Vec<u64>)> = fields.into_iter().map(|(label, value)| (label.to_string(), value.into_words())).collect();
+    let parts: Vec<(String, Vec<u64>)> =
+        fields.into_iter().map(|(label, value)| (label.to_string(), value.into_words())).collect();
     let words = rt::build::record(info, parts.iter().map(|(label, words)| (label.as_str(), words.clone())).collect());
     Owned::new(words, info)
 }

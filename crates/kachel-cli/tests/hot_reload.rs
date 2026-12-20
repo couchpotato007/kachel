@@ -52,7 +52,8 @@ end
 
 /// The construct of `tests/golden/run/jit_fallback_let_captured`: a polymorphic local that a lambda captures. The JIT
 /// refuses it with W0011, so a program that has it runs on the interpreter (ADR 0059, point 2).
-const REFUSED: &str = "fn refused(): int\n  let pair_id = fn(x) x end\n  let twice = fn() pair_id(1) end\n  twice()\nend\n\n";
+const REFUSED: &str =
+    "fn refused(): int\n  let pair_id = fn(x) x end\n  let twice = fn() pair_id(1) end\n  twice()\nend\n\n";
 
 /// `main` calls `refused`, so the JIT refuses the program.
 const CALL_REFUSED: &str = "  let n = refused()\n";
@@ -114,11 +115,7 @@ impl Shell {
             .stderr(fs::File::create(dir.join("shell.err")).expect("the stderr file"))
             .spawn()
             .expect("the shell starts");
-        let mut shell = Shell {
-            child,
-            socket,
-            dir: dir.to_path_buf(),
-        };
+        let mut shell = Shell { child, socket, dir: dir.to_path_buf() };
         let deadline = Instant::now() + Duration::from_secs(30);
         while rpc(&shell.socket, "tree", json!({})).is_err() {
             if let Ok(Some(status)) = shell.child.try_wait() {
@@ -462,7 +459,11 @@ fn virtual_time_goes_on_across_a_reload(backend: &str) {
     // A comment is an edit: the program is reloaded, and the reload waits 100 ms of fake time.
     shell.reload_after(&format!("{}-- an edit\n", seconds_bar()));
     assert_eq!(shell.status()["generation"], 2, "the reload ran");
-    assert_eq!(shell.texts(), vec!["03".to_string()], "the clock of the new generation starts where the old one stopped");
+    assert_eq!(
+        shell.texts(),
+        vec!["03".to_string()],
+        "the clock of the new generation starts where the old one stopped"
+    );
 
     shell.call("time.advance", json!({"ms": 900}));
     assert_eq!(shell.texts(), vec!["04".to_string()], "the clock goes on after the reload");

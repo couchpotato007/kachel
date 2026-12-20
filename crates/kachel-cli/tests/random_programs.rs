@@ -52,7 +52,8 @@ fn write_program(seed: u64, source: &str) -> PathBuf {
 fn check(path: &std::path::Path) -> Result<(), String> {
     let out = common::kachel().args(["check", "--json"]).arg(path).output().expect("kachel runs");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let json: serde_json::Value = serde_json::from_str(&stdout).map_err(|e| format!("check output is not JSON: {e}: {stdout}"))?;
+    let json: serde_json::Value =
+        serde_json::from_str(&stdout).map_err(|e| format!("check output is not JSON: {e}: {stdout}"))?;
     let diagnostics = json["diagnostics"].as_array().map(Vec::len).unwrap_or(0);
     if diagnostics == 0 {
         Ok(())
@@ -225,17 +226,9 @@ fn covers_arrays_and_maps() {
 #[test]
 fn covers_functions_closures_and_option() {
     let covered = covered();
-    for construct in [
-        "fn_def",
-        "fn_call",
-        "lambda",
-        "closure_call",
-        "option_some",
-        "option_none",
-        "match_option",
-        "try",
-        "map_get",
-    ] {
+    for construct in
+        ["fn_def", "fn_call", "lambda", "closure_call", "option_some", "option_none", "match_option", "try", "map_get"]
+    {
         assert!(covered.contains(construct), "the generator never writes `{construct}` in 200 seeds");
     }
 }
@@ -243,17 +236,9 @@ fn covers_functions_closures_and_option() {
 #[test]
 fn covers_recursion_and_loops() {
     let covered = covered();
-    for construct in [
-        "tail_recursion",
-        "mutual_recursion",
-        "while",
-        "for_range",
-        "for_array",
-        "for_map",
-        "if",
-        "break",
-        "continue",
-    ] {
+    for construct in
+        ["tail_recursion", "mutual_recursion", "while", "for_range", "for_array", "for_map", "if", "break", "continue"]
+    {
         assert!(covered.contains(construct), "the generator never writes `{construct}` in 200 seeds");
     }
 }
@@ -261,7 +246,16 @@ fn covers_recursion_and_loops() {
 #[test]
 fn covers_enums_and_match() {
     let covered = covered();
-    for construct in ["enum_def", "enum_payload", "enum_value", "match", "match_variant", "match_payload", "match_int", "match_guard"] {
+    for construct in [
+        "enum_def",
+        "enum_payload",
+        "enum_value",
+        "match",
+        "match_variant",
+        "match_payload",
+        "match_int",
+        "match_guard",
+    ] {
         assert!(covered.contains(construct), "the generator never writes `{construct}` in 200 seeds");
     }
 }

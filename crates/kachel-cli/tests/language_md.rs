@@ -17,8 +17,7 @@ struct Block {
     body: String,
 }
 
-impl Block {
-}
+impl Block {}
 
 fn blocks(text: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
@@ -35,26 +34,15 @@ fn blocks(text: &str) -> Vec<Block> {
             body.push_str(body_line);
             body.push('\n');
         }
-        blocks.push(Block {
-            line: index + 1,
-            info: info.trim().to_string(),
-            body,
-        });
+        blocks.push(Block { line: index + 1, info: info.trim().to_string(), body });
     }
     blocks
 }
 
 /// Runs `kachel ARGS FILE`, returning (exit code, stdout).
 fn kachel(args: &[&str], file: &Path) -> (i32, String) {
-    let output = common::kachel()
-        .args(args)
-        .arg(file)
-        .output()
-        .expect("kachel runs");
-    (
-        output.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-    )
+    let output = common::kachel().args(args).arg(file).output().expect("kachel runs");
+    (output.status.code().unwrap_or(-1), String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// The codes of the diagnostics in `kachel check --json` output, sorted.
@@ -94,10 +82,7 @@ fn language_md_code_blocks_hold() {
                 }
             }
             Some(mode) if mode.starts_with("error=") => {
-                let mut expected: Vec<String> = mode["error=".len()..]
-                    .split(',')
-                    .map(str::to_string)
-                    .collect();
+                let mut expected: Vec<String> = mode["error=".len()..].split(',').map(str::to_string).collect();
                 expected.sort();
                 let (_, stdout) = kachel(&["check", "--json"], &file);
                 let actual = codes_of(&stdout);
@@ -108,9 +93,7 @@ fn language_md_code_blocks_hold() {
             Some("run") => {
                 let output_block = blocks.get(i + 1).filter(|b| b.info == "output");
                 match output_block {
-                    None => failures.push(fail(
-                        "`kachel run` must be followed directly by an `output` block".into(),
-                    )),
+                    None => failures.push(fail("`kachel run` must be followed directly by an `output` block".into())),
                     Some(expected) => {
                         // The default backend is the JIT (ADR 0059); the same block on the interpreter (ADR 0048) must
                         // print the same and exit the same way.

@@ -49,11 +49,7 @@ fn environment_only_codes_are_explained_and_emitted_where_named() {
 #[test]
 fn registry_check_reports_codes_without_explain_or_golden_test() {
     let fake = [
-        CodeInfo {
-            code: "E9001",
-            title: "fake without explain",
-            explain: "",
-        },
+        CodeInfo { code: "E9001", title: "fake without explain", explain: "" },
         CodeInfo {
             code: "E9002",
             title: "fake without golden test",

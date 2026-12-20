@@ -12,7 +12,7 @@ use kachel_render::{font_system, FontSystem, Painter, Pixmap};
 use serde_json::{json, Value as Json};
 
 use crate::inspect::Inspector;
-use crate::reload::{Carry, CarriedSurface, Check, Reload, QUIET_MS};
+use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
 use crate::{layout, paint, scene, Node, Tree};
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
@@ -296,12 +296,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 if let Json::Object(map) = &mut scene {
                     map.insert("frames".into(), json!(open.frames));
                 }
-                Some(SurfaceView {
-                    output: &open.desc.output,
-                    frames: open.frames,
-                    scene,
-                    frame,
-                })
+                Some(SurfaceView { output: &open.desc.output, frames: open.frames, scene, frame })
             })
             .collect()
     }
@@ -350,10 +345,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         };
         // A surface of the last generation on the same output and anchor is reused (ADR 0034): it is shown on the same
         // backend surface, and its frames go on counting.
-        let reused = self
-            .carried
-            .iter()
-            .position(|c| c.desc.output == desc.output && c.desc.anchor == desc.anchor);
+        let reused = self.carried.iter().position(|c| c.desc.output == desc.output && c.desc.anchor == desc.anchor);
         let (id, frames) = match reused {
             Some(at) => {
                 let kept = self.carried.remove(at);
@@ -370,14 +362,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             },
         };
         let scope = self.tree.add_surface(&request.root);
-        self.open.push(Open {
-            request: request.id,
-            scope,
-            id,
-            desc,
-            frames,
-            last: None,
-        });
+        self.open.push(Open { request: request.id, scope, id, desc, frames, last: None });
         if let Some((path, hold_clock)) = self.inspect_path.take() {
             match Inspector::open(path.clone(), self.tree.runtime(), hold_clock) {
                 Ok(inspector) => self.inspector = Some(inspector),

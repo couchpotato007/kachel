@@ -7,9 +7,7 @@ pub use paint::{line_height, text_size, Painter};
 
 pub use cosmic_text::FontSystem;
 
-use cosmic_text::{
-    Attrs, Buffer, CacheKeyFlags, Color, Family, Metrics, Shaping, SwashCache, Wrap,
-};
+use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Color, Family, Metrics, Shaping, SwashCache, Wrap};
 use taffy::prelude::*;
 pub use tiny_skia::Pixmap;
 use tiny_skia::{Color as SkColor, Paint, Rect, Transform};
@@ -51,29 +49,15 @@ pub struct TextBox {
 /// The text node fills the box: a leaf without a size would have zero width and wrap every glyph.
 pub fn render_text_box(fs: &mut FontSystem, text: &str) -> TextBox {
     let mut tree: TaffyTree<()> = TaffyTree::new();
-    let padding = taffy::Rect {
-        left: length(PADDING),
-        right: length(PADDING),
-        top: length(PADDING),
-        bottom: length(PADDING),
-    };
+    let padding =
+        taffy::Rect { left: length(PADDING), right: length(PADDING), top: length(PADDING), bottom: length(PADDING) };
     let text_node = tree
-        .new_leaf(Style {
-            padding,
-            size: Size {
-                width: percent(1.0),
-                height: percent(1.0),
-            },
-            ..Default::default()
-        })
+        .new_leaf(Style { padding, size: Size { width: percent(1.0), height: percent(1.0) }, ..Default::default() })
         .expect("taffy leaf");
     let root = tree
         .new_with_children(
             Style {
-                size: Size {
-                    width: length(BOX_WIDTH as f32),
-                    height: length(BOX_HEIGHT as f32),
-                },
+                size: Size { width: length(BOX_WIDTH as f32), height: length(BOX_HEIGHT as f32) },
                 ..Default::default()
             },
             &[text_node],
@@ -81,28 +65,21 @@ pub fn render_text_box(fs: &mut FontSystem, text: &str) -> TextBox {
         .expect("taffy root");
     tree.compute_layout(
         root,
-        Size {
-            width: AvailableSpace::Definite(BOX_WIDTH as f32),
-            height: AvailableSpace::Definite(BOX_HEIGHT as f32),
-        },
+        Size { width: AvailableSpace::Definite(BOX_WIDTH as f32), height: AvailableSpace::Definite(BOX_HEIGHT as f32) },
     )
     .expect("taffy layout");
     let text_layout = tree.layout(text_node).expect("taffy text layout");
     let origin_x = text_layout.location.x + text_layout.padding.left;
     let origin_y = text_layout.location.y + text_layout.padding.top;
-    let content_width =
-        text_layout.size.width - text_layout.padding.left - text_layout.padding.right;
-    let content_height =
-        text_layout.size.height - text_layout.padding.top - text_layout.padding.bottom;
+    let content_width = text_layout.size.width - text_layout.padding.left - text_layout.padding.right;
+    let content_height = text_layout.size.height - text_layout.padding.top - text_layout.padding.bottom;
 
     let mut cache = SwashCache::new();
     let mut buffer = Buffer::new(fs, Metrics::new(FONT_SIZE, LINE_HEIGHT));
     let mut buffer = buffer.borrow_with(fs);
     buffer.set_size(Some(content_width), Some(content_height));
     buffer.set_wrap(Wrap::None);
-    let attrs = Attrs::new()
-        .family(Family::Name(FONT_FAMILY))
-        .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
+    let attrs = Attrs::new().family(Family::Name(FONT_FAMILY)).cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
     buffer.set_text(text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(false);
     let line_count = buffer.layout_runs().count();
@@ -112,9 +89,7 @@ pub fn render_text_box(fs: &mut FontSystem, text: &str) -> TextBox {
     buffer.draw(&mut cache, Color::rgb(0, 0, 0), |x, y, w, h, color| {
         let mut paint = Paint::default();
         paint.set_color_rgba8(color.r(), color.g(), color.b(), color.a());
-        if let Some(rect) =
-            Rect::from_xywh(origin_x + x as f32, origin_y + y as f32, w as f32, h as f32)
-        {
+        if let Some(rect) = Rect::from_xywh(origin_x + x as f32, origin_y + y as f32, w as f32, h as f32) {
             pixmap.fill_rect(rect, &paint, Transform::identity(), None);
         }
     });

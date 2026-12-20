@@ -94,12 +94,7 @@ fn read_source(path: &Path) -> Result<String, String> {
 
 /// Joins display path pieces with `/`, skipping empty pieces.
 fn join_display(parts: &[&str]) -> String {
-    parts
-        .iter()
-        .filter(|p| !p.is_empty())
-        .map(|p| p.trim_end_matches('/'))
-        .collect::<Vec<_>>()
-        .join("/")
+    parts.iter().filter(|p| !p.is_empty()).map(|p| p.trim_end_matches('/')).collect::<Vec<_>>().join("/")
 }
 
 /// The `.kl` files directly in `dir`, sorted by name, with their text.
@@ -138,13 +133,7 @@ fn normal_path(path: &str) -> String {
 impl Loader {
     /// Adds a package for the directory `dir` (which has `.kl` files) unless it is already there.
     /// Returns its index, or `None` if the directory has no `.kl` files.
-    fn add_dir(
-        &mut self,
-        dir: &Path,
-        name: &str,
-        root_dir: &Path,
-        root_display: &str,
-    ) -> io::Result<Option<usize>> {
+    fn add_dir(&mut self, dir: &Path, name: &str, root_dir: &Path, root_display: &str) -> io::Result<Option<usize>> {
         let canonical = fs::canonicalize(dir)?;
         let key = canonical.to_string_lossy().into_owned();
         if let Some(&i) = self.by_key.get(&key) {
@@ -162,11 +151,7 @@ impl Loader {
         for (n, text) in texts {
             let display = join_display(&[&display_dir, &n]);
             match text {
-                Ok(text) => files.push(SourceFile {
-                    display,
-                    path: dir.join(&n),
-                    text,
-                }),
+                Ok(text) => files.push(SourceFile { display, path: dir.join(&n), text }),
                 Err(reason) => unreadable.push(unreadable_diag(&display, &reason)),
             }
         }
@@ -201,11 +186,7 @@ impl Loader {
             std: false,
             root_dir,
             root_display,
-            files: vec![SourceFile {
-                display: display.to_string(),
-                path: path.to_path_buf(),
-                text,
-            }],
+            files: vec![SourceFile { display: display.to_string(), path: path.to_path_buf(), text }],
             asts: Vec::new(),
             node_count: 0,
             syntax: Vec::new(),
@@ -289,11 +270,7 @@ impl Loader {
 /// Loads the packages of the arguments and of everything they import, parses their files, and
 /// records the import edges. Syntax errors are kept in `Package::syntax`; checking is not done here.
 pub fn load(args: &[Arg], std_roots: &[&str]) -> io::Result<Loaded> {
-    let mut loader = Loader {
-        packages: Vec::new(),
-        by_key: HashMap::new(),
-        unreadable: Vec::new(),
-    };
+    let mut loader = Loader { packages: Vec::new(), by_key: HashMap::new(), unreadable: Vec::new() };
     // The prelude comes first, so that it is checked before every package that uses it (SPEC 8).
     loader.add_std(kachel_std::PRELUDE_PATH);
     let mut roots = Vec::new();
@@ -303,22 +280,20 @@ pub fn load(args: &[Arg], std_roots: &[&str]) -> io::Result<Loaded> {
     for arg in args {
         if arg.path.is_dir() {
             let display = arg.display.trim_end_matches('/').to_string();
-            let root = loader
-                .add_dir(&arg.path, "", &arg.path, &display)?
-                .unwrap_or_else(|| {
-                    // A directory without `.kl` files is still a (empty) root.
-                    loader.push(Package {
-                        name: String::new(),
-                        std: false,
-                        root_dir: arg.path.clone(),
-                        root_display: display.clone(),
-                        files: Vec::new(),
-                        asts: Vec::new(),
-                        node_count: 0,
-                        syntax: Vec::new(),
-                        edges: Vec::new(),
-                    })
-                });
+            let root = loader.add_dir(&arg.path, "", &arg.path, &display)?.unwrap_or_else(|| {
+                // A directory without `.kl` files is still a (empty) root.
+                loader.push(Package {
+                    name: String::new(),
+                    std: false,
+                    root_dir: arg.path.clone(),
+                    root_display: display.clone(),
+                    files: Vec::new(),
+                    asts: Vec::new(),
+                    node_count: 0,
+                    syntax: Vec::new(),
+                    edges: Vec::new(),
+                })
+            });
             roots.push(root);
             // Every directory below the root with `.kl` files is a package too.
             walk(&mut loader, &arg.path, "", &arg.path, &display)?;
@@ -348,37 +323,17 @@ pub fn load(args: &[Arg], std_roots: &[&str]) -> io::Result<Loaded> {
             .asts
             .iter()
             .enumerate()
-            .flat_map(|(f, ast)| {
-                ast.imports
-                    .iter()
-                    .enumerate()
-                    .map(move |(d, imp)| (f, d, imp.path.clone()))
-            })
+            .flat_map(|(f, ast)| ast.imports.iter().enumerate().map(move |(d, imp)| (f, d, imp.path.clone())))
             .collect();
         for (file, decl, path) in import_list {
             let target = loader.resolve(next, &path)?;
             let unknown = target.is_none();
-            let dir_display = if unknown {
-                loader.import_display(next, &path)
-            } else {
-                String::new()
-            };
-            loader.packages[next].edges.push(Edge {
-                file,
-                decl,
-                target,
-                unknown,
-                cyclic: false,
-                dir_display,
-            });
+            let dir_display = if unknown { loader.import_display(next, &path) } else { String::new() };
+            loader.packages[next].edges.push(Edge { file, decl, target, unknown, cyclic: false, dir_display });
         }
         next += 1;
     }
-    Ok(Loaded {
-        packages: loader.packages,
-        roots,
-        unreadable: loader.unreadable,
-    })
+    Ok(Loaded { packages: loader.packages, roots, unreadable: loader.unreadable })
 }
 
 /// The top-level names a package's Kachel files declare.
@@ -458,11 +413,7 @@ mod tests {
     use super::*;
 
     fn loader_with_std_package() -> Loader {
-        let mut loader = Loader {
-            packages: Vec::new(),
-            by_key: HashMap::new(),
-            unreadable: Vec::new(),
-        };
+        let mut loader = Loader { packages: Vec::new(), by_key: HashMap::new(), unreadable: Vec::new() };
         loader.push(Package {
             name: "std/math".into(),
             std: true,

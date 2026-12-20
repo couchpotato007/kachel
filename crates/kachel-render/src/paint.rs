@@ -21,9 +21,7 @@ pub fn text_size(fs: &mut FontSystem, text: &str, size: f32) -> (f32, f32) {
     let mut buffer = buffer.borrow_with(fs);
     buffer.set_size(None, None);
     buffer.set_wrap(Wrap::None);
-    let attrs = Attrs::new()
-        .family(Family::Name(FONT_FAMILY))
-        .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
+    let attrs = Attrs::new().family(Family::Name(FONT_FAMILY)).cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
     buffer.set_text(text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(false);
     let width = buffer.layout_runs().map(|run| run.line_w).fold(0.0_f32, f32::max);
@@ -47,29 +45,19 @@ impl<'a> Painter<'a> {
         let mut pixmap = Pixmap::new(w, h)?;
         let [r, g, b, a] = background;
         pixmap.fill(SkColor::from_rgba8(r, g, b, a));
-        Some(Painter {
-            fs,
-            cache: SwashCache::new(),
-            pixmap,
-            scale,
-        })
+        Some(Painter { fs, cache: SwashCache::new(), pixmap, scale })
     }
-
 
     /// Draws one line of `text` with its top left corner at (`x`, `y`), in logical pixels, in `color` (straight RGBA).
     pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, color: [u8; 4]) {
         let size = size.max(MIN_TEXT_SIZE);
         let scale = self.scale;
-        let Painter {
-            fs, cache, pixmap, ..
-        } = self;
+        let Painter { fs, cache, pixmap, .. } = self;
         let mut buffer = Buffer::new(fs, Metrics::new(size * scale, line_height(size) * scale));
         let mut buffer = buffer.borrow_with(fs);
         buffer.set_size(None, None);
         buffer.set_wrap(Wrap::None);
-        let attrs = Attrs::new()
-            .family(Family::Name(FONT_FAMILY))
-            .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
+        let attrs = Attrs::new().family(Family::Name(FONT_FAMILY)).cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(false);
         let [r, g, b, a] = color;
@@ -113,8 +101,7 @@ impl<'a> Painter<'a> {
         let mut paint = Paint::default();
         paint.set_color_rgba8(r, g, b, a);
         paint.anti_alias = true;
-        self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        self.pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
     }
 
     /// The painted pixmap (premultiplied RGBA8).

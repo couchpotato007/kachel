@@ -26,27 +26,16 @@ fn spike_png_matches_golden() {
 
 #[test]
 fn render_is_deterministic() {
-    assert_eq!(
-        render_spike_png().expect("first"),
-        render_spike_png().expect("second")
-    );
+    assert_eq!(render_spike_png().expect("first"), render_spike_png().expect("second"));
 }
 
 #[test]
 fn font_database_holds_only_the_bundled_face() {
     let mut fs = font_system();
     let faces: Vec<_> = fs.db_mut().faces().collect();
-    assert_eq!(
-        faces.len(),
-        1,
-        "expected exactly the bundled face, found {}",
-        faces.len()
-    );
+    assert_eq!(faces.len(), 1, "expected exactly the bundled face, found {}", faces.len());
     assert!(
-        faces[0]
-            .families
-            .iter()
-            .any(|(name, _)| name == FONT_FAMILY),
+        faces[0].families.iter().any(|(name, _)| name == FONT_FAMILY),
         "bundled face is not {FONT_FAMILY}: {:?}",
         faces[0].families
     );
@@ -74,12 +63,6 @@ fn text_is_laid_out_on_one_line() {
     assert!(max_x > min_x, "no ink rendered");
     let ink_width = max_x - min_x;
     let ink_height = max_y - min_y;
-    assert!(
-        ink_width > 60,
-        "ink is {ink_width}px wide; the text is clipped or wrapped"
-    );
-    assert!(
-        ink_height <= 22,
-        "ink is {ink_height}px tall; the text spans several lines"
-    );
+    assert!(ink_width > 60, "ink is {ink_width}px wide; the text is clipped or wrapped");
+    assert!(ink_height <= 22, "ink is {ink_height}px tall; the text spans several lines");
 }

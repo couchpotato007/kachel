@@ -12,11 +12,7 @@ use std::process::Output;
 const RUN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/run");
 
 fn kachel(dir: &Path, args: &[&str]) -> Output {
-    common::kachel()
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("kachel runs")
+    common::kachel().args(args).current_dir(dir).output().expect("kachel runs")
 }
 
 fn exit_code(output: &Output) -> i32 {
@@ -90,14 +86,9 @@ fn annotate_and_check(work: &Path, target: &str, problems: &mut Vec<String>) -> 
     }
 
     let dry = kachel(work, &["annotate", "--dry-run", "--json", target]);
-    let functions = serde_json::from_slice::<serde_json::Value>(&dry.stdout)
-        .ok()
-        .and_then(|v| v["functions"].as_u64());
+    let functions = serde_json::from_slice::<serde_json::Value>(&dry.stdout).ok().and_then(|v| v["functions"].as_u64());
     if functions != Some(0) {
-        problems.push(format!(
-            "annotate --dry-run --json after annotating reports {:?} functions",
-            functions
-        ));
+        problems.push(format!("annotate --dry-run --json after annotating reports {:?} functions", functions));
     }
     true
 }
@@ -144,12 +135,7 @@ fn annotated_run_cases_check_and_run_the_same() {
             failures.push(format!("case {name}:\n  {}", problems.join("\n  ")));
         }
     }
-    assert!(
-        failures.is_empty(),
-        "{} annotate round trip(s) failed:\n\n{}",
-        failures.len(),
-        failures.join("\n\n")
-    );
+    assert!(failures.is_empty(), "{} annotate round trip(s) failed:\n\n{}", failures.len(), failures.join("\n\n"));
 }
 
 /// `--dry-run` changes no file: the copy's bytes are the same afterwards.
@@ -242,10 +228,5 @@ fn component_cases_check_after_annotate() {
             failures.push(format!("case {name}:\n  {}", problems.join("\n  ")));
         }
     }
-    assert!(
-        failures.is_empty(),
-        "{} component case(s) failed:\n\n{}",
-        failures.len(),
-        failures.join("\n\n")
-    );
+    assert!(failures.is_empty(), "{} component case(s) failed:\n\n{}", failures.len(), failures.join("\n\n"));
 }

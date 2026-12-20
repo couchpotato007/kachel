@@ -17,11 +17,7 @@ fn run_on(backend: &str, name: &str, program: &str) -> String {
         .current_dir(&dir)
         .output()
         .expect("kachel runs");
-    assert!(
-        output.status.success(),
-        "{name} on {backend} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{name} on {backend} failed: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 

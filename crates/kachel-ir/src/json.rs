@@ -65,9 +65,7 @@ pub fn decode_props(program: &Program, component: &Component, text: &str) -> Res
             .map(|(_, shape)| shape)
             .expect("the schema has every prop of the component");
         let value = match object.get(&*prop.name) {
-            Some(x) => {
-                Some(decoder.value(shape, x, &format!("$.{}", prop.name))?)
-            }
+            Some(x) => Some(decoder.value(shape, x, &format!("$.{}", prop.name))?),
             None if prop.default.is_some() => None,
             None => return Err(format!("$: missing field {}", prop.name)),
         };
@@ -102,15 +100,9 @@ pub(crate) fn prelude_variant(program: &Program, enum_name: &str, variant: &str)
 
 /// `prelude_variant` over the enum table of a program (the JIT's `MonoProgram` has the same table).
 fn prelude_variant_in(enums: &[EnumDef], enum_name: &str, variant: &str) -> (usize, usize) {
-    let id = enums
-        .iter()
-        .position(|d| d.prelude && d.name == enum_name)
-        .expect("the prelude declares Option and Result");
-    let tag = enums[id]
-        .variants
-        .iter()
-        .position(|(name, _)| name == variant)
-        .expect("the prelude variant exists");
+    let id =
+        enums.iter().position(|d| d.prelude && d.name == enum_name).expect("the prelude declares Option and Result");
+    let tag = enums[id].variants.iter().position(|(name, _)| name == variant).expect("the prelude variant exists");
     (id, tag)
 }
 
@@ -130,10 +122,7 @@ impl DecodeEnums {
         let (_, none) = prelude_variant_in(enums, "Option", "None");
         let (result_index, ok) = prelude_variant_in(enums, "Result", "Ok");
         let (_, err) = prelude_variant_in(enums, "Result", "Err");
-        DecodeEnums {
-            option: (enums[option_index].id, some, none),
-            result: (enums[result_index].id, ok, err),
-        }
+        DecodeEnums { option: (enums[option_index].id, some, none), result: (enums[result_index].id, ok, err) }
     }
 }
 
@@ -147,7 +136,6 @@ fn invalid_json(e: serde_json::Error) -> String {
     let reason = full.rsplit_once(" at line").map_or(full.as_str(), |(reason, _)| reason);
     format!("$: invalid JSON at line {} column {}: {reason}", e.line(), e.column())
 }
-
 
 /// A part of a value: its type and its pointer mask.
 fn part_of(ty: &Ty) -> Part {
@@ -169,11 +157,7 @@ type Decoded = Result<Owned, String>;
 
 impl<'a> Decoder<'a> {
     fn new(enums: &DecodeEnums, schema: &'a JsonSchema) -> Self {
-        Decoder {
-            schema,
-            option: enums.option,
-            result: enums.result,
-        }
+        Decoder { schema, option: enums.option, result: enums.result }
     }
 
     /// The type of a shape. A generic enum has no arguments here: its layout depends on its id only.
@@ -274,7 +258,8 @@ impl<'a> Decoder<'a> {
                     let v = self.value(item, x, &format!("{path}.{k}"))?;
                     pairs.push((Owned::new(vec![str_new(k)], type_info(&Ty::Str)), v));
                 }
-                let entries: Vec<MapEntry> = pairs.into_iter().map(|(key, v)| (key.into_words(), v.into_words())).collect();
+                let entries: Vec<MapEntry> =
+                    pairs.into_iter().map(|(key, v)| (key.into_words(), v.into_words())).collect();
                 Ok(vec![map_new(part_of(&Ty::Str), part_of(&self.ty_of(item)), entries)])
             }
             JsonShape::Record(fields) => {
@@ -296,7 +281,8 @@ impl<'a> Decoder<'a> {
                     };
                     labelled.push((label.as_str(), value));
                 }
-                let labelled: Vec<(&str, Vec<u64>)> = labelled.into_iter().map(|(label, v)| (label, v.into_words())).collect();
+                let labelled: Vec<(&str, Vec<u64>)> =
+                    labelled.into_iter().map(|(label, v)| (label, v.into_words())).collect();
                 Ok(record(type_info(ty), labelled))
             }
             JsonShape::Option(inner) => match json {

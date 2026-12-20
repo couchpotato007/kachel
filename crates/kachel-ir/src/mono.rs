@@ -8,11 +8,13 @@
 //! interpreter does, `kachel_rt::subst`). A lambda is an instance of its creating instance's substitution. A variable
 //! that no match binds is `unit`, as in the interpreter.
 
-use crate::{Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, Native, Program, Stmt, StrPart, Ty};
-use std::rc::Rc;
+use crate::{
+    Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, Native, Program, Stmt, StrPart, Ty,
+};
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 /// The deepest nesting of a type argument. A polymorphic recursion whose types grow at each call would make infinitely
 /// many instances; past this depth the program is refused instead (`Refused`).
@@ -115,7 +117,8 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         renames: HashMap::new(),
         next_slot: 0,
     };
-    let root = |mono: &mut Mono, function: FnId| mono.instance(function, &Subst::new(), program.functions[function].body.span);
+    let root =
+        |mono: &mut Mono, function: FnId| mono.instance(function, &Subst::new(), program.functions[function].body.span);
     let inits = program
         .inits
         .iter()
@@ -188,7 +191,8 @@ fn dynamic_functions(program: &Program) -> (BTreeSet<FnId>, Option<Refused>) {
             }
         }
     }
-    let mut dynamic: BTreeSet<FnId> = (0..program.functions.len()).filter(|f| growing.contains(&component[*f])).collect();
+    let mut dynamic: BTreeSet<FnId> =
+        (0..program.functions.len()).filter(|f| growing.contains(&component[*f])).collect();
     // A lambda is not called by its creator, so it is in no component: it is dynamic with its creator (the lambdas of a
     // dynamic function, transitively).
     let mut stack: Vec<FnId> = dynamic.iter().copied().collect();
@@ -366,12 +370,7 @@ impl<'p> Mono<'p> {
             format!("{}[{}]", func.name, args.join(", "))
         };
         let id = self.instances.len();
-        self.instances.push(Instance {
-            function,
-            name,
-            type_args: type_args.clone(),
-            func: func.clone(),
-        });
+        self.instances.push(Instance { function, name, type_args: type_args.clone(), func: func.clone() });
         self.substs.push(subst);
         self.keys.insert((function, type_args), id);
         self.queue.push(id);
@@ -431,19 +430,13 @@ impl<'p> Mono<'p> {
             match (st, split) {
                 (Stmt::Let { value, .. }, Some(copies)) => {
                     for (copy_slot, copy_s) in copies {
-                        out.push(Stmt::Let {
-                            slot: copy_slot,
-                            value: self.rewrite(value, &copy_s),
-                        });
+                        out.push(Stmt::Let { slot: copy_slot, value: self.rewrite(value, &copy_s) });
                     }
                 }
                 _ => out.push(self.stmt(st, s)),
             }
         }
-        ExprKind::Block {
-            stmts: out,
-            tail: tail.map(|t| self.boxed(t, s)),
-        }
+        ExprKind::Block { stmts: out, tail: tail.map(|t| self.boxed(t, s)) }
     }
 
     /// Splits the `let` of `slot` (value `value`, read by `rest` and `tail`) into one copy per concrete type the local is
@@ -451,7 +444,14 @@ impl<'p> Mono<'p> {
     /// the value under a substitution that binds those variables to the use's type. A copy gets a slot of its own, except
     /// for a single copy, which keeps the slot. The reads of `slot` are renamed to the copy of their type (`renames`).
     /// Returns the copies (slot, substitution), or `None` when the `let` is not split.
-    fn split_let(&mut self, slot: usize, value: &Expr, rest: &[Stmt], tail: Option<&Expr>, s: &Subst) -> Option<Vec<(usize, Subst)>> {
+    fn split_let(
+        &mut self,
+        slot: usize,
+        value: &Expr,
+        rest: &[Stmt],
+        tail: Option<&Expr>,
+        s: &Subst,
+    ) -> Option<Vec<(usize, Subst)>> {
         if !pure_value(value) {
             return None;
         }
@@ -490,11 +490,8 @@ impl<'p> Mono<'p> {
             copy.extend(bound);
             copies.push(copy);
         }
-        let slots: Vec<usize> = if copies.len() == 1 {
-            vec![slot]
-        } else {
-            copies.iter().map(|_| self.fresh_slot()).collect()
-        };
+        let slots: Vec<usize> =
+            if copies.len() == 1 { vec![slot] } else { copies.iter().map(|_| self.fresh_slot()).collect() };
         self.renames.insert(slot, uses.into_iter().zip(slots.iter().copied()).collect());
         Some(slots.into_iter().zip(copies).collect())
     }
@@ -515,12 +512,7 @@ impl<'p> Mono<'p> {
     /// Records a refusal (the first one is kept, see `Refused`).
     fn refuse(&mut self, kind: RefusalKind, function: String, span: Span) {
         if self.refused.is_none() {
-            self.refused = Some(Refused {
-                kind,
-                function,
-                file: self.file.clone(),
-                span,
-            });
+            self.refused = Some(Refused { kind, function, file: self.file.clone(), span });
         }
     }
 
@@ -536,14 +528,18 @@ impl<'p> Mono<'p> {
                 self.refuse(RefusalKind::DynamicUse, self.program.functions[*function].name.clone(), e.span);
                 ExprKind::Unit
             }
-            ExprKind::Function(function) => ExprKind::Instance(self.instance(*function, &self.item_match(*function, &ty), e.span)),
-            ExprKind::Lambda { func, captures } => ExprKind::LambdaInstance {
-                instance: self.instance(*func, s, e.span),
-                captures: captures.clone(),
-            },
+            ExprKind::Function(function) => {
+                ExprKind::Instance(self.instance(*function, &self.item_match(*function, &ty), e.span))
+            }
+            ExprKind::Lambda { func, captures } => {
+                ExprKind::LambdaInstance { instance: self.instance(*func, s, e.span), captures: captures.clone() }
+            }
             // A call of a dynamic function runs on the interpreter with the substitution the call makes (ADR 0050).
-            ExprKind::Call { callee, args, tail } if matches!(&callee.kind, ExprKind::Function(f) if self.dynamic.contains(f)) => {
-                let ExprKind::Function(function) = &callee.kind else { unreachable!("the guard names a function item") };
+            ExprKind::Call { callee, args, tail } if matches!(&callee.kind, ExprKind::Function(f) if self.dynamic.contains(f)) =>
+            {
+                let ExprKind::Function(function) = &callee.kind else {
+                    unreachable!("the guard names a function item")
+                };
                 let callee_ty = subst::close(&callee.ty, s);
                 let subst = self.closed_subst(*function, &self.item_match(*function, &callee_ty));
                 let args = args.iter().map(|a| self.rewrite(a, s)).collect();
@@ -554,7 +550,11 @@ impl<'p> Mono<'p> {
                     ExprKind::Function(function) => {
                         let callee_ty = subst::close(&callee.ty, s);
                         Expr {
-                            kind: ExprKind::Instance(self.instance(*function, &self.item_match(*function, &callee_ty), callee.span)),
+                            kind: ExprKind::Instance(self.instance(
+                                *function,
+                                &self.item_match(*function, &callee_ty),
+                                callee.span,
+                            )),
                             ty: callee_ty,
                             span: callee.span,
                         }
@@ -562,25 +562,14 @@ impl<'p> Mono<'p> {
                     _ => self.rewrite(callee, s),
                 };
                 let args = args.iter().map(|a| self.rewrite(a, s)).collect();
-                ExprKind::Call {
-                    callee: Box::new(callee),
-                    args,
-                    tail: *tail,
-                }
+                ExprKind::Call { callee: Box::new(callee), args, tail: *tail }
             }
-            ExprKind::Element {
-                kind: ElementKind::Component(function),
-                props,
-                children,
-            } => {
+            ExprKind::Element { kind: ElementKind::Component(function), props, children } => {
                 // A component use is a call: its props select the instance (70-D).
                 let props = self.fields(props, s);
                 let instance = self.component_instance(*function, &props, e.span);
                 ExprKind::Element {
-                    kind: ElementKind::ComponentInstance {
-                        function: *function,
-                        instance,
-                    },
+                    kind: ElementKind::ComponentInstance { function: *function, instance },
                     props,
                     children: children.iter().map(|c| self.child(c, s)).collect(),
                 }
@@ -608,7 +597,8 @@ impl<'p> Mono<'p> {
         let site = Ty::Record(props.iter().map(|(label, x)| (label.to_string(), prop_value_ty(&x.ty))).collect(), None);
         let mut s = Subst::new();
         let matched = subst::matches(&pattern, &site, &mut s);
-        debug_assert!(matched, "the props of a use of `{}` match its props (sema)", component.name);        self.instance(function, &s, at)
+        debug_assert!(matched, "the props of a use of `{}` match its props (sema)", component.name);
+        self.instance(function, &s, at)
     }
 
     /// `kind` with its child expressions rewritten. Every kind that holds no function or lambda is copied as it is.
@@ -651,62 +641,28 @@ impl<'p> Mono<'p> {
             }
             K::Tuple(items) => K::Tuple(self.all(items, s)),
             K::Array(items) => K::Array(self.all(items, s)),
-            K::Index { base, index } => K::Index {
-                base: self.boxed(base, s),
-                index: self.boxed(index, s),
-            },
-            K::For { pat, iter, body } => K::For {
-                pat: pat.clone(),
-                iter: self.boxed(iter, s),
-                body: self.boxed(body, s),
-            },
+            K::Index { base, index } => K::Index { base: self.boxed(base, s), index: self.boxed(index, s) },
+            K::For { pat, iter, body } => {
+                K::For { pat: pat.clone(), iter: self.boxed(iter, s), body: self.boxed(body, s) }
+            }
             K::Record(fields) => K::Record(self.fields(fields, s)),
-            K::RecordUpdate { base, fields } => K::RecordUpdate {
-                base: self.boxed(base, s),
-                fields: self.fields(fields, s),
-            },
-            K::Field { base, label } => K::Field {
-                base: self.boxed(base, s),
-                label: label.clone(),
-            },
-            K::TupleItem { base, index } => K::TupleItem {
-                base: self.boxed(base, s),
-                index: *index,
-            },
+            K::RecordUpdate { base, fields } => {
+                K::RecordUpdate { base: self.boxed(base, s), fields: self.fields(fields, s) }
+            }
+            K::Field { base, label } => K::Field { base: self.boxed(base, s), label: label.clone() },
+            K::TupleItem { base, index } => K::TupleItem { base: self.boxed(base, s), index: *index },
             K::Neg(x) => K::Neg(self.boxed(x, s)),
             K::Not(x) => K::Not(self.boxed(x, s)),
-            K::Binary { op, lhs, rhs } => K::Binary {
-                op: *op,
-                lhs: self.boxed(lhs, s),
-                rhs: self.boxed(rhs, s),
-            },
-            K::If { cond, then, els } => K::If {
-                cond: self.boxed(cond, s),
-                then: self.boxed(then, s),
-                els: self.boxed(els, s),
-            },
-            K::While { cond, body } => K::While {
-                cond: self.boxed(cond, s),
-                body: self.boxed(body, s),
-            },
+            K::Binary { op, lhs, rhs } => K::Binary { op: *op, lhs: self.boxed(lhs, s), rhs: self.boxed(rhs, s) },
+            K::If { cond, then, els } => {
+                K::If { cond: self.boxed(cond, s), then: self.boxed(then, s), els: self.boxed(els, s) }
+            }
+            K::While { cond, body } => K::While { cond: self.boxed(cond, s), body: self.boxed(body, s) },
             K::Block { stmts, tail } => self.block(stmts, tail.as_deref(), s),
-            K::Variant { enum_id, tag, args } => K::Variant {
-                enum_id: *enum_id,
-                tag: *tag,
-                args: self.all(args, s),
-            },
-            K::Try { operand, ok_tag } => K::Try {
-                operand: self.boxed(operand, s),
-                ok_tag: *ok_tag,
-            },
-            K::Assert { cond, text } => K::Assert {
-                cond: self.boxed(cond, s),
-                text: text.clone(),
-            },
-            K::JsonDecode { schema, arg } => K::JsonDecode {
-                schema: schema.clone(),
-                arg: self.boxed(arg, s),
-            },
+            K::Variant { enum_id, tag, args } => K::Variant { enum_id: *enum_id, tag: *tag, args: self.all(args, s) },
+            K::Try { operand, ok_tag } => K::Try { operand: self.boxed(operand, s), ok_tag: *ok_tag },
+            K::Assert { cond, text } => K::Assert { cond: self.boxed(cond, s), text: text.clone() },
+            K::JsonDecode { schema, arg } => K::JsonDecode { schema: schema.clone(), arg: self.boxed(arg, s) },
             K::Match { scrutinee, arms } => K::Match {
                 scrutinee: self.boxed(scrutinee, s),
                 arms: arms
@@ -724,21 +680,10 @@ impl<'p> Mono<'p> {
                 children: children.iter().map(|c| self.child(c, s)).collect(),
             },
             K::Children(children) => K::Children(children.iter().map(|c| self.child(c, s)).collect()),
-            K::NewState {
-                value,
-                name,
-                schema,
-                ty,
-            } => K::NewState {
-                value: self.boxed(value, s),
-                name: name.clone(),
-                schema: schema.clone(),
-                ty: ty.clone(),
-            },
-            K::NewDerived { thunk, name } => K::NewDerived {
-                thunk: self.boxed(thunk, s),
-                name: name.clone(),
-            },
+            K::NewState { value, name, schema, ty } => {
+                K::NewState { value: self.boxed(value, s), name: name.clone(), schema: schema.clone(), ty: ty.clone() }
+            }
+            K::NewDerived { thunk, name } => K::NewDerived { thunk: self.boxed(thunk, s), name: name.clone() },
         }
     }
 
@@ -756,27 +701,12 @@ impl<'p> Mono<'p> {
 
     fn stmt(&mut self, st: &Stmt, s: &Subst) -> Stmt {
         match st {
-            Stmt::Let { slot, value } => Stmt::Let {
-                slot: *slot,
-                value: self.rewrite(value, s),
-            },
-            Stmt::Assign { slot, value } => Stmt::Assign {
-                slot: *slot,
-                value: self.rewrite(value, s),
-            },
-            Stmt::WriteState { slot, value, name, span } => Stmt::WriteState {
-                slot: *slot,
-                value: self.rewrite(value, s),
-                name: name.clone(),
-                span: *span,
-            },
-            Stmt::Update {
-                slot,
-                root,
-                path,
-                value,
-                span,
-            } => Stmt::Update {
+            Stmt::Let { slot, value } => Stmt::Let { slot: *slot, value: self.rewrite(value, s) },
+            Stmt::Assign { slot, value } => Stmt::Assign { slot: *slot, value: self.rewrite(value, s) },
+            Stmt::WriteState { slot, value, name, span } => {
+                Stmt::WriteState { slot: *slot, value: self.rewrite(value, s), name: name.clone(), span: *span }
+            }
+            Stmt::Update { slot, root, path, value, span } => Stmt::Update {
                 slot: *slot,
                 root: subst::close(root, s),
                 path: path.clone(),
@@ -793,16 +723,10 @@ impl<'p> Mono<'p> {
     fn child(&mut self, c: &Child, s: &Subst) -> Child {
         match c {
             Child::One(e) => Child::One(self.boxed(e, s)),
-            Child::Select { select, branches } => Child::Select {
-                select: self.boxed(select, s),
-                branches: self.all(branches, s),
-            },
-            Child::Each {
-                items,
-                key,
-                body,
-                key_span,
-            } => Child::Each {
+            Child::Select { select, branches } => {
+                Child::Select { select: self.boxed(select, s), branches: self.all(branches, s) }
+            }
+            Child::Each { items, key, body, key_span } => Child::Each {
                 items: self.boxed(items, s),
                 key: self.boxed(key, s),
                 body: self.boxed(body, s),
@@ -853,7 +777,6 @@ fn props_vars(program: &Program, function: FnId) -> BTreeSet<u32> {
     }
     out
 }
-
 
 /// The component whose function is `function`, if it is one.
 fn component_at(program: &Program, function: FnId) -> Option<&Component> {
@@ -928,7 +851,9 @@ fn pure_value(e: &Expr) -> bool {
         | ExprKind::Builtin(_)
         | ExprKind::Lambda { .. } => true,
         ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
-        ExprKind::Tuple(items) | ExprKind::Array(items) | ExprKind::Variant { args: items, .. } => items.iter().all(pure_value),
+        ExprKind::Tuple(items) | ExprKind::Array(items) | ExprKind::Variant { args: items, .. } => {
+            items.iter().all(pure_value)
+        }
         ExprKind::Record(fields) => fields.iter().all(|(_, x)| pure_value(x)),
         _ => false,
     }
@@ -966,13 +891,16 @@ pub(crate) fn children(e: &Expr) -> Vec<&Expr> {
             .collect(),
         ExprKind::Call { callee, args, .. } => std::iter::once(&**callee).chain(args).collect(),
         ExprKind::InterpCall { args, .. } => args.iter().collect(),
-        ExprKind::Native { args, .. } | ExprKind::Tuple(args) | ExprKind::Array(args) | ExprKind::Variant { args, .. } => {
-            args.iter().collect()
-        }
+        ExprKind::Native { args, .. }
+        | ExprKind::Tuple(args)
+        | ExprKind::Array(args)
+        | ExprKind::Variant { args, .. } => args.iter().collect(),
         ExprKind::Index { base, index } => vec![&**base, &**index],
         ExprKind::For { iter, body, .. } => vec![&**iter, &**body],
         ExprKind::Record(fields) => fields.iter().map(|(_, x)| x).collect(),
-        ExprKind::RecordUpdate { base, fields } => std::iter::once(&**base).chain(fields.iter().map(|(_, x)| x)).collect(),
+        ExprKind::RecordUpdate { base, fields } => {
+            std::iter::once(&**base).chain(fields.iter().map(|(_, x)| x)).collect()
+        }
         ExprKind::Field { base, .. } | ExprKind::TupleItem { base, .. } => vec![&**base],
         ExprKind::Neg(x) | ExprKind::Not(x) => vec![&**x],
         ExprKind::Binary { lhs, rhs, .. } => vec![&**lhs, &**rhs],
@@ -1008,7 +936,10 @@ pub(crate) fn children(e: &Expr) -> Vec<&Expr> {
 
 pub(crate) fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
     match s {
-        Stmt::Let { value, .. } | Stmt::Assign { value, .. } | Stmt::WriteState { value, .. } | Stmt::Update { value, .. } => {
+        Stmt::Let { value, .. }
+        | Stmt::Assign { value, .. }
+        | Stmt::WriteState { value, .. }
+        | Stmt::Update { value, .. } => {
             vec![value]
         }
         Stmt::Expr(e) | Stmt::Return(e) => vec![e],
@@ -1120,7 +1051,10 @@ fn kind_lines(kind: &ExprKind, depth: usize, out: &mut Vec<String>, note: &dyn F
             args.iter().for_each(|a| expr_lines(a, depth, out, note));
         }
         ExprKind::InterpCall { args, .. } => args.iter().for_each(|a| expr_lines(a, depth, out, note)),
-        ExprKind::Native { args, .. } | ExprKind::Tuple(args) | ExprKind::Array(args) | ExprKind::Variant { args, .. } => {
+        ExprKind::Native { args, .. }
+        | ExprKind::Tuple(args)
+        | ExprKind::Array(args)
+        | ExprKind::Variant { args, .. } => {
             args.iter().for_each(|a| expr_lines(a, depth, out, note));
         }
         ExprKind::Index { base, index } => {
@@ -1196,7 +1130,12 @@ fn kind_lines(kind: &ExprKind, depth: usize, out: &mut Vec<String>, note: &dyn F
     }
 }
 
-fn fields_lines(fields: &[(std::rc::Rc<str>, Expr)], depth: usize, out: &mut Vec<String>, note: &dyn Fn(&Expr) -> Option<String>) {
+fn fields_lines(
+    fields: &[(std::rc::Rc<str>, Expr)],
+    depth: usize,
+    out: &mut Vec<String>,
+    note: &dyn Fn(&Expr) -> Option<String>,
+) {
     for (label, x) in fields {
         line(out, depth, format!("{label} ="));
         expr_lines(x, depth + 1, out, note);
@@ -1306,7 +1245,10 @@ fn for_each_child_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
                 f(a);
             }
         }
-        ExprKind::Native { args, .. } | ExprKind::Tuple(args) | ExprKind::Array(args) | ExprKind::Variant { args, .. } => {
+        ExprKind::Native { args, .. }
+        | ExprKind::Tuple(args)
+        | ExprKind::Array(args)
+        | ExprKind::Variant { args, .. } => {
             for a in args {
                 f(a);
             }
@@ -1391,7 +1333,10 @@ fn child_mut(c: &mut Child, f: &mut dyn FnMut(&mut Expr)) {
 
 fn stmt_exprs_mut(s: &mut Stmt) -> Vec<&mut Expr> {
     match s {
-        Stmt::Let { value, .. } | Stmt::Assign { value, .. } | Stmt::WriteState { value, .. } | Stmt::Update { value, .. } => {
+        Stmt::Let { value, .. }
+        | Stmt::Assign { value, .. }
+        | Stmt::WriteState { value, .. }
+        | Stmt::Update { value, .. } => {
             vec![value]
         }
         Stmt::Expr(e) | Stmt::Return(e) => vec![e],

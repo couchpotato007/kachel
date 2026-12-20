@@ -22,7 +22,11 @@ fn a_program_with_strings_and_arrays_leaves_no_object_alive_on_either_backend() 
             .output()
             .expect("kachel runs");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{backend}: kachel failed: {stderr} {}", String::from_utf8_lossy(&output.stdout));
+        assert!(
+            output.status.success(),
+            "{backend}: kachel failed: {stderr} {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
         assert_eq!(String::from_utf8_lossy(&output.stdout), "3\nitems\n", "{backend}");
     }
 }

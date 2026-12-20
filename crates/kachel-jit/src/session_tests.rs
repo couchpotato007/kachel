@@ -4,7 +4,9 @@
 
 use crate::{Compiled, JitEvaluator};
 use kachel_diag::{span_of, Span};
-use kachel_ir::{lower, monomorphize, owned_int, owned_signal, Clock, FnId, Owned, Panic, Program, Runtime, Session, ROOT_OWNER};
+use kachel_ir::{
+    lower, monomorphize, owned_int, owned_signal, Clock, FnId, Owned, Panic, Program, Runtime, Session, ROOT_OWNER,
+};
 use kachel_rt::{live_objects, value_ops};
 use kachel_sema::{analyze, Arg};
 use kachel_ui::{Kind, Node, Tree};
@@ -50,12 +52,20 @@ fn compile(name: &str, source: &str) -> Program {
     std::fs::write(&path, source).expect("the program can be written");
     let analysis = analyze(&[Arg { display: "main.kl".into(), path }]).expect("the program can be read");
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(analysis.diagnostics.is_empty(), "the program has diagnostics: {:?}", analysis.diagnostics.first().map(|d| d.message.clone()));
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "the program has diagnostics: {:?}",
+        analysis.diagnostics.first().map(|d| d.message.clone())
+    );
     lower(&analysis)
 }
 
 fn index(program: &Program, name: &str) -> FnId {
-    program.functions.iter().position(|f| f.name == name).unwrap_or_else(|| panic!("the program has no function `{name}`"))
+    program
+        .functions
+        .iter()
+        .position(|f| f.name == name)
+        .unwrap_or_else(|| panic!("the program has no function `{name}`"))
 }
 
 /// What one call of the script returned: the value as `show` gives it, or the panic.
@@ -94,7 +104,8 @@ fn script(session: &mut Session, program: &Program) -> Vec<Step> {
 #[test]
 fn a_session_on_the_jit_gives_the_interpreters_results() {
     let program = compile("session", SOURCE);
-    let entries: Vec<FnId> = ["add", "make_adder", "make_thunk", "make_picker", "pick"].iter().map(|name| index(&program, name)).collect();
+    let entries: Vec<FnId> =
+        ["add", "make_adder", "make_thunk", "make_picker", "pick"].iter().map(|name| index(&program, name)).collect();
     let before = live_objects();
 
     let mut interp_out: Vec<u8> = Vec::new();
@@ -139,9 +150,11 @@ fn an_initializer_that_panics_gives_the_same_panic() {
     let mono = monomorphize(&program, &[]);
     let compiled = Compiled::compile_session(&mono).expect("the program compiles");
     let mut jit_out: Vec<u8> = Vec::new();
-    let jit = Runtime::with_evaluator(&program, Clock::Real, None, |state| Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state)))
-        .err()
-        .expect("the initializer panics");
+    let jit = Runtime::with_evaluator(&program, Clock::Real, None, |state| {
+        Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state))
+    })
+    .err()
+    .expect("the initializer panics");
     assert_eq!(jit, interp);
     assert_eq!(jit.code, "E0503");
 }
@@ -187,7 +200,15 @@ fn sig_print(arg: Expr) -> Stmt {
     Stmt::Expr(sig_expr(Ty::Unit, ExprKind::Call { callee: Box::new(callee), args: vec![arg], tail: false }))
 }
 
-fn sig_function(name: &str, params: Vec<Ty>, ret: Ty, captures: Vec<usize>, capture_tys: Vec<Ty>, slots: usize, mut body: Expr) -> Function {
+fn sig_function(
+    name: &str,
+    params: Vec<Ty>,
+    ret: Ty,
+    captures: Vec<usize>,
+    capture_tys: Vec<Ty>,
+    slots: usize,
+    mut body: Expr,
+) -> Function {
     body.ty = ret.clone();
     Function {
         name: name.into(),
@@ -210,26 +231,38 @@ fn sig_thunk(name: &str, ret: Ty, body: Expr) -> Function {
 fn sig_make_derived(name: &str, func: usize, ret: Ty) -> Function {
     let thunk = sig_expr(Ty::Fn(Vec::new(), Box::new(ret)), ExprKind::Lambda { func, captures: vec![0] });
     let make = ExprKind::NewDerived { thunk: Box::new(thunk), name: Rc::from(name) };
-    let body = sig_block(vec![Stmt::Let { slot: 1, value: sig_expr(Ty::Signal, make) }], Some(sig_local(1, Ty::Signal)), Ty::Signal);
+    let body = sig_block(
+        vec![Stmt::Let { slot: 1, value: sig_expr(Ty::Signal, make) }],
+        Some(sig_local(1, Ty::Signal)),
+        Ty::Signal,
+    );
     sig_function(name, vec![Ty::Signal], Ty::Signal, Vec::new(), Vec::new(), 2, body)
 }
 
 /// `fn make(start: t): signal` that makes `state x = start` and gives its handle.
 fn sig_make_state(name: &str, ty: Ty, label: &str) -> Function {
-    let make = ExprKind::NewState {
-        value: Box::new(sig_local(0, ty.clone())),
-        name: Rc::from(label),
-        schema: None,
-        ty: None,
-    };
-    let body = sig_block(vec![Stmt::Let { slot: 1, value: sig_expr(Ty::Signal, make) }], Some(sig_local(1, Ty::Signal)), Ty::Signal);
+    let make =
+        ExprKind::NewState { value: Box::new(sig_local(0, ty.clone())), name: Rc::from(label), schema: None, ty: None };
+    let body = sig_block(
+        vec![Stmt::Let { slot: 1, value: sig_expr(Ty::Signal, make) }],
+        Some(sig_local(1, Ty::Signal)),
+        Ty::Signal,
+    );
     sig_function(name, vec![ty], Ty::Signal, Vec::new(), Vec::new(), 2, body)
 }
 
 /// `fn write(s: signal, v: t)`: a write of the state, outside any computation.
 fn sig_write(name: &str, ty: Ty, label: &str) -> Function {
     let write = Stmt::WriteState { slot: 0, value: sig_local(1, ty.clone()), name: Rc::from(label), span: sig_span() };
-    sig_function(name, vec![Ty::Signal, ty], Ty::Unit, Vec::new(), Vec::new(), 2, sig_block(vec![write], None, Ty::Unit))
+    sig_function(
+        name,
+        vec![Ty::Signal, ty],
+        Ty::Unit,
+        Vec::new(),
+        Vec::new(),
+        2,
+        sig_block(vec![write], None, Ty::Unit),
+    )
 }
 
 /// `fn read(s: signal): t`: the tracked read of the state.
@@ -251,19 +284,23 @@ fn signal_program() -> Program {
     };
     let functions = vec![
         sig_make_state("make_count", Ty::Int, "count"), // 0
-        sig_read("read", Ty::Int),                       // 1
-        sig_write("write", Ty::Int, "count"),            // 2
+        sig_read("read", Ty::Int),                      // 1
+        sig_write("write", Ty::Int, "count"),           // 2
         sig_thunk("twice", Ty::Int, sig_block(vec![sig_print(twice())], Some(twice()), Ty::Int)), // 3
-        sig_make_derived("make_twice", 3, Ty::Int),      // 4
+        sig_make_derived("make_twice", 3, Ty::Int),     // 4
         sig_thunk("ratio", Ty::Int, sig_binary(BinOp::Div, sig_int(100), sig_signal(0, Ty::Int))), // 5
-        sig_make_derived("make_ratio", 5, Ty::Int),      // 6
+        sig_make_derived("make_ratio", 5, Ty::Int),     // 6
         sig_thunk("bad", Ty::Int, sig_block(vec![bad_write], Some(sig_int(0)), Ty::Int)), // 7
-        sig_make_derived("make_bad", 7, Ty::Int),        // 8
-        sig_make_state("make_text", Ty::Str, "text"),    // 9
-        sig_read("read_text", Ty::Str),                  // 10
-        sig_write("write_text", Ty::Str, "text"),        // 11
-        sig_thunk("bad_text", Ty::Str, sig_block(vec![bad_text_write], Some(sig_expr(Ty::Str, ExprKind::Str(Vec::new()))), Ty::Str)), // 12
-        sig_make_derived("make_bad_text", 12, Ty::Str),  // 13
+        sig_make_derived("make_bad", 7, Ty::Int),       // 8
+        sig_make_state("make_text", Ty::Str, "text"),   // 9
+        sig_read("read_text", Ty::Str),                 // 10
+        sig_write("write_text", Ty::Str, "text"),       // 11
+        sig_thunk(
+            "bad_text",
+            Ty::Str,
+            sig_block(vec![bad_text_write], Some(sig_expr(Ty::Str, ExprKind::Str(Vec::new()))), Ty::Str),
+        ), // 12
+        sig_make_derived("make_bad_text", 12, Ty::Str), // 13
     ];
     Program {
         functions,
@@ -291,7 +328,8 @@ fn owned_text(s: &str) -> Owned {
 /// the tests.
 fn signal_script(session: &mut Session, program: &Program) -> Vec<Step> {
     let mut steps = Vec::new();
-    let call = |session: &mut Session, name: &str, args: Vec<Owned>| session.call(ROOT_OWNER, index(program, name), args);
+    let call =
+        |session: &mut Session, name: &str, args: Vec<Owned>| session.call(ROOT_OWNER, index(program, name), args);
     let s = handle(&call(session, "make_count", vec![owned_int(5)]).expect("a state"));
     let d = handle(&call(session, "make_twice", vec![owned_signal(s)]).expect("a derived value"));
     let dd = handle(&call(session, "make_twice", vec![owned_signal(d)]).expect("a derived chain"));
@@ -320,7 +358,8 @@ fn signal_script(session: &mut Session, program: &Program) -> Vec<Step> {
 /// The steps of the text script: a string state written and read, and a write in a derived value that fails.
 fn text_script(session: &mut Session, program: &Program) -> Vec<Step> {
     let mut steps = Vec::new();
-    let call = |session: &mut Session, name: &str, args: Vec<Owned>| session.call(ROOT_OWNER, index(program, name), args);
+    let call =
+        |session: &mut Session, name: &str, args: Vec<Owned>| session.call(ROOT_OWNER, index(program, name), args);
     let s = handle(&call(session, "make_text", vec![owned_text("hello")]).expect("a state"));
     steps.push(step(call(session, "write_text", vec![owned_signal(s), owned_text("world")]).map(|_| owned_int(0)))); // 0
     steps.push(step(call(session, "read_text", vec![owned_signal(s)]))); // 1: world
@@ -330,7 +369,11 @@ fn text_script(session: &mut Session, program: &Program) -> Vec<Step> {
 }
 
 /// Runs `script` on the interpreter and on the JIT (a session each), with the output of each.
-fn run_signals(script: fn(&mut Session, &Program) -> Vec<Step>, program: &Program, entries: &[FnId]) -> ((Vec<Step>, String), (Vec<Step>, String)) {
+fn run_signals(
+    script: fn(&mut Session, &Program) -> Vec<Step>,
+    program: &Program,
+    entries: &[FnId],
+) -> ((Vec<Step>, String), (Vec<Step>, String)) {
     let mut interp_out: Vec<u8> = Vec::new();
     let interp = {
         let mut runtime = Runtime::new(program, &mut interp_out, Clock::Real).expect("the initializers run");
@@ -340,8 +383,10 @@ fn run_signals(script: fn(&mut Session, &Program) -> Vec<Step>, program: &Progra
     let compiled = Compiled::compile_session(&mono).expect("the signal program compiles");
     let mut jit_out: Vec<u8> = Vec::new();
     let jit = {
-        let mut runtime = Runtime::with_evaluator(program, Clock::Real, None, |state| Box::new(JitEvaluator::new(compiled, program, &mut jit_out, state)))
-            .expect("the initializers run");
+        let mut runtime = Runtime::with_evaluator(program, Clock::Real, None, |state| {
+            Box::new(JitEvaluator::new(compiled, program, &mut jit_out, state))
+        })
+        .expect("the initializers run");
         script(runtime.session(), program)
     };
     ((interp, String::from_utf8(interp_out).expect("text")), (jit, String::from_utf8(jit_out).expect("text")))
@@ -350,7 +395,10 @@ fn run_signals(script: fn(&mut Session, &Program) -> Vec<Step>, program: &Progra
 #[test]
 fn signals_on_the_jit_agree_with_the_interpreter_in_values_recomputations_and_panics() {
     let program = signal_program();
-    let entries: Vec<FnId> = ["make_count", "make_twice", "read", "write", "make_bad", "make_ratio"].iter().map(|name| index(&program, name)).collect();
+    let entries: Vec<FnId> = ["make_count", "make_twice", "read", "write", "make_bad", "make_ratio"]
+        .iter()
+        .map(|name| index(&program, name))
+        .collect();
     let ((interp, interp_out), (jit, jit_out)) = run_signals(signal_script, &program, &entries);
     assert_eq!(jit, interp, "the values and the panics of the steps");
     assert_eq!(jit_out, interp_out, "the output: each recomputation prints on both backends");
@@ -366,25 +414,36 @@ fn signals_on_the_jit_agree_with_the_interpreter_in_values_recomputations_and_pa
     assert_eq!(values[6], &Step::Value("18".into()));
     assert!(matches!(values[7], Step::Panic(p) if p.code == "E0510"), "a write in a derived value: {:?}", values[7]);
     assert_eq!(values[8], &Step::Value("11".into()));
-    assert!(matches!(values[10], Step::Panic(p) if p.code == "E0502"), "a division by zero, stored by the flush: {:?}", values[10]);
+    assert!(
+        matches!(values[10], Step::Panic(p) if p.code == "E0502"),
+        "a division by zero, stored by the flush: {:?}",
+        values[10]
+    );
     assert_eq!(values[12], &Step::Value("25".into()));
 }
 
 #[test]
 fn a_session_of_signals_gives_back_every_object_it_made_on_the_thread_that_ran_it() {
     let program = signal_program();
-    let entries: Vec<FnId> = ["make_text", "write_text", "read_text", "make_bad_text"].iter().map(|name| index(&program, name)).collect();
+    let entries: Vec<FnId> =
+        ["make_text", "write_text", "read_text", "make_bad_text"].iter().map(|name| index(&program, name)).collect();
     let before = live_objects();
     let mono = monomorphize(&program, &entries);
     let compiled = Compiled::compile_session(&mono).expect("the signal program compiles");
     let mut jit_out: Vec<u8> = Vec::new();
     {
-        let mut runtime = Runtime::with_evaluator(&program, Clock::Real, None, |state| Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state)))
-            .expect("the initializers run");
+        let mut runtime = Runtime::with_evaluator(&program, Clock::Real, None, |state| {
+            Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state))
+        })
+        .expect("the initializers run");
         let steps = text_script(runtime.session(), &program);
         assert_eq!(steps[0], Step::Value("0".into()));
         assert_eq!(steps[1], Step::Value("world".into()));
-        assert!(matches!(&steps[2], Step::Panic(p) if p.code == "E0510"), "a write of a string in a derived value: {:?}", steps[2]);
+        assert!(
+            matches!(&steps[2], Step::Panic(p) if p.code == "E0510"),
+            "a write of a string in a derived value: {:?}",
+            steps[2]
+        );
     }
     assert_eq!(live_objects(), before, "the session leaves no object alive, its states and derived values included");
 }
@@ -437,16 +496,27 @@ fn fake_clock() -> Clock {
 
 /// The functions a session calls for the components of `program`: each component's body and its prop defaults.
 fn component_entries(program: &Program) -> Vec<FnId> {
-    program.components.iter().flat_map(|c| std::iter::once(c.function).chain(c.props.iter().filter_map(|p| p.default))).collect()
+    program
+        .components
+        .iter()
+        .flat_map(|c| std::iter::once(c.function).chain(c.props.iter().filter_map(|p| p.default)))
+        .collect()
 }
 
 fn component_named<'p>(program: &'p Program, name: &str) -> &'p kachel_ir::Component {
-    program.components.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("the program has no component `{name}`"))
+    program
+        .components
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("the program has no component `{name}`"))
 }
 
 /// The values of named signals, as text: each value as `show` gives it (a `Debug` of an object would show its address).
 fn named_text(named: &[(std::rc::Rc<str>, Owned)]) -> String {
-    let items: Vec<String> = named.iter().map(|(name, value)| format!("{name}={}", value_ops::show(value.info().ty(), value.words()))).collect();
+    let items: Vec<String> = named
+        .iter()
+        .map(|(name, value)| format!("{name}={}", value_ops::show(value.info().ty(), value.words())))
+        .collect();
     items.join(", ")
 }
 
@@ -462,7 +532,11 @@ fn node_text(node: &Node, depth: usize, out: &mut String) {
         ),
         other => format!("{other:?}"),
     };
-    let props: Vec<String> = node.props.iter().map(|(name, value)| format!("{name}={}", value_ops::show(value.info().ty(), value.words()))).collect();
+    let props: Vec<String> = node
+        .props
+        .iter()
+        .map(|(name, value)| format!("{name}={}", value_ops::show(value.info().ty(), value.words())))
+        .collect();
     out.push_str(&format!("{:indent$}{kind} [{}] {:?}\n", "", props.join(", "), node.deps, indent = depth * 2));
     for child in &node.children {
         node_text(child, depth + 1, out);
@@ -499,8 +573,10 @@ fn a_component_tree_on_the_jit_is_the_tree_of_the_interpreter() {
     let compiled = Compiled::compile_session(&mono).expect("the components compile");
     let mut jit_out: Vec<u8> = Vec::new();
     let jit = {
-        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state)))
-            .expect("the initializers run");
+        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| {
+            Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state))
+        })
+        .expect("the initializers run");
         panel_steps(&program, &mut runtime)
     };
 
@@ -511,7 +587,11 @@ fn a_component_tree_on_the_jit_is_the_tree_of_the_interpreter() {
     assert!(jit[0].contains("text: \": 9\""), "the omitted prop takes its default: {}", jit[0]);
     assert!(jit[0].contains("text: \"one\""), "the match takes the branch of 1: {}", jit[0]);
     assert!(jit[1].contains("text: \"big\""), "the match takes the branch of 4: {}", jit[1]);
-    assert!(jit[0].contains("text: \"1a\"") && jit[0].contains("text: \"2b\""), "the tuple pattern of a for: {}", jit[0]);
+    assert!(
+        jit[0].contains("text: \"1a\"") && jit[0].contains("text: \"2b\""),
+        "the tuple pattern of a for: {}",
+        jit[0]
+    );
 }
 
 #[test]
@@ -523,12 +603,18 @@ fn a_component_tree_on_the_jit_gives_back_every_object_it_made() {
     let compiled = Compiled::compile_session(&mono).expect("the components compile");
     let mut jit_out: Vec<u8> = Vec::new();
     {
-        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state)))
-            .expect("the initializers run");
+        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| {
+            Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state))
+        })
+        .expect("the initializers run");
         let steps = panel_steps(&program, &mut runtime);
         assert!(steps[0].contains("E0502"));
     }
-    assert_eq!(live_objects(), before, "the tree leaves no object alive: its state, derived values, regions and placeholder included");
+    assert_eq!(
+        live_objects(),
+        before,
+        "the tree leaves no object alive: its state, derived values, regions and placeholder included"
+    );
 }
 
 /// A component whose button writes its state and then panics: the writes of a handler that panics are discarded
@@ -599,8 +685,10 @@ fn a_click_handler_that_panics_discards_its_writes_on_both_backends() {
     let compiled = Compiled::compile_session(&mono).expect("the components compile");
     let mut jit_out: Vec<u8> = Vec::new();
     let jit = {
-        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state)))
-            .expect("the initializers run");
+        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| {
+            Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state))
+        })
+        .expect("the initializers run");
         click_steps(&program, &mut runtime)
     };
 
@@ -620,8 +708,10 @@ fn a_click_on_the_jit_gives_back_every_object_it_made_even_when_a_handler_panics
     let compiled = Compiled::compile_session(&mono).expect("the components compile");
     let mut jit_out: Vec<u8> = Vec::new();
     {
-        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state)))
-            .expect("the initializers run");
+        let mut runtime = Runtime::with_evaluator(&program, fake_clock(), None, |state| {
+            Box::new(JitEvaluator::new(compiled, &program, &mut jit_out, state))
+        })
+        .expect("the initializers run");
         let steps = click_steps(&program, &mut runtime);
         assert_eq!(steps[0], "E0505", "the panicking handler ran: {steps:?}");
     }
@@ -702,8 +792,10 @@ fn with_host_on_jit<T>(program: &Program, steps: impl FnOnce(&mut Tree) -> T) ->
     let compiled = Compiled::compile_session(&mono).expect("the components compile");
     let mut out: Vec<u8> = Vec::new();
     let result = {
-        let mut runtime = Runtime::with_evaluator(program, fake_clock(), None, |state| Box::new(JitEvaluator::new(compiled, program, &mut out, state)))
-            .expect("the initializers run");
+        let mut runtime = Runtime::with_evaluator(program, fake_clock(), None, |state| {
+            Box::new(JitEvaluator::new(compiled, program, &mut out, state))
+        })
+        .expect("the initializers run");
         let mut tree = Tree::new(&mut runtime, program);
         tree.build_root(component_named(program, "Host"), Vec::new());
         steps(&mut tree)
@@ -735,16 +827,18 @@ fn a_changed_destructured_item_on_the_jit_runs_only_its_bindings() {
         });
         assert_eq!(before.matches("Text").count(), 2, "{name}: two items: {before}");
         assert_eq!(after.matches("Text").count(), 2, "{name}: both keys are kept: {after}");
-        assert_eq!(out, "label\nlabel\nlabel\n", "{name}: two bindings run when built, and after the change only the changed item's");
+        assert_eq!(
+            out, "label\nlabel\nlabel\n",
+            "{name}: two bindings run when built, and after the change only the changed item's"
+        );
     }
 }
 
 #[test]
 fn a_destructured_item_on_the_jit_keeps_its_component_and_state_when_its_value_changes() {
-    for (name, source, rows) in [
-        ("tuple_tally_items", TUPLE_TALLY, "[[1,99]]"),
-        ("record_tally_items", RECORD_TALLY, r#"[{"id":1,"v":99}]"#),
-    ] {
+    for (name, source, rows) in
+        [("tuple_tally_items", TUPLE_TALLY, "[[1,99]]"), ("record_tally_items", RECORD_TALLY, r#"[{"id":1,"v":99}]"#)]
+    {
         let program = compile(name, source);
         let ((before, after), _) = with_host_on_jit(&program, |tree| {
             tree.set_state("Host/Tally[1]", "n", "3").expect("the state is set");

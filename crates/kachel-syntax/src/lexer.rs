@@ -43,15 +43,47 @@ pub struct Token {
 
 /// All keywords of SPEC section 3, including the M2 ones.
 pub const KEYWORDS: &[&str] = &[
-    "let", "var", "fn", "return", "if", "then", "elseif", "else", "end", "while", "for", "in", "do",
-    "break", "continue", "match", "with", "type", "enum", "pub", "local", "import", "as", "and", "or",
-    "not", "true", "false", "try", "test", "where", "component", "state", "derived", "key",
+    "let",
+    "var",
+    "fn",
+    "return",
+    "if",
+    "then",
+    "elseif",
+    "else",
+    "end",
+    "while",
+    "for",
+    "in",
+    "do",
+    "break",
+    "continue",
+    "match",
+    "with",
+    "type",
+    "enum",
+    "pub",
+    "local",
+    "import",
+    "as",
+    "and",
+    "or",
+    "not",
+    "true",
+    "false",
+    "try",
+    "test",
+    "where",
+    "component",
+    "state",
+    "derived",
+    "key",
 ];
 
 /// Operators and punctuation. Two-character operators come before their one-character prefixes.
 const PUNCTS: &[&str] = &[
-    "..", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "|>", "=>", "->", "+", "-", "*", "/", "%", "<",
-    ">", "=", ".", ",", ":", "|", "(", ")", "[", "]", "{", "}", ";",
+    "..", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "|>", "=>", "->", "+", "-", "*", "/", "%", "<", ">", "=",
+    ".", ",", ":", "|", "(", ")", "[", "]", "{", "}", ";",
 ];
 
 /// The value of an integer literal (`42`, `1_000`, `0xff`, `0b1010`), or `None` if it does not fit in an `i64`
@@ -96,10 +128,8 @@ pub fn duration_ms(text: &str) -> Result<i64, DurationError> {
         return Ok(0);
     }
     // The value is digits * 10^scale milliseconds.
-    let scale = exp
-        .checked_sub(frac_part.len() as i64)
-        .and_then(|s| s.checked_add(unit_exp))
-        .ok_or(DurationError::Range)?;
+    let scale =
+        exp.checked_sub(frac_part.len() as i64).and_then(|s| s.checked_add(unit_exp)).ok_or(DurationError::Range)?;
     if scale > 0 {
         // A value of more than 19 digits does not fit an i64; the check keeps the string short.
         if scale > 19 {
@@ -146,19 +176,9 @@ const UNITS: &[&str] = &["px", "ms", "s"];
 
 /// Lexes the whole source. The last token is always `Eof`.
 pub fn lex(src: &str) -> (Vec<Token>, Vec<SyntaxError>) {
-    let mut lexer = Lexer {
-        src,
-        pos: 0,
-        tokens: Vec::new(),
-        errors: Vec::new(),
-        braces: Vec::new(),
-    };
+    let mut lexer = Lexer { src, pos: 0, tokens: Vec::new(), errors: Vec::new(), braces: Vec::new() };
     lexer.run();
-    lexer.tokens.push(Token {
-        kind: Kind::Eof,
-        span: src.len()..src.len(),
-        newline_before: false,
-    });
+    lexer.tokens.push(Token { kind: Kind::Eof, span: src.len()..src.len(), newline_before: false });
     // The gap before a token holds only whitespace, so a newline in it is a newline before the token.
     let mut prev_end = 0;
     for token in &mut lexer.tokens {
@@ -185,11 +205,7 @@ impl<'a> Lexer<'a> {
 
     /// Emits a token from the current position to `end` and moves past it.
     fn emit(&mut self, kind: Kind, end: usize) {
-        self.tokens.push(Token {
-            kind,
-            span: self.pos..end,
-            newline_before: false,
-        });
+        self.tokens.push(Token { kind, span: self.pos..end, newline_before: false });
         self.pos = end;
     }
 
@@ -214,11 +230,7 @@ impl<'a> Lexer<'a> {
                 self.pos += c.len_utf8();
             } else if self.rest().starts_with("--") {
                 let end = self.rest().find('\n').map_or(self.src.len(), |i| start + i);
-                let kind = if self.rest().starts_with("---") {
-                    Kind::DocComment
-                } else {
-                    Kind::LineComment
-                };
+                let kind = if self.rest().starts_with("---") { Kind::DocComment } else { Kind::LineComment };
                 self.emit(kind, end);
             } else if c.is_ascii_alphabetic() || c == '_' {
                 let end = self.scan(start, |b| b.is_ascii_alphanumeric() || b == b'_');
@@ -247,11 +259,7 @@ impl<'a> Lexer<'a> {
                 self.emit(Kind::Punct(p), start + p.len());
             } else {
                 let len = c.len_utf8();
-                self.error(
-                    "E0103",
-                    format!("unexpected character `{c}`"),
-                    start..start + len,
-                );
+                self.error("E0103", format!("unexpected character `{c}`"), start..start + len);
                 self.pos += len;
             }
         }
@@ -265,22 +273,14 @@ impl<'a> Lexer<'a> {
             let end = self.scan(start + 2, |b| b.is_ascii_alphanumeric() || b == b'_');
             let text = &src[start..end];
             let digits = &text[2..];
-            let digit_ok: fn(char) -> bool = if text.starts_with("0x") {
-                |c| c.is_ascii_hexdigit()
-            } else {
-                |c| c == '0' || c == '1'
-            };
-            let valid = digits.chars().any(|c| c != '_')
-                && digits.chars().all(|c| c == '_' || digit_ok(c));
+            let digit_ok: fn(char) -> bool =
+                if text.starts_with("0x") { |c| c.is_ascii_hexdigit() } else { |c| c == '0' || c == '1' };
+            let valid = digits.chars().any(|c| c != '_') && digits.chars().all(|c| c == '_' || digit_ok(c));
             if !valid {
                 self.error("E0102", format!("invalid number literal `{text}`"), start..end);
                 self.emit(Kind::Invalid, end);
             } else if crate::lexer::int_value(text).is_none() {
-                self.error(
-                    "E0102",
-                    format!("integer literal out of range `{text}`"),
-                    start..end,
-                );
+                self.error("E0102", format!("integer literal out of range `{text}`"), start..end);
                 self.emit(Kind::Invalid, end);
             } else {
                 self.emit(Kind::Int, end);
@@ -369,11 +369,7 @@ impl<'a> Lexer<'a> {
         match duration_ms(word) {
             Ok(_) => self.emit(Kind::Duration, end),
             Err(DurationError::NotWhole) => {
-                self.error(
-                    "E0110",
-                    format!("duration `{word}` is not a whole number of milliseconds"),
-                    start..end,
-                );
+                self.error("E0110", format!("duration `{word}` is not a whole number of milliseconds"), start..end);
                 self.emit(Kind::Invalid, end);
             }
             Err(DurationError::Range) => {
@@ -391,11 +387,7 @@ impl<'a> Lexer<'a> {
         if color_rgba(word).is_some() {
             self.emit(Kind::Color, end);
         } else {
-            self.error(
-                "E0111",
-                format!("malformed color `{word}`: write `#` and 6 or 8 hex digits"),
-                start..end,
-            );
+            self.error("E0111", format!("malformed color `{word}`: write `#` and 6 or 8 hex digits"), start..end);
             self.emit(Kind::Invalid, end);
         }
     }
@@ -500,7 +492,6 @@ pub fn unescape(text: &str) -> String {
     out
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,10 +502,7 @@ mod tests {
 
     #[test]
     fn int_literal_forms_are_lexed_and_valued() {
-        assert_eq!(
-            kinds("42 1_000 0xff 0b1010"),
-            vec![Kind::Int, Kind::Int, Kind::Int, Kind::Int, Kind::Eof]
-        );
+        assert_eq!(kinds("42 1_000 0xff 0b1010"), vec![Kind::Int, Kind::Int, Kind::Int, Kind::Int, Kind::Eof]);
         assert_eq!(int_value("1_000"), Some(1000));
         assert_eq!(int_value("0xff"), Some(255));
         assert_eq!(int_value("0b1010"), Some(10));
@@ -523,10 +511,7 @@ mod tests {
 
     #[test]
     fn float_literal_forms_are_lexed() {
-        assert_eq!(
-            kinds("1.0 1e-3 2.5e10"),
-            vec![Kind::Float, Kind::Float, Kind::Float, Kind::Eof]
-        );
+        assert_eq!(kinds("1.0 1e-3 2.5e10"), vec![Kind::Float, Kind::Float, Kind::Float, Kind::Eof]);
     }
 
     #[test]
@@ -540,10 +525,7 @@ mod tests {
 
     #[test]
     fn comments_are_tokens_and_doc_comments_are_distinct() {
-        assert_eq!(
-            kinds("-- note\n--- doc\n1"),
-            vec![Kind::LineComment, Kind::DocComment, Kind::Int, Kind::Eof]
-        );
+        assert_eq!(kinds("-- note\n--- doc\n1"), vec![Kind::LineComment, Kind::DocComment, Kind::Int, Kind::Eof]);
     }
 
     #[test]
