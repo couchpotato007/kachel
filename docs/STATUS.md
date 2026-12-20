@@ -77,7 +77,11 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
 - #92 (M4-05) done: `justify_*`, `items_*`, `grow`/`shrink` and `_0` forms, sizes `w h min_* max_*`; containers show
   `direction`, `gap`, `justify`, `items` in the scene JSON; old PNGs unchanged. Found: `bg` is painted only on Box and
   Button (fixed in #93).
-- Next: #93.
+- #93 (M4-06) done: borders (px widths, sides, `border_color`, default = text color), `rounded_*` (v4 values), `text_*`,
+  `font_*` (DejaVu Sans Bold 2.37 bundled; >= 600 is bold), `opacity(n)` with E0515; inheritance of `fg`, text size and
+  font weight with `computed.inherited`. Also fixed: `bg` on every element, bless writes `exit` only when needed, a
+  clippy lint. Found: render cases without an `artifacts` file never compare their PNG (fixed in #94).
+- Next: #94 (migration).
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
