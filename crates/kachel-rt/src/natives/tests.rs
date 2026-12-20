@@ -346,3 +346,59 @@ fn slice_and_sort_by_on_arrays() {
     }
     assert_eq!(live_objects(), start);
 }
+
+#[test]
+fn map_operations_keep_insertion_order() {
+    use kachel_std::MapOp;
+
+    use super::map::map_fn;
+
+    let start = live_objects();
+    {
+        let map_ty = Ty::Map(Box::new(Ty::Int), Box::new(Ty::Int));
+        let tys = [type_info(&Ty::Int), type_info(&Ty::Int)];
+        let adopt = |ret: Vec<u64>| Owned::new(ret, Layout::of(&map_ty, &Installed));
+
+        let (_, ret) = call(map_fn(MapOp::New), &tys, &[], 1);
+        let empty = adopt(ret);
+        let (_, ret) = call(map_fn(MapOp::Insert), &tys, &[empty.words()[0], 1, 10], 1);
+        let one = adopt(ret);
+        let (_, ret) = call(map_fn(MapOp::Insert), &tys, &[one.words()[0], 2, 20], 1);
+        let two = adopt(ret);
+        // An existing key keeps its place and gets the new value.
+        let (_, ret) = call(map_fn(MapOp::Insert), &tys, &[two.words()[0], 1, 11], 1);
+        let three = adopt(ret);
+
+        let (_, ret) = call(map_fn(MapOp::Keys), &tys, three.words(), 1);
+        assert_eq!(ints_of(ret[0]), vec![1, 2]);
+        let (_, ret) = call(map_fn(MapOp::Values), &tys, three.words(), 1);
+        assert_eq!(ints_of(ret[0]), vec![11, 20]);
+        let (_, ret) = call(map_fn(MapOp::Len), &tys, three.words(), 1);
+        assert_eq!(ret, vec![2]);
+
+        let (_, ret) = call(map_fn(MapOp::Has), &tys, &[three.words()[0], 2], 1);
+        assert_eq!(ret, vec![1]);
+        let (_, ret) = call(map_fn(MapOp::Has), &tys, &[three.words()[0], 5], 1);
+        assert_eq!(ret, vec![0]);
+        let (_, ret) = call(map_fn(MapOp::Fetch), &tys, &[three.words()[0], 2], 1);
+        assert_eq!(ret, vec![20]);
+
+        // Removing keeps the order of the others.
+        let (_, ret) = call(map_fn(MapOp::Remove), &tys, &[three.words()[0], 1], 1);
+        let without_one = adopt(ret);
+        let (_, ret) = call(map_fn(MapOp::Keys), &tys, without_one.words(), 1);
+        assert_eq!(ints_of(ret[0]), vec![2]);
+
+        // `from` takes pairs in order; a later pair replaces the value of an earlier key.
+        let pair = Ty::Tuple(vec![Ty::Int, Ty::Int]);
+        let pairs = Owned::new(
+            vec![array_new(pair.clone(), vec![false, false], 3, vec![1, 5, 1, 6, 2, 7])],
+            Layout::of(&Ty::Array(Box::new(pair)), &Installed),
+        );
+        let (_, ret) = call(map_fn(MapOp::From), &tys, pairs.words(), 1);
+        let from_pairs = adopt(ret);
+        let (_, ret) = call(map_fn(MapOp::Values), &tys, from_pairs.words(), 1);
+        assert_eq!(ints_of(ret[0]), vec![6, 7]);
+    }
+    assert_eq!(live_objects(), start);
+}

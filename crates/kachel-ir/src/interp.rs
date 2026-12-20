@@ -7,7 +7,7 @@ use crate::signal::{self, EqFn, Host, NodeId, Signals};
 use crate::{proc as process, time, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
 use indexmap::IndexMap;
 use kachel_diag::Span;
-use kachel_std::{MapOp, NiriOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
 use std::cell::RefCell;
@@ -1051,10 +1051,9 @@ impl<'a> Machine<'a> {
                     return crate::natives::call(self, native_fn, sig, values, &e.span);
                 }
                 match native {
-                    Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) => {
+                    Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) => {
                         unreachable!("kachel-rt runs {native:?}")
                     }
-                    Native::Map(op) => self.map_op(*op, values),
                     Native::Json(op) => match op {
                         kachel_std::JsonOp::Encode => Value::Str(crate::json::encode(self.program, &values[0]).into()),
                         kachel_std::JsonOp::Decode => unreachable!("json.decode is lowered with the type its call expects"),
@@ -1866,70 +1865,6 @@ impl<'a> Machine<'a> {
         crate::natives::show_value(v, self.program, true)
     }
 
-    /// An operation on a map (SPEC 9, `std/map`). Keys have `hash` (sema), so they are structural values.
-    fn map_op(&self, op: MapOp, mut args: Vec<Value>) -> Value {
-        match op {
-            MapOp::New => Value::Map(Rc::new(IndexMap::new())),
-            MapOp::From => {
-                let Some(Value::Array(pairs)) = args.pop() else {
-                    unreachable!("sema checks that from takes an array of pairs")
-                };
-                let mut map = IndexMap::new();
-                for pair in pairs.iter() {
-                    let Value::Tuple(kv) = pair else {
-                        unreachable!("sema checks that from takes pairs")
-                    };
-                    map.insert(Key(kv[0].clone()), kv[1].clone());
-                }
-                Value::Map(Rc::new(map))
-            }
-            MapOp::Has => {
-                let key = Key(args.pop().expect("two arguments"));
-                let Some(Value::Map(map)) = args.pop() else {
-                    unreachable!("sema checks that has takes a map")
-                };
-                Value::Bool(map.contains_key(&key))
-            }
-            MapOp::Fetch => {
-                let key = Key(args.pop().expect("two arguments"));
-                let Some(Value::Map(map)) = args.pop() else {
-                    unreachable!("sema checks that fetch takes a map")
-                };
-                // `get` checks `has` before it fetches, so the key is present.
-                map.get(&key).cloned().expect("fetch is called for a key that is present")
-            }
-            MapOp::Insert => {
-                let value = args.pop().expect("three arguments");
-                let key = Key(args.pop().expect("three arguments"));
-                let Some(Value::Map(mut map)) = args.pop() else {
-                    unreachable!("sema checks that insert takes a map")
-                };
-                // An existing key keeps its position and gets the new value.
-                Rc::make_mut(&mut map).insert(key, value);
-                Value::Map(map)
-            }
-            MapOp::Remove => {
-                let key = Key(args.pop().expect("two arguments"));
-                let Some(Value::Map(mut map)) = args.pop() else {
-                    unreachable!("sema checks that remove takes a map")
-                };
-                Rc::make_mut(&mut map).shift_remove(&key);
-                Value::Map(map)
-            }
-            MapOp::Len => match args.pop() {
-                Some(Value::Map(map)) => Value::Int(map.len() as i64),
-                _ => unreachable!("sema checks that len takes a map"),
-            },
-            MapOp::Keys => match args.pop() {
-                Some(Value::Map(map)) => Value::Array(Rc::new(map.keys().map(|k| k.0.clone()).collect())),
-                _ => unreachable!("sema checks that keys takes a map"),
-            },
-            MapOp::Values => match args.pop() {
-                Some(Value::Map(map)) => Value::Array(Rc::new(map.values().cloned().collect())),
-                _ => unreachable!("sema checks that values takes a map"),
-            },
-        }
-    }
 }
 
 /// A string argument of a native operation that the interpreter still runs (`shell.bar`). Sema has checked the type.

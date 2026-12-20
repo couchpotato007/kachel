@@ -4,6 +4,7 @@
 
 mod array;
 mod builtins;
+mod map;
 mod math;
 mod str;
 
@@ -24,6 +25,7 @@ pub fn native_fn(native: Native) -> Option<NativeFn> {
         Native::Math(op) => Some(math::math_fn(op)),
         Native::Str(op) => Some(str::str_fn(op)),
         Native::Array(op) => Some(array::array_fn(op)),
+        Native::Map(op) => Some(map::map_fn(op)),
         _ => None,
     }
 }
