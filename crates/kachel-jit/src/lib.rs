@@ -10,7 +10,7 @@ mod lower;
 mod runtime;
 
 use kachel_diag::Span;
-use kachel_ir::{FnId, Panic, Program};
+use kachel_ir::{FnId, Panic, Program, Ty};
 use kachel_rt::RtCtx;
 use runtime::{JitCtx, Tables};
 use cranelift_jit::JITModule;
@@ -73,13 +73,23 @@ pub struct Compiled {
     shims: HashMap<FnId, *const u8>,
     /// The test-only fault switch of `KACHEL_JIT_FAULT=print_plus_one` (see `runtime::JitCtx::plus_one`), read at compile time.
     plus_one: bool,
+    /// The globals that hold strings (their initializer returns one): the run releases them when it ends.
+    string_globals: Vec<usize>,
 }
 
 impl Compiled {
     /// Compiles everything reached from the initializers and `entries`. Nothing runs here.
     pub fn compile(program: &Program, entries: &[FnId]) -> Result<Compiled, JitError> {
         let product = lower::compile(program, entries)?;
+        let string_globals = program
+            .inits
+            .iter()
+            .filter(|(global, _)| program.source_of(*global).is_none())
+            .filter(|(_, init)| is_string(&program.functions[*init].body.ty))
+            .map(|(global, _)| *global)
+            .collect();
         Ok(Compiled {
+            string_globals,
             _module: product.module,
             tables: product.tables,
             global_count: program.global_count,
@@ -110,20 +120,41 @@ impl Compiled {
         };
         let ctx_ptr = &mut ctx as *mut JitCtx<'_> as *mut u8;
         let globals_ptr = ctx.globals;
-        for &(global, shim) in &self.inits {
-            let value = call_shim(shim, ctx_ptr);
+        let outcome = (|| {
+            for &(global, shim) in &self.inits {
+                let value = call_shim(shim, ctx_ptr);
+                if ctx.rt.panicking != 0 {
+                    return Err(ctx.take_panic());
+                }
+                // SAFETY: `global` is below `global_count`, the length of `globals`, which outlives the run.
+                unsafe { *globals_ptr.add(global) = value };
+            }
+            let shim = *self.shims.get(&entry).expect("the entry was given to compile");
+            call_shim(shim, ctx_ptr);
             if ctx.rt.panicking != 0 {
                 return Err(ctx.take_panic());
             }
-            // SAFETY: `global` is below `global_count`, the length of `globals`, which outlives the run.
-            unsafe { *globals_ptr.add(global) = value };
+            Ok(())
+        })();
+        // The globals own their strings, so the run releases them when it ends, however it ends (a global whose
+        // initializer did not run holds 0).
+        for &global in &self.string_globals {
+            // SAFETY: as above; a string global holds the one reference the run owns.
+            let value = unsafe { *globals_ptr.add(global) } as u64;
+            if value != 0 {
+                unsafe { kachel_rt::release(value) };
+            }
         }
-        let shim = *self.shims.get(&entry).expect("the entry was given to compile");
-        call_shim(shim, ctx_ptr);
-        if ctx.rt.panicking != 0 {
-            return Err(ctx.take_panic());
-        }
-        Ok(())
+        outcome
+    }
+}
+
+/// Whether a type is a string (behind any aliases).
+fn is_string(ty: &Ty) -> bool {
+    match ty {
+        Ty::Str => true,
+        Ty::Alias { ty, .. } => is_string(ty),
+        _ => false,
     }
 }
 
@@ -165,7 +196,7 @@ fn call_shim(shim: *const u8, ctx: *mut u8) -> i64 {
 mod tests {
     //! Programs built as IR, run on the JIT and on the interpreter: the output and the panic must agree.
     use super::*;
-    use kachel_ir::{BinOp, Builtin, Expr, ExprKind, Function, Native, Stmt, StrPart, Ty};
+    use kachel_ir::{BinOp, Builtin, Expr, ExprKind, FnId, Function, Native, Program, Stmt, StrPart, Ty};
     use kachel_std::StrOp;
 
     fn span() -> Span {
@@ -600,6 +631,169 @@ mod tests {
         let panic = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0)).expect_err("the slice panics");
         assert_eq!(panic.code, "E0503");
         assert_eq!(panic.stack.len(), 1);
+    }
+
+    /// A function of string parameters (`string_function`): its type, its parameter and local slots.
+    fn string_function(name: &str, params: Vec<Ty>, slots: usize, ret: Ty, body: Expr) -> Function {
+        let mut body = body;
+        body.ty = ret.clone();
+        Function {
+            name: name.into(),
+            file: "t.kl".into(),
+            ty: Ty::Fn(params.clone(), Box::new(ret)),
+            params: params.len(),
+            slots,
+            captures: Vec::new(),
+            body,
+        }
+    }
+
+    fn local(slot: usize, ty: Ty) -> Expr {
+        expr(ty, ExprKind::Local(slot))
+    }
+
+    fn tail_call(function: FnId, ty: Ty, args: Vec<Expr>) -> Expr {
+        let callee = expr(Ty::Unit, ExprKind::Function(function));
+        expr(
+            ty,
+            ExprKind::Call {
+                callee: Box::new(callee),
+                args,
+                tail: true,
+            },
+        )
+    }
+
+    fn str_native(op: StrOp, ty: Ty, args: Vec<Expr>) -> Expr {
+        expr(
+            ty,
+            ExprKind::Native {
+                native: Native::Str(op),
+                args,
+            },
+        )
+    }
+
+    /// A program of three functions: `main` (0), `greet(name) = "hi " .. name` (1) and
+    /// `count(s, n) = if n == 0 then s else count(s .. "!", n - 1)`, whose recursive call is a tail call (2). `init`
+    /// (3) is the initializer of the one global, `"global"`.
+    fn string_program(main: Expr) -> Program {
+        let greet = string_function("greet", vec![Ty::Str], 1, Ty::Str, concat(text("hi "), local(0, Ty::Str)));
+        let count_body = expr(
+            Ty::Str,
+            ExprKind::If {
+                cond: Box::new(binary(BinOp::Eq, Ty::Bool, local(1, Ty::Int), int(0))),
+                then: Box::new(local(0, Ty::Str)),
+                els: Box::new(tail_call(
+                    2,
+                    Ty::Str,
+                    vec![concat(local(0, Ty::Str), text("!")), binary(BinOp::Sub, Ty::Int, local(1, Ty::Int), int(1))],
+                )),
+            },
+        );
+        let count = string_function("count", vec![Ty::Str, Ty::Int], 2, Ty::Str, count_body);
+        let init = string_function("init", Vec::new(), 0, Ty::Str, text("global"));
+        let main = string_function("main", Vec::new(), 1, Ty::Unit, main);
+        Program {
+            functions: vec![main, greet, count, init],
+            global_count: 1,
+            inits: vec![(0, 3)],
+            main: Some(0),
+            enums: Vec::new(),
+            tests: Vec::new(),
+            components: Vec::new(),
+            sources: Vec::new(),
+        }
+    }
+
+    /// The program of the normal run: a local string, a tail-call chain, an interpolation, a native and a global.
+    fn normal_program() -> Program {
+        // let s = greet("x"); print(s); print(count(s, 3)); print("[{s}] and [{s}]"); print(str.len(s)); print(global)
+        let interpolated = expr(
+            Ty::Str,
+            ExprKind::Str(vec![
+                StrPart::Text("[".into()),
+                StrPart::Expr(local(0, Ty::Str)),
+                StrPart::Text("] and [".into()),
+                StrPart::Expr(local(0, Ty::Str)),
+                StrPart::Text("]".into()),
+            ]),
+        );
+        let global = expr(Ty::Str, ExprKind::Global(0));
+        let main = block(
+            vec![
+                Stmt::Let {
+                    slot: 0,
+                    value: call(1, Ty::Str, vec![text("x")]),
+                },
+                Stmt::Expr(print(local(0, Ty::Str))),
+                Stmt::Expr(print(call(2, Ty::Str, vec![local(0, Ty::Str), int(3)]))),
+                Stmt::Expr(print(interpolated)),
+                Stmt::Expr(print(str_native(StrOp::Len, Ty::Int, vec![local(0, Ty::Str)]))),
+                Stmt::Expr(print(global)),
+            ],
+            None,
+        );
+        string_program(main)
+    }
+
+    /// The program that panics midway with a string local alive: `let s = greet("x"); print(str.slice(s, 1, 99))`.
+    fn panicking_program() -> Program {
+        let slice = str_native(
+            StrOp::Slice,
+            Ty::Str,
+            vec![local(0, Ty::Str), int(1), int(99)],
+        );
+        let main = block(
+            vec![
+                Stmt::Let {
+                    slot: 0,
+                    value: call(1, Ty::Str, vec![text("x")]),
+                },
+                Stmt::Expr(print(slice)),
+            ],
+            None,
+        );
+        string_program(main)
+    }
+
+    /// Runs `program` on the JIT as `run` does (in its own thread, with the globals of the run), and returns the output or
+    /// the panic, the live objects of the run's thread once it has finished, and the change of the caller's live objects
+    /// once the compiled program is dropped (its literals are released then).
+    fn run_counting(program: &Program) -> (Result<String, Panic>, usize, i64) {
+        let caller_start = kachel_rt::live_objects();
+        let main = program.main.expect("the test program has main");
+        let compiled = Compiled::compile(program, &[main]).expect("the test program compiles");
+        let mut out = Vec::new();
+        let (outcome, live_in_run) = on_program_stack(|| {
+            let outcome = compiled.run_here(main, &mut out);
+            (outcome, kachel_rt::live_objects())
+        });
+        drop(compiled);
+        let delta = kachel_rt::live_objects() as i64 - caller_start as i64;
+        (outcome.map(|()| String::from_utf8(out).expect("the output is text")), live_in_run, delta)
+    }
+
+    #[test]
+    fn a_normal_run_with_strings_releases_every_string() {
+        let program = normal_program();
+        let expected = "hi x\nhi x!!!\n[hi x] and [hi x]\n4\nglobal\n";
+        assert_eq!(agree(&program).as_deref(), Ok(expected));
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert_eq!(outcome.as_deref(), Ok(expected));
+        assert_eq!(live_in_run, 0, "the run leaves objects alive");
+        assert_eq!(delta, 0, "the compiled program leaves objects alive");
+    }
+
+    #[test]
+    fn a_panic_midway_releases_the_strings_of_the_frames() {
+        let program = panicking_program();
+        let panic = agree(&program).expect_err("the slice is out of range");
+        assert_eq!(panic.code, "E0503");
+        let (outcome, live_in_run, delta) = run_counting(&program);
+        assert!(outcome.is_err(), "the run panics");
+        assert_eq!(live_in_run, 0, "the panic leaves objects alive");
+        assert_eq!(delta, 0, "the compiled program leaves objects alive");
     }
 
     #[test]

@@ -20,111 +20,114 @@ function u0:5(i64, i64) -> i64 tail {
     fn8 = u0:0 sig8
 
 block0(v0: i64, v1: i64):
-    v4 -> v1
     v5 -> v1
-    v25 -> v1
-    v2 = iconst.i64 2
-    v3 = icmp slt v1, v2  ; v2 = 2
-    brif v3, block1, block2
-
-block1:
-    return v4
+    v6 -> v1
+    v26 -> v1
+    v3 = iconst.i64 2
+    v4 = icmp slt v1, v3  ; v3 = 2
+    brif v4, block2, block3
 
 block2:
-    jump block3
+    jump block1(v5)
 
 block3:
-    v6 = iconst.i64 1
-    v7, v8 = ssub_overflow.i64 v5, v6  ; v6 = 1
-    brif v8, block4, block5
+    jump block4
 
-block4 cold:
-    v9 = iconst.i32 4
-    call fn0(v0, v9)  ; v9 = 4
-    v10 = iconst.i64 0
-    return v10  ; v10 = 0
+block4:
+    v7 = iconst.i64 1
+    v8, v9 = ssub_overflow.i64 v6, v7  ; v7 = 1
+    brif v9, block5, block6
 
-block5:
-    v11 = load.i64 notrap aligned v0+256
-    v12 = iconst.i64 1
-    v13 = iadd v11, v12  ; v12 = 1
-    store notrap aligned v13, v0+256
-    v14 = iconst.i64 0x4e20
-    v15 = icmp sge v13, v14  ; v14 = 0x4e20
-    brif v15, block6, block7
+block5 cold:
+    v10 = iconst.i32 4
+    call fn0(v0, v10)  ; v10 = 4
+    v11 = iconst.i64 0
+    jump block1(v11)  ; v11 = 0
 
-block6 cold:
-    v16 = iconst.i32 5
-    call fn2(v0, v16)  ; v16 = 5
-    v17 = iconst.i64 0
-    return v17  ; v17 = 0
+block6:
+    v12 = load.i64 notrap aligned v0+256
+    v13 = iconst.i64 1
+    v14 = iadd v12, v13  ; v13 = 1
+    store notrap aligned v14, v0+256
+    v15 = iconst.i64 0x4e20
+    v16 = icmp sge v14, v15  ; v15 = 0x4e20
+    brif v16, block7, block8
 
-block7:
-    v18 = call fn1(v0, v7)
-    v19 = load.i64 notrap aligned v0+256
-    v20 = iconst.i64 -1
-    v21 = iadd v19, v20  ; v20 = -1
-    store notrap aligned v21, v0+256
-    v22 = load.i8 notrap aligned v0
-    brif v22, block8, block9
+block7 cold:
+    v17 = iconst.i32 5
+    call fn2(v0, v17)  ; v17 = 5
+    v18 = iconst.i64 0
+    jump block1(v18)  ; v18 = 0
 
-block8 cold:
-    v23 = iconst.i32 4
-    call fn3(v0, v23)  ; v23 = 4
-    v24 = iconst.i64 0
-    return v24  ; v24 = 0
+block8:
+    v19 = call fn1(v0, v8)
+    v20 = load.i64 notrap aligned v0+256
+    v21 = iconst.i64 -1
+    v22 = iadd v20, v21  ; v21 = -1
+    store notrap aligned v22, v0+256
+    v23 = load.i8 notrap aligned v0
+    brif v23, block9, block10
 
-block9:
-    v26 = iconst.i64 2
-    v27, v28 = ssub_overflow.i64 v25, v26  ; v26 = 2
-    brif v28, block10, block11
+block9 cold:
+    v24 = iconst.i32 4
+    call fn3(v0, v24)  ; v24 = 4
+    v25 = iconst.i64 0
+    jump block1(v25)  ; v25 = 0
 
-block10 cold:
-    v29 = iconst.i32 6
-    call fn4(v0, v29)  ; v29 = 6
-    v30 = iconst.i64 0
-    return v30  ; v30 = 0
+block10:
+    v27 = iconst.i64 2
+    v28, v29 = ssub_overflow.i64 v26, v27  ; v27 = 2
+    brif v29, block11, block12
 
-block11:
-    v31 = load.i64 notrap aligned v0+256
-    v32 = iconst.i64 1
-    v33 = iadd v31, v32  ; v32 = 1
-    store notrap aligned v33, v0+256
-    v34 = iconst.i64 0x4e20
-    v35 = icmp sge v33, v34  ; v34 = 0x4e20
-    brif v35, block12, block13
+block11 cold:
+    v30 = iconst.i32 6
+    call fn4(v0, v30)  ; v30 = 6
+    v31 = iconst.i64 0
+    jump block1(v31)  ; v31 = 0
 
-block12 cold:
-    v36 = iconst.i32 7
-    call fn6(v0, v36)  ; v36 = 7
-    v37 = iconst.i64 0
-    return v37  ; v37 = 0
+block12:
+    v32 = load.i64 notrap aligned v0+256
+    v33 = iconst.i64 1
+    v34 = iadd v32, v33  ; v33 = 1
+    store notrap aligned v34, v0+256
+    v35 = iconst.i64 0x4e20
+    v36 = icmp sge v34, v35  ; v35 = 0x4e20
+    brif v36, block13, block14
 
-block13:
-    v38 = call fn5(v0, v27)
-    v39 = load.i64 notrap aligned v0+256
-    v40 = iconst.i64 -1
-    v41 = iadd v39, v40  ; v40 = -1
-    store notrap aligned v41, v0+256
-    v42 = load.i8 notrap aligned v0
-    brif v42, block14, block15
+block13 cold:
+    v37 = iconst.i32 7
+    call fn6(v0, v37)  ; v37 = 7
+    v38 = iconst.i64 0
+    jump block1(v38)  ; v38 = 0
 
-block14 cold:
-    v43 = iconst.i32 5
-    call fn7(v0, v43)  ; v43 = 5
-    v44 = iconst.i64 0
-    return v44  ; v44 = 0
+block14:
+    v39 = call fn5(v0, v28)
+    v40 = load.i64 notrap aligned v0+256
+    v41 = iconst.i64 -1
+    v42 = iadd v40, v41  ; v41 = -1
+    store notrap aligned v42, v0+256
+    v43 = load.i8 notrap aligned v0
+    brif v43, block15, block16
 
-block15:
-    v45, v46 = sadd_overflow.i64 v18, v38
-    brif v46, block16, block17
+block15 cold:
+    v44 = iconst.i32 5
+    call fn7(v0, v44)  ; v44 = 5
+    v45 = iconst.i64 0
+    jump block1(v45)  ; v45 = 0
 
-block16 cold:
-    v47 = iconst.i32 8
-    call fn8(v0, v47)  ; v47 = 8
-    v48 = iconst.i64 0
-    return v48  ; v48 = 0
+block16:
+    v46, v47 = sadd_overflow.i64 v19, v39
+    brif v47, block17, block18
 
-block17:
-    return v45
+block17 cold:
+    v48 = iconst.i32 8
+    call fn8(v0, v48)  ; v48 = 8
+    v49 = iconst.i64 0
+    jump block1(v49)  ; v49 = 0
+
+block18:
+    jump block1(v46)
+
+block1(v2: i64):
+    return v2
 }

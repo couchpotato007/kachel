@@ -12,7 +12,7 @@ use crate::runtime::{self, FrameSite, JitCtx, PanicSite, Tables};
 use kachel_ir::MAX_DEPTH;
 use crate::JitError;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, AbiParam, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
+use cranelift_codegen::ir::{types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
@@ -236,7 +236,7 @@ impl<'p> Unit<'p> {
         self.clif.push((function.name.clone(), cl.func.to_string()));
         self.module
             .define_function(declared.id, &mut cl)
-            .unwrap_or_else(|e| panic!("the JIT cannot compile {}: {e}", function.name));
+            .unwrap_or_else(|e| panic!("the JIT cannot compile {}: {e:?}", function.name));
         self.module.clear_context(&mut cl);
         Ok(())
     }
@@ -325,6 +325,16 @@ struct FnCompiler<'c, 'p, 'f> {
     /// The machine type of the result, `None` for unit.
     ret: Option<types::Type>,
     vars: HashMap<(usize, types::Type), Variable>,
+    /// The block that returns from the function: it takes the result (when there is one) and releases the owned slots
+    /// first (plain reference counting, ADR 0035 stage 1). Every return, and every panic path, jumps to it.
+    exit: Block,
+    /// The slots that own a string (the parameters and the `let`s of strings): released when the function leaves.
+    owned: Vec<usize>,
+    /// The strings of the expressions being compiled that are not consumed yet (arguments evaluated so far, the left
+    /// operand of an operator). A panic or a return releases them where it leaves.
+    pending: Vec<Value>,
+    /// The tail calls: each block takes the arguments, releases the owned slots and makes the call (`finish_exits`).
+    tails: Vec<(Block, FuncId)>,
 }
 
 impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
@@ -340,6 +350,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         b.switch_to_block(entry);
         let values = b.block_params(entry).to_vec();
         let ret = machine_type(&declared.ret, &function.file, &function.body.span)?;
+        let exit = b.create_block();
+        if let Some(t) = ret {
+            b.append_block_param(exit, t);
+        }
         let mut compiler = FnCompiler {
             unit,
             b,
@@ -347,6 +361,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ctx: values[0],
             ret,
             vars: HashMap::new(),
+            exit,
+            owned: Vec::new(),
+            pending: Vec::new(),
+            tails: Vec::new(),
         };
         let mut next = 1;
         for (slot, param) in declared.params.iter().enumerate() {
@@ -354,6 +372,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 let var = compiler.var(slot, t);
                 compiler.b.def_var(var, values[next]);
                 next += 1;
+                compiler.own(slot, param);
             }
         }
         Ok(compiler)
@@ -363,14 +382,11 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     fn body(mut self, function: &'p Function, _declared: &Declared) -> Result<(), JitError> {
         let out = self.expr(&function.body)?;
         match out {
-            Out::Value(v) => {
-                self.b.ins().return_(&[v]);
-            }
-            Out::Unit => {
-                self.b.ins().return_(&[]);
-            }
+            Out::Value(v) => self.jump_exit(Some(v)),
+            Out::Unit => self.jump_exit(None),
             Out::Diverged => {}
         }
+        self.finish_exits();
         self.b.seal_all_blocks();
         let config = self.unit.module.target_config();
         self.b.finalize(config);
@@ -429,7 +445,11 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             None => Ok(Out::Unit),
             Some(t) => {
                 let var = self.var(slot, t);
-                Ok(Out::Value(self.b.use_var(var)))
+                let value = self.b.use_var(var);
+                if unaliased(&e.ty) == &Ty::Str {
+                    self.retain(value);
+                }
+                Ok(Out::Value(value))
             }
         }
     }
@@ -452,6 +472,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             types::F64 => self.b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
             _ => raw,
         };
+        if unaliased(&e.ty) == &Ty::Str {
+            self.retain(value);
+        }
         Ok(Out::Value(value))
     }
 
@@ -481,12 +504,19 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let intrinsic = callee.file.is_empty();
         let mut values = vec![self.ctx];
         let mut arg_types = Vec::with_capacity(args.len());
+        let mark = self.pending.len();
         for arg in args {
             arg_types.push(arg.ty.clone());
             match self.expr(arg)? {
-                Out::Value(v) => values.push(v),
+                Out::Value(v) => {
+                    self.hold(&arg.ty, v);
+                    values.push(v);
+                }
                 Out::Unit => {}
-                Out::Diverged => return Ok(Out::Diverged),
+                Out::Diverged => {
+                    self.pending.truncate(mark);
+                    return Ok(Out::Diverged);
+                }
             }
         }
         let id = self
@@ -494,8 +524,19 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             .callee(fid, &arg_types, &e.ty, &self.function.file, &e.span)?;
         let callee_ref: FuncRef = self.unit.module.declare_func_in_func(id, self.b.func);
         if tail && !intrinsic {
-            // The callee's panic flag is seen by our caller, which is the one that checks it after its own call.
-            self.b.ins().return_call(callee_ref, &values);
+            // The arguments are passed on, and the other temporaries are released. The block of the call releases the
+            // owned slots of this frame before it calls (`finish_exits`), so the callee's panic flag is seen by our caller.
+            self.pending.truncate(mark);
+            self.release_pending();
+            let block = self.b.create_block();
+            let mut passed = Vec::with_capacity(values.len());
+            for v in &values {
+                let t = self.b.func.dfg.value_type(*v);
+                self.b.append_block_param(block, t);
+                passed.push(BlockArg::Value(*v));
+            }
+            self.b.ins().jump(block, &passed);
+            self.tails.push((block, id));
             return Ok(Out::Diverged);
         }
         // The depth check of a non-tail call (ADR 0035, point 7): the call would be the frame number `depth + 1` of the
@@ -507,6 +548,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.b.ins().store(flags, deeper, self.ctx, depth_offset);
         let too_deep = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, deeper, MAX_DEPTH as i64);
         self.trap_if(too_deep, "E0506", &format!("stack overflow (depth {MAX_DEPTH})"), &e.span);
+        self.pending.truncate(mark);
 
         let inst = self.b.ins().call(callee_ref, &values);
         let results = self.b.inst_results(inst).to_vec();
@@ -551,15 +593,91 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
 
     /// Returns a dummy result from the current function: a panic path has no value to give.
     fn return_dummy(&mut self) {
+        self.release_pending();
+        let dummy = match self.ret {
+            Some(t) => Some(self.zero(t)),
+            None => None,
+        };
+        self.jump_exit(dummy);
+    }
+
+    /// Leaves the function with `value` (none for unit): a jump to the exit block, which releases the owned slots
+    /// (`finish_exits`).
+    fn jump_exit(&mut self, value: Option<Value>) {
+        match value {
+            Some(v) => {
+                self.b.ins().jump(self.exit, &[BlockArg::Value(v)]);
+            }
+            None => {
+                self.b.ins().jump(self.exit, &[]);
+            }
+        }
+    }
+
+    /// Emits the blocks that leave the function other than by the exit: each tail call releases the owned slots and
+    /// makes its call; then the exit block releases them and returns. Called once the whole body is compiled, so that
+    /// every owned slot is known.
+    fn finish_exits(&mut self) {
+        // The predecessors of these blocks are all known now, so they are sealed before a variable is read in them
+        // (a read in an unsealed block would add block parameters).
+        for (block, callee) in std::mem::take(&mut self.tails) {
+            self.b.switch_to_block(block);
+            let params = self.b.block_params(block).to_vec();
+            self.b.seal_block(block);
+            self.release_owned();
+            let callee_ref = self.unit.module.declare_func_in_func(callee, self.b.func);
+            self.b.ins().return_call(callee_ref, &params);
+        }
+        self.b.switch_to_block(self.exit);
+        let result = self.b.block_params(self.exit).first().copied();
+        self.b.seal_block(self.exit);
+        self.release_owned();
         match self.ret {
-            Some(t) => {
-                let zero = self.zero(t);
-                self.b.ins().return_(&[zero]);
+            Some(_) => {
+                let value = result.expect("the exit block takes the result");
+                self.b.ins().return_(&[value]);
             }
             None => {
                 self.b.ins().return_(&[]);
             }
         }
+    }
+
+    /// Records that `slot` (of type `ty`) owns a string when it is a string.
+    fn own(&mut self, slot: usize, ty: &Ty) {
+        if unaliased(ty) == &Ty::Str && !self.owned.contains(&slot) {
+            self.owned.push(slot);
+        }
+    }
+
+    /// Releases the owned slots: a slot that was never assigned on the path holds 0, which releases nothing.
+    fn release_owned(&mut self) {
+        for slot in self.owned.clone() {
+            let var = self.var(slot, types::I64);
+            let value = self.b.use_var(var);
+            self.release_string(value);
+        }
+    }
+
+    /// Releases the strings that the expressions being compiled hold (the control flow leaves them behind).
+    fn release_pending(&mut self) {
+        for value in self.pending.clone() {
+            self.release_string(value);
+        }
+    }
+
+    /// Holds `value` of type `ty` as a temporary of the expression being compiled, if it is a string (`release_pending`).
+    fn hold(&mut self, ty: &Ty, value: Value) {
+        if unaliased(ty) == &Ty::Str {
+            self.pending.push(value);
+        }
+    }
+
+    /// Releases the string `value` (a reference the code owns); a null word releases nothing.
+    fn release_string(&mut self, value: Value) {
+        let release = self.unit.helper("kachel_jit_release", &[types::I64], None);
+        let release = self.unit.module.declare_func_in_func(release, self.b.func);
+        self.b.ins().call(release, &[value]);
     }
 
     /// `print(x)`: an int or a bool through its helper, any other one-word value through `print_word`, which shows it as
@@ -690,12 +808,16 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 }
             }
         }
+        let mark = self.pending.len();
         let Some(l) = self.value(lhs)? else {
             return Ok(Out::Diverged);
         };
+        self.hold(&lhs.ty, l);
         let Some(r) = self.value(rhs)? else {
+            self.pending.truncate(mark);
             return Ok(Out::Diverged);
         };
+        self.pending.truncate(mark);
         if unaliased(&lhs.ty) == &Ty::Str {
             return Ok(Out::Value(self.string_comparison(op, l, r)));
         }
@@ -859,23 +981,31 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                         let t = machine_type(&value.ty, &self.function.file, &value.span)?
                             .expect("a value has a machine type");
                         let var = self.var(*slot, t);
+                        if unaliased(&value.ty) == &Ty::Str {
+                            // The slot's previous string is released (a `let` in a loop runs again).
+                            let old = self.b.use_var(var);
+                            self.release_string(old);
+                            self.own(*slot, &value.ty);
+                        }
                         self.b.def_var(var, v);
                     }
                     Out::Unit => {}
                     Out::Diverged => return Ok(Out::Diverged),
                 },
-                Stmt::Expr(x) => {
-                    if let Out::Diverged = self.expr(x)? {
-                        return Ok(Out::Diverged);
-                    }
-                }
+                Stmt::Expr(x) => match self.expr(x)? {
+                    Out::Diverged => return Ok(Out::Diverged),
+                    Out::Value(v) => self.release_if_string(&x.ty, v),
+                    Out::Unit => {}
+                },
                 Stmt::Return(x) => {
                     match self.expr(x)? {
                         Out::Value(v) => {
-                            self.b.ins().return_(&[v]);
+                            self.release_pending();
+                            self.jump_exit(Some(v));
                         }
                         Out::Unit => {
-                            self.b.ins().return_(&[]);
+                            self.release_pending();
+                            self.jump_exit(None);
                         }
                         Out::Diverged => {}
                     }
@@ -909,16 +1039,24 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     fn native_call(&mut self, e: &Expr, native: NativeFn, sig_params: &[Ty], sig_ret: &Ty, args: &[Expr]) -> Result<Out, JitError> {
         let mut values = Vec::with_capacity(args.len());
         let mut arg_tys = Vec::with_capacity(args.len());
+        let mark = self.pending.len();
         for arg in args {
             machine_type(&arg.ty, &self.function.file, &arg.span)?
                 .ok_or_else(|| self.unsupported(&format!("a native with an argument of type {}", arg.ty), &arg.span))?;
             arg_tys.push(arg.ty.clone());
             match self.expr(arg)? {
-                Out::Value(v) => values.push(v),
+                Out::Value(v) => {
+                    self.hold(&arg.ty, v);
+                    values.push(v);
+                }
                 Out::Unit => unreachable!("sema checks that a native's argument has a value"),
-                Out::Diverged => return Ok(Out::Diverged),
+                Out::Diverged => {
+                    self.pending.truncate(mark);
+                    return Ok(Out::Diverged);
+                }
             }
         }
+        self.pending.truncate(mark);
         self.native_values(&e.span, &e.ty, native, sig_params, sig_ret, &values, &arg_tys)
     }
 
@@ -988,9 +1126,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// Releases the value `value` of type `ty` when it is a string (the one reference the expression owns).
     fn release_if_string(&mut self, ty: &Ty, value: Value) {
         if unaliased(ty) == &Ty::Str {
-            let release = self.unit.helper("kachel_jit_release", &[types::I64], None);
-            let release = self.unit.module.declare_func_in_func(release, self.b.func);
-            self.b.ins().call(release, &[value]);
+            self.release_string(value);
         }
     }
 
@@ -1023,17 +1159,23 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 .collect();
             return Ok(Out::Value(self.literal(&text)));
         }
+        let mark = self.pending.len();
         let mut accumulated: Option<Value> = None;
         for part in parts {
+            if let Some(left) = accumulated {
+                self.pending.push(left);
+            }
             let piece = match part {
                 StrPart::Text(text) => self.literal(text),
                 StrPart::Expr(x) => {
                     let Some(value) = self.value(x)? else {
+                        self.pending.truncate(mark);
                         return Ok(Out::Diverged);
                     };
                     self.show(x, value)?
                 }
             };
+            self.pending.truncate(mark);
             accumulated = Some(match accumulated {
                 None => piece,
                 Some(left) => self.concat_values(left, piece),
@@ -1071,12 +1213,16 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
 
     /// `l .. r` on two strings (both owned).
     fn concat(&mut self, lhs: &Expr, rhs: &Expr) -> Result<Out, JitError> {
+        let mark = self.pending.len();
         let Some(l) = self.value(lhs)? else {
             return Ok(Out::Diverged);
         };
+        self.hold(&lhs.ty, l);
         let Some(r) = self.value(rhs)? else {
+            self.pending.truncate(mark);
             return Ok(Out::Diverged);
         };
+        self.pending.truncate(mark);
         Ok(Out::Value(self.concat_values(l, r)))
     }
 
