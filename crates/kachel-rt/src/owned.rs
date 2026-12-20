@@ -2,7 +2,8 @@
 
 use kachel_sema::Ty;
 
-use crate::heap::{array_len, array_words, boxed_words, release, retain, variant_tag};
+use crate::build;
+use crate::heap::{array_len, array_words, boxed_set, boxed_words, is_unique, release, retain, variant_tag};
 use crate::typeinfo::{type_info, Installed, TypeInfo};
 use crate::value_ops;
 use crate::Layout;
@@ -48,12 +49,7 @@ impl Owned {
             Ty::Record(fields, None) => fields.iter().map(|(_, t)| t.clone()).collect(),
             other => panic!("kachel-rt: a value of {other} has no parts"),
         };
-        let body: &[u64] = if Layout::is_boxed_aggregate(self.info.ty(), &Installed) {
-            // SAFETY: a boxed aggregate's one word is a live object that `self` keeps alive.
-            unsafe { boxed_words(self.words[0]) }
-        } else {
-            &self.words
-        };
+        let body = self.body();
         let mut pos = 0;
         items
             .iter()
@@ -65,6 +61,59 @@ impl Owned {
                 part
             })
             .collect()
+    }
+
+    /// The item at `index` of a tuple, or the field at position `index` of a record (in label order), owning its own
+    /// references.
+    pub fn item(&self, index: usize) -> Owned {
+        let (offset, info) = locate(self.info.ty(), index);
+        share(&self.body()[offset..offset + info.layout().words()], info)
+    }
+
+    /// The field `label` of a record, owning its own references.
+    pub fn field(&self, label: &str) -> Owned {
+        self.item(index_of(self.info.ty(), label))
+    }
+
+    /// The record with its field `label` replaced by `value`, which has the field's type. An unshared record is changed
+    /// in place (its object, when boxed); a shared one is copied, and the other holders keep the old values.
+    pub fn with_field(self, label: &str, value: Owned) -> Owned {
+        let info = self.info;
+        let index = index_of(info.ty(), label);
+        let (offset, field) = locate(info.ty(), index);
+        assert_eq!(value.info().ty(), field.ty(), "kachel-rt: the field `{label}` has another type");
+        let n = field.layout().words();
+        let new = value.into_words();
+        if !Layout::is_boxed_aggregate(info.ty(), &Installed) {
+            let mut words = self.into_words();
+            release_pointers(&words[offset..offset + n], field.layout().ptrs());
+            words[offset..offset + n].copy_from_slice(&new);
+            return Owned::new(words, info);
+        }
+        let p = self.words[0];
+        // SAFETY: `p` is the live object that `self` keeps alive.
+        if unsafe { is_unique(p) } {
+            // SAFETY: as above; the old field's references are released before its words are replaced.
+            unsafe {
+                release_pointers(&boxed_words(p)[offset..offset + n], field.layout().ptrs());
+                boxed_set(p, offset, &new);
+            }
+            return self;
+        }
+        let mut parts = self.parts();
+        parts[index] = Owned::new(new, field);
+        let fields: Vec<(&str, Vec<u64>)> = labels(info.ty()).into_iter().zip(parts.into_iter().map(Owned::into_words)).collect();
+        Owned::new(build::record(info, fields), info)
+    }
+
+    /// The words of the body of a tuple or record: its own words, or the words of its object when it is boxed.
+    fn body(&self) -> &[u64] {
+        if Layout::is_boxed_aggregate(self.info.ty(), &Installed) {
+            // SAFETY: a boxed aggregate's one word is a live object that `self` keeps alive.
+            unsafe { boxed_words(self.words[0]) }
+        } else {
+            &self.words
+        }
     }
 
     /// The elements of an array value, each owning its own references.
@@ -100,6 +149,36 @@ fn share(words: &[u64], info: &'static TypeInfo) -> Owned {
         }
     }
     Owned::new(words.to_vec(), info)
+}
+
+/// The items of a tuple or record type in layout order: the label of each record field (none for a tuple), and its type.
+fn items_of(ty: &Ty) -> Vec<(Option<&str>, &Ty)> {
+    match resolve(ty) {
+        Ty::Tuple(items) => items.iter().map(|t| (None, t)).collect(),
+        Ty::Record(fields, None) => fields.iter().map(|(l, t)| (Some(l.as_str()), t)).collect(),
+        other => panic!("kachel-rt: a value of {other} has no items"),
+    }
+}
+
+/// The word offset of item `index` in the body of a tuple or record of type `ty`, and the type of the item.
+fn locate(ty: &Ty, index: usize) -> (usize, &'static TypeInfo) {
+    let items = items_of(ty);
+    assert!(index < items.len(), "kachel-rt: item {index} of {ty} does not exist");
+    let offset = items[..index].iter().map(|(_, t)| type_info(t).layout().words()).sum();
+    (offset, type_info(items[index].1))
+}
+
+/// The position of the field `label` in the record type `ty`.
+fn index_of(ty: &Ty, label: &str) -> usize {
+    items_of(ty)
+        .iter()
+        .position(|(l, _)| *l == Some(label))
+        .unwrap_or_else(|| panic!("kachel-rt: the record of {ty} has no field `{label}`"))
+}
+
+/// The labels of the fields of the record type `ty`, in layout order.
+fn labels(ty: &Ty) -> Vec<&str> {
+    items_of(ty).into_iter().map(|(l, _)| l.expect("kachel-rt: a record field has a label")).collect()
 }
 
 /// The type behind aliases: the one whose shape the words follow.

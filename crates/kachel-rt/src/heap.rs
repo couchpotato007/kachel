@@ -397,6 +397,23 @@ pub unsafe fn boxed_words<'a>(p: u64) -> &'a [u64] {
     body(p, BOXED_BODY)
 }
 
+/// Whether the object `p` has one reference, the caller's: then the caller may change it in place.
+///
+/// # Safety
+/// `p` must be a live object of this runtime.
+pub unsafe fn is_unique(p: u64) -> bool {
+    (*(p as *const Header)).rc == 1
+}
+
+/// Overwrites the words of the boxed object `p` from word `at` of its body with `words`.
+///
+/// # Safety
+/// `p` must be a live boxed object of this runtime whose body holds `at + words.len()` words. The caller owns the
+/// references the new words hold, and has released those the replaced words held.
+pub unsafe fn boxed_set(p: u64, at: usize, words: &[u64]) {
+    fill(p, BOXED_BODY + at, words);
+}
+
 /// A new closure object for function `func` with the environment `env` (parts in order, words `words`). A top-level
 /// function used as a value is a closure with an empty environment.
 pub fn closure_new(func: u64, env: Vec<Part>, words: &[u64]) -> u64 {

@@ -31,4 +31,6 @@ mod build_tests;
 #[cfg(test)]
 mod heap_tests;
 #[cfg(test)]
+mod owned_tests;
+#[cfg(test)]
 mod subst_tests;
