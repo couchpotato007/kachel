@@ -8,6 +8,9 @@ mod common;
 #[path = "random/gen.rs"]
 mod gen;
 
+#[path = "random/reduce.rs"]
+mod reduce;
+
 use std::path::PathBuf;
 use std::process::Output;
 
@@ -78,23 +81,63 @@ fn judge(out: &Output) -> Option<Kind> {
     }
 }
 
-/// Runs one seed through the whole check; `Err` names the kind and the output.
-fn run_seed(seed: u64) -> Result<(), (Kind, String)> {
-    let program = gen::generate(seed);
-    let path = write_program(seed, &program.source);
-    if let Err(report) = check(&path) {
-        return Err((Kind::Check, report));
-    }
+/// Runs `path` on both backends; `None` when the run is fine, else the kind of failure and the output.
+fn run_both(path: &std::path::Path) -> Option<(Kind, Output)> {
     let out = common::kachel()
         .args(["run", "--backend=both"])
-        .arg(&path)
+        .arg(path)
         .env("KACHEL_LEAK_CHECK", "1")
         .output()
         .expect("kachel runs");
-    match judge(&out) {
-        None => Ok(()),
-        Some(kind) => Err((kind, format!("stdout:\n{}\nstderr:\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))),
+    judge(&out).map(|kind| (kind, out))
+}
+
+/// The output of a run, stdout then stderr.
+fn output_text(out: &Output) -> String {
+    format!("stdout:\n{}\nstderr:\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+}
+
+/// Does the program at `path` fail in the same way as `kind`? A `Check` failure is a program that does not check.
+fn fails_as(path: &std::path::Path, kind: &Kind) -> bool {
+    if *kind == Kind::Check {
+        return check(path).is_err();
     }
+    check(path).is_ok() && matches!(run_both(path), Some((k, _)) if k == *kind)
+}
+
+/// Runs one seed through the whole check. On a failure the program is reduced (ADR 0055, point 5) to a smaller one that
+/// fails in the same way; `Err` names the kind, the program files and both outputs.
+fn run_seed(seed: u64) -> Result<(), (Kind, String)> {
+    let program = gen::generate(seed);
+    let path = write_program(seed, &program.source);
+    let (kind, original) = match check(&path) {
+        Err(report) => (Kind::Check, report),
+        Ok(()) => match run_both(&path) {
+            None => return Ok(()),
+            Some((kind, out)) => (kind, output_text(&out)),
+        },
+    };
+    let candidate = seed_dir(seed).join("candidate.kl");
+    let reduced = reduce::reduce(&program.module, &mut |m| {
+        std::fs::write(&candidate, gen::render(m)).expect("a candidate program");
+        fails_as(&candidate, &kind)
+    });
+    let reduced_source = gen::render(&reduced);
+    let reduced_path = seed_dir(seed).join("reduced.kl");
+    std::fs::write(&reduced_path, &reduced_source).expect("the reduced program");
+    let reduced_output = match (&kind, run_both(&reduced_path)) {
+        (Kind::Check, _) => check(&reduced_path).err().unwrap_or_default(),
+        (_, Some((_, out))) => output_text(&out),
+        (_, None) => String::from("(no failure)"),
+    };
+    Err((
+        kind,
+        format!(
+            "program: {}\nreduced program: {}\nreduced source:\n{reduced_source}\nreduced output:\n{reduced_output}\noriginal output:\n{original}",
+            path.display(),
+            reduced_path.display()
+        ),
+    ))
 }
 
 #[test]
@@ -131,6 +174,23 @@ fn many_seeds() {
 /// asserts it here, so a generator that stops writing one fails the suite.
 fn covered() -> std::collections::BTreeSet<&'static str> {
     (0..200).flat_map(|seed| gen::generate(seed).constructs).collect()
+}
+
+/// The reducer (ADR 0055, point 5) with an artificial failure: the program fails while its source contains
+/// `map.insert`. The reduced program keeps one statement of `main` and no function.
+#[test]
+fn reducer_keeps_only_what_the_failure_needs() {
+    let (seed, program) = (0..200)
+        .map(|seed| (seed, gen::generate(seed)))
+        .find(|(_, p)| p.source.contains("map.insert") && p.module.fns.is_empty())
+        .expect("a seed with map.insert in main");
+    let reduced = reduce::reduce(&program.module, &mut |m| gen::render(m).contains("map.insert"));
+    let source = gen::render(&reduced);
+    assert!(source.contains("map.insert"), "seed {seed}: the reduced program lost the failure:\n{source}");
+    assert!(
+        reduced.main.len() == 1 && reduced.fns.is_empty() && reduced.enums.is_empty(),
+        "seed {seed}: the reduced program is not minimal:\n{source}"
+    );
 }
 
 #[test]
