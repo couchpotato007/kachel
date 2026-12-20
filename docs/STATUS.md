@@ -78,13 +78,16 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
    - #71 hot reload on the JIT (ADR 0053): fakes go on across generations, state handed over by value with a type
      fingerprint, one `JitCache` per run, compiled code in reference-counted `CodeUnit`s that pinned closures keep
      alive. Reload of the sample bar: JIT 64 ms, interpreter 18 ms. Clippy 1.100 lints cleaned up.
+   - #67 Perceus (ADR 0054): RC plan per instance (`kachel-jit/src/rc.rs`): moves at last uses, borrowed reads and
+     parameters (per SCC, with a tail-call rule), in-place `{p with}` and constructor reuse in `match`;
+     `kachel dump --stage=low`; the golden suite runs with `KACHEL_LEAK_CHECK=1` on both backends.
    - `tests/golden/jit_unsupported.txt` and the LANGUAGE.md `JIT_SKIPPED` list are empty: every golden case runs on
      both backends.
    - Carried, open: idle VmRSS of the sample bar is 19.0–19.2 MB on the JIT against 15.0–15.2 MB on the interpreter,
      and #59's goal (not above 14.4 MB) is missed too: both are on #73. Still refused on the JIT (`RefusalKind::
      DynamicUse`): a polymorphically recursive function as a value or component, or passing functions/signals/
-     elements to one: #74 decides. Note for #67: a pinned closure object must not be reused in place without unpinning it (ADR 0053).
-   - Next, one ticket at a time (one cargo process): #67 Perceus, #68 random program
+     elements to one: #74 decides. 
+   - Next, one ticket at a time (one cargo process): #68 random program
      generator, #72 bench and C references, #73 optimise (memory), #76, #77, #78, then #74 completion (JIT default,
      aarch64, language reference). At the end: review the branch (inline or a Haiku agent, not the `code-review`
      skill), fix in one implementer, close #34, and remove the agent worktrees under `.claude/worktrees/` with their
