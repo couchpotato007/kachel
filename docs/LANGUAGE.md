@@ -873,6 +873,11 @@ Children may be control flow: `if` gives the children of the branch taken, `matc
 not separated by commas), and `for ... key k` one set of children per item. The key is required (`E0112`), must be
 `eq` and `hash`, and must differ between items (`E0508` at run time). A property inside control flow is `E0113`.
 
+A `for` pattern that destructures the item behaves like a name: `for (i, w) in rows key i` and `for {id, name} in rows key
+id` both give each name a derived value of the item (the key closure still gets the whole item). An item whose key is
+kept keeps its instances and their `state` when its value changes, and only the bindings that read the changed names
+run again. The two forms behave alike; a name the pattern does not bind is not made (ADR 0028, amendment).
+
 ```kachel check
 component Tabs({names = ["a", "b"], on = 1})
   Row { spacing = 4px,
