@@ -4,6 +4,7 @@
 #![allow(clippy::result_large_err)] // the error of a check is a whole `Diagnostic`, by design
 
 mod check;
+pub mod elements;
 mod exhaust;
 mod load;
 mod nodes;

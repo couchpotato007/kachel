@@ -7,7 +7,7 @@ use crate::exhaust::{self, Pat, Sig, BOOL};
 use crate::load::SourceFile;
 use crate::nodes::{visit_item, visit_test, Node};
 use crate::types::Ty;
-use crate::{Annotation, Builtin, ElementRef, ItemText, JsonEnum, JsonSchema, JsonShape, Model, Res, Texts};
+use crate::{elements, Annotation, Builtin, ElementRef, ItemText, JsonEnum, JsonSchema, JsonShape, Model, Res, Texts};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_syntax::ast::*;
 use std::collections::HashMap;
@@ -2507,35 +2507,29 @@ impl<'a> Checker<'a> {
     /// The props of a built-in element, in declaration order (SPEC 10.1), each with its type and how it is filled in
     /// when it is left out. Every element also takes `width` and `height`, which are optional.
     fn builtin_props(&self, target: ElementRef) -> Vec<(String, Ty, PropFill)> {
-        use PropFill::{Default as D, Optional as O, Required as R};
-        let p = |name: &str, ty: Ty, fill: PropFill| (name.to_string(), ty, fill);
-        let mut props = match target {
-            ElementRef::Text => vec![p("text", Ty::Str, R), p("color", Ty::Color, D), p("size", Ty::Length, D)],
-            ElementRef::Button => vec![
-                p("text", Ty::Str, R),
-                p("active", Ty::Bool, D),
-                p("on_click", Ty::Fn(Vec::new(), Box::new(Ty::Unit)), O),
-                p("color", Ty::Color, D),
-                p("background", Ty::Color, D),
-                p("active_background", Ty::Color, D),
-                p("padding", Ty::Length, D),
-                p("radius", Ty::Length, D),
-                p("size", Ty::Length, D),
-            ],
-            ElementRef::Row | ElementRef::Column => {
-                vec![p("spacing", Ty::Length, D), p("padding", Ty::Length, D), p("align", self.align_ty(), D)]
-            }
-            ElementRef::Box => vec![
-                p("padding", Ty::Length, D),
-                p("background", Ty::Color, D),
-                p("radius", Ty::Length, D),
-                p("align", self.align_ty(), D),
-            ],
-            ElementRef::Component(_) => unreachable!("a component's props are its own"),
-        };
-        props.push(p("width", Ty::Length, O));
-        props.push(p("height", Ty::Length, O));
-        props
+        use elements::{PropFill as Fill, PropTy};
+        if let ElementRef::Component(_) = target {
+            unreachable!("a component's props are its own");
+        }
+        elements::element_props(target)
+            .iter()
+            .map(|spec| {
+                let ty = match spec.ty {
+                    PropTy::Str => Ty::Str,
+                    PropTy::Bool => Ty::Bool,
+                    PropTy::Color => Ty::Color,
+                    PropTy::Length => Ty::Length,
+                    PropTy::Align => self.align_ty(),
+                    PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
+                };
+                let fill = match spec.fill {
+                    Fill::Required => PropFill::Required,
+                    Fill::Optional => PropFill::Optional,
+                    Fill::Color(_) | Fill::Length(_) | Fill::Bool(_) | Fill::Align(_) => PropFill::Default,
+                };
+                (spec.name.to_string(), ty, fill)
+            })
+            .collect()
     }
 
     /// The type `Align` of the prelude (SPEC 10.1).

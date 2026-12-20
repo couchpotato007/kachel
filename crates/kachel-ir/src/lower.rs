@@ -8,6 +8,7 @@ use crate::{
     Program, Prop, Stmt,
 };
 use kachel_diag::{span_of, Span};
+use kachel_sema::elements;
 use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
 use kachel_syntax::ast::{
     Arm as AArm, AssignOp, Block, ElementEntry, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, LitValue,
@@ -20,16 +21,6 @@ use std::rc::Rc;
 /// The props of each component by global item id, in declaration order: the label, and the function and type of the
 /// default if the prop has one (SPEC 10.1).
 type PropTable = HashMap<usize, Vec<(Rc<str>, Option<(FnId, Ty)>)>>;
-
-/// The defaults of the built-in props that are left out (SPEC 10.1, ADR 0022): `Text`'s color and size, `Row`'s
-/// spacing and padding.
-const TEXT_COLOR: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
-const TEXT_SIZE: f64 = 14.0;
-const BUTTON_COLOR: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
-const BUTTON_BACKGROUND: [u8; 4] = [0x33, 0x33, 0x33, 0xff];
-const BUTTON_ACTIVE: [u8; 4] = [0x5e, 0x81, 0xac, 0xff];
-const BUTTON_PADDING: f64 = 4.0;
-const BUTTON_RADIUS: f64 = 4.0;
 
 /// Lowers the checked packages into one program. Functions are numbered by global item id: the items
 /// of the packages in order, then one function per intrinsic. Lambdas follow.
@@ -1193,46 +1184,32 @@ impl<'a> Lowerer<'a> {
 
     /// The props of a built-in element (SPEC 10.1), in declaration order: its type and how each is filled in.
     fn builtin_props(&self, target: ElementRef) -> Vec<(&'static str, Ty, Fill)> {
-        let text_color = Fill::Default(ExprKind::Color(TEXT_COLOR));
-        let length = |x: f64| Fill::Default(ExprKind::Length(x));
-        let mut props = match target {
-            ElementRef::Text => vec![
-                ("text", Ty::Str, Fill::Required),
-                ("color", Ty::Color, text_color),
-                ("size", Ty::Length, length(TEXT_SIZE)),
-            ],
-            ElementRef::Button => vec![
-                ("text", Ty::Str, Fill::Required),
-                ("active", Ty::Bool, Fill::Default(ExprKind::Bool(false))),
-                ("on_click", Ty::Fn(Vec::new(), Box::new(Ty::Unit)), Fill::Optional),
-                ("color", Ty::Color, Fill::Default(ExprKind::Color(BUTTON_COLOR))),
-                ("background", Ty::Color, Fill::Default(ExprKind::Color(BUTTON_BACKGROUND))),
-                ("active_background", Ty::Color, Fill::Default(ExprKind::Color(BUTTON_ACTIVE))),
-                ("padding", Ty::Length, length(BUTTON_PADDING)),
-                ("radius", Ty::Length, length(BUTTON_RADIUS)),
-                ("size", Ty::Length, length(TEXT_SIZE)),
-            ],
-            ElementRef::Row => vec![
-                ("spacing", Ty::Length, length(0.0)),
-                ("padding", Ty::Length, length(0.0)),
-                ("align", self.align_ty(), Fill::Default(self.align_variant("Center"))),
-            ],
-            ElementRef::Column => vec![
-                ("spacing", Ty::Length, length(0.0)),
-                ("padding", Ty::Length, length(0.0)),
-                ("align", self.align_ty(), Fill::Default(self.align_variant("Start"))),
-            ],
-            ElementRef::Box => vec![
-                ("padding", Ty::Length, length(0.0)),
-                ("background", Ty::Color, Fill::Default(ExprKind::Color([0, 0, 0, 0]))),
-                ("radius", Ty::Length, length(0.0)),
-                ("align", self.align_ty(), Fill::Default(self.align_variant("Start"))),
-            ],
-            ElementRef::Component(_) => unreachable!("a component's props are its own"),
-        };
-        props.push(("width", Ty::Length, Fill::Optional));
-        props.push(("height", Ty::Length, Fill::Optional));
-        props
+        use elements::{PropFill, PropTy};
+        if let ElementRef::Component(_) = target {
+            unreachable!("a component's props are its own");
+        }
+        elements::element_props(target)
+            .iter()
+            .map(|spec| {
+                let ty = match spec.ty {
+                    PropTy::Str => Ty::Str,
+                    PropTy::Bool => Ty::Bool,
+                    PropTy::Color => Ty::Color,
+                    PropTy::Length => Ty::Length,
+                    PropTy::Align => self.align_ty(),
+                    PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
+                };
+                let fill = match spec.fill {
+                    PropFill::Required => Fill::Required,
+                    PropFill::Optional => Fill::Optional,
+                    PropFill::Color(c) => Fill::Default(ExprKind::Color(c)),
+                    PropFill::Length(x) => Fill::Default(ExprKind::Length(x)),
+                    PropFill::Bool(b) => Fill::Default(ExprKind::Bool(b)),
+                    PropFill::Align(variant) => Fill::Default(self.align_variant(variant)),
+                };
+                (spec.name, ty, fill)
+            })
+            .collect()
     }
 
     /// The type `Align` of the prelude (SPEC 10.1).

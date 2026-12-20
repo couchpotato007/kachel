@@ -93,6 +93,21 @@ const ERROR_TEXT_SIZE: f32 = 12.0;
 const ERROR_BACKGROUND: [u8; 4] = [0xbf, 0x61, 0x6a, 0xff];
 const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
+/// The labels of the props that `builtin_kind` reads per element. The test checks each one against the element props
+/// table (`kachel_sema::elements`), so a label read here that the table lacks fails the suite. Test-only: `builtin_kind`
+/// spells the labels out, because its `Kind` fields are typed.
+#[cfg(test)]
+const TEXT_LABELS: &[&str] = &["text", "color", "size"];
+#[cfg(test)]
+const ROW_LABELS: &[&str] = &["spacing", "padding", "align"];
+#[cfg(test)]
+const COLUMN_LABELS: &[&str] = &["spacing", "padding", "align"];
+#[cfg(test)]
+const BOX_LABELS: &[&str] = &["padding", "background", "radius", "align"];
+#[cfg(test)]
+const BUTTON_LABELS: &[&str] =
+    &["text", "active", "color", "background", "active_background", "padding", "radius", "size"];
+
 /// The kind of a built-in element with its props (SPEC 10.1). Sema gives every prop a value: the defaults are in the
 /// lowered element. A component is not built-in.
 fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
@@ -499,4 +514,28 @@ pub fn render<'a>(
     paint(&root, &mut painter);
     let png = painter.into_pixmap().encode_png().expect("a PNG of the surface");
     Ok(Rendered { png, scene: scene(&root, width, height, scale), panics })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kachel_sema::elements::element_props;
+    use kachel_sema::ElementRef;
+
+    #[test]
+    fn builtin_labels_are_element_props() {
+        let cases: [(ElementRef, &[&str]); 5] = [
+            (ElementRef::Text, TEXT_LABELS),
+            (ElementRef::Row, ROW_LABELS),
+            (ElementRef::Column, COLUMN_LABELS),
+            (ElementRef::Box, BOX_LABELS),
+            (ElementRef::Button, BUTTON_LABELS),
+        ];
+        for (element, labels) in cases {
+            let names: Vec<&str> = element_props(element).iter().map(|spec| spec.name).collect();
+            for label in labels {
+                assert!(names.contains(label), "{element:?} reads `{label}`, which its props table lacks");
+            }
+        }
+    }
 }
