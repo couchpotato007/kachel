@@ -9,7 +9,7 @@ use crate::{proc as process, BinOp, Builtin, Child, ElementKind, Expr, ExprKind,
 use indexmap::IndexMap;
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
-use kachel_rt::{self as rt, value_ops, Owned};
+use kachel_rt::{self as rt, value_ops, OutOfBounds, Owned, Step};
 use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
@@ -252,13 +252,6 @@ pub(crate) enum Flow {
     Panic(Box<Panic>),
 }
 
-/// A step of an update with its index already read.
-#[derive(Debug)]
-enum Step {
-    Field(Rc<str>),
-    Index(i64),
-}
-
 /// A call frame: the function, its instance (the id of `(function, σ)`, see `kachel_rt::subst::instance`) and its
 /// substitution σ from the function's type variables to concrete types (ADR 0036, "Interpreter (M3-08)"). σ is empty
 /// for a monomorphic function.
@@ -283,6 +276,17 @@ pub(crate) fn concrete_of<'t>(frame: &CallFrame, ty: &'t Ty) -> Cow<'t, Ty> {
         Cow::Borrowed(ty)
     } else {
         Cow::Owned(subst::close(ty, &frame.subst))
+    }
+}
+
+/// The type whose layout a value of `ty` has in the frame: `concrete_of`, with the variables that the substitution leaves
+/// open made unit (a variable that no argument or result fixes, as in `[]` in `main`: its values are never read).
+pub(crate) fn closed_of<'t>(frame: &CallFrame, ty: &'t Ty) -> Cow<'t, Ty> {
+    let ty = concrete_of(frame, ty);
+    if subst::has_var(&ty) {
+        Cow::Owned(subst::close(&ty, &Subst::new()))
+    } else {
+        ty
     }
 }
 
@@ -370,7 +374,7 @@ pub(crate) fn literal_words_match(lit: &Value, owned: &Owned) -> bool {
 pub(crate) fn legacy_in(program: &Program, frame: &CallFrame, v: Value, ty: &Ty) -> Value {
     match v {
         Value::Rt(owned) => {
-            rt_conv::from_rt(&owned, &concrete_in(frame, ty), program).unwrap_or_else(|err| panic!("internal error: {err}"))
+            rt_conv::from_rt(&owned, &closed_of(frame, ty), program).unwrap_or_else(|err| panic!("internal error: {err}"))
         }
         other => other,
     }
@@ -652,8 +656,7 @@ impl<'a> Session<'a> {
 
     /// The items of an array, a range or a map (its pairs), in order: what a `for` region iterates over.
     pub fn items(&self, source: &Owned) -> Vec<Owned> {
-        let source = self.machine.value_of(source);
-        (0..count_of(&source)).map(|n| self.machine.owned(&item_at(&source, n))).collect()
+        (0..count_of(source)).map(|n| item_at(source, n)).collect()
     }
 
     /// The text of a value as a string interpolation shows it: the key of an item, in a component path.
@@ -709,27 +712,44 @@ pub(crate) fn shorten_overflow(mut panic: Panic) -> Panic {
 /// pattern and a value of another shape simply do not match.
 /// The number of items a `for` loop over `source` visits: the elements of an array, the integers of a range, or the
 /// pairs of a map (SPEC 4).
-fn count_of(source: &Value) -> u64 {
+fn count_of(source: &Owned) -> u64 {
     // The length of a range can be 2^64 - 1 (`range(i64::MIN, i64::MAX)`), so it is counted in i128.
-    match source {
-        Value::Array(items) => items.len() as u64,
-        Value::Range(a, b) => (i128::from(*b) - i128::from(*a)).clamp(0, i128::from(u64::MAX)) as u64,
-        Value::Map(entries) => entries.len() as u64,
-        other => unreachable!("sema checks that a for loop iterates, found {other:?}"),
+    match unaliased(source.info().ty()) {
+        Ty::Array(_) => source.array_len() as u64,
+        Ty::Range => {
+            let (a, b) = source.range();
+            (i128::from(b) - i128::from(a)).clamp(0, i128::from(u64::MAX)) as u64
+        }
+        Ty::Map(..) => source.map_len() as u64,
+        other => unreachable!("sema checks that a for loop iterates, found {other}"),
     }
 }
 
-/// The item `n` (below `count_of(source)`) of a `for` loop over `source`.
-fn item_at(source: &Value, n: u64) -> Value {
-    match source {
-        Value::Array(items) => items[n as usize].clone(),
+/// The item `n` (below `count_of(source)`) of a `for` loop over `source`, owning its own references.
+fn item_at(source: &Owned, n: u64) -> Owned {
+    match unaliased(source.info().ty()) {
+        Ty::Array(_) => source.element(n as usize),
         // `a + n` is below `b`, so it fits i64; wrapping gives it exactly for n above i64::MAX.
-        Value::Range(a, _) => Value::Int(a.wrapping_add(n as i64)),
-        Value::Map(entries) => {
-            let (k, v) = entries.get_index(n as usize).expect("n is below the length");
-            Value::Tuple(Rc::from(vec![k.0.clone(), v.clone()]))
-        }
+        Ty::Range => rt_conv::owned_int(source.range().0.wrapping_add(n as i64)),
+        Ty::Map(..) => source.map_item(n as usize),
         _ => unreachable!("checked by count_of"),
+    }
+}
+
+/// The int an index local holds: its words, or a legacy int (until every producer gives words).
+fn int_of(v: &Value) -> i64 {
+    match v {
+        Value::Rt(owned) => owned.words()[0] as i64,
+        Value::Int(i) => *i,
+        other => unreachable!("sema checks that an index is an int, found {other:?}"),
+    }
+}
+
+/// The type behind aliases.
+fn unaliased(ty: &Ty) -> &Ty {
+    match ty {
+        Ty::Alias { ty, .. } => unaliased(ty),
+        other => other,
     }
 }
 
@@ -764,7 +784,7 @@ impl Machine<'_> {
 
     /// The runtime type of `ty` in the current frame, interned (see `concrete_of`).
     fn info_of(&self, ty: &Ty) -> &'static rt::TypeInfo {
-        rt::type_info(&concrete_of(self.frame(), ty))
+        rt::type_info(&closed_of(self.frame(), ty))
     }
 }
 
@@ -911,6 +931,17 @@ impl<'a> Machine<'a> {
         legacy_in(self.program, self.frame(), v, ty)
     }
 
+    /// The argument values `values` (the values of the expressions `args`), each normalised by `legacy` at its expression's
+    /// type, for the sites that read their arguments as values.
+    fn legacy_args(&self, values: Vec<Value>, args: &[Expr]) -> Vec<Value> {
+        values.into_iter().zip(args).map(|(v, a)| self.legacy(v, &a.ty)).collect()
+    }
+
+    /// The concrete types of the argument expressions `args` in the current frame.
+    fn concrete_args(&self, args: &[Expr]) -> Vec<Ty> {
+        args.iter().map(|a| closed_of(self.frame(), &a.ty).into_owned()).collect()
+    }
+
     /// The frame that runs now.
     fn frame(&self) -> &CallFrame {
         self.stack.last().expect("code runs inside a function")
@@ -925,11 +956,18 @@ impl<'a> Machine<'a> {
     /// The words of the value of `e` (G1): a `Value::Rt` is taken as it is; any other value is converted at the
     /// concrete type of `e`, until its producer gives words.
     fn eval_owned(&mut self, e: &Expr, locals: &mut Vec<Value>) -> Result<Owned, Flow> {
-        match self.eval(e, locals)? {
-            Value::Rt(owned) => Ok(owned),
+        let v = self.eval(e, locals)?;
+        Ok(self.words_of(v, &e.ty))
+    }
+
+    /// The words of `v`, a value of the expression type `ty`: a `Value::Rt` is taken as it is, and any other value is
+    /// converted at the concrete type of `ty`.
+    fn words_of(&self, v: Value, ty: &Ty) -> Owned {
+        match v {
+            Value::Rt(owned) => owned,
             other => {
-                let ty = concrete_of(self.frame(), &e.ty);
-                Ok(rt_conv::to_rt(&other, &ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}")))
+                let ty = closed_of(self.frame(), ty);
+                rt_conv::to_rt(&other, &ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}"))
             }
         }
     }
@@ -1181,6 +1219,11 @@ impl<'a> Machine<'a> {
             return self.niri_source(op);
         }
         Ok(match &self.globals[*g] {
+                // A generalised global (`let nothing = []`) is read at the type of this use (ADR 0036, G4).
+                Some(Value::Rt(owned)) => {
+                    let ty = closed_of(self.frame(), &e.ty);
+                    Value::Rt(owned.clone().retype(&ty))
+                }
                 Some(v) => v.clone(),
                 // Sema rejects direct uses of a later top-level `let`; a use through a function
                 // called by an earlier initializer is not checked yet (see the M1 tracer notes).
@@ -1302,9 +1345,7 @@ impl<'a> Machine<'a> {
         let Value::Str(text) = self.eval_value(arg, locals)? else {
             unreachable!("sema checks that json.decode takes a string")
         };
-        // M3-08: the decoded words become the interpreter's value here, at the call.
-        let owned = crate::json::decode(self.program, schema, &text);
-        Ok(crate::rt_conv::from_rt(&owned, &e.ty, self.program).unwrap_or_else(|err| panic!("internal error: {err}")))
+        Ok(Value::Rt(crate::json::decode(self.program, schema, &text)))
     }
 
     /// Evaluates `ExprKind::Native`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1316,13 +1357,18 @@ impl<'a> Machine<'a> {
         Ok({
                 let mut values = Vec::with_capacity(args.len());
                 for a in args {
-                    values.push(self.eval_value(a, locals)?);
+                    values.push(self.eval(a, locals)?);
                 }
                 if let Some(native_fn) = kachel_rt::natives::native_fn(*native) {
+                    // The patterns are the expression types (their variables give the natives their type arguments, in
+                    // the order of the natives' signatures); the concrete types they are solved against come from the frame.
                     let params: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+                    let arg_tys = self.concrete_args(args);
+                    let ret = closed_of(self.frame(), &e.ty).into_owned();
                     let sig = crate::natives::Signature { params: &params, ret: &e.ty };
-                    return crate::natives::call(self, native_fn, sig, values, &e.span);
+                    return crate::natives::call(self, native_fn, sig, values, &arg_tys, &ret, &e.span);
                 }
+                let values = self.legacy_args(values, args);
                 match native {
                     Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) | Native::Map(_) | Native::Re(_) => {
                         unreachable!("kachel-rt runs {native:?}")
@@ -1346,7 +1392,7 @@ impl<'a> Machine<'a> {
                 let f = self.eval_value(callee, locals)?;
                 let mut values = Vec::with_capacity(args.len());
                 for a in args {
-                    values.push(self.eval_value(a, locals)?);
+                    values.push(self.eval(a, locals)?);
                 }
                 match f {
                     Value::Function(id) => {
@@ -1358,7 +1404,15 @@ impl<'a> Machine<'a> {
                     Value::Closure(c) => {
                         return self.invoke(c.func, values, c.subst.clone(), Some(&*c), Some(e.span));
                     }
-                    Value::Builtin(b) => self.builtin(b, values, &e.span)?,
+                    Value::Builtin(b) if crate::natives::runs_on_words(b) => {
+                        let arg_tys = self.concrete_args(args);
+                        let ret = closed_of(self.frame(), &e.ty).into_owned();
+                        self.builtin(b, values, &arg_tys, &ret, &e.span)?
+                    }
+                    Value::Builtin(b) => {
+                        let values = self.legacy_args(values, args);
+                        self.builtin(b, values, &[], &Ty::Unit, &e.span)?
+                    }
                     other => unreachable!("sema checks that callees are functions, found {other:?}"),
                 }
             })
@@ -1462,13 +1516,12 @@ impl<'a> Machine<'a> {
         let ExprKind::Array(items) = &e.kind else {
             unreachable!("`eval_array` is called for its kind only")
         };
-        Ok({
-                let mut values = Vec::with_capacity(items.len());
-                for x in items {
-                    values.push(self.eval_value(x, locals)?);
-                }
-                Value::Array(Rc::new(values))
-            })
+        let mut elems = Vec::with_capacity(items.len());
+        for x in items {
+            elems.push(self.eval_owned(x, locals)?.into_words());
+        }
+        let info = self.info_of(&e.ty);
+        Ok(Value::Rt(Owned::new(rt::build::array(info, elems), info)))
     }
 
     /// Evaluates `ExprKind::Index`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1477,17 +1530,13 @@ impl<'a> Machine<'a> {
         let ExprKind::Index { base, index } = &e.kind else {
             unreachable!("`eval_index` is called for its kind only")
         };
-        Ok({
-                let items = self.eval_value(base, locals)?;
-                let i = self.eval_value(index, locals)?;
-                let Value::Array(items) = items else {
-                    unreachable!("sema checks that only an array is indexed")
-                };
-                let Value::Int(i) = i else {
-                    unreachable!("sema checks that an index is an int")
-                };
-                self.element(&items, i, &e.span)?.clone()
-            })
+        let items = self.eval_owned(base, locals)?;
+        let i = self.eval_owned(index, locals)?.words()[0] as i64;
+        let len = items.array_len();
+        match usize::try_from(i) {
+            Ok(i) if i < len => Ok(Value::Rt(items.element(i))),
+            _ => Err(self.fail("E0503", &format!("index {i} out of bounds for length {len}"), e.span)),
+        }
     }
 
     /// Evaluates `ExprKind::For`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
@@ -1497,10 +1546,10 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_for` is called for its kind only")
         };
         Ok({
-                let source = self.eval_value(iter, locals)?;
+                let source = self.eval_owned(iter, locals)?;
                 for n in 0..count_of(&source) {
                     let item = item_at(&source, n);
-                    if !match_pattern(pat, &item, locals) {
+                    if !self.matches(pat, Value::Rt(item), locals) {
                         unreachable!("sema checks that a for pattern is irrefutable")
                     }
                     match self.eval_value(body, locals) {
@@ -1551,7 +1600,7 @@ impl<'a> Machine<'a> {
     fn returned(&self, value: Owned) -> Owned {
         let frame = self.frame();
         let Ty::Fn(_, ret) = &self.program.functions[frame.func].ty else { return value };
-        let info = rt::type_info(&concrete_in(frame, ret));
+        let info = rt::type_info(&closed_of(frame, ret));
         if info.layout().ptrs() != value.layout().ptrs() {
             return value;
         }
@@ -1648,12 +1697,8 @@ impl<'a> Machine<'a> {
                             // `xs = append(xs, v)` takes the array out of its variable, so that it is
                             // not shared and grows in place.
                             if let Some(item) = self.append_to_self(*slot, value, locals)? {
-                                let taken = self.legacy(std::mem::replace(&mut locals[*slot], Value::Unit), &value.ty);
-                                let Value::Array(mut items) = taken else {
-                                    unreachable!("sema checks that append takes an array")
-                                };
-                                Rc::make_mut(&mut items).push(item);
-                                locals[*slot] = Value::Array(items);
+                                let array = self.words_of(std::mem::replace(&mut locals[*slot], Value::Unit), &value.ty);
+                                locals[*slot] = Value::Rt(array.push(item));
                                 continue;
                             }
                             let v = self.eval(value, locals)?;
@@ -1666,11 +1711,20 @@ impl<'a> Machine<'a> {
                             value,
                             span,
                         } => {
-                            let v = self.eval_value(value, locals)?;
-                            let steps = self.resolve_path(path, locals);
-                            let root = self.legacy(std::mem::replace(&mut locals[*slot], Value::Unit), root_ty);
-                            let updated = self.update(root, &steps, v, span)?;
-                            locals[*slot] = updated;
+                            let v = self.eval_owned(value, locals)?;
+                            let steps: Vec<Step<'_>> = path
+                                .iter()
+                                .map(|step| match step {
+                                    PathStep::Field(label) => Step::Field(label),
+                                    PathStep::Index(slot) => Step::Index(int_of(&locals[*slot])),
+                                })
+                                .collect();
+                            let root = std::mem::replace(&mut locals[*slot], Value::Unit);
+                            let root = self.words_of(root, root_ty);
+                            if let Err(out) = root.check_path(&steps) {
+                                return Err(self.index_error(out, span));
+                            }
+                            locals[*slot] = Value::Rt(root.set_path(&steps, v));
                         }
                         Stmt::Break => return Err(Flow::Break),
                         Stmt::Continue => return Err(Flow::Continue),
@@ -1684,10 +1738,11 @@ impl<'a> Machine<'a> {
     }
 
     /// A built-in call. Sema has checked the arity and the argument type.
-    fn builtin(&mut self, b: Builtin, mut args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
-        if let (Some(native), Some((params, ret))) = (kachel_rt::natives::builtin_fn(b), crate::natives::builtin_signature(b)) {
-            let sig = crate::natives::Signature { params: &params, ret: &ret };
-            return crate::natives::call(self, native, sig, args, span);
+    /// `arg_tys` and `ret` are the concrete types of the call (used when the built-in runs on words).
+    fn builtin(&mut self, b: Builtin, mut args: Vec<Value>, arg_tys: &[Ty], ret: &Ty, span: &Span) -> Result<Value, Flow> {
+        if let (Some(native), Some((params, sig_ret))) = (kachel_rt::natives::builtin_fn(b), crate::natives::builtin_signature(b)) {
+            let sig = crate::natives::Signature { params: &params, ret: &sig_ret };
+            return crate::natives::call(self, native, sig, args, arg_tys, ret, span);
         }
         // The built-ins that the backends run: `print`, `assert` and `panic` (the others are natives above).
         let arg = args.pop().unwrap_or_else(|| unreachable!("sema checks the arity of built-ins"));
@@ -1709,18 +1764,9 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// The element `i` of an array. An index below zero or at the length or more panics (E0503).
-    fn element<'v>(&self, items: &'v [Value], i: i64, span: &Span) -> Result<&'v Value, Flow> {
-        let len = items.len();
-        match usize::try_from(i).ok().and_then(|i| items.get(i)) {
-            Some(v) => Ok(v),
-            None => Err(self.fail("E0503", &format!("index {i} out of bounds for length {len}"), span.clone())),
-        }
-    }
-
     /// For `xs = append(xs, v)` on the variable `slot`: the value `v`, evaluated first, if the assignment has
     /// that form. The array is then taken out of the variable and grown in place.
-    fn append_to_self(&mut self, slot: usize, value: &Expr, locals: &mut Vec<Value>) -> Result<Option<Value>, Flow> {
+    fn append_to_self(&mut self, slot: usize, value: &Expr, locals: &mut Vec<Value>) -> Result<Option<Owned>, Flow> {
         let ExprKind::Call { callee, args } = &value.kind else {
             return Ok(None);
         };
@@ -1729,50 +1775,12 @@ impl<'a> Machine<'a> {
         if !(is_append && is_self) {
             return Ok(None);
         }
-        Ok(Some(self.eval_value(&args[1], locals)?))
+        Ok(Some(self.eval_owned(&args[1], locals)?))
     }
 
-    /// The indexes of a path, read from their slots, as the steps of an update.
-    fn resolve_path(&self, path: &[PathStep], locals: &[Value]) -> Vec<Step> {
-        path.iter()
-            .map(|step| match step {
-                PathStep::Field(label) => Step::Field(label.clone()),
-                PathStep::Index(slot) => match self.legacy(locals[*slot].clone(), &Ty::Int) {
-                    Value::Int(i) => Step::Index(i),
-                    ref other => unreachable!("sema checks that an index is an int, found {other:?}"),
-                },
-            })
-            .collect()
-    }
-
-    /// `current` with the part that `steps` names replaced by `value`. Each container is taken apart, so an
-    /// unshared array or record is changed in place.
-    fn update(&mut self, current: Value, steps: &[Step], value: Value, span: &Span) -> Result<Value, Flow> {
-        let Some((step, rest)) = steps.split_first() else {
-            return Ok(value);
-        };
-        match (step, current) {
-            (Step::Field(label), Value::Record(mut fields)) => {
-                let fields_mut = Rc::make_mut(&mut fields);
-                let i = fields_mut
-                    .iter()
-                    .position(|(l, _)| **l == **label)
-                    .expect("sema checks that the field exists");
-                let old = std::mem::replace(&mut fields_mut[i].1, Value::Unit);
-                fields_mut[i].1 = self.update(old, rest, value, span)?;
-                Ok(Value::Record(fields))
-            }
-            (Step::Index(i), Value::Array(mut items)) => {
-                let index = i.to_owned();
-                self.element(&items, index, span)?;
-                let items_mut = Rc::make_mut(&mut items);
-                let at = index as usize;
-                let old = std::mem::replace(&mut items_mut[at], Value::Unit);
-                items_mut[at] = self.update(old, rest, value, span)?;
-                Ok(Value::Array(items))
-            }
-            (step, other) => unreachable!("sema checks that {step:?} is taken from {other:?}"),
-        }
+    /// The E0503 panic of an index outside its array, at `span`.
+    fn index_error(&self, out: OutOfBounds, span: &Span) -> Flow {
+        self.fail("E0503", &format!("index {} out of bounds for length {}", out.index, out.len), *span)
     }
     /// The text of a value for `print` and interpolation: a string is written as it is.
     /// The operations of `std/time` (ADR 0025), called by `eval_native`. `now` is a source: reading it is a tracked read of

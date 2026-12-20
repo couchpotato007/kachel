@@ -1,7 +1,7 @@
-//! The interpreter's side of the natives of `kachel-rt` (ADR 0036, "Natives (M3-05)"). Until M3-08 the interpreter keeps its
-//! `Value`s: for a call of a native it solves the type variables of the native's signature from the arguments' values,
-//! converts the arguments to the runtime layout, runs the native, and converts the result back. A native that calls a
-//! closure does so through `RtCtx::call`, which runs the closure in the interpreter.
+//! The interpreter's side of the natives of `kachel-rt` (ADR 0036, "Natives (M3-05)"). For a call of a native it solves the
+//! type variables of the native's signature from the concrete types of the call (ADR 0036, "Interpreter (M3-08)"),
+//! converts the arguments that are not words yet to the runtime layout, runs the native, and keeps the result as words.
+//! A native that calls a closure does so through `RtCtx::call`, which runs the closure in the interpreter.
 
 use std::collections::HashMap;
 
@@ -50,6 +50,12 @@ pub(crate) fn builtin_signature(builtin: Builtin) -> Option<(Vec<Ty>, Ty)> {
     })
 }
 
+/// Whether the built-in `builtin` runs on the runtime layout through the bridge below: its arguments are passed as words.
+/// The others (`print`, `assert`, `panic`) take their arguments as values.
+pub(crate) fn runs_on_words(builtin: Builtin) -> bool {
+    kachel_rt::natives::builtin_fn(builtin).is_some() && builtin_signature(builtin).is_some()
+}
+
 /// The text of a value as `show` gives it (a string at the top as it is), or as `show_nested` gives it: inside a
 /// compound value, every string is quoted.
 pub(crate) fn show_value(value: &Value, program: &Program, nested: bool) -> String {
@@ -63,15 +69,22 @@ pub(crate) fn show_value(value: &Value, program: &Program, nested: bool) -> Stri
 }
 
 /// Calls `native` with `args` at `span`, the call of the interpreter. The result is the value the native returns.
-pub(crate) fn call(machine: &mut Machine<'_>, native: NativeFn, sig: Signature<'_>, args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
+///
+/// The types come from the call expression, not from the values (ADR 0036, "Interpreter (M3-08)"): `arg_tys` are the
+/// concrete types of the arguments and `ret` the concrete type of the call. An empty container has no element to tell
+/// its type, so a value inference would leave it unknown.
+pub(crate) fn call(
+    machine: &mut Machine<'_>,
+    native: NativeFn,
+    sig: Signature<'_>,
+    args: Vec<Value>,
+    arg_tys: &[Ty],
+    ret: &Ty,
+    span: &Span,
+) -> Result<Value, Flow> {
     let program = machine.program;
-    let live = rt::live_objects();
-    let concrete = args
-        .iter()
-        .map(|v| rt_conv::infer_holes(v, program))
-        .collect::<Result<Vec<Ty>, Unsupported>>()
-        .unwrap_or_else(unsupported);
-    let solved = solve(sig.params, &concrete);
+    let mut solved = solve(sig.params, arg_tys);
+    bind(sig.ret, ret, &mut solved, false);
     let owned_args: Vec<Owned> = args
         .iter()
         .zip(sig.params)
@@ -109,11 +122,8 @@ pub(crate) fn call(machine: &mut Machine<'_>, native: NativeFn, sig: Signature<'
         return Err(machine.fail(panic.code, &panic.message, *span));
     }
     debug_assert_eq!(code, OK);
-    let result = Owned::new(ret, ret_info);
-    let value = rt_conv::from_rt(&result, &ret_ty, program).unwrap_or_else(unsupported);
-    drop(result);
-    debug_assert_eq!(rt::live_objects(), live, "a native call releases everything it converted");
-    Ok(value)
+    // The result stays words (ADR 0036, "Interpreter (M3-08)", G4): a read of it at its type is a `legacy` read.
+    Ok(Value::Rt(Owned::new(ret, ret_info)))
 }
 
 /// What a native sees behind its context: the `RtCtx` first (the callback gets the host back from it), then the machine
