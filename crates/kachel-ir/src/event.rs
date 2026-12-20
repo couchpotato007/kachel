@@ -30,11 +30,10 @@ use crate::niri::{Answer, Backend, FakeNiri, Niri};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::signal::NodeId;
 use crate::watch::FileWatch;
-use crate::{FnId, Program, Value};
+use crate::{FnId, Program};
 use kachel_rt::{array_new, str_new, time, type_info, Owned};
 use kachel_sema::Ty;
 
-use crate::rt_conv;
 
 /// The first delay before a `lines` source starts its process again, and the largest one (SPEC 9.3, ADR 0026).
 const BACKOFF_MIN: i64 = 1_000;
@@ -87,10 +86,9 @@ pub fn parse_fake_time(text: &str) -> Result<Clock, String> {
 pub(crate) enum Action {
     /// The source whose cell is `cell` takes the start of the current interval of `interval` ms, then waits for the next one.
     Tick { cell: NodeId, interval: i64 },
-    /// The callback of `time.after`: a closure of the program, called at `span` (the call of `time.after`). It stays a
-    /// `Value` until M3-07: a closure that captures a state cell has a signal in its environment, which the layout does not
-    /// cover yet.
-    Once { callback: Value, span: Span },
+    /// The callback of `time.after`: a closure of the program, as runtime words, called at `span` (the call of
+    /// `time.after`).
+    Once { callback: Owned, span: Span },
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
     Restart { proc: u64 },
     /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
@@ -124,9 +122,8 @@ pub(crate) struct ProcEntry {
 pub(crate) enum ProcKind {
     /// `proc.run`: the cell holds `Pending`, then `Done(result)`.
     Run { cell: NodeId },
-    /// `proc.spawn`: the callback is called with the result, at `span` (the call of `proc.spawn`). A `Value` until M3-07
-    /// (see `Once`).
-    Spawn { callback: Value, span: Span },
+    /// `proc.spawn`: the callback, as runtime words, is called with the result, at `span` (the call of `proc.spawn`).
+    Spawn { callback: Owned, span: Span },
     /// `proc.lines`: the cell holds the last `keep` lines, which are kept in `lines`. `credits` limits the lines waiting in the loop.
     Lines {
         cell: NodeId,
@@ -792,7 +789,7 @@ impl<'a> Runtime<'a> {
             match action {
                 Action::Tick { cell, interval } => self.tick(cell, interval),
                 Action::Once { callback, span } => {
-                    if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, Vec::new(), span) {
+                    if let Err(panic) = self.session.call_owned(ROOT_OWNER, &callback, Vec::new(), span) {
                         self.sched.borrow_mut().panics.push(panic);
                     }
                 }
@@ -874,14 +871,10 @@ impl<'a> Runtime<'a> {
                 credits.give();
                 let items: Vec<u64> = lines.iter().map(|l| str_new(l)).collect();
                 let array = Ty::Array(Box::new(Ty::Str));
-                let owned = Owned::new(
-                    vec![array_new(Ty::Str, vec![true], items.len(), items)],
-                    type_info(&array),
-                );
-                let value = rt_conv::value_of(&owned, &array, self.program);
+                let owned = Owned::new(vec![array_new(Ty::Str, vec![true], items.len(), items)], type_info(&array));
                 let cell = *cell;
                 drop(sched);
-                self.session.write(cell, value);
+                self.session.write_owned(cell, owned);
             }
             ProcEvent::Done(outcome) => {
                 entry.child = None;
@@ -891,17 +884,14 @@ impl<'a> Runtime<'a> {
                         sched.procs.remove(&id);
                         drop(sched);
                         let done = process::done(self.program, outcome);
-                        let value = rt_conv::value_of(&done, &process::async_ty(self.program), self.program);
-                        self.session.write(cell, value);
+                        self.session.write_owned(cell, done);
                     }
                     ProcKind::Spawn { callback, span } => {
                         let (callback, span) = (callback.clone(), *span);
                         sched.procs.remove(&id);
                         drop(sched);
-                        let result = process::result_of(self.program, outcome);
-                        let result_ty = process::result_ty(self.program);
-                        let arg = rt_conv::value_of(&result, &result_ty, self.program);
-                        if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![arg], span) {
+                        let arg = process::result_of(self.program, outcome);
+                        if let Err(panic) = self.session.call_owned(ROOT_OWNER, &callback, vec![arg], span) {
                             self.sched.borrow_mut().panics.push(panic);
                         }
                     }
@@ -926,7 +916,7 @@ impl<'a> Runtime<'a> {
         }
         let now = self.sched.borrow().now_ms();
         let start = now - now.rem_euclid(interval);
-        self.session.write(cell, Value::Time(start));
+        self.session.write_owned(cell, Owned::new(vec![start as u64], type_info(&Ty::Time)));
         let delay = start.saturating_add(interval).saturating_sub(now);
         self.sched
             .borrow_mut()
@@ -957,6 +947,7 @@ pub fn run_program(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Value;
 
     /// A program with no functions: the loop is tested without any code of the program.
     fn empty_program() -> Program {

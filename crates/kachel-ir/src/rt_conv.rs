@@ -334,12 +334,6 @@ pub fn fill_holes(ty: &Ty) -> Ty {
     }
 }
 
-/// The interpreter's value of the owned words `owned` of type `ty`. For the entries that still hold `Value`s (signal cells,
-/// the arguments of callbacks; until M3-07), this is the one conversion they use.
-pub fn value_of(owned: &Owned, ty: &Ty, program: &Program) -> Value {
-    from_rt(owned, ty, program).unwrap_or_else(|err| panic!("internal error: {err}"))
-}
-
 /// The interpreter's value of owned words, read with their own type (`Owned::info`).
 pub fn value_from(owned: &Owned, program: &Program) -> Result<Value, Unsupported> {
     from_rt(owned, owned.info().ty(), program)

@@ -278,7 +278,8 @@ pub const ROOT_OWNER: usize = usize::MAX;
 struct Source {
     owner: usize,
     site: Option<(FnId, Span)>,
-    args: Vec<Value>,
+    /// The arguments of the call, as runtime words (identity is compared on them).
+    args: Vec<Owned>,
     cell: NodeId,
     name: String,
     niri: Option<NiriOp>,
@@ -293,6 +294,11 @@ impl<'a> Machine<'a> {
     /// The value of words the signal graph holds (see `owned`).
     pub(crate) fn value_of(&self, owned: &Owned) -> Value {
         rt_conv::value_from(owned, self.program).unwrap_or_else(|err| panic!("internal error: {err}"))
+    }
+
+    /// The words of the arguments of a call, as a source identifies them (see `Source::args`).
+    fn owned_args(&self, args: &[Value]) -> Vec<Owned> {
+        args.iter().map(|arg| self.owned(arg)).collect()
     }
 }
 
@@ -421,7 +427,7 @@ impl<'a> Session<'a> {
             .collect();
         for (cell, op) in cells {
             let value = self.machine.niri_value(op);
-            self.machine.signals.write(cell, self.machine.owned(&value));
+            self.machine.signals.write(cell, value);
         }
     }
 
@@ -441,7 +447,20 @@ impl<'a> Session<'a> {
 
     /// Stores a value in a cell (a prop, or a `state` written by the UI). Its readers run at the next `flush`.
     pub fn write(&self, id: NodeId, value: Value) {
-        self.machine.signals.write(id, self.machine.owned(&value))
+        self.write_owned(id, self.machine.owned(&value))
+    }
+
+    /// Stores runtime words in a cell (the sources of the event loop write them). Its readers run at the next `flush`.
+    pub(crate) fn write_owned(&self, id: NodeId, owned: Owned) {
+        self.machine.signals.write(id, owned)
+    }
+
+    /// Calls a callback of the program that is held as runtime words (the callbacks of `time.after` and `proc.spawn`), as a
+    /// computation of `owner`, with the arguments as words. The result is dropped.
+    pub(crate) fn call_owned(&mut self, owner: usize, callback: &Owned, args: Vec<Owned>, span: Span) -> Result<(), Panic> {
+        let callback = self.machine.value_of(callback);
+        let args = args.iter().map(|arg| self.machine.value_of(arg)).collect();
+        self.call_closure(owner, &callback, args, span).map(|_| ())
     }
 
     /// Starts a transaction of writes (ADR 0031): until `commit_writes` or `rollback_writes`, the writes are logged.
@@ -1602,6 +1621,7 @@ impl<'a> Machine<'a> {
                 };
                 let delay = *delay;
                 let callback = args.pop().expect("two arguments");
+                let callback = self.owned(&callback);
                 self.sched.borrow_mut().schedule(delay, Action::Once { callback, span });
                 Ok(Value::Unit)
             }
@@ -1612,7 +1632,7 @@ impl<'a> Machine<'a> {
     /// yet. Its identity is the owner, the call site and the interval (SPEC 9.1). It holds the start of the current interval
     /// and its timer keeps it up to date.
     fn source_cell(&mut self, interval: i64, span: Span) -> NodeId {
-        let args = [Value::Duration(interval)];
+        let args = [self.owned(&Value::Duration(interval))];
         if let Some(cell) = self.open_source(&args, span) {
             return cell;
         }
@@ -1629,7 +1649,7 @@ impl<'a> Machine<'a> {
 
     /// The cell of the open source that the call at `span` names with `args` (SPEC 9.1), if there is one: the identity is
     /// the owner, the call site and the arguments.
-    fn open_source(&self, args: &[Value], span: Span) -> Option<NodeId> {
+    fn open_source(&self, args: &[Owned], span: Span) -> Option<NodeId> {
         let site = (*self.stack.last().expect("code runs inside a function"), span);
         self.sources
             .iter()
@@ -1638,7 +1658,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Records a source that was just opened by the call at `span`, owned by the current owner.
-    fn record_source(&mut self, args: Vec<Value>, span: Span, name: String, cell: NodeId) {
+    fn record_source(&mut self, args: Vec<Owned>, span: Span, name: String, cell: NodeId) {
         let site = (*self.stack.last().expect("code runs inside a function"), span);
         let owner = self.owner;
         self.sources.push(Source {
@@ -1667,11 +1687,9 @@ impl<'a> Machine<'a> {
     }
 
     /// The value of a niri source now, from the service (ADR 0027).
-    fn niri_value(&mut self, op: NiriOp) -> Value {
+    fn niri_value(&mut self, op: NiriOp) -> Owned {
         let program = self.program;
-        let owned = self.sched.borrow_mut().niri_value(program, op);
-        // M3-07: a source's cell holds the interpreter's value, so the words are converted where they enter the cell.
-        crate::rt_conv::value_of(&owned, &crate::niri::source_ty(program, op), program)
+        self.sched.borrow_mut().niri_value(program, op)
     }
 
     /// A read of a niri source (ADR 0027): the cell of the source that the owner opened, which is opened now if it is not
@@ -1680,8 +1698,7 @@ impl<'a> Machine<'a> {
         let cell = match self.sources.iter().find(|s| s.owner == self.owner && s.niri == Some(op)) {
             Some(source) => source.cell,
             None => {
-                let value = self.niri_value(op);
-                let owned = self.owned(&value);
+                let owned = self.niri_value(op);
                 let cell = self.signals.clone().cell(owned);
                 let name = format!("source niri.{}", niri_source_name(op));
                 self.sources.push(Source {
@@ -1806,7 +1823,7 @@ impl<'a> Machine<'a> {
                 let Some(record) = self.sched.borrow().niri.output_record(&name) else {
                     continue;
                 };
-                let record = crate::rt_conv::value_of(&record, &crate::niri::output_ty(), self.program);
+                let record = self.value_of(&record);
                 // The name is known before the callback runs, so that a call that reenters the check does not call it again.
                 self.sched.borrow_mut().surfaces.watchers[index].known.push(name.clone());
                 let saved = self.sched.borrow_mut().surfaces.group.replace(name.clone());
@@ -1828,20 +1845,20 @@ impl<'a> Machine<'a> {
                     return Err(flow);
                 }
                 let callback = args.pop().expect("five arguments");
+                let callback = self.owned(&callback);
                 let spec = process::spec(&self.spec_args(&args));
                 self.sched.borrow_mut().open_proc(ProcKind::Spawn { callback, span }, spec);
                 Ok(Value::Unit)
             }
             ProcOp::Run => {
                 let name = format!("source proc.run({})", self.show_nested(&args[0]));
-                let cell = match self.open_source(&args, span) {
+                let owned_args = self.owned_args(&args);
+                let cell = match self.open_source(&owned_args, span) {
                     Some(cell) => cell,
                     None => {
                         let pending = process::pending(self.program);
-                        let pending = crate::rt_conv::value_of(&pending, &process::async_ty(self.program), self.program);
-                        let owned = self.owned(&pending);
-                        let cell = self.signals.clone().cell(owned);
-                        self.record_source(args.clone(), span, name, cell);
+                        let cell = self.signals.clone().cell(pending);
+                        self.record_source(owned_args, span, name, cell);
                         let spec = process::spec(&self.spec_args(&args));
                         self.sched.borrow_mut().open_proc(ProcKind::Run { cell }, spec);
                         cell
@@ -1858,13 +1875,14 @@ impl<'a> Machine<'a> {
                     let message = "`proc.lines` needs a command, but its argv is empty";
                     return Err(self.fail("E0512", message, span));
                 }
-                let cell = match self.open_source(&args, span) {
+                let owned_args = self.owned_args(&args);
+                let cell = match self.open_source(&owned_args, span) {
                     Some(cell) => cell,
                     None => {
                         let owned = self.owned(&Value::Array(Rc::new(Vec::new())));
                         let cell = self.signals.clone().cell(owned);
                         let name = format!("source proc.lines({})", self.show_nested(&args[0]));
-                        self.record_source(args.clone(), span, name, cell);
+                        self.record_source(owned_args, span, name, cell);
                         let keep = usize::try_from(keep).unwrap_or(0);
                         let kind = ProcKind::Lines {
                             cell,
