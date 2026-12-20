@@ -794,3 +794,22 @@ fn child_lines(c: &Child, depth: usize, out: &mut Vec<String>) {
         }
     }
 }
+
+/// The instances an instance's body refers to: the direct callees, the functions used as values, and the lambdas it
+/// makes, each once, in ascending order (the body of a lambda is its own instance, reached through `LambdaInstance`).
+pub fn referenced_instances(body: &Expr) -> Vec<usize> {
+    fn collect(e: &Expr, out: &mut Vec<usize>) {
+        match &e.kind {
+            ExprKind::Instance(instance) | ExprKind::LambdaInstance { instance, .. } => out.push(*instance),
+            _ => {}
+        }
+        for child in children(e) {
+            collect(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    collect(body, &mut out);
+    out.sort_unstable();
+    out.dedup();
+    out
+}

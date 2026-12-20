@@ -14,7 +14,8 @@
 
 use crate::runtime::{self, ClosureSite, FrameSite, JitCtx, PanicSite, Tables};
 use kachel_ir::MAX_DEPTH;
-use crate::JitError;
+use crate::keys::instance_keys;
+use crate::{JitCache, JitError};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, SigRef, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
 use cranelift_codegen::isa::CallConv;
@@ -31,13 +32,14 @@ use std::mem::offset_of;
 /// What lowering produces: the module that owns the code, the tables of the panic sites, and the addresses of the shims.
 pub(crate) struct Product {
     pub module: JITModule,
-    pub tables: Tables,
     /// The initializers that run, in order: (global index, the shim of the function that computes it).
     pub inits: Vec<(usize, *const u8)>,
     /// The shim of each entry point (initializers and given entries).
     pub shims: HashMap<FnId, *const u8>,
     /// The Kachel name and the Cranelift IR text of each compiled function, in the order they were compiled (shims excluded).
     pub clif: Vec<(String, String)>,
+    /// The functions and lambdas compiled here (not the cached ones).
+    pub compiled_instances: usize,
 }
 
 /// A declared Kachel function: its Cranelift id and the Kachel types of its parameters and result.
@@ -46,6 +48,28 @@ struct Declared {
     id: FuncId,
     params: Vec<Ty>,
     ret: Ty,
+}
+
+/// The code of an instance that an earlier compilation made and the cache keeps (ADR 0044, Part B): its address in the
+/// module that owns it, and its signature (the context, then the machine parameters, as `Unit::signature` makes it).
+#[derive(Clone)]
+pub(crate) struct CachedFn {
+    pub addr: usize,
+    pub signature: Signature,
+}
+
+/// A function to call: declared in this module, or cached (called by its absolute address).
+#[derive(Clone)]
+enum Callee {
+    Local(FuncId),
+    Cached(CachedFn),
+}
+
+/// A function this compilation made, with what the cache needs of it.
+struct CompiledFn {
+    fid: FnId,
+    id: FuncId,
+    signature: Signature,
 }
 
 /// The code of a function value (ADR 0044, Part B): the closure entry, which takes the closure object after the context
@@ -93,10 +117,18 @@ struct Unit<'p> {
     print_bool_fn: FuncId,
     /// The helpers declared on their first use, by name (see `Unit::helper`).
     helpers: HashMap<&'static str, FuncId>,
+    /// The instance keys of the program (`keys::instance_keys`), and the code of the instances the cache has.
+    keys: Vec<u64>,
+    cached: HashMap<u64, CachedFn>,
+    /// The functions this compilation made, and the number of instances it compiled (functions and lambdas).
+    compiled: Vec<CompiledFn>,
+    compiled_count: usize,
 }
 
-/// Compiles the initializers of `mono` and the functions reached from them and from its entries.
-pub(crate) fn compile(mono: &MonoProgram) -> Result<Product, JitError> {
+/// Compiles the initializers of `mono` and the functions reached from them and from its entries. An instance whose key
+/// `cache` has is not compiled again: its code is called by its absolute address (ADR 0044, Part B). The instances
+/// compiled here are added to the cache.
+pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache) -> Result<Product, JitError> {
     if let Some(refused) = &mono.refused {
         return Err(unsupported(
             format!("the polymorphic recursion of `{}` (its types grow at each call)", refused.function),
@@ -116,34 +148,70 @@ pub(crate) fn compile(mono: &MonoProgram) -> Result<Product, JitError> {
         .chain(mono.entries.iter().map(|(_, f)| *f))
         .collect();
 
-    let mut unit = Unit::new(mono);
-    for &root in &roots {
-        unit.declare_root(root)?;
-    }
-    unit.compile_pending()?;
-    let mut shim_ids: HashMap<FnId, FuncId> = HashMap::new();
-    for &root in &roots {
-        if let std::collections::hash_map::Entry::Vacant(slot) = shim_ids.entry(root) {
-            slot.insert(unit.shim(root)?);
-        }
-    }
-    unit.module
-        .finalize_definitions()
-        .unwrap_or_else(|e| panic!("the JIT cannot link its functions: {e}"));
-    let pointer = |module: &JITModule, id: FuncId| module.get_finalized_function(id);
-    let inits = mono.inits.iter().map(|(g, f)| (*g, pointer(&unit.module, shim_ids[f]))).collect();
-    let shims = mono.entries.iter().map(|(f, i)| (*f, pointer(&unit.module, shim_ids[i]))).collect();
+    // The tables are taken out of the cache while this compilation runs, and put back whatever happens: the code in
+    // the cache refers to their indices and owns their literals.
+    let tables = std::mem::take(&mut *cache.tables.borrow_mut());
+    let mut unit = Unit::new(mono, instance_keys(mono), cache.code.clone(), tables);
+    let outcome = unit.lower_roots(&roots);
+    *cache.tables.borrow_mut() = std::mem::take(&mut unit.tables);
+    let (inits, shims, compiled) = outcome?;
+    cache.code.extend(compiled);
     Ok(Product {
         module: unit.module,
-        tables: unit.tables,
         inits,
         shims,
         clif: unit.clif,
+        compiled_instances: unit.compiled_count,
     })
 }
 
 impl<'p> Unit<'p> {
-    fn new(mono: &'p MonoProgram) -> Unit<'p> {
+    /// Declares and compiles the roots, builds their shims, and finalizes the module. Returns the inits and the shims
+    /// (their addresses), and the code of the instances this compilation made, by key.
+    #[allow(clippy::type_complexity)]
+    fn lower_roots(
+        &mut self,
+        roots: &[FnId],
+    ) -> Result<(Vec<(usize, *const u8)>, HashMap<FnId, *const u8>, Vec<(u64, CachedFn)>), JitError> {
+        for &root in roots {
+            self.declare_root(root)?;
+        }
+        self.compile_pending()?;
+        let mut shim_ids: HashMap<FnId, FuncId> = HashMap::new();
+        for &root in roots {
+            if let std::collections::hash_map::Entry::Vacant(slot) = shim_ids.entry(root) {
+                slot.insert(self.shim(root)?);
+            }
+        }
+        self.module
+            .finalize_definitions()
+            .unwrap_or_else(|e| panic!("the JIT cannot link its functions: {e}"));
+        let mono = self.mono;
+        let inits = mono
+            .inits
+            .iter()
+            .map(|(g, f)| (*g, self.module.get_finalized_function(shim_ids[f])))
+            .collect();
+        let shims = mono
+            .entries
+            .iter()
+            .map(|(f, i)| (*f, self.module.get_finalized_function(shim_ids[i])))
+            .collect();
+        let compiled = self
+            .compiled
+            .iter()
+            .map(|c| {
+                let code = CachedFn {
+                    addr: self.module.get_finalized_function(c.id) as usize,
+                    signature: c.signature.clone(),
+                };
+                (self.keys[c.fid], code)
+            })
+            .collect();
+        Ok((inits, shims, compiled))
+    }
+
+    fn new(mono: &'p MonoProgram, keys: Vec<u64>, cached: HashMap<u64, CachedFn>, tables: Tables) -> Unit<'p> {
         let mut flags = settings::builder();
         flags.set("opt_level", "speed").expect("`opt_level` is a setting of Cranelift");
         // Cranelift's x86_64 tail calls rely on frame pointers (ADR 0039, point 4).
@@ -177,7 +245,11 @@ impl<'p> Unit<'p> {
             mono,
             module,
             ptr,
-            tables: Tables::default(),
+            tables,
+            keys,
+            cached,
+            compiled: Vec::new(),
+            compiled_count: 0,
             funcs: HashMap::new(),
             pending: Vec::new(),
             pending_closures: Vec::new(),
@@ -209,16 +281,19 @@ impl<'p> Unit<'p> {
         }
         let function = &self.mono.instances[fid].func;
         let ret = function.body.ty.clone();
-        self.declare(fid, &[], &ret, &function.file, &function.body.span)?;
+        self.callee(fid, &[], &ret, &function.file, &function.body.span)?;
         Ok(())
     }
 
     /// The Cranelift id of function `fid`, declared on its first call. The call site gives the types of the arguments.
-    fn callee(&mut self, fid: FnId, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<FuncId, JitError> {
+    fn callee(&mut self, fid: FnId, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<Callee, JitError> {
         if let Some(declared) = self.funcs.get(&fid) {
-            return Ok(declared.id);
+            return Ok(Callee::Local(declared.id));
         }
-        self.declare(fid, params, ret, file, span)
+        if let Some(code) = self.cached.get(&self.keys[fid]) {
+            return Ok(Callee::Cached(code.clone()));
+        }
+        Ok(Callee::Local(self.declare(fid, params, ret, file, span)?))
     }
 
     fn declare(&mut self, fid: FnId, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<FuncId, JitError> {
@@ -288,6 +363,12 @@ impl<'p> Unit<'p> {
         let function = &mono.instances[fid].func;
         let declared = self.funcs[&fid].clone();
         let signature = self.signature(&declared.params, &declared.ret, &function.file, &function.body.span)?;
+        self.compiled.push(CompiledFn {
+            fid,
+            id: declared.id,
+            signature: signature.clone(),
+        });
+        self.compiled_count += 1;
         let mut cl = self.module.make_context();
         cl.func.signature = signature;
         cl.func.name = UserFuncName::user(0, declared.id.as_u32());
@@ -327,6 +408,7 @@ impl<'p> Unit<'p> {
     /// The body of lambda instance `instance`, as its closure entry (ADR 0011: the captured values are copied into the
     /// slots the body reads, retained, when the entry starts).
     fn compile_lambda(&mut self, id: FuncId, instance: usize) -> Result<(), JitError> {
+        self.compiled_count += 1;
         let mono = self.mono;
         let function = &mono.instances[instance].func;
         let (params, ret) = fn_type(&function.ty, &function.file, &function.body.span)?;
@@ -365,17 +447,16 @@ impl<'p> Unit<'p> {
             compiler.release_string(values[1]);
             let mut args = vec![values[0]];
             args.extend_from_slice(&values[2..]);
-            let callee = compiler.unit.module.declare_func_in_func(direct, compiler.b.func);
             if function.file.is_empty() {
                 // An intrinsic has no frame of its own and is called as an ordinary call (ADR 0042, point 2).
-                let inst = compiler.b.ins().call(callee, &args);
+                let inst = compiler.invoke(&direct, &args);
                 let results = compiler.b.inst_results(inst).to_vec();
                 match results.first() {
                     Some(v) => compiler.b.ins().return_(&[*v]),
                     None => compiler.b.ins().return_(&[]),
                 };
             } else {
-                compiler.b.ins().return_call(callee, &args);
+                compiler.return_invoke(&direct, &args);
             }
             compiler.finish(Out::Diverged);
         }
@@ -550,7 +631,10 @@ impl<'p> Unit<'p> {
     /// The shim of entry `fid`: a function with the SystemV calling convention that calls `fid` with the context and
     /// returns its value as an `i64` (0 for unit). Rust calls only shims, because it cannot call `tail` functions.
     fn shim(&mut self, fid: FnId) -> Result<FuncId, JitError> {
-        let declared = self.funcs[&fid].clone();
+        let mono = self.mono;
+        let function = &mono.instances[fid].func;
+        let ret = function.body.ty.clone();
+        let callee = self.callee(fid, &[], &ret, &function.file, &function.body.span)?;
         let mut signature = self.module.make_signature();
         signature.params.push(AbiParam::new(self.ptr));
         signature.returns.push(AbiParam::new(types::I64));
@@ -568,9 +652,18 @@ impl<'p> Unit<'p> {
             b.append_block_params_for_function_params(entry);
             b.switch_to_block(entry);
             let ctx = b.block_params(entry)[0];
-            let callee = self.module.declare_func_in_func(declared.id, b.func);
-            let inst = b.ins().call(callee, &[ctx]);
-            let value = match machine_repr(&declared.ret) {
+            let inst = match &callee {
+                Callee::Local(id) => {
+                    let func_ref = self.module.declare_func_in_func(*id, b.func);
+                    b.ins().call(func_ref, &[ctx])
+                }
+                Callee::Cached(code) => {
+                    let sig = b.import_signature(code.signature.clone());
+                    let addr = b.ins().iconst(self.ptr, code.addr as i64);
+                    b.ins().call_indirect(sig, addr, &[ctx])
+                }
+            };
+            let value = match machine_repr(&ret) {
                 Some(Some(t)) if t == types::I8 => {
                     let result = b.inst_results(inst)[0];
                     b.ins().uextend(types::I64, result)
@@ -627,8 +720,8 @@ const CLOSURE_SLOT: usize = usize::MAX;
 /// A tail call that leaves a function: its block takes the arguments, releases the owned slots and makes the call
 /// (`finish_exits`).
 enum Tail {
-    /// A call of a Kachel function (`return_call`).
-    Direct(Block, FuncId),
+    /// A call of a Kachel function (`return_call`), or of a cached one (`return_call_indirect`).
+    Direct(Block, Callee),
     /// A call through a function value (`return_call_indirect`): the block's first two parameters are the context and the
     /// closure object, and the code word is read from the closure.
     Closure(Block, SigRef),
@@ -901,10 +994,13 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 }
             }
         }
-        let id = self
-            .unit
-            .callee(fid, &arg_types, &e.ty, &self.file, &e.span)?;
-        let callee_ref: FuncRef = self.unit.module.declare_func_in_func(id, self.b.func);
+        let target = self.unit.callee(fid, &arg_types, &e.ty, &self.file, &e.span)?;
+        // A local callee is referenced here, before the depth check, as it always was: the numbering of the references
+        // in the CLIF of a dump follows this order.
+        let callee_ref: Option<FuncRef> = match &target {
+            Callee::Local(id) => Some(self.unit.module.declare_func_in_func(*id, self.b.func)),
+            Callee::Cached(_) => None,
+        };
         if tail && !intrinsic {
             // The arguments are passed on, and the other temporaries are released. The block of the call releases the
             // owned slots of this frame before it calls (`finish_exits`), so the callee's panic flag is seen by our caller.
@@ -918,15 +1014,48 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 passed.push(BlockArg::Value(*v));
             }
             self.b.ins().jump(block, &passed);
-            self.tails.push(Tail::Direct(block, id));
+            self.tails.push(Tail::Direct(block, target));
             return Ok(Out::Diverged);
         }
         self.enter_depth(&e.span);
         self.pending.truncate(mark);
-        let inst = self.b.ins().call(callee_ref, &values);
+        let inst = match callee_ref {
+            Some(func_ref) => self.b.ins().call(func_ref, &values),
+            None => self.invoke(&target, &values),
+        };
         let results = self.b.inst_results(inst).to_vec();
         self.leave_depth();
         self.after_call(e, callee.file.is_empty(), &results)
+    }
+
+    /// A call of `callee` with `args` (the context first).
+    fn invoke(&mut self, callee: &Callee, args: &[Value]) -> cranelift_codegen::ir::Inst {
+        match callee {
+            Callee::Local(id) => {
+                let func_ref = self.unit.module.declare_func_in_func(*id, self.b.func);
+                self.b.ins().call(func_ref, args)
+            }
+            Callee::Cached(code) => {
+                let sig = self.b.import_signature(code.signature.clone());
+                let addr = self.b.ins().iconst(self.unit.ptr, code.addr as i64);
+                self.b.ins().call_indirect(sig, addr, args)
+            }
+        }
+    }
+
+    /// A tail call of `callee` with `args` (the context first): the current frame is replaced.
+    fn return_invoke(&mut self, callee: &Callee, args: &[Value]) {
+        match callee {
+            Callee::Local(id) => {
+                let func_ref = self.unit.module.declare_func_in_func(*id, self.b.func);
+                self.b.ins().return_call(func_ref, args);
+            }
+            Callee::Cached(code) => {
+                let sig = self.b.import_signature(code.signature.clone());
+                let addr = self.b.ins().iconst(self.unit.ptr, code.addr as i64);
+                self.b.ins().return_call_indirect(sig, addr, args);
+            }
+        }
     }
 
     /// The depth check of a non-tail call (ADR 0035, point 7): the call would be the frame number `depth + 1` of the
@@ -1193,8 +1322,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                     let params = self.b.block_params(block).to_vec();
                     self.b.seal_block(block);
                     self.release_owned();
-                    let callee_ref = self.unit.module.declare_func_in_func(callee, self.b.func);
-                    self.b.ins().return_call(callee_ref, &params);
+                    self.return_invoke(&callee, &params);
                 }
                 Tail::Closure(block, sig) => {
                     self.b.switch_to_block(block);

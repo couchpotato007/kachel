@@ -6,6 +6,7 @@
 //! context and the helpers the code calls. Kachel functions use the `tail` calling convention and take the context as
 //! their first argument; Rust calls them only through the SystemV shims generated for each entry point.
 
+mod keys;
 mod lower;
 mod runtime;
 
@@ -14,8 +15,10 @@ use kachel_ir::{FnId, MonoProgram, Panic, Ty};
 use kachel_rt::RtCtx;
 use runtime::{JitCtx, Tables};
 use cranelift_jit::JITModule;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Write;
+use std::rc::Rc;
 
 /// Why the JIT did not run a program: a runtime panic of the program, or a construct it does not compile yet.
 #[derive(Debug)]
@@ -44,7 +47,7 @@ pub struct ClifFunction {
 /// initializers and the functions they reach) and returns each compiled Kachel function, in the order the JIT compiles
 /// them. The shims are not included. Nothing runs.
 pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
-    let product = lower::compile(mono)?;
+    let product = lower::compile(mono, &mut JitCache::default())?;
     Ok(product
         .clif
         .into_iter()
@@ -54,9 +57,13 @@ pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
 
 /// A compiled program: the initializers and every function reached from them and from the entries of the mono program.
 pub struct Compiled {
-    /// Owns the machine code; the shims below point into it.
-    _module: JITModule,
-    tables: Tables,
+    /// The modules that own the machine code: this program's, and those of the cache it was compiled with (a cached
+    /// instance's code is in an earlier one). The shims below point into them.
+    _modules: Vec<Rc<JITModule>>,
+    /// The tables the code refers to. The cache shares them: the code of a cached instance refers to their indices.
+    tables: Rc<RefCell<Tables>>,
+    /// The instances the last compilation compiled, not the cached ones.
+    compiled_instances: usize,
     global_count: usize,
     /// The initializers that run, in order: (global index, the entry shim of the function that computes it).
     inits: Vec<(usize, *const u8)>,
@@ -69,25 +76,48 @@ pub struct Compiled {
     counted_globals: Vec<usize>,
 }
 
+/// The compiled code that outlives one compilation (ADR 0044, Part B): the code of each instance by its key, the tables
+/// that code refers to, and the modules that own the code. A run keeps one cache across its compilations (hot reload,
+/// M3-21, keeps it across reloads).
+#[derive(Default)]
+pub struct JitCache {
+    pub(crate) tables: Rc<RefCell<Tables>>,
+    pub(crate) code: HashMap<u64, lower::CachedFn>,
+    modules: Vec<Rc<JITModule>>,
+}
+
 impl Compiled {
     /// Compiles everything reached from the initializers and the entries of `mono`. Nothing runs here.
     pub fn compile(mono: &MonoProgram) -> Result<Compiled, JitError> {
-        let product = lower::compile(mono)?;
+        Compiled::compile_with(mono, &mut JitCache::default())
+    }
+
+    /// Compiles like `compile`, with `cache`: an instance whose key the cache has (ADR 0044, Part B) is not compiled
+    /// again, and the instances compiled here are added to the cache.
+    pub fn compile_with(mono: &MonoProgram, cache: &mut JitCache) -> Result<Compiled, JitError> {
+        let product = lower::compile(mono, cache)?;
         let counted_globals = mono
             .inits
             .iter()
             .filter(|(_, init)| is_counted(&mono.instances[*init].func.body.ty))
             .map(|(global, _)| *global)
             .collect();
+        cache.modules.push(Rc::new(product.module));
         Ok(Compiled {
             counted_globals,
-            _module: product.module,
-            tables: product.tables,
+            _modules: cache.modules.clone(),
+            tables: Rc::clone(&cache.tables),
+            compiled_instances: product.compiled_instances,
             global_count: mono.global_count,
             inits: product.inits,
             shims: product.shims,
             plus_one: std::env::var("KACHEL_JIT_FAULT").is_ok_and(|fault| fault == "print_plus_one"),
         })
+    }
+
+    /// The number of instances the compilation of this program compiled: its functions and lambdas, not the cached ones.
+    pub fn compiled_instances(&self) -> usize {
+        self.compiled_instances
     }
 
     /// Runs the initializers, then the entry `entry` (one of the entries given to `compile`), writing the program output
@@ -100,11 +130,12 @@ impl Compiled {
     /// `run`, on the thread that calls it.
     fn run_here(&self, entry: FnId, out: &mut dyn Write) -> Result<(), Panic> {
         let mut globals = vec![0i64; self.global_count];
+        let tables = self.tables.borrow();
         let mut ctx = JitCtx {
             rt: RtCtx { call: Some(runtime::kachel_jit_call_hook), ..RtCtx::default() },
             globals: globals.as_mut_ptr(),
             out,
-            tables: &self.tables,
+            tables: &tables,
             pending: None,
             plus_one: self.plus_one,
             depth: 0,
@@ -1114,13 +1145,14 @@ mod tests {
         let mono = kachel_ir::monomorphize(&program, &[]);
         let compiled = Compiled::compile(&mono).expect("the program compiles");
         let shim = compiled.inits[0].1;
+        let tables = compiled.tables.borrow();
         let mut globals = vec![0i64; compiled.global_count];
         let mut out = Vec::new();
         let mut ctx = JitCtx {
             rt: RtCtx { call: Some(runtime::kachel_jit_call_hook), ..RtCtx::default() },
             globals: globals.as_mut_ptr(),
             out: &mut out,
-            tables: &compiled.tables,
+            tables: &tables,
             pending: None,
             plus_one: false,
             depth: 0,
@@ -1252,6 +1284,75 @@ mod tests {
         assert_eq!(outcome.as_deref(), Ok(expected));
         assert_eq!(live_in_run, 0, "the run leaves objects alive");
         assert_eq!(delta, 0, "the global's closure is released");
+    }
+
+    /// A program of four functions: `main` (the entry) calls `mid` and `other`, `mid` calls `helper`. `helper_k` is the
+    /// constant `helper` adds, and `main_plus` the one `main` adds to `mid(3)`. Its output is `(3 + helper_k) * 2 + main_plus`
+    /// and then `other(1) = 0`.
+    fn cache_program(helper_k: i64, main_plus: i64) -> Program {
+        let main_body = block(
+            vec![
+                Stmt::Expr(print(binary(
+                    BinOp::Add,
+                    Ty::Int,
+                    call(2, Ty::Int, vec![int(3)]),
+                    int(main_plus),
+                ))),
+                Stmt::Expr(print(call(3, Ty::Int, vec![int(1)]))),
+            ],
+            None,
+        );
+        let main = function("main", 0, Ty::Unit, main_body);
+        let helper = function("helper", 1, Ty::Int, binary(BinOp::Add, Ty::Int, local(0, Ty::Int), int(helper_k)));
+        let mid = function(
+            "mid",
+            1,
+            Ty::Int,
+            binary(BinOp::Mul, Ty::Int, call(1, Ty::Int, vec![local(0, Ty::Int)]), int(2)),
+        );
+        let other = function("other", 1, Ty::Int, binary(BinOp::Sub, Ty::Int, local(0, Ty::Int), int(1)));
+        program(vec![main, helper, mid, other], 0)
+    }
+
+    /// Compiles `program` with `cache`, runs its entry, and returns the output and the instances the compilation compiled.
+    fn compile_and_run(program: &Program, cache: &mut JitCache) -> (String, usize) {
+        let mono = kachel_ir::monomorphize(program, &[0]);
+        let compiled = Compiled::compile_with(&mono, cache).expect("the program compiles");
+        let mut out = Vec::new();
+        compiled.run(0, &mut out).expect("the program runs");
+        (String::from_utf8(out).expect("the output is text"), compiled.compiled_instances())
+    }
+
+    #[test]
+    fn an_unchanged_program_compiles_no_instance_again() {
+        let program = cache_program(1, 0);
+        let mut cache = JitCache::default();
+        let (out, first) = compile_and_run(&program, &mut cache);
+        assert_eq!(out, "8\n0\n");
+        assert_eq!(first, 4, "the first compilation compiles all four instances");
+        let (out, second) = compile_and_run(&program, &mut cache);
+        assert_eq!(out, "8\n0\n");
+        assert_eq!(second, 0, "the cache has every instance of the unchanged program");
+    }
+
+    #[test]
+    fn changing_a_function_recompiles_it_and_its_transitive_callers_only() {
+        let mut cache = JitCache::default();
+        compile_and_run(&cache_program(1, 0), &mut cache);
+        // `helper` changes: `mid` calls it and `main` calls `mid`; `other` is unrelated and stays cached.
+        let (out, compiled) = compile_and_run(&cache_program(5, 0), &mut cache);
+        assert_eq!(out, "16\n0\n", "(3 + 5) * 2");
+        assert_eq!(compiled, 3, "helper, mid and main");
+    }
+
+    #[test]
+    fn a_changed_entry_calls_the_cached_callees_by_their_address() {
+        let mut cache = JitCache::default();
+        compile_and_run(&cache_program(1, 0), &mut cache);
+        // Only `main` changes: `mid` and `other` are called from its new code through their cached addresses.
+        let (out, compiled) = compile_and_run(&cache_program(1, 100), &mut cache);
+        assert_eq!(out, "108\n0\n", "(3 + 1) * 2 + 100, then other(1)");
+        assert_eq!(compiled, 1, "only main");
     }
 
 }
