@@ -942,11 +942,12 @@ impl<'s, 'a> Tree<'s, 'a> {
                 let Ok(value) = self.session_ref().peek(*id) else {
                     continue;
                 };
-                // 71-C: a closure is carried with its code (ADR 0053, point 7). Until then it is initialised anew, as on the
-                // interpreter (ADR 0053, point 4).
-                if !kachel_ir::reach(value.info().ty()).carriable() {
+                // A closure is carried with its code: the evaluator keeps the code of the closures the value reaches (ADR 0053,
+                // point 7). Only an element or a signal is never carried (ADR 0053, point 3).
+                if kachel_ir::reach(value.info().ty()).element {
                     continue;
                 }
+                self.session_ref().hold_code(&value);
                 out.push(CarriedState {
                     path: paths[scope].clone(),
                     component: data.component.clone(),
@@ -992,7 +993,12 @@ impl<'s, 'a> Tree<'s, 'a> {
                 };
                 let kept = self.carried.remove(at);
                 assert_eq!(kept.value.layout(), info.layout(), "kachel-ui: a carried state has another layout");
-                self.session().write(id, Owned::new(kept.value.into_words(), info));
+                // The evaluator decides whether this program can run the closures the value reaches (ADR 0053, point 8).
+                // When it cannot, the value is dropped (and its pins with it), and the state keeps its initializer's value.
+                let adopted = Owned::new(kept.value.into_words(), info);
+                if self.session_ref().can_adopt(&adopted) {
+                    self.session().write(id, adopted);
+                }
             }
         }
     }

@@ -206,6 +206,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.reload.generation = carry.generation;
         self.reload.started = carry.started;
         self.reload.ms = carry.ms;
+        self.reload.compiled = carry.compiled;
         self.tree.adopt(carry.states);
         self.carried = carry.surfaces;
     }
@@ -225,6 +226,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             surfaces,
             started: self.reload.started,
             ms: self.reload.ms,
+            compiled: self.reload.compiled,
         };
         (self.backend, carry)
     }

@@ -388,6 +388,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "ok": self.reload.failed.is_none(),
             "diagnostics": diagnostics,
             "ms": self.reload.ms,
+            "compiled": self.reload.compiled,
         })
     }
 

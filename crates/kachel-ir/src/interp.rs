@@ -357,6 +357,14 @@ pub trait Evaluator: ServiceHost {
     fn function_of(&self, f: &Owned) -> Option<FnId> {
         words::function_of(f)
     }
+    /// Keeps the code of the closures that `value` reaches, for the next generation of a reloaded program (ADR 0053,
+    /// point 7). The interpreter's closures have no code of their own to keep.
+    fn hold_code(&self, _value: &Owned) {}
+    /// Whether this program can adopt `value`, a state that the previous generation kept (ADR 0053, point 8). The
+    /// interpreter cannot adopt a value that reaches a closure: its closures name the functions of the old program (point 4).
+    fn can_adopt(&self, value: &Owned) -> bool {
+        !crate::reach(value.info().ty()).closure
+    }
 }
 
 /// The owner of the signals of `main` and of the handlers: the program itself, which lives until the run ends.
@@ -457,6 +465,16 @@ impl<'a> Session<'a> {
     pub fn with_evaluator(program: &'a Program, mut evaluator: Box<dyn Evaluator + 'a>) -> Result<Session<'a>, Panic> {
         evaluator.run_initializers()?;
         Ok(Session { program, evaluator })
+    }
+
+    /// Keeps the code of the closures that `value` reaches, for the next generation (ADR 0053, point 7).
+    pub fn hold_code(&self, value: &Owned) {
+        self.evaluator.hold_code(value)
+    }
+
+    /// Whether the program of this session can adopt `value`, a state of the previous generation (ADR 0053, point 8).
+    pub fn can_adopt(&self, value: &Owned) -> bool {
+        self.evaluator.can_adopt(value)
     }
 
     /// Calls function `func` with `args`, as a computation of `owner` (a component's body, or `ROOT_OWNER`).

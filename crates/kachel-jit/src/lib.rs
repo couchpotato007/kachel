@@ -424,6 +424,14 @@ impl<'a> ServiceHost for JitEvaluator<'a> {
 }
 
 impl<'a> Evaluator for JitEvaluator<'a> {
+    fn hold_code(&self, value: &Owned) {
+        self.compiled.pin_closures(value.words(), value.info());
+    }
+
+    fn can_adopt(&self, value: &Owned) -> bool {
+        self.compiled.can_adopt(value.words(), value.info())
+    }
+
     fn run_initializers(&mut self) -> Result<(), Panic> {
         self.with_code(|compiled, ctx, globals| compiled.initialize(ctx, globals))
     }

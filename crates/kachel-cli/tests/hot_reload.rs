@@ -348,16 +348,36 @@ fn an_enum_in_state_is_reset_when_its_variants_change(backend: &str) {
     assert_eq!(shell.state("Bar/Counter", "mode"), json!("On"), "a variant was renamed: the state starts again");
 }
 
-/// A closure in state is not carried on the interpreter (ADR 0053, point 4), so the new initializer runs. The JIT resets
-/// it too in 71-B; 71-C carries it with its code.
-fn a_closure_in_state_is_reset_on_reload(backend: &str) {
+/// A closure in state (ADR 0053, points 4 and 7): the interpreter does not carry it, so the new initializer runs; the JIT
+/// carries it with its code, so the closure of the old generation runs until the state is replaced.
+fn a_closure_in_state_is_carried_on_the_jit_only(backend: &str) {
     let dir = scratch("state_closure", backend);
     let shell = Shell::start(&dir, &closure_bar("old"), backend);
     assert_eq!(shell.texts(), vec!["old".to_string()], "the closure is the initializer");
-
     shell.reload_after(&closure_bar("new"));
+    let expected = if backend == "jit" { "old" } else { "new" };
+    assert_eq!(shell.texts(), vec![expected.to_string()], "the state of the old generation is kept on the JIT only");
+}
 
-    assert_eq!(shell.texts(), vec!["new".to_string()], "the state starts again with the new closure");
+/// A closure in state still runs after a reload that changes only the text elsewhere, on both backends (ADR 0053, point 7).
+fn a_closure_in_state_runs_after_an_edit_elsewhere(backend: &str) {
+    let dir = scratch("closure_elsewhere", backend);
+    let shell = Shell::start(&dir, &greeter_bar("old", "one"), backend);
+    assert_eq!(shell.texts(), vec!["old".to_string(), "one".to_string()]);
+    shell.reload_after(&greeter_bar("old", "two"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts(), vec!["old".to_string(), "two".to_string()], "the closure runs and the edit is shown");
+}
+
+/// A bar whose `Greeter` has a state `greet` (a closure that returns `greeting`) and a text `label` below it.
+fn greeter_bar(greeting: &str, label: &str) -> String {
+    bar(
+        &format!(
+            "component Greeter()\n  state greet = fn(): string \"{greeting}\" end\n  Text {{ text = greet() }}\nend\n\n\
+             component Bar()\n  Column {{\n    Greeter {{}},\n    Text {{ text = \"{label}\" }},\n  }}\nend\n"
+        ),
+        "Bar {}",
+    )
 }
 
 /// A bar whose `Greeter` has a state `greet`, a closure that returns `greeting`, and shows what it returns.
@@ -438,6 +458,34 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     );
 }
 
+/// The JIT keeps its compiled code across reloads (ADR 0053, point 5): `reload.status` gives the instances the reload
+/// compiled. An edit that changes no instance compiles none, and a one-line edit of the sample bar compiles a few. On the
+/// interpreter there is no compilation, so `compiled` stays null. The counts are printed (run with `--nocapture`).
+fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
+    let dir = scratch("compiled", backend);
+    fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
+    let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
+    assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
+    // A comment after the code changes no instance.
+    fs::write(dir.join("bar.kl"), format!("{EXAMPLE_BAR}-- an edit\n")).expect("the edit is written");
+    let status = shell.reload();
+    if backend == "interp" {
+        assert_eq!(status["compiled"], Json::Null, "the interpreter compiles nothing: {status}");
+        return;
+    }
+    let unchanged = status["compiled"].as_u64().unwrap_or_else(|| panic!("the reload has a count: {status}"));
+    println!("reload of examples/bar/bar.kl after a comment on jit: {unchanged} instances compiled");
+    assert_eq!(unchanged, 0, "no instance changed: {status}");
+    let edited = EXAMPLE_BAR.replace("\"%H:%M\"", "\"%H:%M:%S\"");
+    fs::write(dir.join("bar.kl"), edited).expect("the edit is written");
+    let status = shell.reload();
+    let small = status["compiled"].as_u64().unwrap_or_else(|| panic!("the reload has a count: {status}"));
+    println!("reload of examples/bar/bar.kl after a one-line edit on jit: {small} instances compiled");
+    // The first compilation of the bar compiles 45 instances (measured with `--nocapture` at the time of 71-C); a one-line
+    // edit must stay far below that.
+    assert!(small > 0 && small <= 10, "a one-line edit compiles a few instances, not {small}: {status}");
+}
+
 /// The fake niri of the scripted test: one workspace, which a scripted event makes active at 2 s on the fake clock.
 const NIRI_FAKE: &str = r#"{
   "outputs": {"HEADLESS-1": {"name": "HEADLESS-1", "make": "Acme", "model": "One", "modes": [], "current_mode": null,
@@ -514,9 +562,11 @@ on_both_backends!(
     a_regex_in_state_survives_a_reload,
     records_and_arrays_in_state_survive_a_reload,
     an_enum_in_state_is_reset_when_its_variants_change,
-    a_closure_in_state_is_reset_on_reload,
+    a_closure_in_state_is_carried_on_the_jit_only,
+    a_closure_in_state_runs_after_an_edit_elsewhere,
     an_edit_with_a_type_error_keeps_the_old_tree_and_reports_the_diagnostic,
     virtual_time_goes_on_across_a_reload,
     a_reload_of_one_file_of_the_example_bar_is_fast,
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
+    a_reload_compiles_only_what_the_edit_changes,
 );

@@ -45,6 +45,8 @@ pub struct Carry {
     pub surfaces: Vec<CarriedSurface>,
     pub started: Option<Instant>,
     pub ms: Option<u64>,
+    /// The instances the last reload compiled on the JIT (`reload.status`, "compiled"); None on the interpreter.
+    pub compiled: Option<usize>,
 }
 
 /// The hot reload of a shell: its generation (the number of the program that runs; the first one is 1), the state of the
@@ -69,6 +71,8 @@ pub(crate) struct Reload {
     pub(crate) started: Option<Instant>,
     /// The wall time of the last successful reload, in ms: from `started` to the end of the new `main` (`reload.status`).
     pub(crate) ms: Option<u64>,
+    /// The instances the last reload compiled on the JIT (ADR 0053, point 5), None on the interpreter (`reload.status`).
+    pub(crate) compiled: Option<usize>,
 }
 
 impl Reload {
@@ -84,6 +88,7 @@ impl Reload {
             reloaded: None,
             started: None,
             ms: None,
+            compiled: None,
         }
     }
 

@@ -761,9 +761,11 @@ fn run_shell<B: SurfaceBackend>(program: Program, out: &mut dyn Write, run: &She
     let mut carry = None;
     let mut panics = Vec::new();
     let mut refused = 0;
+    // The compiled code lives across the generations (ADR 0053, point 5): a reload compiles only what the cache lacks.
+    let mut cache = kachel_jit::JitCache::default();
     loop {
         let main = program.main.expect("a checked program has a main");
-        match run_generation(&program, main, out, run, carry.take(), fakes, backend, engine) {
+        match run_generation(&program, main, out, run, carry.take(), fakes, backend, engine, &mut cache) {
             Generation::Done(RunEnd::Done(last, count)) => {
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
@@ -815,17 +817,20 @@ fn run_generation<B: SurfaceBackend>(
     fakes: Fakes,
     backend: B,
     engine: Backend,
+    cache: &mut kachel_jit::JitCache,
 ) -> Generation<B> {
     // The code of the session runs on the engine of `--backend` (ADR 0049): the JIT compiles `main` and the components,
     // which are the entries of the session (its event handlers are closures of these functions).
+    let mut compiled_count = None;
     let runtime = match engine {
         Backend::Jit => {
             let entries: Vec<FnId> = std::iter::once(main).chain(component_entries(program)).collect();
             let mono = kachel_ir::monomorphize(program, &entries);
-            let compiled = match kachel_jit::Compiled::compile_session(&mono) {
+            let compiled = match kachel_jit::Compiled::compile_session_with(&mono, cache) {
                 Ok(compiled) => compiled,
                 Err(unsupported) => return Generation::Done(RunEnd::Driver(Box::new(jit_unsupported(unsupported)))),
             };
+            compiled_count = Some(compiled.compiled_instances());
             Runtime::with_evaluator(program, fakes.clock, fakes.niri, move |state| {
                 Box::new(kachel_jit::JitEvaluator::new(compiled, program, out, state))
             })
@@ -837,7 +842,9 @@ fn run_generation<B: SurfaceBackend>(
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     let mut shell = Shell::new(&mut runtime, program, backend);
-    if let Some(carry) = carry {
+    if let Some(mut carry) = carry {
+        // The instances this reload compiled (`reload.status`, "compiled"): None on the interpreter.
+        carry.compiled = compiled_count;
         shell.resume(carry);
     }
     if let Some((path, explicit)) = run.inspect.clone() {
