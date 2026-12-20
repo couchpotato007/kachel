@@ -868,7 +868,7 @@ impl<'a> Machine<'a> {
         }
         let function = &program.functions[id];
         let mut locals = args;
-        locals.resize(function.slots, Value::Unit);
+        locals.resize(function.slots, Value::Rt(rt_conv::owned_unit()));
         for (value, &slot) in env.iter().zip(&function.captures) {
             locals[slot] = value.clone();
         }
@@ -1614,7 +1614,7 @@ impl<'a> Machine<'a> {
                         Err(other) => return Err(other),
                     }
                 }
-                Value::Unit
+                Value::Rt(rt_conv::owned_unit())
             })
     }
 
@@ -1673,7 +1673,7 @@ impl<'a> Machine<'a> {
                 if !self.bool(cond, locals)? {
                     return Err(self.fail("E0504", &format!("assertion failed: {text}"), e.span.clone()));
                 }
-                Value::Unit
+                Value::Rt(rt_conv::owned_unit())
             })
     }
 
@@ -1751,7 +1751,7 @@ impl<'a> Machine<'a> {
                             // `xs = append(xs, v)` takes the array out of its variable, so that it is
                             // not shared and grows in place.
                             if let Some(item) = self.append_to_self(*slot, value, locals)? {
-                                let array = self.words_of(std::mem::replace(&mut locals[*slot], Value::Unit), &value.ty);
+                                let array = self.words_of(std::mem::replace(&mut locals[*slot], Value::Rt(rt_conv::owned_unit())), &value.ty);
                                 locals[*slot] = Value::Rt(array.push(item));
                                 continue;
                             }
@@ -1773,7 +1773,7 @@ impl<'a> Machine<'a> {
                                     PathStep::Index(slot) => Step::Index(int_of(&locals[*slot])),
                                 })
                                 .collect();
-                            let root = std::mem::replace(&mut locals[*slot], Value::Unit);
+                            let root = std::mem::replace(&mut locals[*slot], Value::Rt(rt_conv::owned_unit()));
                             let root = self.words_of(root, root_ty);
                             if let Err(out) = root.check_path(&steps) {
                                 return Err(self.index_error(out, span));
@@ -1800,9 +1800,9 @@ impl<'a> Machine<'a> {
             (Builtin::Print, v) => {
                 let text = self.show(&v);
                 let _ = writeln!(self.out, "{text}");
-                Value::Unit
+                Value::Rt(rt_conv::owned_unit())
             }
-            (Builtin::Assert, Value::Bool(true)) => Value::Unit,
+            (Builtin::Assert, Value::Bool(true)) => Value::Rt(rt_conv::owned_unit()),
             // Called as a value, `assert` has no source text to name (a direct call names it, see `ExprKind::Assert`).
             (Builtin::Assert, Value::Bool(false)) => {
                 return Err(self.fail("E0504", "assertion failed", span.clone()));
@@ -1924,7 +1924,7 @@ impl<'a> Machine<'a> {
                 let callback = args.pop().expect("two arguments");
                 let callback = self.owned(&callback);
                 self.sched.borrow_mut().schedule(delay, Action::Once { callback, span });
-                Ok(Value::Unit)
+                Ok(Value::Rt(rt_conv::owned_unit()))
             }
         }
     }
@@ -2035,7 +2035,7 @@ impl<'a> Machine<'a> {
         // A negative id names nothing: it is not sent, and the warning says so (W0005, ADR 0027).
         let Ok(id) = u64::try_from(id) else {
             eprintln!("warning[W0005]: niri: invalid id {id}; the action is not sent");
-            return Ok(Value::Unit);
+            return Ok(Value::Rt(rt_conv::owned_unit()));
         };
         let action = match op {
             NiriOp::FocusWorkspace => NiriAction::FocusWorkspace {
@@ -2047,7 +2047,7 @@ impl<'a> Machine<'a> {
         for event in events {
             self.sched.borrow_mut().schedule(0, Action::Niri(event));
         }
-        Ok(Value::Unit)
+        Ok(Value::Rt(rt_conv::owned_unit()))
     }
 
     /// The actions of `kachel/shell` (ADR 0030), called by `eval_native`. Both are errors inside a binding (E0510).
@@ -2070,7 +2070,7 @@ impl<'a> Machine<'a> {
                 let anchor = Anchor::from_tag(tag as usize);
                 let root = self.owned(&Value::Element(root));
                 self.sched.borrow_mut().open_surface(&output, anchor, height, root);
-                Ok(Value::Unit)
+                Ok(Value::Rt(rt_conv::owned_unit()))
             }
             ShellOp::EachOutput => {
                 if let Some(flow) = self.action_in_computation("shell.each_output", span) {
@@ -2084,7 +2084,7 @@ impl<'a> Machine<'a> {
                     known: Vec::new(),
                 });
                 self.check_outputs();
-                Ok(Value::Unit)
+                Ok(Value::Rt(rt_conv::owned_unit()))
             }
         }
     }
@@ -2152,7 +2152,7 @@ impl<'a> Machine<'a> {
                 let callback = self.owned(&callback);
                 let spec = process::spec(&self.spec_args(&args));
                 self.sched.borrow_mut().open_proc(ProcKind::Spawn { callback, span }, spec);
-                Ok(Value::Unit)
+                Ok(Value::Rt(rt_conv::owned_unit()))
             }
             ProcOp::Run => {
                 let name = format!("source proc.run({})", self.show_nested(&args[0]));
