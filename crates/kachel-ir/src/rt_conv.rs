@@ -63,7 +63,7 @@ fn enum_def(program: &Program, id: usize) -> Option<&EnumDef> {
 }
 
 fn has_payload(def: &EnumDef) -> bool {
-    def.variants.iter().any(|(_, arity)| *arity > 0)
+    def.variants.iter().any(|(_, payload)| !payload.is_empty())
 }
 
 /// Words being written, with the pointer mask of each. Dropping an `Out` releases its pointer words, so an error part
@@ -350,7 +350,10 @@ pub fn install(program: &Program) {
     let enums: Vec<rt::EnumDecl> = program
         .enums
         .iter()
-        .map(|e| rt::EnumDecl { id: e.id, variants: e.variants.clone() })
+        .map(|e| rt::EnumDecl {
+            id: e.id,
+            variants: e.variants.iter().map(|(name, payload)| (name.clone(), payload.len())).collect(),
+        })
         .collect();
     rt::install_enums(&enums);
     if let Some(option) = program.enums.iter().find(|d| d.prelude && d.name == "Option") {

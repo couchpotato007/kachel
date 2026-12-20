@@ -221,20 +221,28 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
                 name: e.name.clone(),
                 id: e.global,
                 prelude: pkg.name == kachel_std::PRELUDE_PATH,
+                params: e.params.clone(),
                 variants: e.variants.clone(),
             });
         }
     }
     for idx in 0..program.enums.len() {
         let def = program.enums[idx].clone();
-        for (tag, (name, arity)) in def.variants.iter().enumerate() {
-            if *arity == 0 {
+        // The enum's type, with its own parameters as arguments: the result type of every constructor.
+        let enum_ty = Ty::Enum {
+            id: def.id,
+            name: def.name.clone(),
+            args: def.params.iter().map(|v| Ty::Var(*v)).collect(),
+        };
+        for (tag, (name, payload)) in def.variants.iter().enumerate() {
+            if payload.is_empty() {
                 continue;
             }
+            let arity = payload.len();
             let span = placeholder("").body.span;
-            let args = (0..*arity)
+            let args = (0..arity)
                 .map(|slot| Expr {
-                    ty: Ty::Unit,
+                    ty: payload[slot].clone(),
                     span: span.clone(),
                     kind: ExprKind::Local(slot),
                 })
@@ -243,8 +251,9 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
             program.functions.push(Function {
                 name: format!("{}.{name}", def.name),
                 file: String::new(),
-                params: *arity,
-                slots: *arity,
+                ty: Ty::Fn(payload.clone(), Box::new(enum_ty.clone())),
+                params: arity,
+                slots: arity,
                 captures: Vec::new(),
                 body: Expr {
                     ty: Ty::Unit,
@@ -367,6 +376,7 @@ fn intrinsic_function(pkg: &CheckedPackage, intrinsic: &CheckedIntrinsic) -> Fun
     Function {
         name,
         file: String::new(),
+        ty: intrinsic.ty.clone(),
         params: params.len(),
         slots: params.len(),
         captures: Vec::new(),
@@ -385,6 +395,7 @@ fn placeholder(file: &str) -> Function {
     Function {
         name: String::new(),
         file: file.to_string(),
+        ty: Ty::Unit,
         params: 0,
         slots: 0,
         captures: Vec::new(),
@@ -433,6 +444,7 @@ struct Lowerer<'a> {
 
 impl<'a> Lowerer<'a> {
     fn function_item(mut self, f: &FnItem) -> Function {
+        let ty = Ty::Fn(f.params.iter().map(|p| self.ty(p.id)).collect(), Box::new(self.ty(f.body.id)));
         for p in &f.params {
             self.bind(p.id);
         }
@@ -447,6 +459,7 @@ impl<'a> Lowerer<'a> {
         Function {
             name: f.name.name.clone(),
             file: self.path.to_string(),
+            ty,
             params: f.params.len(),
             slots: ctx.next_slot,
             captures: Vec::new(),
@@ -461,6 +474,7 @@ impl<'a> Lowerer<'a> {
         Function {
             name: format!("test \"{}\"", test.name),
             file: self.path.to_string(),
+            ty: Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
@@ -475,6 +489,7 @@ impl<'a> Lowerer<'a> {
         Function {
             name: String::new(),
             file: self.path.to_string(),
+            ty: Ty::Fn(Vec::new(), Box::new(body.ty.clone())),
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
@@ -492,6 +507,7 @@ impl<'a> Lowerer<'a> {
         Function {
             name,
             file: self.path.to_string(),
+            ty: Ty::Fn(Vec::new(), Box::new(body.ty.clone())),
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
@@ -858,7 +874,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Lowers a lambda to a function of its own, and returns the expression that creates the closure.
-    fn lambda(&mut self, params: &[kachel_syntax::ast::Param], body: &Block) -> ExprKind {
+    fn lambda(&mut self, params: &[kachel_syntax::ast::Param], body: &Block, ty: Ty) -> ExprKind {
         let func = self.functions.len();
         self.functions.push(placeholder(&self.path));
         self.ctxs.push(FrameCtx::default());
@@ -878,6 +894,7 @@ impl<'a> Lowerer<'a> {
         self.functions[func] = Function {
             name: "<lambda>".to_string(),
             file: self.path.to_string(),
+            ty,
             params: params.len(),
             slots: ctx.next_slot,
             captures: inner,
@@ -946,6 +963,7 @@ impl<'a> Lowerer<'a> {
         self.functions[func] = Function {
             name: "<closure>".to_string(),
             file: self.path.to_string(),
+            ty: Ty::Unit,
             params,
             slots: ctx.next_slot,
             captures: inner,
@@ -1374,7 +1392,7 @@ impl<'a> Lowerer<'a> {
                 }
                 None => unreachable!("sema resolves every name it accepts"),
             },
-            AKind::Lambda { params, body, .. } => self.lambda(params, body),
+            AKind::Lambda { params, body, .. } => self.lambda(params, body, ty.clone()),
             AKind::Call { callee, args } => match self.model.res[callee.id.0 as usize].clone() {
                 // A call of a variant builds the value directly.
                 Some(Res::Variant { enum_id, tag }) => ExprKind::Variant {

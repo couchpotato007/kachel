@@ -143,6 +143,8 @@ pub(crate) struct EnumExport {
     pub arity: usize,
     /// The variants by tag (the declaration index).
     pub variants: Vec<VariantExport>,
+    /// The type variables of the enum's parameters, in declaration order (the variables of `Ty::Enum`'s arguments).
+    pub params: Vec<u32>,
 }
 
 /// One variant of an enum: its tag, its payload size and its constructor. The scheme quantifies the enum's
@@ -154,6 +156,8 @@ pub(crate) struct VariantExport {
     pub tag: usize,
     pub name_span: Range<usize>,
     pub fields: usize,
+    /// The types of the payload fields, in the variables of the enum's parameters (M3-08).
+    pub payload: Vec<Ty>,
     pub scheme: Scheme,
 }
 
@@ -1389,6 +1393,7 @@ impl<'a> Checker<'a> {
             item_start: en.span.start,
             arity: en.params.len(),
             variants: Vec::new(),
+            params: Vec::new(),
         });
     }
 
@@ -1594,6 +1599,7 @@ impl<'a> Checker<'a> {
                     tag,
                     name_span: v.name.span.clone(),
                     fields: fields.len(),
+                    payload: fields.clone(),
                     scheme: Scheme {
                         vars: params.iter().map(|v| (*v, Vec::new())).collect(),
                         ty,
@@ -1603,6 +1609,7 @@ impl<'a> Checker<'a> {
             self.type_env.clear();
             self.closed = None;
             self.own_enums[k].variants = variants;
+            self.own_enums[k].params = params.clone();
             let sig = self.own_enums[k].sig();
             self.sigs.insert(global, sig);
         }
@@ -2038,6 +2045,11 @@ impl<'a> Checker<'a> {
             Ty::Fn(params, ret) => (params.clone(), (**ret).clone()),
             other => unreachable!("a function item has a function type, found {other}"),
         };
+        // The parameters' types are recorded at their binding nodes too, so a function's type can be read from the
+        // model (M3-08); a parameter that is never used would have no type otherwise.
+        for (p, t) in f.params.iter().zip(&params) {
+            self.types[p.id.0 as usize] = Some(t.clone());
+        }
         let bindings = f
             .params
             .iter()
@@ -2847,6 +2859,9 @@ impl<'a> Checker<'a> {
             Some(t) => self.ann(t),
             None => self.fresh(),
         };
+        for (p, t) in params.iter().zip(&ptys) {
+            self.types[p.id.0 as usize] = Some(t.clone());
+        }
         let locals = params
             .iter()
             .zip(&ptys)

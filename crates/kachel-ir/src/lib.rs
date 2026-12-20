@@ -13,6 +13,9 @@ pub mod signal;
 mod shell;
 mod watch;
 
+#[cfg(test)]
+mod verify_tests;
+
 use std::rc::Rc;
 
 pub use event::{parse_fake_time, run_program, Clock, Fake, Runtime};
@@ -125,7 +128,7 @@ pub struct Test {
     pub function: FnId,
 }
 
-/// An enum of the program: its name and its variants by tag, with the number of payload fields of each.
+/// An enum of the program: its name and its variants by tag, with the types of their payload fields (ADR 0036, M3-08).
 #[derive(Debug, Clone)]
 pub struct EnumDef {
     pub name: String,
@@ -133,13 +136,18 @@ pub struct EnumDef {
     pub id: usize,
     /// Whether the enum is declared by the prelude (`Option`, `Result`): `json` treats `Option` specially.
     pub prelude: bool,
-    pub variants: Vec<(String, usize)>,
+    /// The type variables of the enum's parameters, in declaration order. The payload types are in these variables.
+    pub params: Vec<u32>,
+    pub variants: Vec<(String, Vec<Ty>)>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Function {
     pub name: String,
     pub file: String,
+    /// The function's type, with its generic variables (the same variables the body's `Expr.ty` uses). For a lambda,
+    /// its type in the enclosing function's variables; `Unit` for the synthetic closures of elements and regions.
+    pub ty: Ty,
     /// Parameters occupy slots `0..params`.
     pub params: usize,
     /// The number of local slots, parameters included.
