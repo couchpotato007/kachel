@@ -4,7 +4,7 @@
 use crate::event::{Action, ProcKind, Sched};
 use crate::shell::{Anchor, Watcher};
 use crate::words::{self};
-use crate::signal::{self, EqFn, Host, NodeId, Signals};
+use crate::signal::{self, Host, NodeId, Signals};
 use crate::signature::{self, bind, builtin_signature, instantiate, solve, type_vars, Signature};
 use crate::{proc as process, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, Literal, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
 use kachel_diag::Span;
@@ -50,10 +50,7 @@ pub struct Declared {
     pub ty: Option<String>,
 }
 
-/// The equality that cuts off a memo or a binding whose new value equals the old one.
-fn value_eq() -> EqFn<Owned> {
-    Rc::new(|a: &Owned, b: &Owned| a == b)
-}
+use crate::nodes::{self, value_eq};
 
 /// An element description: what it builds, its props (by label) and its children, in order.
 #[derive(Debug, Clone, PartialEq)]
@@ -296,15 +293,15 @@ pub(crate) struct Machine<'a> {
 pub struct SessionState {
     /// The signals of the program: cells, memos and bindings. They hold the words of the runtime layout (ADR 0036,
     /// "Signals and UI"), which the interpreter reads and writes as they are.
-    signals: Signals<Owned, Panic>,
+    pub(crate) signals: Signals<Owned, Panic>,
     /// Every signal made so far, in order, with its declaration if it is a `state` or `derived` value. The UI takes the
     /// ones made by a closure from the position before the call.
-    made: Vec<(NodeId, Option<Declared>)>,
+    pub(crate) made: Vec<(NodeId, Option<Declared>)>,
     /// The event loop's state: the clock, the timers and the due queue (ADR 0025).
     sched: Rc<RefCell<Sched>>,
     /// The scope that owns the signals made now: a component instance (its index in the UI tree), or `ROOT_OWNER` for the
     /// program. A binding made in a scope keeps its owner, and so does a source opened by its computation.
-    owner: usize,
+    pub(crate) owner: usize,
     /// The sources opened so far (`time.now`), in order. A source is open until its owner is released.
     sources: Vec<Source>,
 }
@@ -501,6 +498,13 @@ impl<'a> Session<'a> {
     /// The outcome a signal holds now, without refreshing it: its value, or the panic of its computation.
     pub fn peek(&self, id: NodeId) -> Result<Owned, Panic> {
         self.evaluator.state().signals.peek(id)
+    }
+
+    /// The value of a signal, refreshed if it is stale, without becoming a dependency of anything (ADR 0049). The
+    /// computations it runs go through the evaluator, so the JIT runs its own code here.
+    pub fn read_untracked(&mut self, id: NodeId) -> Result<Owned, Panic> {
+        let signals = self.evaluator.state().signals();
+        nodes::read_untracked(&signals, &mut *self.evaluator, id)
     }
 
     /// A new cell holding `value`, made by the UI (the prop of a component instance). It is logged like the cells of the
@@ -951,9 +955,8 @@ impl<'a> Machine<'a> {
     /// Evaluates `ExprKind::Signal`, called by `eval`: a tracked read of the signal in the slot.
     fn eval_signal(&mut self, slot: usize, locals: &mut Vec<Owned>) -> Result<Owned, Flow> {
         let id = signal_of(&locals[slot]);
-        let sig = self.st.signals.clone();
-        let owned = sig.read(self, id).map_err(|p| Flow::Panic(Box::new(p)))?;
-        Ok(owned)
+        let signals = self.st.signals();
+        nodes::read(&signals, self, id).map_err(|p| Flow::Panic(Box::new(p)))
     }
 
     /// Evaluates `ExprKind::NewState`, called by `eval`: a new cell holding the value.
@@ -962,8 +965,8 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_new_state` is called for its kind only")
         };
         let owned = self.eval_owned(value, locals)?;
-        let id = self.st.signals.clone().cell(owned);
-        self.st.made.push((
+        let id = nodes::new_state(&self.st.signals(), owned);
+        self.st.log_made(
             id,
             Some(Declared {
                 name: name.clone(),
@@ -971,7 +974,7 @@ impl<'a> Machine<'a> {
                 schema: schema.clone(),
                 ty: ty.clone(),
             }),
-        ));
+        );
         Ok(words::owned_signal(id))
     }
 
@@ -981,13 +984,10 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_new_derived` is called for its kind only")
         };
         let closure = self.eval_owned(thunk, locals)?;
-        let span = e.span;
-        let sig = self.st.signals.clone();
-        let owner = self.st.owner;
-        let id = sig.memo(self, span, Some(value_eq()), move |_sig, cx| {
-            cx.run_thunk_in(owner, &closure, span)
-        });
-        self.st.made.push((
+        let signals = self.st.signals();
+        let owner = self.st.owner();
+        let id = nodes::new_derived(&signals, owner, self, closure, e.span);
+        self.st.log_made(
             id,
             Some(Declared {
                 name: name.clone(),
@@ -995,7 +995,7 @@ impl<'a> Machine<'a> {
                 schema: None,
                 ty: None,
             }),
-        ));
+        );
         Ok(words::owned_signal(id))
     }
 
@@ -1523,18 +1523,10 @@ impl<'a> Machine<'a> {
                         } => {
                             let owned = self.eval_owned(value, locals)?;
                             let id = signal_of(&locals[*slot]);
-                            if let Err(forbidden) = signal::forbid_in_computation(&format!("state {name}"), *span) {
-                                let at = forbidden.origin.start;
-                                return Err(self.fail(
-                                    "E0510",
-                                    &format!(
-                                        "state `{name}` is written in a binding or derived value, computed at {}:{}",
-                                        at.line, at.col
-                                    ),
-                                    *span,
-                                ));
+                            let signals = self.st.signals();
+                            if let Err((code, message)) = nodes::write_state(&signals, id, owned, name, *span) {
+                                return Err(self.fail(code, &message, *span));
                             }
-                            self.st.signals.clone().write(id, owned);
                         }
                         Stmt::Assign { slot, value } => {
                             // `xs = append(xs, v)` takes the array out of its variable, so that it is

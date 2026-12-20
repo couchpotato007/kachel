@@ -6,6 +6,7 @@ pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
 mod lower;
 mod mono;
+pub mod nodes;
 mod niri;
 mod niri_socket;
 mod proc;

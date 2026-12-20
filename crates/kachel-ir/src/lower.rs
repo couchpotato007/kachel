@@ -872,10 +872,10 @@ impl<'a> Lowerer<'a> {
                     };
                     let slot = self.bind(*id);
                     self.signal_ids.insert(*id);
-                    let ty = self.ty(*id);
+                    // The slot of a signal holds its handle, a word of `Ty::Signal` (ADR 0036, "Signals and UI").
                     stmts.push(Stmt::Let {
                         slot,
-                        value: Expr { ty, span: at, kind: made },
+                        value: Expr { ty: Ty::Signal, span: at, kind: made },
                     });
                 }
                 AStmt::Break { .. } => stmts.push(Stmt::Break),
@@ -926,7 +926,8 @@ impl<'a> Lowerer<'a> {
         for (id, slot) in &ctx.captures {
             captures.push(self.local_slot(*id, outer));
             inner.push(*slot);
-            capture_tys.push(self.ty(*id));
+            // A signal is captured as its handle, a word of `Ty::Signal` (ADR 0036, "Signals and UI").
+            capture_tys.push(if self.signal_ids.contains(id) { Ty::Signal } else { self.ty(*id) });
         }
         self.functions[func] = Function {
             name: "<lambda>".to_string(),
@@ -998,7 +999,8 @@ impl<'a> Lowerer<'a> {
         for (id, slot) in &ctx.captures {
             captures.push(self.local_slot(*id, outer));
             inner.push(*slot);
-            capture_tys.push(self.ty(*id));
+            // A signal is captured as its handle, a word of `Ty::Signal` (ADR 0036, "Signals and UI").
+            capture_tys.push(if self.signal_ids.contains(id) { Ty::Signal } else { self.ty(*id) });
         }
         // A closure is a function value (ADR 0036, G5): its type is a function type whose parameters are not shown.
         let ty = Ty::Fn(vec![Ty::Unit; params], Box::new(body.ty.clone()));
