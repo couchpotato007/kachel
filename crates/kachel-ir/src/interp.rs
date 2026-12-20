@@ -735,7 +735,7 @@ impl<'a> Machine<'a> {
 
     /// The words of the value of `e`: every construct evaluates to words (ADR 0036, "Interpreter (M3-08)", G6).
     fn eval_owned(&mut self, e: &Expr, locals: &mut Vec<Owned>) -> Result<Owned, Flow> {
-        Ok(self.eval(e, locals)?)
+        self.eval(e, locals)
     }
 
     /// `arith_words` with the machine's panics at `span`.
