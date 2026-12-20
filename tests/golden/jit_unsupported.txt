@@ -11,6 +11,7 @@ run/array_words
 run/assert_fail
 run/assert_json
 run/async_prelude
+run/builtin_value_words
 run/builtins_sort_min_max
 run/closure_capture
 run/compare_structural
