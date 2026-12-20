@@ -30,15 +30,21 @@ fn render_is_deterministic() {
 }
 
 #[test]
-fn font_database_holds_only_the_bundled_face() {
+fn font_database_holds_only_the_bundled_faces() {
+    // The regular and the bold face of DejaVu Sans (M4-06): the database has exactly these two.
     let mut fs = font_system();
     let faces: Vec<_> = fs.db_mut().faces().collect();
-    assert_eq!(faces.len(), 1, "expected exactly the bundled face, found {}", faces.len());
-    assert!(
-        faces[0].families.iter().any(|(name, _)| name == FONT_FAMILY),
-        "bundled face is not {FONT_FAMILY}: {:?}",
-        faces[0].families
-    );
+    assert_eq!(faces.len(), 2, "expected exactly the two bundled faces, found {}", faces.len());
+    let mut weights: Vec<u16> = faces.iter().map(|face| face.weight.0).collect();
+    weights.sort_unstable();
+    assert_eq!(weights, vec![400, 700], "the regular and the bold face");
+    for face in &faces {
+        assert!(
+            face.families.iter().any(|(name, _)| name == FONT_FAMILY),
+            "bundled face is not {FONT_FAMILY}: {:?}",
+            face.families
+        );
+    }
 }
 
 #[test]

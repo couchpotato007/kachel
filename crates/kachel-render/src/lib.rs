@@ -12,8 +12,10 @@ use taffy::prelude::*;
 pub use tiny_skia::Pixmap;
 use tiny_skia::{Color as SkColor, Paint, Rect, Transform};
 
-/// The bundled face (DejaVu Sans, see `fonts/LICENSE`). It is the only font the renderer loads.
+/// The bundled faces (DejaVu Sans regular and bold, see `fonts/LICENSE`). They are the only fonts the renderer loads.
 pub const FONT_DATA: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
+/// The bold face of the bundled family (weight 700, ADR 0033).
+pub const FONT_DATA_BOLD: &[u8] = include_bytes!("../fonts/DejaVuSans-Bold.ttf");
 /// The family name of the bundled face, as stored in the font.
 pub const FONT_FAMILY: &str = "DejaVu Sans";
 /// Width and height of the spike box in pixels.
@@ -32,10 +34,11 @@ pub fn crop(frame: &Pixmap, x: u32, y: u32, w: u32, h: u32) -> Option<Pixmap> {
     frame.clone_rect(rect)
 }
 
-/// A font system whose database holds exactly the bundled face. System fonts are never read.
+/// A font system whose database holds exactly the two bundled faces. System fonts are never read.
 pub fn font_system() -> FontSystem {
     let mut db = fontdb::Database::new();
     db.load_font_data(FONT_DATA.to_vec());
+    db.load_font_data(FONT_DATA_BOLD.to_vec());
     FontSystem::new_with_locale_and_db("en-US".into(), db)
 }
 

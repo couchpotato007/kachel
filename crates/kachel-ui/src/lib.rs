@@ -278,16 +278,16 @@ fn add(node: &Node, tree: &mut TaffyTree<()>, fs: &mut FontSystem, surface: (f32
         Kind::Component { .. } => add(&node.children[0], tree, fs, surface, root),
         Kind::Text { text, size, .. } => {
             let c = computed(node);
-            let content = padded(text_size(fs, text, *size), &c);
+            let content = padded(text_size(fs, text, *size, 400), &c);
             tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
         }
         Kind::Button { text, size, .. } => {
             let c = computed(node);
-            let content = padded(text_size(fs, text, *size), &c);
+            let content = padded(text_size(fs, text, *size, 400), &c);
             tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
         }
         Kind::Error { component, code, .. } => {
-            let content = text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE);
+            let content = text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE, 400);
             tree.new_leaf(leaf_style(&style::NONE, root, surface, content)).expect("taffy leaf")
         }
         Kind::Row { .. } => {
@@ -393,7 +393,7 @@ pub fn paint(node: &Node, painter: &mut Painter) {
     match &node.kind {
         Kind::Text { text, size, .. } => {
             fill_background(node, painter, 0.0);
-            painter.text(text, b.x, b.y, *size, computed(node).color)
+            painter.text(text, b.x, b.y, *size, 400, computed(node).color)
         }
         Kind::Box { radius, .. } => fill_background(node, painter, *radius),
         Kind::Row { .. } | Kind::Column { .. } => fill_background(node, painter, 0.0),
@@ -430,8 +430,8 @@ fn fill_background(node: &Node, painter: &mut Painter, radius: f32) {
 
 /// Draws `text` centred in the box `b`.
 fn centred_text(painter: &mut Painter, b: Bounds, text: &str, size: f32, color: [u8; 4]) {
-    let (w, h) = painter.measure(text, size);
-    painter.text(text, b.x + (b.w - w) / 2.0, b.y + (b.h - h) / 2.0, size, color);
+    let (w, h) = painter.measure(text, size, 400);
+    painter.text(text, b.x + (b.w - w) / 2.0, b.y + (b.h - h) / 2.0, size, 400, color);
 }
 
 /// The scene JSON of a laid-out tree (ADR 0022): the surface size and scale, and the nodes with their type, bounds and
