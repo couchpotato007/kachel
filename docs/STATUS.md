@@ -97,6 +97,12 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
      (now 1.76×). The 2× goal for n-body and arrays is #85 (later, not M3).
    - #84 (ADR 0058): after a JIT shell starts, `kachel` pages out its own text and trims malloc; idle VmRSS of the
      sample bar: JIT 14.8 MB, interpreter 15.3 MB (`scripts/idle-memory.sh`).
+   - #74 74-A done (ADR 0059): the JIT is the default; without `--backend`, a JIT refusal falls back to the
+     interpreter with W0011; the golden harness runs every case on the JIT and again on the interpreter (oracle).
+     Paused here (user, 2026-12-20). Left for #74: 74-B aarch64 code generation (work order
+     `/home/dev/.cache/kachel-m3-notes/0074-decisions.md`); LANGUAGE.md is 1085 lines, over its 1 000-line target
+     (SPEC), needs trimming; a golden for a reload that switches engines (JIT -> interpreter) with carried state; the
+     final branch review (follow-ups noted on #71, #78, #84), closing #34, and removing the agent worktrees.
    - `tests/golden/jit_unsupported.txt` and the LANGUAGE.md `JIT_SKIPPED` list are empty: every golden case runs on
      both backends.
    - Carried, open: idle VmRSS of the sample bar is 19.0–19.2 MB on the JIT against 15.0–15.2 MB on the interpreter,
