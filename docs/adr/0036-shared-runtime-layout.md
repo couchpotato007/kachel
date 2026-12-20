@@ -265,6 +265,20 @@ steps 1 and 2 are in; the evaluator still runs on `Value` (steps 3 to 5 are open
   `value_ops::eq`/`order` on the left operand's type, and `natives::order_values` is removed. The cache of `concrete`
   is not needed: the golden suite took 8.8 s after G1 against 8.84 s before (one run before, three after).
 
-**Open (M3-08 not finished):** the evaluator on `Owned` (G2 to G5 of `0058-step3-plan.md`), the removal of the native
+- **G2 (tuples and records).** Tuple and record literals, field and item reads and `with` produce `Value::Rt` through
+  `rt::build::tuple`/`record`. `Owned::item`, `field` and `with_field` read by position or label (offsets from the type's
+  layout) and update in place: an unshared record is changed, a boxed one only when its object has one reference. A
+  destructuring match of a tuple or record reads the words of its scrutinee (`Machine::matches`) and binds each part as
+  words; literal and variant patterns read through `legacy`. Deviations: (1) the `(index, value)` selector pair of an if or
+  match region was typed `unit`, so the runtime could not build it; `lower.rs` types it as a tuple. (2) A closure keeps the
+  substitution of the frame that makes it (the whole σ, not the free variables), and runs with it; without it a tuple in a
+  lambda of a generic function had an unsolved type. A closure read from words has an empty σ until G5. (3) A field or item
+  read of a legacy base stays legacy: a legacy record can hold a signal handle in a field typed by its value (a component's
+  props), and converting it at the field's type is wrong. (4) `Stmt::Update` (`var` field assignment) is not ported: its
+  paths mix fields and index steps, so G4 takes them together; its root still goes through `legacy`. (5) New golden case
+  `run/generic_lambda_words`, listed in `jit_unsupported.txt` (the JIT has no strings yet). The golden suite took 9.3 s
+  before G2 and 9.3 s after (8.9 s in a second run with the new case).
+
+**Open (M3-08 not finished):** the evaluator on `Owned` (G3 to G5 of `0058-step3-plan.md`), the removal of the native
 bridge, the `// M3-08:` points, `append_to_self` and the leak test (G6), and the final measurement. Until then `Value`
 and `rt_conv` are used by the interpreter as in M3-07, with the words of `Value::Rt` at the boundaries.
