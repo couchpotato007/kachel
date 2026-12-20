@@ -3,13 +3,14 @@
 
 use crate::event::{Action, ProcKind, Sched};
 use crate::shell::{Anchor, Watcher};
-use crate::rt_conv;
+use crate::rt_conv::{self};
 use crate::signal::{self, EqFn, Host, NodeId, Signals};
+use crate::signature::{self, bind, builtin_signature, instantiate, solve, type_vars, Signature};
 use crate::{proc as process, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
 use indexmap::IndexMap;
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
-use kachel_rt::{self as rt, value_ops, OutOfBounds, Owned, Step};
+use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
 use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
@@ -1375,18 +1376,19 @@ impl<'a> Machine<'a> {
             unreachable!("`eval_native` is called for its kind only")
         };
         Ok({
-                let mut values = Vec::with_capacity(args.len());
-                for a in args {
-                    values.push(self.eval(a, locals)?);
-                }
                 if let Some(native_fn) = kachel_rt::natives::native_fn(*native) {
+                    let words = self.eval_args_owned(args, locals)?;
                     // The patterns are the expression types (their variables give the natives their type arguments, in
                     // the order of the natives' signatures); the concrete types they are solved against come from the frame.
                     let params: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
                     let arg_tys = self.concrete_args(args);
                     let ret = closed_of(self.frame(), &e.ty).into_owned();
-                    let sig = crate::natives::Signature { params: &params, ret: &e.ty };
-                    return crate::natives::call(self, native_fn, sig, values, &arg_tys, &ret, &e.span);
+                    let sig = Signature { params: &params, ret: &e.ty };
+                    return self.native_words(native_fn, sig, words, &arg_tys, &ret, &e.span).map(Value::Rt);
+                }
+                let mut values = Vec::with_capacity(args.len());
+                for a in args {
+                    values.push(self.eval(a, locals)?);
                 }
                 let values = self.legacy_args(values, args);
                 match native {
@@ -1421,20 +1423,27 @@ impl<'a> Machine<'a> {
                 self.callee_of(f, &callee.ty)
             }
         };
-        let mut values = Vec::with_capacity(args.len());
-        for a in args {
-            values.push(self.eval(a, locals)?);
-        }
         match target {
-            Callee::Func { func, subst, env } => self.invoke(func, values, subst, &env, Some(e.span)),
-            Callee::Builtin(b) if crate::natives::runs_on_words(b) => {
+            Callee::Func { func, subst, env } => {
+                let mut values = Vec::with_capacity(args.len());
+                for a in args {
+                    values.push(self.eval(a, locals)?);
+                }
+                self.invoke(func, values, subst, &env, Some(e.span))
+            }
+            Callee::Builtin(b) if signature::runs_on_words(b) => {
+                let words = self.eval_args_owned(args, locals)?;
                 let arg_tys = self.concrete_args(args);
                 let ret = closed_of(self.frame(), &e.ty).into_owned();
-                self.builtin(b, values, &arg_tys, &ret, &e.span)
+                self.builtin_words(b, words, &arg_tys, &ret, &e.span).map(Value::Rt)
             }
             Callee::Builtin(b) => {
+                let mut values = Vec::with_capacity(args.len());
+                for a in args {
+                    values.push(self.eval(a, locals)?);
+                }
                 let values = self.legacy_args(values, args);
-                self.builtin(b, values, &[], &Ty::Unit, &e.span)
+                self.builtin(b, values, &e.span)
             }
         }
     }
@@ -1785,12 +1794,8 @@ impl<'a> Machine<'a> {
 
     /// A built-in call. Sema has checked the arity and the argument type.
     /// `arg_tys` and `ret` are the concrete types of the call (used when the built-in runs on words).
-    pub(crate) fn builtin(&mut self, b: Builtin, mut args: Vec<Value>, arg_tys: &[Ty], ret: &Ty, span: &Span) -> Result<Value, Flow> {
-        if let (Some(native), Some((params, sig_ret))) = (kachel_rt::natives::builtin_fn(b), crate::natives::builtin_signature(b)) {
-            let sig = crate::natives::Signature { params: &params, ret: &sig_ret };
-            return crate::natives::call(self, native, sig, args, arg_tys, ret, span);
-        }
-        // The built-ins that the backends run: `print`, `assert` and `panic` (the others are natives above).
+    pub(crate) fn builtin(&mut self, b: Builtin, mut args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
+        // The built-ins that the backends run: `print`, `assert` and `panic` (the others run on words, `builtin_words`).
         let arg = args.pop().unwrap_or_else(|| unreachable!("sema checks the arity of built-ins"));
         Ok(match (b, arg) {
             (Builtin::Print, v) => {
@@ -1808,6 +1813,70 @@ impl<'a> Machine<'a> {
             }
             (b, v) => unreachable!("sema checks the argument of {}, found {v:?}", b.name()),
         })
+    }
+
+    /// A built-in that runs on words (`signature::runs_on_words`), called with its argument words `args` at `span`: the
+    /// result is its words. `arg_tys` and `ret` are the concrete types of the call.
+    fn builtin_words(&mut self, b: Builtin, args: Vec<Owned>, arg_tys: &[Ty], ret: &Ty, span: &Span) -> Result<Owned, Flow> {
+        let native = kachel_rt::natives::builtin_fn(b).expect("a built-in on words has a native");
+        let (params, sig_ret) = builtin_signature(b).expect("a built-in on words has a signature");
+        let sig = Signature { params: &params, ret: &sig_ret };
+        self.native_words(native, sig, args, arg_tys, ret, span)
+    }
+
+    /// Calls the native `native` with the argument words `args` (the words of the arguments of the call, in order) at
+    /// `span`. The types come from the call expression, not from the values (ADR 0036, "Interpreter (M3-08)"): `arg_tys`
+    /// are the concrete types of the arguments and `ret` the concrete type of the call. The result is its words.
+    fn native_words(
+        &mut self,
+        native: NativeFn,
+        sig: Signature<'_>,
+        args: Vec<Owned>,
+        arg_tys: &[Ty],
+        ret: &Ty,
+        span: &Span,
+    ) -> Result<Owned, Flow> {
+        let mut solved = solve(sig.params, arg_tys);
+        bind(sig.ret, ret, &mut solved, false);
+        let words: Vec<u64> = args.iter().flat_map(|o| o.words().iter().copied()).collect();
+        let ret_ty = instantiate(sig.ret, &solved);
+        let ret_info = rt::type_info(&ret_ty);
+        // The type arguments, then the result type, then the parameter types (ADR 0036, "Services (M3-06)").
+        let tys: Vec<&'static TypeInfo> = type_vars(sig.params, sig.ret)
+            .iter()
+            .map(|v| rt::type_info(&instantiate(&Ty::Var(*v), &solved)))
+            .chain(std::iter::once(ret_info))
+            .chain(sig.params.iter().map(|p| rt::type_info(&instantiate(p, &solved))))
+            .collect();
+        let mut out = vec![0u64; ret_info.layout().words()];
+
+        let mut host = NativeHost {
+            rt: RtCtx { call: Some(call_back), ..RtCtx::default() },
+            // SAFETY: the machine outlives this call, and the native reaches it only through the callback, while this frame
+            // holds no other use of it.
+            machine: unsafe { std::mem::transmute::<*mut Machine<'_>, *mut Machine<'static>>(self as *mut Machine<'_>) },
+            span: *span,
+            pending: None,
+        };
+        // SAFETY: `host.rt` is a valid context with the callback; `tys` has one entry per type variable, `words` the words
+        // of the parameters, and `out` room for the result (its size is the layout of the result type).
+        let code = unsafe { native(&mut host.rt, tys.as_ptr(), words.as_ptr(), out.as_mut_ptr()) };
+        drop(args);
+        if let Some(flow) = host.pending.take() {
+            return Err(flow);
+        }
+        if code == PANIC {
+            let panic = host.rt.panic.take().expect("a native that returns PANIC has set its panic");
+            return Err(self.fail(panic.code, &panic.message, *span));
+        }
+        debug_assert_eq!(code, OK);
+        // The result stays words (ADR 0036, "Interpreter (M3-08)", G4): a read of it at its type is a `legacy` read.
+        Ok(Owned::new(out, ret_info))
+    }
+
+    /// The words of the argument expressions `args`, in order (the arguments of a native or a built-in on words).
+    fn eval_args_owned(&mut self, args: &[Expr], locals: &mut Vec<Value>) -> Result<Vec<Owned>, Flow> {
+        args.iter().map(|a| self.eval_owned(a, locals)).collect()
     }
 
     /// For `xs = append(xs, v)` on the variable `slot`: the value `v`, evaluated first, if the assignment has
@@ -2146,14 +2215,120 @@ impl<'a> Machine<'a> {
 
     /// The text of a value as `show` gives it, from the runtime's `show` (ADR 0036).
     fn show(&self, v: &Value) -> String {
-        crate::natives::show_value(v, self.program, false)
+        self.show_text(v, false)
     }
 
     /// The text of a value inside a compound value (every string quoted), from the runtime's `show_nested`.
     fn show_nested(&self, v: &Value) -> String {
-        crate::natives::show_value(v, self.program, true)
+        self.show_text(v, true)
     }
 
+    /// The text of a value as `show` (`nested` false) or `show_nested` gives it, from the runtime's `value_ops`.
+    fn show_text(&self, v: &Value, nested: bool) -> String {
+        let ty = rt_conv::infer(v, self.program).unwrap_or_else(unsupported);
+        let owned = rt_conv::to_rt(v, &ty, self.program).unwrap_or_else(unsupported);
+        if nested {
+            value_ops::show_nested(&ty, owned.words())
+        } else {
+            value_ops::show(&ty, owned.words())
+        }
+    }
+
+}
+
+/// What a native sees behind its context: the `RtCtx` first (the callback gets the host back from it), then the machine
+/// that runs the closures, the span of the call, and the flow of a closure that panicked.
+#[repr(C)]
+struct NativeHost {
+    rt: RtCtx,
+    machine: *mut Machine<'static>,
+    span: Span,
+    pending: Option<Flow>,
+}
+
+/// The callback of `RtCtx::call`: runs the closure `closure` in the interpreter.
+///
+/// # Safety
+/// `ctx` is the `rt` field of a `NativeHost` of `Machine::native_words`, and the arguments follow `kachel_rt::CallHook`.
+unsafe extern "C" fn call_back(ctx: *mut RtCtx, closure: u64, tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+    // SAFETY: `RtCtx` is the first field of the `repr(C)` `NativeHost`, which `native_words` made.
+    let host = &mut *(ctx as *mut NativeHost);
+    match host.call_closure(closure, tys, args, ret) {
+        Ok(()) => OK,
+        Err(flow) => {
+            host.pending = Some(flow);
+            host.rt.panicking = 1;
+            PANIC
+        }
+    }
+}
+
+impl NativeHost {
+    /// Runs the closure object `closure` (borrowed) with the parameter words `args` and the result type of `tys` (ADR
+    /// 0036, "Interpreter (M3-08)", G5): a function of the program runs with the substitution of its instance and its
+    /// captures, and a built-in runs with the types the native passed.
+    fn call_closure(&mut self, closure: u64, tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> Result<(), Flow> {
+        // SAFETY: the machine is the one that runs the native, and the native does not use it while the callback runs.
+        let machine = unsafe { &mut *self.machine };
+        let program = machine.program;
+        // The function value is shared for the call (its references are given back when it ends).
+        let fn_info = rt::type_info(&Ty::Fn(Vec::new(), Box::new(Ty::Unit)));
+        let function = rt::share_words(&[closure], fn_info);
+        let named = rt_conv::named_of(&function);
+        let arity = match &named {
+            rt_conv::Named::Builtin(b) => builtin_arity(*b),
+            rt_conv::Named::Closure { func, .. } => program.functions[*func].params,
+        };
+        // SAFETY: the native passes one type per parameter, then the result type (`kachel_rt::CallHook`).
+        let sig = unsafe { std::slice::from_raw_parts(tys, arity + 1) };
+        let param_tys: Vec<Ty> = sig[..arity].iter().map(|t| t.ty().clone()).collect();
+        let ret_ty = sig[arity].ty().clone();
+        let words: usize = sig[..arity].iter().map(|t| t.layout().words()).sum();
+        // SAFETY: the native passes the words of the parameters, `words` of them.
+        let arg_words = unsafe { std::slice::from_raw_parts(args, words) };
+        let mut owned_args = Vec::with_capacity(arity);
+        let mut at = 0;
+        for info in &sig[..arity] {
+            let n = info.layout().words();
+            owned_args.push(rt::share_words(&arg_words[at..at + n], info));
+            at += n;
+        }
+        let result: Owned = match named {
+            rt_conv::Named::Builtin(b) if signature::runs_on_words(b) => {
+                machine.builtin_words(b, owned_args, &param_tys, &ret_ty, &self.span)?
+            }
+            rt_conv::Named::Builtin(b) => {
+                let values: Vec<Value> =
+                    owned_args.into_iter().zip(&param_tys).map(|(o, t)| machine.legacy(Value::Rt(o), t)).collect();
+                let value = machine.builtin(b, values, &self.span)?;
+                rt_conv::to_rt(&value, &ret_ty, program).unwrap_or_else(unsupported)
+            }
+            rt_conv::Named::Closure { func, subst, env } => {
+                let values: Vec<Value> = owned_args.into_iter().map(Value::Rt).collect();
+                let env: Vec<Value> = env.into_iter().map(Value::Rt).collect();
+                let value = machine.invoke(func, values, subst, &env, Some(self.span))?;
+                rt_conv::to_rt(&value, &ret_ty, program).unwrap_or_else(unsupported)
+            }
+        };
+        drop(function);
+        for (i, word) in result.into_words().into_iter().enumerate() {
+            // SAFETY: `ret` has room for the words of the result, which the native sized from the result type.
+            unsafe { *ret.add(i) = word };
+        }
+        Ok(())
+    }
+}
+
+/// The number of arguments of a built-in used as a value. `print`, `assert` and `panic` take one argument; the others
+/// have a signature (`builtin_signature`).
+fn builtin_arity(builtin: Builtin) -> usize {
+    builtin_signature(builtin).map_or(1, |(params, _)| params.len())
+}
+
+/// A value the layout does not cover reaches a native or a built-in: an internal error, as the layout is total for the
+/// values of programs that do not use elements or signals.
+fn unsupported<T>(e: rt_conv::Unsupported) -> T {
+    panic!("internal error: {e}")
 }
 
 /// A string argument of a native operation that the interpreter still runs (`shell.bar`). Sema has checked the type.
