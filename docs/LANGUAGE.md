@@ -2,8 +2,9 @@
 Code blocks in this file are checked by crates/kachel-cli/tests/language_md.rs.
 - A fenced block with the info string `kachel check` must check with no diagnostics.
 - A fenced block with the info string `kachel error=CODE,CODE` must produce exactly these diagnostic codes.
-- A fenced block with the info string `kachel run` is run and must exit 0. It must be followed directly by a
-  fenced block with the info string `output`, which holds the exact expected stdout.
+- A fenced block with the info string `kachel run` is run on the interpreter and on the JIT (ADR 0048) and must exit 0
+  with the same output both times. It must be followed directly by a fenced block with the info string `output`, which
+  holds the exact expected stdout.
 - A `kachel` block with any other mode fails the check. Other info strings (sh, text, json, output) are not checked.
 -->
 
