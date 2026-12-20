@@ -27,12 +27,92 @@ pub(crate) enum Read {
     Borrow,
 }
 
+/// What the parameter inference needs of an instance (ADR 0054, point 3): its body, its frame, which of its parameters
+/// hold a counted word, and whether it is a closure entry (its parameters are owned: its callers are closures).
+pub(crate) struct FuncInfo<'a> {
+    pub body: &'a Expr,
+    pub slots: usize,
+    pub params: usize,
+    pub captures: &'a [usize],
+    /// Per parameter: whether its value has a counted word. An uncounted parameter is never borrowed.
+    pub counted: Vec<bool>,
+    pub closure: bool,
+}
+
+/// The borrow signature of each instance: per parameter, whether the instance borrows it (ADR 0054, 67-C point 2). The
+/// signatures are inferred per strongly connected component, callees first. Each component starts from "all counted
+/// parameters borrowed", and a parameter becomes owned when a read of it is not a borrow (it is returned, stored, passed
+/// to an owned parameter, or the body assigns it), or when a tail call of a member passes an owned value to it (the
+/// frame releases that value before the call, so the callee must own it: ADR 0054, point 4). The owned flags only grow,
+/// so the iteration ends. A closure entry's parameters are owned.
+pub(crate) fn borrow_signatures(funcs: &[FuncInfo]) -> Vec<Vec<bool>> {
+    let edges: Vec<Vec<usize>> = funcs.iter().map(|f| kachel_ir::referenced_instances(f.body)).collect();
+    let mut owned: Vec<Vec<bool>> = funcs.iter().map(|f| vec![f.closure; f.counted.len()]).collect();
+    let mut sigs: Vec<Vec<bool>> = vec![Vec::new(); funcs.len()];
+    let refresh = |sigs: &mut Vec<Vec<bool>>, owned: &[Vec<bool>], m: usize| {
+        sigs[m] = funcs[m].counted.iter().zip(&owned[m]).map(|(counted, owned)| *counted && !owned).collect();
+    };
+    for m in 0..funcs.len() {
+        refresh(&mut sigs, &owned, m);
+    }
+    for component in crate::keys::strongly_connected_components(&edges) {
+        loop {
+            let mut changed = false;
+            for &m in &component {
+                let f = &funcs[m];
+                let plan = RcPlan::for_body_with(f.body, f.slots, f.params, f.captures, &sigs[m], &sigs);
+                for (p, counted) in f.counted.iter().enumerate() {
+                    if !*counted || owned[m][p] {
+                        continue;
+                    }
+                    let not_borrowed_read = plan.slot_reads.iter().any(|(slot, read)| *slot == p && *read != Read::Borrow);
+                    if not_borrowed_read || writes(f.body, p) {
+                        owned[m][p] = true;
+                        changed = true;
+                    }
+                }
+                for site in &plan.tails {
+                    if !component.contains(&site.callee) {
+                        continue;
+                    }
+                    let callee = &funcs[site.callee];
+                    for (i, frame_owned) in site.frame_owned.iter().enumerate() {
+                        if *frame_owned && callee.counted.get(i) == Some(&true) && !owned[site.callee][i] {
+                            owned[site.callee][i] = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            for &m in &component {
+                refresh(&mut sigs, &owned, m);
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+    sigs
+}
+
 /// The reads of one body, by the address of the `Expr` that reads.
 #[derive(Debug, Default)]
 pub(crate) struct RcPlan {
     reads: HashMap<usize, Read>,
     /// The slots the frame owns, in slot order: the counted words of these are released when the function leaves.
     owned: Vec<usize>,
+    /// The kind of each read of a local, with the slot it reads (for the parameter inference).
+    pub(crate) slot_reads: Vec<(usize, Read)>,
+    /// The tail calls of direct instances in the body (for the parameter inference).
+    pub(crate) tails: Vec<TailSite>,
+}
+
+/// A tail call of a direct instance: its callee, and for each argument whether the frame owns the argument's value (an
+/// argument that is not a borrowed parameter of the caller). The frame releases what it owns before a tail call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TailSite {
+    pub callee: usize,
+    pub frame_owned: Vec<bool>,
 }
 
 /// The slots of a frame (indexed by slot) that a set of live slots holds.
@@ -40,12 +120,24 @@ type Live = Vec<bool>;
 
 impl RcPlan {
     /// The plan of `body`, the body of a function with `slots` local slots, of which the first `params` are its
-    /// parameters, and whose captured slots are `captures` (a lambda's; empty for a function item).
+    /// parameters, and whose captured slots are `captures` (a lambda's; empty for a function item). Every parameter is
+    /// owned, and no callee borrows (the plan of an instance with no borrowed parameters).
     pub(crate) fn for_body(body: &Expr, slots: usize, params: usize, captures: &[usize]) -> RcPlan {
-        let mut owned = vec![false; slots];
-        for flag in owned.iter_mut().take(params) {
-            *flag = true;
-        }
+        RcPlan::for_body_with(body, slots, params, captures, &[], &[])
+    }
+
+    /// The plan of `body` (see `for_body`), where the parameters `borrowed` (per parameter) are not owned by the frame,
+    /// and the direct calls of instances follow the borrow signatures `sigs` (per instance, per parameter).
+    pub(crate) fn for_body_with(
+        body: &Expr,
+        slots: usize,
+        params: usize,
+        captures: &[usize],
+        borrowed: &[bool],
+        sigs: &[Vec<bool>],
+    ) -> RcPlan {
+        let borrowed_slot: Vec<bool> = (0..slots).map(|slot| slot < params && borrowed.get(slot) == Some(&true)).collect();
+        let mut owned: Vec<bool> = (0..slots).map(|slot| slot < params && !borrowed_slot[slot]).collect();
         mark_lets(body, &mut owned);
         for &slot in captures {
             if let Some(flag) = owned.get_mut(slot) {
@@ -53,9 +145,19 @@ impl RcPlan {
             }
         }
         let owned_slots = owned.iter().enumerate().filter(|(_, flag)| **flag).map(|(slot, _)| slot).collect();
-        let mut analysis = Analysis { owned, slots, reads: HashMap::new(), loops: Vec::new() };
+        let mut analysis = Analysis {
+            owned,
+            slots,
+            reads: HashMap::new(),
+            read_slots: HashMap::new(),
+            loops: Vec::new(),
+            sigs,
+            borrowed: borrowed_slot,
+            tails: Vec::new(),
+        };
         analysis.live(body, vec![false; slots]);
-        RcPlan { reads: analysis.reads, owned: owned_slots }
+        let slot_reads = analysis.reads.iter().filter_map(|(addr, read)| analysis.read_slots.get(addr).map(|slot| (*slot, *read))).collect();
+        RcPlan { reads: analysis.reads, owned: owned_slots, slot_reads, tails: analysis.tails }
     }
 
     /// The slots the frame owns, in slot order (the ones released when the function leaves).
@@ -217,12 +319,20 @@ struct LoopCtx {
     header: Live,
 }
 
-struct Analysis {
-    /// The slots the frame owns (`mark_lets`, the parameters; not the captures).
+struct Analysis<'a> {
+    /// The slots the frame owns (`mark_lets`, the parameters that are not borrowed; not the captures).
     owned: Vec<bool>,
     slots: usize,
     reads: HashMap<usize, Read>,
+    /// The slot each read in `reads` reads, by the same address.
+    read_slots: HashMap<usize, usize>,
     loops: Vec<LoopCtx>,
+    /// The borrow signature of each instance, by instance index: the direct calls borrow what these say.
+    sigs: &'a [Vec<bool>],
+    /// Per slot: whether it is a borrowed parameter of the body (the frame does not own its value).
+    borrowed: Vec<bool>,
+    /// The tail calls of direct instances met so far.
+    tails: Vec<TailSite>,
 }
 
 fn union(a: &mut Live, b: &Live) {
@@ -231,7 +341,18 @@ fn union(a: &mut Live, b: &Live) {
     }
 }
 
-impl Analysis {
+impl Analysis<'_> {
+    /// Records how the read `e` of `slot` is compiled.
+    fn record(&mut self, e: &Expr, slot: usize, read: Read) {
+        self.reads.insert(addr(e), read);
+        self.read_slots.insert(addr(e), slot);
+    }
+
+    /// Whether argument `index` of a call of instance `callee` is borrowed by the callee.
+    fn borrows_arg(&self, callee: usize, index: usize) -> bool {
+        self.sigs.get(callee).and_then(|sig| sig.get(index)).copied().unwrap_or(false)
+    }
+
     fn all(&self) -> Live {
         vec![true; self.slots]
     }
@@ -343,7 +464,7 @@ impl Analysis {
                 let slot = *slot;
                 let owned = self.owned.get(slot).copied().unwrap_or(false);
                 let read = if owned && !Self::holds(&after, slot) { Read::Move } else { Read::Dup };
-                self.reads.insert(addr(e), read);
+                self.record(e, slot, read);
                 let mut before = after;
                 Self::set(&mut before, slot);
                 before
@@ -382,10 +503,32 @@ impl Analysis {
                 let items: Vec<(&Expr, bool)> = args.iter().map(|a| (a, true)).collect();
                 self.consumer(&items, after)
             }
-            ExprKind::Call { callee, args, .. } if matches!(callee.kind, ExprKind::Builtin(b) if runs_on_words(b)) => {
-                let items: Vec<(&Expr, bool)> = args.iter().map(|a| (a, true)).collect();
-                self.consumer(&items, after)
-            }
+            ExprKind::Call { callee, args, tail } => match callee.kind {
+                // A direct call borrows the arguments its callee borrows; a tail call records what the frame owns.
+                ExprKind::Instance(fid) => {
+                    if *tail {
+                        let frame_owned = args
+                            .iter()
+                            .map(|a| match a.kind {
+                                ExprKind::Local(slot) => !self.borrowed.get(slot).copied().unwrap_or(false),
+                                _ => true,
+                            })
+                            .collect();
+                        self.tails.push(TailSite { callee: fid, frame_owned });
+                    }
+                    let items: Vec<(&Expr, bool)> = args.iter().enumerate().map(|(i, a)| (a, self.borrows_arg(fid, i))).collect();
+                    self.consumer(&items, after)
+                }
+                // A built-in that runs on words is a native: it borrows its arguments.
+                ExprKind::Builtin(b) if runs_on_words(b) => {
+                    let items: Vec<(&Expr, bool)> = args.iter().map(|a| (a, true)).collect();
+                    self.consumer(&items, after)
+                }
+                _ => {
+                    let items: Vec<&Expr> = std::iter::once(&**callee).chain(args.iter()).collect();
+                    self.seq(&items, after)
+                }
+            },
             ExprKind::RecordUpdate { base, fields } => {
                 // The base is read after the new fields when it is a local that the fields do not assign (so the base is
                 // its last use, and the fields' own reads are `Dup`). Otherwise the base is read first.
@@ -417,7 +560,7 @@ impl Analysis {
                 }
                 match borrowed {
                     Some(slot) => {
-                        self.reads.insert(addr(scrutinee), Read::Borrow);
+                        self.record(scrutinee, slot, Read::Borrow);
                         Self::set(&mut next, slot);
                         next
                     }
@@ -489,7 +632,7 @@ impl Analysis {
             match item.kind {
                 ExprKind::Local(slot) if borrows => {
                     let kind = if borrowed[i] { Read::Borrow } else { Read::Dup };
-                    self.reads.insert(addr(item), kind);
+                    self.record(item, slot, kind);
                     Self::set(&mut live, slot);
                 }
                 _ => live = self.live(item, live),
@@ -805,5 +948,126 @@ mod tests {
         let plan = RcPlan::for_body(&body, 1, 1, &[]);
         let ExprKind::Tuple(items) = &body.kind else { unreachable!() };
         assert_eq!(reads(&plan, &items[..1]), vec![Read::Dup]);
+    }
+
+    /// A call of instance `fid` with `args` (not a tail call unless `tail`).
+    fn call(fid: usize, args: Vec<Expr>, tail: bool) -> Expr {
+        let callee = e(Ty::Unit, ExprKind::Instance(fid));
+        e(Ty::Str, ExprKind::Call { callee: Box::new(callee), args, tail })
+    }
+
+    /// A function of one counted parameter (slot 0) with `body`, as a function item.
+    fn one_param(body: &Expr) -> FuncInfo<'_> {
+        FuncInfo { body, slots: 2, params: 1, captures: &[], counted: vec![true], closure: false }
+    }
+
+    /// The signatures of the instances `funcs`, for the parameter of each.
+    fn signatures(funcs: &[FuncInfo]) -> Vec<Vec<bool>> {
+        borrow_signatures(funcs)
+    }
+
+    /// A parameter that is only projected or compared is borrowed: the function never keeps it.
+    #[test]
+    fn a_parameter_that_is_only_projected_is_borrowed() {
+        let body = e(Ty::Int, ExprKind::Field { base: Box::new(local(0)), label: "x".into() });
+        assert_eq!(signatures(&[one_param(&body)]), vec![vec![true]]);
+    }
+
+    /// A parameter that is returned is owned: the caller's reference must be taken over.
+    #[test]
+    fn a_parameter_that_is_returned_is_owned() {
+        let body = local(0);
+        assert_eq!(signatures(&[one_param(&body)]), vec![vec![false]]);
+    }
+
+    /// A parameter stored into a new tuple is owned.
+    #[test]
+    fn a_parameter_stored_in_a_tuple_is_owned() {
+        let body = tuple(vec![local(0)]);
+        assert_eq!(signatures(&[one_param(&body)]), vec![vec![false]]);
+    }
+
+    /// A parameter passed to a borrowed parameter of a callee is borrowed too: the callee's signature is known (it is
+    /// in an earlier component), and it does not keep the value.
+    #[test]
+    fn a_parameter_passed_to_a_borrowed_parameter_of_a_callee_is_borrowed() {
+        let caller = call(1, vec![local(0)], false);
+        let callee = e(Ty::Int, ExprKind::Field { base: Box::new(local(0)), label: "x".into() });
+        assert_eq!(signatures(&[one_param(&caller), one_param(&callee)]), vec![vec![true], vec![true]]);
+    }
+
+    /// A parameter passed to an owned parameter of a callee is owned.
+    #[test]
+    fn a_parameter_passed_to_an_owned_parameter_of_a_callee_is_owned() {
+        let caller = call(1, vec![local(0)], false);
+        let callee = tuple(vec![local(0)]);
+        assert_eq!(signatures(&[one_param(&caller), one_param(&callee)]), vec![vec![false], vec![false]]);
+    }
+
+    /// A parameter that the body assigns is owned: the assignment releases the old value, which the frame must own.
+    #[test]
+    fn an_assigned_parameter_is_owned() {
+        let body = block(vec![Stmt::Assign { slot: 0, value: text() }], Some(text()));
+        assert_eq!(signatures(&[one_param(&body)]), vec![vec![false]]);
+    }
+
+    /// An uncounted parameter is never borrowed.
+    #[test]
+    fn an_uncounted_parameter_is_not_borrowed() {
+        let body = e(Ty::Int, ExprKind::Field { base: Box::new(local(0)), label: "x".into() });
+        let func = FuncInfo { body: &body, slots: 2, params: 1, captures: &[], counted: vec![false], closure: false };
+        assert_eq!(signatures(&[func]), vec![vec![false]]);
+    }
+
+    /// A closure entry's parameters are owned, whatever their use: its callers are closures and own their arguments.
+    #[test]
+    fn a_closure_parameter_is_owned() {
+        let body = e(Ty::Int, ExprKind::Field { base: Box::new(local(0)), label: "x".into() });
+        let func = FuncInfo { body: &body, slots: 2, params: 1, captures: &[], counted: vec![true], closure: true };
+        assert_eq!(signatures(&[func]), vec![vec![false]]);
+    }
+
+    /// A self tail call that passes an owned local (a `let` of the frame) to the borrowed parameter makes that parameter
+    /// owned: the frame releases its locals before the call, so the callee must own the value (ADR 0054, point 4).
+    #[test]
+    fn a_tail_call_in_a_component_with_an_owned_argument_makes_the_callee_parameter_owned() {
+        let body = block(
+            vec![Stmt::Let { slot: 1, value: text() }],
+            Some(call(0, vec![local(1)], true)),
+        );
+        let func = FuncInfo { body: &body, slots: 2, params: 1, captures: &[], counted: vec![true], closure: false };
+        assert_eq!(signatures(&[func]), vec![vec![false]]);
+    }
+
+    /// A tail call into an earlier component with an owned argument does not change the callee: the caller makes a
+    /// normal call and releases its locals after it (the lowering does this).
+    #[test]
+    fn a_tail_call_across_components_keeps_the_callee_parameter_borrowed() {
+        let caller = block(vec![Stmt::Let { slot: 1, value: text() }], Some(call(1, vec![local(1)], true)));
+        let callee = e(Ty::Int, ExprKind::Field { base: Box::new(local(0)), label: "x".into() });
+        let sigs = signatures(&[one_param(&caller), one_param(&callee)]);
+        assert_eq!(sigs[1], vec![true]);
+    }
+
+    /// A tail call that passes the caller's own borrowed parameter on keeps the callee's parameter borrowed: the value
+    /// outlives the frame (it belongs to the caller's caller).
+    #[test]
+    fn a_tail_call_passing_a_borrowed_parameter_on_keeps_it_borrowed() {
+        let caller = call(1, vec![local(0)], true);
+        let callee = e(Ty::Int, ExprKind::Field { base: Box::new(local(0)), label: "x".into() });
+        assert_eq!(signatures(&[one_param(&caller), one_param(&callee)]), vec![vec![true], vec![true]]);
+    }
+
+    /// A caller that passes its parameter to a callee which returns it is owned too: the ownership moves up the calls.
+    #[test]
+    fn ownership_moves_up_to_the_caller_through_a_returning_callee() {
+        // f0(x) = f1(x), f1(x) = x: f1 is owned, so f0 is owned.
+        let f0 = call(1, vec![local(0)], false);
+        let f1 = block(vec![], Some(local(0)));
+        assert_eq!(signatures(&[one_param(&f0), one_param(&f1)]), vec![vec![false], vec![false]]);
+        // f0(x) = f1(x), f1(x) = x.field: f1 is borrowed, so f0 is borrowed.
+        let g1 = e(Ty::Int, ExprKind::Field { base: Box::new(local(0)), label: "x".into() });
+        let g0 = call(1, vec![local(0)], false);
+        assert_eq!(signatures(&[one_param(&g0), one_param(&g1)]), vec![vec![true], vec![true]]);
     }
 }

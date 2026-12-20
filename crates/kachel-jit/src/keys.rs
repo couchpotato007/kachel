@@ -63,7 +63,7 @@ pub(crate) fn instance_keys(mono: &MonoProgram) -> Vec<u64> {
 }
 
 /// The strongly connected components of the graph `edges`, each sorted, the callees' components before their callers'.
-fn strongly_connected_components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub(crate) fn strongly_connected_components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     struct Tarjan<'a> {
         edges: &'a [Vec<usize>],
         index: Vec<Option<usize>>,
