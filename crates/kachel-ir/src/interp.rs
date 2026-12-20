@@ -1055,7 +1055,7 @@ impl<'a> Machine<'a> {
         for (label, x) in props {
             let thunk = self.eval_owned(x, locals)?;
             let id = self.binding(thunk, x.span);
-            values.push((label.clone(), self.owned(&Value::Signal(id))));
+            values.push((label.clone(), rt_conv::owned_signal(id)));
         }
         let mut kids = Vec::with_capacity(children.len());
         self.children(children, locals, &mut kids)?;
@@ -1104,7 +1104,7 @@ impl<'a> Machine<'a> {
         let id = signal_of(&locals[slot]);
         let sig = self.signals.clone();
         let owned = sig.read(self, id).map_err(|p| Flow::Panic(Box::new(p)))?;
-        Ok(self.value_of(&owned))
+        Ok(Value::Rt(owned))
     }
 
     /// Evaluates `ExprKind::NewState`, called by `eval`: a new cell holding the value.
@@ -1112,8 +1112,7 @@ impl<'a> Machine<'a> {
         let ExprKind::NewState { value, name, schema, ty } = &e.kind else {
             unreachable!("`eval_new_state` is called for its kind only")
         };
-        let v = self.eval_value(value, locals)?;
-        let owned = self.owned(&v);
+        let owned = self.eval_owned(value, locals)?;
         let id = self.signals.clone().cell(owned);
         self.made.push((
             id,
@@ -1124,7 +1123,7 @@ impl<'a> Machine<'a> {
                 ty: ty.clone(),
             }),
         ));
-        Ok(Value::Signal(id))
+        Ok(Value::Rt(rt_conv::owned_signal(id)))
     }
 
     /// Evaluates `ExprKind::NewDerived`, called by `eval`: a memo of the closure, computed now.
@@ -1148,7 +1147,7 @@ impl<'a> Machine<'a> {
                 ty: None,
             }),
         ));
-        Ok(Value::Signal(id))
+        Ok(Value::Rt(rt_conv::owned_signal(id)))
     }
 
     /// Evaluates the children of an element in order, appending the elements and regions they give to `out`. A region is
@@ -1731,7 +1730,7 @@ impl<'a> Machine<'a> {
                             name,
                             span,
                         } => {
-                            let v = self.eval_value(value, locals)?;
+                            let owned = self.eval_owned(value, locals)?;
                             let id = signal_of(&locals[*slot]);
                             if let Err(forbidden) = signal::forbid_in_computation(&format!("state {name}"), *span) {
                                 let at = forbidden.origin.start;
@@ -1744,7 +1743,6 @@ impl<'a> Machine<'a> {
                                     *span,
                                 ));
                             }
-                            let owned = self.owned(&v);
                             self.signals.clone().write(id, owned);
                         }
                         Stmt::Assign { slot, value } => {
@@ -1976,7 +1974,7 @@ impl<'a> Machine<'a> {
     fn read_source(&mut self, cell: NodeId) -> Result<Value, Flow> {
         let sig = self.signals.clone();
         let owned = sig.read(self, cell).map_err(|p| Flow::Panic(Box::new(p)))?;
-        Ok(self.value_of(&owned))
+        Ok(Value::Rt(owned))
     }
 
     /// The error of an action that is called in a binding or a `derived` value (E0510), if it is one.
