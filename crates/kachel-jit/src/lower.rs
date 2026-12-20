@@ -393,6 +393,10 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_boxed_set", runtime::kachel_jit_boxed_set as *const u8);
         builder.symbol("kachel_jit_json_decode", runtime::kachel_jit_json_decode as *const u8);
         builder.symbol("kachel_jit_variant_new", runtime::kachel_jit_variant_new as *const u8);
+        builder.symbol("kachel_jit_variant_new_at", runtime::kachel_jit_variant_new_at as *const u8);
+        builder.symbol("kachel_jit_boxed_new_at", runtime::kachel_jit_boxed_new_at as *const u8);
+        builder.symbol("kachel_jit_drop_reuse", runtime::kachel_jit_drop_reuse as *const u8);
+        builder.symbol("kachel_jit_free_token", runtime::kachel_jit_free_token as *const u8);
         builder.symbol("kachel_jit_equal_words", runtime::kachel_jit_equal_words as *const u8);
         builder.symbol("kachel_jit_order_words", runtime::kachel_jit_order_words as *const u8);
         builder.symbol("kachel_jit_array_new", runtime::kachel_jit_array_new as *const u8);
@@ -576,7 +580,7 @@ impl<'p> Unit<'p> {
         let mut builder_ctx = FunctionBuilderContext::new();
         {
             let sigs = Rc::clone(&self.sigs);
-            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &borrowed, &sigs);
+            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &borrowed, &sigs, &reuse_shape(mono));
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
             let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &declared.ret, &function.body.span, Some(mono.instances[fid].function))?;
             compiler.bind_params(&declared.params, 1, &borrowed)?;
@@ -624,7 +628,7 @@ impl<'p> Unit<'p> {
             // A closure entry owns its parameters (its signature is all owned: `borrow_table`).
             let borrowed = self.sigs[instance].clone();
             let sigs = Rc::clone(&self.sigs);
-            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &borrowed, &sigs);
+            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &borrowed, &sigs, &reuse_shape(mono));
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
             let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &ret, &function.body.span, Some(mono.instances[instance].function))?;
             compiler.bind_closure();
@@ -702,7 +706,7 @@ impl<'p> Unit<'p> {
         let mut builder_ctx = FunctionBuilderContext::new();
         {
             let owned = vec![false; params.len()];
-            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &owned, &view);
+            let plan = RcPlan::for_body_with(&function.body, function.slots, function.params, &function.captures, &owned, &view, &reuse_shape(mono));
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
             let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, ret, &function.body.span, Some(mono.instances[instance].function))?;
             compiler.variant = Some((instance, id));
@@ -978,7 +982,7 @@ pub(crate) fn borrow_table(mono: &MonoProgram) -> Vec<Vec<bool>> {
             }
         })
         .collect();
-    rc::borrow_signatures(&funcs)
+    rc::borrow_signatures(&funcs, &reuse_shape(mono))
 }
 
 /// Whether `func` is a closure entry: a lambda, or a synthetic closure of an element or a region. Only closure values call
@@ -998,6 +1002,56 @@ fn param_counted(func: &Function) -> Vec<bool> {
                 .is_some_and(|ls| ls.iter().any(|leaf| leaf.counted))
         })
         .collect()
+}
+
+/// The reuse shape of the plans (ADR 0054, 67-D point 3): whether a reuse arm's constructor fits the scrutinee's object.
+pub(crate) fn reuse_shape(mono: &MonoProgram) -> impl Fn(&Arm, &Ty, &Expr) -> bool + '_ {
+    move |arm, scrutinee, ctor| reuse_fits(mono, arm, scrutinee, ctor)
+}
+
+/// Whether `arm` (on a scrutinee of type `scrutinee`) builds `ctor` in the scrutinee's object: both are objects of the
+/// same kind and the same number of words. The arm's pattern tells which variant the scrutinee is (its tag was tested).
+fn reuse_fits(mono: &MonoProgram, arm: &Arm, scrutinee: &Ty, ctor: &Expr) -> bool {
+    let from = match &arm.pat {
+        MatchPat::Variant { enum_id, tag, .. } => match unaliased(scrutinee) {
+            Ty::Enum { args, .. } => variant_object(mono, *enum_id, args, *tag),
+            _ => None,
+        },
+        MatchPat::Tuple(_) | MatchPat::Record(_) => boxed_object(scrutinee),
+        _ => None,
+    };
+    let to = match &ctor.kind {
+        ExprKind::Variant { enum_id, tag, .. } => match unaliased(&ctor.ty) {
+            Ty::Enum { args, .. } => variant_object(mono, *enum_id, args, *tag),
+            _ => None,
+        },
+        ExprKind::Record(_) | ExprKind::Tuple(_) => boxed_object(&ctor.ty),
+        _ => None,
+    };
+    from.is_some() && from == to
+}
+
+/// The object of variant `tag` of enum `index` at the type arguments `args`: a variant object (`true`) with its header and
+/// its payload's words, as `kachel_rt::variant_new` lays it out. `None` for an enum whose values are not objects.
+fn variant_object(mono: &MonoProgram, index: usize, args: &[Ty], tag: usize) -> Option<(bool, usize)> {
+    let def = &mono.enums[index];
+    if !def.variants.iter().any(|(_, payload)| !payload.is_empty()) {
+        return None;
+    }
+    let s: subst::Subst = def.params.iter().copied().zip(args.iter().cloned()).collect();
+    let words: usize = def.variants[tag].1.iter().map(|t| word_count(&subst::close(t, &s))).sum();
+    Some((true, VARIANT_BODY + words))
+}
+
+/// The object of a boxed tuple or record of type `ty`: a boxed object (`false`) with its header and its items' words. `None`
+/// when the value is not boxed (its words are inline).
+fn boxed_object(ty: &Ty) -> Option<(bool, usize)> {
+    let span = kachel_diag::span_of("", 0..0);
+    if !is_boxed(ty, "", &span).ok()? {
+        return None;
+    }
+    let words: usize = item_types(ty).iter().map(word_count).sum();
+    Some((false, BOXED_BODY + words))
 }
 
 /// The number of machine words of a value of type `ty` (`leaves`), for a type that compiled code has: the compiler refused
@@ -1161,6 +1215,16 @@ enum Tail {
 /// The function word of a closure of a built-in (`builtin_value`): no function of the program has this key.
 const BUILTIN_FUNCTION: u64 = u64::MAX;
 
+/// A value that the expressions being compiled hold until they are consumed (`FnCompiler::pending`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pending {
+    /// A counted word the code owns: released by `kachel_jit_release`.
+    Counted(Value),
+    /// The memory of an object that a reuse arm took apart (ADR 0054, 67-D point 3): freed by `kachel_jit_free_token` when
+    /// the arm leaves other than by its constructor.
+    Token(Value),
+}
+
 /// A loop being compiled: the block `continue` goes to, the block `break` goes to, and the number of pending values that
 /// belong to the code outside the loop (a `break` or `continue` releases the pending values above it only).
 #[derive(Clone, Copy)]
@@ -1196,8 +1260,11 @@ struct FnCompiler<'c, 'p, 'f> {
     /// function leaves: (slot, word, type).
     owned: Vec<(usize, usize, types::Type)>,
     /// The counted words of the expressions being compiled that are not consumed yet (arguments evaluated so far, the
-    /// left operand of an operator). A panic or a return releases them where it leaves.
-    pending: Vec<Value>,
+    /// left operand of an operator). A panic or a return releases them where it leaves. A reuse token (ADR 0054, 67-D
+    /// point 3) is freed in the same way when its constructor is not reached.
+    pending: Vec<Pending>,
+    /// The reuse tokens of the reuse arms being compiled, by the address of the constructor each one builds in place.
+    tokens: HashMap<usize, Value>,
     /// The tail calls that leave the function (`finish_exits`).
     tails: Vec<Tail>,
     /// The loops being compiled, innermost last (`Loop`).
@@ -1249,6 +1316,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             exit,
             owned: Vec::new(),
             pending: Vec::new(),
+            tokens: HashMap::new(),
             tails: Vec::new(),
             loops: Vec::new(),
             plan: RcPlan::default(),
@@ -2044,8 +2112,16 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
 
     /// Releases the counted words that the expressions being compiled hold (the control flow leaves them behind).
     fn release_pending(&mut self) {
-        for value in self.pending.clone() {
-            self.release_string(value);
+        for held in self.pending.clone() {
+            self.release_held(held);
+        }
+    }
+
+    /// Releases one held value: a counted word is released, a reuse token is freed.
+    fn release_held(&mut self, held: Pending) {
+        match held {
+            Pending::Counted(value) => self.release_string(value),
+            Pending::Token(token) => self.free_token(token),
         }
     }
 
@@ -2053,8 +2129,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// below `mark` belong to the code around the loop.
     fn release_pending_from(&mut self, mark: usize) {
         for index in mark..self.pending.len() {
-            let value = self.pending[index];
-            self.release_string(value);
+            let held = self.pending[index];
+            self.release_held(held);
         }
     }
 
@@ -2062,7 +2138,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// (`release_pending`).
     fn hold(&mut self, ty: &Ty, values: &[Value]) {
         for value in self.counted_words(ty, values) {
-            self.pending.push(value);
+            self.pending.push(Pending::Counted(value));
         }
     }
 
@@ -2091,6 +2167,33 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         leaves(ty, &self.file, &self.span)
             .map(|leaves| leaves.iter().map(|l| l.counted).collect())
             .unwrap_or_default()
+    }
+
+    /// Frees the memory of the reuse token `token` that no constructor took (`kachel_rt::free_token`).
+    fn free_token(&mut self, token: Value) {
+        let free = self.unit.helper("kachel_jit_free_token", &[types::I64], None);
+        let free = self.unit.module.declare_func_in_func(free, self.b.func);
+        self.b.ins().call(free, &[token]);
+    }
+
+    /// The reuse token of the scrutinee `object` of a reuse arm (`kachel_rt::drop_reuse`): the object's memory when it was
+    /// unique (its fields are released), else 0 (one reference was released).
+    fn drop_reuse(&mut self, object: Value) -> Value {
+        let drop = self.unit.helper("kachel_jit_drop_reuse", &[types::I64], Some(types::I64));
+        let drop = self.unit.module.declare_func_in_func(drop, self.b.func);
+        let inst = self.b.ins().call(drop, &[object]);
+        self.b.inst_results(inst)[0]
+    }
+
+    /// The reuse token of the constructor `e`, when `e` is the value of a reuse arm (ADR 0054, 67-D point 3). The token
+    /// leaves the pending values: the constructor takes it, so the arm no longer frees it. Called once the constructor's
+    /// arguments are evaluated: an argument that leaves the function frees the token like any pending value.
+    fn take_token(&mut self, e: &Expr) -> Option<Value> {
+        let token = self.tokens.remove(&rc::addr_of(e))?;
+        if let Some(at) = self.pending.iter().rposition(|held| *held == Pending::Token(token)) {
+            self.pending.remove(at);
+        }
+        Some(token)
     }
 
     /// Releases the object `value` (a reference the code owns); a null word releases nothing.
@@ -2974,7 +3077,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let mut accumulated: Option<Value> = None;
         for part in parts {
             if let Some(left) = accumulated {
-                self.pending.push(left);
+                self.pending.push(Pending::Counted(left));
             }
             let piece = match part {
                 StrPart::Text(text) => self.literal(text),
@@ -3095,7 +3198,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             }
         }
         self.pending.truncate(mark);
-        let words = self.aggregate(&e.span, &e.ty, parts)?;
+        let token = self.take_token(e);
+        let words = self.aggregate_at(&e.span, &e.ty, parts, token)?;
         Ok(Out::Value(words))
     }
 
@@ -3131,14 +3235,25 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             site_parts.push((ty.clone(), flags));
         }
         let flat: Vec<Value> = parts.into_iter().flatten().collect();
+        let token = self.take_token(e);
         let site = self.unit.tables.variants.len() as u32;
         self.unit.tables.variants.push((tag as u64, site_parts));
         let words = self.words_slot(&flat);
         let ptr = self.unit.ptr;
         let site_id = self.b.ins().iconst(types::I32, i64::from(site));
-        let id = self.unit.helper("kachel_jit_variant_new", &[ptr, types::I32, ptr], Some(types::I64));
-        let make = self.unit.module.declare_func_in_func(id, self.b.func);
-        let inst = self.b.ins().call(make, &[self.ctx, site_id, words]);
+        let inst = match token {
+            None => {
+                let id = self.unit.helper("kachel_jit_variant_new", &[ptr, types::I32, ptr], Some(types::I64));
+                let make = self.unit.module.declare_func_in_func(id, self.b.func);
+                self.b.ins().call(make, &[self.ctx, site_id, words])
+            }
+            // The object is built in the reuse token of the arm (ADR 0054, 67-D point 3).
+            Some(token) => {
+                let id = self.unit.helper("kachel_jit_variant_new_at", &[ptr, types::I32, ptr, types::I64], Some(types::I64));
+                let make = self.unit.module.declare_func_in_func(id, self.b.func);
+                self.b.ins().call(make, &[self.ctx, site_id, words, token])
+            }
+        };
         Ok(Out::Value(vec![self.b.inst_results(inst)[0]]))
     }
 
@@ -3190,10 +3305,6 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let Some((values, release)) = self.borrowed(scrutinee)? else {
             return Ok(Out::Diverged);
         };
-        let mark = self.pending.len();
-        if release {
-            self.hold(&scrutinee.ty, &values);
-        }
         let result = leaves(&e.ty, &self.file, &e.span)?;
         let merge = self.b.create_block();
         for leaf in &result {
@@ -3202,6 +3313,13 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let mut reached = false;
         for arm in arms {
             let next = self.b.create_block();
+            let arm_mark = self.pending.len();
+            // A reuse arm (ADR 0054, 67-D point 3) takes the scrutinee's object over, and no other arm releases it.
+            let ctor = self.plan.reuse_of(arm);
+            // The scrutinee is held while the arm runs: a guard or a body that leaves the function releases it.
+            if release {
+                self.hold(&scrutinee.ty, &values);
+            }
             self.pattern(&arm.pat, &scrutinee.ty, &values, next)?;
             if let Some(guard) = &arm.guard {
                 match self.value(guard)? {
@@ -3212,32 +3330,46 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                     }
                     // The guard left the function: the arm's body is not reached.
                     None => {
+                        self.pending.truncate(arm_mark);
                         self.b.switch_to_block(next);
                         continue;
                     }
                 }
             }
-            match self.expr(&arm.body)? {
-                Out::Value(words) => {
-                    if release {
-                        self.release_values(&scrutinee.ty, &values);
-                    }
-                    let args: Vec<BlockArg> = words.iter().map(|v| BlockArg::Value(*v)).collect();
-                    self.b.ins().jump(merge, &args);
-                    reached = true;
+            // The bindings hold what they bind, so the scrutinee's fields are released by `drop_reuse`, and its memory is the
+            // token that the constructor of the arm builds in (ADR 0054, 67-D point 3).
+            let reuse = match ctor {
+                Some(ctor) if release => {
+                    self.pending.truncate(arm_mark);
+                    let token = self.drop_reuse(values[0]);
+                    self.pending.push(Pending::Token(token));
+                    self.tokens.insert(ctor, token);
+                    true
                 }
-                Out::Unit => {
-                    if release {
-                        self.release_values(&scrutinee.ty, &values);
-                    }
-                    self.b.ins().jump(merge, &[]);
-                    reached = true;
+                _ => false,
+            };
+            let outcome = self.expr(&arm.body)?;
+            // A token that the constructor did not take is freed here, when the arm's value is reached without it.
+            let leftover = ctor.and_then(|ctor| self.tokens.remove(&ctor));
+            let words = match outcome {
+                Out::Value(words) => Some(words),
+                Out::Unit => Some(Vec::new()),
+                Out::Diverged => None,
+            };
+            if let Some(words) = words {
+                if let Some(token) = leftover {
+                    self.free_token(token);
                 }
-                Out::Diverged => {}
+                if release && !reuse {
+                    self.release_values(&scrutinee.ty, &values);
+                }
+                let args: Vec<BlockArg> = words.iter().map(|v| BlockArg::Value(*v)).collect();
+                self.b.ins().jump(merge, &args);
+                reached = true;
             }
+            self.pending.truncate(arm_mark);
             self.b.switch_to_block(next);
         }
-        self.pending.truncate(mark);
         // The last arm's failure: no arm matched (sema checks exhaustiveness, so this is not reached).
         self.b.ins().trap(TrapCode::unwrap_user(1));
         self.b.switch_to_block(merge);
@@ -3380,7 +3512,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 .expect("sema checks that a record literal has every field of its type");
             parts.push(std::mem::take(&mut given[at].1));
         }
-        let words = self.aggregate(&e.span, &e.ty, parts)?;
+        let token = self.take_token(e);
+        let words = self.aggregate_at(&e.span, &e.ty, parts, token)?;
         Ok(Out::Value(words))
     }
 
@@ -3552,8 +3685,17 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// words in order. Boxed, the words go into a new boxed object (ADR 0036, "Heap objects"), which the value owns; the
     /// counted words of the items are moved into it, not retained again.
     fn aggregate(&mut self, span: &Span, ty: &Ty, parts: Vec<Vec<Value>>) -> Result<Vec<Value>, JitError> {
+        self.aggregate_at(span, ty, parts, None)
+    }
+
+    /// `aggregate` of a tuple or record literal `e`, built in the reuse token `token` when there is one (ADR 0054, 67-D
+    /// point 3). A token is only given for a boxed value (the reuse shape checks it), so an inline value frees it.
+    fn aggregate_at(&mut self, span: &Span, ty: &Ty, parts: Vec<Vec<Value>>, token: Option<Value>) -> Result<Vec<Value>, JitError> {
         let flat: Vec<Value> = parts.into_iter().flatten().collect();
         if !is_boxed(ty, &self.file, span)? {
+            if let Some(token) = token {
+                self.free_token(token);
+            }
             return Ok(flat);
         }
         let mut site_parts: Vec<Part> = Vec::new();
@@ -3566,9 +3708,18 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let words = self.words_slot(&flat);
         let ptr = self.unit.ptr;
         let site_id = self.b.ins().iconst(types::I32, i64::from(site));
-        let id = self.unit.helper("kachel_jit_boxed_new", &[ptr, types::I32, ptr], Some(types::I64));
-        let make = self.unit.module.declare_func_in_func(id, self.b.func);
-        let inst = self.b.ins().call(make, &[self.ctx, site_id, words]);
+        let inst = match token {
+            None => {
+                let id = self.unit.helper("kachel_jit_boxed_new", &[ptr, types::I32, ptr], Some(types::I64));
+                let make = self.unit.module.declare_func_in_func(id, self.b.func);
+                self.b.ins().call(make, &[self.ctx, site_id, words])
+            }
+            Some(token) => {
+                let id = self.unit.helper("kachel_jit_boxed_new_at", &[ptr, types::I32, ptr, types::I64], Some(types::I64));
+                let make = self.unit.module.declare_func_in_func(id, self.b.func);
+                self.b.ins().call(make, &[self.ctx, site_id, words, token])
+            }
+        };
         Ok(vec![self.b.inst_results(inst)[0]])
     }
 

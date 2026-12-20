@@ -1,0 +1,48 @@
+enum List
+  Nil
+  Cons(int, List)
+end
+
+fn build(n: int): List
+  var l = Nil
+  var i = 0
+  while i < n do
+    l = Cons(i, l)
+    i = i + 1
+  end
+  l
+end
+
+fn sum(l: List): int
+  match l
+    Nil => 0
+    Cons(h, t) => h + sum(t)
+  end
+end
+
+fn inc(l: List): List
+  match l
+    Nil => Nil
+    Cons(h, t) => Cons(h + 1, inc(t))
+  end
+end
+
+fn first_or(l: List, d: int): int
+  match l
+    Nil => d
+    Cons(h, t) => if h > 100 then d else h end
+  end
+end
+
+pub fn main()
+  let xs = build(4)
+  let ys = inc(xs)
+  print(sum(ys))
+  let zs = build(3)
+  let alias = zs
+  let ws = inc(zs)
+  print(sum(alias))
+  print(sum(ws))
+  print(first_or(ws, 0))
+  print(first_or(Nil, 7))
+end

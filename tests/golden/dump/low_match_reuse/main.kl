@@ -1,0 +1,16 @@
+enum List
+  Nil
+  Cons(int, List)
+end
+
+fn inc(l: List): List
+  match l
+    Nil => Nil
+    Cons(h, t) => Cons(h + 1, inc(t))
+  end
+end
+
+pub fn main()
+  let ys = inc(Cons(1, Nil))
+  print(0)
+end

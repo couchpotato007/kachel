@@ -527,6 +527,45 @@ pub(crate) extern "C" fn kachel_jit_variant_new(ctx: *mut u8, site: u32, words: 
     kachel_rt::variant_new(parts, tag, words)
 }
 
+/// Makes the variant object of site `site` in the reuse token `token` (`kachel_rt::variant_new_at`): a token of 0 allocates
+/// it, as `kachel_jit_variant_new` does. The code moved the payload's references into the object.
+pub(crate) extern "C" fn kachel_jit_variant_new_at(ctx: *mut u8, site: u32, words: *const u64, token: u64) -> u64 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let (tag, parts) = ctx.tables().variants[site as usize].clone();
+    let count: usize = parts.iter().map(|part| part.1.len()).sum();
+    // SAFETY: the code stored the site's words in a stack slot for this call.
+    let words = unsafe { words_of(words, count) };
+    // SAFETY: the token is 0 or the token of a reuse arm for a variant of this size, which the code owns and gives up.
+    unsafe { kachel_rt::variant_new_at(parts, tag, words, token) }
+}
+
+/// Makes the boxed object of site `site` in the reuse token `token` (`kachel_rt::boxed_new_at`, see
+/// `kachel_jit_variant_new_at`).
+pub(crate) extern "C" fn kachel_jit_boxed_new_at(ctx: *mut u8, site: u32, words: *const u64, token: u64) -> u64 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let parts = ctx.tables().boxes[site as usize].clone();
+    let count: usize = parts.iter().map(|part| part.1.len()).sum();
+    // SAFETY: the code stored the site's words in a stack slot for this call.
+    let words = unsafe { words_of(words, count) };
+    // SAFETY: the token is 0 or the token of a reuse arm for a boxed object of this size, which the code owns and gives up.
+    unsafe { kachel_rt::boxed_new_at(parts, words, token) }
+}
+
+/// The scrutinee `p` of a reuse arm: its token when it is unique, else 0 after one reference is released (`drop_reuse`).
+pub(crate) extern "C" fn kachel_jit_drop_reuse(p: u64) -> u64 {
+    // SAFETY: a reuse arm owns the reference of its scrutinee (the code moved or duplicated it), a live variant or boxed
+    // object of the runtime.
+    unsafe { kachel_rt::drop_reuse(p) }
+}
+
+/// Frees the memory of a reuse token that no constructor took (`kachel_rt::free_token`).
+pub(crate) extern "C" fn kachel_jit_free_token(token: u64) {
+    // SAFETY: the code owns the token (a token of `kachel_jit_drop_reuse`, or 0), and nothing else refers to it.
+    unsafe { kachel_rt::free_token(token) };
+}
+
 /// `==` of two values of the type `info` whose words are at `a` and `b` (both borrowed): 1 when equal, else 0.
 pub(crate) extern "C" fn kachel_jit_equal_words(info: *const TypeInfo, a: *const u64, b: *const u64) -> i8 {
     // SAFETY: `info` is an interned type of the run; the words are stored in stack slots of the caller for this call.

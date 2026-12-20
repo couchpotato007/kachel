@@ -92,7 +92,7 @@ pub fn dump_low(mono: &MonoProgram) -> Vec<LowInstance> {
         .map(|(index, instance)| {
             let func = &instance.func;
             let borrowed_params = &sigs[index];
-            let plan = rc::RcPlan::for_body_with(&func.body, func.slots, func.params, &func.captures, borrowed_params, &sigs);
+            let plan = rc::RcPlan::for_body_with(&func.body, func.slots, func.params, &func.captures, borrowed_params, &sigs, &lower::reuse_shape(mono));
             let is_borrowed_param = |slot: usize| slot < func.params && borrowed_params.get(slot) == Some(&true);
             let note = |e: &Expr| -> Option<String> {
                 match &e.kind {
@@ -124,6 +124,12 @@ pub fn dump_low(mono: &MonoProgram) -> Vec<LowInstance> {
                         let boxed = lower::is_boxed(&base.ty, &func.file, &e.span).unwrap_or(false);
                         (owned_base && boxed).then(|| "reuse".to_string())
                     }
+                    // A reuse arm (ADR 0054, 67-D point 3) takes its scrutinee apart, and builds its constructor in it.
+                    ExprKind::Match { scrutinee, arms } => match scrutinee.kind {
+                        ExprKind::Local(slot) if plan.has_reuse_arm(arms) => Some(format!("drop_reuse s{slot}")),
+                        _ => None,
+                    },
+                    ExprKind::Variant { .. } | ExprKind::Record(_) | ExprKind::Tuple(_) if plan.is_reuse_ctor(e) => Some("reuse".to_string()),
                     _ => None,
                 }
             };

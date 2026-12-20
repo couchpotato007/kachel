@@ -12,7 +12,7 @@
 //! every slot live, so the reads before it are `Dup`. Only the slots the frame owns can move: the parameters and the
 //! slots of `let`s, not the captured ones (their copies are the closure's business) and not the bindings of patterns.
 
-use kachel_ir::{runs_on_words, Arm, BinOp, Expr, ExprKind, PathStep, Stmt, StrPart};
+use kachel_ir::{runs_on_words, Arm, BinOp, Expr, ExprKind, MatchPat, PathStep, Stmt, StrPart, Ty};
 use std::collections::HashMap;
 
 /// How a read of a local is compiled.
@@ -39,13 +39,19 @@ pub(crate) struct FuncInfo<'a> {
     pub closure: bool,
 }
 
+/// Whether an arm of a `match` on a value of the given type builds its value into the scrutinee's object: the lowering's
+/// answer for the arm (its pattern) and the constructor (ADR 0054, 67-D point 3). The plan asks it only for an arm whose
+/// scrutinee is dead after the match, and whose value is a constructor.
+pub(crate) type ReuseShape<'a> = &'a dyn Fn(&Arm, &Ty, &Expr) -> bool;
+
 /// The borrow signature of each instance: per parameter, whether the instance borrows it (ADR 0054, 67-C point 2). The
 /// signatures are inferred per strongly connected component, callees first. Each component starts from "all counted
 /// parameters borrowed", and a parameter becomes owned when a read of it is not a borrow (it is returned, stored, passed
 /// to an owned parameter, or the body assigns it), or when a tail call of a member passes an owned value to it (the
-/// frame releases that value before the call, so the callee must own it: ADR 0054, point 4). The owned flags only grow,
-/// so the iteration ends. A closure entry's parameters are owned.
-pub(crate) fn borrow_signatures(funcs: &[FuncInfo]) -> Vec<Vec<bool>> {
+/// frame releases that value before the call, so the callee must own it: ADR 0054, point 4). A parameter that is the
+/// scrutinee of a reuse arm is owned too (67-D point 3: the arm takes its object). The owned flags only grow, so the
+/// iteration ends. A closure entry's parameters are owned.
+pub(crate) fn borrow_signatures(funcs: &[FuncInfo], shape: ReuseShape) -> Vec<Vec<bool>> {
     let edges: Vec<Vec<usize>> = funcs.iter().map(|f| kachel_ir::referenced_instances(f.body)).collect();
     let mut owned: Vec<Vec<bool>> = funcs.iter().map(|f| vec![f.closure; f.counted.len()]).collect();
     let mut sigs: Vec<Vec<bool>> = vec![Vec::new(); funcs.len()];
@@ -60,7 +66,7 @@ pub(crate) fn borrow_signatures(funcs: &[FuncInfo]) -> Vec<Vec<bool>> {
             let mut changed = false;
             for &m in &component {
                 let f = &funcs[m];
-                let plan = RcPlan::for_body_with(f.body, f.slots, f.params, f.captures, &sigs[m], &sigs);
+                let plan = RcPlan::for_body_with(f.body, f.slots, f.params, f.captures, &sigs[m], &sigs, shape);
                 for (p, counted) in f.counted.iter().enumerate() {
                     if !*counted || owned[m][p] {
                         continue;
@@ -105,6 +111,8 @@ pub(crate) struct RcPlan {
     pub(crate) slot_reads: Vec<(usize, Read)>,
     /// The tail calls of direct instances in the body (for the parameter inference).
     pub(crate) tails: Vec<TailSite>,
+    /// The reuse arms: by the address of the arm, the address of the constructor the arm builds in the scrutinee's object.
+    reuse: HashMap<usize, usize>,
 }
 
 /// A tail call of a direct instance: its callee, and for each argument whether the frame owns the argument's value (an
@@ -124,11 +132,12 @@ impl RcPlan {
     /// owned, and no callee borrows (the plan of an instance with no borrowed parameters).
     #[cfg(test)]
     pub(crate) fn for_body(body: &Expr, slots: usize, params: usize, captures: &[usize]) -> RcPlan {
-        RcPlan::for_body_with(body, slots, params, captures, &[], &[])
+        RcPlan::for_body_with(body, slots, params, captures, &[], &[], &|_, _, _| false)
     }
 
     /// The plan of `body` (see `for_body`), where the parameters `borrowed` (per parameter) are not owned by the frame,
-    /// and the direct calls of instances follow the borrow signatures `sigs` (per instance, per parameter).
+    /// and the direct calls of instances follow the borrow signatures `sigs` (per instance, per parameter). `shape` says
+    /// which arms are reuse arms.
     pub(crate) fn for_body_with(
         body: &Expr,
         slots: usize,
@@ -136,6 +145,7 @@ impl RcPlan {
         captures: &[usize],
         borrowed: &[bool],
         sigs: &[Vec<bool>],
+        shape: ReuseShape,
     ) -> RcPlan {
         let borrowed_slot: Vec<bool> = (0..slots).map(|slot| slot < params && borrowed.get(slot) == Some(&true)).collect();
         let mut owned: Vec<bool> = (0..slots).map(|slot| slot < params && !borrowed_slot[slot]).collect();
@@ -155,10 +165,28 @@ impl RcPlan {
             sigs,
             borrowed: borrowed_slot,
             tails: Vec::new(),
+            shape,
+            reuse: HashMap::new(),
         };
         analysis.live(body, vec![false; slots]);
         let slot_reads = analysis.reads.iter().filter_map(|(addr, read)| analysis.read_slots.get(addr).map(|slot| (*slot, *read))).collect();
-        RcPlan { reads: analysis.reads, owned: owned_slots, slot_reads, tails: analysis.tails }
+        RcPlan { reads: analysis.reads, owned: owned_slots, slot_reads, tails: analysis.tails, reuse: analysis.reuse }
+    }
+
+    /// The constructor that the reuse arm `arm` builds in the scrutinee's object, when the arm is a reuse arm (ADR 0054,
+    /// 67-D point 3). Its address is `addr_of` of the constructor.
+    pub(crate) fn reuse_of(&self, arm: &Arm) -> Option<usize> {
+        self.reuse.get(&(arm as *const Arm as usize)).copied()
+    }
+
+    /// Whether some arm of `arms` is a reuse arm.
+    pub(crate) fn has_reuse_arm(&self, arms: &[Arm]) -> bool {
+        arms.iter().any(|arm| self.reuse_of(arm).is_some())
+    }
+
+    /// Whether `e` is the constructor of a reuse arm (it is built in the scrutinee's object).
+    pub(crate) fn is_reuse_ctor(&self, e: &Expr) -> bool {
+        self.reuse.values().any(|ctor| *ctor == addr(e))
     }
 
     /// The slots the frame owns, in slot order (the ones released when the function leaves).
@@ -314,6 +342,67 @@ fn arm_writes(arm: &Arm, slot: usize) -> bool {
     writes(&arm.body, slot) || arm.guard.as_ref().is_some_and(|guard| writes(guard, slot))
 }
 
+/// The slots that a pattern binds, in order.
+fn pattern_slots(pat: &MatchPat, out: &mut Vec<usize>) {
+    match pat {
+        MatchPat::Bind(slot) => out.push(*slot),
+        MatchPat::Variant { args, .. } => args.iter().for_each(|p| pattern_slots(p, out)),
+        MatchPat::Tuple(pats) => pats.iter().for_each(|p| pattern_slots(p, out)),
+        MatchPat::Record(fields) => fields.iter().for_each(|(_, p)| pattern_slots(p, out)),
+        MatchPat::Wild | MatchPat::Lit(_) => {}
+    }
+}
+
+/// The address of `e`, the key of a read or of a constructor in the plan (`RcPlan::read`, `RcPlan::reuse_of`).
+pub(crate) fn addr_of(e: &Expr) -> usize {
+    addr(e)
+}
+
+/// The value of an arm: its body, or the last expression of its block (through nested blocks).
+fn arm_value(e: &Expr) -> &Expr {
+    match &e.kind {
+        ExprKind::Block { tail: Some(tail), .. } => arm_value(tail),
+        _ => e,
+    }
+}
+
+/// Whether `e` is a constructor whose object a reuse arm can build in place: a variant, a record or a tuple literal (the
+/// shape decides whether the value has an object at all).
+fn is_constructor(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Variant { .. } | ExprKind::Record(_) | ExprKind::Tuple(_))
+}
+
+/// Whether an arm reads or assigns slot `slot`, in its guard or its body (a pattern binds fresh slots, so it does not).
+fn mentions_arm(arm: &Arm, slot: usize) -> bool {
+    mentions(&arm.body, slot) || arm.guard.as_ref().is_some_and(|guard| mentions(guard, slot))
+}
+
+/// Whether `e` reads or assigns slot `slot` anywhere (conservative: a kind the walk does not model counts as a mention).
+fn mentions(e: &Expr, slot: usize) -> bool {
+    match &e.kind {
+        ExprKind::Local(s) | ExprKind::Signal(s) => *s == slot,
+        ExprKind::Lambda { captures, .. } | ExprKind::LambdaInstance { captures, .. } => captures.contains(&slot),
+        ExprKind::Block { stmts, tail } => {
+            stmts.iter().any(|stmt| match stmt {
+                Stmt::Let { slot: s, value } | Stmt::Assign { slot: s, value } | Stmt::WriteState { slot: s, value, .. } => {
+                    *s == slot || mentions(value, slot)
+                }
+                Stmt::Update { slot: s, path, value, .. } => {
+                    *s == slot
+                        || mentions(value, slot)
+                        || path.iter().any(|step| matches!(step, PathStep::Index(i) if *i == slot))
+                }
+                Stmt::Expr(value) | Stmt::Return(value) => mentions(value, slot),
+                Stmt::Break | Stmt::Continue => false,
+            }) || tail.as_deref().is_some_and(|t| mentions(t, slot))
+        }
+        _ => match subexprs(e) {
+            Some(children) => children.into_iter().any(|child| mentions(child, slot)),
+            None => true,
+        },
+    }
+}
+
 /// The live slots of a loop being analysed: where `break` and `continue` go.
 struct LoopCtx {
     exit: Live,
@@ -334,6 +423,9 @@ struct Analysis<'a> {
     borrowed: Vec<bool>,
     /// The tail calls of direct instances met so far.
     tails: Vec<TailSite>,
+    /// The reuse arms met so far (`RcPlan::reuse`).
+    shape: ReuseShape<'a>,
+    reuse: HashMap<usize, usize>,
 }
 
 fn union(a: &mut Live, b: &Live) {
@@ -356,6 +448,13 @@ impl Analysis<'_> {
 
     fn all(&self) -> Live {
         vec![true; self.slots]
+    }
+
+    /// Marks slot `slot` as owned by the frame (a binding of a reuse arm, see `live`).
+    fn set_owned(owned: &mut [bool], slot: usize) {
+        if let Some(flag) = owned.get_mut(slot) {
+            *flag = true;
+        }
     }
 
     fn set(live: &mut Live, slot: usize) {
@@ -544,6 +643,52 @@ impl Analysis<'_> {
                 }
             }
             ExprKind::Match { scrutinee, arms } => {
+                // An arm builds its constructor in the scrutinee's object (ADR 0054, 67-D point 3) when the scrutinee is a local
+                // that is dead after the match and that no arm reads or assigns, and the arm's value is a constructor the shape
+                // accepts. The scrutinee is then an owned value that the arms take over (a move, or a duplicate when the slot is
+                // a borrowed parameter; `drop_reuse` tells the two apart at run time). The arms that are not reuse arms release
+                // it as usual.
+                if let ExprKind::Local(slot) = scrutinee.kind {
+                    if !arms.iter().any(|arm| arm_writes(arm, slot)) && !Self::holds(&after, slot) {
+                        let ctors: Vec<Option<usize>> = arms
+                            .iter()
+                            .map(|arm| {
+                                let value = arm_value(&arm.body);
+                                let reusable = !mentions_arm(arm, slot) && is_constructor(value) && (self.shape)(arm, &scrutinee.ty, value);
+                                reusable.then(|| addr_of(value))
+                            })
+                            .collect();
+                        for (arm, ctor) in arms.iter().zip(&ctors) {
+                            let key = arm as *const Arm as usize;
+                            match ctor {
+                                Some(ctor) => self.reuse.insert(key, *ctor),
+                                None => self.reuse.remove(&key),
+                            };
+                        }
+                        if ctors.iter().any(Option::is_some) {
+                            // The bindings of a reuse arm hold references the frame owns (`store_slot`), so the arm may move
+                            // them into its constructor or a call: the reference then leaves the list without a copy, which
+                            // is what keeps the cells of a recursive map unique (ADR 0054, 67-D point 3).
+                            for (arm, ctor) in arms.iter().zip(&ctors) {
+                                if ctor.is_some() {
+                                    let mut bound = Vec::new();
+                                    pattern_slots(&arm.pat, &mut bound);
+                                    for slot in bound {
+                                        Self::set_owned(&mut self.owned, slot);
+                                    }
+                                }
+                            }
+                            let mut next = vec![false; self.slots];
+                            for arm in arms.iter().rev() {
+                                next = self.arm(arm, after.clone(), next);
+                            }
+                            return self.live(scrutinee, next);
+                        }
+                    }
+                }
+                for arm in arms {
+                    self.reuse.remove(&(arm as *const Arm as usize));
+                }
                 // A local scrutinee is borrowed when no arm assigns its slot: the arms (and their guards) run while the
                 // scrutinee's words are looked at, so the slot is live through them and no arm moves it. Otherwise the
                 // scrutinee is an owned value, as before.
@@ -964,7 +1109,7 @@ mod tests {
 
     /// The signatures of the instances `funcs`, for the parameter of each.
     fn signatures(funcs: &[FuncInfo]) -> Vec<Vec<bool>> {
-        borrow_signatures(funcs)
+        borrow_signatures(funcs, &refuses)
     }
 
     /// A parameter that is only projected or compared is borrowed: the function never keeps it.
@@ -1070,5 +1215,91 @@ mod tests {
         let g1 = e(Ty::Int, ExprKind::Field { base: Box::new(local(0)), label: "x".into() });
         let g0 = call(1, vec![local(0)], false);
         assert_eq!(signatures(&[one_param(&g0), one_param(&g1)]), vec![vec![true], vec![true]]);
+    }
+
+    /// A shape that accepts every constructor, and one that accepts none.
+    fn fits(_: &Arm, _: &Ty, _: &Expr) -> bool {
+        true
+    }
+
+    fn refuses(_: &Arm, _: &Ty, _: &Expr) -> bool {
+        false
+    }
+
+    /// `match scrutinee { Variant(_) => value }` on the enum variant 1.
+    fn one_arm_match(scrutinee: Expr, value: Expr) -> Expr {
+        let arm = Arm { pat: MatchPat::Variant { enum_id: 0, tag: 1, args: vec![MatchPat::Wild] }, guard: None, body: value };
+        e(Ty::Str, ExprKind::Match { scrutinee: Box::new(scrutinee), arms: vec![arm] })
+    }
+
+    /// A variant constructor (enum 0, variant 0) with `args`.
+    fn variant_of(args: Vec<Expr>) -> Expr {
+        e(Ty::Str, ExprKind::Variant { enum_id: 0, tag: 0, args })
+    }
+
+    /// The first arm of the `match` that `body` is (or whose block ends in).
+    fn first_arm(body: &Expr) -> &Arm {
+        match &body.kind {
+            ExprKind::Match { arms, .. } => &arms[0],
+            ExprKind::Block { stmts, .. } => match &stmts[0] {
+                Stmt::Expr(m) => first_arm(m),
+                _ => unreachable!("the test bodies start with the match"),
+            },
+            _ => unreachable!("the test bodies contain a match"),
+        }
+    }
+
+    /// An arm whose scrutinee is dead after the match and which builds a constructor is a reuse arm (ADR 0054, 67-D point
+    /// 3): the scrutinee is read as a move, and the arm names its constructor.
+    #[test]
+    fn a_dead_scrutinee_that_the_arm_rebuilds_as_a_constructor_is_a_reuse_arm() {
+        let body = one_arm_match(local(0), variant_of(vec![text()]));
+        let plan = RcPlan::for_body_with(&body, 1, 1, &[], &[false], &[], &fits);
+        let arm = first_arm(&body);
+        let ExprKind::Match { scrutinee, .. } = &body.kind else { unreachable!() };
+        assert_eq!(plan.reuse_of(arm), Some(addr_of(&arm.body)));
+        assert_eq!(plan.read(scrutinee), Read::Move);
+    }
+
+    /// An arm that reads the scrutinee's slot is not a reuse arm: the slot is still needed.
+    #[test]
+    fn an_arm_that_reads_the_scrutinee_is_not_a_reuse_arm() {
+        let body = one_arm_match(local(0), variant_of(vec![local(0)]));
+        let plan = RcPlan::for_body_with(&body, 1, 1, &[], &[false], &[], &fits);
+        assert_eq!(plan.reuse_of(first_arm(&body)), None);
+    }
+
+    /// A scrutinee read after the match is not dead: no arm reuses it.
+    #[test]
+    fn a_scrutinee_read_after_the_match_is_not_a_reuse_arm() {
+        let matched = one_arm_match(local(0), variant_of(vec![text()]));
+        let body = block(vec![expr_stmt(matched)], Some(local(0)));
+        let plan = RcPlan::for_body_with(&body, 1, 1, &[], &[false], &[], &fits);
+        assert_eq!(plan.reuse_of(first_arm(&body)), None);
+    }
+
+    /// An arm whose value is not a constructor (here an int-less string) is not a reuse arm.
+    #[test]
+    fn an_arm_whose_value_is_not_a_constructor_is_not_a_reuse_arm() {
+        let body = one_arm_match(local(0), text());
+        let plan = RcPlan::for_body_with(&body, 1, 1, &[], &[false], &[], &fits);
+        assert_eq!(plan.reuse_of(first_arm(&body)), None);
+    }
+
+    /// The shape oracle decides: an arm whose objects differ in size is not a reuse arm.
+    #[test]
+    fn an_arm_the_shape_refuses_is_not_a_reuse_arm() {
+        let body = one_arm_match(local(0), variant_of(vec![text()]));
+        let plan = RcPlan::for_body_with(&body, 1, 1, &[], &[false], &[], &refuses);
+        assert_eq!(plan.reuse_of(first_arm(&body)), None);
+    }
+
+    /// A parameter that is the scrutinee of a reuse arm is owned (ADR 0054, 67-D point 3): the arm takes its object. Without
+    /// the reuse arm the same parameter is only looked at, and it is borrowed.
+    #[test]
+    fn a_parameter_scrutinized_by_a_reuse_arm_is_owned() {
+        let body = one_arm_match(local(0), variant_of(vec![text()]));
+        assert_eq!(borrow_signatures(&[one_param(&body)], &fits), vec![vec![false]]);
+        assert_eq!(borrow_signatures(&[one_param(&body)], &refuses), vec![vec![true]]);
     }
 }

@@ -241,3 +241,67 @@ fn a_loop_of_record_updates_on_an_unshared_record_allocates_nothing() {
     let (_, allocated_with) = output_and_allocations("record_loop_all", &record_update_program(N));
     assert_eq!(allocated_with - allocated_without, 0, "the record updates allocate");
 }
+
+/// A program over a list of `n` cells built by `build`, with the functions `sum` and `inc` (ADR 0054, 67-D point 3): `inc`
+/// rebuilds each cell with its head plus one, and `body` is the rest of `main` after `let xs`.
+fn list_program(n: usize, body: &str) -> String {
+    format!(
+        "enum List\n\
+         \x20 Nil\n\
+         \x20 Cons(int, List)\n\
+         end\n\
+         \n\
+         fn build(n: int): List\n\
+         \x20 var l = Nil\n\
+         \x20 var i = 0\n\
+         \x20 while i < n do\n\
+         \x20   l = Cons(i, l)\n\
+         \x20   i = i + 1\n\
+         \x20 end\n\
+         \x20 l\n\
+         end\n\
+         \n\
+         fn sum(l: List): int\n\
+         \x20 match l\n\
+         \x20   Nil => 0\n\
+         \x20   Cons(h, t) => h + sum(t)\n\
+         \x20 end\n\
+         end\n\
+         \n\
+         fn inc(l: List): List\n\
+         \x20 match l\n\
+         \x20   Nil => Nil\n\
+         \x20   Cons(h, t) => Cons(h + 1, inc(t))\n\
+         \x20 end\n\
+         end\n\
+         \n\
+         pub fn main()\n\
+         \x20 let xs = build({n})\n\
+         {body}\
+         end\n"
+    )
+}
+
+/// (67-D point 4) A recursive function that maps a unique list of 10 000 cells builds each new cell in the cell it takes
+/// apart: no object is allocated (the difference between the run with the map and the run without it).
+#[test]
+fn mapping_a_unique_list_of_ten_thousand_cells_allocates_nothing() {
+    const N: usize = 10_000;
+    let (out_without, allocated_without) = output_and_allocations("list_unique_none", &list_program(N, "  print(sum(xs))\n"));
+    assert_eq!(out_without, "49995000\n");
+    let (out_with, allocated_with) = output_and_allocations("list_unique_all", &list_program(N, "  let ys = inc(xs)\n  print(sum(ys))\n"));
+    assert_eq!(out_with, "50005000\n");
+    assert_eq!(allocated_with - allocated_without, 0, "the map allocates on a unique list");
+}
+
+/// (67-D point 4) On a shared list the map allocates a new cell for each of the 10 000 cells and the `Nil` at the end (an
+/// object too, since the enum has payloads), and the alias keeps the old values.
+#[test]
+fn mapping_a_shared_list_allocates_each_cell_and_keeps_the_alias() {
+    const N: usize = 10_000;
+    let (out_without, allocated_without) = output_and_allocations("list_shared_none", &list_program(N, "  let ys = xs\n  print(sum(xs))\n  print(sum(ys))\n"));
+    assert_eq!(out_without, "49995000\n49995000\n");
+    let (out_with, allocated_with) = output_and_allocations("list_shared_all", &list_program(N, "  let ys = inc(xs)\n  print(sum(xs))\n  print(sum(ys))\n"));
+    assert_eq!(out_with, "49995000\n50005000\n", "the alias keeps the old values");
+    assert_eq!(allocated_with - allocated_without, N as u64 + 1, "the shared map allocates a cell per element and the Nil");
+}
