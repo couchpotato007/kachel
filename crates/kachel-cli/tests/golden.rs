@@ -62,7 +62,8 @@ fn case_command(dir: &Path, args: &[String]) -> Command {
     // A case may name its own variables in an `env` file, one `NAME=VALUE` per line (for example a socket that does not exist).
     let mut command = Command::new(env!("CARGO_BIN_EXE_kachel"));
     // The display of the developer's session is not used either: a run without `--headless` shows its bars there (ADR 0032).
-    command.args(args).env_remove("NIRI_SOCKET").env_remove("WAYLAND_DISPLAY").current_dir(dir);
+    // Every case runs with the leak check (ADR 0054, point 6): a run that ends with a heap object alive exits with 70.
+    command.args(args).env("KACHEL_LEAK_CHECK", "1").env_remove("NIRI_SOCKET").env_remove("WAYLAND_DISPLAY").current_dir(dir);
     if let Ok(env) = fs::read_to_string(dir.join("env")) {
         for line in env.lines().filter(|line| !line.trim().is_empty()) {
             let (name, value) = line

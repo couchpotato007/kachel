@@ -1,0 +1,28 @@
+//! `KACHEL_LEAK_CHECK=1` (ADR 0054, point 6): a run that ends with a heap object alive exits with the internal error 70.
+//! These programs run on both backends with the check on; each must finish with no object left.
+
+use std::fs;
+use std::process::Command;
+
+const PROGRAM: &str = "pub fn main()\n  var xs = []\n  var i = 0\n  while i < 3 do\n    xs = append(xs, \"item\" .. \"s\")\n    i = i + 1\n  end\n  print(len(xs))\n  print(xs[2])\nend\n";
+
+#[test]
+fn a_program_with_strings_and_arrays_leaves_no_object_alive_on_either_backend() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("leak_check");
+    fs::create_dir_all(&dir).expect("the test directory can be created");
+    fs::write(dir.join("main.kl"), PROGRAM).expect("the program can be written");
+
+    for backend in ["--backend=interp", "--backend=jit"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+            .args(["run", backend, "main.kl"])
+            .env("KACHEL_LEAK_CHECK", "1")
+            .env_remove("NIRI_SOCKET")
+            .env_remove("WAYLAND_DISPLAY")
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{backend}: kachel failed: {stderr} {}", String::from_utf8_lossy(&output.stdout));
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "3\nitems\n", "{backend}");
+    }
+}

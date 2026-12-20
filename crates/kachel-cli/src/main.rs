@@ -17,10 +17,24 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod inspect;
+mod leak;
 
 const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n";
 
 fn main() -> ExitCode {
+    let code = dispatch();
+    // With `KACHEL_LEAK_CHECK=1` the process must end with no heap object alive (ADR 0054, point 6). The programs' tables
+    // and globals are released by then: each command drops its compiled program before it returns.
+    if std::env::var("KACHEL_LEAK_CHECK").as_deref() == Ok("1") {
+        if let Some(message) = leak::leak_message(kachel_rt::live_objects_total()) {
+            eprintln!("{message}");
+            return ExitCode::from(70);
+        }
+    }
+    code
+}
+
+fn dispatch() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("check") => check(&args[1..]),
