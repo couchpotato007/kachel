@@ -13,7 +13,6 @@ run/assert_json
 run/async_prelude
 run/builtin_value_words
 run/builtins_sort_min_max
-run/closure_capture
 run/compare_structural
 run/conversions
 run/enum_first_class
@@ -30,13 +29,10 @@ run/generic_enum_words
 run/generic_global_enum_words
 run/generic_lambda_words
 run/hash_keys
-run/higher_order
 run/index_panic_json
 run/index_panic_negative
 run/json_decode_errors
 run/json_round_trip
-run/lambda_local_var
-run/lambda_panic
 run/local_polymorphism
 run/map_ops
 run/match_guards
@@ -51,7 +47,6 @@ run/niri_socket_missing
 run/num_default
 run/panic_json
 run/pipe_arrays
-run/pipe_parenthesised_call
 run/place_assign
 run/polymorphic_recursion_annotated
 run/proc_errors
@@ -99,5 +94,4 @@ test/project_json
 test/sample_shell
 test/text_all
 run/nontail_try_overflow # M3-10: try and Option print are not in the JIT yet
-run/tail_closure_deep # M3-10: lambdas are not in the JIT yet (M3-12)
 run/tail_match_deep # M3-10: match is not in the JIT yet

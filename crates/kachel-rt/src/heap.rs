@@ -6,7 +6,8 @@
 //! - `Str`: word 2 is the length, the UTF-8 bytes start at word 3.
 //! - `Array`: word 2 the length, word 3 the capacity (= length), word 4 a pointer to the element buffer.
 //! - `Map`: word 2 a pointer to a `Vec` of entries (key words, value words).
-//! - `Closure`: word 2 the code pointer (0 for now), word 3 the function id, the environment from word 4.
+//! - `Closure`: word 2 the code pointer (the JIT's closure entry; 0 for the interpreter's), word 3 the function id, word 4
+//!   the instance word (the JIT's adapter, or the interpreter's instance id), the environment from word 5.
 //! - `Variant`: word 2 the tag, the payload from word 3.
 //! - `Boxed`: the tuple or record words from word 2.
 //! - `Opaque`: word 2 a pointer to a `Box<dyn Any>`.
@@ -84,9 +85,11 @@ const ARRAY_BUF: usize = 4;
 const ARRAY_WORDS: usize = 5;
 const MAP_DATA: usize = 2;
 const MAP_WORDS: usize = 3;
+/// The word of a closure's code pointer, and the first word of its environment (the JIT reads both by these offsets).
+pub const CLOSURE_CODE: usize = 2;
 const CLOSURE_FUNC: usize = 3;
 const CLOSURE_INSTANCE: usize = 4;
-const CLOSURE_ENV: usize = 5;
+pub const CLOSURE_ENV: usize = 5;
 const TAG: usize = 2;
 const VARIANT_BODY: usize = 3;
 const BOXED_BODY: usize = 2;
@@ -522,6 +525,22 @@ pub unsafe fn closure_func(p: u64) -> u64 {
 /// `p` must be a live closure object of this runtime, and the words must not be used after it is released.
 pub unsafe fn closure_env<'a>(p: u64) -> &'a [u64] {
     body(p, CLOSURE_ENV)
+}
+
+/// The code word of the closure `p`: the address of its entry in the JIT, 0 for an interpreter closure.
+///
+/// # Safety
+/// `p` must be a live closure object of this runtime.
+pub unsafe fn closure_code(p: u64) -> u64 {
+    word(p, CLOSURE_CODE)
+}
+
+/// Sets the code word of the closure `p` (the JIT sets it when it makes the object).
+///
+/// # Safety
+/// `p` must be a live closure object of this runtime.
+pub unsafe fn closure_set_code(p: u64, code: u64) {
+    set_word(p, CLOSURE_CODE, code);
 }
 
 /// A new opaque object holding a Rust value (a compiled regular expression, for now).

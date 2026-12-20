@@ -12,18 +12,18 @@
 //! The value of an expression is `Out`: a machine value, unit (no value), or diverged (the control flow left the
 //! function, by `return` or a panic path, so the code after it is not emitted).
 
-use crate::runtime::{self, FrameSite, JitCtx, PanicSite, Tables};
+use crate::runtime::{self, ClosureSite, FrameSite, JitCtx, PanicSite, Tables};
 use kachel_ir::MAX_DEPTH;
 use crate::JitError;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
+use cranelift_codegen::ir::{types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, SigRef, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use kachel_diag::Span;
-use kachel_rt::NativeFn;
+use kachel_rt::{NativeFn, CLOSURE_CODE, CLOSURE_ENV};
 use kachel_ir::{builtin_signature, native_type_args, runs_on_words, BinOp, Builtin, Expr, ExprKind, FnId, Function, MonoProgram, Native, Stmt, StrPart, Ty};
 use std::collections::HashMap;
 use std::mem::offset_of;
@@ -48,6 +48,31 @@ struct Declared {
     ret: Ty,
 }
 
+/// The code of a function value (ADR 0044, Part B): the closure entry, which takes the closure object after the context
+/// (`ctx, closure, params...`), and the adapter, which the run's callback calls with the words of the arguments.
+#[derive(Clone, Copy)]
+struct ClosureCode {
+    entry: FuncId,
+    adapter: FuncId,
+}
+
+/// What a function value is. A lambda is its own closure entry; a function item used as a value enters through a
+/// wrapper that drops the closure and calls the item; a built-in used as a value at a type gets a wrapper per type.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum ClosureKey {
+    Lambda(usize),
+    Item(usize),
+    /// The built-in and the type it is used at, as text (a `Ty` is not hashed).
+    Builtin(String),
+}
+
+/// A closure entry that is declared and still to compile.
+enum ClosureJob {
+    Lambda(usize),
+    Item(usize),
+    Builtin(Builtin, Ty),
+}
+
 /// The whole compilation: the module, and the functions declared and still to compile.
 struct Unit<'p> {
     mono: &'p MonoProgram,
@@ -56,6 +81,10 @@ struct Unit<'p> {
     tables: Tables,
     funcs: HashMap<FnId, Declared>,
     pending: Vec<FnId>,
+    /// The closure entries declared and not compiled yet, with their Cranelift ids.
+    pending_closures: Vec<(FuncId, ClosureJob)>,
+    /// The closure code of each function value that the program makes (one per key).
+    closures: HashMap<ClosureKey, ClosureCode>,
     /// The Kachel name and the CLIF text of each compiled function, in compile order (see `Product::clif`).
     clif: Vec<(String, String)>,
     panic_fn: FuncId,
@@ -91,9 +120,7 @@ pub(crate) fn compile(mono: &MonoProgram) -> Result<Product, JitError> {
     for &root in &roots {
         unit.declare_root(root)?;
     }
-    while let Some(fid) = unit.pending.pop() {
-        unit.compile_function(fid)?;
-    }
+    unit.compile_pending()?;
     let mut shim_ids: HashMap<FnId, FuncId> = HashMap::new();
     for &root in &roots {
         if let std::collections::hash_map::Entry::Vacant(slot) = shim_ids.entry(root) {
@@ -139,6 +166,7 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_concat", runtime::kachel_jit_concat as *const u8);
         builder.symbol("kachel_jit_equal", runtime::kachel_jit_equal as *const u8);
         builder.symbol("kachel_jit_order", runtime::kachel_jit_order as *const u8);
+        builder.symbol("kachel_jit_closure_new", runtime::kachel_jit_closure_new as *const u8);
         let mut module = JITModule::new(builder);
         let ptr = module.target_config().pointer_type();
         let panic_fn = declare_import(&mut module, "kachel_jit_panic", &[ptr, types::I32]);
@@ -152,6 +180,8 @@ impl<'p> Unit<'p> {
             tables: Tables::default(),
             funcs: HashMap::new(),
             pending: Vec::new(),
+            pending_closures: Vec::new(),
+            closures: HashMap::new(),
             clif: Vec::new(),
             panic_fn,
             push_frame_fn,
@@ -224,6 +254,35 @@ impl<'p> Unit<'p> {
         Ok(signature)
     }
 
+    /// The signature of a closure entry: the context, the closure object, then the machine parameters (ADR 0044, Part B).
+    fn closure_signature(&self, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<Signature, JitError> {
+        let mut signature = Signature::new(CallConv::Tail);
+        signature.params.push(AbiParam::new(self.ptr));
+        signature.params.push(AbiParam::new(self.ptr));
+        for param in params {
+            if let Some(t) = machine_type(param, file, span)? {
+                signature.params.push(AbiParam::new(t));
+            }
+        }
+        if let Some(t) = machine_type(ret, file, span)? {
+            signature.returns.push(AbiParam::new(t));
+        }
+        Ok(signature)
+    }
+
+    /// Compiles the declared functions and closure entries until none is left: compiling one may declare more.
+    fn compile_pending(&mut self) -> Result<(), JitError> {
+        loop {
+            if let Some(fid) = self.pending.pop() {
+                self.compile_function(fid)?;
+            } else if let Some((id, job)) = self.pending_closures.pop() {
+                self.compile_closure(id, job)?;
+            } else {
+                return Ok(());
+            }
+        }
+    }
+
     fn compile_function(&mut self, fid: FnId) -> Result<(), JitError> {
         let mono = self.mono;
         let function = &mono.instances[fid].func;
@@ -235,8 +294,9 @@ impl<'p> Unit<'p> {
         let mut builder_ctx = FunctionBuilderContext::new();
         {
             let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
-            let compiler = FnCompiler::start(self, builder, function, &declared)?;
-            compiler.body(function, &declared)?;
+            let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &declared.ret, &function.body.span)?;
+            compiler.bind_params(&declared.params, 1, true)?;
+            compiler.finish_body(&function.body)?;
         }
         // The CLIF text is taken before the context is compiled, which optimizes it in place.
         self.clif.push((function.name.clone(), cl.func.to_string()));
@@ -245,6 +305,246 @@ impl<'p> Unit<'p> {
             .unwrap_or_else(|e| panic!("the JIT cannot compile {}: {e:?}", function.name));
         self.module.clear_context(&mut cl);
         Ok(())
+    }
+
+    /// Compiles a closure entry declared by `closure_code`: the body of a lambda, or a wrapper.
+    fn compile_closure(&mut self, id: FuncId, job: ClosureJob) -> Result<(), JitError> {
+        match job {
+            ClosureJob::Lambda(instance) => self.compile_lambda(id, instance),
+            ClosureJob::Item(instance) => self.compile_item_wrapper(id, instance),
+            ClosureJob::Builtin(builtin, ty) => self.compile_builtin_wrapper(id, builtin, &ty),
+        }
+    }
+
+    /// Defines the function `id` from the context `cl`, which a builder has filled, and clears the context.
+    fn define(&mut self, id: FuncId, mut cl: cranelift_codegen::Context, name: &str) {
+        self.module
+            .define_function(id, &mut cl)
+            .unwrap_or_else(|e| panic!("the JIT cannot compile {name}: {e:?}"));
+        self.module.clear_context(&mut cl);
+    }
+
+    /// The body of lambda instance `instance`, as its closure entry (ADR 0011: the captured values are copied into the
+    /// slots the body reads, retained, when the entry starts).
+    fn compile_lambda(&mut self, id: FuncId, instance: usize) -> Result<(), JitError> {
+        let mono = self.mono;
+        let function = &mono.instances[instance].func;
+        let (params, ret) = fn_type(&function.ty, &function.file, &function.body.span)?;
+        let signature = self.closure_signature(&params, &ret, &function.file, &function.body.span)?;
+        let mut cl = self.module.make_context();
+        cl.func.signature = signature;
+        cl.func.name = UserFuncName::user(0, id.as_u32());
+        let mut builder_ctx = FunctionBuilderContext::new();
+        {
+            let builder = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
+            let mut compiler = FnCompiler::new(self, builder, &function.name, &function.file, &ret, &function.body.span)?;
+            compiler.bind_closure();
+            compiler.bind_params(&params, 2, true)?;
+            compiler.bind_captures(function)?;
+            compiler.finish_body(&function.body)?;
+        }
+        self.clif.push((function.name.clone(), cl.func.to_string()));
+        self.define(id, cl, &function.name);
+        Ok(())
+    }
+
+    /// The closure entry of a function item used as a value: it releases the closure (which has no environment) and
+    /// tail-calls the item, so a chain of calls through function values does not grow the stack.
+    fn compile_item_wrapper(&mut self, id: FuncId, instance: usize) -> Result<(), JitError> {
+        let mono = self.mono;
+        let function = &mono.instances[instance].func;
+        let (params, ret) = fn_type(&function.ty, &function.file, &function.body.span)?;
+        let direct = self.callee(instance, &params, &ret, &function.file, &function.body.span)?;
+        let signature = self.closure_signature(&params, &ret, &function.file, &function.body.span)?;
+        let mut cl = self.module.make_context();
+        cl.func.signature = signature;
+        let mut builder_ctx = FunctionBuilderContext::new();
+        {
+            let mut compiler = FnCompiler::new(self, FunctionBuilder::new(&mut cl.func, &mut builder_ctx), &function.name, &function.file, &ret, &function.body.span)?;
+            let values = compiler.incoming.clone();
+            compiler.release_string(values[1]);
+            let mut args = vec![values[0]];
+            args.extend_from_slice(&values[2..]);
+            let callee = compiler.unit.module.declare_func_in_func(direct, compiler.b.func);
+            if function.file.is_empty() {
+                // An intrinsic has no frame of its own and is called as an ordinary call (ADR 0042, point 2).
+                let inst = compiler.b.ins().call(callee, &args);
+                let results = compiler.b.inst_results(inst).to_vec();
+                match results.first() {
+                    Some(v) => compiler.b.ins().return_(&[*v]),
+                    None => compiler.b.ins().return_(&[]),
+                };
+            } else {
+                compiler.b.ins().return_call(callee, &args);
+            }
+            compiler.finish(Out::Diverged);
+        }
+        self.define(id, cl, &function.name);
+        Ok(())
+    }
+
+    /// The closure entry of a built-in used as a value at the function type `ty`: it releases the closure and calls the
+    /// native of the built-in with the words of its arguments (the arguments are owned by the wrapper, so the native's
+    /// call releases them, as `native_values` does for any argument).
+    fn compile_builtin_wrapper(&mut self, id: FuncId, builtin: Builtin, ty: &Ty) -> Result<(), JitError> {
+        let span = kachel_diag::span_of("", 0..0);
+        let (params, ret) = fn_type(ty, "", &span)?;
+        let native = kachel_rt::natives::builtin_fn(builtin).expect("a built-in used as a value has a native");
+        let (sig_params, sig_ret) = builtin_signature(builtin).expect("a built-in used as a value has a signature");
+        let name = format!("<{}>", builtin.name());
+        let signature = self.closure_signature(&params, &ret, "", &span)?;
+        let mut cl = self.module.make_context();
+        cl.func.signature = signature;
+        let mut builder_ctx = FunctionBuilderContext::new();
+        {
+            let mut compiler = FnCompiler::new(self, FunctionBuilder::new(&mut cl.func, &mut builder_ctx), &name, "", &ret, &span)?;
+            let values = compiler.incoming.clone();
+            compiler.release_string(values[1]);
+            let mut args = Vec::new();
+            let mut arg_tys = Vec::new();
+            let mut next = 2;
+            for param in &params {
+                if machine_type(param, "", &span)?.is_some() {
+                    args.push(values[next]);
+                    arg_tys.push(param.clone());
+                    next += 1;
+                }
+            }
+            let out = compiler.native_values(&span, &ret, native, &sig_params, &sig_ret, &args, &arg_tys)?;
+            compiler.finish(out);
+        }
+        self.define(id, cl, &name);
+        Ok(())
+    }
+
+    /// The closure code of `key`, declared on its first use: the entry (declared with `name`, compiled later from `job`)
+    /// and the adapter, which is compiled now. A key has one code for the whole compilation.
+    #[allow(clippy::too_many_arguments)]
+    fn closure_code(&mut self, key: ClosureKey, job: ClosureJob, name: &str, params: &[Ty], ret: &Ty, file: &str, span: &Span) -> Result<ClosureCode, JitError> {
+        if let Some(code) = self.closures.get(&key) {
+            return Ok(*code);
+        }
+        let signature = self.closure_signature(params, ret, file, span)?;
+        let entry = self
+            .module
+            .declare_function(name, Linkage::Local, &signature)
+            .unwrap_or_else(|e| panic!("the JIT cannot declare {name}: {e}"));
+        let adapter = self.adapter(entry, params, file, span, name)?;
+        let code = ClosureCode { entry, adapter };
+        self.closures.insert(key, code);
+        self.pending_closures.push((entry, job));
+        Ok(code)
+    }
+
+    /// The adapter of a closure entry (ADR 0044, Part B): a SystemV function `(ctx, closure, args, ret) -> u32` that
+    /// the run's callback calls with the words of the arguments (borrowed, as `RtCtx::call` gives them). It retains the
+    /// closure and the object arguments, which the entry consumes, stores the result words, and returns 1 when the
+    /// entry left a panic pending (the callback's convention), 0 otherwise.
+    fn adapter(&mut self, entry: FuncId, params: &[Ty], file: &str, span: &Span, name: &str) -> Result<FuncId, JitError> {
+        let ptr = self.ptr;
+        let mut signature = self.module.make_signature();
+        for _ in 0..4 {
+            signature.params.push(AbiParam::new(ptr));
+        }
+        signature.returns.push(AbiParam::new(types::I32));
+        let adapter_name = format!("{name}_adapter");
+        let id = self
+            .module
+            .declare_function(&adapter_name, Linkage::Local, &signature)
+            .unwrap_or_else(|e| panic!("the JIT cannot declare {adapter_name}: {e}"));
+        let retain = self.helper("kachel_jit_retain", &[types::I64], None);
+        let mut cl = self.module.make_context();
+        cl.func.signature = signature;
+        let mut builder_ctx = FunctionBuilderContext::new();
+        {
+            let mut b = FunctionBuilder::new(&mut cl.func, &mut builder_ctx);
+            let block = b.create_block();
+            b.append_block_params_for_function_params(block);
+            b.switch_to_block(block);
+            let inc = b.block_params(block).to_vec();
+            let (ctx, closure, args, ret_ptr) = (inc[0], inc[1], inc[2], inc[3]);
+            let retain_ref = self.module.declare_func_in_func(retain, b.func);
+            let flags = MemFlagsData::trusted();
+            b.ins().call(retain_ref, &[closure]);
+            let mut entry_args = vec![ctx, closure];
+            let mut word = 0;
+            for param in params {
+                let Some(t) = machine_type(param, file, span)? else {
+                    continue;
+                };
+                let raw = b.ins().load(types::I64, flags, args, (8 * word) as i32);
+                word += 1;
+                if counted(param) {
+                    b.ins().call(retain_ref, &[raw]);
+                }
+                let value = match t {
+                    t if t == types::I8 => b.ins().ireduce(types::I8, raw),
+                    t if t == types::F64 => b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
+                    _ => raw,
+                };
+                entry_args.push(value);
+            }
+            let callee = self.module.declare_func_in_func(entry, b.func);
+            let inst = b.ins().call(callee, &entry_args);
+            if let Some(result) = b.inst_results(inst).first().copied() {
+                let word = match b.func.dfg.value_type(result) {
+                    t if t == types::F64 => b.ins().bitcast(types::I64, MemFlagsData::new(), result),
+                    t if t == types::I8 => b.ins().uextend(types::I64, result),
+                    _ => result,
+                };
+                b.ins().store(flags, word, ret_ptr, 0);
+            }
+            let flag = b.ins().load(types::I8, flags, ctx, 0);
+            let code = b.ins().uextend(types::I32, flag);
+            b.ins().return_(&[code]);
+            b.seal_all_blocks();
+            let config = self.module.target_config();
+            b.finalize(config);
+        }
+        self.define(id, cl, &adapter_name);
+        Ok(id)
+    }
+
+    /// The closure code of lambda instance `instance`.
+    fn lambda_code(&mut self, instance: usize) -> Result<ClosureCode, JitError> {
+        let mono = self.mono;
+        let function = &mono.instances[instance].func;
+        let (params, ret) = fn_type(&function.ty, &function.file, &function.body.span)?;
+        let name = format!("kachel_{instance}_{}", function.name);
+        self.closure_code(
+            ClosureKey::Lambda(instance),
+            ClosureJob::Lambda(instance),
+            &name,
+            &params,
+            &ret,
+            &function.file,
+            &function.body.span,
+        )
+    }
+
+    /// The closure code of function item `instance` used as a value.
+    fn item_code(&mut self, instance: usize) -> Result<ClosureCode, JitError> {
+        let mono = self.mono;
+        let function = &mono.instances[instance].func;
+        let (params, ret) = fn_type(&function.ty, &function.file, &function.body.span)?;
+        let name = format!("kachel_value_{instance}_{}", function.name);
+        self.closure_code(
+            ClosureKey::Item(instance),
+            ClosureJob::Item(instance),
+            &name,
+            &params,
+            &ret,
+            &function.file,
+            &function.body.span,
+        )
+    }
+
+    /// The closure code of built-in `builtin` used as a value of type `ty`.
+    fn builtin_code(&mut self, builtin: Builtin, ty: &Ty, span: &Span) -> Result<ClosureCode, JitError> {
+        let (params, ret) = fn_type(ty, "", span)?;
+        let key = ClosureKey::Builtin(format!("{builtin:?} {ty}"));
+        let name = format!("kachel_builtin_{}_{}", self.closures.len(), builtin.name());
+        self.closure_code(key, ClosureJob::Builtin(builtin, ty.clone()), &name, &params, &ret, "", span)
     }
 
     /// The shim of entry `fid`: a function with the SystemV calling convention that calls `fid` with the context and
@@ -321,11 +621,30 @@ enum Out {
     Diverged,
 }
 
+/// The slot of the closure object of a closure entry: the entry owns it, and it is not a slot of the program.
+const CLOSURE_SLOT: usize = usize::MAX;
+
+/// A tail call that leaves a function: its block takes the arguments, releases the owned slots and makes the call
+/// (`finish_exits`).
+enum Tail {
+    /// A call of a Kachel function (`return_call`).
+    Direct(Block, FuncId),
+    /// A call through a function value (`return_call_indirect`): the block's first two parameters are the context and the
+    /// closure object, and the code word is read from the closure.
+    Closure(Block, SigRef),
+}
+
 /// Compiles the body of one function.
 struct FnCompiler<'c, 'p, 'f> {
     unit: &'c mut Unit<'p>,
     b: FunctionBuilder<'f>,
-    function: &'p Function,
+    /// The name and the file of the function: its frames and the locations of its panics.
+    name: String,
+    file: String,
+    /// The span the function's types are checked at.
+    span: Span,
+    /// The block parameters of the entry: the context, then the closure object (closure entries), then the parameters.
+    incoming: Vec<Value>,
     /// The context pointer: the first parameter of the function.
     ctx: Value,
     /// The machine type of the result, `None` for unit.
@@ -339,34 +658,34 @@ struct FnCompiler<'c, 'p, 'f> {
     /// The strings of the expressions being compiled that are not consumed yet (arguments evaluated so far, the left
     /// operand of an operator). A panic or a return releases them where it leaves.
     pending: Vec<Value>,
-    /// The tail calls: each block takes the arguments, releases the owned slots and makes the call (`finish_exits`).
-    tails: Vec<(Block, FuncId)>,
+    /// The tail calls that leave the function (`finish_exits`).
+    tails: Vec<Tail>,
     /// The loops being compiled, innermost last: the block of the condition (`continue`) and the exit (`break`).
     loops: Vec<(Block, Block)>,
 }
 
 impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
-    /// Starts the entry block of `function`, binding the context and the parameters.
-    fn start(
-        unit: &'c mut Unit<'p>,
-        mut b: FunctionBuilder<'f>,
-        function: &'p Function,
-        declared: &Declared,
-    ) -> Result<FnCompiler<'c, 'p, 'f>, JitError> {
+    /// Starts the entry block of a function that returns `ret`. Its parameters are bound by `bind_params`,
+    /// `bind_closure` and `bind_captures`.
+    fn new(unit: &'c mut Unit<'p>, mut b: FunctionBuilder<'f>, name: &str, file: &str, ret: &Ty, span: &Span) -> Result<Self, JitError> {
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
-        let values = b.block_params(entry).to_vec();
-        let ret = machine_type(&declared.ret, &function.file, &function.body.span)?;
+        let incoming = b.block_params(entry).to_vec();
+        let ctx = incoming[0];
+        let ret = machine_type(ret, file, span)?;
         let exit = b.create_block();
         if let Some(t) = ret {
             b.append_block_param(exit, t);
         }
-        let mut compiler = FnCompiler {
+        Ok(FnCompiler {
             unit,
             b,
-            function,
-            ctx: values[0],
+            name: name.to_string(),
+            file: file.to_string(),
+            span: *span,
+            incoming,
+            ctx,
             ret,
             vars: HashMap::new(),
             exit,
@@ -374,22 +693,73 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             pending: Vec::new(),
             tails: Vec::new(),
             loops: Vec::new(),
-        };
-        let mut next = 1;
-        for (slot, param) in declared.params.iter().enumerate() {
-            if let Some(t) = machine_type(param, &function.file, &function.body.span)? {
-                let var = compiler.var(slot, t);
-                compiler.b.def_var(var, values[next]);
-                next += 1;
-                compiler.own(slot, param);
-            }
-        }
-        Ok(compiler)
+        })
     }
 
-    /// Compiles the body and finishes the function.
-    fn body(mut self, function: &'p Function, _declared: &Declared) -> Result<(), JitError> {
-        let out = self.expr(&function.body)?;
+    /// Binds the parameters, from the incoming value `first` on, to the slots 0.. . A parameter of a string or a function
+    /// value is owned by the function when `owned` (it is released when the function leaves).
+    fn bind_params(&mut self, params: &[Ty], first: usize, owned: bool) -> Result<(), JitError> {
+        let mut next = first;
+        for (slot, param) in params.iter().enumerate() {
+            if let Some(t) = machine_type(param, &self.file, &self.span)? {
+                let var = self.var(slot, t);
+                let value = self.incoming[next];
+                self.b.def_var(var, value);
+                next += 1;
+                if owned {
+                    self.own(slot, param);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The closure object of a closure entry (the second incoming value): the entry owns it, and releases it when it
+    /// leaves.
+    fn bind_closure(&mut self) {
+        let var = self.var(CLOSURE_SLOT, types::I64);
+        let closure = self.incoming[1];
+        self.b.def_var(var, closure);
+        self.owned.push(CLOSURE_SLOT);
+    }
+
+    /// Copies the captured values of a lambda from its closure object into the slots its body reads (ADR 0011). Each
+    /// copy is retained and owned by the entry, so an assignment to a captured variable in the body does not touch the
+    /// object. A unit capture has no word (`lambda_value`).
+    fn bind_captures(&mut self, function: &Function) -> Result<(), JitError> {
+        let mut word = 0;
+        for (slot, ty) in function.captures.iter().zip(&function.capture_tys) {
+            let Some(t) = machine_type(ty, &self.file, &self.span)? else {
+                continue;
+            };
+            let offset = (8 * (CLOSURE_ENV + word)) as i32;
+            word += 1;
+            let raw = self.b.ins().load(types::I64, MemFlagsData::trusted(), self.incoming[1], offset);
+            let value = match t {
+                t if t == types::I8 => self.b.ins().ireduce(types::I8, raw),
+                t if t == types::F64 => self.b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
+                _ => raw,
+            };
+            let var = self.var(*slot, t);
+            self.b.def_var(var, value);
+            if counted(ty) {
+                self.retain(raw);
+            }
+            self.own(*slot, ty);
+        }
+        Ok(())
+    }
+
+    /// Compiles the body of the function and finishes it.
+    fn finish_body(self, body: &Expr) -> Result<(), JitError> {
+        let mut this = self;
+        let out = this.expr(body)?;
+        this.finish(out);
+        Ok(())
+    }
+
+    /// Leaves the function with the value `out` of its body (or diverged), emits the exits and finishes the builder.
+    fn finish(mut self, out: Out) {
         match out {
             Out::Value(v) => self.jump_exit(Some(v)),
             Out::Unit => self.jump_exit(None),
@@ -399,11 +769,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.b.seal_all_blocks();
         let config = self.unit.module.target_config();
         self.b.finalize(config);
-        Ok(())
     }
 
     fn unsupported(&self, what: &str, span: &Span) -> JitError {
-        unsupported(what.to_string(), &self.function.file, span)
+        unsupported(what.to_string(), &self.file, span)
     }
 
     /// The Cranelift variable of local `slot` with machine type `t`. A slot holds values of one type at a time, so the
@@ -438,6 +807,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             ExprKind::Local(slot) => self.local(*slot, e),
             ExprKind::Global(global) => self.global(*global, e),
             ExprKind::Call { callee, args, tail } => self.call(e, callee, args, *tail),
+            ExprKind::LambdaInstance { instance, captures } => self.lambda_value(e, *instance, captures),
             ExprKind::Native { native, args } => self.native_expr(e, *native, args),
             ExprKind::Str(parts) => self.string(parts),
             ExprKind::Neg(x) => self.neg(e, x),
@@ -451,12 +821,12 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     }
 
     fn local(&mut self, slot: usize, e: &Expr) -> Result<Out, JitError> {
-        match machine_type(&e.ty, &self.function.file, &e.span)? {
+        match machine_type(&e.ty, &self.file, &e.span)? {
             None => Ok(Out::Unit),
             Some(t) => {
                 let var = self.var(slot, t);
                 let value = self.b.use_var(var);
-                if unaliased(&e.ty) == &Ty::Str {
+                if counted(&e.ty) {
                     self.retain(value);
                 }
                 Ok(Out::Value(value))
@@ -469,7 +839,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         if self.unit.mono.source_of(global).is_some() {
             return Err(self.unsupported("a read of a source (a service such as niri)", &e.span));
         }
-        let Some(t) = machine_type(&e.ty, &self.function.file, &e.span)? else {
+        let Some(t) = machine_type(&e.ty, &self.file, &e.span)? else {
             return Ok(Out::Unit);
         };
         let offset = i32::try_from(global * 8).expect("a program has fewer globals than fit an i32 offset");
@@ -482,7 +852,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             types::F64 => self.b.ins().bitcast(types::F64, MemFlagsData::new(), raw),
             _ => raw,
         };
-        if unaliased(&e.ty) == &Ty::Str {
+        if counted(&e.ty) {
             self.retain(value);
         }
         Ok(Out::Value(value))
@@ -501,7 +871,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 self.native_call(e, native, &params, &ret, args)
             }
             ExprKind::Builtin(builtin) => Err(self.unsupported(&format!("the built-in `{}`", builtin.name()), &e.span)),
-            _ => Err(self.unsupported("a call of a value (a closure or a function held in a variable)", &e.span)),
+            _ => self.indirect_call(e, callee, args, tail),
         }
     }
 
@@ -531,7 +901,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         }
         let id = self
             .unit
-            .callee(fid, &arg_types, &e.ty, &self.function.file, &e.span)?;
+            .callee(fid, &arg_types, &e.ty, &self.file, &e.span)?;
         let callee_ref: FuncRef = self.unit.module.declare_func_in_func(id, self.b.func);
         if tail && !intrinsic {
             // The arguments are passed on, and the other temporaries are released. The block of the call releases the
@@ -546,32 +916,49 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 passed.push(BlockArg::Value(*v));
             }
             self.b.ins().jump(block, &passed);
-            self.tails.push((block, id));
+            self.tails.push(Tail::Direct(block, id));
             return Ok(Out::Diverged);
         }
-        // The depth check of a non-tail call (ADR 0035, point 7): the call would be the frame number `depth + 1` of the
-        // stack, and the interpreter panics before pushing a frame when the stack already holds MAX_DEPTH frames.
+        self.enter_depth(&e.span);
+        self.pending.truncate(mark);
+        let inst = self.b.ins().call(callee_ref, &values);
+        let results = self.b.inst_results(inst).to_vec();
+        self.leave_depth();
+        self.after_call(e, callee.file.is_empty(), &results)
+    }
+
+    /// The depth check of a non-tail call (ADR 0035, point 7): the call would be the frame number `depth + 1` of the
+    /// stack, and the interpreter panics before pushing a frame when the stack already holds MAX_DEPTH frames.
+    fn enter_depth(&mut self, span: &Span) {
         let depth_offset = std::mem::offset_of!(JitCtx<'static>, depth) as i32;
         let flags = MemFlagsData::trusted();
         let depth = self.b.ins().load(types::I64, flags, self.ctx, depth_offset);
         let deeper = self.b.ins().iadd_imm_s(depth, 1);
         self.b.ins().store(flags, deeper, self.ctx, depth_offset);
         let too_deep = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, deeper, MAX_DEPTH as i64);
-        self.trap_if(too_deep, "E0506", &format!("stack overflow (depth {MAX_DEPTH})"), &e.span);
-        self.pending.truncate(mark);
+        self.trap_if(too_deep, "E0506", &format!("stack overflow (depth {MAX_DEPTH})"), span);
+    }
 
-        let inst = self.b.ins().call(callee_ref, &values);
-        let results = self.b.inst_results(inst).to_vec();
+    /// Removes the frame that `enter_depth` added, after the call returned.
+    fn leave_depth(&mut self) {
+        let depth_offset = std::mem::offset_of!(JitCtx<'static>, depth) as i32;
+        let flags = MemFlagsData::trusted();
         let depth = self.b.ins().load(types::I64, flags, self.ctx, depth_offset);
         let back = self.b.ins().iadd_imm_s(depth, -1);
         self.b.ins().store(flags, back, self.ctx, depth_offset);
+    }
 
+    /// After a non-tail call `e` returned `results`: when the callee left a panic pending, the frame of this call site is
+    /// added and the function returns (`kachel_jit_push_frame`). `callee_intrinsic` is whether the callee has no source
+    /// location, which drops its frame (see `FrameSite`). Gives the value of the call.
+    fn after_call(&mut self, e: &Expr, callee_intrinsic: bool, results: &[Value]) -> Result<Out, JitError> {
+        let flags = MemFlagsData::trusted();
         let frame = self.unit.tables.frames.len() as u32;
         self.unit.tables.frames.push(FrameSite {
-            function: self.function.name.clone(),
-            file: self.function.file.clone(),
+            function: self.name.clone(),
+            file: self.file.clone(),
             span: e.span,
-            callee_intrinsic: callee.file.is_empty(),
+            callee_intrinsic,
         });
         let flag = self.b.ins().load(types::I8, flags, self.ctx, 0);
         let propagate = self.b.create_block();
@@ -586,10 +973,111 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.return_dummy();
 
         self.b.switch_to_block(cont);
-        match machine_type(&e.ty, &self.function.file, &e.span)? {
+        match machine_type(&e.ty, &self.file, &e.span)? {
             None => Ok(Out::Unit),
             Some(_) => Ok(Out::Value(results[0])),
         }
+    }
+
+    /// A call through a function value (ADR 0044, Part B): the callee is evaluated first, then the arguments; the
+    /// closure object is passed to the call, which owns it (the closure entry releases it). The code word is read from
+    /// the closure object. A tail call is `return_call_indirect` (ADR 0042, point 4), so a chain of calls through
+    /// function values does not grow the stack.
+    fn indirect_call(&mut self, e: &Expr, callee: &Expr, args: &[Expr], tail: bool) -> Result<Out, JitError> {
+        let Ty::Fn(params, ret) = unaliased(&callee.ty) else {
+            return Err(self.unsupported(&format!("a call of a value of type {}", callee.ty), &e.span));
+        };
+        let mark = self.pending.len();
+        let Some(closure) = self.value(callee)? else {
+            return Ok(Out::Diverged);
+        };
+        self.hold(&callee.ty, closure);
+        let mut values = vec![self.ctx, closure];
+        for arg in args {
+            match self.expr(arg)? {
+                Out::Value(v) => {
+                    self.hold(&arg.ty, v);
+                    values.push(v);
+                }
+                Out::Unit => {}
+                Out::Diverged => {
+                    self.pending.truncate(mark);
+                    return Ok(Out::Diverged);
+                }
+            }
+        }
+        let signature = self.unit.closure_signature(params, ret, &self.file, &e.span)?;
+        let sig_ref = self.b.import_signature(signature);
+        if tail {
+            // The arguments and the closure pass to the callee, and the other temporaries are released, as for a direct
+            // tail call (`direct_call`).
+            self.pending.truncate(mark);
+            self.release_pending();
+            let block = self.b.create_block();
+            let mut passed = Vec::with_capacity(values.len());
+            for v in &values {
+                let t = self.b.func.dfg.value_type(*v);
+                self.b.append_block_param(block, t);
+                passed.push(BlockArg::Value(*v));
+            }
+            self.b.ins().jump(block, &passed);
+            self.tails.push(Tail::Closure(block, sig_ref));
+            return Ok(Out::Diverged);
+        }
+        self.enter_depth(&e.span);
+        self.pending.truncate(mark);
+        let code = self.b.ins().load(self.unit.ptr, MemFlagsData::trusted(), closure, (8 * CLOSURE_CODE) as i32);
+        let inst = self.b.ins().call_indirect(sig_ref, code, &values);
+        let results = self.b.inst_results(inst).to_vec();
+        self.leave_depth();
+        self.after_call(e, false, &results)
+    }
+
+    /// A lambda: its closure object, which captures the values of the slots `captures` of this frame by value (ADR 0011).
+    /// Each captured value is read as a new reference, which the object owns. Unit captures have no word.
+    fn lambda_value(&mut self, e: &Expr, instance: usize, captures: &[usize]) -> Result<Out, JitError> {
+        let mono = self.unit.mono;
+        let function = &mono.instances[instance].func;
+        let code = self.unit.lambda_code(instance)?;
+        let mut words = Vec::with_capacity(captures.len());
+        let mut env = Vec::with_capacity(captures.len());
+        for (slot, ty) in captures.iter().zip(&function.capture_tys) {
+            let Some(t) = machine_type(ty, &self.file, &e.span)? else {
+                continue;
+            };
+            let var = self.var(*slot, t);
+            let value = self.b.use_var(var);
+            if counted(ty) {
+                self.retain(value);
+            }
+            words.push(self.as_word(value));
+            env.push((ty.clone(), vec![counted(ty)]));
+        }
+        let object = self.closure_new(mono.instances[instance].function as u64, env, &words, code)?;
+        Ok(Out::Value(object))
+    }
+
+    /// Makes a closure object with the environment `env` (one part per word of `words`, which the object owns), the code
+    /// `code`, and `function` as its function id: `kachel_jit_closure_new` with the words in a stack slot.
+    fn closure_new(&mut self, function: u64, env: Vec<kachel_rt::Part>, words: &[Value], code: ClosureCode) -> Result<Value, JitError> {
+        let ptr = self.unit.ptr;
+        let site = self.unit.tables.closures.len() as u32;
+        self.unit.tables.closures.push(ClosureSite { function, env });
+        let size = (8 * words.len().max(1)) as u32;
+        let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, size, 3));
+        for (i, word) in words.iter().enumerate() {
+            self.b.ins().stack_store(ptr, *word, slot, (8 * i) as i32);
+        }
+        let env_addr = self.b.ins().stack_addr(ptr, slot, 0);
+        let entry_ref = self.unit.module.declare_func_in_func(code.entry, self.b.func);
+        let entry_addr = self.b.ins().func_addr(ptr, entry_ref);
+        let adapter_ref = self.unit.module.declare_func_in_func(code.adapter, self.b.func);
+        let adapter_addr = self.b.ins().func_addr(ptr, adapter_ref);
+        let site_id = self.b.ins().iconst(types::I32, i64::from(site));
+        let id = self.unit.helper("kachel_jit_closure_new", &[ptr, types::I32, ptr, ptr, ptr], Some(types::I64));
+        let make = self.unit.module.declare_func_in_func(id, self.b.func);
+        let inst = self.b.ins().call(make, &[self.ctx, site_id, env_addr, entry_addr, adapter_addr]);
+        Ok(self.b.inst_results(inst)[0])
     }
 
     /// `while cond do body end`: the header tests the condition, the body jumps back to it, and `break` and `continue`
@@ -613,7 +1101,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.loops.pop();
         match out {
             Out::Value(v) => {
-                self.release_if_string(&body.ty, v);
+                self.release_if_counted(&body.ty, v);
                 self.b.ins().jump(header, &[]);
             }
             Out::Unit => {
@@ -629,9 +1117,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
 
     /// `slot = value` for a `var`: the value replaces the one the slot holds, which a string releases.
     fn assign_slot(&mut self, slot: usize, value: &Expr, v: Value) -> Result<(), JitError> {
-        let t = machine_type(&value.ty, &self.function.file, &value.span)?.expect("a value has a machine type");
+        let t = machine_type(&value.ty, &self.file, &value.span)?.expect("a value has a machine type");
         let var = self.var(slot, t);
-        if unaliased(&value.ty) == &Ty::Str {
+        if counted(&value.ty) {
             let old = self.b.use_var(var);
             self.release_string(old);
             self.own(slot, &value.ty);
@@ -675,13 +1163,26 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     fn finish_exits(&mut self) {
         // The predecessors of these blocks are all known now, so they are sealed before a variable is read in them
         // (a read in an unsealed block would add block parameters).
-        for (block, callee) in std::mem::take(&mut self.tails) {
-            self.b.switch_to_block(block);
-            let params = self.b.block_params(block).to_vec();
-            self.b.seal_block(block);
-            self.release_owned();
-            let callee_ref = self.unit.module.declare_func_in_func(callee, self.b.func);
-            self.b.ins().return_call(callee_ref, &params);
+        for tail in std::mem::take(&mut self.tails) {
+            match tail {
+                Tail::Direct(block, callee) => {
+                    self.b.switch_to_block(block);
+                    let params = self.b.block_params(block).to_vec();
+                    self.b.seal_block(block);
+                    self.release_owned();
+                    let callee_ref = self.unit.module.declare_func_in_func(callee, self.b.func);
+                    self.b.ins().return_call(callee_ref, &params);
+                }
+                Tail::Closure(block, sig) => {
+                    self.b.switch_to_block(block);
+                    let params = self.b.block_params(block).to_vec();
+                    self.b.seal_block(block);
+                    self.release_owned();
+                    // The closure object is held by the block (its argument), so its code word can be read here.
+                    let code = self.b.ins().load(self.unit.ptr, MemFlagsData::trusted(), params[1], (8 * CLOSURE_CODE) as i32);
+                    self.b.ins().return_call_indirect(sig, code, &params);
+                }
+            }
         }
         self.b.switch_to_block(self.exit);
         let result = self.b.block_params(self.exit).first().copied();
@@ -698,9 +1199,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         }
     }
 
-    /// Records that `slot` (of type `ty`) owns a string when it is a string.
+    /// Records that `slot` (of type `ty`) owns its object when the type is reference-counted (a string or a function).
     fn own(&mut self, slot: usize, ty: &Ty) {
-        if unaliased(ty) == &Ty::Str && !self.owned.contains(&slot) {
+        if counted(ty) && !self.owned.contains(&slot) {
             self.owned.push(slot);
         }
     }
@@ -721,9 +1222,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         }
     }
 
-    /// Holds `value` of type `ty` as a temporary of the expression being compiled, if it is a string (`release_pending`).
+    /// Holds `value` of type `ty` as a temporary of the expression being compiled, if it is counted (`release_pending`).
     fn hold(&mut self, ty: &Ty, value: Value) {
-        if unaliased(ty) == &Ty::Str {
+        if counted(ty) {
             self.pending.push(value);
         }
     }
@@ -761,7 +1262,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         };
         let print = self.unit.module.declare_func_in_func(helper, self.b.func);
         self.b.ins().call(print, &call_args);
-        self.release_if_string(&arg.ty, value);
+        self.release_if_counted(&arg.ty, value);
         Ok(Out::Unit)
     }
 
@@ -839,7 +1340,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
     /// The operand types the operator takes: ints for arithmetic, ints or bools for comparisons. Other types are not
     /// compiled yet.
     fn expect_type(&self, ty: &Ty, want: types::Type, what: &str, span: &Span) -> Result<(), JitError> {
-        match machine_type(ty, &self.function.file, span)? {
+        match machine_type(ty, &self.file, span)? {
             Some(t) if t == want => Ok(()),
             _ => Err(self.unsupported(&format!("{what} on a value of type {ty}"), span)),
         }
@@ -851,13 +1352,13 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             BinOp::Or => return self.logical(false, lhs, rhs),
             BinOp::Concat => return self.concat(lhs, rhs),
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                let t = machine_type(&lhs.ty, &self.function.file, &e.span)?;
+                let t = machine_type(&lhs.ty, &self.file, &e.span)?;
                 if t != Some(types::I64) && t != Some(types::I8) && t != Some(types::F64) {
                     return Err(self.unsupported(&format!("the comparison `{op:?}` of a value of type {}", lhs.ty), &e.span));
                 }
             }
             _ => {
-                let t = machine_type(&lhs.ty, &self.function.file, &e.span)?;
+                let t = machine_type(&lhs.ty, &self.file, &e.span)?;
                 if t != Some(types::I64) && t != Some(types::F64) {
                     return Err(self.unsupported(&format!("the operator `{op:?}` on a value of type {}", lhs.ty), &e.span));
                 }
@@ -991,7 +1492,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let Some(condition) = self.value(cond)? else {
             return Ok(Out::Diverged);
         };
-        let result = machine_type(&e.ty, &self.function.file, &e.span)?;
+        let result = machine_type(&e.ty, &self.file, &e.span)?;
         let then_block = self.b.create_block();
         let else_block = self.b.create_block();
         let merge = self.b.create_block();
@@ -1033,10 +1534,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             match stmt {
                 Stmt::Let { slot, value } => match self.expr(value)? {
                     Out::Value(v) => {
-                        let t = machine_type(&value.ty, &self.function.file, &value.span)?
+                        let t = machine_type(&value.ty, &self.file, &value.span)?
                             .expect("a value has a machine type");
                         let var = self.var(*slot, t);
-                        if unaliased(&value.ty) == &Ty::Str {
+                        if counted(&value.ty) {
                             // The slot's previous string is released (a `let` in a loop runs again).
                             let old = self.b.use_var(var);
                             self.release_string(old);
@@ -1049,7 +1550,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 },
                 Stmt::Expr(x) => match self.expr(x)? {
                     Out::Diverged => return Ok(Out::Diverged),
-                    Out::Value(v) => self.release_if_string(&x.ty, v),
+                    Out::Value(v) => self.release_if_counted(&x.ty, v),
                     Out::Unit => {}
                 },
                 Stmt::Return(x) => {
@@ -1113,7 +1614,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let mut arg_tys = Vec::with_capacity(args.len());
         let mark = self.pending.len();
         for arg in args {
-            machine_type(&arg.ty, &self.function.file, &arg.span)?
+            machine_type(&arg.ty, &self.file, &arg.span)?
                 .ok_or_else(|| self.unsupported(&format!("a native with an argument of type {}", arg.ty), &arg.span))?;
             arg_tys.push(arg.ty.clone());
             match self.expr(arg)? {
@@ -1147,7 +1648,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         values: &[Value],
         arg_tys: &[Ty],
     ) -> Result<Out, JitError> {
-        let ret = machine_type(ret_ty, &self.function.file, span)?;
+        let ret = machine_type(ret_ty, &self.file, span)?;
         let type_args = native_type_args(sig_params, sig_ret, arg_tys, ret_ty).into_boxed_slice();
         let type_args_ptr = type_args.as_ptr() as i64;
         self.unit.tables.type_args.push(type_args);
@@ -1178,7 +1679,7 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let inst = self.b.ins().call_indirect(sig_ref, function, &[self.ctx, tys, args_addr, ret_addr]);
         let code = self.b.inst_results(inst)[0];
         for (value, ty) in values.iter().zip(arg_tys) {
-            self.release_if_string(ty, *value);
+            self.release_if_counted(ty, *value);
         }
         let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, code, 0);
         self.native_panic_if(failed, span);
@@ -1195,9 +1696,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         Ok(Out::Value(value))
     }
 
-    /// Releases the value `value` of type `ty` when it is a string (the one reference the expression owns).
-    fn release_if_string(&mut self, ty: &Ty, value: Value) {
-        if unaliased(ty) == &Ty::Str {
+    /// Releases the value `value` of type `ty` when it is counted (the one reference the expression owns).
+    fn release_if_counted(&mut self, ty: &Ty, value: Value) {
+        if counted(ty) {
             self.release_string(value);
         }
     }
@@ -1278,8 +1779,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         let inst = self.b.ins().call(concat, &[left, right]);
         let joined = self.b.inst_results(inst)[0];
         let _ = ptr;
-        self.release_if_string(&Ty::Str, left);
-        self.release_if_string(&Ty::Str, right);
+        self.release_if_counted(&Ty::Str, left);
+        self.release_if_counted(&Ty::Str, right);
         joined
     }
 
@@ -1327,8 +1828,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
                 }
             }
         };
-        self.release_if_string(&Ty::Str, l);
-        self.release_if_string(&Ty::Str, r);
+        self.release_if_counted(&Ty::Str, l);
+        self.release_if_counted(&Ty::Str, r);
         result
     }
 
@@ -1344,8 +1845,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.unit.tables.sites.push(PanicSite {
             code: "",
             message: String::new(),
-            function: self.function.name.clone(),
-            file: self.function.file.clone(),
+            function: self.name.clone(),
+            file: self.file.clone(),
             span: *span,
         });
         let site_id = self.b.ins().iconst(types::I32, i64::from(site));
@@ -1371,8 +1872,8 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
         self.unit.tables.sites.push(PanicSite {
             code,
             message: message.to_string(),
-            function: self.function.name.clone(),
-            file: self.function.file.clone(),
+            function: self.name.clone(),
+            file: self.file.clone(),
             span: *span,
         });
         let site_id = self.b.ins().iconst(types::I32, i64::from(site));
@@ -1392,10 +1893,26 @@ fn unaliased(ty: &Ty) -> &Ty {
     }
 }
 
+/// Whether a value of the type is a reference-counted object, which the code retains and releases: a string, or a
+/// function value (a closure object, ADR 0036). Behind any aliases.
+fn counted(ty: &Ty) -> bool {
+    matches!(unaliased(ty), Ty::Str | Ty::Fn(..))
+}
+
+/// The parameter and result types of a function type (a closure's or a function item's), behind any aliases.
+fn fn_type(ty: &Ty, file: &str, span: &Span) -> Result<(Vec<Ty>, Ty), JitError> {
+    match unaliased(ty) {
+        Ty::Fn(params, ret) => Ok((params.clone(), (**ret).clone())),
+        other => Err(unsupported(format!("a value of type {other}, not a function"), file, span)),
+    }
+}
+
 /// The machine type of a Kachel type, or `None` for a type that is not compiled yet. The inner `None` is unit.
 fn machine_repr(ty: &Ty) -> Option<Option<types::Type>> {
     match ty {
         Ty::Int | Ty::Duration | Ty::Time | Ty::Color | Ty::Str => Some(Some(types::I64)),
+        // A function value is its closure object: one word, the pointer.
+        Ty::Fn(..) => Some(Some(types::I64)),
         Ty::Float | Ty::Length => Some(Some(types::F64)),
         Ty::Bool => Some(Some(types::I8)),
         Ty::Unit => Some(None),

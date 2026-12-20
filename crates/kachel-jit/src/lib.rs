@@ -64,22 +64,23 @@ pub struct Compiled {
     shims: HashMap<FnId, *const u8>,
     /// The test-only fault switch of `KACHEL_JIT_FAULT=print_plus_one` (see `runtime::JitCtx::plus_one`), read at compile time.
     plus_one: bool,
-    /// The globals that hold strings (their initializer returns one): the run releases them when it ends.
-    string_globals: Vec<usize>,
+    /// The globals that hold reference-counted objects (their initializer returns a string or a function value): the run
+    /// releases them when it ends.
+    counted_globals: Vec<usize>,
 }
 
 impl Compiled {
     /// Compiles everything reached from the initializers and the entries of `mono`. Nothing runs here.
     pub fn compile(mono: &MonoProgram) -> Result<Compiled, JitError> {
         let product = lower::compile(mono)?;
-        let string_globals = mono
+        let counted_globals = mono
             .inits
             .iter()
-            .filter(|(_, init)| is_string(&mono.instances[*init].func.body.ty))
+            .filter(|(_, init)| is_counted(&mono.instances[*init].func.body.ty))
             .map(|(global, _)| *global)
             .collect();
         Ok(Compiled {
-            string_globals,
+            counted_globals,
             _module: product.module,
             tables: product.tables,
             global_count: mono.global_count,
@@ -126,10 +127,10 @@ impl Compiled {
             }
             Ok(())
         })();
-        // The globals own their strings, so the run releases them when it ends, however it ends (a global whose
-        // initializer did not run holds 0).
-        for &global in &self.string_globals {
-            // SAFETY: as above; a string global holds the one reference the run owns.
+        // The globals own their strings and function values, so the run releases them when it ends, however it ends (a
+        // global whose initializer did not run holds 0).
+        for &global in &self.counted_globals {
+            // SAFETY: as above; a counted global holds the one reference the run owns.
             let value = unsafe { *globals_ptr.add(global) } as u64;
             if value != 0 {
                 unsafe { kachel_rt::release(value) };
@@ -139,11 +140,11 @@ impl Compiled {
     }
 }
 
-/// Whether a type is a string (behind any aliases).
-fn is_string(ty: &Ty) -> bool {
+/// Whether a value of the type is a reference-counted object (a string or a function value), behind any aliases.
+fn is_counted(ty: &Ty) -> bool {
     match ty {
-        Ty::Str => true,
-        Ty::Alias { ty, .. } => is_string(ty),
+        Ty::Str | Ty::Fn(..) => true,
+        Ty::Alias { ty, .. } => is_counted(ty),
         _ => false,
     }
 }
@@ -953,6 +954,99 @@ mod tests {
             };
             assert_eq!(runtime::kachel_jit_float_order(a, b), expected);
         }
+    }
+
+    /// A lambda of `params` int parameters (ADR 0044): its captured slots are `captures`, of the types `capture_tys`.
+    fn lambda_function(params: usize, captures: Vec<usize>, capture_tys: Vec<Ty>, slots: usize, body: Expr) -> Function {
+        let ret = body.ty.clone();
+        Function {
+            name: "<lambda>".into(),
+            file: "t.kl".into(),
+            ty: Ty::Fn(vec![Ty::Int; params], Box::new(ret)),
+            params,
+            slots,
+            captures,
+            capture_tys,
+            body,
+        }
+    }
+
+    /// The closure value of lambda `func` (of type `ty`), capturing the slots `captures` of the creating frame.
+    fn lambda_value(func: FnId, ty: Ty, captures: Vec<usize>) -> Expr {
+        expr(ty, ExprKind::Lambda { func, captures })
+    }
+
+    /// A call of the function value `callee`.
+    fn call_value(callee: Expr, ty: Ty, args: Vec<Expr>, tail: bool) -> Expr {
+        expr(ty, ExprKind::Call { callee: Box::new(callee), args, tail })
+    }
+
+    #[test]
+    fn a_lambda_captures_its_variables_by_value_and_is_called_through_its_value() {
+        // var n = 1; let show_n = fn() n end; n = 2; print(show_n()); print(n)  -- prints 1 and 2 (ADR 0011)
+        let show_n = lambda_function(0, vec![0], vec![Ty::Int], 1, local(0, Ty::Int));
+        let fn_ty = Ty::Fn(Vec::new(), Box::new(Ty::Int));
+        let body = block(
+            vec![
+                Stmt::Let { slot: 0, value: int(1) },
+                Stmt::Let { slot: 1, value: lambda_value(1, fn_ty.clone(), vec![0]) },
+                assign(0, int(2)),
+                Stmt::Expr(print(call_value(local(1, fn_ty), Ty::Int, Vec::new(), false))),
+                Stmt::Expr(print(local(0, Ty::Int))),
+            ],
+            None,
+        );
+        let main = Function { slots: 2, ..function("main", 0, Ty::Unit, body) };
+        let out = agree(&program(vec![main, show_n], 0));
+        assert_eq!(out.as_deref(), Ok("1\n2\n"));
+    }
+
+    #[test]
+    fn closure_tail_calls_do_not_grow_the_stack() {
+        // fn count(n) let again = fn(k) count(k) end; if n == 0 then 0 else again(n - 1) end: 100 000 closure tail calls.
+        let count_ty = Ty::Fn(vec![Ty::Int], Box::new(Ty::Int));
+        let again_ty = count_ty.clone();
+        let inner = lambda_function(1, Vec::new(), Vec::new(), 1, tail_call(1, Ty::Int, vec![local(0, Ty::Int)]));
+        let body = block(
+            vec![Stmt::Let { slot: 1, value: lambda_value(2, again_ty.clone(), Vec::new()) }],
+            Some(expr(
+                Ty::Int,
+                ExprKind::If {
+                    cond: Box::new(binary(BinOp::Eq, Ty::Bool, local(0, Ty::Int), int(0))),
+                    then: Box::new(int(0)),
+                    els: Box::new(call_value(
+                        local(1, again_ty),
+                        Ty::Int,
+                        vec![binary(BinOp::Sub, Ty::Int, local(0, Ty::Int), int(1))],
+                        true,
+                    )),
+                },
+            )),
+        );
+        let count = Function { slots: 2, ..function("count", 1, Ty::Int, body) };
+        let main = function("main", 0, Ty::Unit, print(call(1, Ty::Int, vec![int(100_000)])));
+        let out = agree(&program(vec![main, count, inner], 0));
+        assert_eq!(out.as_deref(), Ok("0\n"));
+    }
+
+    #[test]
+    fn a_panic_in_a_lambda_has_the_lambda_as_its_frame() {
+        // let half = fn(d) 10 / d end; print(half(2)); print(half(0)) -- E0502 in <lambda>, called from main
+        let half = lambda_function(1, Vec::new(), Vec::new(), 1, binary(BinOp::Div, Ty::Int, int(10), local(0, Ty::Int)));
+        let fn_ty = Ty::Fn(vec![Ty::Int], Box::new(Ty::Int));
+        let body = block(
+            vec![
+                Stmt::Let { slot: 0, value: lambda_value(1, fn_ty.clone(), Vec::new()) },
+                Stmt::Expr(print(call_value(local(0, fn_ty.clone()), Ty::Int, vec![int(2)], false))),
+                Stmt::Expr(print(call_value(local(0, fn_ty), Ty::Int, vec![int(0)], false))),
+            ],
+            None,
+        );
+        let main = Function { slots: 1, ..function("main", 0, Ty::Unit, body) };
+        let panic = agree(&program(vec![main, half], 0)).expect_err("division by zero");
+        assert_eq!(panic.code, "E0502");
+        let frames: Vec<&str> = panic.stack.iter().map(|f| f.function.as_str()).collect();
+        assert_eq!(frames, ["<lambda>", "main"]);
     }
 
 }

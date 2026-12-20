@@ -30,11 +30,19 @@ pub(crate) struct FrameSite {
     pub callee_intrinsic: bool,
 }
 
+/// The closure object a lambda or a function value makes (`kachel_jit_closure_new`): the function the closure is an
+/// instance of, and the layout of its environment (one part per captured word, with its pointer mask).
+pub(crate) struct ClosureSite {
+    pub function: u64,
+    pub env: Vec<kachel_rt::Part>,
+}
+
 /// The tables of one compiled program. The code refers to them by index.
 #[derive(Default)]
 pub(crate) struct Tables {
     pub sites: Vec<PanicSite>,
     pub frames: Vec<FrameSite>,
+    pub closures: Vec<ClosureSite>,
     /// The type arguments of each native call site (`kachel_ir::native_type_args`), one boxed slice per site. The boxes
     /// do not move, so the code can embed their addresses.
     pub type_args: Vec<Box<[&'static TypeInfo]>>,
@@ -189,6 +197,25 @@ pub(crate) extern "C" fn kachel_jit_print_word(ctx: *mut u8, info: *const TypeIn
     let ctx = unsafe { context(ctx) };
     let info = unsafe { &*info };
     let _ = writeln!(ctx.out, "{}", value_ops::show(info.ty(), &[word as u64]));
+}
+
+/// Makes the closure object of site `site`: its environment is the `env` words (owned by the object: the code retained
+/// them), its code word is `entry` and its instance word is `adapter` (ADR 0036, Part B). Returns the object, owned by
+/// the caller.
+pub(crate) extern "C" fn kachel_jit_closure_new(ctx: *mut u8, site: u32, env: *const u64, entry: *const u8, adapter: *const u8) -> u64 {
+    // SAFETY: as in `kachel_jit_panic`.
+    let ctx = unsafe { context(ctx) };
+    let site = &ctx.tables.closures[site as usize];
+    let words: &[u64] = if site.env.is_empty() {
+        &[]
+    } else {
+        // SAFETY: the code stored one word per part of the site, in a stack slot that lives for this call.
+        unsafe { std::slice::from_raw_parts(env, site.env.len()) }
+    };
+    let object = kachel_rt::closure_with_instance(site.function, adapter as u64, site.env.clone(), words);
+    // SAFETY: `object` is the closure object just made.
+    unsafe { kachel_rt::closure_set_code(object, entry as u64) };
+    object
 }
 
 /// Adds one reference to the object `p`, a string (a null word is not an object: nothing is done).
