@@ -185,6 +185,12 @@ pub(crate) fn compile(mono: &MonoProgram, cache: &mut JitCache, session: bool) -
         };
         return Err(unsupported(what, &refused.file, &refused.span));
     }
+    // Dynamic instances (ADR 0050) are not compiled yet: the first call that makes one is refused as the polymorphic
+    // recursion it is (E0017), so a program with them never runs compiled with its types wrong.
+    if let Some(call) = &mono.dynamic_call {
+        let what = format!("the polymorphic recursion of `{}` (its types grow at each call)", call.function);
+        return Err(unsupported(what, &call.file, &call.span));
+    }
     let globals = global_layout(mono)?;
     // The code of an instance reads the globals at their words, so cached code is only valid while the globals it was
     // compiled with keep their words. A global that is new (past the old ones) is read by no cached code.

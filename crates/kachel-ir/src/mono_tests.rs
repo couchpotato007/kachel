@@ -183,15 +183,23 @@ fn a_generic_function_that_is_never_called_has_no_instance() {
     assert!(mono.entries.iter().all(|(_, instance)| mono.instances[*instance].name == "main"));
 }
 
+/// ADR 0050, point 1: a polymorphic recursion that grows its types has one dynamic instance per function, with its
+/// variables kept, and the growing call is the call the JIT refuses at (`dynamic_call`).
 #[test]
-fn a_polymorphic_recursion_that_grows_its_types_is_refused_with_finitely_many_instances() {
+fn a_polymorphic_recursion_that_grows_its_types_is_one_dynamic_instance() {
     let (_, mono) = mono(
         "growing",
         "fn wrap(n: int, x: a): string\n  if n == 0 then show(x) else wrap(n - 1, (x, n)) end\nend\n\npub fn main()\n  print(wrap(2, \"s\"))\nend\n",
     );
-    let refused = mono.refused.expect("the program is refused");
-    assert_eq!(refused.function, "wrap");
-    assert!(mono.instances.len() < 100, "the instances stop at the depth limit: {}", mono.instances.len());
+    assert!(mono.refused.is_none(), "the program is not refused by monomorphization");
+    let wraps = instances_of(&mono, "wrap");
+    assert_eq!(wraps.len(), 1, "one instance of the dynamic function");
+    assert!(wraps[0].dynamic);
+    assert_eq!(wraps[0].type_args.len(), 1);
+    assert!(matches!(wraps[0].type_args[0], crate::Ty::Var(_)), "its variable is kept");
+    let call = mono.dynamic_call.expect("the growing call is recorded");
+    assert_eq!(call.function, "wrap");
+    assert_eq!(call.span.start.line, 2, "the recursive call, which is the open one");
 }
 
 /// The entry of `main` is its instance, and the instance of an entry is found by its function.

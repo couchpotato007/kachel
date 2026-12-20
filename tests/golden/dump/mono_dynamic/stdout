@@ -8,7 +8,7 @@ block : ()
       string : string
         text "s"
 
-; instance f[string] dynamic
+; instance f[_] dynamic
 block : string
   if : string
     binary Eq : bool
@@ -16,48 +16,21 @@ block : string
       int 0 : int
     block : string
       call tail=true : string
-        builtin show : fn(string) -> string
-        local 1 : string
+        builtin show : fn(_) -> string
+        local 1 : _
     block : string
       call tail=true : string
-        instance 2 : fn(int, (string, int)) -> string
+        instance 2 : fn(int, (_, int)) -> string
         binary Sub : int
           local 0 : int
           int 1 : int
-        tuple : (string, int)
-          local 1 : string
+        tuple : (_, int)
+          local 1 : _
           local 0 : int
 
-; instance g[(string, int)] dynamic
+; instance g[_] dynamic
 block : string
   call tail=true : string
-    instance 3 : fn(int, int) -> string
-    local 0 : int
-    int 1 : int
-
-; instance f[int] dynamic
-block : string
-  if : string
-    binary Eq : bool
-      local 0 : int
-      int 0 : int
-    block : string
-      call tail=true : string
-        builtin show : fn(int) -> string
-        local 1 : int
-    block : string
-      call tail=true : string
-        instance 4 : fn(int, (int, int)) -> string
-        binary Sub : int
-          local 0 : int
-          int 1 : int
-        tuple : (int, int)
-          local 1 : int
-          local 0 : int
-
-; instance g[(int, int)] dynamic
-block : string
-  call tail=true : string
-    instance 3 : fn(int, int) -> string
+    instance 1 : fn(int, int) -> string
     local 0 : int
     int 1 : int

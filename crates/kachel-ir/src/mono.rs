@@ -45,10 +45,12 @@ pub struct Instance {
     pub function: FnId,
     /// The name as dumps show it: `name[t1, t2]`, or `name` when the function has no type variables.
     pub name: String,
-    /// The concrete type of each variable of the function, in ascending variable order (the order of `name`).
+    /// The type of each variable of the function, in ascending variable order (the order of `name`). In a dynamic
+    /// instance these are the variables themselves (`Ty::Var`, the identity substitution, ADR 0050, point 1).
     pub type_args: Vec<Ty>,
-    /// Whether the function is a dynamic component (ADR 0050, point 1): a member of a strongly connected component of
-    /// the call graph with a call that grows a type variable (`dynamic_functions`).
+    /// Whether the instance is dynamic (ADR 0050, point 1): its function is a dynamic component (a member of a strongly
+    /// connected component of the call graph with a call that grows a type variable, `dynamic_functions`), or it is called
+    /// with type arguments that still contain a variable of the caller. A dynamic instance has one per function.
     pub dynamic: bool,
     /// The function with its concrete types: its type and the types of its body are concrete. Its name, file, parameters,
     /// slots and captures are the function's.
@@ -79,6 +81,9 @@ pub struct MonoProgram {
     /// Set when the program has a polymorphic recursion that grows its types (see `Refused`). Its instances are not
     /// complete: a compiler must not use the program.
     pub refused: Option<Refused>,
+    /// The first call that makes a dynamic instance (ADR 0050), preferably a call in dynamic code, whose type arguments
+    /// still contain a variable. The JIT refuses the program at it (E0017) until dynamic code is compiled.
+    pub dynamic_call: Option<Refused>,
 }
 
 impl MonoProgram {
@@ -103,6 +108,9 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         queue: Vec::new(),
         dynamic: dynamic_functions(program),
         refused: None,
+        dynamic_call: None,
+        dynamic_call_open: false,
+        open: false,
         file: String::new(),
         outer: BTreeSet::new(),
         renames: HashMap::new(),
@@ -141,6 +149,7 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         sources: program.sources.clone(),
         enums: program.enums.clone(),
         refused: mono.refused,
+        dynamic_call: mono.dynamic_call,
     }
 }
 
@@ -286,6 +295,16 @@ fn is_generic_component(program: &Program, function: FnId) -> bool {
     component_at(program, function).is_some() && !props_vars(program, function).is_empty()
 }
 
+/// `ty` under `s` as the body of an instance shows it: a concrete type (`subst::close`), or in a dynamic instance (ADR 0050)
+/// a type that keeps its variables, which `s` maps to themselves.
+fn close_in(open: bool, ty: &Ty, s: &Subst) -> Ty {
+    if open {
+        subst::apply(ty, s)
+    } else {
+        subst::close(ty, s)
+    }
+}
+
 /// The type of a prop value at a use site: a prop is a closure of no parameters, so its type is the closure's result.
 fn prop_value_ty(ty: &Ty) -> Ty {
     match ty {
@@ -308,6 +327,12 @@ struct Mono<'p> {
     dynamic: BTreeSet<FnId>,
     /// The first call that makes a type argument too deep (see `Refused`).
     refused: Option<Refused>,
+    /// The call recorded as `MonoProgram::dynamic_call`, and whether it is a call in dynamic code (its type arguments
+    /// contain a variable): such a call replaces a call that is not.
+    dynamic_call: Option<Refused>,
+    dynamic_call_open: bool,
+    /// Whether the body being made is a dynamic instance: its types keep their variables (`close_in`).
+    open: bool,
     /// The file of the instance whose body is being made, for `Refused`.
     file: String,
     /// The variables of the type of the function whose body is being made (see `split_let`).
@@ -324,9 +349,19 @@ impl<'p> Mono<'p> {
     /// placeholder, and no further instance is made for it.
     fn instance(&mut self, function: FnId, s: &Subst, at: Span) -> usize {
         let program = self.program;
+        // A dynamic instance (ADR 0050): a dynamic component, or a call whose type arguments still have a variable of the
+        // caller (a call in dynamic code). Its substitution is the identity, so it is one instance per function.
+        let vars = vars_of(program, function, s);
+        let open_call = vars.iter().any(|v| s.get(v).is_some_and(subst::has_var));
+        let open = open_call || self.dynamic.contains(&function);
+        self.note_dynamic_call(function, open, open_call, at);
         let mut subst = Subst::new();
-        for var in vars_of(program, function, s) {
-            let ty = s.get(&var).map(|t| subst::close(t, &Subst::new())).unwrap_or(Ty::Unit);
+        for var in vars {
+            let ty = if open {
+                Ty::Var(var)
+            } else {
+                s.get(&var).map(|t| subst::close(t, &Subst::new())).unwrap_or(Ty::Unit)
+            };
             subst.insert(var, ty);
         }
         let type_args: Vec<Ty> = subst.values().cloned().collect();
@@ -357,13 +392,28 @@ impl<'p> Mono<'p> {
             function,
             name,
             type_args: type_args.clone(),
-            dynamic: self.dynamic.contains(&function),
+            dynamic: open,
             func: func.clone(),
         });
         self.substs.push(subst);
         self.keys.insert((function, type_args), id);
         self.queue.push(id);
         id
+    }
+
+    /// Records the call that makes a dynamic instance (see `MonoProgram::dynamic_call`): the first call whose type
+    /// arguments are open, else the first call that makes a dynamic instance. An open call wins over a closed one.
+    fn note_dynamic_call(&mut self, function: FnId, open: bool, open_call: bool, at: Span) {
+        if !open || (self.dynamic_call.is_some() && (self.dynamic_call_open || !open_call)) {
+            return;
+        }
+        self.dynamic_call = Some(Refused {
+            kind: RefusalKind::PolymorphicRecursion,
+            function: self.program.functions[function].name.clone(),
+            file: self.file.clone(),
+            span: at,
+        });
+        self.dynamic_call_open = open_call;
     }
 
     /// The instance of the function item `function` called at the concrete type `callee_ty` (or used as a value of it).
@@ -391,10 +441,11 @@ impl<'p> Mono<'p> {
             ty_vars(&func.ty, &mut self.outer);
             self.renames.clear();
             self.next_slot = func.slots;
+            self.open = self.instances[id].dynamic;
             let body = self.rewrite(&func.body, &s);
-            let ty = subst::close(&func.ty, &s);
+            let ty = close_in(self.open, &func.ty, &s);
             self.instances[id].func.ty = ty;
-            self.instances[id].func.capture_tys = func.capture_tys.iter().map(|t| subst::close(t, &s)).collect();
+            self.instances[id].func.capture_tys = func.capture_tys.iter().map(|t| close_in(self.open, t, &s)).collect();
             self.instances[id].func.body = body;
             self.instances[id].func.slots = self.next_slot;
         }
@@ -445,7 +496,7 @@ impl<'p> Mono<'p> {
         let mut uses = Vec::new();
         let mut captured = false;
         for e in rest.iter().flat_map(stmt_exprs).chain(tail) {
-            collect_uses(e, slot, s, &mut uses, &mut captured);
+            collect_uses(e, slot, s, self.open, &mut uses, &mut captured);
         }
         let name = match &value.kind {
             ExprKind::Lambda { func, .. } => self.program.functions[*func].name.clone(),
@@ -508,7 +559,7 @@ impl<'p> Mono<'p> {
     /// The expression `e` under `s`: its type is concrete, and each function, lambda and call of a function item refers
     /// to its instance.
     fn rewrite(&mut self, e: &Expr, s: &Subst) -> Expr {
-        let ty = subst::close(&e.ty, s);
+        let ty = close_in(self.open, &e.ty, s);
         let kind = match &e.kind {
             ExprKind::Local(slot) => self.local(*slot, &ty),
             ExprKind::Block { stmts, tail } => self.block(stmts, tail.as_deref(), s),
@@ -520,7 +571,7 @@ impl<'p> Mono<'p> {
             ExprKind::Call { callee, args, tail } => {
                 let callee = match &callee.kind {
                     ExprKind::Function(function) => {
-                        let callee_ty = subst::close(&callee.ty, s);
+                        let callee_ty = close_in(self.open, &callee.ty, s);
                         Expr {
                             kind: ExprKind::Instance(self.item_instance(*function, &callee_ty, callee.span)),
                             ty: callee_ty,
@@ -744,7 +795,7 @@ impl<'p> Mono<'p> {
                 span,
             } => Stmt::Update {
                 slot: *slot,
-                root: subst::close(root, s),
+                root: close_in(self.open, root, s),
                 path: path.clone(),
                 value: self.rewrite(value, s),
                 span: *span,
@@ -904,10 +955,10 @@ fn pure_value(e: &Expr) -> bool {
 
 /// Collects the concrete types (under `s`) at which `e` reads `slot` of its frame, and sets `captured` when a lambda in
 /// `e` captures `slot`. A lambda's body is another frame, so it is not searched.
-fn collect_uses(e: &Expr, slot: usize, s: &Subst, uses: &mut Vec<Ty>, captured: &mut bool) {
+fn collect_uses(e: &Expr, slot: usize, s: &Subst, open: bool, uses: &mut Vec<Ty>, captured: &mut bool) {
     match &e.kind {
         ExprKind::Local(v) if *v == slot => {
-            let ty = subst::close(&e.ty, s);
+            let ty = close_in(open, &e.ty, s);
             if !uses.contains(&ty) {
                 uses.push(ty);
             }
@@ -918,7 +969,7 @@ fn collect_uses(e: &Expr, slot: usize, s: &Subst, uses: &mut Vec<Ty>, captured: 
         _ => {}
     }
     for child in children(e) {
-        collect_uses(child, slot, s, uses, captured);
+        collect_uses(child, slot, s, open, uses, captured);
     }
 }
 
