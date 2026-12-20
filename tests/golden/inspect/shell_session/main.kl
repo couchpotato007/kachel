@@ -1,12 +1,13 @@
 import "kachel/shell"
 import "kachel/niri"
+import "kachel/style" as s
 import "std/array"
 
 -- One bar per output: its name, the number of clicks, and a button per workspace of the output.
 component Bar({output})
   state clicks = 0
-  Row { spacing = 6px,
-    Text { text = "{output} {clicks}", size = 16px },
+  Row { style = [s.gap_px(6px)],
+    Text { text = "{output} {clicks}", style = [s.text_px(16px)] },
     for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
       Button {
         text = "{ws.idx}",
@@ -15,6 +16,7 @@ component Bar({output})
           clicks = clicks + 1
           niri.focus_workspace(ws.id)
         end,
+        style = if ws.is_focused then [s.p(1), s.rounded_sm, s.bg(#5e81ac), s.fg(#ffffff)] else [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff)] end,
       }
     end,
   }

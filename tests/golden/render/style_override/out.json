@@ -24,11 +24,7 @@
           "w": 200.0,
           "h": 120.0
         },
-        "props": {
-          "align": "Start",
-          "padding": 0.0,
-          "spacing": 0.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Box",
@@ -39,12 +35,7 @@
               "w": 92.0,
               "h": 42.0
             },
-            "props": {
-              "align": "Start",
-              "background": "#00000000",
-              "padding": 0.0,
-              "radius": 0.0
-            },
+            "props": {},
             "children": [
               {
                 "type": "Text",
@@ -56,8 +47,6 @@
                   "h": 18.0
                 },
                 "props": {
-                  "color": "#ffffffff",
-                  "size": 14.0,
                   "text": "later wins"
                 },
                 "children": [],
@@ -127,7 +116,7 @@
                 0.0,
                 0.0
               ],
-              "border_color": "#00000000",
+              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -149,12 +138,7 @@
               "w": 91.0,
               "h": 33.0
             },
-            "props": {
-              "align": "Start",
-              "background": "#00000000",
-              "padding": 0.0,
-              "radius": 0.0
-            },
+            "props": {},
             "children": [
               {
                 "type": "Text",
@@ -166,8 +150,6 @@
                   "h": 17.0
                 },
                 "props": {
-                  "color": "#ffffffff",
-                  "size": 14.0,
                   "text": "whole side"
                 },
                 "children": [],
@@ -237,7 +219,7 @@
                 0.0,
                 0.0
               ],
-              "border_color": "#00000000",
+              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -259,12 +241,7 @@
               "w": 66.0,
               "h": 26.0
             },
-            "props": {
-              "align": "Start",
-              "background": "#00000000",
-              "padding": 20.0,
-              "radius": 0.0
-            },
+            "props": {},
             "children": [
               {
                 "type": "Text",
@@ -276,8 +253,6 @@
                   "h": 18.0
                 },
                 "props": {
-                  "color": "#ffffffff",
-                  "size": 14.0,
                   "text": "old prop"
                 },
                 "children": [],
@@ -318,6 +293,10 @@
             "bindings": {},
             "style": [
               {
+                "utility": "p_px(20px)",
+                "overridden": true
+              },
+              {
                 "utility": "p(1)",
                 "overridden": false
               }
@@ -343,7 +322,7 @@
                 0.0,
                 0.0
               ],
-              "border_color": "#00000000",
+              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -380,7 +359,7 @@
             0.0,
             0.0
           ],
-          "border_color": "#00000000",
+          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,

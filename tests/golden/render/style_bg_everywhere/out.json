@@ -24,11 +24,7 @@
           "w": 160.0,
           "h": 120.0
         },
-        "props": {
-          "align": "Start",
-          "padding": 0.0,
-          "spacing": 0.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Row",
@@ -39,11 +35,7 @@
               "w": 33.0,
               "h": 26.0
             },
-            "props": {
-              "align": "Center",
-              "padding": 0.0,
-              "spacing": 0.0
-            },
+            "props": {},
             "children": [
               {
                 "type": "Text",
@@ -55,8 +47,6 @@
                   "h": 18.0
                 },
                 "props": {
-                  "color": "#ffffffff",
-                  "size": 14.0,
                   "text": "row"
                 },
                 "children": [],
@@ -135,7 +125,7 @@
                 0.0,
                 0.0
               ],
-              "border_color": "#00000000",
+              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -157,11 +147,7 @@
               "w": 60.0,
               "h": 25.0
             },
-            "props": {
-              "align": "Start",
-              "padding": 0.0,
-              "spacing": 0.0
-            },
+            "props": {},
             "children": [
               {
                 "type": "Text",
@@ -173,8 +159,6 @@
                   "h": 17.0
                 },
                 "props": {
-                  "color": "#ffffffff",
-                  "size": 14.0,
                   "text": "column"
                 },
                 "children": [],
@@ -253,7 +237,7 @@
                 0.0,
                 0.0
               ],
-              "border_color": "#00000000",
+              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -299,7 +283,7 @@
             0.0,
             0.0
           ],
-          "border_color": "#00000000",
+          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,

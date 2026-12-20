@@ -1,5 +1,7 @@
+import "kachel/style" as s
+
 pub component Badge({label, color = #ebcb8b})
-  Box { padding = 4px, background = #3b4252, radius = 4px,
-    Text { text = label, color },
+  Box { style = [s.p(1), s.bg(#3b4252), s.rounded_sm],
+    Text { text = label, style = [s.fg(color)] },
   }
 end

@@ -26,11 +26,7 @@
           "w": 200.0,
           "h": 80.0
         },
-        "props": {
-          "align": "Start",
-          "padding": 0.0,
-          "spacing": 4.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Text",
@@ -42,8 +38,6 @@
               "h": 18.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "5"
             },
             "children": [],
@@ -94,8 +88,6 @@
               "h": 17.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "10"
             },
             "children": [],
@@ -147,18 +139,29 @@
             },
             "props": {
               "active": false,
-              "active_background": "#5e81acff",
-              "background": "#333333ff",
-              "color": "#ffffffff",
               "on_click": true,
-              "padding": 4.0,
-              "radius": 4.0,
-              "size": 14.0,
               "text": "up"
             },
             "children": [],
             "bindings": {},
-            "style": [],
+            "style": [
+              {
+                "utility": "p(1)",
+                "overridden": false
+              },
+              {
+                "utility": "rounded_sm",
+                "overridden": false
+              },
+              {
+                "utility": "bg(#333333ff)",
+                "overridden": false
+              },
+              {
+                "utility": "fg(#ffffffff)",
+                "overridden": false
+              }
+            ],
             "computed": {
               "padding": [
                 4.0,
@@ -192,7 +195,12 @@
           }
         ],
         "bindings": {},
-        "style": [],
+        "style": [
+          {
+            "utility": "gap(1)",
+            "overridden": false
+          }
+        ],
         "computed": {
           "padding": [
             0.0,
@@ -214,7 +222,7 @@
             0.0,
             0.0
           ],
-          "border_color": "#00000000",
+          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,

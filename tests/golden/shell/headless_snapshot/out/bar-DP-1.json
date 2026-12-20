@@ -26,11 +26,7 @@
           "w": 1920.0,
           "h": 30.0
         },
-        "props": {
-          "align": "Center",
-          "padding": 0.0,
-          "spacing": 0.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Text",
@@ -42,8 +38,6 @@
               "h": 20.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 16.0,
               "text": "DP-1"
             },
             "children": [],
@@ -52,7 +46,12 @@
                 "prop Bar.output"
               ]
             },
-            "style": [],
+            "style": [
+              {
+                "utility": "text_base",
+                "overridden": false
+              }
+            ],
             "computed": {
               "padding": [
                 0.0,
@@ -94,8 +93,6 @@
               "h": 18.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "*"
             },
             "children": [],
@@ -142,8 +139,6 @@
               "h": 18.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "-"
             },
             "children": [],
@@ -204,7 +199,7 @@
             0.0,
             0.0
           ],
-          "border_color": "#00000000",
+          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,

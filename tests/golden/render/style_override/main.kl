@@ -4,6 +4,6 @@ component Override()
   Column {
     Box { style = [s.p(1), s.p(3)], Text { text = "later wins" } },
     Box { style = [s.px(1), s.p(2)], Text { text = "whole side" } },
-    Box { padding = 20px, style = [s.p(1)], Text { text = "old prop" } },
+    Box { style = [s.p_px(20px), s.p(1)], Text { text = "old prop" } },
   }
 end

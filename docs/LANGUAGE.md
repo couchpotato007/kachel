@@ -734,12 +734,14 @@ A `component` is a function from a closed props record to an `Element` (ADR 0022
 `==` and no ordering. A component of an imported package is `pkg.Name { ... }` if it is `pub`.
 
 ```kachel check
+import "kachel/style" as s
+
 component Label({text = "default", color = #00ff00, size = 20px})
-  Text { text, color, size }
+  Text { text, style = [s.fg(color), s.text_px(size)] }
 end
 
 component Greeting({name = "world"})
-  Row { spacing = 6px, Text { text = "Hello" }, Label { text = name } }
+  Row { style = [s.gap_px(6px)], Text { text = "Hello" }, Label { text = name } }
 end
 ```
 
@@ -752,8 +754,10 @@ A `for` pattern that destructures the item binds each name as a derived value, a
 its value changes; only readers of changed names rerun. Unbound names are not made (ADR 0028, amendment).
 
 ```kachel check
+import "kachel/style" as s
+
 component Tabs({names = ["a", "b"], on = 1})
-  Row { spacing = 4px,
+  Row { style = [s.gap(1)],
     if on == 1 then
       Text { text = "first" },
     else
@@ -772,14 +776,16 @@ end
 
 | Element | Props (default) | Children |
 |---|---|---|
-| `Text` | `text: string` (required), `color = #ffffff`, `size = 14px` (≥ 1px) | none |
-| `Row` | `spacing = 0px`, `padding = 0px`, `align = Center` | any |
-| `Column` | `spacing = 0px`, `padding = 0px`, `align = Start` | any |
-| `Box` | `padding = 0px`, `background = #00000000`, `radius = 0px`, `align = Start` | any, stacked, no spacing |
-| `Button` | `text: string` (required), `active = false`, `on_click: fn() -> ()` (optional), `color = #ffffff`, `background = #333333`, `active_background = #5e81ac`, `padding = 4px`, `radius = 4px`, `size = 14px` | none |
+| `Text` | `text: string` (required) | none |
+| `Row` | none | any |
+| `Column` | none | any |
+| `Box` | none | any, stacked, no spacing |
+| `Button` | `text: string` (required), `active = false` (semantic only, no look), `on_click: fn() -> ()` (optional) | none |
 
-Every element also takes `width` and `height: Length` (else the content sets the size; a root fills the surface).
-`align` is the cross axis; `Align` is the prelude enum `Start | Center | End`. Main-axis alignment is `s.justify_*` (Styles).
+Every element also takes `style: [Style]` (Styles below), `width` and `height: Length` (else the content sets the size; a
+root fills the surface). The look of an element (padding, gap, background, radius, colors, text size, alignment) is its
+`style`, not a prop: an element with no style has no padding, no background and the default text (white, 14px). A prop
+the element does not have is `E0306`.
 A component that panics while built shows an `Error` node (ADR 0023).
 
 `kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]` draws one
@@ -793,7 +799,7 @@ reference: `kachel doc kachel/style`). Spacing (`p px py pt pr pb pl`, `m*` like
 scale, so `s.p(2)` is 8px; `_px` forms take a `Length` (`s.p_px(7px)`); a negative step panics (`E0514`). `s.bg(c)` and
 `s.fg(c)` set background and text color. The palette is Tailwind v3's (`s.slate_800`, `s.white`, `s.transparent`):
 ordinary `Color` values. Layout: `s.justify_start|center|end|between` set the main axis of a `Row`, `Column` or `Box`,
-`s.items_start|center|end` the cross axis (`align` is its start value). `s.grow`, `s.grow_0`, `s.shrink`, `s.shrink_0`
+`s.items_start|center|end` the cross axis (a `Row` starts with `items_center`, the others with `items_start`). `s.grow`, `s.grow_0`, `s.shrink`, `s.shrink_0`
 set the flex factors of a child; a `Box` with `s.grow` is a spacer. Sizes `s.w`, `s.h`, `s.min_w`, `s.min_h`, `s.max_w`,
 `s.max_h` take steps or `_px` lengths (`s.max_w_px(20px)`). Containers in the scene JSON show `direction`, `gap`,
 `justify`, `items`. Later utilities win; the scene JSON lists each node's `style` with `overridden` marks and its
@@ -804,8 +810,9 @@ Borders take pixels, not steps: `s.border` is 1px, `s.border_0`, `s.border_2`, `
 `s.border_color(c)` sets the color; without it the border has the text color of the element. `s.rounded_xs` to
 `s.rounded_full` are Tailwind v4's radii (`s.rounded_px(5px)` is free). `s.text_xs` to `s.text_3xl` set the font size;
 `s.font_normal`, `s.font_medium`, `s.font_semibold` and `s.font_bold` the weight (from 600 the bold face). `s.opacity(50)`
-paints the element and its children at half strength; outside 0 to 100 it panics (`E0515`). Only the text color (`fg`),
-the text size and the font weight pass from a parent to its children (`inherited` in the scene JSON).
+paints the element and its children at half strength; outside 0 to 100 it panics (`E0515`). The text color (`fg`), the text
+size and the font weight pass from a parent to its children when the child does not set them; without a utility above,
+the root defaults (white, 14px, 400) apply. `inherited` in the scene JSON lists the values that came from a utility.
 
 ```kachel run
 import "kachel/style" as s

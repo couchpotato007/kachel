@@ -1,5 +1,5 @@
-component Clock({format = "%H:%M", color = #ffffff})
-  Text { text = format, color }
+component Clock({format = "%H:%M"})
+  Text { text = format }
 end
 
 component Bad()

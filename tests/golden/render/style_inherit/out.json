@@ -24,11 +24,7 @@
           "w": 240.0,
           "h": 120.0
         },
-        "props": {
-          "align": "Start",
-          "padding": 0.0,
-          "spacing": 0.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Text",
@@ -40,8 +36,6 @@
               "h": 18.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "inherits all"
             },
             "children": [],
@@ -92,8 +86,6 @@
               "h": 17.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "overrides fg"
             },
             "children": [],
@@ -147,12 +139,7 @@
               "w": 158.0,
               "h": 26.0
             },
-            "props": {
-              "align": "Start",
-              "background": "#00000000",
-              "padding": 0.0,
-              "radius": 0.0
-            },
+            "props": {},
             "children": [
               {
                 "type": "Text",
@@ -164,8 +151,6 @@
                   "h": 18.0
                 },
                 "props": {
-                  "color": "#ffffffff",
-                  "size": 14.0,
                   "text": "grandchild inherits"
                 },
                 "children": [],

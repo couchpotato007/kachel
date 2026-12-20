@@ -29,23 +29,28 @@
           "h": 30.0
         },
         "props": {
-          "color": "#00ff00ff",
-          "size": 20.0,
           "text": "default"
         },
         "children": [],
         "bindings": {
-          "color": [
-            "prop Label.color"
-          ],
-          "size": [
+          "style": [
+            "prop Label.color",
             "prop Label.size"
           ],
           "text": [
             "prop Label.text"
           ]
         },
-        "style": [],
+        "style": [
+          {
+            "utility": "fg(#00ff00ff)",
+            "overridden": false
+          },
+          {
+            "utility": "text_xl",
+            "overridden": false
+          }
+        ],
         "computed": {
           "padding": [
             0.0,

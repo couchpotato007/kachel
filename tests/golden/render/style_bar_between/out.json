@@ -24,11 +24,7 @@
           "w": 400.0,
           "h": 32.0
         },
-        "props": {
-          "align": "Center",
-          "padding": 0.0,
-          "spacing": 0.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Row",
@@ -39,11 +35,7 @@
               "w": 59.0,
               "h": 26.0
             },
-            "props": {
-              "align": "Center",
-              "padding": 0.0,
-              "spacing": 0.0
-            },
+            "props": {},
             "children": [
               {
                 "type": "Button",
@@ -56,18 +48,29 @@
                 },
                 "props": {
                   "active": true,
-                  "active_background": "#38bdf8ff",
-                  "background": "#334155ff",
-                  "color": "#ffffffff",
                   "on_click": true,
-                  "padding": 4.0,
-                  "radius": 4.0,
-                  "size": 14.0,
                   "text": "1"
                 },
                 "children": [],
                 "bindings": {},
-                "style": [],
+                "style": [
+                  {
+                    "utility": "p(1)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "rounded_sm",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "bg(#38bdf8ff)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "fg(#ffffffff)",
+                    "overridden": false
+                  }
+                ],
                 "computed": {
                   "padding": [
                     4.0,
@@ -81,7 +84,7 @@
                     0.0,
                     0.0
                   ],
-                  "background": "#334155ff",
+                  "background": "#38bdf8ff",
                   "border": [
                     0.0,
                     0.0,
@@ -110,17 +113,28 @@
                 },
                 "props": {
                   "active": false,
-                  "active_background": "#5e81acff",
-                  "background": "#334155ff",
-                  "color": "#ffffffff",
-                  "padding": 4.0,
-                  "radius": 4.0,
-                  "size": 14.0,
                   "text": "2"
                 },
                 "children": [],
                 "bindings": {},
-                "style": [],
+                "style": [
+                  {
+                    "utility": "p(1)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "rounded_sm",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "bg(#334155ff)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "fg(#ffffffff)",
+                    "overridden": false
+                  }
+                ],
                 "computed": {
                   "padding": [
                     4.0,
@@ -163,17 +177,28 @@
                 },
                 "props": {
                   "active": false,
-                  "active_background": "#5e81acff",
-                  "background": "#334155ff",
-                  "color": "#ffffffff",
-                  "padding": 4.0,
-                  "radius": 4.0,
-                  "size": 14.0,
                   "text": "3"
                 },
                 "children": [],
                 "bindings": {},
-                "style": [],
+                "style": [
+                  {
+                    "utility": "p(1)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "rounded_sm",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "bg(#334155ff)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "fg(#ffffffff)",
+                    "overridden": false
+                  }
+                ],
                 "computed": {
                   "padding": [
                     4.0,
@@ -234,7 +259,7 @@
                 0.0,
                 0.0
               ],
-              "border_color": "#00000000",
+              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -257,8 +282,6 @@
               "h": 18.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "12:34"
             },
             "children": [],
@@ -341,7 +364,7 @@
             0.0,
             0.0
           ],
-          "border_color": "#00000000",
+          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,

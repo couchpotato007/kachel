@@ -24,11 +24,7 @@
           "w": 300.0,
           "h": 200.0
         },
-        "props": {
-          "align": "Start",
-          "padding": 0.0,
-          "spacing": 0.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Row",
@@ -39,11 +35,7 @@
               "w": 240.0,
               "h": 18.0
             },
-            "props": {
-              "align": "Center",
-              "padding": 0.0,
-              "spacing": 0.0
-            },
+            "props": {},
             "children": [
               {
                 "type": "Text",
@@ -55,8 +47,6 @@
                   "h": 18.0
                 },
                 "props": {
-                  "color": "#ffffffff",
-                  "size": 14.0,
                   "text": "left"
                 },
                 "children": [],
@@ -102,12 +92,7 @@
                   "w": 184.0,
                   "h": 16.0
                 },
-                "props": {
-                  "align": "Start",
-                  "background": "#00000000",
-                  "padding": 0.0,
-                  "radius": 0.0
-                },
+                "props": {},
                 "children": [],
                 "bindings": {},
                 "style": [
@@ -145,7 +130,7 @@
                     0.0,
                     0.0
                   ],
-                  "border_color": "#00000000",
+                  "border_color": "#ffffffff",
                   "radius": 0.0,
                   "text_size": 14.0,
                   "font_weight": 400,
@@ -169,8 +154,6 @@
                   "h": 18.0
                 },
                 "props": {
-                  "color": "#ffffffff",
-                  "size": 14.0,
                   "text": "right"
                 },
                 "children": [],
@@ -240,7 +223,7 @@
                 0.0,
                 0.0
               ],
-              "border_color": "#00000000",
+              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -263,11 +246,7 @@
               "w": 240.0,
               "h": 17.0
             },
-            "props": {
-              "align": "Center",
-              "padding": 0.0,
-              "spacing": 0.0
-            },
+            "props": {},
             "children": [
               {
                 "type": "Text",
@@ -279,8 +258,6 @@
                   "h": 17.0
                 },
                 "props": {
-                  "color": "#ffffffff",
-                  "size": 14.0,
                   "text": "left"
                 },
                 "children": [],
@@ -326,12 +303,7 @@
                   "w": 32.0,
                   "h": 16.0
                 },
-                "props": {
-                  "align": "Start",
-                  "background": "#00000000",
-                  "padding": 0.0,
-                  "radius": 0.0
-                },
+                "props": {},
                 "children": [],
                 "bindings": {},
                 "style": [
@@ -373,7 +345,7 @@
                     0.0,
                     0.0
                   ],
-                  "border_color": "#00000000",
+                  "border_color": "#ffffffff",
                   "radius": 0.0,
                   "text_size": 14.0,
                   "font_weight": 400,
@@ -398,8 +370,6 @@
                   "h": 17.0
                 },
                 "props": {
-                  "color": "#ffffffff",
-                  "size": 14.0,
                   "text": "right"
                 },
                 "children": [],
@@ -469,7 +439,7 @@
                 0.0,
                 0.0
               ],
-              "border_color": "#00000000",
+              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -516,7 +486,7 @@
             0.0,
             0.0
           ],
-          "border_color": "#00000000",
+          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,

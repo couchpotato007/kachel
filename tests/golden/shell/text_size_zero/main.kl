@@ -1,7 +1,8 @@
 import "kachel/shell"
+import "kachel/style" as s
 
 component Bar()
-  Text { text = "zero", size = 0px }
+  Text { text = "zero", style = [s.text_px(0px)] }
 end
 
 -- Text of size 0px is laid out and painted at 1px (ADR 0023).

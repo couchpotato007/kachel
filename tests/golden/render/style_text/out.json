@@ -24,11 +24,7 @@
           "w": 240.0,
           "h": 280.0
         },
-        "props": {
-          "align": "Start",
-          "padding": 0.0,
-          "spacing": 0.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Text",
@@ -40,8 +36,6 @@
               "h": 15.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "text_xs 12px"
             },
             "children": [],
@@ -95,8 +89,6 @@
               "h": 18.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "text_sm 14px"
             },
             "children": [],
@@ -150,8 +142,6 @@
               "h": 20.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "text_base 16px"
             },
             "children": [],
@@ -205,8 +195,6 @@
               "h": 22.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "text_lg 18px"
             },
             "children": [],
@@ -260,8 +248,6 @@
               "h": 25.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "text_xl 20px"
             },
             "children": [],
@@ -315,8 +301,6 @@
               "h": 30.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "text_2xl 24px"
             },
             "children": [],
@@ -370,8 +354,6 @@
               "h": 38.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "text_3xl 30px"
             },
             "children": [],
@@ -425,8 +407,6 @@
               "h": 11.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "text_px 9px"
             },
             "children": [],

@@ -24,11 +24,7 @@
           "w": 420.0,
           "h": 160.0
         },
-        "props": {
-          "align": "Start",
-          "padding": 0.0,
-          "spacing": 0.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Text",
@@ -40,8 +36,6 @@
               "h": 23.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "font_normal 400: Kachel 12:34"
             },
             "children": [],
@@ -96,8 +90,6 @@
               "h": 22.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "font_medium 500: Kachel 12:34"
             },
             "children": [],
@@ -152,8 +144,6 @@
               "h": 23.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "font_semibold 600: Kachel 12:34"
             },
             "children": [],
@@ -208,8 +198,6 @@
               "h": 22.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "font_bold 700: Kachel 12:34"
             },
             "children": [],
@@ -264,8 +252,6 @@
               "h": 23.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "font_weight(550): Kachel 12:34"
             },
             "children": [],
