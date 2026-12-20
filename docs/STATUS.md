@@ -69,11 +69,25 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
    - #54–#59 `kachel-rt` (ADR 0036, sections M3-04 to M3-09): one value layout for natives, services, signals, the UI
      tree, the inspector and the interpreter; the interpreter's `Value` is gone. The interpreter gets concrete types
      from a substitution per call frame. Idle RSS of the sample bar is 3 % above the pre-M3-04 value (carried to #73).
-   - #60 tail calls in both backends (ADR 0042); #61–#66 the JIT covers the whole M1 language (ADRs 0043–0048):
-     floats, strings, natives, plain RC, mono IR and `kachel dump --stage=mono`, closures, the instance cache,
-     tuples/records, enums/match, arrays/maps/for. `jit_unsupported.txt` has 27 cases left, all M2 except
-     `run/polymorphic_recursion_annotated` (pending user decision, see #74).
-   - Next: #69 (components on the JIT) on the critical path to #74; also #67, #68, #72; #76 and #77 are independent.
+   - #60 tail calls in both backends (ADR 0042); #61–#66 the JIT covers the whole M1 language (ADRs 0043–0048).
+   - #69 components, signals and `kachel render --backend` on the JIT (ADR 0049: `Evaluator` trait, `JitEvaluator`,
+     shared `kachel_ir::nodes`, one thread per runtime); #70 the rest of M2 on the JIT (ADR 0051: re, json, services
+     through shared `kachel_ir::services`, `kachel run` through a session, `--backend=both` on shells, the integration
+     tests on both backends; components are instantiated per use site). #81 (M3-28) polymorphic recursion runs in the
+     interpreter, called from the JIT (ADR 0050 amendment, user decision). #82 `annotate` on components (ADR 0052).
+   - `tests/golden/jit_unsupported.txt` and the LANGUAGE.md `JIT_SKIPPED` list are empty: every golden case runs on
+     both backends.
+   - Carried, open: idle VmRSS of the sample bar is 19.0–19.2 MB on the JIT against 15.0–15.2 MB on the interpreter,
+     and #59's goal (not above 14.4 MB) is missed too: both are on #73. Still refused on the JIT (`RefusalKind::
+     DynamicUse`): a polymorphically recursive function as a value or component, or passing functions/signals/
+     elements to one: #74 decides. Click handlers, hot reload and the instance cache in the CLI: #71.
+   - Next, one ticket at a time (one cargo process): #71 hot reload on the JIT, #67 Perceus, #68 random program
+     generator, #72 bench and C references, #73 optimise (memory), #76, #77, #78, then #74 completion (JIT default,
+     aarch64, language reference). At the end: review the branch (inline or a Haiku agent, not the `code-review`
+     skill), fix in one implementer, close #34, and remove the agent worktrees under `.claude/worktrees/` with their
+     `worktree-agent-*` branches (some are locked: `git worktree remove -f -f`).
+   - Tests started from a niri or Wayland session: every CLI test removes `NIRI_SOCKET` and `WAYLAND_DISPLAY`
+     (`tests/common::kachel()`), as the golden harness does.
    - Work orders and measurements outside the repo: `/home/dev/.cache/kachel-m3-notes/`.
 3. Small follow-ups from M2: runnable LANGUAGE.md examples for `std/proc`, `time.after` and `kachel/niri`
    (main-axis alignment and spacers moved into M4).

@@ -43,7 +43,7 @@ runs a `dyn Trait`: one compiled body, and the type behind a value described at 
 
 ## Implementation
 
-Status of M3-25 (#81): the first version below (81-C, 8d58c06) is superseded by the amendment; its state is described in
+Status of M3-28 (#81): the first version below (81-C, 8d58c06) is superseded by the amendment; its state is described in
 "Implementation of the amendment" at the end of this document.
 
 Done:
@@ -71,7 +71,7 @@ Done:
   `compile` refuses with the E0017 text of the depth refusal, so the E0017 fixtures keep their goldens; the test-only
   switch of point 5 is not needed until dynamic code compiles.
 
-Not done (what is left of M3-25, 81-C points 2 to 7 and 81-D):
+Not done (what is left of M3-28, 81-C points 2 to 7 and 81-D):
 - The JIT compiles such instances: hidden `TypeInfo` parameters (one per variable, in `type_args` order), one uniform word
   for each parameter or result whose type has a variable, and a call from concrete code that boxes its arguments. The
   `TypeInfo` of an expression type with variables is built at run time (`type_info_applied`) from the frame's infos.
@@ -100,9 +100,9 @@ through the whole JIT lowering. The user decided the smaller way, which keeps th
 5. Points 2–4 of the Decision (hidden `TypeInfo` parameters, uniform words in compiled code) are not built.
    `kachel_rt::uniform` stays for a later compiled scheme or is removed if unused (M3-24 decides).
 
-## Implementation of the amendment (M3-25, #81)
+## Implementation of the amendment (M3-28, #81)
 
-Done (the M3-25 commits after the amendment):
+Done (the M3-28 commits after the amendment):
 
 - **Mono.** `dynamic_functions` returns the dynamic set and the first growing call (`MonoProgram::polymorphic_recursion`).
   There is no instance of a dynamic function, and `Instance::dynamic` is gone. A call of one from monomorphic code is
