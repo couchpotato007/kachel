@@ -1,13 +1,37 @@
 //! The signal nodes of a program (SPEC 10.2, ADR 0036 "Signals and UI", ADR 0049): what a `state`, a `derived` value, a
-//! tracked read, a write and an untracked read do to the signals of a session. The interpreter and the JIT both call
-//! these functions, so the two backends cannot differ on them. Each backend supplies its own `Host`: the code that runs
-//! the thunks of the signals (the interpreter, or the JIT through its context), and the frames of a panic in them.
+//! tracked read, a write and an untracked read do to the signals of a session, and what an element, a region, the
+//! children of a branch and a binding are. The interpreter and the JIT both call these functions, so the two backends
+//! cannot differ on them. Each backend supplies its own `Host`: the code that runs the thunks of the signals (the
+//! interpreter, or the JIT through its context), and the frames of a panic in them.
 
-use crate::interp::{Panic, SessionState};
+use crate::interp::{ElementValue, Panic, Region, SessionState};
 use crate::signal::{self, EqFn, Host, NodeId, Signals};
-use crate::Owned;
+use crate::{Owned, Ty};
 use kachel_diag::Span;
+use kachel_rt as rt;
 use std::rc::Rc;
+
+/// The words of an element description: an opaque object of type `Element` (see `words::element_or_region`).
+pub fn element_words(element: ElementValue) -> Owned {
+    Owned::new(vec![rt::opaque_new(Box::new(element))], rt::type_info(&Ty::Element))
+}
+
+/// The words of a control-flow region: an opaque object of type `Element`, as an element description is.
+pub fn region_words(region: Region) -> Owned {
+    Owned::new(vec![rt::opaque_new(Box::new(region))], rt::type_info(&Ty::Element))
+}
+
+/// The children of an element or of a branch or item (`ExprKind::Children`): an array of `Element` values, in order.
+pub fn children_words(children: Vec<Owned>) -> Owned {
+    let info = rt::type_info(&Ty::Array(Box::new(Ty::Element)));
+    Owned::new(rt::build::array(info, children.into_iter().map(Owned::into_words).collect()), info)
+}
+
+/// A binding of the closure `thunk` (`ExprKind::Element`'s props and the selectors of regions): its value is the closure's,
+/// computed now as a computation of `owner` and recomputed when what it read changes. The caller logs it as made.
+pub fn binding(signals: &Signals<Owned, Panic>, host: &mut dyn Host<Owned, Panic>, owner: usize, thunk: Owned, span: Span) -> NodeId {
+    signals.binding(host, span, Some(value_eq()), move |_sig, cx| cx.run_thunk_in(owner, &thunk, span))
+}
 
 /// The equality that cuts off a memo or a binding whose new value equals the old one.
 pub fn value_eq() -> EqFn<Owned> {

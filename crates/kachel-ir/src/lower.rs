@@ -398,6 +398,29 @@ fn intrinsic_function(pkg: &CheckedPackage, intrinsic: &CheckedIntrinsic) -> Fun
     }
 }
 
+/// The type of the items of an iterable of type `t` (sema's `iter_elem`): the element of an array, an integer of a range,
+/// the pair of a map.
+fn item_ty(t: &Ty) -> Ty {
+    match t {
+        Ty::Array(item) => (**item).clone(),
+        Ty::Range => Ty::Int,
+        Ty::Map(k, v) => Ty::Tuple(vec![(**k).clone(), (**v).clone()]),
+        Ty::Alias { ty, .. } => item_ty(ty),
+        other => unreachable!("sema checks that `{other}` is iterable"),
+    }
+}
+
+/// The type of the value that a region's selector gives with its index: the second item of its pair (`branch_pair`).
+fn selector_value_ty(select: &Ty) -> Ty {
+    let Ty::Fn(_, ret) = select else {
+        unreachable!("a selector is a closure")
+    };
+    let Ty::Tuple(items) = &**ret else {
+        unreachable!("a selector gives the pair of its index and its value")
+    };
+    items[1].clone()
+}
+
 fn placeholder(file: &str) -> Function {
     Function {
         name: String::new(),
@@ -984,10 +1007,15 @@ impl<'a> Lowerer<'a> {
     /// A closure of `params` parameters whose body is lowered in a frame of its own (SPEC 10.2): a binding or a region
     /// reads the bindings it needs through the captures of a lambda, so it is built from the scope it is written in.
     fn closure(&mut self, params: usize, span: Span, body: impl FnOnce(&mut Self) -> Expr) -> Expr {
+        self.closure_of(vec![Ty::Unit; params], span, body)
+    }
+
+    /// A closure whose parameters have the types `param_tys` (the value of a branch, the item of a `for`), as `closure`.
+    fn closure_of(&mut self, param_tys: Vec<Ty>, span: Span, body: impl FnOnce(&mut Self) -> Expr) -> Expr {
         let func = self.functions.len();
         self.functions.push(placeholder(&self.path));
         self.ctxs.push(FrameCtx::default());
-        for _ in 0..params {
+        for _ in 0..param_tys.len() {
             self.new_slot();
         }
         let body = body(self);
@@ -1002,8 +1030,9 @@ impl<'a> Lowerer<'a> {
             // A signal is captured as its handle, a word of `Ty::Signal` (ADR 0036, "Signals and UI").
             capture_tys.push(if self.signal_ids.contains(id) { Ty::Signal } else { self.ty(*id) });
         }
-        // A closure is a function value (ADR 0036, G5): its type is a function type whose parameters are not shown.
-        let ty = Ty::Fn(vec![Ty::Unit; params], Box::new(body.ty.clone()));
+        // A closure is a function value (ADR 0036, G5): its type is the function type of its parameters and its body.
+        let params = param_tys.len();
+        let ty = Ty::Fn(param_tys, Box::new(body.ty.clone()));
         self.functions[func] = Function {
             name: "<closure>".to_string(),
             file: self.path.to_string(),
@@ -1037,25 +1066,26 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    /// The children of a list of entries, as one expression: the children of a branch, an item or an arm (SPEC 10.2).
+    /// The children of a list of entries, as one expression: the children of a branch, an item or an arm (SPEC 10.2). Its
+    /// value is the array of the children (`nodes::children_words`), so the closure that gives it returns that array.
     fn children_expr(&mut self, entries: &[ElementEntry], span: Span) -> Expr {
         let kids = entries.iter().map(|x| self.child(x)).collect();
         Expr {
-            ty: Ty::Unit,
+            ty: Ty::Array(Box::new(Ty::Element)),
             span,
             kind: ExprKind::Children(kids),
         }
     }
 
     /// `match` on the local in slot 0 (the item or value of a closure) with one pattern, whose body is `body`.
-    fn match_one(&self, pat: MatchPat, body: Expr, span: Span) -> Expr {
+    fn match_one(&self, pat: MatchPat, body: Expr, scrutinee_ty: Ty, span: Span) -> Expr {
         let scrutinee = Expr {
-            ty: Ty::Unit,
+            ty: scrutinee_ty,
             span,
             kind: ExprKind::Local(0),
         };
         Expr {
-            ty: Ty::Unit,
+            ty: body.ty.clone(),
             span,
             kind: ExprKind::Match {
                 scrutinee: Box::new(scrutinee),
@@ -1176,7 +1206,7 @@ impl<'a> Lowerer<'a> {
                     for (i, cond) in conds.into_iter().enumerate().rev() {
                         let then = lw.branch_pair(i, ExprKind::Unit, Ty::Unit, span);
                         acc = Expr {
-                            ty: Ty::Unit,
+                            ty: Ty::Tuple(vec![Ty::Int, Ty::Unit]),
                             span,
                             kind: ExprKind::If {
                                 cond: Box::new(cond),
@@ -1201,15 +1231,20 @@ impl<'a> Lowerer<'a> {
             ElementEntry::For { pattern, iter, key, body } => {
                 let iter_span = self.span(&iter.span);
                 let items = self.closure(0, iter_span, |lw| lw.expr(iter));
+                let Ty::Fn(_, iter_ty) = &items.ty else {
+                    unreachable!("a closure has a function type")
+                };
+                let item = item_ty(iter_ty);
                 let key_span = self.span(&key.span);
-                let key = self.closure(1, key_span, |lw| {
+                let key = self.closure_of(vec![item.clone()], key_span, |lw| {
                     let pat = lw.match_pat(pattern);
                     let value = lw.expr(key);
-                    lw.match_one(pat, value, key_span)
+                    lw.match_one(pat, value, item.clone(), key_span)
                 });
                 // A name is bound to the item's signal (parameter 0), so its readers follow the item (ADR 0028).
                 let in_place = matches!(pattern, Pattern::Bind { .. });
-                let body = self.closure(1, key_span, |lw| {
+                let param = if in_place { Ty::Signal } else { item.clone() };
+                let body = self.closure_of(vec![param], key_span, |lw| {
                     if let Pattern::Bind { id, .. } = pattern {
                         lw.ctxs.last_mut().expect("a frame is open").slots.insert(*id, 0);
                         lw.signal_ids.insert(*id);
@@ -1217,7 +1252,7 @@ impl<'a> Lowerer<'a> {
                     }
                     let pat = lw.match_pat(pattern);
                     let kids = lw.children_expr(body, key_span);
-                    lw.match_one(pat, kids, key_span)
+                    lw.match_one(pat, kids, item.clone(), key_span)
                 });
                 Child::Each {
                     items: Box::new(items),
@@ -1248,12 +1283,13 @@ impl<'a> Lowerer<'a> {
                         guard: None,
                         body: fallback,
                     });
+                    let pair = Ty::Tuple(vec![Ty::Int, value_ty.clone()]);
                     let test = Expr {
-                        ty: Ty::Unit,
+                        ty: pair.clone(),
                         span,
                         kind: ExprKind::Match {
                             scrutinee: Box::new(Expr {
-                                ty: Ty::Unit,
+                                ty: value_ty.clone(),
                                 span,
                                 kind: ExprKind::Local(slot),
                             }),
@@ -1261,7 +1297,7 @@ impl<'a> Lowerer<'a> {
                         },
                     };
                     Expr {
-                        ty: Ty::Unit,
+                        ty: pair,
                         span,
                         kind: ExprKind::Block {
                             stmts: vec![Stmt::Let { slot, value }],
@@ -1269,15 +1305,17 @@ impl<'a> Lowerer<'a> {
                         },
                     }
                 });
+                // Each branch takes the value that the selector gives with its index: the scrutinee.
+                let value_ty = selector_value_ty(&select.ty);
                 let mut bodies = Vec::with_capacity(n + 1);
                 for arm in arms {
-                    bodies.push(self.closure(1, span, |lw| {
+                    bodies.push(self.closure_of(vec![value_ty.clone()], span, |lw| {
                         let pat = lw.match_pat(&arm.pattern);
                         let kids = lw.children_expr(std::slice::from_ref(&arm.body), span);
-                        lw.match_one(pat, kids, span)
+                        lw.match_one(pat, kids, value_ty.clone(), span)
                     }));
                 }
-                bodies.push(self.closure(1, span, |lw| lw.children_expr(&[], span)));
+                bodies.push(self.closure_of(vec![value_ty.clone()], span, |lw| lw.children_expr(&[], span)));
                 Child::Select {
                     select: Box::new(select),
                     branches: bodies,

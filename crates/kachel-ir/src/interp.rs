@@ -50,7 +50,7 @@ pub struct Declared {
     pub ty: Option<String>,
 }
 
-use crate::nodes::{self, value_eq};
+use crate::nodes::{self, element_words, region_words};
 
 /// An element description: what it builds, its props (by label) and its children, in order.
 #[derive(Debug, Clone, PartialEq)]
@@ -216,16 +216,6 @@ pub(crate) fn literal_words_match(lit: &Literal, owned: &Owned) -> bool {
         Literal::Bool(b) => owned.words()[0] == u64::from(*b),
         Literal::Str(s) => words::text_of(owned) == Some(&**s),
     }
-}
-
-/// The words of an element description: an opaque object of type `Element` (see `words::element_or_region`).
-fn element_words(element: ElementValue) -> Owned {
-    Owned::new(vec![rt::opaque_new(Box::new(element))], rt::type_info(&Ty::Element))
-}
-
-/// The words of a control-flow region: an opaque object of type `Element`, as an element description is.
-fn region_words(region: Region) -> Owned {
-    Owned::new(vec![rt::opaque_new(Box::new(region))], rt::type_info(&Ty::Element))
 }
 
 /// The text of the words `owned` as `show` gives it (a string is written as it is).
@@ -922,11 +912,9 @@ impl<'a> Machine<'a> {
 
     /// Makes a binding of the closure `thunk`: its value is the closure's, and it is recomputed when what it read changes.
     fn binding(&mut self, thunk: Owned, span: Span) -> NodeId {
-        let sig = self.st.signals.clone();
+        let signals = self.st.signals();
         let owner = self.st.owner;
-        let id = sig.binding(self, span, Some(value_eq()), move |_sig, cx| {
-            cx.run_thunk_in(owner, &thunk, span)
-        });
+        let id = nodes::binding(&signals, self, owner, thunk, span);
         self.st.made.push((id, None));
         id
     }
@@ -948,8 +936,7 @@ impl<'a> Machine<'a> {
         };
         let mut out = Vec::with_capacity(list.len());
         self.children(list, locals, &mut out)?;
-        let info = rt::type_info(&Ty::Array(Box::new(Ty::Element)));
-        Ok(Owned::new(rt::build::array(info, out.into_iter().map(Owned::into_words).collect()), info))
+        Ok(nodes::children_words(out))
     }
 
     /// Evaluates `ExprKind::Signal`, called by `eval`: a tracked read of the signal in the slot.
