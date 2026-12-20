@@ -2,7 +2,7 @@
 //! `kachel-rt`. `decode` follows the schema the checker recorded for the call and builds the words of the result on the
 //! runtime layout; the interpreter converts them at the call. The error says where the text does not fit.
 
-use crate::rt_conv;
+use crate::words;
 use crate::{Component, JsonSchema, JsonShape, Program};
 use kachel_rt::build::{record, tuple, variant};
 use kachel_rt::{array_new, map_new, str_new, type_info, MapEntry, Owned, Part};
@@ -43,7 +43,7 @@ pub fn decode_props(program: &Program, component: &Component, text: &str) -> Res
     let Some(schema) = &component.schema else {
         return Err(format!("the props of `{}` cannot be decoded from JSON", component.name));
     };
-    rt_conv::install(program);
+    words::install(program);
     let json: Json = serde_json::from_str(text).map_err(invalid_json)?;
     let Json::Object(object) = &json else {
         return Err(mismatch("$", "object", &json));
@@ -74,7 +74,7 @@ pub fn decode_props(program: &Program, component: &Component, text: &str) -> Res
 /// The value of a JSON text decoded into the type `schema` describes (the std/json mapping, ADR 0020). `--state` uses it
 /// for the value of a `state`. The error says where the text does not fit.
 pub fn decode_value(program: &Program, schema: &JsonSchema, text: &str) -> Result<Owned, String> {
-    rt_conv::install(program);
+    words::install(program);
     let json: Json = serde_json::from_str(text).map_err(invalid_json)?;
     let decoder = Decoder::new(program, schema);
     decoder.value(&schema.root, &json, "$")

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use kachel_sema::{Builtin, Ty};
 
-use crate::rt_conv::{self, HOLE};
+use crate::words::{self, HOLE};
 
 /// The parameter types and the result type of a native, with its type variables as `Ty::Var`.
 pub(crate) struct Signature<'s> {
@@ -103,7 +103,7 @@ pub(crate) fn bind(pattern: &Ty, ty: &Ty, solution: &mut Solution, allow_holes: 
         (Ty::Alias { ty: p, .. }, t) => bind(p, t, solution, allow_holes),
         (p, Ty::Alias { ty: t, .. }) => bind(p, t, solution, allow_holes),
         (Ty::Var(v), t) => {
-            if *v != HOLE && !solution.contains_key(v) && (allow_holes || !rt_conv::has_hole(t)) {
+            if *v != HOLE && !solution.contains_key(v) && (allow_holes || !words::has_hole(t)) {
                 solution.insert(*v, t.clone());
             }
         }

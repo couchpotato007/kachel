@@ -2,11 +2,11 @@
 //! `Owned` values and the results are `Owned` values of the same type.
 
 use super::{arith_words, ArithError};
-use crate::{rt_conv, BinOp, Ty};
+use crate::{words, BinOp, Ty};
 use kachel_rt::{self as rt, Owned};
 
 fn int(n: i64) -> Owned {
-    rt_conv::owned_int(n)
+    words::owned_int(n)
 }
 
 fn float(x: f64) -> Owned {
@@ -76,7 +76,7 @@ fn duration_computes_like_an_int_in_milliseconds() {
 #[test]
 fn concatenation_gives_a_new_string() {
     let joined = arith_words(BinOp::Concat, &string("ab"), &string("c")).expect("strings do not fail");
-    assert_eq!(rt_conv::text_of(&joined), Some("abc"));
+    assert_eq!(words::text_of(&joined), Some("abc"));
 }
 
 #[test]

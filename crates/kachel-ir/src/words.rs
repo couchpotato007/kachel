@@ -1,5 +1,6 @@
-//! Helpers of the runtime words: function and built-in values, signal handles, the text of a string, and the element
-//! or region of an element word (ADR 0036, "Interpreter (M3-08)"). They are moved to `words.rs` in M3-09.
+//! Helpers of the runtime words (ADR 0036, "Interpreter (M3-08)" and M3-09): the enums installed for the runtime, the
+//! function, built-in and signal words, the text of a string, the element or region of an element word, and the
+//! records and ints the interpreter builds. A word holds no type: each helper takes the type from the `Owned` it reads.
 
 use std::rc::Rc;
 
