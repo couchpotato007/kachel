@@ -4,10 +4,11 @@
 //! with the actual output. A missing expected file means empty output (`stdout`, `stderr`) or exit
 //! code 0 (`exit`). With `UPDATE_GOLDEN=1` the expected files are rewritten instead.
 //!
-//! The differential pass (M3-01): a `run`, `test` or `render` case without a `steps` file and without a `--backend` flag
-//! runs a second time with `--backend=jit` after the subcommand, against the same expected files and artifacts. The cases
-//! the JIT does not pass yet are listed in `jit_unsupported.txt`: such a case must differ on the JIT, and an unlisted case
-//! must match. The JIT pass only compares; blessing never runs it, so it never writes its output.
+//! Every case runs on the default backend, the JIT (ADR 0059, point 1). The differential pass (M3-01) runs a `run`, `test`
+//! or `render` case without a `steps` file, an `env` file or a `--backend` flag a second time with `--backend=interp`, the
+//! oracle, against the same expected files. The expected `stderr` of such a run may hold W0011 (the JIT refused a construct
+//! and the run fell back to the interpreter, ADR 0059, point 2): the interpreter does not print it, so those lines are left
+//! out of the comparison. The interpreter pass only compares; blessing never runs it, so it never writes its output.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -142,7 +143,7 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     }
 }
 
-/// Runs a case. `backend` is a flag inserted right after the subcommand (the JIT pass passes `--backend=jit`).
+/// Runs a case. `backend` is a flag inserted right after the subcommand (the interpreter pass passes `--backend=interp`).
 fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
     let cmd = fs::read_to_string(dir.join("cmd"))
         .unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
@@ -215,21 +216,10 @@ fn write_expected(dir: &Path, actual: &Actual) {
     fs::write(dir.join("exit"), format!("{}\n", actual.exit)).expect("write exit");
 }
 
-/// The cases the JIT does not pass yet (`tests/golden/jit_unsupported.txt`): one case path relative to `tests/golden/`
-/// per line; `#` starts a comment.
-fn unsupported_list() -> Vec<String> {
-    let text = fs::read_to_string(Path::new(GOLDEN_ROOT).join("jit_unsupported.txt")).unwrap_or_default();
-    text.lines()
-        .map(|line| line.split('#').next().unwrap_or("").trim())
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-/// Whether a case takes part in the JIT pass: it runs `run`, `test` or `render`, it has no `steps` file, it names no backend
-/// itself (the cases that test the JIT's own diagnostics), and it has no `env` file (the cases that set the JIT's
+/// Whether a case takes part in the interpreter pass: it runs `run`, `test` or `render`, it has no `steps` file, it names no
+/// backend itself (the cases that test the JIT's own diagnostics), and it has no `env` file (the cases that set the JIT's
 /// test-only fault switch, which would make the JIT differ on purpose).
-fn has_jit_pass(dir: &Path) -> bool {
+fn has_interp_pass(dir: &Path) -> bool {
     let Ok(cmd) = fs::read_to_string(dir.join("cmd")) else {
         return false;
     };
@@ -248,11 +238,21 @@ fn artifact_differences(case: &Path, artifacts: &[(String, Option<Vec<u8>>)]) ->
         .collect()
 }
 
+/// The W0011 lines (text or JSON) of an expected stderr are the fallback of the JIT (ADR 0059), which the interpreter does not print.
+fn without_fallback_warnings(text: &str) -> String {
+    text.lines().filter(|line| !line.contains("W0011")).map(|line| format!("{line}\n")).collect()
+}
+
 /// The differences of a result from the expected stdout, stderr and exit code of a case (artifacts are not compared).
-fn differences(case: &Path, actual: &Actual) -> Vec<String> {
+/// `interp` compares with the expected stderr of the interpreter, which has no fallback warnings.
+fn differences(case: &Path, actual: &Actual, interp: bool) -> Vec<String> {
     let mut problems = Vec::new();
+    let mut expected_stderr = read_expected(case, "stderr", "");
+    if interp {
+        expected_stderr = without_fallback_warnings(&expected_stderr);
+    }
     compare(&mut problems, "stdout", &read_expected(case, "stdout", ""), &normalize(&actual.stdout));
-    compare(&mut problems, "stderr", &read_expected(case, "stderr", ""), &normalize(&actual.stderr));
+    compare(&mut problems, "stderr", &expected_stderr, &normalize(&actual.stderr));
     let expected_exit = read_expected(case, "exit", "0");
     if expected_exit.trim() != actual.exit {
         problems.push(format!("  exit: expected {}, got {}", expected_exit.trim(), actual.exit));
@@ -267,45 +267,36 @@ fn golden_cases() {
     assert!(!cases.is_empty(), "no golden cases found under {GOLDEN_ROOT}");
 
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
-    let unsupported = unsupported_list();
     let names: Vec<String> = cases
         .iter()
         .map(|case| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string())
         .collect();
     let mut failures = Vec::new();
-    for entry in &unsupported {
-        if !names.contains(entry) {
-            failures.push(format!("jit_unsupported.txt lists {entry}, which is not a golden case"));
-        }
-    }
 
     for (case, name) in cases.iter().zip(&names) {
         // The expected artifacts are read before the command, which overwrites them.
         let artifacts = read_artifacts(case);
         let actual = run_case(case, None);
         if update {
-            // Blessing takes only the interpreter's output; the JIT pass below never writes.
+            // Blessing takes the output of the default backend; the interpreter pass below never writes.
             write_expected(case, &actual);
         } else {
             let mut problems = artifact_differences(case, &artifacts);
-            problems.extend(differences(case, &actual));
+            problems.extend(differences(case, &actual, false));
             if !problems.is_empty() {
                 failures.push(format!("case {name}\n{}", problems.join("\n")));
             }
         }
 
-        // Blessing does not run the JIT pass: its command would overwrite the artifacts that were just blessed.
-        if !update && has_jit_pass(case) {
-            let jit = run_case(case, Some("--backend=jit"));
-            // The artifacts the interpreter pass read are the expected ones: the JIT must write the same bytes.
+        // Blessing does not run the interpreter pass: its command would overwrite the artifacts that were just blessed.
+        if !update && has_interp_pass(case) {
+            let interp = run_case(case, Some("--backend=interp"));
+            // The artifacts the default run read are the expected ones: the interpreter must write the same bytes.
             let mut problems = artifact_differences(case, &artifacts);
-            problems.extend(differences(case, &jit));
-            let listed = unsupported.contains(name);
-            if listed && problems.is_empty() {
-                failures.push(format!("case {name} matches on the JIT: remove {name} from jit_unsupported.txt"));
-            } else if !listed && !problems.is_empty() {
+            problems.extend(differences(case, &interp, true));
+            if !problems.is_empty() {
                 failures.push(format!(
-                    "case {name} differs on the JIT (add it to jit_unsupported.txt only if the JIT lacks the construct):\n{}",
+                    "case {name} differs on the interpreter (the oracle; the JIT output is the expected one):\n{}",
                     problems.join("\n")
                 ));
             }

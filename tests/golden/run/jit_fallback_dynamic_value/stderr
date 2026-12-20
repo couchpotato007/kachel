@@ -1,0 +1,1 @@
+main.kl:6:11: warning[W0011]: the JIT does not compile a dynamic function (a polymorphic recursion, ADR 0050) used as a value, a component or a root: `wrap` yet; this run uses the interpreter

@@ -1,0 +1,1 @@
+main.kl:2:17: warning[W0011]: the JIT does not compile a polymorphic local that a lambda captures (its copies per use are not captured yet) yet; this run uses the interpreter

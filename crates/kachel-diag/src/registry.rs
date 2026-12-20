@@ -321,9 +321,9 @@ Corrected: render the bars offscreen, or run in a Wayland session.
 E0017: not yet supported by the JIT
 
 `kachel run --backend=jit`, `kachel test --backend=jit` and `kachel render --backend=jit` compile the program before they run
-it. A construct the JIT does not compile yet stops the run before any output, with this error at the construct. The error is temporary: the JIT
-gets the whole language in M3 (ticket M3-24), and then the JIT is the default backend and this error goes away.
-Until then `--backend=interp` (the default) runs the program with the interpreter, which supports every construct.
+it. A construct the JIT does not compile yet stops the run before any output, with this error at the construct. A run without
+`--backend` does not stop: the JIT is the default backend, and a run that it refuses goes on with the interpreter and the
+warning W0011 (ADR 0059). `--backend=interp` runs the program with the interpreter, which supports every construct.
 
 Wrong: a string literal under the JIT, which does not compile strings yet.
 
@@ -2328,6 +2328,29 @@ Wrong: the bar names a monitor that the fake niri file does not list.
 Corrected: name an output of `niri.outputs`, or let `shell.each_output` choose them.
 
     shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+",
+    },
+    CodeInfo {
+        code: "W0011",
+        title: "the JIT does not compile a construct; the run uses the interpreter",
+        explain: "\
+W0011: the JIT does not compile a construct; the run uses the interpreter
+
+The JIT is the default backend (ADR 0059). A run without a `--backend` flag (`kachel run`, `kachel test`, `kachel render`,
+and a shell run with `--headless`) that the JIT refuses, because the program has a construct it does not compile yet
+(the E0017 that `--backend=jit` shows), goes on with the interpreter, which supports every construct. The warning names the
+construct and its location, and the output of the run is the interpreter's. The exit code is not changed. A shell that is
+reloaded goes back to the JIT once the reloaded program no longer has the construct. With `--backend=jit` the refusal stays
+E0017, and `--backend=both` refuses too.
+
+Wrong: a let-polymorphic lambda that another lambda captures, which the JIT does not compile yet.
+
+    let pair_id = fn(x) x end
+    let twice = fn() pair_id(1) end
+    print(twice())
+
+Corrected: nothing is wrong with the program, and the run is the same on both backends. To see the refusal as an error,
+run it with the JIT alone: `kachel run --backend=jit main.kl`.
 ",
     },
     CodeInfo {

@@ -141,7 +141,7 @@ fn check(args: &[String]) -> ExitCode {
 /// surfaces of the shell offscreen (ADR 0030); `--snapshot DIR` writes them when the run ends.
 fn run_command(args: &[String]) -> ExitCode {
     let mut json = false;
-    let mut backend = Backend::Interp;
+    let mut backend = None;
     let mut headless = false;
     let mut snapshot = None;
     let mut inspect_socket = None;
@@ -153,9 +153,9 @@ fn run_command(args: &[String]) -> ExitCode {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" => json = true,
-            "--backend=interp" => backend = Backend::Interp,
-            "--backend=jit" => backend = Backend::Jit,
-            "--backend=both" => backend = Backend::Both,
+            "--backend=interp" => backend = Some(Backend::Interp),
+            "--backend=jit" => backend = Some(Backend::Jit),
+            "--backend=both" => backend = Some(Backend::Both),
             "--headless" => headless = true,
             "--no-reload" => reload = false,
             "--snapshot" => match rest.next() {
@@ -182,6 +182,7 @@ fn run_command(args: &[String]) -> ExitCode {
         return usage_error();
     };
     let path = *path;
+    let (backend, fallback) = default_backend(backend);
     // `both` runs each backend's session with no inspector and no fake log of its own: both would write the same socket
     // or file (ADR 0040, M3-20 70-C).
     if backend == Backend::Both && (inspect_socket.is_some() || fake_log.is_some()) {
@@ -218,6 +219,7 @@ fn run_command(args: &[String]) -> ExitCode {
     // The snapshot directory is kept for `both`, which writes its files only when the two backends agree.
     let snapshot_dir = snapshot.clone();
     let run = ShellRun {
+        fallback,
         fake_args,
         fake_log,
         headless,
@@ -339,13 +341,48 @@ fn run_command(args: &[String]) -> ExitCode {
     }
 }
 
-/// The execution backend of `kachel run` and `kachel test` (ADR 0035): the interpreter, the default until M3-24, the JIT,
-/// or both, compared (ADR 0040).
+/// The execution backend (ADR 0035): the interpreter (the oracle, not documented for users), the JIT, or both, compared
+/// (ADR 0040).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Backend {
     Interp,
     Jit,
     Both,
+}
+
+/// The backend of a command and whether it may fall back to the interpreter: with no `--backend` flag the JIT runs, and a
+/// construct it refuses runs on the interpreter with the warning W0011 (ADR 0059, point 2). A flag keeps E0017.
+fn default_backend(flag: Option<Backend>) -> (Backend, bool) {
+    match flag {
+        Some(backend) => (backend, false),
+        None => (Backend::Jit, true),
+    }
+}
+
+/// The warning W0011 of a run that falls back to the interpreter (ADR 0059, point 2): the construct the JIT refused, at its
+/// location. It goes to stderr, as text or as a JSON line with `--json`, so that the stdout of the program stays as it is.
+fn fallback_warning(error: kachel_jit::JitError, json: bool) {
+    let kachel_jit::JitError::Unsupported { what, file, span } = error else {
+        unreachable!("only an unsupported construct falls back")
+    };
+    let report = Report {
+        diagnostics: vec![Diagnostic {
+            code: "W0011".into(),
+            severity: Severity::Warning,
+            message: format!("the JIT does not compile {what} yet; this run uses the interpreter"),
+            file,
+            span,
+            labels: vec![],
+            notes: vec![],
+            fixes: vec![],
+        }],
+        files_checked: 0,
+    };
+    if json {
+        eprintln!("{}", report_to_json(&report));
+    } else {
+        eprint!("{}", report_to_text(&report));
+    }
 }
 
 /// The diagnostic E0017 for a construct the JIT does not compile yet (the location is the construct).
@@ -574,6 +611,7 @@ fn run_shell_both(path: &str, fake_args: &[String], json: bool) -> RunEnd {
 /// error such as E0017) is `Err` with that outcome, which is reported as it is.
 fn shell_side(path: &str, fake_args: &[String], json: bool, backend: Backend) -> Result<Side, RunEnd> {
     let run = ShellRun {
+        fallback: false,
         fake_args: fake_args.to_vec(),
         fake_log: None,
         headless: true,
@@ -692,6 +730,8 @@ struct ShellRun {
     project: String,
     /// Whether the project is watched and reloaded when it changes (`--no-reload` turns it off).
     reload: bool,
+    /// Whether a generation that the JIT refuses runs on the interpreter with W0011 (no `--backend` was given, ADR 0059).
+    fallback: bool,
 }
 
 /// Where a headless run keeps its snapshot (ADR 0030): in a directory, or in memory, which `both` compares before it writes
@@ -837,28 +877,39 @@ fn run_generation<B: SurfaceBackend>(
 ) -> Generation<B> {
     // The code of the session runs on the engine of `--backend` (ADR 0049): the JIT compiles `main` and the components,
     // which are the entries of the session (its event handlers are closures of these functions).
+    // A generation the JIT refuses runs on the interpreter when the run may fall back (ADR 0059, point 2). The next generation
+    // decides again, so a reload that removes the construct goes back to the JIT.
     let mut compiled_count = None;
-    let runtime = match engine {
+    let compiled = match engine {
         Backend::Jit => {
             let entries: Vec<FnId> = std::iter::once(main).chain(component_entries(program)).collect();
             let mono = kachel_ir::monomorphize(program, &entries);
-            let compiled = match kachel_jit::Compiled::compile_session_with(&mono, cache) {
-                Ok(compiled) => compiled,
+            match kachel_jit::Compiled::compile_session_with(&mono, cache) {
+                Ok(compiled) => Some(compiled),
+                Err(unsupported) if run.fallback => {
+                    fallback_warning(unsupported, run.json);
+                    None
+                }
                 Err(unsupported) => return Generation::Done(RunEnd::Driver(Box::new(jit_unsupported(unsupported)))),
-            };
+            }
+        }
+        Backend::Interp | Backend::Both => None,
+    };
+    let runtime = match compiled {
+        Some(compiled) => {
             compiled_count = Some(compiled.compiled_instances());
             Runtime::with_evaluator(program, fakes.clock, fakes.niri, move |state| {
                 Box::new(kachel_jit::JitEvaluator::new(compiled, program, out, state))
             })
         }
-        Backend::Interp | Backend::Both => Runtime::with_niri(program, out, fakes.clock, fakes.niri),
+        None => Runtime::with_niri(program, out, fakes.clock, fakes.niri),
     };
     let mut runtime = match runtime {
         Ok(runtime) => runtime,
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     let mut shell = Shell::new(&mut runtime, program, backend);
-    if engine == Backend::Jit {
+    if compiled_count.is_some() {
         // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this thread.
         shell.after_main_starts(kachel_ir::release_startup_memory);
     }
@@ -1044,7 +1095,7 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
 /// (ADR 0040). The render runs on one thread, whose stack depends on the backend (`render_stack`).
 fn render_command(args: &[String]) -> ExitCode {
     let mut json = false;
-    let mut backend = Backend::Interp;
+    let mut backend = None;
     let mut paths = Vec::new();
     let mut component = None;
     let mut props = "{}".to_string();
@@ -1061,9 +1112,9 @@ fn render_command(args: &[String]) -> ExitCode {
         let mut value = || rest.next().cloned();
         match arg.as_str() {
             "--json" => json = true,
-            "--backend=interp" => backend = Backend::Interp,
-            "--backend=jit" => backend = Backend::Jit,
-            "--backend=both" => backend = Backend::Both,
+            "--backend=interp" => backend = Some(Backend::Interp),
+            "--backend=jit" => backend = Some(Backend::Jit),
+            "--backend=both" => backend = Some(Backend::Both),
             "--component" => match value() {
                 Some(name) => component = Some(name),
                 None => return usage_error(),
@@ -1117,6 +1168,7 @@ fn render_command(args: &[String]) -> ExitCode {
         diagnostics: Vec::new(),
         files_checked: 0,
     };
+    let (backend, fallback) = default_backend(backend);
     let mut analysis = match analyse(&[path.as_str()], &mut report) {
         Ok(analysis) => analysis,
         Err(code) => return code,
@@ -1143,7 +1195,7 @@ fn render_command(args: &[String]) -> ExitCode {
         advance,
         run: advance_run,
     };
-    on_stack(render_stack(backend), move || render_run(analysis, request, backend, json, report))
+    on_stack(render_stack(backend), move || render_run(analysis, request, backend, fallback, json, report))
 }
 
 /// Runs `f` on a thread with a stack of `size` bytes and returns its result. A panic of the thread (a bug) is passed on.
@@ -1223,42 +1275,32 @@ fn component_of<'p>(analysis: &Analysis, program: &'p Program, request: &RenderR
 /// Renders on the thread of the program (`on_stack`), with the backends `backend` asks for. The errors of the driver come
 /// first, then a construct the JIT refuses (E0017): nothing runs before both are clear. `both` runs the interpreter and the
 /// JIT and compares what each showed (E0018, ADR 0040); the interpreter's output is shown when they agree.
-fn render_run(analysis: Analysis, request: RenderRequest, backend: Backend, json: bool, mut report: Report) -> ExitCode {
+fn render_run(analysis: Analysis, request: RenderRequest, backend: Backend, fallback: bool, json: bool, mut report: Report) -> ExitCode {
     let program = lower(&analysis);
     if let Err(diagnostic) = prepare(&analysis, &program, &request) {
         report.diagnostics.push(*diagnostic);
         print_report(&report, json);
         return ExitCode::from(1);
     }
-    let mut compiled = None;
-    let mut instance = None;
-    if backend != Backend::Interp {
-        let mono = kachel_ir::monomorphize(&program, &component_entries(&program));
-        // The JIT calls the component by its instance (70-D). A generic component has none until a use site makes one.
-        let root = component_of(&analysis, &program, &request).unwrap_or_else(|_| unreachable!("prepare checked the component"));
-        match mono.entry(root.function) {
-            Some(found) => instance = Some(found),
-            None => {
-                let what = format!("a render of the generic component `{}`, which has no use site", root.name);
-                let span = kachel_diag::span_of("", 0..0);
-                let error = kachel_jit::JitError::Unsupported { what, file: request.path.clone(), span };
-                report.diagnostics.push(jit_unsupported(error));
-                print_report(&report, json);
-                return ExitCode::from(1);
+    // The JIT's code of the render. A construct it refuses is E0017, or on the default backend the warning W0011 and the
+    // render goes on the interpreter (ADR 0059, point 2).
+    let (compiled, instance) = match backend {
+        Backend::Interp => (None, None),
+        Backend::Jit | Backend::Both => match compile_render(&analysis, &program, &request) {
+            Ok((code, instance)) => (Some(code), Some(instance)),
+            Err(unsupported) if fallback => {
+                fallback_warning(unsupported, json);
+                (None, None)
             }
-        }
-        match kachel_jit::Compiled::compile_session(&mono) {
-            Ok(code) => compiled = Some(code),
             Err(unsupported) => {
                 report.diagnostics.push(jit_unsupported(unsupported));
                 print_report(&report, json);
                 return ExitCode::from(1);
             }
-        }
-    }
+        },
+    };
     match backend {
-        Backend::Interp => finish(attempt(&analysis, &program, &request, None, None), &request, json, report),
-        Backend::Jit => finish(attempt(&analysis, &program, &request, compiled, instance), &request, json, report),
+        Backend::Interp | Backend::Jit => finish(attempt(&analysis, &program, &request, compiled, instance), &request, json, report),
         Backend::Both => {
             let interp = attempt(&analysis, &program, &request, None, None);
             let jit = attempt(&analysis, &program, &request, compiled, instance);
@@ -1280,6 +1322,24 @@ fn render_run(analysis: Analysis, request: RenderRequest, backend: Backend, json
             }
         }
     }
+}
+
+/// The JIT's code of a render (ADR 0049): the compiled session and the instance of the component, or the construct the JIT
+/// refuses. The component is called by its instance (70-D); a generic component has none until a use site makes one.
+fn compile_render(
+    analysis: &Analysis,
+    program: &Program,
+    request: &RenderRequest,
+) -> Result<(kachel_jit::Compiled, usize), kachel_jit::JitError> {
+    let mono = kachel_ir::monomorphize(program, &component_entries(program));
+    let root = component_of(analysis, program, request).unwrap_or_else(|_| unreachable!("prepare checked the component"));
+    let instance = mono.entry(root.function).ok_or_else(|| {
+        let what = format!("a render of the generic component `{}`, which has no use site", root.name);
+        let span = kachel_diag::span_of("", 0..0);
+        kachel_jit::JitError::Unsupported { what, file: request.path.clone(), span }
+    })?;
+    let code = kachel_jit::Compiled::compile_session(&mono)?;
+    Ok((code, instance))
 }
 
 /// What a render gave: driver diagnostics (a `--state` that cannot be set), a panic of the program's initialisation, or the
@@ -1561,16 +1621,16 @@ struct TestRun {
 /// in a fresh run with its output captured. It exits 1 when a test panics.
 fn test_command(args: &[String]) -> ExitCode {
     let mut json = false;
-    let mut backend = Backend::Interp;
+    let mut backend = None;
     let mut filter = String::new();
     let mut paths = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" => json = true,
-            "--backend=interp" => backend = Backend::Interp,
-            "--backend=jit" => backend = Backend::Jit,
-            "--backend=both" => backend = Backend::Both,
+            "--backend=interp" => backend = Some(Backend::Interp),
+            "--backend=jit" => backend = Some(Backend::Jit),
+            "--backend=both" => backend = Some(Backend::Both),
             "--filter" => match rest.next() {
                 Some(text) => filter = text.clone(),
                 None => return usage_error(),
@@ -1589,6 +1649,7 @@ fn test_command(args: &[String]) -> ExitCode {
         diagnostics: Vec::new(),
         files_checked: 0,
     };
+    let (backend, fallback) = default_backend(backend);
     let mut analysis = match analyse(&[path], &mut report) {
         Ok(analysis) => analysis,
         Err(code) => return code,
@@ -1600,7 +1661,7 @@ fn test_command(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    match on_big_stack(move || run_tests(&analysis, &filter, backend)) {
+    match on_big_stack(move || run_tests(&analysis, &filter, backend, fallback, json)) {
         Ok(TestsOutcome::Runs(runs)) => print_test_runs(&runs, json),
         Ok(TestsOutcome::Differ(mismatch)) => {
             print_mismatch(&mismatch, report.files_checked, json);
@@ -1621,9 +1682,10 @@ enum TestsOutcome {
 }
 
 /// Runs the tests of the program whose names contain `filter`. Lowering and running happen on the big stack. With the
-/// JIT the selected tests are compiled first: an unsupported construct is E0017 before any test runs. With `both` the
-/// tests run on the interpreter and on the JIT, and their results are compared test by test (ADR 0040).
-fn run_tests(analysis: &Analysis, filter: &str, backend: Backend) -> Result<TestsOutcome, Box<Diagnostic>> {
+/// JIT the selected tests are compiled first: an unsupported construct is E0017 before any test runs, or with `fallback`
+/// (no `--backend` flag, ADR 0059) the warning W0011 and the tests run on the interpreter. With `both` the tests run on the
+/// interpreter and on the JIT, and their results are compared test by test (ADR 0040).
+fn run_tests(analysis: &Analysis, filter: &str, backend: Backend, fallback: bool, json: bool) -> Result<TestsOutcome, Box<Diagnostic>> {
     let program = lower(analysis);
     let selected: Vec<&kachel_ir::Test> = program.tests.iter().filter(|t| t.name.contains(filter)).collect();
     let compiled = if backend == Backend::Interp {
@@ -1633,10 +1695,15 @@ fn run_tests(analysis: &Analysis, filter: &str, backend: Backend) -> Result<Test
         let mono = kachel_ir::monomorphize(&program, &entries);
         match kachel_jit::Compiled::compile(&mono) {
             Ok(compiled) => Some(compiled),
+            Err(unsupported) if fallback => {
+                fallback_warning(unsupported, json);
+                None
+            }
             Err(unsupported) => return Err(Box::new(jit_unsupported(unsupported))),
         }
     };
-    let interp_runs = (backend != Backend::Jit).then(|| run_each(&program, &selected, None));
+    // Without compiled code the tests run on the interpreter, also when the JIT was the default and fell back.
+    let interp_runs = (backend != Backend::Jit || compiled.is_none()).then(|| run_each(&program, &selected, None));
     let jit_runs = compiled.as_ref().map(|compiled| run_each(&program, &selected, Some(compiled)));
     match (interp_runs, jit_runs) {
         (Some(interp), Some(jit)) => Ok(compare_tests(interp, jit)),

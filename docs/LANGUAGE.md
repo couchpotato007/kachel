@@ -2,8 +2,8 @@
 Code blocks in this file are checked by crates/kachel-cli/tests/language_md.rs.
 - A fenced block with the info string `kachel check` must check with no diagnostics.
 - A fenced block with the info string `kachel error=CODE,CODE` must produce exactly these diagnostic codes.
-- A fenced block with the info string `kachel run` is run on the interpreter and on the JIT (ADR 0048) and must exit 0
-  with the same output both times. It must be followed directly by a fenced block with the info string `output`, which
+- A fenced block with the info string `kachel run` is run on the JIT, the default backend, and on the interpreter (ADR 0048,
+  ADR 0059) and must exit 0 with the same output both times. It must be followed directly by a fenced block with the info string `output`, which
   holds the exact expected stdout.
 - A `kachel` block with any other mode fails the check. Other info strings (sh, text, json, output) are not checked.
 -->
@@ -731,9 +731,6 @@ end
 
 `assert(cond)` panics with `E0504` (`assertion failed: cond`) when `cond` is false; `panic(msg)` panics with `E0505`.
 A panic stops `kachel run` with exit code 101; `--json` prints one line of JSON with code, message, location and stack.
-**Tail calls.** A call in tail position does not grow the stack: a function's body, a block's tail, an `if` branch, a
-`match` arm, a `return` operand or `x |> f(...)` there. Calls in loops, operands, arguments, conditions and `try` are not.
-A tail call replaces its caller's frame, which is then not in a trace. Other calls are limited to 20 000 frames (`E0506`).
 
 ```kachel check
 fn down(n: int): int
@@ -909,7 +906,7 @@ Every element also takes `width` and `height: Length` (else the size comes from 
 `align` is the cross axis; `Align` is the prelude enum `Start | Center | End`. There is no main-axis alignment: a Row
 puts its children one after another. A component that panics while built shows an `Error` node (ADR 0023).
 
-`kachel render PATH --component NAME [--backend=interp|jit|both] [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]` draws one
+`kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]` draws one
 component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in the
 std/json mapping; omitted props take their defaults.
 
@@ -1032,9 +1029,9 @@ A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first s
 - A component keeps its `state` by value if its path (`Bar/Counter`, `[key]` for a `for` item), name and type are
   unchanged: the printed type and every enum the type reaches (its name, its variants and their payload types) must
   match, so an enum that gains or renames a variant resets the states that hold it. Records, arrays, maps and regexes
-  are kept. A state whose type reaches an element or a signal starts over. A closure in state is kept on the JIT
-  (`--backend=jit`): its code stays loaded while the state holds it, so the closure of the old generation keeps running
-  until the state is replaced, even when its function was edited. The interpreter starts such a state over. Errors keep
+  are kept. A state whose type reaches an element or a signal starts over. A closure in state is kept on the JIT:
+  its code stays loaded while the state holds it, so the closure of the old generation keeps running until the state is
+  replaced, even when its function was edited. On the interpreter (see Limits) such a state starts over. Errors keep
   the running version and go to stderr.
 - The JIT keeps its compiled code across reloads: a reload compiles only the functions whose keys are new or changed
   (`reload.status` `"compiled"`).
@@ -1043,6 +1040,28 @@ A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first s
   time of the last reload, from the debounce to the start of the new `main`; `compiled`: the instances the last reload
   compiled on the JIT, `null` on the interpreter and before the first reload); both are `null` before the first reload.
   `--no-reload` turns the reload off.
+
+## Inspecting code (`kachel dump`)
+
+`kachel dump PATH --stage=mono|low|clif [--function NAME] [--json]` prints the program after one stage (ADR 0041, ADR 0054):
+`mono` the instances of each function with their types, `low` the reference counting plan of each instance (`owned` or
+`borrowed` parameters, `dup`, `move`, `borrow`, `drop`, `drop_reuse`, `reuse`, `tail call`), `clif` the Cranelift IR the JIT
+makes of it. `--function NAME` shows one function. A construct the JIT refuses is E0017 at `low` and `clif`.
+
+## Calls, the stack limit and limits
+
+**Tail calls** do not grow the stack, on either backend, also when the callee is a function value (`f(x)` for a parameter
+`f`). A call in tail position is the body of a function, the tail of a block, an `if` branch, a `match` arm, a `return`
+operand or `x |> f(...)` there. Calls in loops, operands, arguments, conditions and `try` are not. A tail call replaces its
+caller's frame, which is then not in a trace.
+
+**The stack limit.** Other calls nest up to 20 000 frames; a deeper call panics with `E0506` (`stack overflow (depth 20000)`),
+exit code 101, and the trace shows the first and the last frames.
+
+**Limits.** The JIT compiles the language except two constructs. A run without `--backend` takes a program with one of them
+on the interpreter, which prints the same output, and says so with the warning `W0011` on stderr at the construct: a dynamic
+function (a function with polymorphic recursion) used as a value, a component or a root; and a let-polymorphic local function
+that a lambda captures. A shell reloaded without the construct goes back to the JIT.
 
 ## Queries (`kachel query`)
 
@@ -1059,8 +1078,8 @@ that is not valid UTF-8 or cannot be read is `E0005`.
 
 ## Benchmarks (`kachel bench`)
 
-`kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH` measures each benchmark program at PATH
-(ADR 0056): PATH is a program, or a directory of programs whose subdirectories each have a `main`. It reports the compile
-time of each backend and the min and median of `--runs` runs (default 5). `--compile-only` measures the compile alone, which is
+`kachel bench [--json] [--runs n] [--compile-only] PATH` measures each benchmark program at PATH on the JIT (ADR 0056, ADR 0059):
+PATH is a program, or a directory of programs whose subdirectories each have a `main`. It reports the compile time and the
+min and median of `--runs` runs (default 5). `--compile-only` measures the compile alone, which is
 the way to time a program with a shell. No program at PATH is `E0021`. The repo keeps the benchmarks in `bench/`, each with
 a C reference `ref.c`.
