@@ -371,6 +371,16 @@ pub(crate) fn literal_words_match(lit: &Value, owned: &Owned) -> bool {
     }
 }
 
+/// The words of an element description: an opaque object of type `Element` (see `rt_conv::element_or_region`).
+fn element_words(element: ElementValue) -> Owned {
+    Owned::new(vec![rt::opaque_new(Box::new(element))], rt::type_info(&Ty::Element))
+}
+
+/// The words of a control-flow region: an opaque object of type `Element`, as an element description is.
+fn region_words(region: Region) -> Owned {
+    Owned::new(vec![rt::opaque_new(Box::new(region))], rt::type_info(&Ty::Element))
+}
+
 /// The interpreter's value of `v` in the frame `frame`, whose expression type is `ty` (see `Machine::legacy`).
 pub(crate) fn legacy_in(program: &Program, frame: &CallFrame, v: Value, ty: &Ty) -> Value {
     match v {
@@ -1059,8 +1069,7 @@ impl<'a> Machine<'a> {
         }
         let mut kids = Vec::with_capacity(children.len());
         self.children(children, locals, &mut kids)?;
-        let kids = kids.iter().map(|kid| self.owned(kid)).collect();
-        Ok(Value::Element(Rc::new(ElementValue {
+        Ok(Value::Rt(element_words(ElementValue {
             kind: *kind,
             props: values,
             children: kids,
@@ -1096,7 +1105,8 @@ impl<'a> Machine<'a> {
         };
         let mut out = Vec::with_capacity(list.len());
         self.children(list, locals, &mut out)?;
-        Ok(Value::Array(Rc::new(out)))
+        let info = rt::type_info(&Ty::Array(Box::new(Ty::Element)));
+        Ok(Value::Rt(Owned::new(rt::build::array(info, out.into_iter().map(Owned::into_words).collect()), info)))
     }
 
     /// Evaluates `ExprKind::Signal`, called by `eval`: a tracked read of the signal in the slot.
@@ -1152,10 +1162,10 @@ impl<'a> Machine<'a> {
 
     /// Evaluates the children of an element in order, appending the elements and regions they give to `out`. A region is
     /// a binding and the closures of its branches or items; the UI builds them (SPEC 10.2).
-    fn children(&mut self, children: &[Child], locals: &mut Vec<Value>, out: &mut Vec<Value>) -> Result<(), Flow> {
+    fn children(&mut self, children: &[Child], locals: &mut Vec<Value>, out: &mut Vec<Owned>) -> Result<(), Flow> {
         for child in children {
             let value = match child {
-                Child::One(x) => self.eval_value(x, locals)?,
+                Child::One(x) => self.eval_owned(x, locals)?,
                 Child::Select { select, branches } => {
                     let thunk = self.eval_owned(select, locals)?;
                     let select_id = self.binding(thunk, select.span);
@@ -1163,11 +1173,11 @@ impl<'a> Machine<'a> {
                     for b in branches {
                         closures.push(self.eval_owned(b, locals)?);
                     }
-                    Value::Region(Rc::new(Region::Select {
+                    region_words(Region::Select {
                         select: select_id,
                         branches: closures,
                         span: select.span,
-                    }))
+                    })
                 }
                 Child::Each {
                     items,
@@ -1180,14 +1190,14 @@ impl<'a> Machine<'a> {
                     let items_id = self.binding(thunk, items.span);
                     let key = self.eval_owned(key, locals)?;
                     let body = self.eval_owned(body, locals)?;
-                    Value::Region(Rc::new(Region::Each {
+                    region_words(Region::Each {
                         items: items_id,
                         key,
                         body,
                         key_span: *key_span,
                         span: items.span,
                         in_place: *in_place,
-                    }))
+                    })
                 }
             };
             out.push(value);
