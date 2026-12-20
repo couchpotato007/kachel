@@ -1,0 +1,47 @@
+/* Array loops over 300 000 ints, the C reference of bench/arrays/main.kl: the same loops and the same checksum line.
+ * The run is timed inside the program (its time goes to stderr in milliseconds), as the Kachel run is; the allocations
+ * are inside the timed part too. */
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+static double now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
+}
+
+int main(void)
+{
+    double start = now_ms();
+    long n = 300000;
+    long *xs = malloc((size_t)n * sizeof *xs);
+    bool *composite = calloc((size_t)n, sizeof *composite);
+    if (xs == NULL || composite == NULL) {
+        return 1;
+    }
+    for (long i = 0; i < n; i++) {
+        xs[i] = (i * 7 + 3) % 1000;
+    }
+    for (long i = 1; i < n; i++) {
+        xs[i] = xs[i - 1] + xs[i];
+    }
+    long primes = 0;
+    for (long i = 2; i < n; i++) {
+        if (!composite[i]) {
+            primes += 1;
+            for (long j = i * i; j < n; j += i) {
+                composite[j] = true;
+            }
+        }
+    }
+    long result = xs[n - 1] + primes;
+    double elapsed = now_ms() - start;
+    printf("%ld\n", result);
+    fprintf(stderr, "%.6f\n", elapsed);
+    free(xs);
+    free(composite);
+    return 0;
+}

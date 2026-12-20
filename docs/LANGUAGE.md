@@ -1009,3 +1009,11 @@ the current one), analysed even with errors. Positions are `FILE:LINE:COL` (1-ba
 
 Errors: `E0003` (position outside the file), `E0004` (malformed position); a missing file is `E0001`, and a source file
 that is not valid UTF-8 or cannot be read is `E0005`.
+
+## Benchmarks (`kachel bench`)
+
+`kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH` measures each benchmark program at PATH
+(ADR 0056): PATH is a program, or a directory of programs whose subdirectories each have a `main`. It reports the compile
+time of each backend and the min and median of `--runs` runs (default 5). `--compile-only` measures the compile alone, which is
+the way to time a program with a shell. No program at PATH is `E0021`. The repo keeps the benchmarks in `bench/`, each with
+a C reference `ref.c`.

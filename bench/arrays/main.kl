@@ -1,0 +1,34 @@
+-- Array loops over 300 000 ints: fill, prefix sums in place, and a sieve of Eratosthenes. ref.c computes the same
+-- checksum in C.
+
+import "std/array"
+
+pub fn main()
+  let n = 300000
+  var xs = array.repeat(0, n)
+  var i = 0
+  while i < n do
+    xs[i] = (i * 7 + 3) % 1000
+    i += 1
+  end
+  i = 1
+  while i < n do
+    xs[i] = xs[i - 1] + xs[i]
+    i += 1
+  end
+  var composite = array.repeat(false, n)
+  var primes = 0
+  i = 2
+  while i < n do
+    if not composite[i] then
+      primes += 1
+      var j = i * i
+      while j < n do
+        composite[j] = true
+        j += i
+      end
+    end
+    i += 1
+  end
+  print(xs[n - 1] + primes)
+end

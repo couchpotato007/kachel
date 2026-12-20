@@ -490,7 +490,8 @@ and a golden test.
 - `kachel bench PATH [--runs n] [--backend b]`: runs `main` of every program in PATH (a file or a directory of
   benchmark programs; no new syntax) n times and reports, with `--json`,
   `{"benches": [{"name", "backend", "runs", "compile_ms", "run_ms": {"min", "median"}}]}`. The repo keeps C references
-  of the benchmarks, compiled with `-O2` in the devshell, for the 2× comparison.
+  of the benchmarks, compiled with `-O2` in the devshell, for the 2× comparison. `--compile-only` measures `compile_ms` alone
+  (`runs: 0`, `run_ms: null`), also for a program with a shell. A PATH without a benchmark program is E0021 (ADR 0056).
 
 ### 11.4 Later (provisional)
 `kachel serve` (JSON-RPC over stdio with cached results) and an LSP adapter over it; an MCP server over the inspector
