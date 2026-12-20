@@ -5,7 +5,7 @@ use kachel_sema::Ty;
 use kachel_std::StrOp;
 
 use crate::heap::{array_len, array_new, array_words, str_get, str_new};
-use crate::natives::put_words;
+use crate::natives::{in_slice_range, put_words};
 use crate::typeinfo::TypeInfo;
 use crate::{NativeFn, RtCtx, OK};
 
@@ -45,11 +45,6 @@ unsafe fn text<'a>(p: u64) -> &'a str {
 /// The byte offset of the scalar value at index `i` of `s`, or the length of `s` when `i` is that length or more.
 fn byte_offset(s: &str, i: usize) -> usize {
     s.char_indices().nth(i).map_or(s.len(), |(offset, _)| offset)
-}
-
-/// Whether `start..end` is a range of scalar indexes of a sequence of `len` elements.
-fn in_slice_range(start: i64, end: i64, len: usize) -> bool {
-    start >= 0 && start <= end && (end as u64) <= len as u64
 }
 
 /// Writes the string `s` as a new string object to `ret`.

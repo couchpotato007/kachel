@@ -7,7 +7,7 @@ use crate::signal::{self, EqFn, Host, NodeId, Signals};
 use crate::{proc as process, time, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
 use indexmap::IndexMap;
 use kachel_diag::Span;
-use kachel_std::{ArrayOp, MapOp, NiriOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{MapOp, NiriOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
 use std::cell::RefCell;
@@ -1051,7 +1051,9 @@ impl<'a> Machine<'a> {
                     return crate::natives::call(self, native_fn, sig, values, &e.span);
                 }
                 match native {
-                    Native::Float(_) | Native::Math(_) | Native::Str(_) => unreachable!("kachel-rt runs {native:?}"),
+                    Native::Float(_) | Native::Math(_) | Native::Str(_) | Native::Array(_) => {
+                        unreachable!("kachel-rt runs {native:?}")
+                    }
                     Native::Map(op) => self.map_op(*op, values),
                     Native::Json(op) => match op {
                         kachel_std::JsonOp::Encode => Value::Str(crate::json::encode(self.program, &values[0]).into()),
@@ -1062,7 +1064,6 @@ impl<'a> Machine<'a> {
                     Native::Proc(op) => self.proc_op(*op, values, e.span)?,
                     Native::Niri(op) => self.niri_native(*op, values, e.span)?,
                     Native::Shell(op) => self.shell_op(*op, values, e.span)?,
-                    Native::Array(op) => self.array_op(*op, values, &e.span)?,
                 }
             })
     }
@@ -1865,74 +1866,6 @@ impl<'a> Machine<'a> {
         crate::natives::show_value(v, self.program, true)
     }
 
-    /// An operation of `std/array` that calls for host code (M1 ticket #13). Only `slice` can fail (E0503).
-    fn array_op(&mut self, op: ArrayOp, args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
-        let Value::Array(items) = &args[0] else {
-            unreachable!("sema checks that an array is passed")
-        };
-        match op {
-            ArrayOp::Slice => {
-                let (start, end) = (int_arg(&args[1]), int_arg(&args[2]));
-                let len = items.len();
-                if !in_slice_range(start, end, len) {
-                    let message = format!("slice {start}..{end} out of bounds for length {len}");
-                    return Err(self.fail("E0503", &message, span.clone()));
-                }
-                Ok(Value::Array(Rc::new(items[start as usize..end as usize].to_vec())))
-            }
-            ArrayOp::SortBy => {
-                let sorted = self.merge_sort(items.to_vec(), &args[1], span)?;
-                Ok(Value::Array(Rc::new(sorted)))
-            }
-        }
-    }
-
-    /// A stable bottom-up merge sort ordered by the Kachel function `less` (a strict less-than). A panic in `less`
-    /// stops the sort.
-    fn merge_sort(&mut self, mut src: Vec<Value>, less: &Value, span: &Span) -> Result<Vec<Value>, Flow> {
-        let n = src.len();
-        let mut width = 1;
-        while width < n {
-            let mut dst = Vec::with_capacity(n);
-            let mut lo = 0;
-            while lo < n {
-                let mid = (lo + width).min(n);
-                let hi = (lo + 2 * width).min(n);
-                let (mut a, mut b) = (lo, mid);
-                while a < mid && b < hi {
-                    // The right element goes first only when it is strictly less: equal elements keep their order.
-                    if self.less_than(less, &src[b], &src[a], span)? {
-                        dst.push(src[b].clone());
-                        b += 1;
-                    } else {
-                        dst.push(src[a].clone());
-                        a += 1;
-                    }
-                }
-                dst.extend_from_slice(&src[a..mid]);
-                dst.extend_from_slice(&src[b..hi]);
-                lo = hi;
-            }
-            src = dst;
-            width *= 2;
-        }
-        Ok(src)
-    }
-
-    /// Calls the Kachel function `less` on two elements and returns its boolean result.
-    fn less_than(&mut self, less: &Value, a: &Value, b: &Value, span: &Span) -> Result<bool, Flow> {
-        let args = vec![a.clone(), b.clone()];
-        let result = match less {
-            Value::Function(id) => self.invoke(*id, args, None, Some(span.clone()))?,
-            Value::Closure(c) => self.invoke(c.func, args, Some(&**c), Some(span.clone()))?,
-            other => unreachable!("sema checks that a function is passed, found {other:?}"),
-        };
-        match result {
-            Value::Bool(b) => Ok(b),
-            other => unreachable!("sema checks that the comparison returns a bool, found {other:?}"),
-        }
-    }
-
     /// An operation on a map (SPEC 9, `std/map`). Keys have `hash` (sema), so they are structural values.
     fn map_op(&self, op: MapOp, mut args: Vec<Value>) -> Value {
         match op {
@@ -1997,18 +1930,6 @@ impl<'a> Machine<'a> {
             },
         }
     }
-}
-
-fn int_arg(v: &Value) -> i64 {
-    match v {
-        Value::Int(n) => *n,
-        other => unreachable!("sema checks that an int is passed, found {other:?}"),
-    }
-}
-
-/// Whether `start..end` is a range of scalar indexes of a sequence of `len` elements (`slice`, E0503 otherwise).
-fn in_slice_range(start: i64, end: i64, len: usize) -> bool {
-    start >= 0 && start <= end && (end as u64) <= len as u64
 }
 
 /// A string argument of a native operation that the interpreter still runs (`shell.bar`). Sema has checked the type.

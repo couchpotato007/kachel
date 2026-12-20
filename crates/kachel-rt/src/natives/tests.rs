@@ -306,3 +306,43 @@ fn repeat_panics_when_the_result_is_too_large() {
     let panic = ctx.panic.expect("repeat raised a panic");
     assert_eq!(panic.code, "E0501");
 }
+
+/// A comparison closure for the tests: its two arguments are ints, and it says whether the first is less.
+unsafe extern "C" fn less_ints(
+    _ctx: *mut RtCtx,
+    _closure: u64,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
+    *ret = u64::from((*args as i64) < (*args.add(1) as i64));
+    OK
+}
+
+#[test]
+fn slice_and_sort_by_on_arrays() {
+    use kachel_std::ArrayOp;
+
+    use super::array::array_fn;
+
+    let start = live_objects();
+    {
+        let ints = Ty::Array(Box::new(Ty::Int));
+        let xs = Owned::new(vec![array_new(Ty::Int, vec![false], 4, vec![4, 1, 3, 2])], Layout::of(&ints, &Installed));
+        let (code, ret) = call(array_fn(ArrayOp::Slice), &[type_info(&Ty::Int)], &[xs.words()[0], 1, 3], 1);
+        assert_eq!(code, OK);
+        assert_eq!(ints_of(ret[0]), vec![1, 3]);
+
+        // The closure is reached through the callback of the context, which compares the ints.
+        let mut ctx = RtCtx { call: Some(less_ints), ..RtCtx::default() };
+        let mut ret = [0u64; 1];
+        let args = [xs.words()[0], 0];
+        let tys = [type_info(&Ty::Int)];
+        // SAFETY: a context with the callback, one type argument, the array and a closure word (the callback ignores
+        // it), room for one word of result.
+        let code = unsafe { array_fn(ArrayOp::SortBy)(&mut ctx, tys.as_ptr(), args.as_ptr(), ret.as_mut_ptr()) };
+        assert_eq!(code, OK);
+        assert_eq!(ints_of(ret[0]), vec![1, 2, 3, 4]);
+    }
+    assert_eq!(live_objects(), start);
+}

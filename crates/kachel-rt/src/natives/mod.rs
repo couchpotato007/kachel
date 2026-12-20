@@ -2,6 +2,7 @@
 //! an `extern "C"` function of the `NativeFn` convention. `native_fn` and `builtin_fn` give the one for an operation, or
 //! `None` while the operation still runs on the interpreter's values.
 
+mod array;
 mod builtins;
 mod math;
 mod str;
@@ -22,8 +23,14 @@ pub fn native_fn(native: Native) -> Option<NativeFn> {
         Native::Float(op) => Some(math::float_fn(op)),
         Native::Math(op) => Some(math::math_fn(op)),
         Native::Str(op) => Some(str::str_fn(op)),
+        Native::Array(op) => Some(array::array_fn(op)),
         _ => None,
     }
+}
+
+/// Whether `start..end` is a range of indexes of a sequence of `len` elements (`slice` panics otherwise).
+pub(crate) fn in_slice_range(start: i64, end: i64, len: usize) -> bool {
+    start >= 0 && start <= end && (end as u64) <= len as u64
 }
 
 /// A copy of `words`, whose pointer words are given by `mask` (one entry per word of a value; the mask repeats for each
