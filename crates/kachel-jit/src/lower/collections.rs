@@ -7,7 +7,7 @@
 use super::*;
 use crate::runtime::{UpdateSite, UpdateStep};
 use cranelift_codegen::ir::StackSlot;
-use kachel_rt::{ARRAY_BUF, ARRAY_LEN};
+use kachel_rt::{ARRAY_BUF, ARRAY_LEN, REF_COUNT_OFFSET};
 
 /// The element type of an array type, behind any aliases.
 fn element_of(ty: &Ty) -> Ty {
@@ -131,12 +131,18 @@ impl FnCompiler<'_, '_, '_> {
     }
 
     /// `place = value` (`Stmt::Update`, ADR 0047). The value is evaluated first, then the indexes of the path are read.
-    /// The runtime checks the bounds and then replaces the part, copying each shared object on the path first
-    /// (`kachel_jit_update`). The variable holds the words that come back.
+    /// One index into an array variable is written inline (`update_element`); any other place goes to the runtime, which
+    /// checks the bounds and then replaces the part, copying each shared object on the path first (`kachel_jit_update`).
+    /// The variable holds the words that come back.
     pub(super) fn update_place(&mut self, slot: usize, root: &Ty, path: &[PathStep], value: &Expr, span: &Span) -> Result<Out, JitError> {
         let Some(words) = self.values(value)? else {
             return Ok(Out::Diverged);
         };
+        if let [PathStep::Index(index_slot)] = path {
+            if matches!(unaliased(root), Ty::Array(_)) {
+                return self.update_element(slot, root, *index_slot, value, &words, span);
+            }
+        }
         let int = Leaf { t: types::I64, counted: false };
         let mut steps = Vec::with_capacity(path.len());
         let mut indexes = Vec::new();
@@ -150,16 +156,78 @@ impl FnCompiler<'_, '_, '_> {
                 }
             }
         }
+        self.call_update(slot, root, &value.ty, steps, &indexes, &words, span)?;
+        Ok(Out::Unit)
+    }
+
+    /// `xs[i] = value` on the array variable `slot`, the only step of the path (73-A). The value is held while the index is
+    /// checked, so a panic releases it; the check is the one of `index`. An unshared array is written in place: the old
+    /// element's references are released and the new words are stored at `buf + i * elem_words * 8` (ADR 0054, point 5).
+    /// A shared array is copied by the runtime (`call_update`), as before.
+    fn update_element(&mut self, slot: usize, root: &Ty, index_slot: usize, value: &Expr, words: &[Value], span: &Span) -> Result<Out, JitError> {
+        let int = Leaf { t: types::I64, counted: false };
+        let elem = element_of(root);
+        let elem_leaves = leaves(&elem, &self.file, span)?;
+        debug_assert_eq!(elem_leaves.len(), words.len(), "the value has the words of the element");
+        let mark = self.pending.len();
+        self.hold(&value.ty, words);
+        let i = self.use_slot(index_slot, std::slice::from_ref(&int))[0];
+        let array = self.use_slot(slot, &[Leaf { t: types::I64, counted: true }])[0];
+        let len = self.b.ins().load(types::I64, MemFlagsData::trusted(), array, (8 * ARRAY_LEN) as i32);
+        self.index_check(i, len, span);
+        self.pending.truncate(mark);
+
+        // The count of the array is read at run time: one reference means the variable's alone.
+        let rc = self.b.ins().load(types::I32, MemFlagsData::trusted(), array, REF_COUNT_OFFSET as i32);
+        let one = self.b.ins().iconst(types::I32, 1);
+        let unique = self.b.ins().icmp(IntCC::Equal, rc, one);
+        let in_place = self.b.create_block();
+        let shared = self.b.create_block();
+        let done = self.b.create_block();
+        self.b.ins().brif(unique, in_place, &[], shared, &[]);
+
+        self.b.switch_to_block(in_place);
+        self.b.seal_block(in_place);
+        let buf = self.b.ins().load(types::I64, MemFlagsData::trusted(), array, (8 * ARRAY_BUF) as i32);
+        let stride = self.b.ins().iconst(types::I64, (8 * elem_leaves.len()) as i64);
+        let offset = self.b.ins().imul(i, stride);
+        let at = self.b.ins().iadd(buf, offset);
+        let mut old = Vec::with_capacity(elem_leaves.len());
+        for (k, leaf) in elem_leaves.iter().enumerate() {
+            let raw = self.b.ins().load(types::I64, MemFlagsData::trusted(), at, (8 * k) as i32);
+            old.push(from_word(&mut self.b, raw, leaf.t));
+        }
+        self.release_values(&elem, &old);
+        for (k, word) in words.iter().enumerate() {
+            let raw = self.as_word(*word);
+            self.b.ins().store(MemFlagsData::trusted(), raw, at, (8 * k) as i32);
+        }
+        self.b.ins().jump(done, &[]);
+
+        self.b.switch_to_block(shared);
+        self.b.seal_block(shared);
+        self.call_update(slot, root, &value.ty, vec![UpdateStep::Index], &[i], words, span)?;
+        self.b.ins().jump(done, &[]);
+
+        self.b.switch_to_block(done);
+        self.b.seal_block(done);
+        Ok(Out::Unit)
+    }
+
+    /// The runtime's update of the place `slot` (`kachel_jit_update`): the root's words, the path's indexes and the value's
+    /// words are given in stack slots. The variable holds the root's words that come back.
+    #[allow(clippy::too_many_arguments)]
+    fn call_update(&mut self, slot: usize, root: &Ty, value_ty: &Ty, steps: Vec<UpdateStep>, indexes: &[Value], words: &[Value], span: &Span) -> Result<(), JitError> {
         let root_leaves = leaves(root, &self.file, span)?;
         let root_values = self.use_slot(slot, &root_leaves);
         let root_addr = self.scratch(&root_values);
-        let index_addr = self.scratch(&indexes);
-        let value_addr = self.scratch(&words);
+        let index_addr = self.scratch(indexes);
+        let value_addr = self.scratch(words);
 
         let site = self.unit.tables.updates.len() as u32;
         self.unit.tables.updates.push(UpdateSite {
             root: kachel_rt::type_info(root),
-            value: kachel_rt::type_info(&value.ty),
+            value: kachel_rt::type_info(value_ty),
             steps,
         });
         let ptr = self.unit.ptr;
@@ -177,8 +245,7 @@ impl FnCompiler<'_, '_, '_> {
 
         // The root's words came back from the helper: the slot owns them.
         let fresh = self.read_back(root_addr, &root_leaves);
-        self.def_slot(slot, root, &fresh)?;
-        Ok(Out::Unit)
+        self.def_slot(slot, root, &fresh)
     }
 
     /// The words at `addr` (a stack slot made by `out_slot` or `scratch`), typed as `leaves` says.

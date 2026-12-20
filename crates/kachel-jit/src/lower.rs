@@ -24,6 +24,7 @@ use crate::keys::{closure_word, instance_keys};
 use crate::unit::CodeUnit;
 use crate::{JitCache, JitError};
 use std::sync::Arc;
+use kachel_rt::REF_COUNT_OFFSET;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, SigRef, StackSlot, StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value};
 use cranelift_codegen::isa::CallConv;
@@ -389,8 +390,6 @@ impl<'p> Unit<'p> {
         builder.symbol("kachel_jit_order", runtime::kachel_jit_order as *const u8);
         builder.symbol("kachel_jit_closure_new", runtime::kachel_jit_closure_new as *const u8);
         builder.symbol("kachel_jit_boxed_new", runtime::kachel_jit_boxed_new as *const u8);
-        builder.symbol("kachel_jit_is_unique", runtime::kachel_jit_is_unique as *const u8);
-        builder.symbol("kachel_jit_boxed_set", runtime::kachel_jit_boxed_set as *const u8);
         builder.symbol("kachel_jit_json_decode", runtime::kachel_jit_json_decode as *const u8);
         builder.symbol("kachel_jit_variant_new", runtime::kachel_jit_variant_new as *const u8);
         builder.symbol("kachel_jit_variant_new_at", runtime::kachel_jit_variant_new_at as *const u8);
@@ -3573,11 +3572,10 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             return Ok(Out::Value(words));
         }
         let object = base_words[0];
-        let ptr = self.unit.ptr;
-        let is_unique = self.unit.helper("kachel_jit_is_unique", &[types::I64], Some(types::I8));
-        let is_unique = self.unit.module.declare_func_in_func(is_unique, self.b.func);
-        let inst = self.b.ins().call(is_unique, &[object]);
-        let unique = self.b.inst_results(inst)[0];
+        // Unique when the variable's reference is the only one (`kachel_rt::is_unique`, read inline; ADR 0054, 73-A point 2).
+        let rc = self.b.ins().load(types::I32, MemFlagsData::trusted(), object, REF_COUNT_OFFSET as i32);
+        let one = self.b.ins().iconst(types::I32, 1);
+        let unique = self.b.ins().icmp(IntCC::Equal, rc, one);
         let in_place = self.b.create_block();
         let copy = self.b.create_block();
         let merge = self.b.create_block();
@@ -3593,18 +3591,15 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             starts.push(at);
             at += leaves(&item, &self.file, &self.span)?.len();
         }
-        let set = self.unit.helper("kachel_jit_boxed_set", &[ptr, types::I64, ptr, types::I32], None);
-        let set = self.unit.module.declare_func_in_func(set, self.b.func);
         let item_tys = item_types(&base.ty);
         for (index, words) in &updated {
             self.release_values(&item_tys[*index], &old[*index]);
-            if words.is_empty() {
-                continue;
+            // The field's words are stored at their body offsets (`kachel_rt::boxed_set`, inline).
+            for (k, word) in words.iter().enumerate() {
+                let raw = self.as_word(*word);
+                let offset = 8 * (BOXED_BODY + starts[*index] + k) as i32;
+                self.b.ins().store(MemFlagsData::trusted(), raw, object, offset);
             }
-            let stored = self.words_slot(words);
-            let count = self.b.ins().iconst(types::I32, words.len() as i64);
-            let first = self.b.ins().iconst(types::I64, starts[*index] as i64);
-            self.b.ins().call(set, &[object, first, stored, count]);
         }
         self.b.ins().jump(merge, &[BlockArg::Value(object)]);
 

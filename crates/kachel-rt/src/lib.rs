@@ -22,7 +22,8 @@ pub use heap::{
     closure_func, closure_instance, closure_new, closure_set_code, closure_with_instance, descriptor_of, is_unique, kind_of,
     allocations, live_objects, live_objects_total, map_entries, retains, map_new, opaque_get, opaque_new, release, retain, str_get, str_new, variant_new,
     variant_payload, variant_tag, Descriptor, ARRAY_BUF, ARRAY_LEN, boxed_new_at, drop_reuse, free_token, variant_new_at,
-    MapEntry, ObjKind, Part, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, CLOSURE_FUNC, NO_INSTANCE, VARIANT_BODY, VARIANT_TAG,
+    MapEntry, ObjKind, Part, BOXED_BODY, CLOSURE_CODE, CLOSURE_ENV, CLOSURE_FUNC, NO_INSTANCE, REF_COUNT_OFFSET, VARIANT_BODY,
+    VARIANT_TAG,
 };
 pub use pin::{closure_pin, closure_pinned, for_each_closure};
 pub use layout::{Decls, Layout, UNBOXED_WORDS};

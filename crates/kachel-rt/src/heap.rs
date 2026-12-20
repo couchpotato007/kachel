@@ -78,6 +78,9 @@ struct Header {
 const _: () = assert!(std::mem::size_of::<Header>() == 16);
 
 const HEADER_WORDS: usize = 2;
+/// The byte offset of the reference count of every object (a `u32`, the first field of the header). The JIT reads it
+/// inline to test that an object is unique (`is_unique`, ADR 0054 point 5), so that an element or field is written in place.
+pub const REF_COUNT_OFFSET: usize = std::mem::offset_of!(Header, rc);
 const STR_LEN: usize = 2;
 const STR_BYTES: usize = 3;
 pub const ARRAY_LEN: usize = 2;

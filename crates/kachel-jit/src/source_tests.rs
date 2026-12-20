@@ -366,3 +366,82 @@ end
     let out = run_source("record_in_place", source).expect("the program does not panic");
     assert_eq!(out, "one012\nshared\ntwo\n");
 }
+
+#[test]
+fn writes_of_string_elements_release_each_old_string() {
+    // Each write replaces a string of an unshared array (73-A, the inline element write): the old string is released,
+    // which the leak check of `run_source` verifies, and the array holds the last write to each slot.
+    let source = r#"
+pub fn main()
+  var names = ["a", "b", "c"]
+  for i in range(0, 1000) do
+    names[i % 3] = "n{i}"
+  end
+  print(names)
+end
+"#;
+    assert_eq!(run_source("string_writes", source).expect("no panic"), "[\"n999\", \"n997\", \"n998\"]\n");
+}
+
+#[test]
+fn writes_to_a_shared_array_of_strings_copy_it_and_keep_the_alias() {
+    let source = r#"
+pub fn main()
+  var names = ["a", "b"]
+  let kept = names
+  names[1] = "changed"
+  names[0] = names[1] .. "!"
+  print(names)
+  print(kept)
+end
+"#;
+    assert_eq!(run_source("shared_string_writes", source).expect("no panic"), "[\"changed!\", \"changed\"]\n[\"a\", \"b\"]\n");
+}
+
+#[test]
+fn writes_of_records_into_an_array_replace_every_word() {
+    // A record element has a string word and an integer word; the old record is released as a whole, and the alias
+    // taken before the write keeps the old one.
+    let source = r#"
+pub fn main()
+  var rows = [{n = 1, s = "one"}, {n = 2, s = "two"}]
+  let before = rows[0]
+  rows[0] = {n = 10, s = "ten"}
+  rows[1] = {n = rows[0].n + 1, s = rows[0].s}
+  print(rows[0].n)
+  print(rows[0].s)
+  print(rows[1].n)
+  print(rows[1].s)
+  print(before.n)
+  print(before.s)
+end
+"#;
+    assert_eq!(run_source("record_writes", source).expect("no panic"), "10\nten\n11\nten\n1\none\n");
+}
+
+#[test]
+fn an_out_of_bounds_write_panics_with_the_index_message_and_releases_the_value() {
+    // The value is evaluated first (an interpolated string, a fresh object); the panic must release it, which the leak
+    // check of `run_source` verifies. The same message as the interpreter's, for a large and for a negative index.
+    let above = r#"
+pub fn main()
+  var names = ["a", "b", "c"]
+  names[3] = "v{len(names)}"
+  print(names)
+end
+"#;
+    let panic = run_source("write_above", above).expect_err("the index 3 is out of bounds");
+    assert_eq!(panic.code, "E0503");
+    assert_eq!(panic.message, "index 3 out of bounds for length 3");
+
+    let below = r#"
+pub fn main()
+  var names = ["a", "b", "c"]
+  names[-1] = "w{len(names)}"
+  print(names)
+end
+"#;
+    let panic = run_source("write_below", below).expect_err("the index -1 is out of bounds");
+    assert_eq!(panic.code, "E0503");
+    assert_eq!(panic.message, "index -1 out of bounds for length 3");
+}
