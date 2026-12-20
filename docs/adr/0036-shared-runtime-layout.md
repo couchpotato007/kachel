@@ -143,3 +143,42 @@ native, the result back to a `Value`.
 The interpreter's polymorphic code (a function over `a`) has no concrete type at runtime. How it obtains the concrete
 types for the layout (monomorphization in the mono IR, or type descriptors passed at run time) is decided in M3-08,
 not here. Until then `to_rt` and `from_rt` take the concrete type from the caller.
+
+## Services (M3-06)
+The services of M2 run on the layout: `std/json` (encode and decode), `std/re`, `std/time`, `std/proc` (with its sources
+and callbacks) and `kachel/niri` (the fake and the socket backend share the values). Shell ops, signals and the UI tree
+stay for M3-07. Binding decisions from `0056-service-decisions.md`, with the deviations taken where they did not fit.
+
+- **Builders.** `kachel_rt::build`: `record` (fields by label, in any order), `tuple`, `variant` (tag and payload parts;
+  an enum without payload variants is its tag, otherwise a pointer, fieldless variants included), and `tag_of` (the tag
+  of a variant by name). They apply the boxing rule once (`aggregate`). The builders take over the references the words
+  hold. Every value built from outside data uses them.
+- **Type arguments of a native.** `tys` is now: the type variables of the signature, then the result type, then the
+  parameter types (all concrete). Natives of a concrete signature (`std/re`, `std/time`, `std/json` encode) read their
+  types from there, so they need no prelude lookup. This amends "Native calling convention" above.
+- **Regex.** A regular expression is an opaque object that holds `Compiled` (pattern and matcher), which moved to
+  `kachel_rt::natives::re`. `RegexObj` is gone. `Compile` returns `Result[Regex, string]` built with `tag_of`.
+- **Encode.** `json.encode` is `kachel_rt::natives::json`: it walks the words with the type. The payload types of a
+  variant come from its object's descriptor (enums have none of their own). Records skip `None` fields; `Option` is
+  recognised by its name `Option` (deviation: `Ty` does not carry the prelude flag; a user enum of that name would be
+  encoded as an option, which sema should reject. Not checked here).
+- **Decode.** The decoder stays in kachel-ir, since it needs the schema. It builds the words of `Result[T, string]`
+  from the shapes (`ty_of`, with labels sorted as the checker sorts them) and the builders. The interpreter converts
+  the words at the call. A generic enum's `Ty` has no arguments here: its layout depends on its id only.
+- **Entry points outside a session.** `decode_props`, `decode_value` and `to_json_value` run before any session in the
+  CLI, so they install the program's enums first (`rt_conv::install`).
+- **Time.** `format` is `kachel_rt::natives::time`, in the zone of the runtime's clock. The zone is installed per thread
+  (`kachel_rt::time::install_zone`) by `Session::new`, as the enums are. `now` stays with the event loop (a source).
+- **Deviation: callbacks stay values.** The notes say that the callbacks of `time.after` and `proc.spawn` are kept as
+  owned closures. A closure that captures a state cell has a signal in its environment, which `rt_conv` does not cover
+  (`Unsupported`): converting it panicked the shell (the inspect test of a timer that writes a removed component). The
+  closest rule is taken: both callbacks stay `Value`s in `Action::Once` and `ProcKind::Spawn` until M3-07, when signals
+  move to the layout.
+- **Processes.** The spec is read from the words of the leading four arguments (`process::arg_types`). Results
+  (`result_of`, `done`, `pending`) are words. The cells of the sources hold `Value`s until M3-07; they are converted
+  with `rt_conv::value_of`, the one conversion for such entries.
+- **Deviation: source identity.** The source registry (`open_source`, `record_source`) still keys on the interpreter's
+  argument `Value`s, as it does for `time.now` and the niri sources. Moving it to words needs the signal cells (M3-07).
+- **Niri.** The values are records and options of the niri types (`output_ty`, `workspace_ty`, `window_ty`, `source_ty`),
+  with the labels in order. The socket backend never touched values, so it is unchanged. Its tests and the fake's pass.
+- **Not in scope.** `Shell` ops (`shell.bar`, `each_output` registration), signals and the UI tree (M3-07).
