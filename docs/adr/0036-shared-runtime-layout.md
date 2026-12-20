@@ -353,3 +353,30 @@ described at the end of this section.
   9.73 s now (one run) against 9.7 s before #58.
 
 **Open:** nothing in M3-08 itself; the deletions listed in G6 step 5 are M3-09 (#59).
+
+## Contract (M3-09)
+Status: proposed (decided by Claude, for review). Ticket #59 (spec #34).
+
+Removed:
+- The interpreter's `Value` enum, `Key`, `Closure`, `Machine::legacy` and `legacy_in`, the value-based conversions of
+  `rt_conv` (`to_rt`, `from_rt`, the writer and the reader, `infer`, `fill_holes`) and their round-trip tests
+  (`rt_conv_tests.rs`). Every interpreter value is `Owned`. The UI's source of a root prop, `Source::Value`, is
+  `Source::Given`.
+- `rt_conv.rs` is now `words.rs`: the helpers that stay (`install` of the enums, function and built-in values,
+  `named_of`, `HOLE` and `has_hole`, `signal_of`, `element_or_region`, `text_of`, `function_of`, the `owned_*` builders).
+- The IR literals: `MatchPat::Lit` holds a `Literal` (int, string, bool) that the interpreter matches against the words;
+  `StrPart::Value` is `StrPart::Expr`, since it holds an expression.
+
+Kept on purpose: `ElementValue` (the element description, whose fields are already `Owned`) and the plural names
+(`NamedValues`, `PropValues`). `grep -rn Value crates/` shows no Kachel value type; the rest are serde_json's `Value`.
+
+The goldens, the LANGUAGE.md blocks, the sway test and the leak tests pass unchanged. The layout tests of `kachel-rt`
+and the word tests of the interpreter remain; only the tests of the conversions went.
+
+Idle memory of the sample bar (headless, `measure.sh`, release build, VmRSS in kB):
+- before M3-04 (12af259): 14316, 14416, 14212 (max 14416; re-measured 14380, 14308, 14532);
+- after M3-09: 14796, 14888, 14844 (max 14888).
+
+The acceptance "not above the value before M3-04" is not met by about 3 %. M3-09 changes nothing (M3-08 measures the
+same). The rise comes from the code of M3-04 to M3-08: about 0.3 MB more code pages of the binary touched at startup and
+about 0.1 MB more in the heap arena. No leak (the leak tests pass). Trimming that is open: decision for the user.
