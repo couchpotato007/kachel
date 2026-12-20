@@ -279,6 +279,19 @@ steps 1 and 2 are in; the evaluator still runs on `Value` (steps 3 to 5 are open
   `run/generic_lambda_words`, listed in `jit_unsupported.txt` (the JIT has no strings yet). The golden suite took 9.3 s
   before G2 and 9.3 s after (8.9 s in a second run with the new case).
 
-**Open (M3-08 not finished):** the evaluator on `Owned` (G3 to G5 of `0058-step3-plan.md`), the removal of the native
+- **G3 (enums and `match`).** Variant construction produces `Value::Rt` at the expression's concrete enum type: the
+  builder `rt::build::variant` gets the parts of the arguments (their own words and types). Tag tests, payload binding
+  and literal patterns read the words in `Machine::matches` (`Owned::tag`, the new `Owned::payload`, and
+  `literal_words_match`); `try` reads its operand's words and returns None or Err at the enclosing function's return
+  type (`Machine::returned`); a match yields its arm's words. Deviations: (1) `rt_conv::write` still types a payload from
+  its values when the type gives no arguments, and the `rt_conv` tests build payloads that do not match the declared
+  types, so the value-based typing stays for the legacy `Value::Variant` producers (natives, JSON) until G6; the
+  interpreter never calls it for a variant it builds. (2) The constructor functions of enums had `Unit` as their body's
+  type; lowering gives them the enum type. (3) `Owned::payload` reads the parts from the variant object's description,
+  so no type of a payload is inferred on read. (4) Golden case `run/generic_enum_words`, listed in `jit_unsupported.txt`
+  (the JIT has no strings yet). The golden suite took 8.8 s before G3 and 10.2 s after (one run each; the machine is
+  noisy).
+
+**Open (M3-08 not finished):** the evaluator on `Owned` (G4 and G5 of `0058-step3-plan.md`), the removal of the native
 bridge, the `// M3-08:` points, `append_to_self` and the leak test (G6), and the final measurement. Until then `Value`
 and `rt_conv` are used by the interpreter as in M3-07, with the words of `Value::Rt` at the boundaries.
