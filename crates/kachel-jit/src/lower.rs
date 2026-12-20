@@ -1686,6 +1686,9 @@ impl<'c, 'p, 'f> FnCompiler<'c, 'p, 'f> {
             self.return_dummy();
             self.b.switch_to_block(done);
             self.b.seal_block(done);
+            // The frame leaves here, so the temporaries of the enclosing expressions (a `match` scrutinee, say) are
+            // released, as a jump to the callee releases them.
+            self.release_pending();
             self.jump_exit(&results);
             return Ok(Out::Diverged);
         }
