@@ -4,6 +4,7 @@
 
 mod builtins;
 mod math;
+mod str;
 
 #[cfg(test)]
 mod tests;
@@ -20,6 +21,7 @@ pub fn native_fn(native: Native) -> Option<NativeFn> {
     match native {
         Native::Float(op) => Some(math::float_fn(op)),
         Native::Math(op) => Some(math::math_fn(op)),
+        Native::Str(op) => Some(str::str_fn(op)),
         _ => None,
     }
 }

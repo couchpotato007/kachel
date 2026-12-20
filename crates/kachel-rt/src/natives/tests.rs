@@ -181,3 +181,128 @@ fn sort_orders_ints_and_min_max_pick_one_argument() {
     }
     assert_eq!(live_objects(), start);
 }
+
+/// An owned string object holding `text`.
+fn string(text: &str) -> Owned {
+    Owned::new(vec![str_new(text)], Layout::of(&Ty::Str, &Installed))
+}
+
+/// The strings of an array of strings that a native returned, released afterwards.
+fn strings_of(p: u64) -> Vec<String> {
+    let owned = Owned::new(vec![p], Layout::of(&Ty::Array(Box::new(Ty::Str)), &Installed));
+    // SAFETY: `p` is the array the native returned, live until `owned` is dropped; its elements are string objects.
+    let items = unsafe {
+        let parts = crate::array_words(p);
+        (0..crate::array_len(p)).map(|i| crate::str_get(parts[i]).to_string()).collect()
+    };
+    drop(owned);
+    items
+}
+
+#[test]
+fn str_natives_count_scalar_values() {
+    use kachel_std::StrOp;
+
+    use super::str::str_fn;
+
+    let start = live_objects();
+    {
+        let text = string("héllo");
+        let (_, ret) = call(str_fn(StrOp::Len), &[], text.words(), 1);
+        assert_eq!(ret, vec![5]);
+
+        let needle = string("l");
+        let (_, ret) = call(str_fn(StrOp::FindAt), &[], &[text.words()[0], needle.words()[0]], 1);
+        assert_eq!(ret[0] as i64, 2, "the index counts scalar values, not bytes");
+        let absent = string("z");
+        let (_, ret) = call(str_fn(StrOp::FindAt), &[], &[text.words()[0], absent.words()[0]], 1);
+        assert_eq!(ret[0] as i64, -1);
+    }
+    assert_eq!(live_objects(), start);
+}
+
+#[test]
+fn slice_panics_out_of_range_and_cuts_by_scalar_values() {
+    use kachel_std::StrOp;
+
+    use super::str::str_fn;
+
+    let start = live_objects();
+    {
+        let text = string("héllo");
+        let slice = str_fn(StrOp::Slice);
+        let mut ret = [0u64; 1];
+        let mut ctx = RtCtx::default();
+        let args = [text.words()[0], 1, 3];
+        // SAFETY: a fresh context, the string and two indexes as arguments, room for one word of result.
+        let code = unsafe { slice(&mut ctx, ptr::null(), args.as_ptr(), ret.as_mut_ptr()) };
+        assert_eq!(code, OK);
+        assert_eq!(strings_of_one(ret[0]), "él");
+
+        let mut ctx = RtCtx::default();
+        let args = [text.words()[0], 1, 9];
+        // SAFETY: as above.
+        let code = unsafe { slice(&mut ctx, ptr::null(), args.as_ptr(), ret.as_mut_ptr()) };
+        assert_eq!(code, crate::PANIC);
+        let panic = ctx.panic.expect("slice raised a panic");
+        assert_eq!((panic.code, panic.message.as_str()), ("E0503", "slice 1..9 out of bounds for length 5"));
+    }
+    assert_eq!(live_objects(), start);
+}
+
+/// The text of one string object that a native returned, released afterwards.
+fn strings_of_one(p: u64) -> String {
+    let owned = Owned::new(vec![p], Layout::of(&Ty::Str, &Installed));
+    // SAFETY: `p` is the string the native returned, live until `owned` is dropped.
+    let text = unsafe { crate::str_get(p) }.to_string();
+    drop(owned);
+    text
+}
+
+#[test]
+fn split_join_and_parse_follow_the_std_str_rules() {
+    use kachel_std::StrOp;
+
+    use super::str::str_fn;
+
+    let start = live_objects();
+    {
+        let text = string("a,b,,c");
+        let sep = string(",");
+        let (_, ret) = call(str_fn(StrOp::Split), &[], &[text.words()[0], sep.words()[0]], 1);
+        assert_eq!(strings_of(ret[0]), vec!["a", "b", "", "c"]);
+
+        let parts = Owned::new(
+            vec![array_new(Ty::Str, vec![true], 2, vec![str_new("a"), str_new("b")])],
+            Layout::of(&Ty::Array(Box::new(Ty::Str)), &Installed),
+        );
+        let dash = string("-");
+        let (_, ret) = call(str_fn(StrOp::Join), &[], &[parts.words()[0], dash.words()[0]], 1);
+        assert_eq!(strings_of_one(ret[0]), "a-b");
+
+        let number = string("-42");
+        let (_, ret) = call(str_fn(StrOp::ParseInt), &[], number.words(), 2);
+        assert_eq!(ret, vec![1, (-42i64) as u64]);
+        let word = string("x");
+        let (_, ret) = call(str_fn(StrOp::ParseInt), &[], word.words(), 2);
+        assert_eq!(ret, vec![0, 0]);
+    }
+    assert_eq!(live_objects(), start);
+}
+
+#[test]
+fn repeat_panics_when_the_result_is_too_large() {
+    use kachel_std::StrOp;
+
+    use super::str::str_fn;
+
+    let text = string("ab");
+    let mut ctx = RtCtx::default();
+    let mut ret = [0u64; 1];
+    let args = [text.words()[0], (isize::MAX / 2 + 1) as u64];
+    // SAFETY: a fresh context, the string and a count as arguments, room for one word of result.
+    let code = unsafe { str_fn(StrOp::Repeat)(&mut ctx, ptr::null(), args.as_ptr(), ret.as_mut_ptr()) };
+    assert_eq!(code, crate::PANIC);
+    let panic = ctx.panic.expect("repeat raised a panic");
+    assert_eq!(panic.code, "E0501");
+}

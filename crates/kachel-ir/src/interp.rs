@@ -7,7 +7,7 @@ use crate::signal::{self, EqFn, Host, NodeId, Signals};
 use crate::{proc as process, time, BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, MatchPat, Native, PathStep, Program, Stmt, StrPart, Ty};
 use indexmap::IndexMap;
 use kachel_diag::Span;
-use kachel_std::{ArrayOp, MapOp, NiriOp, ProcOp, ShellOp, StrOp, TimeOp};
+use kachel_std::{ArrayOp, MapOp, NiriOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 use serde::Serialize;
 use std::cell::RefCell;
@@ -1051,7 +1051,7 @@ impl<'a> Machine<'a> {
                     return crate::natives::call(self, native_fn, sig, values, &e.span);
                 }
                 match native {
-                    Native::Float(_) | Native::Math(_) => unreachable!("kachel-rt runs {native:?}"),
+                    Native::Float(_) | Native::Math(_) | Native::Str(_) => unreachable!("kachel-rt runs {native:?}"),
                     Native::Map(op) => self.map_op(*op, values),
                     Native::Json(op) => match op {
                         kachel_std::JsonOp::Encode => Value::Str(crate::json::encode(self.program, &values[0]).into()),
@@ -1062,7 +1062,6 @@ impl<'a> Machine<'a> {
                     Native::Proc(op) => self.proc_op(*op, values, e.span)?,
                     Native::Niri(op) => self.niri_native(*op, values, e.span)?,
                     Native::Shell(op) => self.shell_op(*op, values, e.span)?,
-                    Native::Str(op) => self.str_op(*op, values, &e.span)?,
                     Native::Array(op) => self.array_op(*op, values, &e.span)?,
                 }
             })
@@ -1866,61 +1865,6 @@ impl<'a> Machine<'a> {
         crate::natives::show_value(v, self.program, true)
     }
 
-    /// An operation of `std/str` (M1 ticket #13). Indexes count scalar values. Only `slice` can fail (E0503).
-    fn str_op(&self, op: StrOp, args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
-        Ok(match op {
-            StrOp::Len => Value::Int(text(&args[0]).chars().count() as i64),
-            StrOp::Contains => Value::Bool(text(&args[0]).contains(text(&args[1]))),
-            StrOp::StartsWith => Value::Bool(text(&args[0]).starts_with(text(&args[1]))),
-            StrOp::EndsWith => Value::Bool(text(&args[0]).ends_with(text(&args[1]))),
-            StrOp::FindAt => Value::Int(match text(&args[0]).find(text(&args[1])) {
-                Some(offset) => text(&args[0])[..offset].chars().count() as i64,
-                None => -1,
-            }),
-            StrOp::Slice => {
-                let s = text(&args[0]);
-                let (start, end) = (int_arg(&args[1]), int_arg(&args[2]));
-                let len = s.chars().count();
-                if !in_slice_range(start, end, len) {
-                    let message = format!("slice {start}..{end} out of bounds for length {len}");
-                    return Err(self.fail("E0503", &message, span.clone()));
-                }
-                string_value(&s[byte_offset(s, start as usize)..byte_offset(s, end as usize)])
-            }
-            StrOp::Split => {
-                let (s, sep) = (text(&args[0]), text(&args[1]));
-                if sep.is_empty() {
-                    string_array(s.chars().map(String::from))
-                } else {
-                    string_array(s.split(sep).map(String::from))
-                }
-            }
-            StrOp::Lines => string_array(text(&args[0]).lines().map(String::from)),
-            StrOp::Join => {
-                let parts: Vec<String> = texts(&args[0]).iter().map(|p| p.to_string()).collect();
-                string_value(&parts.join(text(&args[1])))
-            }
-            StrOp::Trim => string_value(text(&args[0]).trim()),
-            StrOp::TrimStart => string_value(text(&args[0]).trim_start()),
-            StrOp::TrimEnd => string_value(text(&args[0]).trim_end()),
-            StrOp::Upper => string_value(&text(&args[0]).to_uppercase()),
-            StrOp::Lower => string_value(&text(&args[0]).to_lowercase()),
-            StrOp::Replace => string_value(&text(&args[0]).replace(text(&args[1]), text(&args[2]))),
-            StrOp::Repeat => {
-                let n = int_arg(&args[1]).max(0) as usize;
-                let s = text(&args[0]);
-                // The result must be a valid allocation: its byte length must not overflow or exceed isize::MAX.
-                match s.len().checked_mul(n) {
-                    Some(len) if len <= isize::MAX as usize => string_value(&s.repeat(n)),
-                    _ => return Err(self.fail("E0501", "str.repeat: result too large", span.clone())),
-                }
-            }
-            StrOp::Chars => string_array(text(&args[0]).chars().map(String::from)),
-            StrOp::ParseInt => parsed(text(&args[0]).parse::<i64>().ok().map(Value::Int), Value::Int(0)),
-            StrOp::ParseFloat => parsed(text(&args[0]).parse::<f64>().ok().map(Value::Float), Value::Float(0.0)),
-        })
-    }
-
     /// An operation of `std/array` that calls for host code (M1 ticket #13). Only `slice` can fail (E0503).
     fn array_op(&mut self, op: ArrayOp, args: Vec<Value>, span: &Span) -> Result<Value, Flow> {
         let Value::Array(items) = &args[0] else {
@@ -2055,39 +1999,6 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// The byte offset of the scalar value at index `i` of `s`, or the length of `s` when `i` is that length or more.
-fn byte_offset(s: &str, i: usize) -> usize {
-    s.char_indices().nth(i).map_or(s.len(), |(offset, _)| offset)
-}
-
-/// The result of a parse as `std/str` returns it: whether it succeeded, and the value (`zero` if not).
-fn parsed(value: Option<Value>, zero: Value) -> Value {
-    let ok = value.is_some();
-    Value::Tuple(Rc::from([Value::Bool(ok), value.unwrap_or(zero)]))
-}
-
-/// A string argument of a native operation. Sema has checked the type.
-fn text(v: &Value) -> &str {
-    match v {
-        Value::Str(s) => s,
-        other => unreachable!("sema checks that a string is passed, found {other:?}"),
-    }
-}
-
-/// The strings of an array argument, for `join`.
-fn texts(v: &Value) -> Vec<Rc<str>> {
-    match v {
-        Value::Array(items) => items
-            .iter()
-            .map(|x| match x {
-                Value::Str(s) => s.clone(),
-                other => unreachable!("sema checks that an array of strings is passed, found {other:?}"),
-            })
-            .collect(),
-        other => unreachable!("sema checks that an array is passed, found {other:?}"),
-    }
-}
-
 fn int_arg(v: &Value) -> i64 {
     match v {
         Value::Int(n) => *n,
@@ -2095,17 +2006,17 @@ fn int_arg(v: &Value) -> i64 {
     }
 }
 
-fn string_value(s: &str) -> Value {
-    Value::Str(s.into())
-}
-
-fn string_array(parts: impl Iterator<Item = String>) -> Value {
-    Value::Array(Rc::new(parts.map(|p| Value::Str(p.into())).collect()))
-}
-
 /// Whether `start..end` is a range of scalar indexes of a sequence of `len` elements (`slice`, E0503 otherwise).
 fn in_slice_range(start: i64, end: i64, len: usize) -> bool {
     start >= 0 && start <= end && (end as u64) <= len as u64
+}
+
+/// A string argument of a native operation that the interpreter still runs (`shell.bar`). Sema has checked the type.
+fn text(v: &Value) -> &str {
+    match v {
+        Value::Str(s) => s,
+        other => unreachable!("sema checks that a string is passed, found {other:?}"),
+    }
 }
 
 /// The name of a niri source in the scene (`source niri.NAME`).
