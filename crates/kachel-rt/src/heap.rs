@@ -17,6 +17,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kachel_sema::Ty;
 
@@ -105,12 +106,26 @@ pub type MapEntry = (Vec<u64>, Vec<u64>);
 
 thread_local! {
     static LIVE: Cell<usize> = const { Cell::new(0) };
+    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
     static DESCRIPTORS: RefCell<Vec<&'static Descriptor>> = const { RefCell::new(Vec::new()) };
 }
+
+/// The live objects of all threads: every allocation adds one, every free takes one away.
+static LIVE_TOTAL: AtomicUsize = AtomicUsize::new(0);
 
 /// The number of heap objects allocated and not yet freed on this thread.
 pub fn live_objects() -> usize {
     LIVE.with(|c| c.get())
+}
+
+/// The number of heap objects allocated on this thread so far (monotonic; frees do not count).
+pub fn allocations() -> u64 {
+    ALLOCATIONS.with(|c| c.get())
+}
+
+/// The number of heap objects allocated and not yet freed, over all threads.
+pub fn live_objects_total() -> usize {
+    LIVE_TOTAL.load(Ordering::SeqCst)
 }
 
 fn intern(kind: ObjKind, parts: Vec<Ty>, masks: Vec<Vec<bool>>) -> &'static Descriptor {
@@ -140,6 +155,8 @@ fn alloc(kind: ObjKind, desc: &'static Descriptor, words: usize) -> u64 {
     // two words long and 8-aligned.
     unsafe { (p as *mut Header).write(Header { rc: 1, kind, flags: 0, desc }) };
     LIVE.with(|c| c.set(c.get() + 1));
+    ALLOCATIONS.with(|c| c.set(c.get() + 1));
+    LIVE_TOTAL.fetch_add(1, Ordering::SeqCst);
     p
 }
 
@@ -266,6 +283,7 @@ unsafe fn free_object(p: u64) {
         ObjKind::Opaque => drop(Box::from_raw(word(p, OPAQUE_BOX) as *mut Box<dyn Any>)),
     }
     LIVE.with(|c| c.set(c.get() - 1));
+    LIVE_TOTAL.fetch_sub(1, Ordering::SeqCst);
     drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p as *mut u64, total)));
 }
 

@@ -2,7 +2,7 @@
 
 use crate::heap::{release, retain, str_get, str_new};
 use crate::typeinfo::type_info;
-use crate::{live_objects, Owned};
+use crate::{allocations, live_objects, live_objects_total, Owned};
 use kachel_sema::Ty;
 
 #[test]
@@ -180,4 +180,41 @@ fn a_closure_keeps_its_instance_and_its_environment_apart() {
         assert_eq!(crate::closure_instance(b), crate::NO_INSTANCE);
         release(b);
     }
+}
+
+#[test]
+fn allocations_counts_every_new_object_and_never_goes_down() {
+    let before = allocations();
+    let p = str_new("a");
+    let q = str_new("b");
+    assert_eq!(allocations(), before + 2, "each new object is one allocation");
+    // SAFETY: `p` and `q` are owned by us and released once each.
+    unsafe {
+        release(p);
+        release(q);
+    }
+    assert_eq!(allocations(), before + 2, "releasing does not count as an allocation");
+}
+
+#[test]
+fn live_objects_total_sees_objects_of_other_threads() {
+    // The worker allocates and frees its own objects (a heap object is freed on the thread that allocated it).
+    let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+    let (report_tx, report_rx) = std::sync::mpsc::channel::<usize>();
+    let worker = std::thread::spawn(move || {
+        let held: Vec<u64> = (0..3).map(|i| str_new(&i.to_string())).collect();
+        report_tx.send(live_objects()).expect("the main thread waits for the report");
+        held_rx.recv().expect("the main thread says when to free");
+        for p in held {
+            // SAFETY: each pointer is owned by this thread (from `str_new`) and released once.
+            unsafe { release(p) };
+        }
+    });
+    let local = report_rx.recv().expect("the worker reports its live objects");
+    // Other tests run in parallel and may free their own objects, so only the lower bound is exact here: the
+    // three objects of the worker are alive in the total.
+    assert_eq!(local, 3, "the worker's own count");
+    assert!(live_objects_total() >= 3, "the worker's objects are counted globally");
+    held_tx.send(()).expect("the worker waits for the signal");
+    worker.join().expect("the worker finishes");
 }
