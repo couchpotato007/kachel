@@ -88,9 +88,8 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
    - Carried, open: idle VmRSS of the sample bar is 19.0–19.2 MB on the JIT against 15.0–15.2 MB on the interpreter,
      and #59's goal (not above 14.4 MB) is missed too: both are on #73. Still refused on the JIT (`RefusalKind::
      DynamicUse`): a polymorphically recursive function as a value or component, or passing functions/signals/
-     elements to one: #74 decides. 
-   - Next, one ticket at a time (one cargo process): #68 random program
-     generator, #72 bench and C references, #73 optimise (memory), #76, #77, #78, then #74 completion (JIT default,
+     elements to one: #74 decides.
+   - Next, one ticket at a time (one cargo process): #72 bench and C references, #73 optimise (memory), #76, #77, #78, then #74 completion (JIT default,
      aarch64, language reference). At the end: review the branch (inline or a Haiku agent, not the `code-review`
      skill), fix in one implementer, close #34, and remove the agent worktrees under `.claude/worktrees/` with their
      `worktree-agent-*` branches (some are locked: `git worktree remove -f -f`).
