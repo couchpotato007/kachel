@@ -693,7 +693,9 @@ dependencies = [
 name = "kachel-rt"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "kachel-sema",
+ "kachel-std",
 ]
 
 [[package]]
