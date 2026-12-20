@@ -61,6 +61,8 @@
                 0.0
               ],
               "background": "#00000000",
+              "grow": 0.0,
+              "shrink": 1.0,
               "color": "#ebcb8bff"
             }
           },
@@ -116,6 +118,8 @@
                     0.0
                   ],
                   "background": "#3b4252ff",
+                  "grow": 0.0,
+                  "shrink": 1.0,
                   "color": "#ffffffff"
                 }
               },
@@ -155,6 +159,8 @@
                     0.0
                   ],
                   "background": "#333333ff",
+                  "grow": 0.0,
+                  "shrink": 1.0,
                   "color": "#ffffffff"
                 }
               }
@@ -175,7 +181,12 @@
                 0.0
               ],
               "gap": 6.0,
-              "background": "#00000000"
+              "background": "#00000000",
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "row",
+              "justify": "start",
+              "items": "end"
             }
           },
           {
@@ -226,6 +237,8 @@
                     0.0
                   ],
                   "background": "#00000000",
+                  "grow": 0.0,
+                  "shrink": 1.0,
                   "color": "#ffffffff"
                 }
               },
@@ -260,6 +273,8 @@
                     0.0
                   ],
                   "background": "#00000000",
+                  "grow": 0.0,
+                  "shrink": 1.0,
                   "color": "#ffffffff"
                 }
               }
@@ -279,7 +294,14 @@
                 0.0,
                 0.0
               ],
-              "background": "#434c5eff"
+              "gap": 0.0,
+              "background": "#434c5eff",
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "column",
+              "justify": "start",
+              "items": "end",
+              "width": 160.0
             }
           }
         ],
@@ -299,7 +321,12 @@
             0.0
           ],
           "gap": 8.0,
-          "background": "#00000000"
+          "background": "#00000000",
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "column",
+          "justify": "start",
+          "items": "center"
         }
       }
     ],

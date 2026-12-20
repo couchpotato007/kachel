@@ -55,6 +55,8 @@
             0.0
           ],
           "background": "#00000000",
+          "grow": 0.0,
+          "shrink": 1.0,
           "color": "#ebcb8bff"
         }
       }

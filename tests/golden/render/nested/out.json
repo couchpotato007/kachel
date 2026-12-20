@@ -115,6 +115,8 @@
                             0.0
                           ],
                           "background": "#00000000",
+                          "grow": 0.0,
+                          "shrink": 1.0,
                           "color": "#00ff00ff"
                         }
                       }
@@ -180,6 +182,8 @@
                             0.0
                           ],
                           "background": "#00000000",
+                          "grow": 0.0,
+                          "shrink": 1.0,
                           "color": "#ff8800ff"
                         }
                       }
@@ -206,7 +210,12 @@
                     0.0
                   ],
                   "gap": 4.0,
-                  "background": "#00000000"
+                  "background": "#00000000",
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "row",
+                  "justify": "start",
+                  "items": "center"
                 }
               }
             ],
@@ -232,7 +241,12 @@
             0.0
           ],
           "gap": 0.0,
-          "background": "#00000000"
+          "background": "#00000000",
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "row",
+          "justify": "start",
+          "items": "center"
         }
       }
     ],

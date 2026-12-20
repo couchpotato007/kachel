@@ -78,6 +78,8 @@
                     0.0
                   ],
                   "background": "#00000000",
+                  "grow": 0.0,
+                  "shrink": 1.0,
                   "color": "#ffffffff"
                 }
               }
@@ -135,6 +137,8 @@
                     0.0
                   ],
                   "background": "#00000000",
+                  "grow": 0.0,
+                  "shrink": 1.0,
                   "color": "#ffffffff"
                 }
               }
@@ -192,6 +196,8 @@
                     0.0
                   ],
                   "background": "#00000000",
+                  "grow": 0.0,
+                  "shrink": 1.0,
                   "color": "#ffffffff"
                 }
               }
@@ -218,7 +224,12 @@
             0.0
           ],
           "gap": 0.0,
-          "background": "#00000000"
+          "background": "#00000000",
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "column",
+          "justify": "start",
+          "items": "start"
         }
       }
     ],

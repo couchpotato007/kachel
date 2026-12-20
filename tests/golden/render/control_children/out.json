@@ -94,6 +94,8 @@
                     0.0
                   ],
                   "background": "#00000000",
+                  "grow": 0.0,
+                  "shrink": 1.0,
                   "color": "#a3be8cff"
                 }
               },
@@ -143,6 +145,8 @@
                         0.0
                       ],
                       "background": "#00000000",
+                      "grow": 0.0,
+                      "shrink": 1.0,
                       "color": "#ffffffff"
                     }
                   },
@@ -177,6 +181,8 @@
                         0.0
                       ],
                       "background": "#00000000",
+                      "grow": 0.0,
+                      "shrink": 1.0,
                       "color": "#ebcb8bff"
                     }
                   }
@@ -197,7 +203,12 @@
                     0.0
                   ],
                   "gap": 8.0,
-                  "background": "#00000000"
+                  "background": "#00000000",
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "row",
+                  "justify": "start",
+                  "items": "center"
                 }
               },
               {
@@ -246,6 +257,8 @@
                         0.0
                       ],
                       "background": "#00000000",
+                      "grow": 0.0,
+                      "shrink": 1.0,
                       "color": "#ffffffff"
                     }
                   },
@@ -280,6 +293,8 @@
                         0.0
                       ],
                       "background": "#00000000",
+                      "grow": 0.0,
+                      "shrink": 1.0,
                       "color": "#ebcb8bff"
                     }
                   }
@@ -300,7 +315,12 @@
                     0.0
                   ],
                   "gap": 8.0,
-                  "background": "#00000000"
+                  "background": "#00000000",
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "row",
+                  "justify": "start",
+                  "items": "center"
                 }
               },
               {
@@ -349,6 +369,8 @@
                         0.0
                       ],
                       "background": "#00000000",
+                      "grow": 0.0,
+                      "shrink": 1.0,
                       "color": "#ffffffff"
                     }
                   },
@@ -383,6 +405,8 @@
                         0.0
                       ],
                       "background": "#00000000",
+                      "grow": 0.0,
+                      "shrink": 1.0,
                       "color": "#ebcb8bff"
                     }
                   }
@@ -403,7 +427,12 @@
                     0.0
                   ],
                   "gap": 8.0,
-                  "background": "#00000000"
+                  "background": "#00000000",
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "row",
+                  "justify": "start",
+                  "items": "center"
                 }
               },
               {
@@ -437,6 +466,8 @@
                     0.0
                   ],
                   "background": "#00000000",
+                  "grow": 0.0,
+                  "shrink": 1.0,
                   "color": "#88c0d0ff"
                 }
               }
@@ -457,7 +488,12 @@
                 0.0
               ],
               "gap": 6.0,
-              "background": "#00000000"
+              "background": "#00000000",
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "column",
+              "justify": "start",
+              "items": "start"
             }
           }
         ],
@@ -476,7 +512,13 @@
             0.0,
             0.0
           ],
-          "background": "#2e3440ff"
+          "gap": 0.0,
+          "background": "#2e3440ff",
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "column",
+          "justify": "start",
+          "items": "start"
         }
       }
     ],

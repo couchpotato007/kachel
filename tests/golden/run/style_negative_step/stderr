@@ -1,4 +1,4 @@
 panic[E0514]: the step of the spacing scale must be >= 0, found -1
-  at kachel/style.step (kachel/style/style.kl:39:3)
-  at kachel/style.p (kachel/style/style.kl:45:11)
+  at kachel/style.step (kachel/style/style.kl:56:3)
+  at kachel/style.p (kachel/style/style.kl:62:11)
   at main (main.kl:5:9)
