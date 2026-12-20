@@ -156,7 +156,7 @@ fn prop<'v>(props: &'v [(Rc<str>, Owned)], label: &str) -> Option<&'v Owned> {
 }
 
 /// A `Length` prop in logical pixels, if the element has it.
-fn opt_length(props: &[(Rc<str>, Owned)], label: &str) -> Option<f32> {
+pub(crate) fn opt_length(props: &[(Rc<str>, Owned)], label: &str) -> Option<f32> {
     match prop(props, label).map(|value| (value.info().ty(), value.words()[0])) {
         Some((Ty::Length, bits)) => Some(f64::from_bits(bits) as f32),
         _ => None,
@@ -218,10 +218,10 @@ pub fn layout(root: &mut Node, width: f32, height: f32, fs: &mut FontSystem) {
     place(root, &tree, top, (0.0, 0.0));
 }
 
-/// The size of a node: the prop `name` if the element sets it, else the root's surface size (`fill`) for a root, else
+/// The size of a node: its computed size if the element sets it, else the root's surface size (`fill`) for a root, else
 /// the size of its content (`content`), else automatic.
-fn dimension(props: &[(Rc<str>, Owned)], name: &str, fill: Option<f32>, content: Option<f32>) -> Dimension {
-    match opt_length(props, name).or(fill).or(content) {
+fn dimension(size: Option<f32>, fill: Option<f32>, content: Option<f32>) -> Dimension {
+    match size.or(fill).or(content) {
         Some(x) => length(x),
         None => auto(),
     }
@@ -242,14 +242,31 @@ fn padded(content: (f32, f32), c: &Computed) -> (f32, f32) {
     (content.0 + c.padding[1] + c.padding[3], content.1 + c.padding[0] + c.padding[2])
 }
 
-/// The style of a leaf: its size is its content (`content`), or the surface for a root; `margin` is its computed margin.
-fn leaf_style(node: &Node, root: bool, surface: (f32, f32), content: (f32, f32), margin: [f32; 4]) -> Style {
+/// The minimum and maximum sizes of the computed values, as taffy's `min_size` and `max_size` (automatic where unset).
+fn bounds(c: &Computed) -> (Size<LengthPercentageAuto>, Size<LengthPercentageAuto>) {
+    let bound = |x: Option<f32>| match x {
+        Some(x) => length(x),
+        None => auto(),
+    };
+    (
+        Size { width: bound(c.min_width), height: bound(c.min_height) },
+        Size { width: bound(c.max_width), height: bound(c.max_height) },
+    )
+}
+
+/// The style of a leaf: its size is its content (`content`), or the surface for a root; `c` is its computed values.
+fn leaf_style(c: &Computed, root: bool, surface: (f32, f32), content: (f32, f32)) -> Style {
+    let (min_size, max_size) = bounds(c);
     Style {
         size: Size {
-            width: dimension(&node.props, "width", root.then_some(surface.0), Some(content.0)),
-            height: dimension(&node.props, "height", root.then_some(surface.1), Some(content.1)),
+            width: dimension(c.width, root.then_some(surface.0), Some(content.0)),
+            height: dimension(c.height, root.then_some(surface.1), Some(content.1)),
         },
-        margin: margin_rect(margin),
+        min_size,
+        max_size,
+        margin: margin_rect(c.margin),
+        flex_grow: c.grow,
+        flex_shrink: c.shrink,
         ..Default::default()
     }
 }
@@ -262,27 +279,27 @@ fn add(node: &Node, tree: &mut TaffyTree<()>, fs: &mut FontSystem, surface: (f32
         Kind::Text { text, size, .. } => {
             let c = computed(node);
             let content = padded(text_size(fs, text, *size), &c);
-            tree.new_leaf(leaf_style(node, root, surface, content, c.margin)).expect("taffy leaf")
+            tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
         }
         Kind::Button { text, size, .. } => {
             let c = computed(node);
             let content = padded(text_size(fs, text, *size), &c);
-            tree.new_leaf(leaf_style(node, root, surface, content, c.margin)).expect("taffy leaf")
+            tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
         }
         Kind::Error { component, code, .. } => {
             let content = text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE);
-            tree.new_leaf(leaf_style(node, root, surface, content, [0.0; 4])).expect("taffy leaf")
+            tree.new_leaf(leaf_style(&style::NONE, root, surface, content)).expect("taffy leaf")
         }
-        Kind::Row { align, .. } => {
-            let style = container(node, &computed(node), FlexDirection::Row, *align, root, surface);
+        Kind::Row { .. } => {
+            let style = container(&computed(node), FlexDirection::Row, root, surface);
             add_children(node, style, tree, fs, surface)
         }
-        Kind::Column { align, .. } => {
-            let style = container(node, &computed(node), FlexDirection::Column, *align, root, surface);
+        Kind::Column { .. } => {
+            let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, surface)
         }
-        Kind::Box { align, .. } => {
-            let style = container(node, &computed(node), FlexDirection::Column, *align, root, surface);
+        Kind::Box { .. } => {
+            let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, surface)
         }
     }
@@ -301,28 +318,29 @@ fn add_children(
 }
 
 /// The style of a flex container: its direction, the computed `gap` along the main axis, the computed padding and margin,
-/// and `align` across it.
-fn container(
-    node: &Node,
-    c: &Computed,
-    direction: FlexDirection,
-    align: Align,
-    root: bool,
-    surface: (f32, f32),
-) -> Style {
-    let cross = match align {
+/// `justify` along the main axis and `items` across it, its flex factors and its sizes.
+fn container(c: &Computed, direction: FlexDirection, root: bool, surface: (f32, f32)) -> Style {
+    let cross = match c.items {
         Align::Start => AlignItems::START,
         Align::Center => AlignItems::CENTER,
         Align::End => AlignItems::END,
+    };
+    let main = match c.justify {
+        style::Justify::Start => JustifyContent::START,
+        style::Justify::Center => JustifyContent::CENTER,
+        style::Justify::End => JustifyContent::END,
+        style::Justify::Between => JustifyContent::SPACE_BETWEEN,
     };
     let gap = match direction {
         FlexDirection::Row => Size { width: length(c.gap), height: length(0.0) },
         _ => Size { width: length(0.0), height: length(c.gap) },
     };
     let pad = c.padding;
+    let (min_size, max_size) = bounds(c);
     Style {
         flex_direction: direction,
         align_items: cross,
+        justify_content: main,
         gap,
         padding: taffy::Rect {
             top: length(pad[0]),
@@ -332,9 +350,13 @@ fn container(
         },
         margin: margin_rect(c.margin),
         size: Size {
-            width: dimension(&node.props, "width", root.then_some(surface.0), None),
-            height: dimension(&node.props, "height", root.then_some(surface.1), None),
+            width: dimension(c.width, root.then_some(surface.0), None),
+            height: dimension(c.height, root.then_some(surface.1), None),
         },
+        min_size,
+        max_size,
+        flex_grow: c.grow,
+        flex_shrink: c.shrink,
         ..Default::default()
     }
 }
@@ -468,19 +490,63 @@ fn node_json(node: &Node) -> Json {
 }
 
 /// The computed values as the scene shows them (ADR 0033): padding and margin as `[top, right, bottom, left]`, the
-/// background always, the `gap` of a flex container and the `color` of a text or a button.
+/// background always, the flex factors, the sizes that are set, the `direction`, `gap`, `justify` and `items` of a flex
+/// container (`Row`, `Column`, `Box`) and the `color` of a text or a button.
 fn computed_json(kind: &Kind, c: &Computed) -> Json {
     let mut out = Map::new();
     out.insert("padding".into(), json!(c.padding));
     out.insert("margin".into(), json!(c.margin));
-    if matches!(kind, Kind::Row { .. } | Kind::Column { .. }) {
+    let direction = match kind {
+        Kind::Row { .. } => Some("row"),
+        Kind::Column { .. } | Kind::Box { .. } => Some("column"),
+        _ => None,
+    };
+    if direction.is_some() {
         out.insert("gap".into(), json!(c.gap));
     }
     out.insert("background".into(), json!(style::hex(c.background)));
+    out.insert("grow".into(), json!(c.grow));
+    out.insert("shrink".into(), json!(c.shrink));
+    if let Some(direction) = direction {
+        out.insert("direction".into(), json!(direction));
+        out.insert("justify".into(), json!(justify_name(c.justify)));
+        out.insert("items".into(), json!(items_name(c.items)));
+    }
+    for (label, size) in [
+        ("width", c.width),
+        ("height", c.height),
+        ("min_width", c.min_width),
+        ("min_height", c.min_height),
+        ("max_width", c.max_width),
+        ("max_height", c.max_height),
+    ] {
+        if let Some(size) = size {
+            out.insert(label.into(), json!(size));
+        }
+    }
     if matches!(kind, Kind::Text { .. } | Kind::Button { .. }) {
         out.insert("color".into(), json!(style::hex(c.color)));
     }
     Json::Object(out)
+}
+
+/// The written name of a main-axis alignment in the scene.
+fn justify_name(justify: style::Justify) -> &'static str {
+    match justify {
+        style::Justify::Start => "start",
+        style::Justify::Center => "center",
+        style::Justify::End => "end",
+        style::Justify::Between => "between",
+    }
+}
+
+/// The written name of a cross-axis alignment in the scene.
+fn items_name(items: Align) -> &'static str {
+    match items {
+        Align::Start => "start",
+        Align::Center => "center",
+        Align::End => "end",
+    }
 }
 
 /// The values of named signals (`state`, `derived`) as the scene shows them.
