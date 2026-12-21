@@ -20,7 +20,7 @@ $ inspect --socket {socket} state.get path=Bar
 state clicks = 6
 $ inspect --socket {socket} fake.log service=niri
 {"FocusWorkspace":{"reference":{"Id":2}}}
-$ inspect --socket {socket} time.advance ms=1000
+$ inspect --socket {socket} clock.advance by=1000
 advanced 1000
 $ inspect --socket {socket} screenshot surface=bar-DP-1 --out shot.png
 wrote shot.png (1920x30)

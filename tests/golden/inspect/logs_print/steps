@@ -1,0 +1,3 @@
+# {socket} is the socket of the shell (ADR 0031). The log has what `main` printed, then what the click printed.
+inspect --socket {socket} click surface=bar-HEADLESS-1 x=1 y=1
+inspect --socket {socket} logs

@@ -91,7 +91,7 @@ pub(crate) trait Backend {
     }
     /// An event that the service could not apply.
     fn warn_ignored(&self, event: &Event) {
-        eprintln!("warning[W0006]: niri sent an event the service cannot apply: {event:?}");
+        crate::logged_eprintln!("warning[W0006]: niri sent an event the service cannot apply: {event:?}");
     }
 }
 
@@ -126,7 +126,7 @@ impl Backend for FakeBackend {
     }
 
     fn warn_ignored(&self, event: &Event) {
-        eprintln!("warning[W0003]: the fake niri ignores an event it cannot apply: {event:?}");
+        crate::logged_eprintln!("warning[W0003]: the fake niri ignores an event it cannot apply: {event:?}");
     }
 }
 
@@ -144,7 +144,7 @@ impl FakeBackend {
             .open(path)
             .and_then(|mut file| writeln!(file, "{line}"));
         if let Err(e) = written {
-            eprintln!("error[E0513]: cannot write the fake log {}: {e}", path.display());
+            crate::logged_eprintln!("error[E0513]: cannot write the fake log {}: {e}", path.display());
         }
     }
 }

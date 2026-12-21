@@ -32,8 +32,35 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   dismisses it when no handler took the key; its reply gets `dismissed` with the one name.
 - Panels are surfaces too (ADR 0073): `panel-N` with `kind` `panel`, `parent`, `output`, `position`, `keyboard` and
   `exclusive_zone` in the tree. A `click` on a panel's button or a `key` reaches it like any surface.
-- `fake.log service=niri`: the actions the fake niri recorded so far. `time.advance ms=N`: moves a fake clock (`E0014`
+- `fake.log service=niri`: the actions the fake niri recorded so far. `clock.advance by=N`: moves a fake clock (`E0014`
   with a real one). With `--inspect-socket` the fake clock moves only this way, and the run ends when killed.
+- `wait`, `logs` and `reload` are described in the next section.
+
+## Waiting, the log and reloading (#122)
+
+- `clock.advance by=N` moves a fake clock by N ms in frames; `clock.advance settle=true` steps frames until nothing moves.
+  Both are refused with E0014 on a real clock (a shell started without `--fake time=FILE`).
+- `wait [timeout=MS]`: answers `{"waited": ms}` once the shell is idle, i.e. no surface's motion runs and no timer of the
+  program is due within a frame. On a real clock the answer comes when the shell is idle, while other requests keep being
+  answered. After `timeout` (5000 ms by default) without idle it is E0035 (`kachel explain E0035`): a repeating timer or an
+  endless animation keeps the shell busy.
+- `logs [since=N]`: the last 1000 entries of the run, each as `out: text` (what the program prints) or `err: text` (the
+  warnings, errors and panic reports on stderr). `--json` gives `seq`, `time` (the run's clock in ms), `stream`, `text`,
+  and `next`: pass `next` as `since` next time to get only the new entries.
+- `reload`: checks the project now and installs the new generation when it has no errors, without waiting for the file
+  watcher's debounce. The answer is `reload.status` after the reload. With `--no-reload` the shell refuses it.
+  The socket stays open across a reload: a request sent meanwhile is answered by the new generation, and a parked `wait`
+  goes on there.
+
+An agent's loop: act, then wait, then look.
+
+```sh
+inspect --socket S pointer surface=bar-DP-1 x=20 y=20 action=move   # starts a 200 ms transition
+inspect --socket S --json wait                                       # {"waited": 304} on a fake clock: nothing moves any more
+inspect --socket S screenshot surface=bar-DP-1 --out after.png
+```
+
+On a fake clock, `wait` moves the clock itself, so the same three lines show the settled frame without `clock.advance`.
 
 ## Finding nodes and revisions (#121)
 

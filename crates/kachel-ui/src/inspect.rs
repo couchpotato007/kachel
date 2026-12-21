@@ -29,13 +29,30 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 /// The code of an error the shell reports with a diagnostic in `data` (the state errors, a panic, E0014).
 const APP_ERROR: i64 = -32000;
-/// The fake time after which `time.advance {settle: true}` gives up (E0032).
+/// The fake time after which `clock.advance {settle: true}` gives up (E0032).
 const SETTLE_LIMIT_MS: i64 = 60_000;
+/// The `timeout` of `wait` when it has none, in ms (#122).
+const WAIT_DEFAULT_MS: i64 = 5_000;
 
 /// A request that arrived: the connection to answer on, and the line that was sent.
 pub(crate) struct Request {
     stream: UnixStream,
     line: String,
+}
+
+/// A `wait` on a real clock that is not idle yet (#122): its connection, its request id, the frame time it started at, and its
+/// timeout. It is answered from the loop, when the shell is idle or the timeout has passed.
+pub(crate) struct Parked {
+    stream: UnixStream,
+    id: Json,
+    started: i64,
+    timeout: i64,
+}
+
+/// What a request comes to: an answer at once, or a `wait` to park until the shell is idle.
+enum Begun {
+    Answer(Json),
+    Park { id: Json, timeout: i64 },
 }
 
 /// The structure of a tree for the revision (#121): per node in pre-order its `ident`, its type, its id, whether it exits, and
@@ -87,19 +104,68 @@ impl Criteria<'_> {
 }
 
 /// The inspector socket of a shell (ADR 0031). It keeps the run alive while it is open. The socket file is removed when the
-/// inspector is dropped.
+/// inspector is dropped, unless it was carried on to the next generation (#122).
 pub struct Inspector {
-    path: PathBuf,
+    file: SocketFile,
     requests: Rc<RefCell<Vec<Request>>>,
+    /// A clone of the listener, kept for the next generation (#122): the loop's source owns the other one.
+    kept: UnixListener,
+    hold_clock: bool,
+}
+
+/// The file of the inspector's socket, removed when it is dropped. It moves with the inspector from one generation to the
+/// next (#122), so it is removed when the run ends, also when a carried inspector is never resumed.
+struct SocketFile(PathBuf);
+
+impl Drop for SocketFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The inspector of a generation that a reload hands on (#122): its socket, its requests not yet answered, and its parked
+/// waits. The socket stays open between two generations, so a connection made in between waits in its backlog.
+pub struct CarriedInspector {
+    file: SocketFile,
+    listener: UnixListener,
+    hold_clock: bool,
+    requests: Vec<Request>,
+    pub(crate) waits: Vec<CarriedWait>,
+}
+
+/// A `wait` parked on a real clock, carried to the next generation (#122): its connection, its request id, its timeout, and the
+/// ms it has waited so far (the frame time starts anew with each runtime).
+pub struct CarriedWait {
+    stream: UnixStream,
+    id: Json,
+    waited: i64,
+    timeout: i64,
 }
 
 impl Inspector {
     /// Binds the socket at `path` (a stale file there is replaced) and watches it on the loop of `runtime`. With `hold_clock`
-    /// a fake clock moves only with `time.advance` (ADR 0031).
+    /// a fake clock moves only with `clock.advance` (ADR 0031).
     pub(crate) fn open(path: PathBuf, runtime: &mut Runtime<'_>, hold_clock: bool) -> Result<Inspector, String> {
         let _ = fs::remove_file(&path);
         let listener = UnixListener::bind(&path).map_err(|e| format!("cannot open the inspector socket ({e})"))?;
-        let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+        Self::watch_listener(SocketFile(path), listener, runtime, hold_clock, Rc::default())
+    }
+
+    /// Takes over the inspector of the previous generation (#122): its listener is watched by `runtime` at once, and its
+    /// requests are queued as they were. The socket file is not touched.
+    pub(crate) fn adopt(carried: CarriedInspector, runtime: &mut Runtime<'_>) -> Result<Inspector, String> {
+        let requests = Rc::new(RefCell::new(carried.requests));
+        Self::watch_listener(carried.file, carried.listener, runtime, carried.hold_clock, requests)
+    }
+
+    fn watch_listener(
+        file: SocketFile,
+        listener: UnixListener,
+        runtime: &mut Runtime<'_>,
+        hold_clock: bool,
+        requests: Rc<RefCell<Vec<Request>>>,
+    ) -> Result<Inspector, String> {
+        let kept = listener.try_clone().map_err(|e| format!("cannot open the inspector socket ({e})"))?;
         let queue = Rc::clone(&requests);
         runtime
             .watch_listener(listener, hold_clock, move |listener: &UnixListener| {
@@ -119,18 +185,37 @@ impl Inspector {
                 }
             })
             .map_err(|e| format!("cannot watch the inspector socket ({e})"))?;
-        Ok(Inspector { path, requests })
+        Ok(Inspector { file, requests, kept, hold_clock })
     }
 
     /// The requests that arrived since the last call, in order.
     pub(crate) fn take(&self) -> Vec<Request> {
         std::mem::take(&mut self.requests.borrow_mut())
     }
+
+    /// Puts back requests that were taken but not answered: the next generation answers them (#122).
+    fn put_back(&self, unanswered: impl Iterator<Item = Request>) {
+        self.requests.borrow_mut().splice(0..0, unanswered);
+    }
+
+    /// Gives the inspector to the next generation (#122), with the parked waits of the shell.
+    pub(crate) fn into_carry(self, waits: Vec<CarriedWait>) -> CarriedInspector {
+        let requests = std::mem::take(&mut *self.requests.borrow_mut());
+        CarriedInspector { file: self.file, listener: self.kept, hold_clock: self.hold_clock, requests, waits }
+    }
 }
 
-impl Drop for Inspector {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+impl Parked {
+    /// The parked wait as the next generation takes it (#122): the ms it has waited at `now` (the frame time of this runtime).
+    pub(crate) fn carry(self, now: i64) -> CarriedWait {
+        CarriedWait { stream: self.stream, id: self.id, waited: now - self.started, timeout: self.timeout }
+    }
+}
+
+impl CarriedWait {
+    /// The parked wait in the next generation: it has waited `waited` ms already, at the frame time `now` of its runtime.
+    pub(crate) fn adopt(self, now: i64) -> Parked {
+        Parked { stream: self.stream, id: self.id, started: now - self.waited, timeout: self.timeout }
     }
 }
 
@@ -236,6 +321,23 @@ fn invalid(message: impl Into<String>) -> RpcError {
 /// An error that carries a diagnostic code (E0006, E0007, E0008, E0010, E0014).
 fn diagnostic(code: &str, message: String) -> RpcError {
     RpcError { code: APP_ERROR, data: Some(json!({"code": code, "message": message})), message }
+}
+
+/// The `timeout` of a `wait` in ms: `WAIT_DEFAULT_MS` when it is absent, never negative (#122).
+fn wait_timeout(params: &Json) -> Result<i64, RpcError> {
+    if params.get("timeout").is_none() {
+        return Ok(WAIT_DEFAULT_MS);
+    }
+    let timeout = int_param(params, "timeout")?;
+    if timeout < 0 {
+        return Err(invalid("`timeout` must not be negative"));
+    }
+    Ok(timeout)
+}
+
+/// The E0035 of a `wait` that did not see the shell idle within `timeout` ms (#122).
+fn not_idle(timeout: i64) -> RpcError {
+    diagnostic("E0035", format!("the shell did not become idle within {timeout} ms"))
 }
 
 fn state_error(error: StateError) -> RpcError {
@@ -559,18 +661,104 @@ fn pointer_position(params: &Json, root: &Node, action: PointerAction) -> Result
 
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Answers the requests that arrived since the last iteration (ADR 0031). Each request runs; then the shell settles and
-    /// renders, as after an event, and only then the answer is sent.
+    /// renders, as after an event, and only then the answer is sent. A `wait` on a real clock that is not idle is parked, and
+    /// answered by `serve_parked` (#122). After a reload, nothing is answered until the new generation has drawn its surfaces,
+    /// and what follows a `reload` is left for the next generation.
     pub(crate) fn serve_inspector(&mut self) {
+        if self.awaits_first_frame {
+            return;
+        }
         let requests = match &self.inspector {
             Some(inspector) => inspector.take(),
             None => return,
         };
-        for Request { stream, line } in requests {
-            let answer = self.answer(&line);
-            self.tree.settle();
-            self.frame();
-            reply(stream, &answer);
+        let mut requests = requests.into_iter();
+        for Request { stream, line } in requests.by_ref() {
+            match self.begin(&line) {
+                Begun::Answer(answer) => self.answer_on(stream, &answer),
+                Begun::Park { id, timeout } => {
+                    let started = self.tree.runtime().frame_time_ms();
+                    self.parked.push(Parked { stream, id, started, timeout });
+                }
+            }
+            if self.reload.reloaded.is_some() {
+                break;
+            }
         }
+        if self.reload.reloaded.is_some() {
+            if let Some(inspector) = &self.inspector {
+                inspector.put_back(requests);
+            }
+            return;
+        }
+        self.serve_parked();
+    }
+
+    /// Settles and renders the tree as after an event, then sends `answer` on `stream`.
+    fn answer_on(&mut self, stream: UnixStream, answer: &Json) {
+        self.tree.settle();
+        self.frame();
+        reply(stream, answer);
+    }
+
+    /// Answers the parked `wait`s (#122): one whose shell is idle gets `waited` (the real time it took), one whose timeout has
+    /// passed gets E0035. The others stay parked, and the loop is woken to check them again within a frame: nothing is parked
+    /// while no `wait` is waiting, so the loop is not woken then.
+    fn serve_parked(&mut self) {
+        if self.parked.is_empty() {
+            return;
+        }
+        let now = self.tree.runtime().frame_time_ms();
+        for parked in std::mem::take(&mut self.parked) {
+            let waited = now - parked.started;
+            if self.is_idle() {
+                self.answer_on(parked.stream, &response(parked.id, Ok(json!({"waited": waited}))));
+            } else if waited >= parked.timeout {
+                self.answer_on(parked.stream, &response(parked.id, Err(not_idle(parked.timeout))));
+            } else {
+                self.parked.push(parked);
+            }
+        }
+        if !self.parked.is_empty() {
+            self.tree.runtime().wake_for_wait(FRAME_MS);
+        }
+    }
+
+    /// Reads a request and runs it, unless it is a `wait` on a real clock that is not idle: that one is parked (#122).
+    fn begin(&mut self, line: &str) -> Begun {
+        self.sync_revision();
+        let request: Json = match serde_json::from_str(line) {
+            Ok(request) => request,
+            Err(e) => {
+                let error = RpcError { code: PARSE_ERROR, message: format!("parse error: {e}"), data: None };
+                return Begun::Answer(response(Json::Null, Err(error)));
+            }
+        };
+        let id = request.get("id").cloned().unwrap_or(Json::Null);
+        let Some(method) = request.get("method").and_then(Json::as_str) else {
+            let error = RpcError { code: INVALID_REQUEST, message: "a request needs a `method`".into(), data: None };
+            return Begun::Answer(response(id, Err(error)));
+        };
+        let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+        if method == "wait" && !self.tree.runtime().is_fake() {
+            return match wait_timeout(&params) {
+                Err(error) => Begun::Answer(response(id, Err(error))),
+                Ok(_) if self.is_idle() => Begun::Answer(response(id, Ok(json!({"waited": 0})))),
+                Ok(timeout) => Begun::Park { id, timeout },
+            };
+        }
+        let outcome = self.call(method, &params);
+        Begun::Answer(response(id, outcome))
+    }
+
+    /// Whether the shell is idle (#122): no surface's motion runs, and no timer of the program is due within `FRAME_MS`.
+    fn is_idle(&mut self) -> bool {
+        if self.open.iter().any(|open| open.motion.is_running()) {
+            return false;
+        }
+        let runtime = self.tree.runtime();
+        let now = runtime.now_ms();
+        runtime.next_timer_due().is_none_or(|due| due > now + FRAME_MS)
     }
 
     /// Brings the revision up to date (#121). It changes when the structure of the tree changes: an element appears or
@@ -613,26 +801,6 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Err(RpcError { code: APP_ERROR, message, data: Some(data) })
     }
 
-    /// The answer to one request line: a JSON-RPC response, with the same id as the request.
-    fn answer(&mut self, line: &str) -> Json {
-        self.sync_revision();
-        let request: Json = match serde_json::from_str(line) {
-            Ok(request) => request,
-            Err(e) => {
-                let error = RpcError { code: PARSE_ERROR, message: format!("parse error: {e}"), data: None };
-                return response(Json::Null, Err(error));
-            }
-        };
-        let id = request.get("id").cloned().unwrap_or(Json::Null);
-        let Some(method) = request.get("method").and_then(Json::as_str) else {
-            let error = RpcError { code: INVALID_REQUEST, message: "a request needs a `method`".into(), data: None };
-            return response(id, Err(error));
-        };
-        let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-        let outcome = self.call(method, &params);
-        response(id, outcome)
-    }
-
     fn call(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
         match method {
             "tree" => self.tree_of(params),
@@ -643,8 +811,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "find" => self.find(params),
             "key" => self.key(params),
             "pointer" => self.pointer(params),
-            "time.advance" => self.time_advance(params),
+            "clock.advance" => self.clock_advance(params),
+            "wait" => self.wait_fake(params),
             "fake.log" => self.fake_log(params),
+            "logs" => self.logs(params),
+            "reload" => self.reload_now(),
             "reload.status" => Ok(self.reload_status()),
             _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
         }
@@ -1147,29 +1318,46 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// `time.advance {ms}` or `time.advance {settle: true}` (ADR 0031, ADR 0067). `ms` moves the fake clock forward in frames:
+    /// `clock.advance {by}` or `clock.advance {settle: true}` (ADR 0031, ADR 0067; renamed from `time.advance` in #122). `by` moves the fake clock forward in frames:
     /// each timer due on the way runs, then the tree is settled and a frame drawn, so a state change inside the span starts
     /// its transition at its own time. `settle` steps frames of `FRAME_MS` while a transition runs, and stops with E0032
     /// after `SETTLE_LIMIT_MS`. The reply is the fake time that passed.
-    fn time_advance(&mut self, params: &Json) -> Result<Json, RpcError> {
-        let ms = params.get("ms");
+    fn clock_advance(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let by = params.get("by");
         let settle = params.get("settle");
-        let advanced = match (ms, settle) {
+        let advanced = match (by, settle) {
             (Some(_), None) => {
-                let ms = int_param(params, "ms")?;
-                if ms < 0 {
-                    return Err(invalid("`ms` must not be negative"));
+                let by = int_param(params, "by")?;
+                if by < 0 {
+                    return Err(invalid("`by` must not be negative"));
                 }
-                self.advance_frames(ms)?;
-                ms
+                self.advance_frames(by)?;
+                by
             }
             (None, Some(Json::Bool(true))) => self.settle_transitions()?,
-            _ => return Err(invalid("`time.advance` takes `ms` or `settle: true`, one of them")),
+            _ => return Err(invalid("`clock.advance` takes `by` or `settle: true`, one of them")),
         };
         Ok(json!({"advanced": advanced}))
     }
 
-    /// Moves the fake clock forward by `ms` in frames (see `time_advance`).
+    /// `wait {timeout?}` on a fake clock (#122): steps frames of `FRAME_MS` (the timers due on the way run) until the shell is
+    /// idle. The reply is the fake time that passed; E0035 once `timeout` of fake time has passed without it.
+    fn wait_fake(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let timeout = wait_timeout(params)?;
+        let start = self.tree.runtime().now_ms();
+        loop {
+            let elapsed = self.tree.runtime().now_ms() - start;
+            if self.is_idle() {
+                return Ok(json!({"waited": elapsed}));
+            }
+            if elapsed >= timeout {
+                return Err(not_idle(timeout));
+            }
+            self.advance_frames(FRAME_MS.min(timeout - elapsed))?;
+        }
+    }
+
+    /// Moves the fake clock forward by `by` ms in frames (see `clock_advance`).
     fn advance_frames(&mut self, ms: i64) -> Result<(), RpcError> {
         let target = self.tree.runtime().now_ms().saturating_add(ms);
         while let Some(due) = self.tree.runtime().next_due().filter(|due| *due <= target) {
@@ -1210,6 +1398,36 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.report(panic);
         }
         Ok(())
+    }
+
+    /// `reload` (#122): runs a hot reload now, as the watcher does once the edits have settled, even when no file changed. The
+    /// project is checked; with no errors the new generation is installed, and the loop stops after this answer, so that the
+    /// driver runs the new program. The answer is `reload.status` after the reload. A shell that does not reload refuses it.
+    fn reload_now(&mut self) -> Result<Json, RpcError> {
+        if self.reload.check.is_none() {
+            return Err(RpcError { code: INVALID_REQUEST, message: "this shell does not reload".into(), data: None });
+        }
+        self.reload.due.set(true);
+        self.reload.run_due();
+        Ok(self.reload_status())
+    }
+
+    /// `logs {since?}` (#122): the entries of the log whose `seq` is greater than `since` (all when it is absent), in order,
+    /// and `next`, the `since` to pass next time: the last `seq` answered, or `since` itself when none came.
+    fn logs(&self, params: &Json) -> Result<Json, RpcError> {
+        let since = match params.get("since") {
+            None => 0,
+            Some(value) => value.as_u64().ok_or_else(|| invalid("`since` must be a whole number"))?,
+        };
+        let entries = kachel_ir::log::entries_since(since);
+        let next = entries.last().map_or(since, |entry| entry.seq);
+        let entries: Vec<Json> = entries
+            .iter()
+            .map(|entry| {
+                json!({"seq": entry.seq, "time": entry.time, "stream": entry.stream.name(), "text": entry.text})
+            })
+            .collect();
+        Ok(json!({"entries": entries, "next": next}))
     }
 
     /// `fake.log {service}`: the actions the fake of the service recorded so far, as an array (ADR 0031).

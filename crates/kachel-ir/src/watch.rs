@@ -57,7 +57,7 @@ impl FileWatch {
         if added < 0 {
             let err = io::Error::last_os_error();
             if self.reported.insert(dir.to_path_buf()) {
-                eprintln!("warning[W0010]: hot reload cannot watch {}: {err}", dir.display());
+                crate::logged_eprintln!("warning[W0010]: hot reload cannot watch {}: {err}", dir.display());
             }
         }
         let Ok(entries) = fs::read_dir(dir) else {

@@ -204,7 +204,7 @@ fn a_timer_that_writes_the_state_of_a_removed_component_does_not_crash() {
         assert!(clicked.status.success(), "{backend}: {}", stderr_of(&clicked));
         let hidden = shell.inspect(&["state.set", "path=Host", "name=show", "value=false"]);
         assert!(hidden.status.success(), "{backend}: {}", stderr_of(&hidden));
-        let advanced = shell.inspect(&["time.advance", "ms=1000"]);
+        let advanced = shell.inspect(&["clock.advance", "by=1000"]);
         assert!(advanced.status.success(), "{backend}: {}", stderr_of(&advanced));
 
         let tree = shell.inspect(&["tree"]);
@@ -237,5 +237,84 @@ fn a_component_below_an_element_root_of_a_bar_has_a_path() {
         let state = shell.inspect(&["state.get", "path=Counter"]);
         assert!(state.status.success(), "{backend}: the component has a path: {}", stderr_of(&state));
         assert!(stdout(&state).contains("state count = 3"), "{backend}: {}", stdout(&state));
+    }
+}
+
+/// A button that fades to its hover colour over 200 ms (ADR 0067), for a `wait` on a real clock (#122).
+const HOVER_FADE: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  Button { text = "fade", style = [s.p(2), s.transition_colors, s.duration_200, s.bg(s.slate_700), s.hover([s.bg(s.sky_500)])] }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A clock text read every 10 ms: a timer is always due, so the shell never becomes idle on a real clock either (#122).
+const LOOPING_CLOCK: &str = r#"import "kachel/shell"
+import "std/time"
+
+component Bar({output})
+  Text { text = time.format(time.now(10ms), "%3f") }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+#[test]
+fn a_wait_on_a_real_clock_answers_once_the_transition_has_ended() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("wait-real-{backend}"));
+        let shell = Shell::start(&dir, HOVER_FADE, backend);
+        let hovered = shell.inspect(&["pointer", "surface=bar-HEADLESS-1", "x=20", "y=20", "action=move"]);
+        assert!(hovered.status.success(), "{backend}: {}", stderr_of(&hovered));
+
+        let started = Instant::now();
+        let waited = shell.inspect(&["--json", "wait"]);
+        let elapsed = started.elapsed();
+        assert!(waited.status.success(), "{backend}: {}", stderr_of(&waited));
+        assert!(elapsed < Duration::from_secs(2), "{backend}: the wait answers within 2 s, took {elapsed:?}");
+
+        let tree = stdout(&shell.inspect(&["--json", "tree", "surface=bar-HEADLESS-1"]));
+        assert!(!tree.contains("\"animations\""), "{backend}: nothing animates after the wait: {tree}");
+    }
+}
+
+#[test]
+fn a_wait_on_a_real_clock_gives_up_with_e0035_after_its_timeout() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("wait-busy-{backend}"));
+        let shell = Shell::start(&dir, LOOPING_CLOCK, backend);
+
+        let started = Instant::now();
+        let waited = shell.inspect(&["wait", "timeout=300"]);
+        let elapsed = started.elapsed();
+        assert!(!waited.status.success(), "{backend}: a busy shell does not become idle");
+        assert!(stderr_of(&waited).contains("E0035"), "{backend}: {}", stderr_of(&waited));
+        assert!(elapsed < Duration::from_secs(5), "{backend}: the wait gives up near its timeout, took {elapsed:?}");
+
+        // A request on another connection is answered while a wait is parked (#122): the wait is not run in the loop.
+        let socket = shell.socket.clone();
+        let parked = std::thread::spawn(move || {
+            common::kachel()
+                .arg("inspect")
+                .arg("--socket")
+                .arg(&socket)
+                .args(["wait", "timeout=1500"])
+                .output()
+                .expect("kachel inspect runs")
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        let tree = shell.inspect(&["tree"]);
+        assert!(tree.status.success(), "{backend}: {}", stderr_of(&tree));
+        assert!(started.elapsed() < Duration::from_secs(1), "{backend}: the tree is answered while the wait is parked");
+        let parked = parked.join().expect("the parked wait returns");
+        assert!(stderr_of(&parked).contains("E0035"), "{backend}: {}", stderr_of(&parked));
     }
 }

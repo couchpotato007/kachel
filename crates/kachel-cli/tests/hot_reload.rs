@@ -3,7 +3,7 @@
 //! test ends, also when the test fails. Every wait has a timeout.
 //!
 //! The clock is held by `--inspect-socket`: a reload is due 100 ms after an edit on the fake clock, so each test advances the
-//! clock with `time.advance` once the edit is seen (`reload.status` shows it pending).
+//! clock with `clock.advance` once the edit is seen (`reload.status` shows it pending).
 //!
 //! Every test runs on both backends (ADR 0049): as `interp::NAME` on `--backend=interp` and as `jit::NAME` on `--backend=jit`.
 
@@ -95,15 +95,23 @@ impl Shell {
     /// As `start`, with the extra arguments of `kachel run` (before the path of the program). The backend `"default"` passes
     /// no `--backend` flag, so the default backend runs (the JIT, with the W0011 fallback to the interpreter).
     fn start_with(dir: &Path, program: &str, backend: &str, extra: &[&str]) -> Shell {
+        Shell::start_clock(dir, program, backend, extra, true)
+    }
+
+    /// As `start`, on the real clock: no `--fake time`, so a timer runs on the wall clock (#122).
+    fn start_real_clock(dir: &Path, program: &str, backend: &str) -> Shell {
+        Shell::start_clock(dir, program, backend, &[], false)
+    }
+
+    fn start_clock(dir: &Path, program: &str, backend: &str, extra: &[&str], fake: bool) -> Shell {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
         let socket = dir.join("s.sock");
         let mut command = common::kachel();
-        command
-            .current_dir(dir)
-            .args(["run", "--headless", "--inspect-socket"])
-            .arg(&socket)
-            .args(["--fake", "time=clock.json"]);
+        command.current_dir(dir).args(["run", "--headless", "--inspect-socket"]).arg(&socket);
+        if fake {
+            command.args(["--fake", "time=clock.json"]);
+        }
         if backend != "default" {
             command.arg(common::flag(backend));
         }
@@ -127,7 +135,7 @@ impl Shell {
         shell
     }
 
-    /// The result of a request. A reload closes the socket for a moment, so a request that cannot connect is retried for
+    /// The result of a request. A request that cannot connect is retried for
     /// up to 20 s; an error of the shell is a panic.
     fn call(&self, method: &str, params: Json) -> Json {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -164,7 +172,7 @@ impl Shell {
     fn reload(&self) -> Json {
         let before = self.status()["generation"].as_u64().expect("a generation");
         self.wait_for(|| self.status()["pending"] == true, "the edit is seen");
-        self.call("time.advance", json!({"ms": 100}));
+        self.call("clock.advance", json!({"by": 100}));
         self.wait_for(|| self.status()["generation"].as_u64() != Some(before), "the reload runs");
         self.status()
     }
@@ -225,6 +233,15 @@ fn collect_texts(node: &Json, out: &mut Vec<String>) {
     }
 }
 
+/// `kachel inspect --socket SOCKET ARGS`, as a process (#122): the answer as the CLI gives it.
+fn inspect_cli(socket: &Path, args: &[&str]) -> std::process::Output {
+    common::kachel().arg("inspect").arg("--socket").arg(socket).args(args).output().expect("kachel inspect runs")
+}
+
+fn stderr_of(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
 /// One request on the socket: the response, or the reason the socket did not answer.
 fn rpc(socket: &Path, method: &str, params: Json) -> Result<Json, String> {
     let mut stream = UnixStream::connect(socket).map_err(|e| e.to_string())?;
@@ -278,7 +295,7 @@ fn no_reload_keeps_the_running_version(backend: &str) {
     // The edit is seen by the watch when the loop waits, and a clock advance would run the reload: with `--no-reload` it
     // does not run.
     std::thread::sleep(Duration::from_millis(200));
-    shell.call("time.advance", json!({"ms": 1000}));
+    shell.call("clock.advance", json!({"by": 1000}));
 
     let status = shell.status();
     assert_eq!(status["generation"], 1, "{status}");
@@ -428,7 +445,7 @@ fn an_edit_with_a_type_error_keeps_the_old_tree_and_reports_the_diagnostic(backe
     // A text is a string: the number is a type error, so nothing is replaced.
     shell.edit(&bar("component Bar()\n  Text { text = 1 }\nend\n", "Bar {}"));
     shell.wait_for(|| shell.status()["pending"] == true, "the edit is seen");
-    shell.call("time.advance", json!({"ms": 100}));
+    shell.call("clock.advance", json!({"by": 100}));
     shell.wait_for(|| shell.status()["ok"] == false, "the check reports the error");
 
     let status = shell.status();
@@ -453,7 +470,7 @@ fn virtual_time_goes_on_across_a_reload(backend: &str) {
     let dir = scratch("virtual_time", backend);
     let shell = Shell::start(&dir, &seconds_bar(), backend);
     assert_eq!(shell.texts(), vec!["00".to_string()], "the clock starts at its start");
-    shell.call("time.advance", json!({"ms": 3000}));
+    shell.call("clock.advance", json!({"by": 3000}));
     assert_eq!(shell.texts(), vec!["03".to_string()]);
 
     // A comment is an edit: the program is reloaded, and the reload waits 100 ms of fake time.
@@ -465,7 +482,7 @@ fn virtual_time_goes_on_across_a_reload(backend: &str) {
         "the clock of the new generation starts where the old one stopped"
     );
 
-    shell.call("time.advance", json!({"ms": 900}));
+    shell.call("clock.advance", json!({"by": 900}));
     assert_eq!(shell.texts(), vec!["04".to_string()], "the clock goes on after the reload");
 }
 
@@ -558,13 +575,13 @@ fn scripted_niri_events_and_the_fake_log_go_on_across_a_reload(backend: &str) {
     let shell = Shell::start_with(&dir, NIRI_BAR, backend, &["--fake", "niri=fake.json"]);
     assert_eq!(shell.texts(), vec!["false".to_string()], "the workspace is not active yet");
 
-    shell.call("time.advance", json!({"ms": 1000}));
+    shell.call("clock.advance", json!({"by": 1000}));
     let before = shell.call("fake.log", json!({"service": "niri"}));
     assert_eq!(before.as_array().map(Vec::len), Some(1), "the focus of the first generation is logged: {before}");
 
     shell.reload_after(&format!("{NIRI_BAR}-- an edit\n"));
     assert_eq!(shell.status()["generation"], 2, "the reload ran");
-    shell.call("time.advance", json!({"ms": 2500}));
+    shell.call("clock.advance", json!({"by": 2500}));
 
     assert_eq!(shell.texts(), vec!["true".to_string()], "the scripted event that was due after the reload arrived");
     let after = shell.call("fake.log", json!({"service": "niri"}));
@@ -609,6 +626,104 @@ fn a_reload_from_the_interpreter_to_the_jit_keeps_the_state() {
     assert_eq!(shell.w0011_count(), 1, "the JIT compiles the second generation: no new warning");
 }
 
+/// The program of a bar whose text is read every 10 ms: a timer is always due, so the shell is never idle (#122).
+fn looping_bar() -> String {
+    bar(
+        "import \"std/time\"\n\ncomponent Bar()\n  Text { text = time.format(time.now(10ms), \"%3f\") }\nend\n",
+        "Bar {}",
+    )
+}
+
+/// `reload` followed at once by `tree`, through `kachel inspect`, 20 times in a row (#122): the socket answers across the gap
+/// of each reload, and each tree is the generation after the reload.
+fn reload_then_tree_answers_across_the_gap(backend: &str) {
+    let dir = scratch("reload-tree", backend);
+    let shell = Shell::start(&dir, &text_bar("one"), backend);
+    for n in 0..20u64 {
+        let reloaded = inspect_cli(&shell.socket, &["--json", "reload"]);
+        assert!(reloaded.status.success(), "{backend}: reload {n}: {}", stderr_of(&reloaded));
+        let tree = inspect_cli(&shell.socket, &["--json", "tree"]);
+        assert!(tree.status.success(), "{backend}: tree after reload {n}: {}", stderr_of(&tree));
+        let tree: Json = serde_json::from_slice(&tree.stdout).expect("the tree is JSON");
+        assert_eq!(tree["generation"], n + 2, "{backend}: the tree of reload {n}: {tree}");
+        assert!(
+            tree["surfaces"]["bar-HEADLESS-1"]["root"].is_object(),
+            "{backend}: no first frame yet, reload {n}: {tree}"
+        );
+    }
+}
+
+/// A `wait` parked on the real clock while the file change reloads the program to one without its timer (#122): the wait
+/// goes on in the new generation and answers with `waited`.
+fn a_parked_wait_answers_in_the_generation_after_a_reload(backend: &str) {
+    let dir = scratch("wait-reload", backend);
+    let shell = Shell::start_real_clock(&dir, &looping_bar(), backend);
+    let socket = shell.socket.clone();
+    let parked = std::thread::spawn(move || inspect_cli(&socket, &["--json", "wait", "timeout=20000"]));
+    std::thread::sleep(Duration::from_millis(500));
+    shell.edit(&text_bar("calm"));
+
+    let waited = parked.join().expect("the parked wait returns");
+    assert!(waited.status.success(), "{backend}: the wait answers: {}", stderr_of(&waited));
+    let answer: Json = serde_json::from_slice(&waited.stdout).expect("the answer is JSON");
+    assert!(answer["waited"].as_u64().is_some(), "{backend}: {answer}");
+    assert_eq!(shell.status()["generation"], 2, "{backend}: the reload ran");
+}
+
+/// Requests sent in one burst behind a `reload` are answered by the new generation, with its surfaces (#122).
+fn requests_behind_a_reload_are_answered_by_the_new_generation(backend: &str) {
+    let dir = scratch("reload-burst", backend);
+    let shell = Shell::start(&dir, &text_bar("one"), backend);
+    shell.edit(&text_bar("two"));
+    let send = |method: &str| {
+        let mut stream = UnixStream::connect(&shell.socket).expect("the socket is open");
+        stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a read timeout");
+        writeln!(stream, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": method})).expect("the request is sent");
+        stream
+    };
+    let reload = send("reload");
+    let trees: Vec<UnixStream> = (0..5).map(|_| send("tree")).collect();
+    let answer = |stream: UnixStream| -> Json {
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).expect("the shell answers");
+        serde_json::from_str(&line).expect("the answer is JSON")
+    };
+    assert_eq!(answer(reload)["result"]["generation"], 2, "{backend}");
+    for tree in trees {
+        let tree = answer(tree);
+        assert_eq!(tree["result"]["generation"], 2, "{backend}: {tree}");
+        let mut texts = Vec::new();
+        collect_texts(&tree["result"]["surfaces"]["bar-HEADLESS-1"]["root"], &mut texts);
+        assert_eq!(texts, ["two"], "{backend}: {tree}");
+    }
+}
+
+/// A run that ends in the generation after a reload (its `main` panics) removes the socket file it took over (#122).
+fn the_socket_file_is_removed_when_the_run_ends_after_a_reload(backend: &str) {
+    let dir = scratch("reload-end", backend);
+    let mut shell = Shell::start(&dir, &text_bar("one"), backend);
+    shell.edit("pub fn main()\n  panic(\"the end\")\nend\n");
+    let _ = rpc(&shell.socket, "reload", json!({}));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while shell.child.try_wait().expect("the shell is waited for").is_none() {
+        assert!(Instant::now() < deadline, "{backend}: the run did not end within 20 s");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!shell.socket.exists(), "{backend}: the socket file is left behind");
+}
+
+/// A reload to a program without a surface keeps the run and its socket, so the next edit brings the bar back (#122).
+fn a_reload_to_no_surface_keeps_the_socket(backend: &str) {
+    let dir = scratch("reload-empty", backend);
+    let shell = Shell::start(&dir, &text_bar("one"), backend);
+    shell.edit("pub fn main()\nend\n");
+    assert_eq!(shell.call("reload", json!({}))["generation"], 2, "{backend}");
+    assert_eq!(shell.call("tree", json!({}))["surfaces"], json!({}), "{backend}: no surface is open");
+    shell.edit(&text_bar("back"));
+    assert_eq!(shell.call("reload", json!({}))["generation"], 3, "{backend}");
+    assert_eq!(shell.texts(), ["back"], "{backend}");
+}
+
 /// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
 macro_rules! on_both_backends {
     ($($test:ident),* $(,)?) => {
@@ -621,8 +736,52 @@ macro_rules! on_both_backends {
     };
 }
 
+/// `reload` checks the project at once, without the debounce (#122): the new generation is installed, and its tree shows the
+/// edit. The answer is `reload.status` after the reload, with `ok` true.
+fn reload_runs_at_once_without_the_debounce(backend: &str) {
+    let dir = scratch("reload-now", backend);
+    let shell = Shell::start(&dir, &text_bar("before"), backend);
+    assert_eq!(shell.texts(), vec!["before".to_string()]);
+
+    shell.edit(&text_bar("after"));
+    let answer = shell.call("reload", json!({}));
+    assert_eq!(answer["generation"], 2, "the reload ran: {answer}");
+    assert_eq!(answer["ok"], true, "{answer}");
+    shell.wait_for(|| shell.texts() == vec!["after".to_string()], "the new generation shows the edit");
+}
+
+/// `reload` of a project with an error keeps the running version and answers `ok` false with the diagnostics (#122).
+fn reload_with_an_error_keeps_the_version(backend: &str) {
+    let dir = scratch("reload-error", backend);
+    let shell = Shell::start(&dir, &text_bar("before"), backend);
+
+    shell.edit(&text_bar("before").replace("text = \"before\"", "text = 1"));
+    let answer = shell.call("reload", json!({}));
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(answer["generation"], 1, "the running version stays: {answer}");
+    assert!(!answer["diagnostics"].as_array().expect("the diagnostics").is_empty(), "{answer}");
+    assert_eq!(shell.texts(), vec!["before".to_string()], "the tree of the running version");
+}
+
+/// A shell that does not reload (`--no-reload`) refuses `reload` with an invalid request (#122).
+fn reload_needs_a_reloading_shell(backend: &str) {
+    let dir = scratch("reload-none", backend);
+    let shell = Shell::start_with(&dir, &text_bar("one"), backend, &["--no-reload"]);
+    let answer = rpc(&shell.socket, "reload", json!({})).expect("the shell answers");
+    assert_eq!(answer["error"]["code"], -32600, "{answer}");
+    assert_eq!(answer["error"]["message"], "this shell does not reload", "{answer}");
+}
+
 on_both_backends!(
     an_edit_of_a_text_shows_in_the_next_tree,
+    reload_runs_at_once_without_the_debounce,
+    reload_with_an_error_keeps_the_version,
+    reload_needs_a_reloading_shell,
+    reload_then_tree_answers_across_the_gap,
+    a_parked_wait_answers_in_the_generation_after_a_reload,
+    requests_behind_a_reload_are_answered_by_the_new_generation,
+    the_socket_file_is_removed_when_the_run_ends_after_a_reload,
+    a_reload_to_no_surface_keeps_the_socket,
     no_reload_keeps_the_running_version,
     a_bar_is_reused_across_a_reload,
     a_state_survives_an_edit_elsewhere,

@@ -98,3 +98,29 @@ pointer. Scene nodes carry `hovered` and `pressed`.
    is valid while the structure it was read from is the same.
 5. **E0034.** `click`, `pointer` and `key` accept `revision`. When it is not the current revision, the action is not
    performed, and the error's data carries `code` E0034 and the current `revision`. Without `revision` nothing is checked.
+
+## Amendment (2026-12-21, M5-15, #122, decided by Claude, for review)
+1. **`clock.advance` replaces `time.advance`.** `clock.advance {by}` (ms, was `ms`) or `clock.advance {settle: true}` moves the
+   fake clock as decision 3 above says; the behaviour is unchanged. `time.advance` is removed without an alias (M5 is not
+   released). On a real clock it is still refused: E0014 is reused for this refusal, and its title is now "clock.advance
+   needs a fake clock". The ticket asked for a new code; E0014 already is exactly this refusal.
+2. **`wait {timeout?}`** (ms, default 5000) answers `{"waited": ms}` once the shell is idle: no surface's motion runs, and no
+   timer of the program is due within a frame. On a fake clock it steps frames of `FRAME_MS` (the timers due on the way
+   run) until idle; `waited` is the fake time that passed. On a real clock the request is parked: the loop answers it when
+   the shell is idle, or when the real `timeout` has passed. A parked wait does not hold back other requests, and while a
+   wait is parked the loop wakes once per frame; with none parked the loop is not woken. After `timeout` without idle the
+   answer is E0035 ("the shell did not become idle within N ms"). `kachel inspect` waits for an answer for its 30 s plus a
+   numeric `timeout`, so a long wait is not cut off as E0013.
+3. **`logs {since?}`.** The run keeps a ring of the last 1000 log entries, `{seq, time, stream, text}`: `seq` counts from 1,
+   `time` is the run's clock in ms, `stream` is `out` (what the program prints) or `err` (every warning, error and panic
+   report of the runtime, the shell and the reload that goes to stderr). All of them are written through one module
+   (`kachel-ir` `log`), and the text written is unchanged. `logs since=N` gives the entries with `seq` greater than N, and
+   `next`: the last `seq` answered, or `since` itself when none came (the `next` to pass next time; 0 at the start).
+4. **`reload`** runs a hot reload now, as the watcher does after its debounce, even when no file changed. The project is
+   checked; on success the new generation is installed and the loop stops after the answer, so the driver runs the new
+   program. The answer is `reload.status` after the reload (`ok` false with the diagnostics when the reload failed, and the
+   running version stays). A shell that does not reload (`--no-reload`) answers an invalid request.
+5. **The inspector lives across a reload.** The socket, the connections waiting in its backlog, the requests not yet
+   answered and the parked waits (with the time they waited so far) go on to the new generation: the socket file is never
+   missing in between, and is removed only when the run ends. The new generation answers once its surfaces have their
+   first frame, and it starts with the old revision + 1, so a revision read before the reload is refused (E0034).

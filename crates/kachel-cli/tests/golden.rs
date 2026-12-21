@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 const GOLDEN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
 
 /// Applied to stdout and stderr before comparing, on both sides. It masks the timings of the JSON outputs: the number after
-/// `"duration_ms": ` (`kachel test --json`), or after `"compile_ms": `, `"min": ` and `"median": ` (`kachel bench --json`)
-/// becomes 0.
+/// `"duration_ms": ` (`kachel test --json`), or after `"compile_ms": `, `"min": ` and `"median": ` (`kachel bench --json`),
+/// or after `"ms": ` (`reload.status`) becomes 0.
 fn normalize(output: &str) -> String {
-    const KEYS: &[&str] = &["\"duration_ms\":", "\"compile_ms\":", "\"min\":", "\"median\":"];
+    const KEYS: &[&str] = &["\"duration_ms\":", "\"compile_ms\":", "\"ms\":", "\"min\":", "\"median\":"];
     let mut out = String::with_capacity(output.len());
     let mut rest = output;
     while let Some((at, key)) = KEYS.iter().filter_map(|key| rest.find(key).map(|at| (at, *key))).min() {
@@ -30,7 +30,10 @@ fn normalize(output: &str) -> String {
         // The spacing after the colon stays as it is (pretty or compact JSON).
         let value = tail.trim_start_matches(' ');
         out.push_str(&tail[..tail.len() - value.len()]);
-        out.push('0');
+        // A time that was not measured (`null`) stays as it is.
+        if value.starts_with(|c: char| c.is_ascii_digit()) {
+            out.push('0');
+        }
         rest = value.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
     }
     out.push_str(rest);
@@ -57,8 +60,8 @@ fn parse_step(line: &str) -> (bool, &str) {
     }
 }
 
-/// The `kachel inspect` line that a step line runs. `advance DURATION` (`100ms`, `2s`) is `time.advance ms=N`, and `settle`
-/// is `time.advance settle=true` (ADR 0067), and `key ARGS` is `key ARGS` of the inspector (#115); any other line is run as
+/// The `kachel inspect` line that a step line runs. `advance DURATION` (`100ms`, `2s`) is `clock.advance by=N`, and `settle`
+/// is `clock.advance settle=true` (ADR 0067), and `key ARGS` is `key ARGS` of the inspector (#115); any other line is run as
 /// it is written.
 fn step_command(command: &str) -> String {
     if let Some(duration) = command.strip_prefix("advance ") {
@@ -70,10 +73,10 @@ fn step_command(command: &str) -> String {
                     * 1000
             }
         };
-        return format!("inspect --socket {{socket}} time.advance ms={ms}");
+        return format!("inspect --socket {{socket}} clock.advance by={ms}");
     }
     if command == "settle" {
-        return "inspect --socket {socket} time.advance settle=true".to_string();
+        return "inspect --socket {socket} clock.advance settle=true".to_string();
     }
     if let Some(args) = command.strip_prefix("key ") {
         return format!("inspect --socket {{socket}} key {}", args.trim());
@@ -302,8 +305,8 @@ mod tests {
     fn a_bang_prefix_marks_an_expected_failure() {
         assert_eq!(parse_step("inspect --socket {socket} tree"), (false, "inspect --socket {socket} tree"));
         assert_eq!(
-            parse_step("  ! inspect --socket {socket} time.advance ms=10  "),
-            (true, "inspect --socket {socket} time.advance ms=10")
+            parse_step("  ! inspect --socket {socket} clock.advance by=10  "),
+            (true, "inspect --socket {socket} clock.advance by=10")
         );
     }
 

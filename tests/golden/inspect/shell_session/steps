@@ -5,6 +5,6 @@ inspect --socket {socket} state.get path=Bar
 inspect --socket {socket} click surface=bar-DP-1 node=0/0/2
 inspect --socket {socket} state.get path=Bar
 inspect --socket {socket} fake.log service=niri
-inspect --socket {socket} time.advance ms=1000
+inspect --socket {socket} clock.advance by=1000
 inspect --socket {socket} screenshot surface=bar-DP-1 --out shot.png
 inspect --socket {socket} tree surface=bar-DP-1

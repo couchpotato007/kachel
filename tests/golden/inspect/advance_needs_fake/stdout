@@ -1,3 +1,3 @@
-$ inspect --socket {socket} time.advance ms=10
+$ inspect --socket {socket} clock.advance by=10
 error[E0014]: the clock is not fake: run with `--fake time=FILE`
 exit 1

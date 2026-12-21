@@ -146,7 +146,13 @@ pub(crate) type Queue = VecDeque<(Option<u64>, Action)>;
 struct Pending {
     action: Action,
     token: Option<RegistrationToken>,
+    /// The time the timer is due, in the clock of `Sched::now_ms` (#122).
+    due: i64,
 }
+
+/// The name of the timer that wakes the loop while an inspector `wait` is parked (#122). It is not a timer of the program, so
+/// `Runtime::next_timer_due` leaves it out.
+pub(crate) const WAIT_WAKE: &str = "inspector.wait";
 
 /// The state of the loop that the signals of the program need: the clock, the timers, and the queue of timers that are due.
 pub(crate) struct Sched {
@@ -341,7 +347,7 @@ impl Sched {
             self.heap.push(Reverse((due, id)));
             None
         };
-        self.pending.insert(id, Pending { action, token });
+        self.pending.insert(id, Pending { action, token, due });
         id
     }
 
@@ -582,6 +588,7 @@ impl<'a> Runtime<'a> {
         for event in scripted {
             sched.schedule_scripted(event);
         }
+        crate::log::set_time(sched.now_ms());
         let sched = Rc::new(RefCell::new(sched));
         crate::words::install(program);
         let state = SessionState::new(Rc::clone(&sched));
@@ -649,6 +656,7 @@ impl<'a> Runtime<'a> {
 
     /// The part of an iteration after the wait: the ready events are handled, then the signals are flushed.
     fn iterate(&mut self) {
+        crate::log::set_time(self.sched.borrow().now_ms());
         self.handle_ready();
         let changed = self.session.flush();
         if self.keep_changed {
@@ -694,6 +702,29 @@ impl<'a> Runtime<'a> {
         self.sched.borrow_mut().debounce("frame", after_ms, callback);
     }
 
+    /// The due time of the earliest timer of the program that is pending, on either clock (#122). The timer that wakes a parked
+    /// inspector `wait` does not count. None without a timer.
+    pub fn next_timer_due(&self) -> Option<i64> {
+        let sched = self.sched.borrow();
+        sched
+            .pending
+            .values()
+            .filter(|p| !matches!(&p.action, Action::Host { name, .. } if *name == WAIT_WAKE))
+            .map(|p| p.due)
+            .min()
+    }
+
+    /// Wakes the loop after `delay` ms, so that a parked inspector `wait` is checked again (#122). A wake still waiting is
+    /// replaced, so one wake is pending at a time.
+    pub fn wake_for_wait(&mut self, delay: i64) {
+        self.sched.borrow_mut().debounce(WAIT_WAKE, delay, Rc::new(|| {}));
+    }
+
+    /// Whether the clock is fake (ADR 0031): it moves only with `advance`.
+    pub fn is_fake(&self) -> bool {
+        self.sched.borrow().fake.is_some()
+    }
+
     /// The due time of the earliest pending timer of a fake clock (ADR 0067). None on a real clock, or without a timer.
     pub fn next_due(&self) -> Option<i64> {
         let sched = self.sched.borrow();
@@ -701,7 +732,7 @@ impl<'a> Runtime<'a> {
         sched.heap.iter().filter(|Reverse((_, id))| sched.pending.contains_key(id)).map(|Reverse((due, _))| *due).min()
     }
 
-    /// Fake time (`time.advance`, ADR 0031): moves the virtual clock forward by `ms`. The events that are ready are
+    /// Fake time (`clock.advance`, ADR 0031): moves the virtual clock forward by `ms`. The events that are ready are
     /// handled, and the timers due on the way run in order, as the loop runs them. Only a fake clock can be advanced.
     pub fn advance(&mut self, ms: i64) -> Result<(), String> {
         let target = {
@@ -946,9 +977,9 @@ impl<'a> Runtime<'a> {
                 self.session.refresh_niri();
                 self.session.check_outputs();
             }
-            Answer::Outputs(Err(message)) => eprintln!("warning[W0004]: niri: {message}"),
+            Answer::Outputs(Err(message)) => crate::logged_eprintln!("warning[W0004]: niri: {message}"),
             Answer::Action(Ok(())) => {}
-            Answer::Action(Err(message)) => eprintln!("warning[W0005]: niri: {message}"),
+            Answer::Action(Err(message)) => crate::logged_eprintln!("warning[W0005]: niri: {message}"),
         }
     }
 

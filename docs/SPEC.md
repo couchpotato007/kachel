@@ -480,7 +480,7 @@ and a golden test.
 - A running shell opens an inspector socket at `$XDG_RUNTIME_DIR/kachel/<pid>.sock` (JSON-RPC 2.0) with `tree`,
   `state` (read and write), `screenshot` (surface or node) and `click`; `kachel inspect METHOD [args]` is its CLI
   client.
-- M5 (ADR 0067): `time.advance` takes `ms=N` (the clock moves by frames, the transitions show their state at each frame
+- M5 (ADR 0067): `clock.advance` takes `by=N` (renamed from `time.advance` and `ms` in #122; the clock moves by frames, the transitions show their state at each frame
   and at the target) or `settle=true` (frames until no transition runs, E0032 after 60 s); it replies `{"advanced": ms}`.
   A scene node whose transitions run carries `animations`: `[{property, from, to, progress, kind}]`, and its `computed`
   carries `transition` (`{groups, duration, easing}`) when a transition is written.

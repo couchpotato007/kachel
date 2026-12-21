@@ -372,9 +372,9 @@ fn default_backend(flag: Option<Backend>) -> (Backend, bool) {
 fn fallback_warning(error: kachel_jit::JitError, json: bool) {
     let report = fallback_report(error);
     if json {
-        eprintln!("{}", report_to_json(&report));
+        kachel_ir::logged_eprintln!("{}", report_to_json(&report));
     } else {
-        eprint!("{}", report_to_text(&report));
+        kachel_ir::logged_eprint!("{}", report_to_text(&report));
     }
 }
 
@@ -525,7 +525,7 @@ fn print_mismatch(mismatch: &Mismatch, files_checked: usize, json: bool) {
         println!("{}", to_json_line(&out));
     } else {
         let report = Report { diagnostics: vec![mismatch.diagnostic.clone()], files_checked };
-        eprint!("{}", report_to_text(&report));
+        kachel_ir::logged_eprint!("{}", report_to_text(&report));
     }
 }
 
@@ -854,7 +854,7 @@ fn run_shell<B: SurfaceBackend>(
                 refused += count;
                 program = next;
                 backend = next_backend;
-                carry = Some(next_carry);
+                carry = Some(*next_carry);
                 fakes = *next_fakes;
             }
         }
@@ -865,7 +865,7 @@ fn run_shell<B: SurfaceBackend>(
 /// the new program on the same backend, with what this one kept and its fakes.
 enum Generation<B> {
     Done(RunEnd),
-    Reloaded { program: Program, backend: B, carry: Carry, fakes: Box<Fakes>, panics: Vec<Panic>, refused: usize },
+    Reloaded { program: Program, backend: B, carry: Box<Carry>, fakes: Box<Fakes>, panics: Vec<Panic>, refused: usize },
 }
 
 /// Runs one generation of the program: its runtime and shell, from `main` until the loop ends or the project is reloaded.
@@ -948,7 +948,7 @@ fn run_generation<B: SurfaceBackend>(
         return Generation::Reloaded {
             program: next,
             backend,
-            carry,
+            carry: Box::new(carry),
             fakes: Box::new(Fakes { clock, niri }),
             panics,
             refused,
@@ -2028,7 +2028,7 @@ struct PanicLine<'a> {
 }
 
 fn print_panic(panic: &Panic, json: bool) {
-    eprint!("{}", panic_text(panic, json));
+    kachel_ir::logged_eprint!("{}", panic_text(panic, json));
 }
 
 /// A panic as `kachel run` writes it to stderr: one JSON line, or the message and the frames (with line breaks).
