@@ -12,21 +12,26 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::rc::Rc;
 
-use app::{App, Bar, GpuSurface};
+use app::{positioner_params, App, Bar, GpuSurface, Role};
 use calloop::generic::Generic;
 use calloop::{Interest, Mode, PostAction};
 use kachel_ir::{Anchor, Runtime};
 use kachel_render::{with_gpu, DrawList, FontSystem, Gpu, RenderError};
-use kachel_ui::{BackendEvent, Keyboard, Position, SurfaceBackend, SurfaceDesc, SurfaceId};
+use kachel_ui::{BackendEvent, Keyboard, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId};
 use niri_ipc::Output;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData};
+use smithay_client_toolkit::globals::GlobalData;
 use smithay_client_toolkit::output::OutputState;
+use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 use smithay_client_toolkit::registry::RegistryState;
+use smithay_client_toolkit::registry::SimpleGlobal;
 use smithay_client_toolkit::seat::keyboard::Modifiers;
 use smithay_client_toolkit::seat::SeatState;
 use smithay_client_toolkit::shell::wlr_layer::{
     Anchor as EdgeAnchor, KeyboardInteractivity, Layer, LayerShell, LayerSurface,
 };
+use smithay_client_toolkit::shell::xdg::popup::Popup;
+use smithay_client_toolkit::shell::xdg::XdgPositioner;
 use smithay_client_toolkit::shell::WaylandSurface;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_surface;
@@ -193,6 +198,9 @@ impl WaylandBackend {
             seat_state: SeatState::new(&globals, &qh),
             compositor,
             layer_shell,
+            xdg_wm_base: globals.bind::<XdgWmBase, _, _>(&qh, 1..=6, GlobalData).ok(),
+            seat: None,
+            input_serial: None,
             pointer: None,
             keyboard: None,
             focus: None,
@@ -241,9 +249,9 @@ impl SurfaceBackend for WaylandBackend {
     }
 
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
-        // Popups are `xdg_popup` surfaces of their bar, which come with M5-12 (#118). Panels are layer surfaces (ADR 0073).
-        if desc.popup.is_some() {
-            return Err("popups on Wayland come with M5-12".to_string());
+        // Popups are `xdg_popup` surfaces of their parent (#119); bars and panels are layer surfaces (ADR 0073).
+        if let Some(popup) = &desc.popup {
+            return self.open_popup(desc, popup);
         }
         let mut client = self.client.borrow_mut();
         let Some(output) = client.app.output_named(&desc.output) else {
@@ -262,7 +270,7 @@ impl SurfaceBackend for WaylandBackend {
         client.app.bars.push(Bar {
             gpu: None,
             id,
-            layer,
+            role: Role::Layer(layer),
             size: (desc.width, desc.height),
             configured: false,
             frame_pending: false,
@@ -273,6 +281,9 @@ impl SurfaceBackend for WaylandBackend {
     }
 
     fn resize(&mut self, id: SurfaceId, desc: &SurfaceDesc) -> bool {
+        if let Some(popup) = &desc.popup {
+            return self.reposition(id, desc, popup);
+        }
         // Only panels move in place: a bar belongs to its output and is reopened instead.
         if desc.panel.is_none() {
             return false;
@@ -281,8 +292,11 @@ impl SurfaceBackend for WaylandBackend {
         let Some(bar) = client.app.bars.iter_mut().find(|bar| bar.id == id) else {
             return false;
         };
-        apply(&bar.layer, &layout_of(desc));
-        bar.layer.commit();
+        let Role::Layer(layer) = &bar.role else {
+            return false;
+        };
+        apply(layer, &layout_of(desc));
+        layer.commit();
         bar.size = (desc.width, desc.height);
         // The compositor answers the change with a configure, which brings the size; the panel is drawn again then.
         bar.configured = false;
@@ -331,7 +345,7 @@ impl WaylandBackend {
         let Some(bar) = client.app.bars.iter_mut().find(|bar| bar.id == id) else {
             return Ok(true);
         };
-        let wl: wl_surface::WlSurface = bar.layer.wl_surface().clone();
+        let wl: wl_surface::WlSurface = bar.wl_surface().clone();
         let window = wl.id().as_ptr().cast::<c_void>();
         let (width, height) = (list.width, list.height);
         let presented = with_gpu(
@@ -376,6 +390,117 @@ impl WaylandBackend {
         let _ = conn.flush();
         Ok(presented)
     }
+}
+
+impl WaylandBackend {
+    /// Opens a popup as an `xdg_popup` (#119): its parent is the layer surface it is anchored to, or the popup it is a popup
+    /// of. The positioner comes from the desc (`positioner_params`). The popup takes its grab, with the serial of the last
+    /// press or key, when it asks for one and every popup above it is grabbed (ADR 0072 point 8). The grab is requested
+    /// before the first commit. Without an `xdg_wm_base` the popup is refused.
+    fn open_popup(&mut self, desc: &SurfaceDesc, popup: &PopupDesc) -> Result<SurfaceId, String> {
+        let mut guard = self.client.borrow_mut();
+        let Client { conn, queue, app, next } = &mut *guard;
+        let qh = queue.handle();
+        let Some(xdg) = app.xdg_wm_base.as_ref() else {
+            return Err("the compositor has no xdg_wm_base: popups cannot be shown".to_string());
+        };
+        let (wm5, wm6) = (
+            SimpleGlobal::<XdgWmBase, 5>::from_bound(xdg.clone()),
+            SimpleGlobal::<XdgWmBase, 6>::from_bound(xdg.clone()),
+        );
+        let Some(parent) = app.bars.iter().find(|bar| bar.id == popup.parent) else {
+            return Err("the parent of the popup is not open".to_string());
+        };
+        let parent_grabbed = match &parent.role {
+            Role::Layer(_) => true,
+            Role::Popup { grabbed, .. } => *grabbed,
+        };
+        let surface = app.compositor.create_surface(&qh);
+        surface.set_buffer_scale(buffer_scale(desc.scale));
+        let positioner = XdgPositioner::new(&wm6).map_err(|e| format!("the positioner cannot be made: {e}"))?;
+        configure_positioner(&positioner, popup, (desc.width, desc.height));
+        let made = match &parent.role {
+            Role::Layer(layer) => {
+                let made = Popup::from_surface(None, &positioner, &qh, surface, &wm5)
+                    .map_err(|e| format!("the popup cannot be made: {e}"))?;
+                layer.get_popup(made.xdg_popup());
+                made
+            }
+            Role::Popup { popup: outer, .. } => {
+                Popup::from_surface(Some(outer.xdg_surface()), &positioner, &qh, surface, &wm5)
+                    .map_err(|e| format!("the popup cannot be made: {e}"))?
+            }
+        };
+        let mut grabbed = false;
+        if popup.grab && parent_grabbed {
+            if let (Some(seat), Some(serial)) = (app.seat.as_ref(), app.input_serial) {
+                made.xdg_popup().grab(seat, serial);
+                grabbed = true;
+            }
+        }
+        made.wl_surface().commit();
+        *next += 1;
+        let id = SurfaceId(*next);
+        app.bars.push(Bar {
+            gpu: None,
+            id,
+            role: Role::Popup { popup: made, grabbed },
+            size: (desc.width, desc.height),
+            configured: false,
+            frame_pending: false,
+            closed: false,
+        });
+        let _ = conn.flush();
+        Ok(id)
+    }
+
+    /// Moves the open popup `id` to the place of `desc` in place (#119): `xdg_popup.reposition` with a new positioner, on an
+    /// `xdg_wm_base` of version 3 or later (else false: the shell reopens it). The popup is drawn again when the configure of
+    /// the reposition comes.
+    fn reposition(&mut self, id: SurfaceId, desc: &SurfaceDesc, popup: &PopupDesc) -> bool {
+        let mut guard = self.client.borrow_mut();
+        let Client { conn, app, next, .. } = &mut *guard;
+        let Some(xdg) = app.xdg_wm_base.as_ref() else {
+            return false;
+        };
+        if xdg.version() < 3 {
+            return false;
+        }
+        let Some(bar) = app.bars.iter_mut().find(|bar| bar.id == id) else {
+            return false;
+        };
+        let Role::Popup { popup: own, .. } = &bar.role else {
+            return false;
+        };
+        let Ok(positioner) = XdgPositioner::new(&SimpleGlobal::<XdgWmBase, 6>::from_bound(xdg.clone())) else {
+            return false;
+        };
+        configure_positioner(&positioner, popup, (desc.width, desc.height));
+        *next += 1;
+        own.reposition(&positioner, *next as u32);
+        bar.size = (desc.width, desc.height);
+        bar.configured = false;
+        let _ = conn.flush();
+        true
+    }
+}
+
+/// Sets the requests of the positioner of `popup` for a popup of `size` (#119): its size, its anchor rectangle (rounded, at
+/// least 1 px), and the anchor, gravity, offset and constraint adjustment of `positioner_params`.
+fn configure_positioner(positioner: &XdgPositioner, popup: &PopupDesc, size: (f32, f32)) {
+    let (anchor, gravity, (x, y), adjustment) = positioner_params(popup);
+    let rect = popup.anchor;
+    positioner.set_size((size.0.round() as i32).max(1), (size.1.round() as i32).max(1));
+    positioner.set_anchor_rect(
+        rect.x.round() as i32,
+        rect.y.round() as i32,
+        (rect.w.round() as i32).max(1),
+        (rect.h.round() as i32).max(1),
+    );
+    positioner.set_anchor(anchor);
+    positioner.set_gravity(gravity);
+    positioner.set_offset(x, y);
+    positioner.set_constraint_adjustment(adjustment);
 }
 
 #[cfg(test)]

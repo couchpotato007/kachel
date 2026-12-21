@@ -2465,8 +2465,8 @@ Corrected: make the directory readable, or move it out of the project.
 W0014: a surface cannot be opened on the backend yet
 
 A `Popup` (#118) and a `Panel` (#120) are shown as surfaces of their own. The backend that presents the shell may refuse
-to open one: the Wayland backend refuses popups until they come with M5-12 (panels are layer surfaces there). The warning
-names the kind (`popup` or `panel`) and the popup or panel, and the reason, once for each one that the backend refuses
+to open one: the Wayland backend refuses a popup only when the compositor has no `xdg_wm_base` (#119; panels are layer
+surfaces there). The warning names the kind (`popup` or `panel`) and the popup or panel, and the reason, once for each one that the backend refuses
 while its node is in the tree. It is skipped, and its parent is not affected: the run goes on, and the exit code is not
 changed. A refused popup or panel is not a refused bar (E0016).
 
@@ -2474,7 +2474,7 @@ Wrong: a `Popup` in a shell that runs on a backend without popup surfaces.
 
     shell.bar({output = \"DP-1\", anchor = Top, height = 30px}, Bar {})
 
-Corrected: until the backend supports popups and panels, use the headless backend, or keep the content in the bar.
+Corrected: on a backend that cannot show popups, use the headless backend, or keep the content in the bar.
 ",
     },
     CodeInfo {
