@@ -13,6 +13,8 @@ pub enum PropTy {
     Handler,
     /// `fn({key, text, ctrl, alt, shift, super}) -> bool`: a key handler, `true` when it handled the key (#115).
     KeyHandler,
+    /// `fn(bool) -> ()`: a hover handler, called with `true` when the pointer enters the node and `false` when it leaves (#117).
+    HoverHandler,
     /// `[Style]`: the utilities of the `style` property, a list of the type `Style` of `kachel/style` (ADR 0033).
     Styles,
 }
@@ -38,28 +40,31 @@ pub struct PropSpec {
 }
 
 /// The props of `Text`, in declaration order.
-static TEXT_PROPS: [PropSpec; 5] = [
+static TEXT_PROPS: [PropSpec; 6] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
 ];
 
 /// The props of `Button`, in declaration order.
-static BUTTON_PROPS: [PropSpec; 7] = [
+static BUTTON_PROPS: [PropSpec; 8] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "active", ty: PropTy::Bool, fill: PropFill::Bool(false) },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
 ];
 
 /// The props of `Row`, `Column` and `Box`, in declaration order.
-static CONTAINER_PROPS: [PropSpec; 4] = [
+static CONTAINER_PROPS: [PropSpec; 5] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
