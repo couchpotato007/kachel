@@ -1,0 +1,10 @@
+# Known differences of the GPU cross-check (ADR 0060, M4-10). One line per case: CASE PERCENT # reason.
+# PERCENT is the measured share of pixels that differ by more than 48 per channel. A listed case passes up to PERCENT
+# plus 0.10 points; a listed case that passes the 1.00 % limit is stale and must leave this list.
+# The reasons are measured causes on the CPU side (the blessed PNGs are the CPU ones and stay as they are).
+# This file is deleted in M4-12 (#99), when tiny-skia goes and the PNGs are re-blessed from the GPU.
+render/style_radius 1.40  # cpu corners are quadratic Beziers, not circular arcs (up to 0.06 r outside the circle)
+render/for_duplicate_key 1.33  # cpu text is rasterized differently from glyphon (not the origin: rounding it made it worse)
+render/panic_root 2.19  # cpu text is rasterized differently from glyphon (not the origin: rounding it made it worse)
+render/state_written_in_binding 2.20  # cpu text is rasterized differently from glyphon (not the origin: rounding it made it worse)
+render/time_after_binding 2.20  # cpu text is rasterized differently from glyphon (not the origin: rounding it made it worse)

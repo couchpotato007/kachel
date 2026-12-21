@@ -208,7 +208,13 @@ fn run_case(dir: &Path, backend: Option<&str>, extra: &[(String, String)]) -> Ac
 const CHANNEL_TOLERANCE: u8 = 48;
 
 /// The share of pixels of a cross-checked PNG that may differ: 1.0 % (ADR 0060, M4-10).
-const MAX_DIFFERING_PERCENT: usize = 1;
+const MAX_DIFFERING_PERCENT: f64 = 1.0;
+
+/// A case in `gpu_known_differences.txt` may exceed its listed share by this many points, at most (M4-10).
+const KNOWN_SLACK_PERCENT: f64 = 0.10;
+
+/// The file that lists the known differences of the GPU cross-check, next to the golden cases (M4-10).
+const KNOWN_DIFFERENCES: &str = "gpu_known_differences.txt";
 
 /// How two PNGs of the same render compare: the pixels that differ beyond `CHANNEL_TOLERANCE`, the largest channel
 /// difference of any pixel, and the first differing pixel as (x, y, CPU RGBA, GPU RGBA).
@@ -221,10 +227,50 @@ struct PngDifference {
 }
 
 impl PngDifference {
-    /// Whether the differing pixels stay within the share of `MAX_DIFFERING_PERCENT`.
-    fn within_tolerance(&self) -> bool {
-        self.differing * 100 <= self.pixels * MAX_DIFFERING_PERCENT
+    /// The share of differing pixels, in percent.
+    fn percent(&self) -> f64 {
+        100.0 * self.differing as f64 / self.pixels as f64
     }
+}
+
+/// The verdict for a PNG whose share of differing pixels is `percent`, given its entry in the known list (if any).
+/// Unlisted cases keep the limit; a listed case passes up to its listed share plus `KNOWN_SLACK_PERCENT`; a listed case
+/// that passes the limit is stale and must leave the list.
+fn known_verdict(percent: f64, known: Option<f64>) -> Result<(), String> {
+    match known {
+        None if percent <= MAX_DIFFERING_PERCENT => Ok(()),
+        None => Err(format!("over the {MAX_DIFFERING_PERCENT:.2} % limit")),
+        Some(_) if percent <= MAX_DIFFERING_PERCENT => Err(format!(
+            "stale: it passes the {MAX_DIFFERING_PERCENT:.2} % limit now, remove it from {KNOWN_DIFFERENCES}"
+        )),
+        Some(listed) if percent <= listed + KNOWN_SLACK_PERCENT => Ok(()),
+        Some(listed) => Err(format!("over its known {listed:.2} % by more than {KNOWN_SLACK_PERCENT:.2} points")),
+    }
+}
+
+/// The known differences: case name and listed share of differing pixels, in percent. Lines are `CASE PERCENT # reason`;
+/// lines that start with `#` and empty lines are skipped; the reason is required.
+fn parse_known(text: &str) -> Result<Vec<(String, f64)>, String> {
+    let mut entries = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (entry, reason) = line.split_once('#').unwrap_or((line, ""));
+        if reason.trim().is_empty() {
+            return Err(format!("{KNOWN_DIFFERENCES} line {}: a reason after `#` is required", number + 1));
+        }
+        let fields: Vec<&str> = entry.split_whitespace().collect();
+        let [case, percent] = fields[..] else {
+            return Err(format!("{KNOWN_DIFFERENCES} line {}: expected `CASE PERCENT # reason`", number + 1));
+        };
+        let percent: f64 = percent
+            .parse()
+            .map_err(|_| format!("{KNOWN_DIFFERENCES} line {}: `{percent}` is not a percentage", number + 1))?;
+        entries.push((case.to_string(), percent));
+    }
+    Ok(entries)
 }
 
 /// Compares the pixels of two PNG files; an error when a file does not decode or the sizes differ.
@@ -262,7 +308,7 @@ fn png_difference(cpu: &[u8], gpu: &[u8]) -> Result<PngDifference, String> {
 /// each GPU PNG must match its CPU PNG within the tolerance, every other artifact and stdout, stderr and exit must be
 /// identical, and the two GPU runs must be byte-identical. The CPU artifacts are written back afterwards, so that the
 /// expected files still compare the CPU output. Returns the problems, one line each.
-fn gpu_differences(case: &Path, names: &[String], cpu: &Actual, icd: &str) -> Vec<String> {
+fn gpu_differences(case: &Path, names: &[String], cpu: &Actual, icd: &str, known: Option<f64>) -> Vec<String> {
     let extra = [("KACHEL_RENDERER".to_string(), "gpu".to_string()), ("VK_ICD_FILENAMES".to_string(), icd.to_string())];
     let read_all = || -> Vec<Option<Vec<u8>>> { names.iter().map(|name| fs::read(case.join(name)).ok()).collect() };
     let cpu_files = read_all();
@@ -291,16 +337,23 @@ fn gpu_differences(case: &Path, names: &[String], cpu: &Actual, icd: &str) -> Ve
         if name.ends_with(".png") {
             match png_difference(cpu_bytes, gpu_bytes) {
                 Err(e) => problems.push(format!("  {name}: {e}")),
-                Ok(diff) if !diff.within_tolerance() => {
-                    let percent = diff.differing as f64 * 100.0 / diff.pixels as f64;
-                    let (x, y, cpu_px, gpu_px) = diff.first.expect("a differing pixel has a position");
-                    problems.push(format!(
-                        "  {name}: {} of {} pixels differ ({percent:.2} %, the limit is {MAX_DIFFERING_PERCENT} %), \
-                         max channel difference {}, first differing pixel ({x}, {y}): CPU {cpu_px:?}, GPU {gpu_px:?}",
-                        diff.differing, diff.pixels, diff.max_channel
-                    ));
+                Ok(diff) => {
+                    if let Err(why) = known_verdict(diff.percent(), known) {
+                        let first = match diff.first {
+                            Some((x, y, cpu_px, gpu_px)) => {
+                                format!("first differing pixel ({x}, {y}): CPU {cpu_px:?}, GPU {gpu_px:?}")
+                            }
+                            None => "no differing pixel".to_string(),
+                        };
+                        problems.push(format!(
+                            "  {name}: {} of {} pixels differ ({:.2} %): {why}, max channel difference {}, {first}",
+                            diff.differing,
+                            diff.pixels,
+                            diff.percent(),
+                            diff.max_channel
+                        ));
+                    }
                 }
-                Ok(_) => {}
             }
         } else if cpu_bytes != gpu_bytes {
             problems.push(format!("  {name} differs from the CPU run (byte for byte)"));
@@ -376,7 +429,7 @@ fn write_expected(dir: &Path, actual: &Actual) {
 
 #[cfg(test)]
 mod tests {
-    use super::{exit_file_wanted, parse_step, png_difference, step_failed, step_mismatch};
+    use super::{exit_file_wanted, known_verdict, parse_known, parse_step, png_difference, step_failed, step_mismatch};
 
     /// An opaque PNG of `width` x `height` pixels; pixel `i` (row-major) is `pixel(i)`.
     fn png(width: u32, height: u32, pixel: impl Fn(usize) -> [u8; 4]) -> Vec<u8> {
@@ -394,7 +447,7 @@ mod tests {
         let diff = png_difference(&a, &a).expect("both decode");
         assert_eq!((diff.pixels, diff.differing, diff.max_channel), (16, 0, 0));
         assert_eq!(diff.first, None);
-        assert!(diff.within_tolerance());
+        assert!(known_verdict(diff.percent(), None).is_ok());
     }
 
     /// A channel that differs by 48 is within the tolerance; by 49 the pixel differs and is named as the first one.
@@ -409,7 +462,7 @@ mod tests {
         let diff = png_difference(&cpu, &beyond).expect("both decode");
         assert_eq!((diff.differing, diff.max_channel), (1, 49));
         assert_eq!(diff.first, Some((1, 1, [10, 10, 10, 255], [59, 10, 10, 255])));
-        assert!(!diff.within_tolerance(), "1 of 16 pixels is far above 1 %");
+        assert!(known_verdict(diff.percent(), None).is_err(), "1 of 16 pixels is far above 1 %");
     }
 
     /// The share of differing pixels may be 1 %: 2 of 200 pixels pass, 3 of 200 do not.
@@ -417,9 +470,9 @@ mod tests {
     fn one_percent_of_the_pixels_may_differ() {
         let cpu = png(20, 10, |_| [0, 0, 0, 255]);
         let two = png(20, 10, |i| if i < 2 { [200, 0, 0, 255] } else { [0, 0, 0, 255] });
-        assert!(png_difference(&cpu, &two).expect("both decode").within_tolerance());
+        assert!(known_verdict(png_difference(&cpu, &two).expect("both decode").percent(), None).is_ok());
         let three = png(20, 10, |i| if i < 3 { [200, 0, 0, 255] } else { [0, 0, 0, 255] });
-        assert!(!png_difference(&cpu, &three).expect("both decode").within_tolerance());
+        assert!(known_verdict(png_difference(&cpu, &three).expect("both decode").percent(), None).is_err());
     }
 
     /// PNGs of different sizes are an error, not a comparison.
@@ -429,6 +482,28 @@ mod tests {
         let b = png(4, 5, |_| [0, 0, 0, 255]);
         let error = png_difference(&a, &b).expect_err("the sizes differ");
         assert!(error.contains("the sizes differ"), "{error}");
+    }
+
+    /// A listed case may exceed its share by 0.10 points at most; an unlisted one keeps the 1.0 % limit; a listed case
+    /// that passes the limit is stale.
+    #[test]
+    fn a_known_difference_passes_up_to_its_share_plus_the_slack_and_goes_stale_under_the_limit() {
+        assert!(known_verdict(1.0, None).is_ok());
+        assert!(known_verdict(1.01, None).is_err(), "unlisted: over the limit");
+        assert!(known_verdict(2.30, Some(2.20)).is_ok(), "within the 0.10 slack");
+        assert!(known_verdict(2.31, Some(2.20)).is_err(), "beyond the slack");
+        let stale = known_verdict(0.5, Some(1.40)).expect_err("a listed case under the limit is stale");
+        assert!(stale.starts_with("stale:"), "{stale}");
+    }
+
+    /// The list: `CASE PERCENT # reason`, comments and empty lines skipped, the reason required, the percent a number.
+    #[test]
+    fn the_known_list_is_parsed_with_its_reasons() {
+        let text = "# header\n\nrender/style_radius 1.40  # cpu corners are quadratic\n";
+        assert_eq!(parse_known(text), Ok(vec![("render/style_radius".to_string(), 1.40)]));
+        assert!(parse_known("render/x 1.0\n").is_err(), "a reason is required");
+        assert!(parse_known("render/x many  # reason\n").is_err(), "the percent is a number");
+        assert!(parse_known("render/x  # reason\n").is_err(), "the percent is missing");
     }
 
     /// A `!` prefix marks a step that is expected to fail; the harness runs the command without it.
@@ -534,6 +609,16 @@ fn golden_cases() {
                 .to_string(),
         );
     }
+    let known_path = Path::new(GOLDEN_ROOT).join(KNOWN_DIFFERENCES);
+    let known: Vec<(String, f64)> = match parse_known(&fs::read_to_string(&known_path).unwrap_or_default()) {
+        Ok(entries) => entries,
+        Err(e) => {
+            failures.push(e);
+            Vec::new()
+        }
+    };
+    let known_for = |name: &str| known.iter().find(|(case, _)| case == name).map(|(_, percent)| *percent);
+    let mut cross_checked: Vec<&str> = Vec::new();
 
     for (case, name) in cases.iter().zip(&names) {
         // The expected artifacts are read before the command, which overwrites them.
@@ -553,7 +638,8 @@ fn golden_cases() {
             let names: Vec<String> = artifacts.iter().map(|(file, _)| file.clone()).collect();
             let has_png = names.iter().any(|file| file.ends_with(".png"));
             if let (Some(icd), true, "0") = (icd.as_deref(), has_png, actual.exit.trim()) {
-                let problems = gpu_differences(case, &names, &actual, icd);
+                cross_checked.push(name.as_str());
+                let problems = gpu_differences(case, &names, &actual, icd, known_for(name));
                 if !problems.is_empty() {
                     failures.push(format!(
                         "case {name} differs on the GPU (cross-check, ADR 0060)\n{}",
@@ -574,6 +660,16 @@ fn golden_cases() {
                     "case {name} differs on the interpreter (the oracle; the JIT output is the expected one):\n{}",
                     problems.join("\n")
                 ));
+            }
+        }
+    }
+    if !update {
+        for (case, _) in &known {
+            if !names.contains(case) {
+                failures.push(format!("{KNOWN_DIFFERENCES} names `{case}`, which is no golden case"));
+            } else if !cross_checked.contains(&case.as_str()) {
+                failures
+                    .push(format!("{KNOWN_DIFFERENCES} lists `{case}`, which is not cross-checked (no PNG artifact)"));
             }
         }
     }
