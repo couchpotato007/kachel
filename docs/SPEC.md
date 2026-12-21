@@ -517,6 +517,10 @@ and a golden test.
   built-in element or as a direct argument of a `kachel/style` utility in its `style` list; anywhere else it is E0327.
   The UI animates such a value with a spring or a tween; `animations` entries of `kind` `spring` or `tween` carry the same
   fields as the transitions.
+- M5 (ADR 0068 amendment, #124): `KACHEL_REDUCED_MOTION=1` (read once when a shell or a render starts; any other value is off)
+  turns Reduce Motion on: the colours and the opacity animate as before, every other animated field jumps to its target, and
+  an `if`/`for` element with a `starting` or `exiting` change of geometry fades its opacity over 150 ms instead. The scene of a
+  surface has `"reduced_motion": true` at its top level when it is on.
 - M5 (ADR 0069, #112): the modifiers `starting(...)` and `exiting(...)` of `kachel/style`: `starting` lists the values an
   element glides from when it appears (its first frame, or the `if` or `for` that builds it), `exiting` the values it glides
   to while it leaves. An exiting node stays in the layout with `"exiting": true` in the scene and takes no pointer input;

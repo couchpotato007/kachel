@@ -82,3 +82,29 @@ elapsed fraction of the duration, rounded to 3 decimals and capped at 1 for a sp
 - A call at any value, animated by the UI wherever it lands: rejected, the UI could not tell which field the value drives.
 - A numerical integrator for the spring: rejected, the analytic form gives exact settling and continuity on a retarget.
 - Springs on the transitions' colour group only: rejected, the width of a panel is the main use.
+
+## Amendment (2026-12-21, #124): Reduce Motion
+
+Status: proposed (decided by Claude, for review). Implements #124 (M5-17), part of #106.
+
+`KACHEL_REDUCED_MOTION=1` turns Reduce Motion on; any other value, or none, is off. A shell reads it once when it starts (`run`,
+and each generation of a hot reload), and a `render` reads it once when it starts. The mode is given to the motion of each
+surface, so no frame reads the environment.
+
+Under Reduce Motion:
+1. The colours and the opacity animate as they do without it: transitions, springs and tweens run for their full duration.
+2. Every other animated field (translate and scale, sizes, padding, margin, gap, border widths, radius, text size, and the
+   shadow) jumps to its target. No transition, spring or tween runs on it; a driver's target is shown at once. The shadow
+   jumps too: its spec is layers of geometry, not a colour.
+3. A node whose `starting` or `exiting` style changes a field of rule 2 fades its opacity instead of moving: 150 ms of
+   `ease_out`, from 0 to its opacity when it enters, from its opacity to 0 when it leaves. The ghost of a leaving node is
+   removed when the fade ends. When the `starting` or `exiting` style sets the opacity itself, that opacity runs as written
+   and no fade is added.
+
+The scene of a surface (`kachel inspect --json tree`, `kachel render --json`, and the `out.json` of a render) has
+`"reduced_motion": true` at its top level when the mode is on. The key is absent when it is off, so the scenes of the other
+runs do not change.
+
+Why: large movements, such as a slide or a spring of a width, are what vestibular discomfort reacts to; a fade of the
+opacity and a colour change are not. The environment variable is a switch that a headless run and a golden can set. A
+desktop setting (a portal) is not read yet.
