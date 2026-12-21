@@ -92,9 +92,13 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
 - User check on real niri (2026-12-20, at 56e8fa6, CPU renderer): sample bar idle VmRSS 19.5 MB, 0.0 % CPU idle, clicks
   and hot reload work.
 - #96 (M4-09) implemented: `wl_pointer` enter/motion/leave/left button feed the same session path as `pointer`
-  (ADR 0032 amendment), tested on headless sway; golden `steps` lines that must fail start with `! `. Waiting for the
-  user's hover check on niri.
-- Next: #97 (wgpu headless).
+  (ADR 0032 amendment), tested on headless sway; golden `steps` lines that must fail start with `! `. User check on
+  niri (0b20c2c): hover, leave and click work; VmRSS 18.8 MB, CPU at most 0.6 % while moving the pointer, 0.0 % idle.
+- #102 (M4-11b, added at the user's request): paint-only frames and a text measurement cache, after #98; incremental
+  layout and damage rectangles are noted for M5 (SPEC 13).
+- #97 (M4-10) in progress: Step 1 (DrawList, CPU path) and an unreviewed WIP of the gpu module are on the local branch
+  `m4-10-wip` (not pushed); handover in `/home/dev/.cache/kachel-m4-notes/HANDOVER.md`.
+- Next: finish #97, then #98, #102, #99, #100.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
