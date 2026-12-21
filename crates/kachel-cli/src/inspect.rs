@@ -236,6 +236,13 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
         "state.set" => "ok\n".to_string(),
         "clock.advance" => format!("advanced {}\n", result["advanced"]),
         "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
+        // One line per entry: `out` or `err`, then the text (#122). `--json` also gives `seq`, `time` and `next`.
+        "logs" => result["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| format!("{}: {}\n", entry["stream"].as_str().unwrap_or("?"), entry["text"].as_str().unwrap_or("")))
+            .collect(),
         _ => format!("{result}\n"),
     })
 }

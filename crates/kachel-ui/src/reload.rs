@@ -112,9 +112,9 @@ impl Reload {
             }
             Err(report) => {
                 if self.json {
-                    eprintln!("{}", report_to_json(&report));
+                    kachel_ir::logged_eprintln!("{}", report_to_json(&report));
                 } else {
-                    eprint!("{}", report_to_text(&report));
+                    kachel_ir::logged_eprint!("{}", report_to_text(&report));
                 }
                 self.failed = Some(report);
                 false

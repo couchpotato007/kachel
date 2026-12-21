@@ -1542,7 +1542,7 @@ impl<'a> Machine<'a> {
         match b {
             Builtin::Print => {
                 let text = show_of(&arg);
-                let _ = writeln!(self.out, "{text}");
+                crate::log::stdout_line(&mut *self.out, &text);
                 Ok(words::owned_unit())
             }
             // Called as a value, `assert` has no source text to name (a direct call names it, see `ExprKind::Assert`).

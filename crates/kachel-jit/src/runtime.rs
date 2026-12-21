@@ -356,14 +356,14 @@ pub(crate) extern "C" fn kachel_jit_print_int(ctx: *mut u8, value: i64) {
     let ctx = unsafe { context(ctx) };
     // The test-only fault switch (see `JitCtx::plus_one`) adds one to the printed number.
     let shown = if ctx.plus_one { value.wrapping_add(1) } else { value };
-    let _ = writeln!(ctx.out, "{shown}");
+    kachel_ir::log::stdout_line(&mut *ctx.out, &shown.to_string());
 }
 
 /// `print` of a bool (0 or 1): `true` or `false` and a line break, as the interpreter writes it.
 pub(crate) extern "C" fn kachel_jit_print_bool(ctx: *mut u8, value: i8) {
     // SAFETY: as in `kachel_jit_panic`.
     let ctx = unsafe { context(ctx) };
-    let _ = writeln!(ctx.out, "{}", value != 0);
+    kachel_ir::log::stdout_line(&mut *ctx.out, &(value != 0).to_string());
 }
 
 /// `%` of two floats, as the interpreter computes it (Rust's remainder, which has the sign of the dividend).
@@ -389,7 +389,7 @@ pub(crate) extern "C" fn kachel_jit_print_words(ctx: *mut u8, info: *const TypeI
     let info = unsafe { &*info };
     // SAFETY: the code stored the value's words in a stack slot for this call.
     let words = unsafe { words_of(words, info.layout().words()) };
-    let _ = writeln!(ctx.out, "{}", value_ops::show(info.ty(), words));
+    kachel_ir::log::stdout_line(&mut *ctx.out, &value_ops::show(info.ty(), words));
 }
 
 /// The `n` words at `words`, which the compiled code stored in a stack slot for the call (none when `n` is 0).

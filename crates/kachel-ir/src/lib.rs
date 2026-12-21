@@ -4,6 +4,7 @@ mod event;
 mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
+pub mod log;
 mod lower;
 mod memory;
 mod mono;

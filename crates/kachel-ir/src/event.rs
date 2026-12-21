@@ -588,6 +588,7 @@ impl<'a> Runtime<'a> {
         for event in scripted {
             sched.schedule_scripted(event);
         }
+        crate::log::set_time(sched.now_ms());
         let sched = Rc::new(RefCell::new(sched));
         crate::words::install(program);
         let state = SessionState::new(Rc::clone(&sched));
@@ -655,6 +656,7 @@ impl<'a> Runtime<'a> {
 
     /// The part of an iteration after the wait: the ready events are handled, then the signals are flushed.
     fn iterate(&mut self) {
+        crate::log::set_time(self.sched.borrow().now_ms());
         self.handle_ready();
         let changed = self.session.flush();
         if self.keep_changed {
@@ -975,9 +977,9 @@ impl<'a> Runtime<'a> {
                 self.session.refresh_niri();
                 self.session.check_outputs();
             }
-            Answer::Outputs(Err(message)) => eprintln!("warning[W0004]: niri: {message}"),
+            Answer::Outputs(Err(message)) => crate::logged_eprintln!("warning[W0004]: niri: {message}"),
             Answer::Action(Ok(())) => {}
-            Answer::Action(Err(message)) => eprintln!("warning[W0005]: niri: {message}"),
+            Answer::Action(Err(message)) => crate::logged_eprintln!("warning[W0005]: niri: {message}"),
         }
     }
 

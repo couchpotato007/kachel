@@ -309,7 +309,7 @@ fn note_duplicate_ids(warned: &mut Vec<(String, String)>, surface: &str, root: &
         if warned.iter().any(|(s, i)| s == surface && *i == id) {
             continue;
         }
-        eprintln!("warning[W0015]: duplicate element id `{id}` on `{surface}` at {}", paths.join(", "));
+        kachel_ir::logged_eprintln!("warning[W0015]: duplicate element id `{id}` on `{surface}` at {}", paths.join(", "));
         warned.push((surface.to_string(), id));
     }
 }
@@ -662,7 +662,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             None => match self.backend.open(&desc) {
                 Ok(id) => (id, 0),
                 Err(message) => {
-                    eprintln!("error[E0016]: {message}");
+                    kachel_ir::logged_eprintln!("error[E0016]: {message}");
                     self.refused += 1;
                     self.tree.runtime().refuse_surface(request.id);
                     return;
@@ -690,7 +690,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if let Some((path, hold_clock)) = self.inspect_path.take() {
             match Inspector::open(path.clone(), self.tree.runtime(), hold_clock) {
                 Ok(inspector) => self.inspector = Some(inspector),
-                Err(message) => eprintln!("error[E0015]: {message}: {}", path.display()),
+                Err(message) => kachel_ir::logged_eprintln!("error[E0015]: {message}: {}", path.display()),
             }
         }
         if let Some(root) = self.reload.watch.take() {
@@ -698,7 +698,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let on_change: Rc<dyn Fn()> = Rc::new(move || pending.set(true));
             let on_quiet: Rc<dyn Fn()> = Rc::new(move || due.set(true));
             if let Err(e) = self.tree.runtime().watch_files(&root, QUIET_MS, on_change, on_quiet) {
-                eprintln!("warning[W0010]: hot reload cannot watch the project root {}: {e}", root.display());
+                kachel_ir::logged_eprintln!("warning[W0010]: hot reload cannot watch the project root {}: {e}", root.display());
             }
         }
     }
@@ -899,7 +899,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 Some(self.open.len() - 1)
             }
             Err(message) => {
-                eprintln!("warning[W0014]: {} `{ident}` is skipped: {message}", shown.kind_name());
+                kachel_ir::logged_eprintln!("warning[W0014]: {} `{ident}` is skipped: {message}", shown.kind_name());
                 self.skipped_popups.push((parent, ident.clone()));
                 None
             }

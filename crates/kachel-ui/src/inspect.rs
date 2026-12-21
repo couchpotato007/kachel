@@ -732,6 +732,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "clock.advance" => self.clock_advance(params),
             "wait" => self.wait_fake(params),
             "fake.log" => self.fake_log(params),
+            "logs" => self.logs(params),
             "reload.status" => Ok(self.reload_status()),
             _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
         }
@@ -1314,6 +1315,24 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.report(panic);
         }
         Ok(())
+    }
+
+    /// `logs {since?}` (#122): the entries of the log whose `seq` is greater than `since` (all when it is absent), in order,
+    /// and `next`, the `since` to pass next time: the last `seq` answered, or `since` itself when none came.
+    fn logs(&self, params: &Json) -> Result<Json, RpcError> {
+        let since = match params.get("since") {
+            None => 0,
+            Some(value) => value.as_u64().ok_or_else(|| invalid("`since` must be a whole number"))?,
+        };
+        let entries = kachel_ir::log::entries_since(since);
+        let next = entries.last().map_or(since, |entry| entry.seq);
+        let entries: Vec<Json> = entries
+            .iter()
+            .map(|entry| {
+                json!({"seq": entry.seq, "time": entry.time, "stream": entry.stream.name(), "text": entry.text})
+            })
+            .collect();
+        Ok(json!({"entries": entries, "next": next}))
     }
 
     /// `fake.log {service}`: the actions the fake of the service recorded so far, as an array (ADR 0031).

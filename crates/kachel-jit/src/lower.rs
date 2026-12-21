@@ -280,7 +280,7 @@ pub(crate) fn compile(
     let closures = unit.closure_ids.iter().map(|id| unit.module.get_finalized_function(*id) as usize).collect();
     if std::env::var_os(CROSS_CHECK).is_some() {
         if let Err(e) = cross_check(mono, &roots, &globals, session) {
-            eprintln!("warning[W0012]: the aarch64 cross check failed: {e}");
+            kachel_ir::logged_eprintln!("warning[W0012]: the aarch64 cross check failed: {e}");
         }
     }
     Ok(Product {
@@ -486,7 +486,7 @@ impl<'p> Unit<'p, JITModule> {
             })
             .collect();
         if let Err(e) = perf_map::append(&functions).and_then(|()| perf_map::dump_code(&functions)) {
-            eprintln!("warning[W0013]: cannot write the perf map: {e}");
+            kachel_ir::logged_eprintln!("warning[W0013]: cannot write the perf map: {e}");
         }
     }
 }

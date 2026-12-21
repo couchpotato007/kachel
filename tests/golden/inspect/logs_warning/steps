@@ -1,0 +1,2 @@
+# {socket} is the socket of the shell (ADR 0031). The duplicate id is a warning of the run: it is an `err` entry of the log (#122).
+inspect --socket {socket} --json logs

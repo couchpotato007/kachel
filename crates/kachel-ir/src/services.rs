@@ -185,7 +185,7 @@ pub fn niri_native<H: ServiceHost>(
     }
     // A negative id names nothing: it is not sent, and the warning says so (W0005, ADR 0027).
     let Ok(id) = u64::try_from(id) else {
-        eprintln!("warning[W0005]: niri: invalid id {id}; the action is not sent");
+        crate::logged_eprintln!("warning[W0005]: niri: invalid id {id}; the action is not sent");
         return Ok(words::owned_unit());
     };
     let action = match op {
