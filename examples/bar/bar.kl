@@ -10,7 +10,7 @@ component Workspaces({output})
   Row { style = [s.gap_px(6px)],
     for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
       Button {
-        text = "{ws.idx}",
+        text = "{ws.idx}", id = "ws-{ws.idx}",
         active = ws.is_focused,
         on_click = fn() niri.focus_workspace(ws.id) end,
         style = [s.p(1), s.rounded_sm, s.bg(if ws.is_focused then #5e81ac else #333333 end), s.fg(#ffffff), s.transition_all, s.duration_300, s.hover([s.bg(if ws.is_focused then #5e81ac else #4c566a end)]), s.pressed([s.scale_95]), if ws.is_focused then s.shadow_sm else s.shadow_none end, s.min_w_px(motion.spring(if ws.is_focused then 32px else 20px end, motion.bouncy))],
@@ -77,7 +77,7 @@ component Clock({format = "%H:%M", color = #ffffff})
     end,
     on_hover = fn(h) hovering = h end,
     if show_date then Date { color = color } end,
-    Button { text = time.format(time.now(1s), if hovering then "%H:%M:%S" else format end), on_click = fn() show_date = not show_date end, style = [s.fg(color)] },
+    Button { id = "clock", text = time.format(time.now(1s), if hovering then "%H:%M:%S" else format end), on_click = fn() show_date = not show_date end, style = [s.fg(color)] },
     if hovering then LongDate {} end,
     if show_date then DatePanel { close = fn() show_date = false end } end,
   }

@@ -564,7 +564,7 @@ and a golden test.
 socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and replaying source event streams;
 `kachel snapshot` for image comparisons. With the MCP server (M5): `find` (nodes by text, key or a stable element id
 instead of index paths) and a revision in `tree` results that `click` and `pointer` may send, so that an action on a
-stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`).
+stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). Done in M5 (#121): `find`, the element `id`, the revision and E0034, see ADR 0031 (amendment of 2026-12-21) and `docs/guides/inspector.md`.
 
 ## 12. Shell domain after M2 (provisional)
 

@@ -34,3 +34,27 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   `exclusive_zone` in the tree. A `click` on a panel's button or a `key` reaches it like any surface.
 - `fake.log service=niri`: the actions the fake niri recorded so far. `time.advance ms=N`: moves a fake clock (`E0014`
   with a real one). With `--inspect-socket` the fake clock moves only this way, and the run ends when killed.
+
+## Finding nodes and revisions (#121)
+
+- `find [surface=NAME] [type=T] [text=S] [id=ID]`: the nodes that match every criterion given (at least one is needed).
+  `type` is the node type as `tree` writes it (`Button`), `text` a part of the node's `text` prop (case sensitive), `id`
+  the node's id. Each match gives its surface, its path (the form `click` takes), its type, and its id and text when it has
+  them. `find` and `tree` also report the `revision`.
+- `id` is a prop of every built-in element: `Button { text = "go", id = "go" }`. It names the element for `find` and for
+  agents; it changes neither layout nor paint. Two elements of one surface with the same id give W0015 (`kachel explain
+  W0015`): once on stderr at runtime, and in the `warnings` of the surface in `tree`.
+- The `revision` starts at 1 and changes when state is written (a handler, a timer, a service, `state.set`), when a surface
+  opens or closes, and when a reload installs new code. Hover, press, focus and animation frames do not change it.
+- `click`, `pointer` and `key` accept `revision=N`. When the tree has another revision, the action is not performed and the
+  error is E0034 (`kachel explain E0034`), with the current revision in its data.
+
+An agent finds a node by its id and clicks it on the revision it read:
+
+```sh
+inspect --json find id=go                 # the match and the revision, say 4
+inspect click surface=bar-DP-1 node=0/0/0 revision=4
+```
+
+On a refused click (E0034), call `find` again and retry with the revision it reports. The sample bar has ids: the clock is
+`clock`, the workspace buttons are `ws-N`, so `kachel inspect find id=clock` finds the clock.
