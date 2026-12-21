@@ -105,6 +105,49 @@ end
 - The scene lists a running animation in `animations` with `kind` `"spring"` or `"tween"`, and `from` and `to` as
   `#rrggbbaa` or `"12.5px"`.
 
+## Enter and exit
+
+`s.starting([...])` and `s.exiting([...])` (ADR 0069) make an element glide in when an `if` or a `for` builds it, and out
+when it is removed. The values are those of the element's transition: a value the transition covers glides, and a value it
+does not cover jumps.
+
+```kachel check
+import "kachel/style" as s
+
+component Toast({open = true})
+  Column {
+    if open then
+      Box { style = [s.p(2), s.bg(s.slate_700), s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0)])] },
+    end,
+  }
+end
+```
+
+```kachel check
+import "kachel/style" as s
+
+component Items({rows = [1, 2, 3]})
+  Column {
+    for n in rows key n do
+      Text { text = "item {n}", style = [s.transition_all, s.duration_200, s.starting([s.opacity(0)]), s.exiting([s.opacity(0)])] },
+    end,
+  }
+end
+```
+
+- `starting` gives the values the element glides FROM when it appears; it is folded only in the first frame of the node.
+  Its values are not in the style of a normal frame, so a `starting` that is not covered by a transition shows nothing.
+- `exiting` gives the values it glides TO while it leaves. The element stays in the layout for the glide (`exiting: true`
+  in the scene, `kind` `exiting` in `animations`), takes no pointer input, and is removed when the glide is done. Only the
+  removed element animates: its children are frozen as they were shown.
+- A node keeps its identity across frames: its place among its parent's entries, and for a `for` item its `key`. Reordering
+  a keyed `for` runs no glide for the items that stayed; an `if` that toggles a sibling does not change the identity of
+  the other nodes.
+- An element that returns while its exit glide runs starts from the values its ghost shows, on its own transition (kind
+  `transition`), not from `starting`.
+- `starting` also applies on the first frame of a surface: a bar or a panel whose root child has `starting` animates in when
+  it opens.
+
 ## The frame clock
 
 There is one clock per shell. Headless it is the fake clock of the run, with a frame every 16 ms while a transition
