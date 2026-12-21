@@ -254,13 +254,20 @@ fn from_oklab(lab: [f64; 3]) -> [u8; 3] {
 /// The colour between `from` and `to` at `t` (0 is `from`, 1 is `to`): OKLab, interpolated premultiplied by alpha, so a
 /// transparent colour keeps the hue of the other one. A fully transparent result is transparent black.
 pub fn mix(from: [u8; 4], to: [u8; 4], t: f64) -> [u8; 4] {
-    let premultiplied = |c: [u8; 4]| {
-        let [l, a, b] = to_oklab([c[0], c[1], c[2]]);
-        let alpha = f64::from(c[3]) / 255.0;
-        [l * alpha, a * alpha, b * alpha, alpha]
-    };
     let (p0, p1) = (premultiplied(from), premultiplied(to));
     let p: [f64; 4] = std::array::from_fn(|i| p0[i] + (p1[i] - p0[i]) * t);
+    unpremultiplied(p)
+}
+
+/// The premultiplied OKLab coordinates `[L·α, a·α, b·α, α]` of a colour: the four channels a spring moves (ADR 0068).
+fn premultiplied(c: [u8; 4]) -> [f64; 4] {
+    let [l, a, b] = to_oklab([c[0], c[1], c[2]]);
+    let alpha = f64::from(c[3]) / 255.0;
+    [l * alpha, a * alpha, b * alpha, alpha]
+}
+
+/// The colour of premultiplied OKLab coordinates: transparent black when the alpha is not positive.
+fn unpremultiplied(p: [f64; 4]) -> [u8; 4] {
     let alpha = p[3];
     if alpha <= 0.0 {
         return [0; 4];
@@ -308,9 +315,19 @@ pub fn ease(easing: Easing, t: f64) -> f64 {
     bezier(u, y1, y2)
 }
 
-/// A transition running on a field: it goes from `from` to `to` between `start_ms` and `start_ms + duration_ms`.
+/// The value between `from` and `to` at `t`: a colour by `mix`, a length linearly.
+fn blend(from: Value, to: Value, t: f64) -> Value {
+    match (from, to) {
+        (Value::Color(a), Value::Color(b)) => Value::Color(mix(a, b, t)),
+        (Value::Length(a), Value::Length(b)) => Value::Length(a + (b - a) * t as f32),
+        _ => unreachable!("a run goes between values of one kind"),
+    }
+}
+
+/// A tween along an easing curve: a transition of a colour, or a `tween` driver. It goes from `from` to `to` between
+/// `start_ms` and `start_ms + duration_ms`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Run {
+struct Tween {
     from: Value,
     to: Value,
     start_ms: i64,
@@ -318,7 +335,7 @@ struct Run {
     easing: Easing,
 }
 
-impl Run {
+impl Tween {
     fn end(&self) -> i64 {
         self.start_ms + self.duration_ms
     }
@@ -332,16 +349,171 @@ impl Run {
     }
 }
 
-/// The value between `from` and `to` at `t`: a colour by `mix`, a length linearly.
-fn blend(from: Value, to: Value, t: f64) -> Value {
-    match (from, to) {
-        (Value::Color(a), Value::Color(b)) => Value::Color(mix(a, b, t)),
-        (Value::Length(a), Value::Length(b)) => Value::Length(a + (b - a) * t as f32),
-        _ => unreachable!("a run goes between values of one kind"),
+/// A spring (ADR 0068): an analytic damped oscillator of mass 1 whose distance to the target is its position. A value has
+/// one coordinate (a length) or four (a colour, premultiplied OKLab and alpha, ADR 0067); each coordinate is one spring
+/// channel with the same parameters. The run starts from the position and velocity the value had when it was retargeted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Spring {
+    /// The target in coordinates, and the position relative to it (`x0`) and the velocity (`v0`) at the start of the run.
+    goal: [f64; 4],
+    x0: [f64; 4],
+    v0: [f64; 4],
+    start_ms: i64,
+    duration_ms: i64,
+    bounce: f64,
+    colour: bool,
+    from: Value,
+    to: Value,
+}
+
+/// The coordinates of a value: the value itself for a length, the premultiplied OKLab channels for a colour.
+fn coords(value: Value) -> [f64; 4] {
+    match value {
+        Value::Length(x) => [f64::from(x), 0.0, 0.0, 0.0],
+        Value::Color(c) => premultiplied(c),
     }
 }
 
-/// A field of a node: its last target (the value its style asks for) and the transition running towards it.
+/// The value of coordinates: a colour when `colour`, else a length (its first coordinate).
+fn value_of(colour: bool, p: [f64; 4]) -> Value {
+    if colour {
+        Value::Color(unpremultiplied(p))
+    } else {
+        Value::Length(p[0] as f32)
+    }
+}
+
+impl Spring {
+    /// The angular frequency of the spring: one period is the duration.
+    fn omega(&self) -> f64 {
+        2.0 * std::f64::consts::PI / (self.duration_ms as f64 / 1000.0)
+    }
+
+    fn elapsed_ms(&self, now: i64) -> i64 {
+        (now - self.start_ms).max(0)
+    }
+
+    /// Position and velocity of one channel after `t` seconds, relative to the target. With `zeta = 1 - bounce`:
+    /// for `zeta < 1`, `x(t) = e^(-zeta·w0·t)·(x0·cos(wd·t) + ((v0 + zeta·w0·x0)/wd)·sin(wd·t))` with `wd = w0·sqrt(1 - zeta²)`;
+    /// for `zeta = 1`, `x(t) = (x0 + (v0 + w0·x0)·t)·e^(-w0·t)`. The velocity is the derivative of that.
+    fn channel(&self, x0: f64, v0: f64, t: f64) -> (f64, f64) {
+        let w0 = self.omega();
+        let zeta = 1.0 - self.bounce;
+        if zeta < 1.0 {
+            let wd = w0 * (1.0 - zeta * zeta).sqrt();
+            let a = zeta * w0;
+            let b = (v0 + a * x0) / wd;
+            let e = (-a * t).exp();
+            let (c, s) = ((wd * t).cos(), (wd * t).sin());
+            let x = e * (x0 * c + b * s);
+            let v = e * ((b * wd - a * x0) * c - (x0 * wd + a * b) * s);
+            (x, v)
+        } else {
+            let e = (-w0 * t).exp();
+            let x = (x0 + (v0 + w0 * x0) * t) * e;
+            let v = e * (v0 - w0 * (v0 + w0 * x0) * t);
+            (x, v)
+        }
+    }
+
+    /// The coordinates and the velocity of the spring at `now`.
+    fn at(&self, now: i64) -> ([f64; 4], [f64; 4]) {
+        let t = self.elapsed_ms(now) as f64 / 1000.0;
+        let mut position = [0.0; 4];
+        let mut velocity = [0.0; 4];
+        for i in 0..4 {
+            let (x, v) = self.channel(self.x0[i], self.v0[i], t);
+            position[i] = self.goal[i] + x;
+            velocity[i] = v;
+        }
+        (position, velocity)
+    }
+
+    fn shown(&self, now: i64) -> Value {
+        value_of(self.colour, self.at(now).0)
+    }
+
+    /// Settled (ADR 0068): every channel is within 0.01 px (0.0005 for an OKLab or alpha channel) of the target and slower
+    /// than 0.1 px/s (0.005 per second), or 10 durations have passed. Then the target is shown and the run ends.
+    fn settled(&self, now: i64) -> bool {
+        if self.elapsed_ms(now) as f64 >= 10.0 * self.duration_ms as f64 {
+            return true;
+        }
+        let (position_eps, speed_eps) = if self.colour { (0.0005, 0.005) } else { (0.01, 0.1) };
+        let t = self.elapsed_ms(now) as f64 / 1000.0;
+        (0..4).all(|i| {
+            let (x, v) = self.channel(self.x0[i], self.v0[i], t);
+            x.abs() < position_eps && v.abs() < speed_eps
+        })
+    }
+}
+
+/// The run of a field: a transition of a colour (`Transition`), a tween or a spring of a driver (ADR 0068).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Run {
+    Transition(Tween),
+    Tween(Tween),
+    Spring(Spring),
+}
+
+impl Run {
+    fn shown(&self, now: i64) -> Value {
+        match self {
+            Run::Transition(t) | Run::Tween(t) => t.at(now),
+            Run::Spring(s) => s.shown(now),
+        }
+    }
+
+    fn done(&self, now: i64) -> bool {
+        match self {
+            Run::Transition(t) | Run::Tween(t) => now >= t.end(),
+            Run::Spring(s) => s.settled(now),
+        }
+    }
+
+    fn start_value(&self) -> Value {
+        match self {
+            Run::Transition(t) | Run::Tween(t) => t.from,
+            Run::Spring(s) => s.from,
+        }
+    }
+
+    fn target_value(&self) -> Value {
+        match self {
+            Run::Transition(t) | Run::Tween(t) => t.to,
+            Run::Spring(s) => s.to,
+        }
+    }
+
+    /// The fraction of the run done at `now`, rounded to 3 decimals: of the duration (a spring's is capped at 1).
+    fn progress(&self, now: i64) -> f64 {
+        let fraction = match self {
+            Run::Transition(t) | Run::Tween(t) => t.fraction(now),
+            Run::Spring(s) => (s.elapsed_ms(now) as f64 / s.duration_ms as f64).min(1.0),
+        };
+        (fraction * 1000.0).round() / 1000.0
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Run::Transition(_) => "transition",
+            Run::Tween(_) => "tween",
+            Run::Spring(_) => "spring",
+        }
+    }
+
+    /// Whether the run is the one `drive` asks for: a transition for no driver, a tween or a spring for its driver.
+    fn driven_by(&self, drive: Option<Driver>) -> bool {
+        matches!(
+            (self, drive),
+            (Run::Transition(_), None)
+                | (Run::Tween(_), Some(Driver::Tween { .. }))
+                | (Run::Spring(_), Some(Driver::Spring { .. }))
+        )
+    }
+}
+
+/// A field of a node: its last target (the value its style asks for) and the run towards it, if one runs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Prop {
     target: Value,
@@ -349,19 +521,19 @@ struct Prop {
 }
 
 impl Prop {
-    /// The value shown at `now`: the running transition's, else the target.
+    /// The value shown at `now`: the run's, else the target.
     fn shown(&self, now: i64) -> Value {
         match self.run {
-            Some(run) => run.at(now),
+            Some(run) => run.shown(now),
             None => self.target,
         }
     }
 }
 
-/// The state of a node: its animated fields, each with its target and its running transition.
+/// The state of a node: its animated fields, each with its target and its run.
 type NodeProps = Vec<(Field, Prop)>;
 
-/// The transitions of one surface. The node paths are those of `mark`: `0` is the root, `0/2` its third child.
+/// The transitions and drivers of one surface. The node paths are those of `mark`: `0` is the root, `0/2` its third child.
 #[derive(Debug, Default)]
 pub struct Motion {
     nodes: HashMap<String, NodeProps>,
@@ -369,14 +541,14 @@ pub struct Motion {
 }
 
 impl Motion {
-    /// Whether a transition was still running after the last `step`.
+    /// Whether a run was still going after the last `step`.
     pub fn is_running(&self) -> bool {
         self.running
     }
 
-    /// Writes the values shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the
-    /// transitions running on each node. A node seen for the first time takes its values without animating; a node that
-    /// is not in `root` any more is forgotten. Returns whether a transition is still running.
+    /// Writes the values shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the runs
+    /// on each node. A node seen for the first time takes its values without animating; a node that is not in `root` any
+    /// more is forgotten. Returns whether a run is still going.
     pub fn step(&mut self, root: &mut Node, now_ms: i64) -> bool {
         let mut next = HashMap::new();
         let mut running = false;
@@ -385,6 +557,34 @@ impl Motion {
         self.running = running;
         running
     }
+}
+
+/// The driver of each field of a node: the drivers of its props, and of the utilities of its style that a site names
+/// (ADR 0068). The first driver of a field wins.
+fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
+    let mut out: Vec<(Field, Driver)> = Vec::new();
+    for (site, driver) in drivers(&node.props) {
+        let fields: Vec<Field> = match site {
+            Site::Prop(name) => field_named(&name).into_iter().collect(),
+            Site::StyleItem(k) => match crate::style::node_items(node).get(k) {
+                Some(crate::style::Item::Utility(a)) => {
+                    crate::style::field_names(a.spec.written).into_iter().filter_map(field_named).collect()
+                }
+                _ => Vec::new(),
+            },
+        };
+        for field in fields {
+            if !out.iter().any(|(f, _)| *f == field) {
+                out.push((field, driver));
+            }
+        }
+    }
+    out
+}
+
+/// The field of a name in the scene (`width`, `padding_top`, ...), if it is an animatable field.
+fn field_named(name: &str) -> Option<Field> {
+    Field::ALL.into_iter().find(|field| field.name() == name)
 }
 
 fn visit(
@@ -397,6 +597,7 @@ fn visit(
     running: &mut bool,
 ) {
     let previous: &[(Field, Prop)] = prev.get(path).map_or(&[], Vec::as_slice);
+    let drives = field_drivers(node);
     let mut animations = Vec::new();
     let mut props: NodeProps = Vec::new();
     let mut child_color = parent_color;
@@ -418,7 +619,8 @@ fn visit(
                 Prop { target: Value::Color(parent_color.unwrap_or(own)), run: None }
             } else {
                 let before = previous.iter().find(|(f, _)| *f == field).map(|(_, p)| *p);
-                animate(before, fresh, t, now, field, &mut animations)
+                let drive = drives.iter().find(|(f, _)| *f == field).map(|(_, d)| *d);
+                animate(before, fresh, t, drive, now, field, &mut animations)
             };
             if prop.run.is_some() || inherited {
                 field.set(c, prop.shown(now));
@@ -437,13 +639,16 @@ fn visit(
     next.insert(path.to_string(), props);
 }
 
-/// The state of one field after `now`: a first sight takes the target, a changed target starts a transition from the value
-/// shown now (when the field is a colour, the node has the colour group and the transition has a duration), and a running
-/// transition goes on until it ends. A running transition is listed in `out`.
+/// The state of one field after `now` (ADR 0067, ADR 0068). A first sight takes the target. A changed target starts a run
+/// from the value shown now: a driver's run (a spring keeps the velocity it has), or a transition of a colour when the
+/// field has no driver and the node has the colour group and a duration. An unchanged target goes on with its run, if the
+/// run is the one the driver asks for, so a driver that disappears makes the field jump. A run still going is listed in
+/// `out`.
 fn animate(
     previous: Option<Prop>,
     target: Value,
     t: Transition,
+    drive: Option<Driver>,
     now: i64,
     field: Field,
     out: &mut Vec<Animation>,
@@ -452,32 +657,67 @@ fn animate(
         return Prop { target, run: None };
     };
     let run = if previous.target != target {
-        if field.is_color() && t.groups & GROUP_COLORS != 0 && t.duration_ms > 0 {
-            Some(Run {
-                from: previous.shown(now),
+        start(&previous, target, t, drive, now, field)
+    } else {
+        previous.run.filter(|run| run.driven_by(drive))
+    };
+    let run = run.filter(|run| !run.done(now));
+    if let Some(run) = run {
+        out.push(Animation {
+            field,
+            property: field.name(),
+            from: run.start_value(),
+            to: run.target_value(),
+            progress: run.progress(now),
+            kind: run.kind(),
+        });
+    }
+    Prop { target, run }
+}
+
+/// The run that a changed target starts (see `animate`), from the value the field shows at `now`.
+fn start(previous: &Prop, target: Value, t: Transition, drive: Option<Driver>, now: i64, field: Field) -> Option<Run> {
+    let from = previous.shown(now);
+    match drive {
+        Some(Driver::Spring { duration_ms, bounce }) => {
+            if duration_ms <= 0 {
+                return None;
+            }
+            let goal = coords(target);
+            let x0: [f64; 4] = std::array::from_fn(|i| coords(from)[i] - goal[i]);
+            let v0 = match previous.run {
+                Some(Run::Spring(s)) => s.at(now).1,
+                _ => [0.0; 4],
+            };
+            Some(Run::Spring(Spring {
+                goal,
+                x0,
+                v0,
+                start_ms: now,
+                duration_ms,
+                bounce,
+                colour: field.is_color(),
+                from,
+                to: target,
+            }))
+        }
+        Some(Driver::Tween { duration_ms, easing }) => {
+            (duration_ms > 0).then_some(Run::Tween(Tween { from, to: target, start_ms: now, duration_ms, easing }))
+        }
+        None => {
+            // A driver that disappears jumps: no transition starts from its run.
+            if matches!(previous.run, Some(Run::Spring(_)) | Some(Run::Tween(_))) {
+                return None;
+            }
+            (field.is_color() && t.groups & GROUP_COLORS != 0 && t.duration_ms > 0).then_some(Run::Transition(Tween {
+                from,
                 to: target,
                 start_ms: now,
                 duration_ms: t.duration_ms,
                 easing: t.easing,
-            })
-        } else {
-            None
+            }))
         }
-    } else {
-        previous.run
-    };
-    let prop = Prop { target, run: run.filter(|run| now < run.end()) };
-    if let Some(run) = prop.run {
-        out.push(Animation {
-            field,
-            property: field.name(),
-            from: run.from,
-            to: run.to,
-            progress: (run.fraction(now) * 1000.0).round() / 1000.0,
-            kind: "transition",
-        });
     }
-    prop
 }
 
 /// Where an animation runs: a prop of the element, or the utility at an index of its `style` list (ADR 0068).
@@ -768,5 +1008,140 @@ mod driver_tests {
             (label("$unknown:width"), spring_record(500, 0.0)),
         ];
         assert_eq!(drivers(&props), Vec::new());
+    }
+}
+
+#[cfg(test)]
+mod spring_tests {
+    use super::*;
+
+    const SPRING: Driver = Driver::Spring { duration_ms: 500, bounce: 0.3 };
+    const NO_TRANSITION: Transition = Transition { groups: 0, duration_ms: 0, easing: Easing::Default };
+
+    /// One frame of `field` at `now`: the state `before` moves towards `target` under `drive`.
+    fn frame(before: Prop, target: Value, drive: Driver, field: Field, now: i64) -> Prop {
+        animate(Some(before), target, NO_TRANSITION, Some(drive), now, field, &mut Vec::new())
+    }
+
+    fn length(p: &Prop, now: i64) -> f32 {
+        match p.shown(now) {
+            Value::Length(x) => x,
+            Value::Color(_) => panic!("a length"),
+        }
+    }
+
+    /// The spring run of a prop, which must have one.
+    fn spring_of(p: &Prop) -> Spring {
+        match p.run {
+            Some(Run::Spring(s)) => s,
+            other => panic!("a spring run, got {other:?}"),
+        }
+    }
+
+    /// Frames of 16 ms from 0 to `until` towards `target`, starting at `from`; returns the last prop and the largest length
+    /// shown (for a length field).
+    fn drive_to(from: Value, target: Value, drive: Driver, field: Field, until: i64) -> (Prop, f32) {
+        let mut p = Prop { target: from, run: None };
+        let mut largest = f32::MIN;
+        for now in (0..=until).step_by(16) {
+            p = frame(p, target, drive, field, now);
+            if let Value::Length(x) = p.shown(now) {
+                largest = largest.max(x);
+            }
+        }
+        (p, largest)
+    }
+
+    #[test]
+    fn a_spring_overshoots_and_settles_exactly_on_its_target() {
+        let (p, largest) = drive_to(Value::Length(0.0), Value::Length(100.0), SPRING, Field::Width, 3000);
+        assert!(largest > 100.0, "bounce 0.3 overshoots the target: {largest}");
+        assert!(p.run.is_none(), "the spring has settled by 3000 ms");
+        assert_eq!(p.shown(3000), Value::Length(100.0));
+    }
+
+    #[test]
+    fn a_spring_without_bounce_never_overshoots() {
+        let flat = Driver::Spring { duration_ms: 500, bounce: 0.0 };
+        let (_, largest) = drive_to(Value::Length(0.0), Value::Length(100.0), flat, Field::Width, 3000);
+        assert!(largest <= 100.0 + 1e-4, "critically damped: {largest}");
+    }
+
+    /// A retarget at half time keeps the position and the velocity: the new run starts where the old one is.
+    #[test]
+    fn a_retarget_keeps_the_position_and_the_velocity() {
+        let mut p = Prop { target: Value::Length(0.0), run: None };
+        for now in (0..=250).step_by(10) {
+            p = frame(p, Value::Length(100.0), SPRING, Field::Width, now);
+        }
+        let before = length(&p, 250);
+        let v_before = spring_of(&p).at(250).1[0];
+        let q = frame(p, Value::Length(0.0), SPRING, Field::Width, 250);
+        assert!((length(&q, 250) - before).abs() < 1e-4, "the position is continuous");
+        assert!((spring_of(&q).at(250).1[0] - v_before).abs() < 1e-9, "the velocity is continuous");
+    }
+
+    /// The analytic velocity is the derivative of the analytic position, for an oscillating and a critically damped spring.
+    #[test]
+    fn the_velocity_is_the_finite_difference_of_the_position() {
+        for bounce in [0.3, 0.0] {
+            let s = Spring {
+                goal: [0.0; 4],
+                x0: [-100.0, 0.0, 0.0, 0.0],
+                v0: [5.0, 0.0, 0.0, 0.0],
+                start_ms: 0,
+                duration_ms: 500,
+                bounce,
+                colour: false,
+                from: Value::Length(0.0),
+                to: Value::Length(100.0),
+            };
+            let h = 1e-5;
+            for t in [0.01, 0.1, 0.25, 0.4] {
+                let (xp, _) = s.channel(-100.0, 5.0, t + h);
+                let (xm, _) = s.channel(-100.0, 5.0, t - h);
+                let (_, v) = s.channel(-100.0, 5.0, t);
+                let finite = (xp - xm) / (2.0 * h);
+                assert!((finite - v).abs() < 1e-3 * v.abs().max(1.0), "bounce {bounce} at {t}s: {finite} vs {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tween_is_halfway_at_half_its_duration_with_a_linear_curve() {
+        let linear = Driver::Tween { duration_ms: 200, easing: Easing::Linear };
+        let start = Prop { target: Value::Length(0.0), run: None };
+        let p = frame(start, Value::Length(100.0), linear, Field::Width, 0);
+        assert_eq!(p.shown(100), Value::Length(50.0));
+    }
+
+    #[test]
+    fn a_colour_spring_ends_exactly_on_the_target_colour() {
+        let red = Value::Color([255, 0, 0, 255]);
+        let blue = Value::Color([0, 0, 255, 255]);
+        let (p, _) = drive_to(red, blue, SPRING, Field::Background, 3000);
+        assert!(p.run.is_none());
+        assert_eq!(p.shown(3000), blue);
+    }
+
+    /// A field whose driver disappears (its prop has none any more) jumps to the new target.
+    #[test]
+    fn a_driver_that_disappears_makes_the_field_jump() {
+        let p = frame(Prop { target: Value::Length(0.0), run: None }, Value::Length(100.0), SPRING, Field::Width, 0);
+        assert!(p.run.is_some());
+        let mut out = Vec::new();
+        let q = animate(Some(p), Value::Length(50.0), NO_TRANSITION, None, 100, Field::Width, &mut out);
+        assert!(q.run.is_none());
+        assert_eq!(q.shown(100), Value::Length(50.0));
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_utility_names_the_fields_it_writes() {
+        use crate::style::field_names;
+        assert_eq!(field_names("bg"), vec!["background"]);
+        assert_eq!(field_names("mx"), vec!["margin_right", "margin_left"]);
+        assert_eq!(field_names("w"), vec!["width"]);
+        assert!(field_names("grow").is_empty());
     }
 }
