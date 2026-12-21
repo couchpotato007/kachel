@@ -1,0 +1,765 @@
+{
+  "size": {
+    "w": 240,
+    "h": 120
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Margins",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 240.0,
+      "h": 120.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Box",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 240.0,
+          "h": 120.0
+        },
+        "props": {},
+        "children": [
+          {
+            "type": "Row",
+            "component": false,
+            "bounds": {
+              "x": 8.0,
+              "y": 8.0,
+              "w": 212.0,
+              "h": 40.0
+            },
+            "props": {},
+            "children": [
+              {
+                "type": "Box",
+                "component": false,
+                "bounds": {
+                  "x": 12.0,
+                  "y": 16.0,
+                  "w": 32.0,
+                  "h": 24.0
+                },
+                "props": {},
+                "children": [],
+                "bindings": {},
+                "hovered": false,
+                "pressed": false,
+                "style": [
+                  {
+                    "utility": "m(1)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "w(8)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "h(6)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "bg(#3b82f6ff)",
+                    "overridden": false
+                  }
+                ],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    4.0,
+                    4.0,
+                    4.0,
+                    4.0
+                  ],
+                  "gap": 0.0,
+                  "background": "#3b82f6ff",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#ffffffff",
+                  "radius": 0.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "column",
+                  "justify": "start",
+                  "items": "start",
+                  "width": 32.0,
+                  "height": 24.0
+                }
+              },
+              {
+                "type": "Box",
+                "component": false,
+                "bounds": {
+                  "x": 60.0,
+                  "y": 16.0,
+                  "w": 32.0,
+                  "h": 24.0
+                },
+                "props": {},
+                "children": [],
+                "bindings": {},
+                "hovered": false,
+                "pressed": false,
+                "style": [
+                  {
+                    "utility": "mx(2)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "w(8)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "h(6)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "bg(#ef4444ff)",
+                    "overridden": false
+                  }
+                ],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    8.0,
+                    0.0,
+                    8.0
+                  ],
+                  "gap": 0.0,
+                  "background": "#ef4444ff",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#ffffffff",
+                  "radius": 0.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "column",
+                  "justify": "start",
+                  "items": "start",
+                  "width": 32.0,
+                  "height": 24.0
+                }
+              },
+              {
+                "type": "Box",
+                "component": false,
+                "bounds": {
+                  "x": 104.0,
+                  "y": 16.0,
+                  "w": 32.0,
+                  "h": 24.0
+                },
+                "props": {},
+                "children": [],
+                "bindings": {},
+                "hovered": false,
+                "pressed": false,
+                "style": [
+                  {
+                    "utility": "my(2)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "w(8)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "h(6)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "bg(#10b981ff)",
+                    "overridden": false
+                  }
+                ],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    8.0,
+                    0.0,
+                    8.0,
+                    0.0
+                  ],
+                  "gap": 0.0,
+                  "background": "#10b981ff",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#ffffffff",
+                  "radius": 0.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "column",
+                  "justify": "start",
+                  "items": "start",
+                  "width": 32.0,
+                  "height": 24.0
+                }
+              },
+              {
+                "type": "Box",
+                "component": false,
+                "bounds": {
+                  "x": 140.0,
+                  "y": 16.0,
+                  "w": 32.0,
+                  "h": 24.0
+                },
+                "props": {},
+                "children": [],
+                "bindings": {},
+                "hovered": false,
+                "pressed": false,
+                "style": [
+                  {
+                    "utility": "mr(3)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "w(8)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "h(6)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "bg(#fbbf24ff)",
+                    "overridden": false
+                  }
+                ],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    12.0,
+                    0.0,
+                    0.0
+                  ],
+                  "gap": 0.0,
+                  "background": "#fbbf24ff",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#ffffffff",
+                  "radius": 0.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "column",
+                  "justify": "start",
+                  "items": "start",
+                  "width": 32.0,
+                  "height": 24.0
+                }
+              },
+              {
+                "type": "Box",
+                "component": false,
+                "bounds": {
+                  "x": 188.0,
+                  "y": 10.0,
+                  "w": 32.0,
+                  "h": 24.0
+                },
+                "props": {},
+                "children": [],
+                "bindings": {},
+                "hovered": false,
+                "pressed": false,
+                "style": [
+                  {
+                    "utility": "mb(3)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "w(8)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "h(6)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "bg(#38bdf8ff)",
+                    "overridden": false
+                  }
+                ],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    12.0,
+                    0.0
+                  ],
+                  "gap": 0.0,
+                  "background": "#38bdf8ff",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#ffffffff",
+                  "radius": 0.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "column",
+                  "justify": "start",
+                  "items": "start",
+                  "width": 32.0,
+                  "height": 24.0
+                }
+              }
+            ],
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "style": [
+              {
+                "utility": "gap(1)",
+                "overridden": false
+              }
+            ],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "gap": 4.0,
+              "background": "#00000000",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#ffffffff",
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "row",
+              "justify": "start",
+              "items": "center"
+            }
+          },
+          {
+            "type": "Row",
+            "component": false,
+            "bounds": {
+              "x": 8.0,
+              "y": 52.0,
+              "w": 80.0,
+              "h": 32.0
+            },
+            "props": {},
+            "children": [
+              {
+                "type": "Box",
+                "component": false,
+                "bounds": {
+                  "x": 8.0,
+                  "y": 52.0,
+                  "w": 44.0,
+                  "h": 32.0
+                },
+                "props": {},
+                "children": [],
+                "bindings": {},
+                "hovered": false,
+                "pressed": false,
+                "style": [
+                  {
+                    "utility": "shrink",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "w(16)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "h(8)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "bg(#8b5cf6ff)",
+                    "overridden": false
+                  }
+                ],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "gap": 0.0,
+                  "background": "#8b5cf6ff",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#ffffffff",
+                  "radius": 0.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "column",
+                  "justify": "start",
+                  "items": "start",
+                  "width": 64.0,
+                  "height": 32.0
+                }
+              },
+              {
+                "type": "Box",
+                "component": false,
+                "bounds": {
+                  "x": 56.0,
+                  "y": 52.0,
+                  "w": 32.0,
+                  "h": 32.0
+                },
+                "props": {},
+                "children": [],
+                "bindings": {},
+                "hovered": false,
+                "pressed": false,
+                "style": [
+                  {
+                    "utility": "shrink_0",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "w(8)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "h(8)",
+                    "overridden": false
+                  },
+                  {
+                    "utility": "bg(#ec4899ff)",
+                    "overridden": false
+                  }
+                ],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "gap": 0.0,
+                  "background": "#ec4899ff",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#ffffffff",
+                  "radius": 0.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
+                  "grow": 0.0,
+                  "shrink": 0.0,
+                  "direction": "column",
+                  "justify": "start",
+                  "items": "start",
+                  "width": 32.0,
+                  "height": 32.0
+                }
+              }
+            ],
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "style": [
+              {
+                "utility": "gap(1)",
+                "overridden": false
+              },
+              {
+                "utility": "mt(1)",
+                "overridden": false
+              },
+              {
+                "utility": "w(20)",
+                "overridden": false
+              },
+              {
+                "utility": "h(8)",
+                "overridden": false
+              },
+              {
+                "utility": "bg(#334155ff)",
+                "overridden": false
+              }
+            ],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                4.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "gap": 4.0,
+              "background": "#334155ff",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#ffffffff",
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "row",
+              "justify": "start",
+              "items": "center",
+              "width": 80.0,
+              "height": 32.0
+            }
+          },
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 8.0,
+              "y": 88.0,
+              "w": 32.0,
+              "h": 24.0
+            },
+            "props": {},
+            "children": [],
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "style": [
+              {
+                "utility": "mt(1)",
+                "overridden": false
+              },
+              {
+                "utility": "border_r",
+                "overridden": false
+              },
+              {
+                "utility": "border_color(#ffffffff)",
+                "overridden": false
+              },
+              {
+                "utility": "w(8)",
+                "overridden": false
+              },
+              {
+                "utility": "h(6)",
+                "overridden": false
+              },
+              {
+                "utility": "bg(#3b82f6ff)",
+                "overridden": false
+              }
+            ],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                4.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "gap": 0.0,
+              "background": "#3b82f6ff",
+              "border": [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#ffffffff",
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "column",
+              "justify": "start",
+              "items": "start",
+              "width": 32.0,
+              "height": 24.0
+            }
+          }
+        ],
+        "bindings": {},
+        "hovered": false,
+        "pressed": false,
+        "style": [
+          {
+            "utility": "p(2)",
+            "overridden": false
+          },
+          {
+            "utility": "bg(#0f172aff)",
+            "overridden": false
+          }
+        ],
+        "computed": {
+          "padding": [
+            8.0,
+            8.0,
+            8.0,
+            8.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 0.0,
+          "background": "#0f172aff",
+          "border": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "border_color": "#ffffffff",
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "inherited": [],
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "column",
+          "justify": "start",
+          "items": "start"
+        }
+      }
+    ],
+    "bindings": {},
+    "hovered": false,
+    "pressed": false,
+    "path": "Margins",
+    "state": {},
+    "derived": {}
+  }
+}

@@ -1,0 +1,18 @@
+import "kachel/style" as s
+
+component Margins()
+  Box { style = [s.p(2), s.bg(s.slate_900)],
+    Row { style = [s.gap(1)],
+      Box { style = [s.m(1), s.w(8), s.h(6), s.bg(s.blue_500)] },
+      Box { style = [s.mx(2), s.w(8), s.h(6), s.bg(s.red_500)] },
+      Box { style = [s.my(2), s.w(8), s.h(6), s.bg(s.emerald_500)] },
+      Box { style = [s.mr(3), s.w(8), s.h(6), s.bg(s.amber_400)] },
+      Box { style = [s.mb(3), s.w(8), s.h(6), s.bg(s.sky_400)] },
+    },
+    Row { style = [s.gap(1), s.mt(1), s.w(20), s.h(8), s.bg(s.slate_700)],
+      Box { style = [s.shrink, s.w(16), s.h(8), s.bg(s.violet_500)] },
+      Box { style = [s.shrink_0, s.w(8), s.h(8), s.bg(s.pink_500)] },
+    },
+    Box { style = [s.mt(1), s.border_r, s.border_color(s.white), s.w(8), s.h(6), s.bg(s.blue_500)] },
+  }
+end
