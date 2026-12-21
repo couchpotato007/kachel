@@ -120,3 +120,18 @@ M5 adds transforms and the rest of the transition vocabulary (ADR 0067 for the t
   gap is set to the same value only when `wrap` is on, so nothing changes without it.
 - **Scene JSON.** `computed` shows `align_self` (`"center"`, and so on) when set, and a container shows `"wrap": true` when it
   wraps.
+
+## Amendment (2026-12-21, #117, proposed, decided by Claude, for review)
+
+- **The prop.** `on_hover` is `fn(bool) -> ()` on every built-in element, beside `on_key` (ADR 0071). The scene shows it as
+  `true`, like any function prop. A check that gives it another type is the ordinary E0301.
+- **The order.** `drive_pointer` calls, for one pointer action, the nodes the pointer left (`before.hovered` without the new
+  one) with `false`, deepest first, and then the nodes it entered with `true`, from the root down. The nodes are those of
+  the snapshot the pointer was computed on. A path that is no longer there, or a node that is exiting, is skipped. The
+  click handler of an `up` runs after these calls.
+- **The same path headless and on Wayland.** The virtual pointer of the Wayland bar and the `pointer` request of the
+  inspector both reach `drive_pointer`, so the order is the same on both (the sway test checks the state the handler writes).
+- **Panics.** Each call is a transaction (`run_closure`): a panic undoes its state writes and is reported. A panic does not
+  stop the other calls; the first error is returned, as a click handler's error is.
+- **No readable hovered signal.** A handler is not given the hovered state of its node, and the program cannot read the
+  pointer. Tooltips are written as `on_hover` that sets a state.
