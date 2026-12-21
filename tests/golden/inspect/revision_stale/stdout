@@ -7,3 +7,6 @@ $ inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0 revis
 exit 1
 $ inspect --socket {socket} state.get path=Bar
 state clicks = 1
+$ inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+error[E0034]: the tree changed since revision 1
+exit 1
