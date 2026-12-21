@@ -180,6 +180,8 @@ The scene JSON (`kachel inspect --json tree`) lists what is moving on each node:
 - `kachel inspect clock.advance by=100` moves a held fake clock by frames: each timer due on the way runs, so a change
   inside the span starts its transition at its own time.
 - `kachel inspect clock.advance settle=true` steps frames until nothing moves. After 60 s of fake time it gives E0032.
+- `kachel inspect wait` answers `{"waited": ms}` once nothing moves (on a real clock too, where the reply is parked until then),
+  and E0035 if the shell is still busy after its timeout (`kachel explain E0035`).
 - In golden `steps` files, `advance 100ms` and `settle` are short for these two.
 - `kachel render ... --at 150ms` renders the frame at that fake time. `--settle` runs on until the transitions end.
   `--advance MS` means `--at MSms`.
