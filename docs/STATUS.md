@@ -140,8 +140,10 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   kachel now selects the Vulkan driver by the render node's kernel driver (`i915` -> `*intel*`, ADR 0066 amendment).
   User's measurement on niri at d9e15e0: **32.2 MB VmRSS / 27.4 MB PSS idle, 0.0 % CPU**, 0.4-0.8 % while moving the
   pointer (accepted). #98 and #102 are closed.
-- **M4 is implemented**; PR #103 is ready for review. Open, not M4: #104, the executable text stays resident on the
-  user's machine (12.6 MB, against 6.4 MB on headless sway).
+- **M4 is done**: PR #103 merged into `main` (2026-12-21). #104 (fix-104-pageout, PR #105): the startup release also
+  pages out the executable's clean `r--p` mappings; the user's idle VmRSS on niri is 23.8 MB with a user-owned binary.
+  A binary in the Nix store (`nix build .#kachel`) stays at about 40 MB: the kernel does not page out files the process
+  cannot write; those pages are reclaimable cache (ADR 0058 amendment, accepted by the user).
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
