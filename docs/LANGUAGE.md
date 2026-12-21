@@ -1,5 +1,5 @@
 <!--
-Code blocks in this file are checked by crates/kachel-cli/tests/language_md.rs.
+Code blocks in this file and in the guides of docs/guides/*.md are checked by crates/kachel-cli/tests/language_md.rs (ADR 0061).
 - A fenced block with the info string `kachel check` must check with no diagnostics.
 - A fenced block with the info string `kachel error=CODE,CODE` must produce exactly these diagnostic codes.
 - A fenced block with the info string `kachel run` is run on the JIT, the default backend, and on the interpreter (ADR 0048,
@@ -13,8 +13,17 @@ Code blocks in this file are checked by crates/kachel-cli/tests/language_md.rs.
 
 The compact reference for Kachel: what the compiler accepts today.
 
-**Package reference.** `kachel doc` lists the embedded packages, `kachel doc PKG` one package's functions, types and
-enums, and `kachel doc PKG.NAME` one item; each takes `--json`. This file explains the language and its concepts.
+**Finding things.** `kachel doc` lists the embedded packages, `kachel doc PKG` one package's functions, types and enums,
+and `kachel doc PKG.NAME` one item; `kachel doc guides` lists the feature guides, `kachel doc guide NAME` prints one.
+Each takes `--json`. The guides explain concepts across packages:
+- `styles`: typed utilities for the `style` property (`kachel/style`).
+- `motion`: transitions and animations (a stub until M5-01).
+- `surfaces`: bars on the outputs of a shell, and `--headless`.
+- `services`: `std/json`, `std/re`, `std/time`, `std/proc` and `kachel/niri`.
+- `inspector`: `kachel inspect`, the requests of a running shell.
+- `tools`: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.
+
+This file explains the language and its concepts.
 
 **Diagnostics.** Every diagnostic has a stable code, a span (1-based lines, Unicode-scalar columns), labels and
 notes; some carry machine-applicable fixes. `kachel check --json` reports all errors of a project in one run.
@@ -677,55 +686,6 @@ never panic.
 `sort(xs: [a]): [a] where ord a` and `min(a, b)`, `max(a, b): a where ord a` are built-ins.
 Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option` and `std/result`.
 
-## std/json and serde
-
-`serde` holds for numbers, `bool`, `string`, `()`, `Length`, `Duration`, `Color`, tuples, records, arrays, maps with
-string keys and enums; functions, ranges and other map keys do not (`E0310`). `json.encode(v)` is compact JSON.
-`json.decode(s): Result[a, string]` takes its type from the expected type, which must be known (`E0323`) and must be a
-call (`E0324`). Records are objects; a `None` field is left out; enums are tagged by name (`{"Circle": 1.5}`). A wrong
-shape is `Err` with the JSON path (ADR 0020).
-
-```kachel run
-import "std/json"
-
-type Item = {id: int, hint: Option[string]}
-
-pub fn main()
-  let item: Item = {id = 1, hint = None}
-  print(json.encode(item))
-  let back: Result[Item, string] = json.decode("\{\"id\": 2}")
-  print(back)
-end
-```
-
-```output
-{"id":1}
-Ok({hint = None, id = 2})
-```
-
-Reference: `kachel doc std/json`.
-
-## std/re
-
-`std/re` uses the dialect of the Rust `regex` crate (ADR 0021). `Regex` is a built-in type: `==` on it is `E0310`.
-A bad pattern gives `Err` with the parser's one-line message. `captures` has `None` for a group that did not take part;
-`named` lists only the named groups that did.
-
-```kachel run
-import "std/re"
-import "std/result"
-
-pub fn main()
-  let wifi = result.unwrap(re.compile("^(?P<active>[^:]*):(?P<ssid>[^:]*):(?P<signal>\\d+)"))
-  print(re.named(wifi, "yes:Home WiFi:78:WPA2"))
-end
-```
-
-```output
-Some(map{"active": "yes", "ssid": "Home WiFi", "signal": "78"})
-```
-Reference: `kachel doc std/re`.
-
 ## Components, elements and kachel render
 
 A `component` is a function from a closed props record to an `Element` (ADR 0022). `Name { ... }` builds one: `Text`,
@@ -782,56 +742,12 @@ end
 | `Box` | none | any, stacked, no spacing |
 | `Button` | `text: string` (required), `active = false` (semantic only, no look), `on_click: fn() -> ()` (optional) | none |
 
-Every element also takes `style: [Style]` (Styles below), `width` and `height: Length` (else the content sets the size; a
+Every element also takes `style: [Style]` (the `styles` guide), `width` and `height: Length` (else the content sets the size; a
 root fills the surface). The look of an element (padding, gap, background, radius, colors, text size, alignment) is its
 `style`, not a prop: an element with no style has no padding, no background and the default text (white, 14px). A prop
 the element does not have is `E0306`.
-A component that panics while built shows an `Error` node (ADR 0023).
-
-`kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]` draws one
-component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in the
-std/json mapping; omitted props take their defaults.
-Rendering uses wgpu (ADR 0037, ADR 0060). Headless it needs a Vulkan device: lavapipe through `VK_ICD_FILENAMES`, as the devshell sets it; without one the command stops with E0028; E0029 when the frame is too small or too large for the GPU.
-
-## Styles (`kachel/style`)
-
-`import "kachel/style" as s` gives typed utilities for the `style: [Style]` prop of every element (ADR 0033, ADR 0062;
-reference: `kachel doc kachel/style`). Spacing (`p px py pt pr pb pl`, margins `m mx my mt mr mb ml`, `gap`) takes steps of a 4px
-scale, so `s.p(2)` is 8px; `_px` forms take a `Length` (`s.p_px(7px)`); a negative step panics (`E0514`). `s.bg(c)` and
-`s.fg(c)` set background and text color. The palette is Tailwind v3's (`s.slate_800`, `s.white`, `s.transparent`):
-ordinary `Color` values. A theme is an ordinary package of `Color` and `[Style]` constants; there is no theme mechanism. Layout: `s.justify_start|center|end|between` set the main axis of a `Row`, `Column` or `Box`,
-`s.items_start|center|end` the cross axis (a `Row` starts with `items_center`, the others with `items_start`). `s.grow`, `s.grow_0`, `s.shrink`, `s.shrink_0`
-set the flex factors of a child; a `Box` with `s.grow` is a spacer. Sizes `s.w`, `s.h`, `s.min_w`, `s.min_h`, `s.max_w`,
-`s.max_h` take steps or `_px` lengths (`s.max_w_px(20px)`). Containers in the scene JSON show `direction`, `gap`,
-`justify`, `items`. Later utilities win; the scene JSON lists each node's `style` with `overridden` marks and its
-`computed` values. Styles are values: bundle them in `let`s and combine them with `array.concat`.
-
-Borders take pixels, not steps: `s.border` is 1px, `s.border_0`, `s.border_2`, `s.border_4` and `s.border_8` the widths,
-`s.border_x` (`border_y`, `border_t`, `border_r`, `border_b`, `border_l`) one or two sides, `s.border_px(3px)` a free width.
-`s.border_color(c)` sets the color; without it the border has the text color of the element. `s.rounded_xs` to
-`s.rounded_full` are Tailwind v4's radii (`s.rounded_px(5px)` is free). `s.text_xs` to `s.text_3xl` set the font size;
-`s.font_normal`, `s.font_medium`, `s.font_semibold` and `s.font_bold` the weight (from 600 the bold face). `s.opacity(50)`
-paints the element and its children at half strength; outside 0 to 100 it panics (`E0515`). The text color (`fg`), the text
-size and the font weight pass from a parent to its children when the child does not set them; without a utility above,
-the root defaults (white, 14px, 400) apply. `inherited` in the scene JSON lists the values that came from a utility.
-`s.hover([...])` and `s.pressed([...])` take a list of utilities that apply while the pointer is over the element, or
-presses it; they fold in place (a later utility still wins) and may nest. Program code cannot read this state: the
-inspector drives it (`pointer`), and the scene JSON shows each node's `hovered` and `pressed`.
-
-```kachel run
-import "kachel/style" as s
-import "std/array"
-
-let card = [s.p(2), s.bg(s.slate_800)]
-
-pub fn main()
-  print(array.concat(card, [s.gap(1)]))
-end
-```
-
-```output
-[P(Steps(2)), Bg(#1e293b), Gap(Steps(1))]
-```
+A component that panics while built shows an `Error` node (ADR 0023). `kachel render` draws a component to a PNG; its flags
+are in the `tools` guide (`kachel doc guide tools`).
 
 ## State, derived values and bindings
 
@@ -858,162 +774,6 @@ instances.
 `kachel render PATH --component NAME --state PATH.NAME=JSON` sets a `state` before the render; the path is the root
 component, then child instances (`Counter/Badge[0]`). A missing state or a value of the wrong type is `E0008` or `E0006`.
 
-## Async, sources and std/time
-
-`Async[a]` is `Pending | Done(a)` (prelude), the value of a slow source (SPEC 9.2). A source is opened once per call
-site and owner; reading it is tracked like a `state` (ADR 0025).
-
-`Time` is a built-in type: UTC milliseconds since the epoch, shown as RFC 3339.
-
-```kachel run
-import "std/time"
-
-pub fn main()
-  print("now")
-  time.after(10ms, fn() print("later") end)
-end
-```
-
-```output
-now
-later
-```
-
-A run ends when `main` has returned and no timer is pending; a live source keeps it running. `--fake time=FILE` (for
-`run` and `render`) replaces the clock with `{"start", "tz", "until"}` (RFC 3339 times, IANA zone; `tz` defaults to UTC,
-`until` to start plus 60s); the loop jumps from timer to timer and stops after `until`. A panic in a callback aborts
-only that callback and is reported; the exit code is 101.
-Reference: `kachel doc std/time`.
-
-## Processes (`std/proc`)
-
-A command is an argv array, never a shell string (`["sh", "-c", s]` runs a shell line; SPEC 9.3, ADR 0026).
-
-```kachel run
-import "std/proc"
-import "std/str"
-
-pub fn main()
-  proc.spawn(["echo", "hi"], proc.defaults, fn(r)
-    match r
-      Ok(o) => print("{o.status} {str.trim(o.stdout)}")
-      Err(e) => print(e)
-    end
-  end)
-  print("started")
-end
-```
-
-```output
-started
-0 hi
-```
-
-Under `--fake time` the clock waits while a child runs; children still running at the end are killed.
-Reference: `kachel doc std/proc`.
-
-## kachel/niri
-
-`import "kachel/niri"` is the niri compositor (SPEC 9.4, ADR 0027). Types follow niri's IPC; outputs are in their logical
-layout; disabled outputs are not listed.
-
-Without `--fake niri=FILE` the state comes from the niri socket `$NIRI_SOCKET` (ADR 0029): its event stream, and actions
-on a connection of their own. Without the variable there is no backend (`W0002`): the sources are empty and actions do
-nothing. A lost connection is reported once (`W0004`) and retried after 1s, doubling to 30s; a refused action is
-`W0005`; an unusable line is skipped with `W0006`.
-
-`--fake niri=FILE` (for `run` and `render`) gives the state of a file in niri's JSON shapes: `outputs`, `workspaces`,
-`windows`, and `events` as `{"after_ms": N, "event": ...}` on the loop's clock (an unknown id is `W0003`). Actions are
-recorded with `--fake-log FILE`, one JSON line each, such as `{"FocusWorkspace":{"reference":{"Id":3}}}`.
-`kachel render --advance MS` runs the loop for MS ms before the snapshot.
-
-```json fake=niri
-{"outputs": {}, "workspaces": [], "windows": [{"id": 2, "title": "browser", "app_id": "firefox", "pid": null, "workspace_id": 1, "is_focused": false, "is_floating": false, "is_urgent": false, "layout": {"pos_in_scrolling_layout": null, "tile_size": [100.0, 100.0], "window_size": [100, 100], "tile_pos_in_workspace_view": null, "window_offset_in_tile": [0.0, 0.0]}, "focus_timestamp": null}], "events": []}
-```
-
-```kachel run fake=niri
-import "kachel/niri"
-import "std/time"
-
-pub fn main()
-  niri.focus_window(2)
-  time.after(10ms, fn()
-    match niri.focused_window
-      Some(w) => print(w.id)
-      None => print("none")
-    end
-  end)
-end
-```
-
-```output
-2
-```
-Reference: `kachel doc kachel/niri`.
-
-## Shells: `shell.bar` and `--headless`
-
-`import "kachel/shell"` opens surfaces (SPEC 10.6, ADR 0030). `Anchor` is a prelude enum: `Top` or `Bottom`.
-- An open surface keeps the run alive; a finite run needs `--fake time=FILE` with `until`. Without a Wayland display
-  `shell.bar` gives `E0016` and no bar, and the run exits with code 1.
-- `kachel run DIR` shows the bars on `$WAYLAND_DISPLAY` (layer-shell, ADR 0032); a click runs its `on_click`. The
-  bar is drawn on a GPU surface of the same display (ADR 0063).
-  `kachel run --headless [--snapshot DIR]` renders offscreen: without niri there is one output, `HEADLESS-1`, 1920 by
-  1080, and `--snapshot DIR` writes `bar-OUTPUT.png` and `.json` at the end.
-- A bar outside the devshell needs the `kachel` package: `nix build .#kachel`, then `result/bin/kachel run DIR`. Without
-  libwayland or libvulkan the run stops with `E0030` (ADR 0065). On a display kachel loads only the Vulkan drivers of the
-  machine's GPU unless a `VK_*` driver variable is set (ADR 0066).
-- A surface is rendered only when a binding in its tree changed or it opens: an idle shell renders nothing.
-
-The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
-`kachel check examples/bar` is clean.
-Reference: `kachel doc kachel/shell`.
-
-## Inspector (`kachel inspect`)
-
-A shell answers requests on a socket (SPEC 11.2, ADR 0031, ADR 0032), opened with its first surface at
-`$XDG_RUNTIME_DIR/kachel/PID.sock` or at `--inspect-socket`. The golden `tests/golden/inspect/sample_bar` is a session
-of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request per line.
-
-- `kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]`: without a socket the only
-  one in the directory is used (`E0011` if none, `E0012` if several). A value is JSON, else a string.
-- `tree [surface=NAME]`: the scene of each open surface, named `bar-OUTPUT`, as an outline; the JSON gives each surface its `frames` and its `layout` (`full`, or `reused` when the last frame kept the previous layout, ADR 0064).
-- `state.get path=P` and `state.set path=P name=N value=JSON`: the `state` and `derived` values of the component at `P`.
-- `screenshot surface=NAME [node=P] --out FILE.png`: the frame, or the part a node covers. A node path is `0` (the
-  surface root), then child indices: `0/0/2` is the third child of the root's first child.
-- `click surface=NAME x=X y=Y` or `node=P`: runs the `on_click` of the topmost node at the point (logical pixels), or of
-  the node. A panicking handler has its state writes undone and is reported; its actions stay.
-- `pointer surface=NAME x=X y=Y` or `node=P`, `action=move|down|up|leave`: drives the hover and pressed state of a
-  surface; `up` over the pressed node runs its handler as `click` does. The result lists the hovered paths and the
-  pressed and clicked paths.
-- `fake.log service=niri`: the actions the fake niri recorded so far. `time.advance ms=N`: moves a fake clock (`E0014`
-  with a real one). With `--inspect-socket` the fake clock moves only this way, and the run ends when killed.
-
-## Hot reload
-
-A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the
-`.kl` files and checks them again 100 ms after the last change.
-- No errors: `main` runs again in a new generation; a bar on the same output and anchor is the same surface.
-- A component keeps its `state` by value if its path (`Bar/Counter`, `[key]` for a `for` item), name and printed type
-  are unchanged, and every enum the type reaches (its name, variants and payload types) matches; an enum that gains or
-  renames a variant resets the states that hold it. Records, arrays, maps and regexes are kept; a state whose type
-  reaches an element or a signal starts over. On the JIT a closure in state keeps running its old code until the state
-  is replaced, even when its function was edited; on the interpreter (see Limits) such a state starts over. Errors keep
-  the running version and go to stderr.
-- The JIT keeps its compiled code across reloads: a reload compiles only the functions whose keys are new or changed
-  (`reload.status` `"compiled"`).
-- The fake clock and the fake niri (`--fake`) go on across a reload: the virtual time and the scripted events continue.
-- `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms", "compiled"}`: `ms` is
-  the time of the last reload (from the debounce to the start of the new `main`), `compiled` the instances it compiled
-  on the JIT (`null` on the interpreter); both are `null` before the first reload. `--no-reload` turns the reload off.
-
-## Inspecting code (`kachel dump`)
-
-`kachel dump PATH --stage=mono|low|clif [--function NAME] [--json]` prints the program after one stage (ADR 0041, ADR 0054):
-`mono` the instances of each function with their types, `low` the reference counting plan of each instance (`owned` or
-`borrowed` parameters, `dup`, `move`, `borrow`, `drop`, `drop_reuse`, `reuse`, `tail call`), `clif` the Cranelift IR the JIT
-makes of it. `--function NAME` shows one function. A construct the JIT refuses is E0017 at `low` and `clif`.
-
 ## Calls, the stack limit and limits
 
 **Tail calls** do not grow the stack, on either backend, also when the callee is a function value (`f(x)` for a
@@ -1028,23 +788,3 @@ exit code 101, and the trace shows the first and the last frames.
 on the interpreter, which prints the same output, and says so with the warning `W0011` on stderr at the construct: a dynamic
 function (a function with polymorphic recursion) used as a value, a component or a root; and a let-polymorphic local function
 that a lambda captures. A shell reloaded without the construct goes back to the JIT.
-
-## Queries (`kachel query`)
-
-`kachel query` answers questions about a project for agents (ADR 0010). The project is the `--root` directory (default:
-the current one), analysed even with errors. Positions are `FILE:LINE:COL` (1-based, columns in Unicode scalars).
-- `type-at FILE:LINE:COL`: the innermost expression or pattern there, with its type.
-- `symbols PATH`: the top-level items, tests and intrinsics under PATH, or of a standard package (`symbols std/option`),
-  with kind, visibility, type, span and the `---` doc comment.
-- `defs FILE:LINE:COL`: the definition of the name at the position. A record field has no definition.
-- `refs FILE:LINE:COL`: the symbol at the position and all its references, its definition included.
-
-Errors: `E0003` (position outside the file), `E0004` (malformed position); a missing file is `E0001`, and a source file
-that is not valid UTF-8 or cannot be read is `E0005`.
-
-## Benchmarks (`kachel bench`)
-
-`kachel bench [--json] [--runs n] [--compile-only] PATH` measures each benchmark program at PATH on the JIT (ADR 0056,
-ADR 0059): a program, or a directory whose subdirectories each have a `main`. It reports the compile time and the min
-and median of `--runs` runs (default 5). `--compile-only` times the compile alone, the way to time a program with a
-shell. No program at PATH is `E0021`. The benchmarks are in `bench/`, each with a C reference `ref.c`.

@@ -2,4 +2,42 @@
 
 Spacing and colors as typed utilities for the `style` property of every element.
 
-(Placeholder: the section is moved from docs/LANGUAGE.md in step 3.)
+## Styles (`kachel/style`)
+
+`import "kachel/style" as s` gives typed utilities for the `style: [Style]` prop of every element (ADR 0033, ADR 0062;
+reference: `kachel doc kachel/style`). Spacing (`p px py pt pr pb pl`, margins `m mx my mt mr mb ml`, `gap`) takes steps of a 4px
+scale, so `s.p(2)` is 8px; `_px` forms take a `Length` (`s.p_px(7px)`); a negative step panics (`E0514`). `s.bg(c)` and
+`s.fg(c)` set background and text color. The palette is Tailwind v3's (`s.slate_800`, `s.white`, `s.transparent`):
+ordinary `Color` values. A theme is an ordinary package of `Color` and `[Style]` constants; there is no theme mechanism. Layout: `s.justify_start|center|end|between` set the main axis of a `Row`, `Column` or `Box`,
+`s.items_start|center|end` the cross axis (a `Row` starts with `items_center`, the others with `items_start`). `s.grow`, `s.grow_0`, `s.shrink`, `s.shrink_0`
+set the flex factors of a child; a `Box` with `s.grow` is a spacer. Sizes `s.w`, `s.h`, `s.min_w`, `s.min_h`, `s.max_w`,
+`s.max_h` take steps or `_px` lengths (`s.max_w_px(20px)`). Containers in the scene JSON show `direction`, `gap`,
+`justify`, `items`. Later utilities win; the scene JSON lists each node's `style` with `overridden` marks and its
+`computed` values. Styles are values: bundle them in `let`s and combine them with `array.concat`.
+
+Borders take pixels, not steps: `s.border` is 1px, `s.border_0`, `s.border_2`, `s.border_4` and `s.border_8` the widths,
+`s.border_x` (`border_y`, `border_t`, `border_r`, `border_b`, `border_l`) one or two sides, `s.border_px(3px)` a free width.
+`s.border_color(c)` sets the color; without it the border has the text color of the element. `s.rounded_xs` to
+`s.rounded_full` are Tailwind v4's radii (`s.rounded_px(5px)` is free). `s.text_xs` to `s.text_3xl` set the font size;
+`s.font_normal`, `s.font_medium`, `s.font_semibold` and `s.font_bold` the weight (from 600 the bold face). `s.opacity(50)`
+paints the element and its children at half strength; outside 0 to 100 it panics (`E0515`). The text color (`fg`), the text
+size and the font weight pass from a parent to its children when the child does not set them; without a utility above,
+the root defaults (white, 14px, 400) apply. `inherited` in the scene JSON lists the values that came from a utility.
+`s.hover([...])` and `s.pressed([...])` take a list of utilities that apply while the pointer is over the element, or
+presses it; they fold in place (a later utility still wins) and may nest. Program code cannot read this state: the
+inspector drives it (`pointer`), and the scene JSON shows each node's `hovered` and `pressed`.
+
+```kachel run
+import "kachel/style" as s
+import "std/array"
+
+let card = [s.p(2), s.bg(s.slate_800)]
+
+pub fn main()
+  print(array.concat(card, [s.gap(1)]))
+end
+```
+
+```output
+[P(Steps(2)), Bg(#1e293b), Gap(Steps(1))]
+```

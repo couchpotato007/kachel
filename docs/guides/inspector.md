@@ -1,5 +1,23 @@
 # Inspector
 
-`kachel inspect` asks a running program over its socket for its state and its tree.
+`kachel inspect` asks a running shell over its socket for its tree, its state and screenshots.
 
-(Placeholder: the section is moved from docs/LANGUAGE.md in step 3.)
+## Inspector (`kachel inspect`)
+
+A shell answers requests on a socket (SPEC 11.2, ADR 0031, ADR 0032), opened with its first surface at
+`$XDG_RUNTIME_DIR/kachel/PID.sock` or at `--inspect-socket`. The golden `tests/golden/inspect/sample_bar` is a session
+of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request per line.
+
+- `kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]`: without a socket the only
+  one in the directory is used (`E0011` if none, `E0012` if several). A value is JSON, else a string.
+- `tree [surface=NAME]`: the scene of each open surface, named `bar-OUTPUT`, as an outline; the JSON gives each surface its `frames` and its `layout` (`full`, or `reused` when the last frame kept the previous layout, ADR 0064).
+- `state.get path=P` and `state.set path=P name=N value=JSON`: the `state` and `derived` values of the component at `P`.
+- `screenshot surface=NAME [node=P] --out FILE.png`: the frame, or the part a node covers. A node path is `0` (the
+  surface root), then child indices: `0/0/2` is the third child of the root's first child.
+- `click surface=NAME x=X y=Y` or `node=P`: runs the `on_click` of the topmost node at the point (logical pixels), or of
+  the node. A panicking handler has its state writes undone and is reported; its actions stay.
+- `pointer surface=NAME x=X y=Y` or `node=P`, `action=move|down|up|leave`: drives the hover and pressed state of a
+  surface; `up` over the pressed node runs its handler as `click` does. The result lists the hovered paths and the
+  pressed and clicked paths.
+- `fake.log service=niri`: the actions the fake niri recorded so far. `time.advance ms=N`: moves a fake clock (`E0014`
+  with a real one). With `--inspect-socket` the fake clock moves only this way, and the run ends when killed.
