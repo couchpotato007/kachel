@@ -484,6 +484,11 @@ and a golden test.
   and at the target) or `settle=true` (frames until no transition runs, E0032 after 60 s); it replies `{"advanced": ms}`.
   A scene node whose transitions run carries `animations`: `[{property, from, to, progress, kind}]`, and its `computed`
   carries `transition` (`{groups, duration, easing}`) when a transition is written.
+- M5 (ADR 0070, #113): the box shadows `s.shadow_none` to `s.shadow_2xl` (Tailwind v4 layers, `s.shadow_color`), the linear
+  gradients `s.bg_linear_to_*` with the stops `s.from`, `s.via` and `s.to` (mixed in premultiplied OKLab), and the transition
+  group `shadow` (`s.transition_shadow`; `transition` and `transition_all` cover it). Paint only. `computed` carries `shadow`
+  (`[{x, y, blur, spread, color}]`, the first layer on top) and `gradient` (`{direction, from, via, to}`, `via` only when
+  written) when set; the direction names are `to_t`, `to_tr`, `to_r`, `to_br`, `to_b`, `to_bl`, `to_l`, `to_tl`.
 - M5 (ADR 0068): the package `kachel/motion` has `spring(target, m)` and `tween(target, t)` (identity functions in program
   code) and the presets `smooth`, `snappy` and `bouncy`. A call is allowed only as the whole value of a `Length` prop of a
   built-in element or as a direct argument of a `kachel/style` utility in its `style` list; anywhere else it is E0327.

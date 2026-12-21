@@ -1,0 +1,16 @@
+import "kachel/style" as s
+
+-- One box per direction (#113, ADR 0070): three stops (sky, white, violet) on the first four, two stops on the next three, and
+-- one stop (`from` alone, the end transparent) on the last.
+component Gradients()
+  Row { style = [s.p(4), s.gap(4), s.bg(s.slate_900), s.items_center],
+    Box { style = [s.w(20), s.h(20), s.rounded_lg, s.bg_linear_to_t, s.from(s.sky_500), s.via(s.white), s.to(s.violet_600)] },
+    Box { style = [s.w(20), s.h(20), s.rounded_lg, s.bg_linear_to_tr, s.from(s.sky_500), s.via(s.white), s.to(s.violet_600)] },
+    Box { style = [s.w(20), s.h(20), s.rounded_lg, s.bg_linear_to_r, s.from(s.sky_500), s.via(s.white), s.to(s.violet_600)] },
+    Box { style = [s.w(20), s.h(20), s.rounded_lg, s.bg_linear_to_br, s.from(s.sky_500), s.via(s.white), s.to(s.violet_600)] },
+    Box { style = [s.w(20), s.h(20), s.rounded_lg, s.bg_linear_to_b, s.from(s.sky_500), s.to(s.violet_600)] },
+    Box { style = [s.w(20), s.h(20), s.rounded_lg, s.bg_linear_to_bl, s.from(s.sky_500), s.to(s.violet_600)] },
+    Box { style = [s.w(20), s.h(20), s.rounded_lg, s.bg_linear_to_l, s.from(s.sky_500), s.to(s.violet_600)] },
+    Box { style = [s.w(20), s.h(20), s.rounded_lg, s.bg_linear_to_tl, s.from(s.sky_500)] },
+  }
+end

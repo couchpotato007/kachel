@@ -13,7 +13,7 @@ component Workspaces({output})
         text = "{ws.idx}",
         active = ws.is_focused,
         on_click = fn() niri.focus_workspace(ws.id) end,
-        style = [s.p(1), s.rounded_sm, s.bg(if ws.is_focused then #5e81ac else #333333 end), s.fg(#ffffff), s.transition_all, s.duration_300, s.hover([s.bg(if ws.is_focused then #5e81ac else #4c566a end)]), s.pressed([s.scale_95]), s.min_w_px(motion.spring(if ws.is_focused then 32px else 20px end, motion.bouncy))],
+        style = [s.p(1), s.rounded_sm, s.bg(if ws.is_focused then #5e81ac else #333333 end), s.fg(#ffffff), s.transition_all, s.duration_300, s.hover([s.bg(if ws.is_focused then #5e81ac else #4c566a end)]), s.pressed([s.scale_95]), if ws.is_focused then s.shadow_sm else s.shadow_none end, s.min_w_px(motion.spring(if ws.is_focused then 32px else 20px end, motion.bouncy))],
       },
     end,
   }
@@ -35,7 +35,7 @@ end
 
 -- The bar of one output: workspaces on the left, the clock on the right.
 component Bar({output})
-  Row { style = [s.p(1), s.bg(#2e3440), s.justify_between, s.items_center],
+  Row { style = [s.p(1), s.bg_linear_to_r, s.from(#2e3440), s.to(#3b4252), s.justify_between, s.items_center],
     Workspaces { output = output },
     Clock {},
   }

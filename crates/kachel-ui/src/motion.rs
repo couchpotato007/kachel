@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::style::node_has_modifier;
-use crate::style::{self, Computed, Easing, ModifierKind, State, Transition, UTILITIES};
+use crate::style::{self, Computed, Easing, ModifierKind, ShadowLayer, ShadowSpec, State, Transition, UTILITIES};
 use crate::{Kind, Node, Owned};
 
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
@@ -48,11 +48,18 @@ pub enum Field {
     TranslateX,
     TranslateY,
     Scale,
+    /// The box shadow: its layers, on the shadow group (ADR 0070). A transition only: a driver cannot name it.
+    Shadow,
+    /// The stops of a linear gradient (ADR 0070): colours, so they run on the colour group. The middle stop is
+    /// set only when the gradient has one.
+    GradientFrom,
+    GradientVia,
+    GradientTo,
 }
 
 impl Field {
     /// Every field, the colours first (the order of the animations of a node).
-    pub const ALL: [Field; 28] = [
+    pub const ALL: [Field; 32] = [
         Field::Background,
         Field::Color,
         Field::BorderColor,
@@ -81,6 +88,10 @@ impl Field {
         Field::TranslateX,
         Field::TranslateY,
         Field::Scale,
+        Field::Shadow,
+        Field::GradientFrom,
+        Field::GradientVia,
+        Field::GradientTo,
     ];
 
     /// The name of the field in the scene.
@@ -114,12 +125,24 @@ impl Field {
             Field::TranslateX => "translate_x",
             Field::TranslateY => "translate_y",
             Field::Scale => "scale",
+            Field::Shadow => "shadow",
+            Field::GradientFrom => "gradient_from",
+            Field::GradientVia => "gradient_via",
+            Field::GradientTo => "gradient_to",
         }
     }
 
     /// Whether the field is a colour (its values are RGBA, and transitions run on it).
     pub fn is_color(self) -> bool {
-        matches!(self, Field::Background | Field::Color | Field::BorderColor)
+        matches!(
+            self,
+            Field::Background
+                | Field::Color
+                | Field::BorderColor
+                | Field::GradientFrom
+                | Field::GradientVia
+                | Field::GradientTo
+        )
     }
 
     /// The value the field has in `c`. `None` for an optional length that is not set: such a field is never animated.
@@ -154,6 +177,10 @@ impl Field {
             Field::TranslateX => Value::Length(c.translate[0]),
             Field::TranslateY => Value::Length(c.translate[1]),
             Field::Scale => Value::Length(c.scale),
+            Field::Shadow => Value::Shadow(c.shadow),
+            Field::GradientFrom => return c.gradient.map(|g| Value::Color(g.from)),
+            Field::GradientVia => return c.gradient.and_then(|g| g.via).map(Value::Color),
+            Field::GradientTo => return c.gradient.map(|g| Value::Color(g.to)),
         })
     }
 
@@ -188,6 +215,22 @@ impl Field {
             (Field::TranslateX, Value::Length(x)) => c.translate[0] = x,
             (Field::TranslateY, Value::Length(x)) => c.translate[1] = x,
             (Field::Scale, Value::Length(x)) => c.scale = x,
+            (Field::Shadow, Value::Shadow(x)) => c.shadow = x,
+            (Field::GradientFrom, Value::Color(x)) => {
+                if let Some(g) = c.gradient.as_mut() {
+                    g.from = x;
+                }
+            }
+            (Field::GradientVia, Value::Color(x)) => {
+                if let Some(g) = c.gradient.as_mut() {
+                    g.via = Some(x);
+                }
+            }
+            (Field::GradientTo, Value::Color(x)) => {
+                if let Some(g) = c.gradient.as_mut() {
+                    g.to = x;
+                }
+            }
             _ => unreachable!("`{}` is set with a value of its own kind", self.name()),
         }
     }
@@ -198,6 +241,8 @@ impl Field {
 pub enum Value {
     Color([u8; 4]),
     Length(f32),
+    /// The layers of a box shadow; `None` is no shadow (ADR 0070).
+    Shadow(Option<ShadowSpec>),
 }
 
 impl Value {
@@ -208,6 +253,22 @@ impl Value {
             Value::Color(color) => crate::style::hex(color),
             Value::Length(x) if matches!(field, Field::Opacity | Field::Scale) => x.to_string(),
             Value::Length(x) => format!("{x}px"),
+            Value::Shadow(None) => "none".to_string(),
+            Value::Shadow(Some(shadow)) => shadow
+                .list()
+                .iter()
+                .map(|layer| {
+                    format!(
+                        "{}px {}px {}px {}px {}",
+                        layer.x,
+                        layer.y,
+                        layer.blur,
+                        layer.spread,
+                        crate::style::hex(layer.color)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
         }
     }
 }
@@ -230,14 +291,21 @@ const GROUP_COLORS: u32 = 1;
 const GROUP_OPACITY: u32 = 2;
 const GROUP_TRANSFORM: u32 = 8;
 const GROUP_LAYOUT: u32 = 16;
+const GROUP_SHADOW: u32 = 4;
 
 /// The group a field belongs to, for a transition (`transition_all` covers every group). A field with no group does not
 /// transition.
 fn group_of(field: Field) -> u32 {
     match field {
-        Field::Background | Field::Color | Field::BorderColor => GROUP_COLORS,
+        Field::Background
+        | Field::Color
+        | Field::BorderColor
+        | Field::GradientFrom
+        | Field::GradientVia
+        | Field::GradientTo => GROUP_COLORS,
         Field::Opacity => GROUP_OPACITY,
         Field::TranslateX | Field::TranslateY | Field::Scale => GROUP_TRANSFORM,
+        Field::Shadow => GROUP_SHADOW,
         _ => GROUP_LAYOUT,
     }
 }
@@ -352,8 +420,39 @@ fn blend(from: Value, to: Value, t: f64) -> Value {
     match (from, to) {
         (Value::Color(a), Value::Color(b)) => Value::Color(mix(a, b, t)),
         (Value::Length(a), Value::Length(b)) => Value::Length(a + (b - a) * t as f32),
+        (Value::Shadow(a), Value::Shadow(b)) => Value::Shadow(blend_shadow(a, b, t)),
         _ => unreachable!("a run goes between values of one kind"),
     }
+}
+
+/// The shadow between `from` and `to` at `t` (ADR 0070): the layers pair up by their index, their geometry and their
+/// colour interpolated (the colour in OKLab). A layer that one side lacks is the other side's layer with a transparent
+/// colour and the same geometry, as in CSS. Without layers on both sides, there is no shadow.
+fn blend_shadow(from: Option<ShadowSpec>, to: Option<ShadowSpec>, t: f64) -> Option<ShadowSpec> {
+    let count = from.map_or(0, |s| s.count).max(to.map_or(0, |s| s.count));
+    if count == 0 {
+        return None;
+    }
+    let layer = |shadow: Option<ShadowSpec>, i: usize| shadow.filter(|s| i < s.count).map(|s| s.layers[i]);
+    let zero = ShadowLayer { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: [0; 4] };
+    let mut layers = [zero; 2];
+    for (i, out) in layers.iter_mut().enumerate().take(count) {
+        let (a, b) = match (layer(from, i), layer(to, i)) {
+            (Some(a), Some(b)) => (a, b),
+            (Some(a), None) => (a, ShadowLayer { color: [0; 4], ..a }),
+            (None, Some(b)) => (ShadowLayer { color: [0; 4], ..b }, b),
+            (None, None) => unreachable!("a layer below the count is on one side"),
+        };
+        let lerp = |x: f32, y: f32| x + (y - x) * t as f32;
+        *out = ShadowLayer {
+            x: lerp(a.x, b.x),
+            y: lerp(a.y, b.y),
+            blur: lerp(a.blur, b.blur),
+            spread: lerp(a.spread, b.spread),
+            color: mix(a.color, b.color, t),
+        };
+    }
+    Some(ShadowSpec { layers, count })
 }
 
 /// A tween along an easing curve: a transition of a colour, or a `tween` driver. It goes from `from` to `to` between
@@ -403,6 +502,7 @@ fn coords(value: Value) -> [f64; 4] {
     match value {
         Value::Length(x) => [f64::from(x), 0.0, 0.0, 0.0],
         Value::Color(c) => premultiplied(c),
+        Value::Shadow(_) => unreachable!("the shadow is a transition only, no driver runs on it"),
     }
 }
 
@@ -798,7 +898,7 @@ fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
 
 /// The field of a name in the scene (`width`, `padding_top`, ...), if it is an animatable field.
 fn field_named(name: &str) -> Option<Field> {
-    Field::ALL.into_iter().find(|field| field.name() == name)
+    Field::ALL.into_iter().find(|field| field.name() == name && *field != Field::Shadow)
 }
 
 /// One node of a frame and its children (see `Motion::step`): the runs of its fields are recorded in `pass`, and the node is
@@ -834,7 +934,7 @@ fn visit(pass: &mut Pass<'_>, node: &mut Node, parent_color: Option<[u8; 4]>, pa
                 // An inherited colour is the parent's shown colour and runs no transition of its own.
                 let own = match fresh {
                     Value::Color(own) => own,
-                    Value::Length(_) => unreachable!("the text colour is a colour"),
+                    Value::Length(_) | Value::Shadow(_) => unreachable!("the text colour is a colour"),
                 };
                 Prop { target: Value::Color(parent_color.unwrap_or(own)), run: None }
             } else {
@@ -1093,6 +1193,29 @@ mod tests {
         assert!((to_oklab([255, 255, 255])[0] - 1.0).abs() < 1e-6);
     }
 
+    /// A shadow transition from `shadow_none` to `shadow_md` at half time has half the alpha of the layers: the missing
+    /// layers are the layers of `shadow_md` with a transparent colour (ADR 0070).
+    #[test]
+    fn a_shadow_fades_in_from_none_at_half_time() {
+        let md = style::ShadowSpec {
+            layers: [
+                style::ShadowLayer { x: 0.0, y: 4.0, blur: 6.0, spread: -1.0, color: [0, 0, 0, 26] },
+                style::ShadowLayer { x: 0.0, y: 2.0, blur: 4.0, spread: -2.0, color: [0, 0, 0, 26] },
+            ],
+            count: 2,
+        };
+        let half = blend(Value::Shadow(None), Value::Shadow(Some(md)), 0.5);
+        let Value::Shadow(Some(half)) = half else {
+            panic!("two layers at half time");
+        };
+        assert_eq!(half.count, 2);
+        for (layer, target) in half.list().iter().zip(md.list()) {
+            assert_eq!((layer.x, layer.y, layer.blur, layer.spread), (target.x, target.y, target.blur, target.spread));
+            assert_eq!(layer.color[3], 13, "half the alpha of 26");
+        }
+        assert_eq!(blend(Value::Shadow(None), Value::Shadow(None), 0.5), Value::Shadow(None));
+    }
+
     #[test]
     fn mix_is_the_ends_at_zero_and_one() {
         assert_eq!(mix(RED, BLUE, 0.0), RED);
@@ -1246,13 +1369,18 @@ mod tests {
         c.min_height = Some(1.0);
         c.max_width = Some(1.0);
         c.max_height = Some(1.0);
+        c.gradient = Some(style::Gradient { direction: 2, from: [0; 4], via: Some([0; 4]), to: [0; 4] });
         for (i, field) in Field::ALL.into_iter().enumerate() {
-            let value =
-                if field.is_color() { Value::Color([i as u8, 2, 3, 255]) } else { Value::Length(i as f32 + 0.5) };
+            let layer = style::ShadowLayer { x: 1.0, y: 2.0, blur: 3.0, spread: 0.0, color: [1, 2, 3, 255] };
+            let value = match field {
+                Field::Shadow => Value::Shadow(Some(style::ShadowSpec { layers: [layer; 2], count: 1 })),
+                _ if field.is_color() => Value::Color([i as u8, 2, 3, 255]),
+                _ => Value::Length(i as f32 + 0.5),
+            };
             field.set(&mut c, value);
             assert_eq!(field.get(&c), Some(value), "{}", field.name());
         }
-        assert_eq!(Field::ALL.len(), 28);
+        assert_eq!(Field::ALL.len(), 32);
         let names: std::collections::HashSet<&str> = Field::ALL.iter().map(|f| f.name()).collect();
         assert_eq!(names.len(), Field::ALL.len(), "the names are unique");
     }
@@ -1360,7 +1488,7 @@ mod spring_tests {
     fn length(p: &Prop, now: i64) -> f32 {
         match p.shown(now) {
             Value::Length(x) => x,
-            Value::Color(_) => panic!("a length"),
+            Value::Color(_) | Value::Shadow(_) => panic!("a length"),
         }
     }
 

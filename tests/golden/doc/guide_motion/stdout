@@ -37,12 +37,28 @@ in Tailwind (`transition_colors` then `transition_opacity` is the opacity alone)
 | `s.transition_colors` | background, text and border colours | reused |
 | `s.transition_opacity` | opacity | reused |
 | `s.transition_transform` | `translate_x`, `translate_y`, `scale` | reused |
-| `s.transition` | colours and opacity; the shadow once M5-06 adds it | reused |
+| `s.transition` | colours, opacity and the shadow | reused |
+| `s.transition_shadow` | the box shadow (its layers, `shadow` group) | reused |
 | `s.transition_all` | all of the above, and every length: padding, margin, gap, sizes, border widths, radius, text size | full on every frame |
 | `s.transition_none` | nothing: a change jumps | |
 
 `s.transition` does not include the transform: a transform is animated by `transition_transform` or `transition_all`
-(decided in #106). `transition_all` forces a full layout on each frame of the transition, because the lengths change;
+(decided in #106). The shadow is in the `shadow` group, so `transition` and `transition_all` cover it.
+
+`s.transition_shadow` animates a box shadow (#113, ADR 0070). The layers interpolate numerically (offset, blur and spread),
+their colours in OKLab; a layer that one side lacks fades in from transparent with the geometry of the other side. A
+change of a gradient stop (`s.from`, `s.via`, `s.to`) is a colour change and fades on the colour group; a change of the
+gradient direction jumps.
+
+```kachel check
+import "kachel/style" as s
+
+component Lift()
+  Button { text = "lift", style = [s.p(2), s.bg(s.slate_700), s.transition_shadow, s.duration_200, s.hover([s.shadow_lg])] }
+end
+```
+
+`transition_all` forces a full layout on each frame of the transition, because the lengths change;
 use it for what needs one.
 
 ```kachel check

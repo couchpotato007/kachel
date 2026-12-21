@@ -1,0 +1,16 @@
+import "kachel/style" as s
+
+-- Every shadow step on a light background, and a coloured one (#113, ADR 0070): white boxes with the enough room around them
+-- for the blur.
+component Shadows()
+  Row { style = [s.p(8), s.gap(8), s.bg(s.slate_100), s.items_center],
+    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_2xs] },
+    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_xs] },
+    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_sm] },
+    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_md] },
+    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_lg] },
+    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_xl] },
+    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_2xl] },
+    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_lg, s.shadow_color(#2563eb80)] },
+  }
+end

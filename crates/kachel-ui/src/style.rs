@@ -138,6 +138,7 @@ pub const UTILITIES: &[Spec] = &[
         named: &[
             ("transition_colors", 1.0),
             ("transition_opacity", 2.0),
+            ("transition_shadow", 4.0),
             ("transition", 7.0),
             ("transition_transform", 8.0),
             ("transition_all", 31.0),
@@ -200,6 +201,41 @@ pub const UTILITIES: &[Spec] = &[
             ("delay_1000", 1000.0),
         ],
     },
+    Spec {
+        variant: "Shadow",
+        written: "shadow",
+        payload: Payload::Int,
+        named: &[
+            ("shadow_none", 0.0),
+            ("shadow_2xs", 1.0),
+            ("shadow_xs", 2.0),
+            ("shadow_sm", 3.0),
+            ("shadow", 3.0),
+            ("shadow_md", 4.0),
+            ("shadow_lg", 5.0),
+            ("shadow_xl", 6.0),
+            ("shadow_2xl", 7.0),
+        ],
+    },
+    Spec { variant: "ShadowColor", written: "shadow_color", payload: Payload::Color, named: &[] },
+    Spec {
+        variant: "BgLinear",
+        written: "bg_linear",
+        payload: Payload::Int,
+        named: &[
+            ("bg_linear_to_t", 0.0),
+            ("bg_linear_to_tr", 1.0),
+            ("bg_linear_to_r", 2.0),
+            ("bg_linear_to_br", 3.0),
+            ("bg_linear_to_b", 4.0),
+            ("bg_linear_to_bl", 5.0),
+            ("bg_linear_to_l", 6.0),
+            ("bg_linear_to_tl", 7.0),
+        ],
+    },
+    Spec { variant: "GradientFrom", written: "from", payload: Payload::Color, named: &[] },
+    Spec { variant: "GradientVia", written: "via", payload: Payload::Color, named: &[] },
+    Spec { variant: "GradientTo", written: "to", payload: Payload::Color, named: &[] },
     Spec { variant: "Hover", written: "hover", payload: Payload::Styles, named: &[] },
     Spec { variant: "Pressed", written: "pressed", payload: Payload::Styles, named: &[] },
     Spec { variant: "Starting", written: "starting", payload: Payload::Styles, named: &[] },
@@ -355,6 +391,72 @@ pub struct Transition {
     pub delay_ms: i64,
 }
 
+/// One layer of a box shadow (ADR 0070): its offset `x` and `y`, its blur radius and spread in logical pixels, and its
+/// colour (straight RGBA). Paint only, and not inherited.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowLayer {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: [u8; 4],
+}
+
+/// The layers of a box shadow, the first on top (CSS order). A shadow has one or two layers: `layers[..count]` are its
+/// layers, the rest is unused.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowSpec {
+    pub layers: [ShadowLayer; 2],
+    pub count: usize,
+}
+
+impl ShadowSpec {
+    /// The layers of the shadow, the first on top.
+    pub fn list(&self) -> &[ShadowLayer] {
+        &self.layers[..self.count]
+    }
+}
+
+/// A linear gradient of the background (ADR 0070): its direction (`bg_linear_to_*`, see `direction_name`), its colour
+/// stops at 0%, 50% (only when `via` is written) and 100%. A missing stop is transparent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gradient {
+    pub direction: u8,
+    pub from: [u8; 4],
+    pub via: Option<[u8; 4]>,
+    pub to: [u8; 4],
+}
+
+/// The name of a gradient direction as the scene shows it (`to_r` for `bg_linear_to_r`).
+pub fn direction_name(direction: u8) -> &'static str {
+    const NAMES: [&str; 8] = ["to_t", "to_tr", "to_r", "to_br", "to_b", "to_bl", "to_l", "to_tl"];
+    NAMES[usize::from(direction % 8)]
+}
+
+/// The layers of the shadow `n` (`Shadow(n)`), or none for `shadow_none`. The values are Tailwind v4's (ADR 0070): the
+/// colour is black with the alpha of the layer.
+fn shadow_layers(n: i64) -> Option<ShadowSpec> {
+    const A05: u8 = 13;
+    const A10: u8 = 26;
+    const A25: u8 = 64;
+    let raw: &[(f32, f32, f32, f32, u8)] = match n {
+        1 => &[(0.0, 1.0, 0.0, 0.0, A05)],
+        2 => &[(0.0, 1.0, 2.0, 0.0, A05)],
+        3 => &[(0.0, 1.0, 3.0, 0.0, A10), (0.0, 1.0, 2.0, -1.0, A10)],
+        4 => &[(0.0, 4.0, 6.0, -1.0, A10), (0.0, 2.0, 4.0, -2.0, A10)],
+        5 => &[(0.0, 10.0, 15.0, -3.0, A10), (0.0, 4.0, 6.0, -4.0, A10)],
+        6 => &[(0.0, 20.0, 25.0, -5.0, A10), (0.0, 8.0, 10.0, -6.0, A10)],
+        7 => &[(0.0, 25.0, 50.0, -12.0, A25)],
+        _ => return None,
+    };
+    let zero = ShadowLayer { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: [0; 4] };
+    let mut layers = [zero; 2];
+    for (layer, &(x, y, blur, spread, alpha)) in layers.iter_mut().zip(raw) {
+        *layer = ShadowLayer { x, y, blur, spread, color: [0, 0, 0, alpha] };
+    }
+    Some(ShadowSpec { layers, count: raw.len() })
+}
+
 /// The transition of an element that writes none: no group, 150ms, the default curve.
 const NO_TRANSITION: Transition = Transition { groups: 0, duration_ms: 150, easing: Easing::Default, delay_ms: 0 };
 
@@ -385,6 +487,8 @@ pub const NONE: Computed = Computed {
     translate: [0.0; 2],
     scale: 1.0,
     transition: NO_TRANSITION,
+    shadow: None,
+    gradient: None,
 };
 
 /// The values an element has when neither it nor an ancestor sets them (the root defaults of the inherited fields): white
@@ -432,6 +536,10 @@ pub struct Computed {
     pub scale: f32,
     /// The transition of the colours and their duration and easing (ADR 0067). Paint only, and not inherited.
     pub transition: Transition,
+    /// The box shadow (ADR 0070): its layers, the first on top. `None` for `shadow_none` or when none is written. Paint only.
+    pub shadow: Option<ShadowSpec>,
+    /// The linear gradient that replaces the background (ADR 0070). `None` when no `bg_linear_*` is written. Paint only.
+    pub gradient: Option<Gradient>,
 }
 
 impl Computed {
@@ -464,6 +572,8 @@ impl Computed {
             translate: _,
             scale: _,
             transition: _,
+            shadow: _,
+            gradient: _,
         } = self;
         *padding == other.padding
             && *margin == other.margin
@@ -573,6 +683,12 @@ const TRANSLATE_X: u64 = 1 << 33;
 const TRANSLATE_Y: u64 = 1 << 34;
 const SCALE: u64 = 1 << 35;
 const TRANSITION_DELAY: u64 = 1 << 36;
+const SHADOW: u64 = 1 << 37;
+const SHADOW_COLOR: u64 = 1 << 38;
+const BG_LINEAR: u64 = 1 << 39;
+const GRADIENT_FROM: u64 = 1 << 40;
+const GRADIENT_VIA: u64 = 1 << 41;
+const GRADIENT_TO: u64 = 1 << 42;
 
 /// The fields a utility writes, by its written name: `p` all sides, `px` left and right, `pt` the top, and likewise for
 /// the margin `m*`; `gap`, `bg` and `fg`; the alignments, grow and shrink; the sizes; the borders (`border` all sides,
@@ -611,6 +727,12 @@ fn writes(written: &str) -> u64 {
         "translate_y" => TRANSLATE_Y,
         "scale" => SCALE,
         "delay" => TRANSITION_DELAY,
+        "shadow" => SHADOW,
+        "shadow_color" => SHADOW_COLOR,
+        "bg_linear" => BG_LINEAR,
+        "from" => GRADIENT_FROM,
+        "via" => GRADIENT_VIA,
+        "to" => GRADIENT_TO,
         _ => {
             let (shift, sides) = match written.as_bytes().first() {
                 Some(b'p') => (0, &written[1..]),
@@ -733,7 +855,13 @@ pub fn fold(start: Computed, items: &[Item], parent: Inherit, state: State) -> F
             inherited.push("font_weight");
         }
     }
-    for a in leaves {
+    // The shadow colour and the gradient stops colour the shadow or gradient of the element wherever they are written, as
+    // Tailwind's variables do: they are applied after every other utility (ADR 0070).
+    let colours_a_layer = |a: &&Applied| matches!(a.spec.written, "shadow_color" | "from" | "via" | "to");
+    for a in leaves.iter().filter(|a| !colours_a_layer(a)) {
+        apply(&mut computed, a);
+    }
+    for a in leaves.iter().filter(|a| colours_a_layer(a)) {
         apply(&mut computed, a);
     }
     let mut next = 0;
@@ -820,6 +948,28 @@ fn apply(c: &mut Computed, a: &Applied) {
     let mask = writes(a.spec.written);
     match a.value {
         Value::Color(color) => {
+            if mask & SHADOW_COLOR != 0 {
+                if let Some(shadow) = c.shadow.as_mut() {
+                    for layer in &mut shadow.layers[..shadow.count] {
+                        layer.color = color;
+                    }
+                }
+            }
+            if mask & GRADIENT_FROM != 0 {
+                if let Some(gradient) = c.gradient.as_mut() {
+                    gradient.from = color;
+                }
+            }
+            if mask & GRADIENT_VIA != 0 {
+                if let Some(gradient) = c.gradient.as_mut() {
+                    gradient.via = Some(color);
+                }
+            }
+            if mask & GRADIENT_TO != 0 {
+                if let Some(gradient) = c.gradient.as_mut() {
+                    gradient.to = color;
+                }
+            }
             if mask & BACKGROUND != 0 {
                 c.background = color;
             }
@@ -845,6 +995,16 @@ fn apply(c: &mut Computed, a: &Applied) {
             other => unreachable!("`{other}` is not a constant utility"),
         },
         Value::Int(n) => {
+            if mask & SHADOW != 0 {
+                c.shadow = shadow_layers(n);
+            }
+            if mask & BG_LINEAR != 0 {
+                let direction = n as u8;
+                c.gradient = Some(match c.gradient {
+                    Some(gradient) => Gradient { direction, ..gradient },
+                    None => Gradient { direction, from: [0; 4], via: None, to: [0; 4] },
+                });
+            }
             if mask & TRANSITION_DELAY != 0 {
                 c.transition.delay_ms = n;
             }
@@ -1008,6 +1168,8 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         translate: [0.0; 2],
         scale: 1.0,
         transition: NO_TRANSITION,
+        shadow: None,
+        gradient: None,
     })
 }
 
@@ -1068,7 +1230,7 @@ mod tests {
     /// A variant whose values are all named constants (`Transition`, `Ease`) has no function: its written name is never
     /// shown, and no number reaches the public API.
     /// The variants that are built only from their named constants.
-    const NAMED_ONLY: &[&str] = &["Transition", "Ease"];
+    const NAMED_ONLY: &[&str] = &["Transition", "Ease", "BgLinear"];
 
     #[test]
     fn table_matches_the_style_enum_and_its_functions() {
@@ -1248,6 +1410,53 @@ mod tests {
         assert_eq!(fold0(EMPTY, &[]).computed.transition, NO_TRANSITION);
         assert_eq!(NO_TRANSITION.duration_ms, 150);
         assert_eq!(NO_TRANSITION.easing.bezier(), Some([0.4, 0.0, 0.2, 1.0]));
+    }
+
+    /// A shadow step folds into its layers, from the Tailwind v4 values; `shadow_none` is no shadow.
+    #[test]
+    fn shadow_steps_fold_into_their_layers() {
+        let f = fold0(NONE, &[app("shadow", Value::Int(4))]);
+        let shadow = f.computed.shadow.expect("shadow_md has layers");
+        assert_eq!(shadow.count, 2);
+        assert_eq!(
+            shadow.list()[0],
+            ShadowLayer { x: 0.0, y: 4.0, blur: 6.0, spread: -1.0, color: [0, 0, 0, 26] },
+            "the first layer of shadow_md"
+        );
+        assert_eq!(shadow.list()[1].blur, 4.0);
+        assert_eq!(fold0(NONE, &[app("shadow", Value::Int(7))]).computed.shadow.map(|s| s.count), Some(1));
+        assert_eq!(fold0(NONE, &[app("shadow", Value::Int(0))]).computed.shadow, None, "shadow_none");
+    }
+
+    /// `shadow_color` replaces the colour of every layer of the shadow before it.
+    #[test]
+    fn shadow_color_colours_every_layer_before_it() {
+        let f = fold0(NONE, &[app("shadow", Value::Int(5)), app("shadow_color", Value::Color([37, 99, 235, 128]))]);
+        let shadow = f.computed.shadow.expect("a shadow");
+        assert!(shadow.list().iter().all(|layer| layer.color == [37, 99, 235, 128]));
+    }
+
+    /// `bg_linear_*` sets the direction; the stops follow it, and a missing stop is transparent.
+    #[test]
+    fn gradient_stops_fold_after_their_direction() {
+        let red = [255, 0, 0, 255];
+        let blue = [0, 0, 255, 255];
+        let f = fold0(
+            NONE,
+            &[app("bg_linear", Value::Int(2)), app("from", Value::Color(red)), app("to", Value::Color(blue))],
+        );
+        assert_eq!(f.computed.gradient, Some(Gradient { direction: 2, from: red, via: None, to: blue }));
+        let via = fold0(
+            NONE,
+            &[app("bg_linear", Value::Int(4)), app("from", Value::Color(red)), app("via", Value::Color(blue))],
+        );
+        assert_eq!(
+            via.computed.gradient,
+            Some(Gradient { direction: 4, from: red, via: Some(blue), to: [0; 4] }),
+            "the missing `to` is transparent"
+        );
+        assert_eq!(direction_name(2), "to_r");
+        assert_eq!(direction_name(7), "to_tl");
     }
 
     fn steps(n: i64) -> Value {
@@ -1452,7 +1661,7 @@ mod tests {
     #[test]
     fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
         type Change = fn(&mut Computed);
-        let table: [(&str, Change, bool); 23] = [
+        let table: [(&str, Change, bool); 25] = [
             ("padding", |c| c.padding[2] = 3.0, true),
             ("margin", |c| c.margin[1] = 3.0, true),
             ("gap", |c| c.gap = 3.0, true),
@@ -1473,6 +1682,8 @@ mod tests {
             ("radius", |c| c.radius = 4.0, false),
             ("text_size", |c| c.text_size = 20.0, true),
             ("font_weight", |c| c.font_weight = 700, true),
+            ("shadow", |c| c.shadow = shadow_layers(3), false),
+            ("gradient", |c| c.gradient = Some(Gradient { direction: 2, from: [1; 4], via: None, to: [2; 4] }), false),
             ("opacity", |c| c.opacity = 0.5, false),
             ("translate", |c| c.translate = [3.0, 0.0], false),
             ("scale", |c| c.scale = 0.5, false),
@@ -1489,5 +1700,16 @@ mod tests {
             );
             assert!(NONE.layout_eq(&NONE), "`{name}`: a value lays out like itself");
         }
+    }
+    #[test]
+    fn shadow_colour_and_stops_apply_wherever_they_are_written() {
+        let blue = [37, 99, 235, 128];
+        let before = fold0(NONE, &[app("shadow_color", Value::Color(blue)), app("shadow", Value::Int(5))]);
+        let after = fold0(NONE, &[app("shadow", Value::Int(5)), app("shadow_color", Value::Color(blue))]);
+        assert_eq!(before.computed.shadow, after.computed.shadow);
+        let red = [255, 0, 0, 255];
+        let first = fold0(NONE, &[app("from", Value::Color(red)), app("bg_linear", Value::Int(2))]);
+        let last = fold0(NONE, &[app("bg_linear", Value::Int(2)), app("from", Value::Color(red))]);
+        assert_eq!(first.computed.gradient, last.computed.gradient);
     }
 }

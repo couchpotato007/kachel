@@ -521,12 +521,28 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
     }
 }
 
-/// Fills the bounds of `node` with its computed background, with its corners, and draws its border over it. A transparent
-/// background is not filled.
+/// Paints the box of `node`: its shadows, then its background (a linear gradient replaces the colour), then its border
+/// (ADR 0070). The shadows are drawn last layer first, so the first layer is on top, as in CSS. A transparent background
+/// is not filled.
 fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
     let b = node.painted;
-    if c.background[3] > 0 {
-        painter.rect(b.x, b.y, b.w, b.h, c.radius * node.paint_scale, scaled(c.background, opacity));
+    let s = node.paint_scale;
+    let rect = [b.x, b.y, b.w, b.h];
+    if let Some(shadow) = c.shadow {
+        for layer in shadow.list().iter().rev() {
+            let offset = [layer.x * s, layer.y * s];
+            painter.shadow(rect, c.radius * s, offset, layer.blur * s, layer.spread * s, scaled(layer.color, opacity));
+        }
+    }
+    if let Some(gradient) = c.gradient {
+        let mut stops = vec![(0.0, scaled(gradient.from, opacity))];
+        if let Some(via) = gradient.via {
+            stops.push((0.5, scaled(via, opacity)));
+        }
+        stops.push((1.0, scaled(gradient.to, opacity)));
+        painter.gradient(rect, c.radius * s, gradient.direction, &stops);
+    } else if c.background[3] > 0 {
+        painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(c.background, opacity));
     }
     draw_border(node, painter, c, opacity);
 }
@@ -693,6 +709,33 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
             transition["delay"] = json!(format!("{}ms", c.transition.delay_ms));
         }
         out.insert("transition".into(), transition);
+    }
+    if let Some(shadow) = c.shadow {
+        let layers: Vec<Json> = shadow
+            .list()
+            .iter()
+            .map(|layer| {
+                json!({
+                    "x": format!("{}px", layer.x),
+                    "y": format!("{}px", layer.y),
+                    "blur": format!("{}px", layer.blur),
+                    "spread": format!("{}px", layer.spread),
+                    "color": style::hex(layer.color),
+                })
+            })
+            .collect();
+        out.insert("shadow".into(), json!(layers));
+    }
+    if let Some(gradient) = c.gradient {
+        let mut value = json!({
+            "direction": style::direction_name(gradient.direction),
+            "from": style::hex(gradient.from),
+            "to": style::hex(gradient.to),
+        });
+        if let Some(via) = gradient.via {
+            value["via"] = json!(style::hex(via));
+        }
+        out.insert("gradient".into(), value);
     }
     out.insert("inherited".into(), json!(inherited));
     out.insert("grow".into(), json!(c.grow));
