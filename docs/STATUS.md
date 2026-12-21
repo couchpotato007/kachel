@@ -115,7 +115,13 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   instead of running taffy; `--json tree` shows `layout: full|reused` per surface (golden `inspect/paint_only_frames`);
   text measurements are cached per Shell (`kachel_render::Measure`, 4096 entries). Hover frame of the sample bar
   (release, median of 50): 29.3 µs reused, 37.7 µs full. Open: the user's CPU check on niri (at most 0.6 % moving).
-- Next: #99, then #100.
+- #99 (M4-12) done: tiny-skia, the CPU paint path, `KACHEL_RENDERER`, the shm path on Wayland, the cross-check and the
+  renderer spike test are gone (no tiny-skia or taffy in `kachel-render`'s tree); PNG encoding uses `png` directly. All
+  45 PNG goldens were re-blessed once from wgpu on lavapipe (commit 321a468; corners now circular, glyph edges slightly
+  lighter); scene goldens unchanged. Tests that start `kachel` set `VK_ICD_FILENAMES` from `KACHEL_LAVAPIPE_ICD`.
+  Suite 4m47s -> 3m06s; stripped release binary 26.2 MB -> 25.9 MB; headless idle VmRSS of the sample bar 13.1 MB (JIT),
+  13.9 MB (interpreter).
+- Next: #100.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
