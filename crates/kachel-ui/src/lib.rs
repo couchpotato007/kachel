@@ -14,12 +14,14 @@ use taffy::prelude::*;
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use reload::{CarriedState, CarriedSurface, Carry, Check, QUIET_MS};
 pub use shell::{
-    BackendEvent, Headless, NoDisplay, PointerAction, Shell, SurfaceBackend, SurfaceDesc, SurfaceId, SurfaceView,
+    BackendEvent, Headless, NoDisplay, PointerAction, PopupDesc, Shell, SurfaceBackend, SurfaceDesc, SurfaceId,
+    SurfaceView,
 };
 pub use tree::{StateError, Tree};
 
 mod inspect;
 mod motion;
+mod positioner;
 mod reload;
 mod shell;
 mod style;
@@ -261,7 +263,7 @@ pub fn layout(
         Size { width: AvailableSpace::Definite(width), height: AvailableSpace::Definite(height) },
     )
     .expect("taffy layout");
-    place(root, &tree, top, (0.0, 0.0));
+    place(root, &tree, top, (0.0, 0.0), true);
     set_painted(root, (1.0, 0.0, 0.0));
     LayoutPass::Full
 }
@@ -459,16 +461,32 @@ fn add(
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
-        Kind::Box => {
+        // A popup takes no room in its parent (#118): inside a surface it is out of the flow, with no taffy children. Its
+        // content is laid out on its own surface, where the popup is the root.
+        Kind::Popup { .. } if !root => {
+            tree.new_leaf(Style { display: Display::None, ..Default::default() }).expect("taffy leaf")
+        }
+        Kind::Box | Kind::Popup { .. } => {
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
-        // A popup takes no room in its parent (#118): its node is out of the flow and it has no taffy children. Its
-        // content is laid out on its own surface (Step 3).
-        Kind::Popup { .. } => tree
-            .new_leaf(Style { display: Display::None, ..Default::default() })
-            .expect("taffy leaf"),
     }
+}
+
+/// The size a popup takes at its largest (#118): its node laid out at max-content, with its `width` and `height` props
+/// when they are set. Its children are laid out as the children of a column, and its nested popups are out of the flow.
+pub(crate) fn popup_size(node: &Node, fs: &mut FontSystem, measure: &mut Measure) -> (f32, f32) {
+    let mut tree: TaffyTree<()> = TaffyTree::new();
+    let style = container(&computed(node), FlexDirection::Column, false, (0.0, 0.0));
+    let children: Vec<NodeId> =
+        node.children.iter().map(|c| add(c, &mut tree, fs, measure, (0.0, 0.0), false)).collect();
+    let top = tree.new_with_children(style, &children).expect("taffy container");
+    tree.compute_layout(top, Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent })
+        .expect("taffy layout");
+    let size = tree.layout(top).expect("taffy layout").size;
+    let width = opt_length(&node.props, "width").unwrap_or(size.width);
+    let height = opt_length(&node.props, "height").unwrap_or(size.height);
+    (width.ceil(), height.ceil())
 }
 
 /// The taffy node of a flex container with the children of `node`.
@@ -540,22 +558,24 @@ fn error_text(component: &str, code: &str) -> String {
 }
 
 /// Sets the bounds of `node`, whose taffy node is `id`, given the absolute origin of its parent's box.
-fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32)) {
+///
+/// `top` is true for the root of a surface: a popup there is the root of its own surface, and it is placed like a box. A
+/// popup below the root is out of the flow (#118): no bounds, and its children are not placed here.
+fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32), top: bool) {
     let layout = tree.layout(id).expect("taffy layout of a node");
     let x = parent.0 + layout.location.x;
     let y = parent.1 + layout.location.y;
     match node.kind {
         Kind::Component { .. } => {
-            place(&mut node.children[0], tree, id, parent);
+            place(&mut node.children[0], tree, id, parent, top);
             node.bounds = node.children[0].bounds;
         }
-        // A popup is out of the flow (#118): no bounds in its parent, and its children are not placed here.
-        Kind::Popup { .. } => node.bounds = Bounds::default(),
+        Kind::Popup { .. } if !top => node.bounds = Bounds::default(),
         _ => {
             node.bounds = Bounds { x, y, w: layout.size.width, h: layout.size.height };
             let child_ids = tree.children(id).expect("taffy children");
             for (child, child_id) in node.children.iter_mut().zip(child_ids) {
-                place(child, tree, child_id, (x, y));
+                place(child, tree, child_id, (x, y), false);
             }
         }
     }
@@ -566,12 +586,21 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32)) 
 /// and an error node shows its line on the red background. The opacity of an element multiplies the alpha of everything it
 /// paints and of its children (ADR 0033).
 pub fn paint(node: &Node, painter: &mut Painter) {
-    paint_at(node, painter, 1.0);
+    // The root of a popup surface is painted itself; the popups below it are on their own surfaces (#118).
+    if let Kind::Popup { .. } = node.kind {
+        let c = computed(node);
+        paint_box(node, painter, &c, c.opacity);
+        for child in &node.children {
+            paint_at(child, painter, c.opacity);
+        }
+    } else {
+        paint_at(node, painter, 1.0);
+    }
 }
 
 /// `paint` with the product of the opacities of the ancestors (`opacity`), the node's own included once it is applied.
 fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
-    // A popup is painted on its own surface, not in its parent (#118).
+    // A popup below a surface root is painted on its own surface, not in its parent (#118).
     if matches!(node.kind, Kind::Popup { .. }) {
         return;
     }

@@ -17,7 +17,7 @@ use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
 use crate::motion::FRAME_MS;
-use crate::shell::{frame_of, PointerAction, SurfaceBackend, SurfaceId};
+use crate::shell::{frame_of, Open, PointerAction, SurfaceBackend, SurfaceId, SurfaceKind};
 use crate::style::{self, ModifierKind};
 use crate::{named_values, scene, Bounds, Kind, Node, Shell, StateError};
 
@@ -256,11 +256,32 @@ fn hover_handler(node: &Node) -> Option<Owned> {
         .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
 }
 
+/// Whether `node` at `path` is a popup inside its surface (#118). A popup is out of its parent's flow and gets no input
+/// there; the root of a popup surface (path `0`) is an input node of its own surface.
+fn is_popup_below_root(node: &Node, path: &str) -> bool {
+    path != "0" && matches!(node.kind, Kind::Popup { .. })
+}
+
+/// The `kind` of an open surface in `tree` (#118): `bar`, or `popup` with the name of its `parent` and its `position`.
+fn surface_kind(map: &mut Map<String, Json>, open: &Open, all: &[Open]) {
+    match &open.kind {
+        SurfaceKind::Bar => {
+            map.insert("kind".into(), json!("bar"));
+        }
+        SurfaceKind::Popup { parent, position, .. } => {
+            let parent =
+                all.iter().find(|other| other.id == *parent).map(|other| other.name.clone()).unwrap_or_default();
+            map.insert("kind".into(), json!("popup"));
+            map.insert("parent".into(), json!(parent));
+            map.insert("position".into(), json!({"x": position.0, "y": position.1}));
+        }
+    }
+}
+
 /// The topmost node at (x, y) that has a handler, as its index path. Paint order is the tree's pre-order, so the last match
 /// is the topmost one (ADR 0031).
 fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Owned)>) {
-    // A popup is out of its parent's flow and gets no input there (#118).
-    if node.exiting || matches!(node.kind, Kind::Popup { .. }) {
+    if node.exiting || is_popup_below_root(node, path) {
         return;
     }
     let b = node.painted;
@@ -290,7 +311,7 @@ fn contains(b: Bounds, x: f32, y: f32) -> bool {
 
 /// The topmost node at (x, y), of any kind, as its index path: the last one in paint order (pre-order), as `hit` walks.
 fn topmost(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<String>) {
-    if node.exiting || matches!(node.kind, Kind::Popup { .. }) {
+    if node.exiting || is_popup_below_root(node, path) {
         return;
     }
     if contains(node.painted, x, y) {
@@ -389,7 +410,7 @@ fn root_element(root: &Node) -> String {
 
 /// The index path of the node with the identity `ident`, if it is in the tree and not leaving (#115).
 fn path_of_ident(node: &Node, path: &str, ident: &str) -> Option<String> {
-    if node.exiting || matches!(node.kind, Kind::Popup { .. }) {
+    if node.exiting || is_popup_below_root(node, path) {
         return None;
     }
     if &*node.ident == ident {
@@ -506,7 +527,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let Some((node, _)) = &open.last else {
                 continue;
             };
-            let name = format!("bar-{}", open.desc.output);
+            let name = open.name.clone();
             match only {
                 Some(only) if only != name => {}
                 _ => {
@@ -514,6 +535,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     if let Json::Object(map) = &mut scene {
                         map.insert("frames".into(), json!(open.frames));
                         map.insert("layout".into(), json!(open.pass.name()));
+                        surface_kind(map, open, &self.open);
                     }
                     surfaces.insert(name, scene);
                 }
@@ -781,10 +803,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// The index of the open surface named `name` in `open` (`bar-OUTPUT`).
     fn open_index(&self, name: &str) -> Result<usize, RpcError> {
-        self.open
-            .iter()
-            .position(|open| format!("bar-{}", open.desc.output) == name)
-            .ok_or_else(|| invalid(format!("no open surface `{name}`")))
+        self.open.iter().position(|open| open.name == name).ok_or_else(|| invalid(format!("no open surface `{name}`")))
     }
 
     /// Sets the focus of the open surface at `index` (#115). A change damages the surface, so its next frame shows it.
