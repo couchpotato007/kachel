@@ -1,0 +1,12 @@
+component Bar()
+  Box {
+    Panel {
+      position = BottomLeft,
+      margin = 8px,
+      keyboard = Exclusive,
+      exclusive_zone = 30px,
+      on_key = fn(k) false end,
+      Text { text = "panel" },
+    },
+  }
+end

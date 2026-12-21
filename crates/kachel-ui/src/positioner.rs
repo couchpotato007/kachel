@@ -2,7 +2,26 @@
 //! that would leave its output flips to the opposite side of its anchor on the main axis, and slides along the cross axis
 //! to stay inside. The headless backend uses these rules, so its positions are those of the compositor.
 
-use crate::{Align, Bounds, Placement};
+use crate::{Align, Bounds, Placement, Position};
+
+/// Where a panel of `size` sits in `area`, as its top left corner in the coordinates `area` is in (#120). `area` is the
+/// output, or, when its size is not known, the rectangle of the parent surface (ADR 0072). A panel at a left or right place
+/// keeps `margin` from that edge, one at a top or bottom place keeps it from that edge; a place in the middle of an axis is
+/// centred on it and ignores `margin`.
+pub fn place_panel(position: Position, margin: f32, size: (f32, f32), area: Bounds) -> (f32, f32) {
+    let (w, h) = size;
+    let x = match position {
+        Position::TopLeft | Position::MiddleLeft | Position::BottomLeft => area.x + margin,
+        Position::TopCenter | Position::Middle | Position::BottomCenter => area.x + (area.w - w) / 2.0,
+        Position::TopRight | Position::MiddleRight | Position::BottomRight => area.x + area.w - w - margin,
+    };
+    let y = match position {
+        Position::TopLeft | Position::TopCenter | Position::TopRight => area.y + margin,
+        Position::MiddleLeft | Position::Middle | Position::MiddleRight => area.y + (area.h - h) / 2.0,
+        Position::BottomLeft | Position::BottomCenter | Position::BottomRight => area.y + area.h - h - margin,
+    };
+    (x, y)
+}
 
 /// Where a popup of `size` sits, as its top left corner in the coordinates of its parent surface. `anchor` is the
 /// rectangle of the element it is anchored to, `offset` the gap between them (logical px) and `bounds` the output's
@@ -177,5 +196,31 @@ mod tests {
         let button = Bounds { x: 900.0, y: 0.0, w: 50.0, h: 20.0 };
         let output_in_bar = Bounds { x: 0.0, y: -580.0, w: 1000.0, h: 600.0 };
         assert_eq!(at(Placement::Below, Align::Center, 0.0, button, (80.0, 300.0), output_in_bar), (885.0, -300.0));
+    }
+
+    #[test]
+    fn a_panel_sits_at_each_of_the_nine_places() {
+        // An output of 1000 x 600 and a panel of 100 x 50 with a margin of 8: corners and edges keep the margin, the
+        // middles are centred on their axis (the margin does not apply there).
+        let size = (100.0, 50.0);
+        let at = |position| place_panel(position, 8.0, size, OUTPUT);
+        assert_eq!(at(Position::TopLeft), (8.0, 8.0));
+        assert_eq!(at(Position::TopCenter), (450.0, 8.0));
+        assert_eq!(at(Position::TopRight), (892.0, 8.0));
+        assert_eq!(at(Position::MiddleLeft), (8.0, 275.0));
+        assert_eq!(at(Position::Middle), (450.0, 275.0));
+        assert_eq!(at(Position::MiddleRight), (892.0, 275.0));
+        assert_eq!(at(Position::BottomLeft), (8.0, 542.0));
+        assert_eq!(at(Position::BottomCenter), (450.0, 542.0));
+        assert_eq!(at(Position::BottomRight), (892.0, 542.0));
+    }
+
+    #[test]
+    fn a_panel_without_the_output_size_sits_in_the_parent_rectangle() {
+        // The output's size is not known: the parent surface's rectangle (at (100, 50) of the output, 400 x 200) is the area.
+        // A top left panel keeps its margin from that rectangle's corner, in output coordinates.
+        let parent = Bounds { x: 100.0, y: 50.0, w: 400.0, h: 200.0 };
+        assert_eq!(place_panel(Position::TopLeft, 8.0, (100.0, 50.0), parent), (108.0, 58.0));
+        assert_eq!(place_panel(Position::BottomRight, 8.0, (100.0, 50.0), parent), (392.0, 192.0));
     }
 }

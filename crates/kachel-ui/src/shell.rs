@@ -16,7 +16,7 @@ use crate::inspect::{mark, Inspector, Pointer};
 use crate::motion::{Motion, FRAME_MS};
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
-use crate::{layout, paint, popup_size, scene, Bounds, Kind, LayoutPass, Node, Tree};
+use crate::{layout, opt_length, paint, popup_size, scene, Bounds, Keyboard, Kind, LayoutPass, Node, Position, Tree};
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
 const BACKGROUND: [u8; 4] = [0, 0, 0, 0xff];
@@ -36,6 +36,8 @@ pub struct SurfaceDesc {
     pub scale: f32,
     /// The popup this surface shows, or None for a bar (#118).
     pub popup: Option<PopupDesc>,
+    /// The panel this surface shows, or None (#120).
+    pub panel: Option<PanelDesc>,
 }
 
 /// Where a popup surface sits (#118): its parent surface, and the top left corner of the popup in the parent's coordinates.
@@ -48,11 +50,80 @@ pub struct PopupDesc {
     pub grab: bool,
 }
 
-/// What an open surface is (#118): a bar of an output, or a popup of another surface, with the ident of its `Popup` node.
+/// Where a panel surface sits and how it is shown (#120): its place on the output, its margin, its keyboard mode and the
+/// space it reserves. `width` and `height` are the props when they are set. Wayland uses it in part B of M5-13.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelDesc {
+    pub position: Position,
+    pub margin: f32,
+    pub keyboard: Keyboard,
+    pub exclusive_zone: f32,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+}
+
+/// What an open surface is (#118, #120): a bar of an output, a popup of another surface, or a panel of another surface, with
+/// the ident of its node. A popup's position is in its parent's coordinates, a panel's in its output's.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SurfaceKind {
     Bar,
     Popup { parent: SurfaceId, ident: Rc<str>, position: (f32, f32) },
+    Panel { parent: SurfaceId, ident: Rc<str>, position: (f32, f32) },
+}
+
+impl SurfaceKind {
+    /// The parent and the ident of a popup or a panel; None for a bar.
+    pub(crate) fn child(&self) -> Option<(SurfaceId, &Rc<str>)> {
+        match self {
+            SurfaceKind::Bar => None,
+            SurfaceKind::Popup { parent, ident, .. } | SurfaceKind::Panel { parent, ident, .. } => {
+                Some((*parent, ident))
+            }
+        }
+    }
+
+    /// The position of a popup or a panel; None for a bar.
+    pub(crate) fn position(&self) -> Option<(f32, f32)> {
+        match self {
+            SurfaceKind::Bar => None,
+            SurfaceKind::Popup { position, .. } | SurfaceKind::Panel { position, .. } => Some(*position),
+        }
+    }
+}
+
+/// How a popup or a panel node is shown, as the sync decides it (#118, #120).
+enum Shown {
+    /// A popup, which grabs when it has an `on_dismiss`.
+    Popup {
+        grab: bool,
+    },
+    Panel(PanelDesc),
+}
+
+impl Shown {
+    /// The popup description of the surface, in its parent's coordinates at `position`; None for a panel.
+    fn popup(&self, parent: SurfaceId, (x, y): (f32, f32)) -> Option<PopupDesc> {
+        match self {
+            Shown::Popup { grab } => Some(PopupDesc { parent, x, y, grab: *grab }),
+            Shown::Panel(_) => None,
+        }
+    }
+
+    /// The panel description of the surface; None for a popup.
+    fn panel(&self) -> Option<PanelDesc> {
+        match self {
+            Shown::Popup { .. } => None,
+            Shown::Panel(desc) => Some(desc.clone()),
+        }
+    }
+
+    /// The word the warning of a refused surface names it with (W0014).
+    fn kind_name(&self) -> &'static str {
+        match self {
+            Shown::Popup { .. } => "popup",
+            Shown::Panel(_) => "panel",
+        }
+    }
 }
 
 /// A pointer action on a surface (SPEC 11.4): the `action` of a `pointer` request and of `BackendEvent::Pointer`.
@@ -251,6 +322,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     render_error: Option<kachel_render::RenderError>,
     /// The popups opened so far in this run, for their names (#118).
     popups_opened: u64,
+    /// The panels opened so far in this run, for their names (#120).
+    panels_opened: u64,
     /// The popups a backend refused, by parent and ident: they are not tried again while their node is there (#118).
     skipped_popups: Vec<(SurfaceId, Rc<str>)>,
 }
@@ -280,6 +353,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             render_error: None,
             frame_due: Rc::new(Cell::new(false)),
             popups_opened: 0,
+            panels_opened: 0,
             skipped_popups: Vec::new(),
         }
     }
@@ -464,6 +538,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             height: request.height as f32,
             scale: self.backend.render_scale(request.scale as f32),
             popup: None,
+            panel: None,
         };
         // A bar sits at the top of its output, or at the bottom of it (its height from the bottom edge).
         let origin = match (desc.anchor, self.tree.runtime().output_size(&desc.output)) {
@@ -565,49 +640,68 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// Syncs the popups of the surface `parent`, whose desc is `desc` and origin on its output `origin` (#118), with the
-    /// popups of its laid-out tree (`requests`, in tree order). A new popup is opened; one whose position or size changed
-    /// is closed and opened again there; one whose node is gone is closed. Each is then drawn, with its own popups after
-    /// it. A popup the backend refuses is reported once and skipped (not a refused bar, no E0016).
+    /// Syncs the popups and panels of the surface `parent`, whose desc is `desc` and origin on its output `origin` (#118,
+    /// #120), with the children of its laid-out tree (`requests`, in tree order). A new one is opened; one whose position or
+    /// size changed is closed and opened again there; one whose node is gone is closed. Each is then drawn, with its own
+    /// children after it. A surface the backend refuses is reported once and skipped (not a refused bar, no E0016).
     fn sync_popups(&mut self, parent: SurfaceId, desc: SurfaceDesc, origin: (f32, f32), requests: Vec<PopupRequest>) {
         let size = (desc.width, desc.height);
-        // The output in the coordinates of the parent: the parent's own place is `origin`. Without the output's size, the
-        // parent's own rectangle is the bounds.
-        let output = match self.tree.runtime().output_size(&desc.output) {
-            Some((width, height)) => Bounds { x: 0.0 - origin.0, y: 0.0 - origin.1, w: width, h: height },
-            None => Bounds { x: 0.0, y: 0.0, w: size.0, h: size.1 },
+        // A popup is placed in the coordinates of its parent, a panel in those of its output. Without the output's size, a
+        // popup is placed in the parent's own rectangle and a panel in the same rectangle on the output (ADR 0072).
+        let (popup_area, panel_area) = match self.tree.runtime().output_size(&desc.output) {
+            Some((width, height)) => (
+                Bounds { x: 0.0 - origin.0, y: 0.0 - origin.1, w: width, h: height },
+                Bounds { x: 0.0, y: 0.0, w: width, h: height },
+            ),
+            None => (
+                Bounds { x: 0.0, y: 0.0, w: size.0, h: size.1 },
+                Bounds { x: origin.0, y: origin.1, w: size.0, h: size.1 },
+            ),
         };
         let mut seen: Vec<Rc<str>> = Vec::new();
         for request in requests {
             seen.push(request.ident.clone());
-            let Kind::Popup { placement, align, offset } = request.node.kind else {
-                unreachable!("a popup request is a popup node")
-            };
-            let (width, height) = popup_size(&request.node, &mut self.fonts, &mut self.measure);
-            let (x, y) = positioner::place(request.anchor, (width, height), placement, align, offset, output);
-            let grab = dismiss_handler(&request.node).is_some();
             if self.skipped_popups.iter().any(|(p, i)| *p == parent && *i == request.ident) {
                 continue;
             }
-            let existing = self.open.iter().position(|open| {
-                matches!(&open.kind, SurfaceKind::Popup { parent: p, ident, .. } if *p == parent && *ident == request.ident)
-            });
+            let (width, height) = popup_size(&request.node, &mut self.fonts, &mut self.measure);
+            let (position, shown) = match request.node.kind {
+                Kind::Popup { placement, align, offset } => {
+                    let at = positioner::place(request.anchor, (width, height), placement, align, offset, popup_area);
+                    (at, Shown::Popup { grab: dismiss_handler(&request.node).is_some() })
+                }
+                Kind::Panel { position, margin, keyboard, exclusive_zone } => {
+                    let at = positioner::place_panel(position, margin, (width, height), panel_area);
+                    let panel = PanelDesc {
+                        position,
+                        margin,
+                        keyboard,
+                        exclusive_zone,
+                        width: opt_length(&request.node.props, "width"),
+                        height: opt_length(&request.node.props, "height"),
+                    };
+                    (at, Shown::Panel(panel))
+                }
+                _ => unreachable!("a popup request is a popup or a panel node"),
+            };
+            let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
             let index = match existing {
                 Some(at) => {
                     let open = &self.open[at];
-                    let unchanged = matches!(open.kind, SurfaceKind::Popup { position, .. } if position == (x, y))
+                    let unchanged = open.kind.position() == Some(position)
                         && open.desc.width == width
                         && open.desc.height == height
-                        && open.desc.popup.as_ref().is_some_and(|popup| popup.grab == grab);
+                        && open.desc.popup == shown.popup(parent, position)
+                        && open.desc.panel == shown.panel();
                     if unchanged {
                         Some(at)
                     } else {
                         let id = open.id;
                         self.close_popup(id);
-                        self.open_popup(parent, &desc, &request.ident, (x, y), (width, height), origin, grab)
+                        self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown)
                     }
                 }
-                None => self.open_popup(parent, &desc, &request.ident, (x, y), (width, height), origin, grab),
+                None => self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown),
             };
             if let Some(index) = index {
                 self.draw_popup(index, request.node, (width, height));
@@ -616,9 +710,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let stale: Vec<SurfaceId> = self
             .open
             .iter()
-            .filter(|open| {
-                matches!(&open.kind, SurfaceKind::Popup { parent: p, ident, .. } if *p == parent && !seen.contains(ident))
-            })
+            .filter(|open| matches!(open.kind.child(), Some((p, ident)) if p == parent && !seen.contains(ident)))
             .map(|open| open.id)
             .collect();
         for id in stale {
@@ -627,9 +719,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.skipped_popups.retain(|(p, i)| *p != parent || seen.contains(i));
     }
 
-    /// Opens the surface of a popup of `parent` at `(x, y)` with `size` (#118): at the parent's `origin` plus the position.
-    /// Its index in `open`, or None when the backend refuses it: that is reported once and the popup is skipped.
-    fn open_popup(
+    /// Opens the surface of a popup or a panel of `parent` at `position` with `size` (#118, #120): a popup at the parent's
+    /// `origin` plus its position, a panel at its position on the output. Its index in `open`, or None when the backend
+    /// refuses it: that is reported once (W0014) and the child is skipped.
+    #[allow(clippy::too_many_arguments)]
+    fn open_child(
         &mut self,
         parent: SurfaceId,
         desc: &SurfaceDesc,
@@ -637,28 +731,40 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         (x, y): (f32, f32),
         (width, height): (f32, f32),
         origin: (f32, f32),
-        grab: bool,
+        shown: Shown,
     ) -> Option<usize> {
         let scope = self.open.iter().find(|open| open.id == parent).map(|open| open.scope)?;
-        let popup = SurfaceDesc {
+        let child = SurfaceDesc {
             output: desc.output.clone(),
             anchor: desc.anchor,
             width,
             height,
             scale: desc.scale,
-            popup: Some(PopupDesc { parent, x, y, grab }),
+            popup: shown.popup(parent, (x, y)),
+            panel: shown.panel(),
         };
-        match self.backend.open(&popup) {
+        match self.backend.open(&child) {
             Ok(id) => {
-                self.popups_opened += 1;
+                let (kind, name, origin) = match &shown {
+                    Shown::Popup { .. } => {
+                        self.popups_opened += 1;
+                        let kind = SurfaceKind::Popup { parent, ident: ident.clone(), position: (x, y) };
+                        (kind, format!("popup-{}", self.popups_opened), (origin.0 + x, origin.1 + y))
+                    }
+                    Shown::Panel(_) => {
+                        self.panels_opened += 1;
+                        let kind = SurfaceKind::Panel { parent, ident: ident.clone(), position: (x, y) };
+                        (kind, format!("panel-{}", self.panels_opened), (x, y))
+                    }
+                };
                 self.open.push(Open {
                     request: u64::MAX,
                     scope,
                     id,
-                    desc: popup,
-                    kind: SurfaceKind::Popup { parent, ident: ident.clone(), position: (x, y) },
-                    name: format!("popup-{}", self.popups_opened),
-                    origin: (origin.0 + x, origin.1 + y),
+                    desc: child,
+                    kind,
+                    name,
+                    origin,
                     frames: 0,
                     last: None,
                     frame: None,
@@ -671,7 +777,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 Some(self.open.len() - 1)
             }
             Err(message) => {
-                eprintln!("warning[W0014]: popup `{ident}` is skipped: {message}");
+                eprintln!("warning[W0014]: {} `{ident}` is skipped: {message}", shown.kind_name());
                 self.skipped_popups.push((parent, ident.clone()));
                 None
             }
@@ -727,11 +833,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// Closes every popup of `parent`, and the popups of those (#118).
+    /// Closes every popup and panel of `parent`, and their children (#118, #120).
     fn remove_popups(&mut self, parent: SurfaceId) {
-        while let Some(at) =
-            self.open.iter().position(|open| matches!(open.kind, SurfaceKind::Popup { parent: p, .. } if p == parent))
-        {
+        while let Some(at) = self.open.iter().position(|open| open.kind.child().is_some_and(|(p, _)| p == parent)) {
             let id = self.open[at].id;
             self.close_popup(id);
         }
@@ -837,7 +941,7 @@ fn popups_of(node: &Node, width: f32, height: f32) -> Vec<PopupRequest> {
 /// is the painted bounds of the nearest ancestor that is not a component, or `surface` when there is none. `root` is true
 /// for the root of the surface, which is never a popup request.
 fn popups_in(node: &Node, anchor: Option<Bounds>, surface: Bounds, root: bool, out: &mut Vec<PopupRequest>) {
-    if matches!(node.kind, Kind::Popup { .. }) && !root {
+    if node.kind.is_own_surface() && !root {
         out.push(PopupRequest { ident: node.ident.clone(), anchor: anchor.unwrap_or(surface), node: node.clone() });
         return;
     }

@@ -1,0 +1,2 @@
+# panel_popup (#120): the popup is a surface of the panel, so its parent is panel-1.
+inspect --socket {socket} --json tree

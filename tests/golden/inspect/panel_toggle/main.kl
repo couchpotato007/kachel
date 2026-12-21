@@ -1,0 +1,20 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A click opens a panel as a surface of its own, and the second click closes it (#120). The panel sits at the top right of
+-- the output, with a margin of 4 px.
+component Bar({output})
+  state open = false
+  Row { style = [s.p(1)],
+    Box {
+      Button { text = "panel", on_click = fn() open = not open end },
+    },
+    if open then
+      Panel { position = TopRight, margin = 4px, style = [s.bg(s.slate_700), s.p(4)], Text { text = "panel open" } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

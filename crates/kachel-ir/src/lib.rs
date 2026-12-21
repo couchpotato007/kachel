@@ -120,6 +120,8 @@ pub enum ElementKind {
     Button,
     /// `Popup` (#118): its props `placement`, `align` and `offset` are read by the UI.
     Popup,
+    /// `Panel` (#120): its props `position`, `margin`, `keyboard` and `exclusive_zone` are read by the UI.
+    Panel,
     Component(FnId),
     /// A component element of a monomorphized program (70-D): the instance (`MonoProgram::instances`) that the use site's
     /// props select, with the component's function. The interpreter's IR never has one; the session calls the instance.

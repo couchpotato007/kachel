@@ -57,6 +57,28 @@ pub enum Placement {
     Right,
 }
 
+/// Where a panel sits on its output (#120, `Position` of the prelude): one of nine places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Position {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    MiddleLeft,
+    Middle,
+    MiddleRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+/// How a panel takes the keyboard (#120, `Keyboard` of the prelude).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keyboard {
+    Never,
+    OnDemand,
+    Exclusive,
+}
+
 /// What a node of the instance tree is. The look of an element is its `style` (ADR 0033), not a field here.
 #[derive(Debug, Clone)]
 pub enum Kind {
@@ -73,10 +95,21 @@ pub enum Kind {
     Button { text: String, active: bool },
     /// `Popup` (#118): anchored to its parent element, with its children as its content. `offset` is in logical pixels.
     Popup { placement: Placement, align: Align, offset: f32 },
+    /// `Panel` (#120): a surface of its own, placed on its output. `margin` is the gap to the anchored edges and
+    /// `exclusive_zone` the space it reserves, in logical pixels.
+    Panel { position: Position, margin: f32, keyboard: Keyboard, exclusive_zone: f32 },
     /// A component instance. Its only child is the element the component returned.
     Component { scope: Scope },
     /// A component that panicked while it was built: its subtree is replaced by this node (ADR 0009 point 5, ADR 0023).
     Error { component: String, code: &'static str, message: String, at: String },
+}
+
+impl Kind {
+    /// Whether the node is drawn on a surface of its own, out of its parent's flow (#118, #120): a popup or a panel. Such a
+    /// node takes no room in its parent, gets no input there and is painted on its own surface.
+    pub(crate) fn is_own_surface(&self) -> bool {
+        matches!(self, Kind::Popup { .. } | Kind::Panel { .. })
+    }
 }
 
 /// A rectangle in logical pixels, relative to the surface.
@@ -135,6 +168,8 @@ const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 const TEXT_LABELS: &[&str] = &["text"];
 #[cfg(test)]
 const BUTTON_LABELS: &[&str] = &["text", "active"];
+#[cfg(test)]
+const PANEL_LABELS: &[&str] = &["position", "margin", "keyboard", "exclusive_zone"];
 
 /// The kind of a built-in element with its props (SPEC 10.1). Sema gives every prop a value: the defaults are in the
 /// lowered element. A component is not built-in.
@@ -149,6 +184,12 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
             placement: placement_prop(props),
             align: align_prop(props),
             offset: opt_length(props, "offset").unwrap_or(0.0),
+        },
+        ElementKind::Panel => Kind::Panel {
+            position: position_prop(props),
+            margin: opt_length(props, "margin").unwrap_or(0.0),
+            keyboard: keyboard_prop(props),
+            exclusive_zone: opt_length(props, "exclusive_zone").unwrap_or(0.0),
         },
         ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => {
             unreachable!("a component is built by its instance")
@@ -188,6 +229,30 @@ fn align_prop(props: &[(Rc<str>, Owned)]) -> Align {
         Some(0) => Align::Start,
         Some(2) => Align::End,
         _ => Align::Center,
+    }
+}
+
+/// The `position` prop of a `Panel`: the tag of the prelude's `Position` (`TopLeft` is 0, in declaration order).
+fn position_prop(props: &[(Rc<str>, Owned)]) -> Position {
+    match prop(props, "position").map(Owned::tag) {
+        Some(0) => Position::TopLeft,
+        Some(2) => Position::TopRight,
+        Some(3) => Position::MiddleLeft,
+        Some(4) => Position::Middle,
+        Some(5) => Position::MiddleRight,
+        Some(6) => Position::BottomLeft,
+        Some(7) => Position::BottomCenter,
+        Some(8) => Position::BottomRight,
+        _ => Position::TopCenter,
+    }
+}
+
+/// The `keyboard` prop of a `Panel`: the tag of the prelude's `Keyboard` (`Never` is 0, `OnDemand` 1, `Exclusive` 2).
+fn keyboard_prop(props: &[(Rc<str>, Owned)]) -> Keyboard {
+    match prop(props, "keyboard").map(Owned::tag) {
+        Some(0) => Keyboard::Never,
+        Some(2) => Keyboard::Exclusive,
+        _ => Keyboard::OnDemand,
     }
 }
 
@@ -304,6 +369,7 @@ fn same_layout(node: &Node, old: &Node) -> bool {
         (Kind::Error { component: a, code: x, .. }, Kind::Error { component: b, code: y, .. }) => a == b && x == y,
         (Kind::Row, Kind::Row) | (Kind::Column, Kind::Column) | (Kind::Box, Kind::Box) => true,
         (Kind::Popup { .. }, Kind::Popup { .. }) => true,
+        (Kind::Panel { .. }, Kind::Panel { .. }) => true,
         _ => false,
     };
     let same_style = match (&node.folded, &old.folded) {
@@ -461,12 +527,12 @@ fn add(
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
-        // A popup takes no room in its parent (#118): inside a surface it is out of the flow, with no taffy children. Its
-        // content is laid out on its own surface, where the popup is the root.
-        Kind::Popup { .. } if !root => {
+        // A popup or a panel takes no room in its parent (#118, #120): inside a surface it is out of the flow, with no taffy
+        // children. Its content is laid out on its own surface, where it is the root.
+        Kind::Popup { .. } | Kind::Panel { .. } if !root => {
             tree.new_leaf(Style { display: Display::None, ..Default::default() }).expect("taffy leaf")
         }
-        Kind::Box | Kind::Popup { .. } => {
+        Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } => {
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
@@ -570,7 +636,7 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32), 
             place(&mut node.children[0], tree, id, parent, top);
             node.bounds = node.children[0].bounds;
         }
-        Kind::Popup { .. } if !top => node.bounds = Bounds::default(),
+        Kind::Popup { .. } | Kind::Panel { .. } if !top => node.bounds = Bounds::default(),
         _ => {
             node.bounds = Bounds { x, y, w: layout.size.width, h: layout.size.height };
             let child_ids = tree.children(id).expect("taffy children");
@@ -586,8 +652,9 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32), 
 /// and an error node shows its line on the red background. The opacity of an element multiplies the alpha of everything it
 /// paints and of its children (ADR 0033).
 pub fn paint(node: &Node, painter: &mut Painter) {
-    // The root of a popup surface is painted itself; the popups below it are on their own surfaces (#118).
-    if let Kind::Popup { .. } = node.kind {
+    // The root of a popup or panel surface is painted itself; the popups and panels below it are on their own surfaces
+    // (#118, #120).
+    if node.kind.is_own_surface() {
         let c = computed(node);
         paint_box(node, painter, &c, c.opacity);
         for child in &node.children {
@@ -600,8 +667,8 @@ pub fn paint(node: &Node, painter: &mut Painter) {
 
 /// `paint` with the product of the opacities of the ancestors (`opacity`), the node's own included once it is applied.
 fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
-    // A popup below a surface root is painted on its own surface, not in its parent (#118).
-    if matches!(node.kind, Kind::Popup { .. }) {
+    // A popup or a panel below a surface root is painted on its own surface, not in its parent (#118, #120).
+    if node.kind.is_own_surface() {
         return;
     }
     let c = computed(node);
@@ -625,7 +692,7 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
             centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE * s, 400, scaled(WHITE, opacity));
         }
         // A popup returned above: it is painted on its own surface.
-        Kind::Component { .. } | Kind::Popup { .. } => {}
+        Kind::Component { .. } | Kind::Popup { .. } | Kind::Panel { .. } => {}
     }
     for child in &node.children {
         paint_at(child, painter, opacity);
@@ -698,6 +765,7 @@ fn node_json(node: &Node) -> Json {
         Kind::Column => ("Column".to_string(), false),
         Kind::Box => ("Box".to_string(), false),
         Kind::Popup { .. } => ("Popup".to_string(), false),
+        Kind::Panel { .. } => ("Panel".to_string(), false),
         Kind::Button { .. } => ("Button".to_string(), false),
         Kind::Component { scope } => (scope.component.clone(), true),
         Kind::Error { .. } => ("Error".to_string(), false),
@@ -794,7 +862,7 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     out.insert("margin".into(), json!(c.margin));
     let direction = match kind {
         Kind::Row => Some("row"),
-        Kind::Column | Kind::Box | Kind::Popup { .. } => Some("column"),
+        Kind::Column | Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } => Some("column"),
         _ => None,
     };
     if direction.is_some() {
@@ -1138,7 +1206,8 @@ mod tests {
 
     #[test]
     fn builtin_labels_are_element_props() {
-        let cases: [(ElementRef, &[&str]); 2] = [(ElementRef::Text, TEXT_LABELS), (ElementRef::Button, BUTTON_LABELS)];
+        let cases: [(ElementRef, &[&str]); 3] =
+            [(ElementRef::Text, TEXT_LABELS), (ElementRef::Button, BUTTON_LABELS), (ElementRef::Panel, PANEL_LABELS)];
         for (element, labels) in cases {
             let names: Vec<&str> = element_props(element).iter().map(|spec| spec.name).collect();
             for label in labels {
