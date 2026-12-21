@@ -100,12 +100,9 @@ pub fn ease(easing: Easing, t: f64) -> f64 {
         return t;
     };
     let (x1, y1, x2, y2) = (f64::from(x1), f64::from(y1), f64::from(x2), f64::from(y2));
-    let bezier = |u: f64, p1: f64, p2: f64| {
-        3.0 * (1.0 - u) * (1.0 - u) * u * p1 + 3.0 * (1.0 - u) * u * u * p2 + u * u * u
-    };
-    let slope = |u: f64| {
-        3.0 * (1.0 - u) * (1.0 - u) * x1 + 6.0 * (1.0 - u) * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2)
-    };
+    let bezier =
+        |u: f64, p1: f64, p2: f64| 3.0 * (1.0 - u) * (1.0 - u) * u * p1 + 3.0 * (1.0 - u) * u * u * p2 + u * u * u;
+    let slope = |u: f64| 3.0 * (1.0 - u) * (1.0 - u) * x1 + 6.0 * (1.0 - u) * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2);
     let mut u = t;
     for _ in 0..8 {
         let d = slope(u);
@@ -237,8 +234,7 @@ fn visit(
             c.color = color.shown(now);
             props[COLOR] = Some(color);
         }
-        let border =
-            animate(previous[BORDER_COLOR], fresh_border, t, now, PROPERTIES[BORDER_COLOR], &mut animations);
+        let border = animate(previous[BORDER_COLOR], fresh_border, t, now, PROPERTIES[BORDER_COLOR], &mut animations);
         if border.run.is_some() {
             c.border_color = Some(border.shown(now));
         }
@@ -311,12 +307,8 @@ mod tests {
     /// A box whose background is `background` and whose transition is `transition`, with no children.
     fn node(background: [u8; 4], transition: Transition) -> Node {
         let computed = Computed { background, transition, ..style::NONE };
-        let folded = style::Folded {
-            entries: Vec::new(),
-            computed,
-            inherited: Vec::new(),
-            inherit: style::Inherit::default(),
-        };
+        let folded =
+            style::Folded { entries: Vec::new(), computed, inherited: Vec::new(), inherit: style::Inherit::default() };
         Node {
             kind: Kind::Box,
             props: Vec::new(),

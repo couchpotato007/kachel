@@ -64,7 +64,10 @@ fn step_command(command: &str) -> String {
         let duration = duration.trim();
         let ms = match duration.strip_suffix("ms") {
             Some(ms) => ms.parse::<i64>().expect("a duration in ms"),
-            None => duration.strip_suffix('s').expect("a duration in ms or s").parse::<i64>().expect("a duration in s") * 1000,
+            None => {
+                duration.strip_suffix('s').expect("a duration in ms or s").parse::<i64>().expect("a duration in s")
+                    * 1000
+            }
         };
         return format!("inspect --socket {{socket}} time.advance ms={ms}");
     }

@@ -681,12 +681,7 @@ impl<'a> Runtime<'a> {
     pub fn next_due(&self) -> Option<i64> {
         let sched = self.sched.borrow();
         sched.fake.as_ref()?;
-        sched
-            .heap
-            .iter()
-            .filter(|Reverse((_, id))| sched.pending.contains_key(id))
-            .map(|Reverse((due, _))| *due)
-            .min()
+        sched.heap.iter().filter(|Reverse((_, id))| sched.pending.contains_key(id)).map(|Reverse((due, _))| *due).min()
     }
 
     /// Fake time (`time.advance`, ADR 0031): moves the virtual clock forward by `ms`. The events that are ready are

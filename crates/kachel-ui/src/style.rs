@@ -131,12 +131,7 @@ pub const UTILITIES: &[Spec] = &[
         named: &[("font_normal", 400.0), ("font_medium", 500.0), ("font_semibold", 600.0), ("font_bold", 700.0)],
     },
     Spec { variant: "Opacity", written: "opacity", payload: Payload::Int, named: &[] },
-    Spec {
-        variant: "Transition",
-        written: "transition",
-        payload: Payload::Int,
-        named: &[("transition_colors", 1.0)],
-    },
+    Spec { variant: "Transition", written: "transition", payload: Payload::Int, named: &[("transition_colors", 1.0)] },
     Spec {
         variant: "TransitionDuration",
         written: "duration",
