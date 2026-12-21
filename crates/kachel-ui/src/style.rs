@@ -138,6 +138,7 @@ pub const UTILITIES: &[Spec] = &[
         named: &[
             ("transition_colors", 1.0),
             ("transition_opacity", 2.0),
+            ("transition_shadow", 4.0),
             ("transition", 7.0),
             ("transition_transform", 8.0),
             ("transition_all", 31.0),

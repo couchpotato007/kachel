@@ -514,6 +514,9 @@ pub let transition_colors: Style = Transition(1)
 --- Animates the opacity when it changes (the groups of the transition are its bits; see `transition_colors`).
 pub let transition_opacity: Style = Transition(2)
 
+--- The transition of the box shadow (#113, ADR 0070): `s.transition_shadow, s.duration_200`, with `s.shadow_lg` on hover.
+pub let transition_shadow: Style = Transition(4)
+
 --- Animates the colours, the opacity and the shadow (the transition of a hover that changes the look, Tailwind's default).
 pub let transition: Style = Transition(7)
 
