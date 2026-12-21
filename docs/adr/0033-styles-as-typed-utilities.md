@@ -79,3 +79,32 @@ Box { style = array.concat(card, [s.hover(s.bg(s.slate_700))]),
 - Typed utilities are checked by HM inference: a misspelled utility is a compile error, not a silently ignored class.
 - All examples, LANGUAGE.md blocks and goldens move to `style` once in M4 (mechanical).
 - Later (M5): shadows, gradients, grid, `flex_wrap`, `self_*`, transitions, a program-visible hover signal.
+
+## Amendment (2026-12-21, #111, proposed, decided by Claude, for review)
+M5 adds transforms and the rest of the transition vocabulary (ADR 0067 for the transitions, ADR 0064 for the layout reuse).
+
+- **Utilities.** `s.translate_x(n)` and `s.translate_y(n)` take steps of the 4px scale (a negative step is a direction, not
+  E0514), and `s.translate_x_px(l)`, `s.translate_y_px(l)` a free length. `s.scale(percent)` is a percent about the centre
+  (a negative one is 0), with Tailwind v4's `s.scale_0`, `_50`, `_75`, `_90`, `_95`, `_100`, `_105`, `_110`, `_125`, `_150`.
+  `s.delay(d)` (a negative one is 0ms) and `s.delay_0`, `_75`, `_100`, `_150`, `_200`, `_300`, `_500`, `_700`, `_1000`.
+  The variants `TranslateX(Size)`, `TranslateY(Size)`, `Scale(int)` and `TransitionDelay(Duration)` come after `Ease(int)`,
+  before `Hover`, in the table `UTILITIES` as well.
+- **Paint-only transforms.** `Computed` gains `translate: [f32; 2]` (default 0) and `scale: f32` (default 1). Both are paint
+  fields of `layout_eq` and not inherited, so a transform never changes the layout, and a transform transition keeps
+  `layout: reused`. The painted box of a node is its layout box under its transform: scaled about the centre of the layout
+  box, then translated; a child paints under its parent's transform. Radius, borders and text size paint scaled by the
+  product of the scales (`paint_scale`). An untransformed tree paints exactly as before.
+- **Hit testing follows the painted box.** `hit`, `topmost`, `pointed_at`, `pressed_at`, the `node=` paths of `pointer` and
+  `click`, and the crop of a `screenshot node=` use the painted box, so a translated element is hit where it is drawn. The
+  scene JSON (`--json tree`) adds `"painted": {x, y, w, h}` to a node only when it differs from `bounds`, and shows
+  `translate` (`["8px", "0px"]`) and `scale` (`0.95`) in `computed` when they are not the default.
+- **Transition groups** are a bit set (ADR 0067): 1 colours (`transition_colors`), 2 opacity (`transition_opacity`), 4
+  shadow (reserved, the field comes with M5-06), 8 transform (`transition_transform`: `translate_x`, `translate_y`,
+  `scale`), 16 layout (every length field, sizes that are set included). `transition` is 7 (colours, opacity, shadow; not
+  the transform, as decided in #106), `transition_all` is 31, `transition_none` is 0. A list with several transition
+  utilities uses the last one ("later wins", as in Tailwind), so it is one group set at a time.
+- **Delay.** A run starts at the change time plus `delay_ms`. Until then the field shows the value it had and the run is
+  listed in `animations` with `progress` 0. An interrupt during the delay starts the new run, with its own delay, from the
+  value shown.
+- **Layout groups.** A transition of a length runs through the motion before the layout (ADR 0068), so a frame of
+  `transition_all` on a length changes the layout values and runs a full layout (`layout: full`).

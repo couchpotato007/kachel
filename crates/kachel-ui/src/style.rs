@@ -131,7 +131,19 @@ pub const UTILITIES: &[Spec] = &[
         named: &[("font_normal", 400.0), ("font_medium", 500.0), ("font_semibold", 600.0), ("font_bold", 700.0)],
     },
     Spec { variant: "Opacity", written: "opacity", payload: Payload::Int, named: &[] },
-    Spec { variant: "Transition", written: "transition", payload: Payload::Int, named: &[("transition_colors", 1.0)] },
+    Spec {
+        variant: "Transition",
+        written: "transition",
+        payload: Payload::Int,
+        named: &[
+            ("transition_colors", 1.0),
+            ("transition_opacity", 2.0),
+            ("transition", 7.0),
+            ("transition_transform", 8.0),
+            ("transition_all", 31.0),
+            ("transition_none", 0.0),
+        ],
+    },
     Spec {
         variant: "TransitionDuration",
         written: "duration",
@@ -152,6 +164,41 @@ pub const UTILITIES: &[Spec] = &[
         written: "ease",
         payload: Payload::Int,
         named: &[("ease_linear", 0.0), ("ease_in", 1.0), ("ease_out", 2.0), ("ease_in_out", 3.0)],
+    },
+    Spec { variant: "TranslateX", written: "translate_x", payload: Payload::Size, named: &[] },
+    Spec { variant: "TranslateY", written: "translate_y", payload: Payload::Size, named: &[] },
+    Spec {
+        variant: "Scale",
+        written: "scale",
+        payload: Payload::Int,
+        named: &[
+            ("scale_0", 0.0),
+            ("scale_50", 50.0),
+            ("scale_75", 75.0),
+            ("scale_90", 90.0),
+            ("scale_95", 95.0),
+            ("scale_100", 100.0),
+            ("scale_105", 105.0),
+            ("scale_110", 110.0),
+            ("scale_125", 125.0),
+            ("scale_150", 150.0),
+        ],
+    },
+    Spec {
+        variant: "TransitionDelay",
+        written: "delay",
+        payload: Payload::Duration,
+        named: &[
+            ("delay_0", 0.0),
+            ("delay_75", 75.0),
+            ("delay_100", 100.0),
+            ("delay_150", 150.0),
+            ("delay_200", 200.0),
+            ("delay_300", 300.0),
+            ("delay_500", 500.0),
+            ("delay_700", 700.0),
+            ("delay_1000", 1000.0),
+        ],
     },
     Spec { variant: "Hover", written: "hover", payload: Payload::Styles, named: &[] },
     Spec { variant: "Pressed", written: "pressed", payload: Payload::Styles, named: &[] },
@@ -288,10 +335,12 @@ pub struct Transition {
     pub groups: u32,
     pub duration_ms: i64,
     pub easing: Easing,
+    /// The delay before the transition starts, in milliseconds (`s.delay_100`); 0 when none is written.
+    pub delay_ms: i64,
 }
 
 /// The transition of an element that writes none: no group, 150ms, the default curve.
-const NO_TRANSITION: Transition = Transition { groups: 0, duration_ms: 150, easing: Easing::Default };
+const NO_TRANSITION: Transition = Transition { groups: 0, duration_ms: 150, easing: Easing::Default, delay_ms: 0 };
 
 /// The computed values of an element with no style: nothing is padded, margined or colored, and it is not sized. The
 /// flex factors are the defaults of taffy (no grow, shrink 1), which is what an element without a style gets.
@@ -317,6 +366,8 @@ pub const NONE: Computed = Computed {
     text_size: DEFAULT_TEXT_SIZE,
     font_weight: DEFAULT_FONT_WEIGHT,
     opacity: 1.0,
+    translate: [0.0; 2],
+    scale: 1.0,
     transition: NO_TRANSITION,
 };
 
@@ -358,13 +409,18 @@ pub struct Computed {
     pub font_weight: i64,
     /// The opacity of the element and everything it paints, from 0 to 1.
     pub opacity: f32,
+    /// The translate of the element as `[x, y]` in logical pixels, applied after the scale (`s.translate_x(2)`). Paint
+    /// only, and not inherited: the layout does not move, the painted box does (ADR 0033, the M5 amendment).
+    pub translate: [f32; 2],
+    /// The scale of the element, about its own centre: 1 is as laid out. Paint only, and not inherited.
+    pub scale: f32,
     /// The transition of the colours and their duration and easing (ADR 0067). Paint only, and not inherited.
     pub transition: Transition,
 }
 
 impl Computed {
     /// Whether `self` and `other` lay out the same (ADR 0064): every layout field is equal. The paint fields (`background`,
-    /// `color`, `border_color`, `radius`, `opacity`) do not change the layout, so two values that differ only in them give
+    /// `color`, `border_color`, `radius`, `opacity`, `translate`, `scale`) do not change the layout, so two values that differ only in them give
     /// the same boxes. The destructuring names every field, so a new field does not compile until it is classified here.
     pub fn layout_eq(&self, other: &Computed) -> bool {
         let Computed {
@@ -389,6 +445,8 @@ impl Computed {
             border_color: _,
             radius: _,
             opacity: _,
+            translate: _,
+            scale: _,
             transition: _,
         } = self;
         *padding == other.padding
@@ -495,6 +553,10 @@ const OPACITY: u64 = 1 << 29;
 const TRANSITION_GROUPS: u64 = 1 << 30;
 const TRANSITION_DURATION: u64 = 1 << 31;
 const TRANSITION_EASE: u64 = 1 << 32;
+const TRANSLATE_X: u64 = 1 << 33;
+const TRANSLATE_Y: u64 = 1 << 34;
+const SCALE: u64 = 1 << 35;
+const TRANSITION_DELAY: u64 = 1 << 36;
 
 /// The fields a utility writes, by its written name: `p` all sides, `px` left and right, `pt` the top, and likewise for
 /// the margin `m*`; `gap`, `bg` and `fg`; the alignments, grow and shrink; the sizes; the borders (`border` all sides,
@@ -529,6 +591,10 @@ fn writes(written: &str) -> u64 {
         "transition" => TRANSITION_GROUPS,
         "duration" => TRANSITION_DURATION,
         "ease" => TRANSITION_EASE,
+        "translate_x" => TRANSLATE_X,
+        "translate_y" => TRANSLATE_Y,
+        "scale" => SCALE,
+        "delay" => TRANSITION_DELAY,
         _ => {
             let (shift, sides) = match written.as_bytes().first() {
                 Some(b'p') => (0, &written[1..]),
@@ -553,7 +619,7 @@ fn writes(written: &str) -> u64 {
 /// The names of the animatable fields a utility writes, as `computed_json` names them with the sides suffixed (ADR 0068).
 /// A utility that writes none of them (a flex factor, an alignment, a transition setting) has none.
 pub(crate) fn field_names(written: &str) -> Vec<&'static str> {
-    const FIELDS: [(u64, &str); 25] = [
+    const FIELDS: [(u64, &str); 28] = [
         (SIDE_TOP, "padding_top"),
         (SIDE_RIGHT, "padding_right"),
         (SIDE_BOTTOM, "padding_bottom"),
@@ -579,6 +645,9 @@ pub(crate) fn field_names(written: &str) -> Vec<&'static str> {
         (RADIUS, "radius"),
         (TEXT_SIZE, "text_size"),
         (OPACITY, "opacity"),
+        (TRANSLATE_X, "translate_x"),
+        (TRANSLATE_Y, "translate_y"),
+        (SCALE, "scale"),
     ];
     let mask = writes(written);
     FIELDS.iter().filter(|(bit, _)| mask & bit != 0).map(|(_, name)| *name).collect()
@@ -760,6 +829,9 @@ fn apply(c: &mut Computed, a: &Applied) {
             other => unreachable!("`{other}` is not a constant utility"),
         },
         Value::Int(n) => {
+            if mask & TRANSITION_DELAY != 0 {
+                c.transition.delay_ms = n;
+            }
             if mask & OPACITY != 0 {
                 c.opacity = (n as f32 / 100.0).clamp(0.0, 1.0);
             }
@@ -775,9 +847,18 @@ fn apply(c: &mut Computed, a: &Applied) {
             if mask & TRANSITION_EASE != 0 {
                 c.transition.easing = Easing::from_int(n);
             }
+            if mask & SCALE != 0 {
+                c.scale = (n as f32 / 100.0).max(0.0);
+            }
         }
         Value::Steps(_) | Value::Pixels(_) => {
             let amount = a.amount();
+            if mask & TRANSLATE_X != 0 {
+                c.translate[0] = amount;
+            }
+            if mask & TRANSLATE_Y != 0 {
+                c.translate[1] = amount;
+            }
             if mask & GAP != 0 {
                 c.gap = amount;
             }
@@ -906,6 +987,8 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         text_size: DEFAULT_TEXT_SIZE,
         font_weight: DEFAULT_FONT_WEIGHT,
         opacity: 1.0,
+        translate: [0.0; 2],
+        scale: 1.0,
         transition: NO_TRANSITION,
     })
 }
@@ -1075,6 +1158,33 @@ mod tests {
         assert_eq!(child.computed.color, [9, 9, 9, 9]);
     }
 
+    /// The translate, scale and delay utilities fold into the computed values and the transition; a negative step is a
+    /// direction (`translate_x(-1)` moves left), a negative scale is 0 and a negative delay is 0ms (`delay_0`). The
+    /// transition groups are named as written (`transition_transform` for 8).
+    #[test]
+    fn translate_scale_and_delay_fold_into_the_computed_values() {
+        let f = fold0(
+            EMPTY,
+            &[
+                app("translate_x", steps(-1)),
+                app("translate_y", Value::Pixels(7.0)),
+                app("scale", Value::Int(95)),
+                app("delay", Value::Int(100)),
+            ],
+        );
+        assert_eq!(f.computed.translate, [-4.0, 7.0]);
+        assert!((f.computed.scale - 0.95).abs() < 1e-6);
+        assert_eq!(f.computed.transition.delay_ms, 100);
+        assert_eq!(f.entries[0].written, "translate_x(-1)");
+        assert_eq!(f.entries[1].written, "translate_y_px(7px)");
+        assert_eq!(f.entries[2].written, "scale_95");
+        assert_eq!(f.entries[3].written, "delay_100");
+        assert_eq!(fold0(EMPTY, &[app("scale", Value::Int(-3))]).computed.scale, 0.0);
+        assert_eq!(fold0(EMPTY, &[app("delay", Value::Int(0))]).entries[0].written, "delay_0");
+        assert_eq!(fold0(EMPTY, &[app("transition", Value::Int(8))]).entries[0].written, "transition_transform");
+        assert_eq!(fold0(EMPTY, &[app("transition", Value::Int(31))]).entries[0].written, "transition_all");
+    }
+
     /// `transition_colors`, `duration_200` and `ease_out` fold into one transition; the scene names them as written. An
     /// element with none has no transition: no group, 150ms and the default curve.
     #[test]
@@ -1083,7 +1193,7 @@ mod tests {
             EMPTY,
             &[app("transition", Value::Int(1)), app("duration", Value::Int(200)), app("ease", Value::Int(2))],
         );
-        assert_eq!(f.computed.transition, Transition { groups: 1, duration_ms: 200, easing: Easing::Out });
+        assert_eq!(f.computed.transition, Transition { groups: 1, duration_ms: 200, easing: Easing::Out, delay_ms: 0 });
         assert_eq!(f.entries[0].written, "transition_colors");
         assert_eq!(f.entries[1].written, "duration_200");
         assert_eq!(f.entries[2].written, "ease_out");
@@ -1290,11 +1400,11 @@ mod tests {
     }
 
     /// Every computed field, with a change of it from `NONE` (the field alone differs), and whether it is a layout field
-    /// (ADR 0064). The table lists the 21 fields of `Computed`; `layout_eq` names each one, so a new field is classified there.
+    /// (ADR 0064). The table lists the 23 fields of `Computed`; `layout_eq` names each one, so a new field is classified there.
     #[test]
     fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
         type Change = fn(&mut Computed);
-        let table: [(&str, Change, bool); 21] = [
+        let table: [(&str, Change, bool); 23] = [
             ("padding", |c| c.padding[2] = 3.0, true),
             ("margin", |c| c.margin[1] = 3.0, true),
             ("gap", |c| c.gap = 3.0, true),
@@ -1316,6 +1426,8 @@ mod tests {
             ("text_size", |c| c.text_size = 20.0, true),
             ("font_weight", |c| c.font_weight = 700, true),
             ("opacity", |c| c.opacity = 0.5, false),
+            ("translate", |c| c.translate = [3.0, 0.0], false),
+            ("scale", |c| c.scale = 0.5, false),
         ];
         for (name, change, is_layout) in table {
             let mut changed = NONE;

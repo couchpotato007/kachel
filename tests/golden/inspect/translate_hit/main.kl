@@ -1,0 +1,22 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- Two buttons on a bar. The second is moved 60px right by a translate: it is hit and hovered where it is drawn, not where its
+-- layout box is (ADR 0033, #111). Its handler counts the clicks in the state of the bar.
+component Bar({output})
+  state presses = 0
+  Row { style = [s.p(1)],
+    Button { text = "plain", style = [s.p(2), s.w_px(100px), s.bg(s.slate_700)] },
+    Button {
+      text = "moved {presses}",
+      on_click = fn()
+        presses = presses + 1
+      end,
+      style = [s.p(2), s.w_px(100px), s.bg(s.slate_700), s.hover([s.bg(s.slate_500)]), s.translate_x_px(60px)],
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

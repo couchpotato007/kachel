@@ -15,7 +15,7 @@ use crate::{Node, Owned};
 pub const FRAME_MS: i64 = 16;
 
 /// An animated field of a node (ADR 0068): a colour, the opacity, or a length in logical pixels. The names are those of
-/// `computed_json`, with the sides suffixed. Transitions run on the colours; the springs and tweens of the drivers run on
+/// `computed_json`, with the sides suffixed. Transitions run on the groups of `group_of`; the springs and tweens of the drivers run on
 /// any field (`Field::get` and `Field::set` read and write the field of the computed values).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {
@@ -44,11 +44,14 @@ pub enum Field {
     BorderLeft,
     Radius,
     TextSize,
+    TranslateX,
+    TranslateY,
+    Scale,
 }
 
 impl Field {
     /// Every field, the colours first (the order of the animations of a node).
-    pub const ALL: [Field; 25] = [
+    pub const ALL: [Field; 28] = [
         Field::Background,
         Field::Color,
         Field::BorderColor,
@@ -74,6 +77,9 @@ impl Field {
         Field::BorderLeft,
         Field::Radius,
         Field::TextSize,
+        Field::TranslateX,
+        Field::TranslateY,
+        Field::Scale,
     ];
 
     /// The name of the field in the scene.
@@ -104,6 +110,9 @@ impl Field {
             Field::BorderLeft => "border_left",
             Field::Radius => "radius",
             Field::TextSize => "text_size",
+            Field::TranslateX => "translate_x",
+            Field::TranslateY => "translate_y",
+            Field::Scale => "scale",
         }
     }
 
@@ -141,6 +150,9 @@ impl Field {
             Field::BorderLeft => Value::Length(c.border[3]),
             Field::Radius => Value::Length(c.radius),
             Field::TextSize => Value::Length(c.text_size),
+            Field::TranslateX => Value::Length(c.translate[0]),
+            Field::TranslateY => Value::Length(c.translate[1]),
+            Field::Scale => Value::Length(c.scale),
         })
     }
 
@@ -172,6 +184,9 @@ impl Field {
             (Field::BorderLeft, Value::Length(x)) => c.border[3] = x,
             (Field::Radius, Value::Length(x)) => c.radius = x,
             (Field::TextSize, Value::Length(x)) => c.text_size = x,
+            (Field::TranslateX, Value::Length(x)) => c.translate[0] = x,
+            (Field::TranslateY, Value::Length(x)) => c.translate[1] = x,
+            (Field::Scale, Value::Length(x)) => c.scale = x,
             _ => unreachable!("`{}` is set with a value of its own kind", self.name()),
         }
     }
@@ -185,11 +200,12 @@ pub enum Value {
 }
 
 impl Value {
-    /// The value as the scene shows it: `#rrggbbaa` for a colour, `12.5px` for a length, `0.5` for the opacity.
+    /// The value as the scene shows it: `#rrggbbaa` for a colour, `12.5px` for a length, `0.5` for the opacity and `1` for
+    /// the scale (plain numbers).
     pub fn text(self, field: Field) -> String {
         match self {
             Value::Color(color) => crate::style::hex(color),
-            Value::Length(x) if field == Field::Opacity => x.to_string(),
+            Value::Length(x) if matches!(field, Field::Opacity | Field::Scale) => x.to_string(),
             Value::Length(x) => format!("{x}px"),
         }
     }
@@ -207,8 +223,23 @@ pub struct Animation {
     pub kind: &'static str,
 }
 
-/// The group of colours in the bit set of a transition (`transition_colors`).
+/// The groups in the bit set of a transition (ADR 0067, the M5 amendment of #111): the colours (`transition_colors`),
+/// the opacity, the transform (translate and scale) and the layout (every length).
 const GROUP_COLORS: u32 = 1;
+const GROUP_OPACITY: u32 = 2;
+const GROUP_TRANSFORM: u32 = 8;
+const GROUP_LAYOUT: u32 = 16;
+
+/// The group a field belongs to, for a transition (`transition_all` covers every group). A field with no group does not
+/// transition.
+fn group_of(field: Field) -> u32 {
+    match field {
+        Field::Background | Field::Color | Field::BorderColor => GROUP_COLORS,
+        Field::Opacity => GROUP_OPACITY,
+        Field::TranslateX | Field::TranslateY | Field::Scale => GROUP_TRANSFORM,
+        _ => GROUP_LAYOUT,
+    }
+}
 
 fn srgb_to_linear(c: u8) -> f64 {
     let c = f64::from(c) / 255.0;
@@ -709,10 +740,11 @@ fn start(previous: &Prop, target: Value, t: Transition, drive: Option<Driver>, n
             if matches!(previous.run, Some(Run::Spring(_)) | Some(Run::Tween(_))) {
                 return None;
             }
-            (field.is_color() && t.groups & GROUP_COLORS != 0 && t.duration_ms > 0).then_some(Run::Transition(Tween {
+            // The delay holds the value the field shows (the tween has not started) until `start_ms`.
+            (t.groups & group_of(field) != 0 && t.duration_ms > 0).then_some(Run::Transition(Tween {
                 from,
                 to: target,
-                start_ms: now,
+                start_ms: now + t.delay_ms,
                 duration_ms: t.duration_ms,
                 easing: t.easing,
             }))
@@ -799,7 +831,7 @@ mod tests {
     const RED: [u8; 4] = [0xff, 0, 0, 0xff];
     const BLUE: [u8; 4] = [0, 0, 0xff, 0xff];
     const GREEN: [u8; 4] = [0, 0xff, 0, 0xff];
-    const LINEAR_200: Transition = Transition { groups: 1, duration_ms: 200, easing: Easing::Linear };
+    const LINEAR_200: Transition = Transition { groups: 1, duration_ms: 200, easing: Easing::Linear, delay_ms: 0 };
 
     /// A box whose background is `background` and whose transition is `transition`, with no children.
     fn node(background: [u8; 4], transition: Transition) -> Node {
@@ -812,6 +844,8 @@ mod tests {
             deps: Vec::new(),
             children: Vec::new(),
             bounds: Bounds::default(),
+            painted: Bounds::default(),
+            paint_scale: 1.0,
             hovered: false,
             pressed: false,
             folded: Some(folded),
@@ -902,6 +936,82 @@ mod tests {
         assert_eq!(background(&n), mix(shown, GREEN, 0.5), "half of the full 200ms later");
     }
 
+    /// A box with the computed values `c` (its background and transition are read from them).
+    fn with_computed(c: Computed) -> Node {
+        let mut n = node(c.background, c.transition);
+        n.folded.as_mut().expect("a built-in node").computed = c;
+        n
+    }
+
+    /// `delay_ms` holds the value the field shows until the delay has passed, then the transition runs (#111). The run is
+    /// listed from the change with progress 0.
+    #[test]
+    fn a_delay_holds_the_from_value_then_runs() {
+        let t = Transition { groups: 1, duration_ms: 200, easing: Easing::Linear, delay_ms: 100 };
+        let mut motion = Motion::default();
+        motion.step(&mut node(RED, t), 0);
+        motion.step(&mut node(BLUE, t), 0);
+        let mut n = node(BLUE, t);
+        assert!(motion.step(&mut n, 50));
+        assert_eq!(background(&n), RED, "the from value during the delay");
+        assert_eq!(n.animations[0].progress, 0.0);
+        let mut n = node(BLUE, t);
+        assert!(motion.step(&mut n, 200));
+        assert_eq!(background(&n), mix(RED, BLUE, 0.5), "100ms into a run of 200ms");
+        let mut n = node(BLUE, t);
+        assert!(!motion.step(&mut n, 300), "the run ends at delay + duration");
+        assert_eq!(background(&n), BLUE);
+    }
+
+    /// The transform group (8) interpolates the translate and the scale (#111).
+    #[test]
+    fn the_transform_group_interpolates_translate() {
+        let t = Transition { groups: 8, duration_ms: 200, easing: Easing::Linear, delay_ms: 0 };
+        let mut c = style::NONE;
+        c.transition = t;
+        let mut motion = Motion::default();
+        motion.step(&mut with_computed(c), 0);
+        c.translate = [8.0, 0.0];
+        c.scale = 0.5;
+        let mut n = with_computed(c);
+        assert!(motion.step(&mut n, 0));
+        let mut n = with_computed(c);
+        assert!(motion.step(&mut n, 100));
+        let shown = n.folded.as_ref().expect("a built-in node").computed;
+        assert!((shown.translate[0] - 4.0).abs() < 1e-6, "halfway: {:?}", shown.translate);
+        assert!((shown.scale - 0.75).abs() < 1e-6, "halfway: {}", shown.scale);
+    }
+
+    /// The layout group (16) animates the lengths: the padding interpolates, and the run is listed as a transition (#111).
+    #[test]
+    fn the_layout_group_animates_padding() {
+        let t = Transition { groups: 16, duration_ms: 200, easing: Easing::Linear, delay_ms: 0 };
+        let mut c = style::NONE;
+        c.transition = t;
+        let mut motion = Motion::default();
+        motion.step(&mut with_computed(c), 0);
+        c.padding = [8.0; 4];
+        let mut n = with_computed(c);
+        assert!(motion.step(&mut n, 0));
+        assert_eq!(n.animations[0].property, "padding_top");
+        let mut n = with_computed(c);
+        assert!(motion.step(&mut n, 100));
+        let shown = n.folded.as_ref().expect("a built-in node").computed;
+        assert!((shown.padding[0] - 4.0).abs() < 1e-6, "halfway: {:?}", shown.padding);
+    }
+
+    /// `transition_none` (0) jumps: no run starts, and the new value is shown at once (#111).
+    #[test]
+    fn transition_none_jumps() {
+        let t = Transition { groups: 0, duration_ms: 150, easing: Easing::Default, delay_ms: 0 };
+        let mut motion = Motion::default();
+        motion.step(&mut node(RED, t), 0);
+        let mut n = node(BLUE, t);
+        assert!(!motion.step(&mut n, 0));
+        assert_eq!(background(&n), BLUE);
+        assert!(n.animations.is_empty());
+    }
+
     /// Every field reads back what it writes, and it is the field of its own name (`computed_json`'s names).
     #[test]
     fn every_field_reads_back_what_it_writes() {
@@ -918,7 +1028,7 @@ mod tests {
             field.set(&mut c, value);
             assert_eq!(field.get(&c), Some(value), "{}", field.name());
         }
-        assert_eq!(Field::ALL.len(), 25);
+        assert_eq!(Field::ALL.len(), 28);
         let names: std::collections::HashSet<&str> = Field::ALL.iter().map(|f| f.name()).collect();
         assert_eq!(names.len(), Field::ALL.len(), "the names are unique");
     }
@@ -1016,7 +1126,7 @@ mod spring_tests {
     use super::*;
 
     const SPRING: Driver = Driver::Spring { duration_ms: 500, bounce: 0.3 };
-    const NO_TRANSITION: Transition = Transition { groups: 0, duration_ms: 0, easing: Easing::Default };
+    const NO_TRANSITION: Transition = Transition { groups: 0, duration_ms: 0, easing: Easing::Default, delay_ms: 0 };
 
     /// One frame of `field` at `now`: the state `before` moves towards `target` under `drive`.
     fn frame(before: Prop, target: Value, drive: Driver, field: Field, now: i64) -> Prop {

@@ -83,6 +83,11 @@ pub struct Node {
     pub deps: Vec<(Rc<str>, Vec<String>)>,
     pub children: Vec<Node>,
     pub bounds: Bounds,
+    /// The box the node paints and hit-tests in: `bounds` under the transforms of the node and its ancestors (#111). Set
+    /// by `layout` (`set_painted`); equal to `bounds` for an untransformed node.
+    pub(crate) painted: Bounds,
+    /// The product of the scales of the node and its ancestors: the factor of its radius, borders and text size on paint.
+    pub(crate) paint_scale: f32,
     /// The pointer is over the node or a node below it (SPEC 11.4), set by the surface before `layout`.
     pub(crate) hovered: bool,
     /// The node is pressed by the pointer (SPEC 11.4), set by the surface before `layout`.
@@ -188,6 +193,7 @@ pub fn layout(
     if let Some(previous) = previous {
         if same_layout(root, previous) {
             copy_bounds(root, previous);
+            set_painted(root, (1.0, 0.0, 0.0));
             return LayoutPass::Reused;
         }
     }
@@ -209,7 +215,33 @@ pub fn layout(
     )
     .expect("taffy layout");
     place(root, &tree, top, (0.0, 0.0));
+    set_painted(root, (1.0, 0.0, 0.0));
     LayoutPass::Full
+}
+
+/// Sets the painted box and the paint scale of every node, top-down (#111, paint-only transforms). A node scales about the
+/// centre of its layout box and then translates; its children paint under its transform. `parent` is the scale and the
+/// offset of the parent's transform, `p' = scale * p + offset`, so a child's offset is `parent.scale * local + parent.offset`.
+/// An untransformed node (scale 1, no translate) has its layout box exactly.
+fn set_painted(node: &mut Node, parent: (f32, f32, f32)) {
+    let (parent_scale, parent_x, parent_y) = parent;
+    let (scale, tx, ty) = match &node.folded {
+        Some(folded) => (folded.computed.scale, folded.computed.translate[0], folded.computed.translate[1]),
+        None => (1.0, 0.0, 0.0),
+    };
+    let b = node.bounds;
+    let (cx, cy) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+    let local_x = cx * (1.0 - scale) + tx;
+    let local_y = cy * (1.0 - scale) + ty;
+    let scale_here = parent_scale * scale;
+    let x = parent_scale * local_x + parent_x;
+    let y = parent_scale * local_y + parent_y;
+    node.painted =
+        Bounds { x: scale_here * b.x + x, y: scale_here * b.y + y, w: scale_here * b.w, h: scale_here * b.h };
+    node.paint_scale = scale_here;
+    for child in &mut node.children {
+        set_painted(child, (scale_here, x, y));
+    }
 }
 
 /// Whether `node` lays out as `old` does (ADR 0064): the same kind per node, the same text of a `Text` and a `Button`, the
@@ -459,20 +491,21 @@ pub fn paint(node: &Node, painter: &mut Painter) {
 fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
     let c = computed(node);
     let opacity = opacity * c.opacity;
-    let b = node.bounds;
+    let b = node.painted;
+    let s = node.paint_scale;
     match &node.kind {
         Kind::Text { text, .. } => {
             paint_box(node, painter, &c, opacity);
-            painter.text(text, b.x, b.y, c.text_size, c.font_weight, scaled(c.color, opacity));
+            painter.text(text, b.x, b.y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
         }
         Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity),
         Kind::Button { text, .. } => {
             paint_box(node, painter, &c, opacity);
-            centred_text(painter, b, text, c.text_size, c.font_weight, scaled(c.color, opacity));
+            centred_text(painter, b, text, c.text_size * s, c.font_weight, scaled(c.color, opacity));
         }
         Kind::Error { component, code, .. } => {
             painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
-            centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE, 400, scaled(WHITE, opacity));
+            centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE * s, 400, scaled(WHITE, opacity));
         }
         Kind::Component { .. } => {}
     }
@@ -484,9 +517,9 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
 /// Fills the bounds of `node` with its computed background, with its corners, and draws its border over it. A transparent
 /// background is not filled.
 fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
-    let b = node.bounds;
+    let b = node.painted;
     if c.background[3] > 0 {
-        painter.rect(b.x, b.y, b.w, b.h, c.radius, scaled(c.background, opacity));
+        painter.rect(b.x, b.y, b.w, b.h, c.radius * node.paint_scale, scaled(c.background, opacity));
     }
     draw_border(node, painter, c, opacity);
 }
@@ -494,9 +527,11 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
 /// Draws the border of `node` where a width is set: the color is the text color unless `border_color` sets one.
 fn draw_border(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
     if c.border.iter().any(|width| *width > 0.0) {
-        let b = node.bounds;
+        let b = node.painted;
+        let s = node.paint_scale;
         let color = c.border_color.unwrap_or(c.color);
-        painter.border([b.x, b.y, b.w, b.h], c.radius, c.border, scaled(color, opacity));
+        let widths = c.border.map(|width| width * s);
+        painter.border([b.x, b.y, b.w, b.h], c.radius * s, widths, scaled(color, opacity));
     }
 }
 
@@ -563,6 +598,10 @@ fn node_json(node: &Node) -> Json {
         "hovered": node.hovered,
         "pressed": node.pressed,
     });
+    if node.painted != bounds {
+        let painted = node.painted;
+        out["painted"] = json!({"x": painted.x, "y": painted.y, "w": painted.w, "h": painted.h});
+    }
     if let Kind::Component { scope } = &node.kind {
         let object = out.as_object_mut().expect("the node is an object");
         object.insert("path".into(), json!(scope.path));
@@ -625,6 +664,12 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     out.insert("text_size".into(), json!(c.text_size));
     out.insert("font_weight".into(), json!(c.font_weight));
     out.insert("opacity".into(), json!(c.opacity));
+    if c.translate != [0.0; 2] {
+        out.insert("translate".into(), json!([format!("{}px", c.translate[0]), format!("{}px", c.translate[1])]));
+    }
+    if c.scale != 1.0 {
+        out.insert("scale".into(), json!(c.scale));
+    }
     if c.transition.groups != 0 {
         let groups: Vec<&str> = [(1, "colors"), (2, "opacity"), (4, "shadow"), (8, "transform"), (16, "layout")]
             .into_iter()
@@ -632,7 +677,10 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
             .map(|(_, name)| name)
             .collect();
         let duration = format!("{}ms", c.transition.duration_ms);
-        let transition = json!({"groups": groups, "duration": duration, "easing": c.transition.easing.name()});
+        let mut transition = json!({"groups": groups, "duration": duration, "easing": c.transition.easing.name()});
+        if c.transition.delay_ms != 0 {
+            transition["delay"] = json!(format!("{}ms", c.transition.delay_ms));
+        }
         out.insert("transition".into(), transition);
     }
     out.insert("inherited".into(), json!(inherited));
@@ -836,6 +884,52 @@ mod tests {
     use super::*;
     use kachel_sema::elements::element_props;
     use kachel_sema::ElementRef;
+
+    /// A box with the layout bounds `b` and the computed values `c`, and no children.
+    fn boxed(b: Bounds, c: Computed) -> Node {
+        let folded = style::Folded {
+            entries: Vec::new(),
+            computed: c,
+            inherited: Vec::new(),
+            inherit: style::Inherit::default(),
+        };
+        Node {
+            kind: Kind::Box,
+            props: Vec::new(),
+            deps: Vec::new(),
+            children: Vec::new(),
+            bounds: b,
+            painted: Bounds::default(),
+            paint_scale: 1.0,
+            hovered: false,
+            pressed: false,
+            folded: Some(folded),
+            animations: Vec::new(),
+        }
+    }
+
+    /// A node scales about the centre of its layout box, then translates; its children paint under its transform (#111).
+    /// A box of 100 x 40 scaled 50% has its centre at (50, 20) and is 50 x 20 there, and a translate of 8px moves it to x 33.
+    /// A child at (10, 10, 20, 10) paints at (38, 15), 10 x 5. An untransformed node paints its layout box exactly.
+    #[test]
+    fn painted_box_scales_about_the_centre_then_translates() {
+        let mut c = style::NONE;
+        c.scale = 0.5;
+        c.translate = [8.0, 0.0];
+        let mut root = boxed(Bounds { x: 0.0, y: 0.0, w: 100.0, h: 40.0 }, c);
+        root.children.push(boxed(Bounds { x: 10.0, y: 10.0, w: 20.0, h: 10.0 }, style::NONE));
+        set_painted(&mut root, (1.0, 0.0, 0.0));
+        let p = root.painted;
+        assert_eq!((p.x, p.y, p.w, p.h), (33.0, 10.0, 50.0, 20.0));
+        assert_eq!(root.paint_scale, 0.5);
+        let q = root.children[0].painted;
+        assert_eq!((q.x, q.y, q.w, q.h), (38.0, 15.0, 10.0, 5.0));
+        assert_eq!(root.children[0].paint_scale, 0.5);
+        let mut plain = boxed(Bounds { x: 3.0, y: 4.0, w: 5.0, h: 6.0 }, style::NONE);
+        set_painted(&mut plain, (1.0, 0.0, 0.0));
+        assert_eq!(plain.painted, plain.bounds, "an untransformed node paints its layout box");
+        assert_eq!(plain.paint_scale, 1.0);
+    }
 
     #[test]
     fn builtin_labels_are_element_props() {

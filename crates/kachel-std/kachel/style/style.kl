@@ -64,6 +64,10 @@ pub enum Style
   Transition(int)
   TransitionDuration(Duration)
   Ease(int)
+  TranslateX(Size)
+  TranslateY(Size)
+  Scale(int)
+  TransitionDelay(Duration)
   Hover([Style])
   Pressed([Style])
 end
@@ -492,12 +496,28 @@ pub fn opacity(n: int): Style
   Opacity(percent(n))
 end
 
--- The transition groups are a bit set (ADR 0067): bit 1 is the colours (`transition_colors`). The bits 2 (opacity), 4
--- (shadow), 8 (transform) and 16 (layout) are reserved for later groups.
+-- The transition groups are a bit set (ADR 0067, ADR 0033 amendment of #111): bit 1 is the colours, 2 the opacity, 4
+-- the shadow (M5-06), 8 the transform (translate and scale), 16 the layout (every length). Later wins, as in Tailwind.
 
 --- Animates the background, text and border colours when they change: 150ms and the default curve (Tailwind v4's
 --- `cubic-bezier(0.4, 0, 0.2, 1)`) unless `duration_*` or `ease_*` is written too.
 pub let transition_colors: Style = Transition(1)
+
+--- Animates the opacity when it changes (the groups of the transition are its bits; see `transition_colors`).
+pub let transition_opacity: Style = Transition(2)
+
+--- Animates the colours, the opacity and the shadow (the transition of a hover that changes the look, Tailwind's default).
+pub let transition: Style = Transition(7)
+
+--- Animates the translate and the scale when they change: paint only, so the layout is reused.
+pub let transition_transform: Style = Transition(8)
+
+--- Animates every value that changes: the colours, the opacity, the transform and the lengths of the layout (sizes,
+--- spacing, borders, radius, text size). A frame of it runs a full layout (ADR 0064), so use it for what needs one.
+pub let transition_all: Style = Transition(31)
+
+--- No transition: a change jumps to its new value.
+pub let transition_none: Style = Transition(0)
 
 --- The duration of the transition, in milliseconds: `s.duration(200ms)`. A negative duration is taken as 0ms.
 pub fn duration(d: Duration): Style
@@ -539,6 +559,99 @@ pub let ease_out: Style = Ease(2)
 
 --- A transition that starts and ends slowly.
 pub let ease_in_out: Style = Ease(3)
+
+--- The delay before a transition starts, in milliseconds: `s.delay(100ms)`. A negative delay is taken as 0ms.
+pub fn delay(d: Duration): Style
+  TransitionDelay(d)
+end
+
+--- No delay: the transition starts at once (the default).
+pub let delay_0: Style = TransitionDelay(0ms)
+
+--- A delay of 75ms.
+pub let delay_75: Style = TransitionDelay(75ms)
+
+--- A delay of 100ms.
+pub let delay_100: Style = TransitionDelay(100ms)
+
+--- A delay of 150ms.
+pub let delay_150: Style = TransitionDelay(150ms)
+
+--- A delay of 200ms.
+pub let delay_200: Style = TransitionDelay(200ms)
+
+--- A delay of 300ms.
+pub let delay_300: Style = TransitionDelay(300ms)
+
+--- A delay of 500ms.
+pub let delay_500: Style = TransitionDelay(500ms)
+
+--- A delay of 700ms.
+pub let delay_700: Style = TransitionDelay(700ms)
+
+--- A delay of 1000ms.
+pub let delay_1000: Style = TransitionDelay(1000ms)
+
+--- The translate of the element along x, in steps of the 4px scale: `s.translate_x(2)` moves it 8px right. A negative step
+--- moves it left (a direction, so no E0514). Paint only: the layout does not move, and hit testing follows the painted box.
+pub fn translate_x(n: int): Style
+  TranslateX(Steps(n))
+end
+
+--- The translate of the element along x, as a free length: `s.translate_x_px(8px)`.
+pub fn translate_x_px(l: Length): Style
+  TranslateX(Pixels(l))
+end
+
+--- The translate of the element along y, in steps of the 4px scale: `s.translate_y(-1)` moves it 4px up. Paint only.
+pub fn translate_y(n: int): Style
+  TranslateY(Steps(n))
+end
+
+--- The translate of the element along y, as a free length: `s.translate_y_px(-2px)`. Paint only.
+pub fn translate_y_px(l: Length): Style
+  TranslateY(Pixels(l))
+end
+
+--- The scale of the element in percent, about its centre: `s.scale(95)` is 95%. A negative percent is taken as 0.
+--- Paint only, like the translate.
+pub fn scale(percent: int): Style
+  if percent < 0 then
+    Scale(0)
+  else
+    Scale(percent)
+  end
+end
+
+--- The scale 0%: the element is not painted.
+pub let scale_0: Style = Scale(0)
+
+--- The scale 50%.
+pub let scale_50: Style = Scale(50)
+
+--- The scale 75%.
+pub let scale_75: Style = Scale(75)
+
+--- The scale 90%.
+pub let scale_90: Style = Scale(90)
+
+--- The scale 95%.
+pub let scale_95: Style = Scale(95)
+
+--- The scale 100%: the element as laid out (the default).
+pub let scale_100: Style = Scale(100)
+
+--- The scale 105%.
+pub let scale_105: Style = Scale(105)
+
+--- The scale 110%.
+pub let scale_110: Style = Scale(110)
+
+--- The scale 125%.
+pub let scale_125: Style = Scale(125)
+
+--- The scale 150%.
+pub let scale_150: Style = Scale(150)
 
 --- The utilities of `styles` while the pointer is over the element (ADR 0033, point 5): `s.hover([s.bg(s.slate_500)])`.
 --- They are folded in place, later still wins; nothing is written while the element is not hovered. Program code cannot

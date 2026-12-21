@@ -1,0 +1,13 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A button that fades to its hover colour: a 200 ms colour transition that waits 100 ms first (`delay_100`, ADR 0067, #111).
+component Bar({output})
+  Row { style = [s.p(1)],
+    Button { text = "delay", style = [s.p(2), s.transition_colors, s.duration_200, s.delay_100, s.bg(s.slate_700), s.hover([s.bg(s.sky_500)])] },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
