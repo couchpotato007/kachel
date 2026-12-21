@@ -70,6 +70,8 @@ pub enum Style
   TransitionDelay(Duration)
   Hover([Style])
   Pressed([Style])
+  Starting([Style])
+  Exiting([Style])
 end
 
 -- The step of the scale, checked by the native (E0514 for a negative step).
@@ -663,6 +665,20 @@ end
 --- The utilities of `styles` while the element is pressed: from a press on it until the release or the pointer leaves.
 pub fn pressed(styles: [Style]): Style
   Pressed(styles)
+end
+
+--- The values an element glides FROM when it appears, e.g. `s.starting([s.opacity(0), s.translate_y(-2)])` (#112, ADR 0069).
+--- They are the values of the element's transition: the group, duration, easing and delay of `transition_*` cover them.
+--- A value the transition does not cover jumps to its normal value. Nothing is written in a normal frame.
+pub fn starting(styles: [Style]): Style
+  Starting(styles)
+end
+
+--- The values an element glides TO while it leaves (#112, ADR 0069), with the transition of the element. The element stays
+--- in the layout until the glide is done, takes no pointer input meanwhile, and is then removed. Nothing is written in a
+--- normal frame.
+pub fn exiting(styles: [Style]): Style
+  Exiting(styles)
 end
 
 -- The palette: Tailwind CSS v3.4.17 colors (hex values from its `colors.js`). Generated, see the M4-04 notes.
