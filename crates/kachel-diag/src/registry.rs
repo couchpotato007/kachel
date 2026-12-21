@@ -2478,6 +2478,55 @@ Corrected: on a backend that cannot show popups, use the headless backend, or ke
 ",
     },
     CodeInfo {
+        code: "W0015",
+        title: "duplicate element id",
+        explain: "\
+W0015: duplicate element id `ID`
+
+The `id` prop (#121) names an element for the inspector: `find id=ID` and an agent's `click` address the node by it, so
+an id must be unique in its surface. A built-in element with the same literal id as another one in its component body is
+reported by `check`, with both places. At runtime a surface whose tree has two nodes with one id is reported once per run
+on stderr, and `tree` shows it in the surface's `warnings` (the code, the id and the paths of the nodes). The run goes on,
+and the exit code does not change. An element that is leaving (its exit runs, `exiting`) and its subtree do not count, so an
+id can pass from one element to the next. The ids of a `for` that depend on the item are unique: `ws-{idx}` is one id per item.
+
+Wrong: two buttons with the same id.
+
+    Button { text = \"ok\", id = \"ok\" }
+    Button { text = \"cancel\", id = \"ok\" }
+
+Corrected: give each one its own id.
+
+    Button { text = \"ok\", id = \"ok\" }
+    Button { text = \"cancel\", id = \"cancel\" }
+",
+    },
+    CodeInfo {
+        code: "E0034",
+        title: "the tree changed since the revision",
+        explain: "\
+E0034: the tree changed since revision N
+
+`tree` and `find` report a `revision` (#121): it changes when the structure of the tree changes (an element appears or
+leaves, a `for` is reordered, a surface opens or closes, a reload installs new code), so that a node path may name another
+node. Text, style, prop values and sizes do not change it: a clock that ticks keeps it. An action that names the revision
+it was decided on (`click`, `pointer` or `key` with
+`revision=N`) is refused when the revision is not the current one: the action is not performed, and the error's data
+carries the current `revision`. Without `revision` the action runs as before.
+
+Call `tree` or `find` again, look at the node you want, and retry the action with the new revision.
+
+Wrong: a click on a node read before an element was added or removed, with the old revision.
+
+    inspect click surface=bar-DP-1 node=0/0/2 revision=3
+
+Corrected: read the tree again and use its revision.
+
+    inspect --json find id=ok
+    inspect click surface=bar-DP-1 node=0/0/2 revision=4
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\

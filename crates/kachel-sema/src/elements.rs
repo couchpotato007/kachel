@@ -45,18 +45,20 @@ pub struct PropSpec {
     pub fill: PropFill,
 }
 
-/// The props of `Text`, in declaration order.
-static TEXT_PROPS: [PropSpec; 6] = [
+/// The props of `Text`, in declaration order. Every built-in element takes `id` last: an optional string that names the node for
+/// the inspector (#121); it changes neither layout nor paint.
+static TEXT_PROPS: [PropSpec; 7] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
 /// The props of `Button`, in declaration order.
-static BUTTON_PROPS: [PropSpec; 8] = [
+static BUTTON_PROPS: [PropSpec; 9] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "active", ty: PropTy::Bool, fill: PropFill::Bool(false) },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
@@ -65,19 +67,21 @@ static BUTTON_PROPS: [PropSpec; 8] = [
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
 /// The props of `Row`, `Column` and `Box`, in declaration order.
-static CONTAINER_PROPS: [PropSpec; 5] = [
+static CONTAINER_PROPS: [PropSpec; 6] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
 /// The props of `Popup`, in declaration order (#118). Its children are its content, not a prop.
-static POPUP_PROPS: [PropSpec; 9] = [
+static POPUP_PROPS: [PropSpec; 10] = [
     PropSpec { name: "placement", ty: PropTy::Enum("Placement"), fill: PropFill::Variant("Below") },
     PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Variant("Center") },
     PropSpec { name: "offset", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
@@ -87,11 +91,12 @@ static POPUP_PROPS: [PropSpec; 9] = [
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
 /// The props of `Panel`, in declaration order (#120). Its children are its content, not a prop. A panel is open while it is
 /// rendered, on the output of the surface that holds it.
-static PANEL_PROPS: [PropSpec; 9] = [
+static PANEL_PROPS: [PropSpec; 10] = [
     PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
     PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
@@ -101,6 +106,7 @@ static PANEL_PROPS: [PropSpec; 9] = [
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
 /// The props of a built-in element (SPEC 10.1) in declaration order, `width` and `height` (optional) included. A

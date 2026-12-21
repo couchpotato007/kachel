@@ -1,0 +1,2 @@
+# `find` by id: the node that has the id, and its path for `click`.
+inspect --socket {socket} find id=go

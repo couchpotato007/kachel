@@ -3,7 +3,9 @@
 //! answers each request after it has settled and rendered, so an answer shows the frame that follows the request.
 
 use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -19,7 +21,7 @@ use serde_json::{json, Map, Value as Json};
 use crate::motion::FRAME_MS;
 use crate::shell::{dismiss_handler, frame_of, Open, PointerAction, SurfaceBackend, SurfaceId, SurfaceKind};
 use crate::style::{self, ModifierKind};
-use crate::{named_values, scene, Bounds, Keyboard, Kind, Node, Shell, StateError};
+use crate::{kind_of, named_values, node_id, node_text, scene, Bounds, Keyboard, Kind, Node, Shell, StateError};
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -34,6 +36,54 @@ const SETTLE_LIMIT_MS: i64 = 60_000;
 pub(crate) struct Request {
     stream: UnixStream,
     line: String,
+}
+
+/// The structure of a tree for the revision (#121): per node in pre-order its `ident`, its type, its id, whether it exits, and
+/// its number of children, so that trees of another shape do not give the same sequence.
+fn shape_of(node: &Node, hasher: &mut impl Hasher) {
+    node.ident.hash(hasher);
+    kind_of(node).0.hash(hasher);
+    node_id(node).hash(hasher);
+    node.exiting.hash(hasher);
+    node.children.len().hash(hasher);
+    for child in &node.children {
+        shape_of(child, hasher);
+    }
+}
+
+/// The criteria of `find` (#121): each one that is given must match.
+struct Criteria<'c> {
+    kind: Option<&'c str>,
+    text: Option<&'c str>,
+    id: Option<&'c str>,
+}
+
+impl Criteria<'_> {
+    /// Adds to `found` the nodes of the tree at `node` (at `path`) that match, in tree order.
+    fn search(&self, node: &Node, path: &str, surface: &str, found: &mut Vec<Json>) {
+        let (kind, _) = kind_of(node);
+        let id = node_id(node);
+        let text = node_text(node);
+        let matches = self.kind.is_none_or(|wanted| wanted == kind)
+            && self.text.is_none_or(|part| text.as_deref().is_some_and(|t| t.contains(part)))
+            && self.id.is_none_or(|wanted| id.as_deref() == Some(wanted));
+        if matches {
+            let mut entry = json!({"surface": surface, "path": path, "type": kind});
+            if node.exiting {
+                entry["exiting"] = json!(true);
+            }
+            if let Some(id) = &id {
+                entry["id"] = json!(id);
+            }
+            if let Some(text) = &text {
+                entry["text"] = json!(text);
+            }
+            found.push(entry);
+        }
+        for (i, child) in node.children.iter().enumerate() {
+            self.search(child, &format!("{path}/{i}"), surface, found);
+        }
+    }
 }
 
 /// The inspector socket of a shell (ADR 0031). It keeps the run alive while it is open. The socket file is removed when the
@@ -523,8 +573,49 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
+    /// Brings the revision up to date (#121). It changes when the structure of the tree changes: an element appears or
+    /// leaves, a `for` is reordered, a surface opens or closes, a reload installs new code. A text, a style, a prop value
+    /// or a size does not change it. Synced before each request, so a request and its answer see the same revision.
+    fn sync_revision(&mut self) {
+        let shape = self.shape_hash();
+        if matches!(self.revision_seen, Some(seen) if seen != shape) {
+            self.revision += 1;
+        }
+        self.revision_seen = Some(shape);
+    }
+
+    /// The hash of the structure the revision follows (#121): the reload generation and, per open surface in order, its id,
+    /// its name and the shape of its last tree.
+    fn shape_hash(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.reload.generation.hash(&mut hasher);
+        for open in &self.open {
+            (open.id, &open.name, open.last.is_some()).hash(&mut hasher);
+            if let Some((node, _)) = &open.last {
+                shape_of(node, &mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    /// The `revision` an action names (#121): when it is not the current one, the action is not performed and the error
+    /// carries the current revision (E0034). Without `revision` nothing is checked.
+    fn check_revision(&self, params: &Json) -> Result<(), RpcError> {
+        let Some(given) = params.get("revision") else {
+            return Ok(());
+        };
+        let given = given.as_u64().ok_or_else(|| invalid("`revision` must be a whole number"))?;
+        if given == self.revision {
+            return Ok(());
+        }
+        let message = format!("the tree changed since revision {given}");
+        let data = json!({"code": "E0034", "message": message, "revision": self.revision});
+        Err(RpcError { code: APP_ERROR, message, data: Some(data) })
+    }
+
     /// The answer to one request line: a JSON-RPC response, with the same id as the request.
     fn answer(&mut self, line: &str) -> Json {
+        self.sync_revision();
         let request: Json = match serde_json::from_str(line) {
             Ok(request) => request,
             Err(e) => {
@@ -549,6 +640,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "state.set" => self.state_set(params),
             "screenshot" => self.screenshot(params),
             "click" => self.click(params),
+            "find" => self.find(params),
             "key" => self.key(params),
             "pointer" => self.pointer(params),
             "time.advance" => self.time_advance(params),
@@ -575,6 +667,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                         map.insert("frames".into(), json!(open.frames));
                         map.insert("layout".into(), json!(open.pass.name()));
                         surface_kind(map, open, &self.open);
+                        let warnings: Vec<Json> = crate::duplicate_ids(node)
+                            .into_iter()
+                            .map(|(id, paths)| json!({"code": "W0015", "id": id, "paths": paths}))
+                            .collect();
+                        if !warnings.is_empty() {
+                            map.insert("warnings".into(), json!(warnings));
+                        }
                     }
                     surfaces.insert(name, scene);
                 }
@@ -585,7 +684,42 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 return Err(invalid(format!("no open surface `{only}`")));
             }
         }
-        Ok(json!({"generation": self.reload.generation, "surfaces": surfaces}))
+        Ok(json!({"generation": self.reload.generation, "revision": self.revision, "surfaces": surfaces}))
+    }
+
+    /// `find {surface?, type?, text?, id?}` (#121): the nodes of the open surfaces, or of `surface`, that match every
+    /// criterion given. `type` is the node type as the scene writes it, `text` is a part of the node's `text` prop (case
+    /// sensitive), `id` is the node's id. The matches are in the order of the surfaces, then in tree order. At least one
+    /// criterion is needed.
+    fn find(&self, params: &Json) -> Result<Json, RpcError> {
+        let optional = |key: &str| -> Result<Option<&str>, RpcError> {
+            match params.get(key) {
+                Some(value) => value.as_str().map(Some).ok_or_else(|| invalid(format!("`{key}` must be a string"))),
+                None => Ok(None),
+            }
+        };
+        let (kind, text, id) = (optional("type")?, optional("text")?, optional("id")?);
+        if kind.is_none() && text.is_none() && id.is_none() {
+            return Err(invalid("`find` needs `type`, `text` or `id`"));
+        }
+        let only = optional("surface")?;
+        if let Some(only) = only {
+            if !self.open.iter().any(|open| open.name == only && open.last.is_some()) {
+                return Err(invalid(format!("no open surface `{only}`")));
+            }
+        }
+        let criteria = Criteria { kind, text, id };
+        let mut matches = Vec::new();
+        for open in &self.open {
+            let Some((node, _)) = &open.last else {
+                continue;
+            };
+            if only.is_some_and(|only| only != open.name) {
+                continue;
+            }
+            criteria.search(node, "0", &open.name, &mut matches);
+        }
+        Ok(json!({"matches": matches, "revision": self.revision}))
     }
 
     /// `reload.status`: the generation, whether changes wait for the reload, whether the last reload had no errors, the
@@ -762,6 +896,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// `click {surface, x, y}` or `{surface, node}`: runs the handler of the topmost node at the point, or of the node
     /// (ADR 0031). The result is the index path of the node whose handler ran, or null.
     fn click(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
         let index = self.open_index(str_param(params, "surface")?)?;
         let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
         let (dismissed, dismissal) = self.dismiss_outside(index);
@@ -795,6 +930,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// `mods` is a comma list of `ctrl`, `alt`, `shift` and `super` (E0033 for another name). The result is the path of the
     /// node that handled the key (null when none did) and the path of the focused node (null for the surface root).
     fn key(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
         let index = self.open_index(str_param(params, "surface")?)?;
         let name = str_param(params, "key")?;
         if name.is_empty() {
@@ -852,6 +988,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// drives the hover and pressed state of the surface. `down` presses the node `pointer_position` names; `up` over the
     /// pressed node runs its handler, as `click` does. The result is the hovered paths, the pressed path and the clicked path.
     fn pointer(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
         let index = self.open_index(str_param(params, "surface")?)?;
         let action = str_param(params, "action")?;
         if !matches!(action, "move" | "down" | "up" | "leave") {

@@ -1,0 +1,16 @@
+import "kachel/shell"
+import "std/time"
+
+-- A clock text that ticks and a button that changes a text: neither changes the structure of the tree, so the revision
+-- stays (#121).
+component Bar({output})
+  state label = "a"
+  Row {
+    Button { text = label, id = "go", on_click = fn() label = "b" end },
+    Text { text = time.format(time.now(1s), "%S") },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {output = "HEADLESS-1"})
+end

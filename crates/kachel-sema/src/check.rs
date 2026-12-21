@@ -706,6 +706,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         level: 0,
         diags: Vec::new(),
         ambiguous: Vec::new(),
+        body_ids: Vec::new(),
         unresolved_pattern: false,
         top: HashMap::new(),
         local: HashMap::new(),
@@ -1118,6 +1119,8 @@ struct Checker<'a> {
     diags: Vec<Diagnostic>,
     /// The E0317 diagnostics found so far. They are reported only if the package has no error (ADR 0015).
     ambiguous: Vec<Diagnostic>,
+    /// The `id` literals of the built-in elements of the component body being checked, with their spans (W0015, #121).
+    body_ids: Vec<(String, Range<usize>)>,
     /// Set when a variant pattern did not resolve, until the match that owns it reads it.
     unresolved_pattern: bool,
     /// Top-level names of the package: the non-local items and the intrinsics, and the first `local` item of each
@@ -1943,6 +1946,7 @@ impl<'a> Checker<'a> {
             match &items[i] {
                 Item::Fn(f) => {
                     let before = self.subst.len();
+                    self.body_ids.clear();
                     self.check_fn(i, f);
                     if is_main(f) {
                         self.default_nums_from(before);
@@ -2432,6 +2436,9 @@ impl<'a> Checker<'a> {
                             &t,
                             &Reason { span: value.span.clone(), origin: None, desc: value_desc(value) },
                         );
+                        if prop_name == "id" && matches!(target, Some(t) if !matches!(t, ElementRef::Component(_))) {
+                            self.element_id(value);
+                        }
                     }
                     _ => {
                         self.expr(value);
@@ -2552,6 +2559,30 @@ impl<'a> Checker<'a> {
                 (spec.name.to_string(), ty, fill)
             })
             .collect()
+    }
+
+    /// The `id` prop of a built-in element (#121). A literal id that an element of the same component body already has gives
+    /// W0015 at this id, with the first one as a second label. Ids that are not literals are not compared.
+    fn element_id(&mut self, value: &Expr) {
+        let ExprKind::Str(parts) = &value.kind else { return };
+        let mut id = String::new();
+        for part in parts {
+            match part {
+                StrPart::Text(text) => id.push_str(text),
+                StrPart::Expr(_) => return,
+            }
+        }
+        if let Some((_, first)) = self.body_ids.iter().find(|(known, _)| *known == id) {
+            let first = first.clone();
+            self.warn(
+                "W0015",
+                format!("duplicate element id `{id}`"),
+                value.span.clone(),
+                vec![(value.span.clone(), "this id is already used".into()), (first, "the first use".into())],
+            );
+        } else {
+            self.body_ids.push((id, value.span.clone()));
+        }
     }
 
     /// The type `Style` of `kachel/style`: one utility, the item of the `style` property (ADR 0033).

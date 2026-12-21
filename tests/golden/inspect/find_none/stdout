@@ -1,0 +1,1 @@
+$ inspect --socket {socket} find id=missing

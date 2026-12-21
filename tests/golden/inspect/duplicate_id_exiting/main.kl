@@ -1,0 +1,21 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A Box with an id leaves while a Text with the same id enters: while the Box exits it is not a duplicate (#121). The ids
+-- are state values, not literals, so `check` does not compare them.
+component Bar({output})
+  state first = true
+  state tag = "p"
+  Column { style = [s.p(1), s.gap_px(4px)],
+    Button { text = "toggle", on_click = fn() first = not first end },
+    if first then
+      Box { id = tag, style = [s.p(2), s.bg(s.slate_700), s.transition_all, s.duration_200, s.exiting([s.opacity(0)])] },
+    else
+      Text { id = tag, text = "second" },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

@@ -743,7 +743,7 @@ end
 | `Button` | `text: string` (required), `active = false` (semantic only, no look), `on_click: fn() -> ()` (optional) | none |
 
 Every element also takes `style: [Style]` (the `styles` guide), `width` and `height: Length` (else the content sets the size; a
-root fills the surface). The look of an element (padding, gap, background, radius, colors, text size, alignment) is its
+root fills the surface). Every element also takes `id: string` (optional, #121): the name `find` and agents use; no two elements of a surface share one (W0015). The look of an element (padding, gap, background, radius, colors, text size, alignment) is its
 `style`, not a prop: an element with no style has no padding, no background and the default text (white, 14px). A prop
 the element does not have is `E0306`.
 A component that panics while built shows an `Error` node (ADR 0023). `kachel render` draws a component to a PNG; its flags

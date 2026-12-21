@@ -33,7 +33,7 @@
   outside it.
 - **Project root**: the directory a project is run or checked from; non-standard import paths are relative to it.
 - **Props**: the record of inputs a component receives; props with a default are optional.
-- **Revision**: the number of a shell's tree as an agent last saw it; an action that names an older revision is refused.
+- **Revision**: a number that changes when the structure of a shell's tree changes, so that a node path may name another node; an action that names an older revision is refused.
 - **Row variable**: the `| r` in a record type `{x: float | r}`, standing for "any further fields".
 - **Scope**: owns a component's state, derived values, opened sources and child scopes; releasing it releases them.
 - **Service**: the connection to one system component (niri, PipeWire, NetworkManager, MPRIS, a CLI tool, ...). It

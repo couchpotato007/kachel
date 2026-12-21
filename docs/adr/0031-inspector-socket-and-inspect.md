@@ -75,3 +75,26 @@ exist; this ADR fixes what the socket adds to them.
 surface (SPEC 11.4, ADR 0033 point 5) and returns the hovered paths, the pressed path and the clicked path. `up` over the
 pressed node runs its handler as `click` does. `click` stays: a press and release on its target that does not move the
 pointer. Scene nodes carry `hovered` and `pressed`.
+
+## Amendment (2026-12-21, M5-14, #121, decided by Claude, for review)
+1. **Element `id`.** Every built-in element takes `id: str`, optional. The scene JSON shows `"id"` on a node that has one;
+   it changes neither layout nor paint.
+2. **W0015 duplicate element id.** `check` warns when two built-in elements of one component body have the same literal
+   id, with both places. At runtime a surface whose tree has two nodes with one id is reported once per run and surface on
+   stderr; `tree` gives that surface a `warnings` key (`code`, `id`, the `paths` of the nodes, in the node path form of
+   decision 4 above). An exiting node and its subtree do not count (an element that leaves while its successor with the
+   same id enters is no mistake). The run goes on.
+3. **`find {surface?, type?, text?, id?}`.** At least one of `type`, `text`, `id` is required (else an invalid-params
+   error). `type` is the node type as the scene writes it, `text` is a part of the `text` prop (case sensitive), `id` is
+   equal. The result is `{"matches": [{surface, path, type, id?, text?}], "revision"}` in the order of the surfaces, then
+   tree order.
+4. **Revisions.** `tree` and `find` report `revision`, which starts at 1. It changes when the structure of the tree
+   changes: an element appears, leaves (starts to exit) or is removed when its exit settled, a `for` is reordered, a
+   surface opens or closes, a reload installs a new generation. It does not change for a text, a style, a prop value or a
+   size, so a ticking clock or a click that only changes a text keeps it. The shell compares a hash of the structure (per
+   open surface its id, name and tree: per node its ident, type, id, exiting flag and child count) before each request.
+   Why the structure and not the writes: with a clock (`time.now(1s)`) every tick writes state, so a revision counted by
+   writes was stale after a second, and an agent could never click with one. The node path is what an action names, and it
+   is valid while the structure it was read from is the same.
+5. **E0034.** `click`, `pointer` and `key` accept `revision`. When it is not the current revision, the action is not
+   performed, and the error's data carries `code` E0034 and the current `revision`. Without `revision` nothing is checked.
