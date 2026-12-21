@@ -479,7 +479,7 @@ fn bars_on_each_output(backend: &str) {
     fs::create_dir_all(&out).expect("the output directory is created");
     let sway = Sway::start(&base.join("run"));
     let shell = base.join("main.kl");
-    fs::write(&shell, PANEL_SHELL).expect("the shell is written");
+    fs::write(&shell, SHELL).expect("the shell is written");
     let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
 
     // The bar is at the top of the output, and the desktop shows below it (grim, ADR 0032).
