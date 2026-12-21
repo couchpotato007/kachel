@@ -60,3 +60,25 @@ closure grows by 2.8 GB (Mesa 1.07 GB, LLVM 0.6 GB), the same for both variants.
   render, and limits (`wgpu::Limits::downlevel_defaults`), are the first things to try.
 - If A turns out too limited in a later milestone (paths, complex vector art), vello can be revisited. The scene JSON
   and the goldens do not depend on that choice.
+
+## Implementation (M4-10)
+- **Display list.** `Painter` records `DrawList` commands; `cpu::render` (tiny-skia) and `gpu::Gpu` draw the same list
+  into a `Frame` (premultiplied RGBA8). `KACHEL_RENDERER` is `cpu` (default until M4-12) or `gpu`; an unknown value is
+  E0024. Without an adapter the GPU path reports E0028 (exit 1, the wgpu reason in the message).
+- **Cross-check.** Every golden case with PNG artifacts runs again on lavapipe (`KACHEL_LAVAPIPE_ICD`). A pixel differs
+  when a channel differs by more than 48; a case passes at most 1.0 % differing pixels. Stdout, stderr, exit code and
+  the scene JSON must be identical. Each PNG case runs twice on the GPU: the bytes are identical in every case (lavapipe
+  is byte-stable).
+- **Known differences.** Five cases exceed 1.0 %, for CPU-side causes (see the experiment below). They are listed in
+  `tests/golden/gpu_known_differences.txt` with their measured share; a listed case passes up to that share plus 0.10
+  points, and a listed case under 1.0 % is stale. The list is deleted in M4-12 (#99), when tiny-skia goes and the PNGs
+  are re-blessed from the GPU. The CPU PNGs stay the expected ones until then.
+- **Experiment (CPU side, reverted).** Corners as cubic Béziers with kappa 0.5522847 instead of `quad_to`: `style_radius`
+  goes from 1.40 % (max 224) to 0.00 % (max 34). The quadratic corner lies up to 0.06 r outside the circle, so the CPU
+  corners are fuller than the GPU's circle (CSS). Rounding the text origins did not help: the text cases stay at
+  1.33 / 2.19 / 2.20 / 2.20 % with the corners changed, and rounding the origins as well makes them worse (1.84 /
+  3.31 / 3.42 / 3.42 %). Both paths disable hinting, so the text cause is still open.
+- **Text baseline.** cosmic-text draws the CPU glyphs at the truncated line position, glyphon adds the rounded one. The
+  GPU text area is shifted by the difference, which moved 22 cases from failing to 5.
+- **Thread-local GPU.** The GPU lives in a `thread_local!` wrapped in `ManuallyDrop`: wgpu panics when its queue is
+  dropped during thread-local destruction, so the process aborted at exit after a GPU render.

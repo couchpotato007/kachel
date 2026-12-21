@@ -791,6 +791,7 @@ A component that panics while built shows an `Error` node (ADR 0023).
 `kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]` draws one
 component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in the
 std/json mapping; omitted props take their defaults.
+`KACHEL_RENDERER=gpu` draws on the GPU through wgpu (headless on lavapipe, ADR 0060); the default is `cpu` until M4-12.
 
 ## Styles (`kachel/style`)
 
