@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use kachel_ir::{Anchor, FnId, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
-use kachel_render::{font_system, FontSystem, Frame, Painter};
+use kachel_render::{font_system, DrawList, FontSystem, Frame, Painter, RenderError};
 use serde_json::{json, Value as Json};
 
 use crate::inspect::{mark, Inspector, Pointer};
@@ -74,8 +74,10 @@ pub trait SurfaceBackend {
     /// The logical size of the next frame of the surface, if the backend can take one now. A surface that is not ready
     /// keeps its damage until it is (a Wayland surface is ready once it is configured and its last frame was shown).
     fn ready(&self, id: SurfaceId) -> Option<(f32, f32)>;
-    /// Presents a rendered frame of the surface, at the surface's size in pixels (its logical size times the scale).
-    fn present(&mut self, id: SurfaceId, frame: &Frame);
+    /// Presents what the surface paints: its draw list, at the surface's size in pixels (its logical size times the
+    /// scale). A backend draws it with the renderer `KACHEL_RENDERER` names, or counts it (`Headless`). An error is the
+    /// first one of the shell; the surface then gets no frame.
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<(), RenderError>;
     /// What happened in the backend since the last call.
     fn take_events(&mut self) -> Vec<BackendEvent> {
         Vec::new()
@@ -99,7 +101,9 @@ impl SurfaceBackend for NoDisplay {
         None
     }
 
-    fn present(&mut self, _id: SurfaceId, _frame: &Frame) {}
+    fn present(&mut self, _id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<(), RenderError> {
+        Ok(())
+    }
 }
 
 /// The headless backend: the surfaces are rendered and kept offscreen. It counts the frames it is given per surface.
@@ -134,8 +138,9 @@ impl SurfaceBackend for Headless {
         self.sizes.get(&id).copied()
     }
 
-    fn present(&mut self, id: SurfaceId, _frame: &Frame) {
+    fn present(&mut self, id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<(), RenderError> {
         *self.presented.entry(id).or_insert(0) += 1;
+        Ok(())
     }
 }
 
@@ -147,8 +152,10 @@ pub(crate) struct Open {
     pub(crate) id: SurfaceId,
     pub(crate) desc: SurfaceDesc,
     pub(crate) frames: u64,
-    /// The laid-out tree and the frame of the last render (set by `frame`).
-    pub(crate) last: Option<(Node, Frame)>,
+    /// The laid-out tree and the draw list of the last render (set by `frame`).
+    pub(crate) last: Option<(Node, DrawList)>,
+    /// The frame of `last`, drawn on demand (a screenshot, a snapshot) and cleared when a new list arrives.
+    pub(crate) frame: Option<Frame>,
     /// The pointer over the surface: the hovered and the pressed nodes (SPEC 11.4), applied to each render.
     pub(crate) pointer: Pointer,
 }
@@ -166,7 +173,7 @@ pub struct SurfaceView<'v> {
 pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) tree: Tree<'s, 'a>,
     backend: B,
-    fonts: FontSystem,
+    pub(crate) fonts: FontSystem,
     pub(crate) open: Vec<Open>,
     /// The socket the inspector opens at the first surface, until it is open, and whether it holds the fake clock (ADR 0031).
     pub(crate) inspect_path: Option<(PathBuf, bool)>,
@@ -310,19 +317,27 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Ok(panics)
     }
 
-    /// The open surfaces, in the order they were opened, for a snapshot.
-    pub fn surfaces(&self) -> Vec<SurfaceView<'_>> {
-        self.open
+    /// The open surfaces, in the order they were opened, for a snapshot. Each frame is drawn now, from the last list
+    /// of the surface, if it was not drawn yet (ADR 0063). A surface without a list is left out.
+    pub fn surfaces(&mut self) -> Result<Vec<SurfaceView<'_>>, RenderError> {
+        for open in self.open.iter_mut() {
+            if open.last.is_some() {
+                frame_of(open, &mut self.fonts)?;
+            }
+        }
+        Ok(self
+            .open
             .iter()
             .filter_map(|open| {
-                let (node, frame) = open.last.as_ref()?;
+                let (node, _) = open.last.as_ref()?;
+                let frame = open.frame.as_ref()?;
                 let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
                 if let Json::Object(map) = &mut scene {
                     map.insert("frames".into(), json!(open.frames));
                 }
                 Some(SurfaceView { output: &open.desc.output, frames: open.frames, scene, frame })
             })
-            .collect()
+            .collect())
     }
 
     /// The backend the surfaces were presented on.
@@ -384,7 +399,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             },
         };
         let scope = self.tree.add_surface(&request.root);
-        self.open.push(Open { request: request.id, scope, id, desc, frames, last: None, pointer: Pointer::default() });
+        self.open.push(Open {
+            request: request.id,
+            scope,
+            id,
+            desc,
+            frames,
+            last: None,
+            frame: None,
+            pointer: Pointer::default(),
+        });
         if let Some((path, hold_clock)) = self.inspect_path.take() {
             match Inspector::open(path.clone(), self.tree.runtime(), hold_clock) {
                 Ok(inspector) => self.inspector = Some(inspector),
@@ -440,16 +464,25 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let mut painter = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
                 .expect("a non-empty surface");
             paint(&node, &mut painter);
-            let frame = match kachel_render::render(&painter.finish(), &mut self.fonts) {
-                Ok(frame) => frame,
-                Err(e) => {
-                    self.render_error.get_or_insert(e);
-                    continue;
-                }
-            };
-            self.backend.present(open.id, &frame);
+            let list = painter.finish();
+            if let Err(e) = self.backend.present(open.id, &list, &mut self.fonts) {
+                self.render_error.get_or_insert(e);
+                continue;
+            }
             open.frames += 1;
-            open.last = Some((node, frame));
+            open.last = Some((node, list));
+            open.frame = None;
         }
     }
+}
+
+/// The frame of the last list of an open surface, drawn now if it was not drawn yet. None if the surface has no list.
+pub(crate) fn frame_of<'o>(open: &'o mut Open, fonts: &mut FontSystem) -> Result<Option<&'o Frame>, RenderError> {
+    if open.frame.is_none() {
+        let Some((_, list)) = &open.last else {
+            return Ok(None);
+        };
+        open.frame = Some(kachel_render::render(list, fonts)?);
+    }
+    Ok(open.frame.as_ref())
 }

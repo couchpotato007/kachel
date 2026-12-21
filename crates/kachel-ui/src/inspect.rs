@@ -16,9 +16,9 @@ use kachel_ir::{Owned, Panic, Runtime, Ty, ROOT_OWNER};
 use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
-use crate::shell::{Open, PointerAction, SurfaceBackend, SurfaceId};
+use crate::shell::{frame_of, Open, PointerAction, SurfaceBackend, SurfaceId};
 use crate::style::{self, ModifierKind};
-use crate::{named_values, Bounds, Node, Shell, StateError};
+use crate::{named_values, scene, Bounds, Node, Shell, StateError};
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -414,12 +414,19 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     fn tree_of(&self, params: &Json) -> Result<Json, RpcError> {
         let only = params.get("surface").and_then(Json::as_str);
         let mut surfaces = Map::new();
-        for view in self.surfaces() {
-            let name = format!("bar-{}", view.output);
+        for open in &self.open {
+            let Some((node, _)) = &open.last else {
+                continue;
+            };
+            let name = format!("bar-{}", open.desc.output);
             match only {
                 Some(only) if only != name => {}
                 _ => {
-                    surfaces.insert(name, view.scene);
+                    let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
+                    if let Json::Object(map) = &mut scene {
+                        map.insert("frames".into(), json!(open.frames));
+                    }
+                    surfaces.insert(name, scene);
                 }
             }
         }
@@ -474,12 +481,17 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     /// `screenshot {surface, node?}`: the frame of the surface, or the part of it that the node covers (ADR 0031).
-    fn screenshot(&self, params: &Json) -> Result<Json, RpcError> {
+    fn screenshot(&mut self, params: &Json) -> Result<Json, RpcError> {
         if let Some(error) = self.render_error() {
             return Err(diagnostic(error.code(), error.message()));
         }
-        let open = self.open_named(str_param(params, "surface")?)?;
-        let (root, frame) = open.last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?;
+        let index = self.open_index(str_param(params, "surface")?)?;
+        if let Err(error) = frame_of(&mut self.open[index], &mut self.fonts) {
+            return Err(diagnostic(error.code(), error.message()));
+        }
+        let open = &self.open[index];
+        let root = &open.last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0;
+        let frame = open.frame.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?;
         let scale = open.desc.scale;
         let image = match params.get("node") {
             None => frame.clone(),

@@ -15,7 +15,7 @@ use app::{App, Bar};
 use calloop::generic::Generic;
 use calloop::{Interest, Mode, PostAction};
 use kachel_ir::{Anchor, Runtime};
-use kachel_render::{rgba_to_argb8888_in_place, Frame};
+use kachel_render::{rgba_to_argb8888_in_place, DrawList, FontSystem, RenderError};
 use kachel_ui::{BackendEvent, SurfaceBackend, SurfaceDesc, SurfaceId};
 use niri_ipc::Output;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData};
@@ -202,13 +202,14 @@ impl SurfaceBackend for WaylandBackend {
         (bar.configured && !bar.frame_pending && !bar.closed).then_some(bar.size)
     }
 
-    fn present(&mut self, id: SurfaceId, frame: &Frame) {
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<(), RenderError> {
+        let frame = kachel_render::render(list, fonts)?;
         let mut client = self.client.borrow_mut();
         let qh = client.queue.handle();
         let conn = client.conn.clone();
         let app = &mut client.app;
         let Some(bar) = app.bars.iter_mut().find(|bar| bar.id == id) else {
-            return;
+            return Ok(());
         };
         let (width, height) = (frame.width as i32, frame.height as i32);
         let stride = width * 4;
@@ -216,7 +217,7 @@ impl SurfaceBackend for WaylandBackend {
             Ok(buffer) => buffer,
             Err(e) => {
                 eprintln!("error[E0016]: cannot create a buffer for the bar of {}: {e}", bar.output);
-                return;
+                return Ok(());
             }
         };
         let pixels = &frame.pixels[..];
@@ -227,11 +228,12 @@ impl SurfaceBackend for WaylandBackend {
         wl.frame(&qh, FrameCallbackData(wl.clone()));
         if buffer.attach_to(wl).is_err() {
             eprintln!("error[E0016]: cannot attach the buffer of the bar of {}", bar.output);
-            return;
+            return Ok(());
         }
         bar.layer.commit();
         bar.frame_pending = true;
         let _ = conn.flush();
+        Ok(())
     }
 
     fn take_events(&mut self) -> Vec<BackendEvent> {

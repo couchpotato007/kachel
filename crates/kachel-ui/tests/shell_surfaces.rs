@@ -85,6 +85,7 @@ fn run_headless(name: &str, fake: &str) -> Vec<(String, u64, u32, u32)> {
         assert!(panics.is_empty(), "no panic: {panics:?}");
         shell
             .surfaces()
+            .expect("the frames render")
             .iter()
             .map(|s| (s.output.to_string(), s.frames, s.frame.width, s.frame.height))
             .collect::<Vec<_>>()

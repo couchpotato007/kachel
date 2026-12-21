@@ -938,10 +938,19 @@ fn run_generation<B: SurfaceBackend>(
             refused,
         };
     }
-    let snapshot = match &run.snapshot {
-        Snapshot::None => Ok(()),
-        Snapshot::Dir(dir) => snapshot_files(&shell.surfaces()).and_then(|files| write_files(&files, dir)),
-        Snapshot::Memory(kept) => snapshot_files(&shell.surfaces()).map(|files| kept.replace(files)).map(drop),
+    let files = match &run.snapshot {
+        Snapshot::None => None,
+        _ => match shell.surfaces() {
+            Ok(surfaces) => Some(snapshot_files(&surfaces)),
+            Err(e) => {
+                return Generation::Done(RunEnd::Driver(Box::new(driver_error(e.code(), e.message(), &run.project))))
+            }
+        },
+    };
+    let snapshot = match (&run.snapshot, files) {
+        (Snapshot::Dir(dir), Some(files)) => files.and_then(|files| write_files(&files, dir)),
+        (Snapshot::Memory(kept), Some(files)) => files.map(|files| kept.replace(files)).map(drop),
+        _ => Ok(()),
     };
     if let Err(message) = snapshot {
         return Generation::Done(RunEnd::Snapshot(message));
