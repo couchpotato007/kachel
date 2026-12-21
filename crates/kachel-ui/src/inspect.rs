@@ -19,7 +19,7 @@ use serde_json::{json, Map, Value as Json};
 use crate::motion::FRAME_MS;
 use crate::shell::{frame_of, PointerAction, SurfaceBackend, SurfaceId};
 use crate::style::{self, ModifierKind};
-use crate::{named_values, scene, Bounds, Node, Shell, StateError};
+use crate::{named_values, scene, Bounds, Kind, Node, Shell, StateError};
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -363,6 +363,18 @@ fn focus_at(root: &Node, x: f32, y: f32) -> Option<Rc<str>> {
     let mut found = None;
     topmost(root, "0", x, y, &mut found);
     found.and_then(|path| focus_from(root, &path))
+}
+
+/// The path of the surface's root element (#115): the root node, or below it the first node that is not a component. A
+/// component is a wrapper, with no element of its own, so a key with no focus starts at the element the bar draws first.
+fn root_element(root: &Node) -> String {
+    let mut path = "0".to_string();
+    let mut node = root;
+    while let (Kind::Component { .. }, Some(first)) = (&node.kind, node.children.first()) {
+        node = first;
+        path.push_str("/0");
+    }
+    path
 }
 
 /// The index path of the node with the identity `ident`, if it is in the tree and not leaving (#115).
@@ -754,7 +766,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     fn deliver_key(&mut self, index: usize, press: &KeyPress) -> Result<(Option<String>, Option<String>), RpcError> {
         let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
         let focused = self.open[index].focus.as_deref().and_then(|ident| path_of_ident(&root, "0", ident));
-        let start = focused.clone().unwrap_or_else(|| "0".to_string());
+        let start = focused.clone().unwrap_or_else(|| root_element(&root));
         for path in chain(&start).into_iter().rev() {
             let node = node_at(&root, &path)?;
             if node.exiting {

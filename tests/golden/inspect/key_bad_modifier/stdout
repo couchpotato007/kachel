@@ -1,0 +1,3 @@
+$ key surface=bar-HEADLESS-1 key=Escape mods=hyper
+error[E0033]: unknown key modifier `hyper`; the modifiers are ctrl, alt, shift, super
+exit 1
