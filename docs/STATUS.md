@@ -158,6 +158,10 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
 - #107 (M5-00) done: `kachel doc guides`, `kachel doc guide NAME [--json]`, E0031; guides in `docs/guides/` (styles,
   motion, surfaces, services, inspector, tools) embedded in the binary, their blocks checked on both backends;
   LANGUAGE.md 790 lines (budget 800, ADR 0061 amendment).
+- #108 (M5-01) done, ADR 0067 (proposed): `transition_colors`, `duration_*`, `ease_*`; OKLab transitions per node path
+  (`kachel-ui/src/motion.rs`); a 16 ms fake-time frame tick only while animating; scene `animations`; inspector
+  `time.advance ms=|settle=true` (E0032), steps `advance`/`settle`; `render --at`/`--settle`; golden steps cases run on
+  both backends. `motion` guide written.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
