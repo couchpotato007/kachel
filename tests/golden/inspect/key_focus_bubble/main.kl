@@ -1,0 +1,34 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A Column that sees every key it gets (the root takes keys when nothing is focused), holding a Box that handles Down and
+-- passes other keys up, and a Button in the Box. A click on the Button focuses the Box, so keys start there.
+component Bar({output})
+  state column_keys = 0
+  state column_ctrl = false
+  state box_keys = 0
+  state last = ""
+  Column { style = [s.p(1)],
+    on_key = fn(k)
+      column_keys = column_keys + 1
+      column_ctrl = k.ctrl
+      last = k.name
+      k.name == "Escape"
+    end,
+    Box { style = [s.p(1), s.bg(s.slate_700)],
+      on_key = fn(k)
+        if k.name == "Down" then
+          box_keys = box_keys + 1
+          true
+        else
+          false
+        end
+      end,
+      Button { text = "go", on_click = fn() last = "clicked" end, style = [s.p(2)] },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

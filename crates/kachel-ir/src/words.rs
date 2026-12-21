@@ -148,6 +148,16 @@ pub fn owned_int(n: i64) -> Owned {
     Owned::new(vec![n as u64], rt::type_info(&Ty::Int))
 }
 
+/// The string `s`.
+pub fn owned_str(s: &str) -> Owned {
+    Owned::new(vec![rt::str_new(s)], rt::type_info(&Ty::Str))
+}
+
+/// The bool `b`.
+pub fn owned_bool(b: bool) -> Owned {
+    Owned::new(vec![b as u64], rt::type_info(&Ty::Bool))
+}
+
 /// The signal handle of `id`, a word of type `Signal`.
 pub fn owned_signal(id: NodeId) -> Owned {
     Owned::new(vec![id.to_word()], rt::type_info(&Ty::Signal))

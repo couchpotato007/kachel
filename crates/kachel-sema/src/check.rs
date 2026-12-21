@@ -2533,6 +2533,7 @@ impl<'a> Checker<'a> {
                     PropTy::Length => Ty::Length,
                     PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
+                    PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                 };
                 let fill = match spec.fill {
                     Fill::Required => PropFill::Required,

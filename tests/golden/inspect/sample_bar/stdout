@@ -65,8 +65,8 @@ $ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-date-in.p
 wrote bar-DP-1-date-in.png (1920x30)
 $ settle
 advanced 112
-$ inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/1
-clicked 0/0/1/0/1
+$ key surface=bar-DP-1 key=Escape
+{"handled_by":"0/0/1/0","focused":"0/0/1/0"}
 $ advance 100ms
 advanced 100
 $ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-date-out.png

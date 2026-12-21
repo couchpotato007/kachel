@@ -1,6 +1,7 @@
 //! The props of the built-in elements (SPEC 10.1): the one table that sema, lowering and the UI read. The look of an element
 //! (padding, spacing, background, radius, colors, text size, alignment) is not a prop: it is the `style` list (ADR 0033).
 
+use crate::types::Ty;
 use crate::ElementRef;
 
 /// The type of a prop (SPEC 10.1). `Handler` is `fn() -> ()`.
@@ -10,6 +11,8 @@ pub enum PropTy {
     Bool,
     Length,
     Handler,
+    /// `fn({key, text, ctrl, alt, shift, super}) -> bool`: a key handler, `true` when it handled the key (#115).
+    KeyHandler,
     /// `[Style]`: the utilities of the `style` property, a list of the type `Style` of `kachel/style` (ADR 0033).
     Styles,
 }
@@ -35,25 +38,28 @@ pub struct PropSpec {
 }
 
 /// The props of `Text`, in declaration order.
-static TEXT_PROPS: [PropSpec; 4] = [
+static TEXT_PROPS: [PropSpec; 5] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
 ];
 
 /// The props of `Button`, in declaration order.
-static BUTTON_PROPS: [PropSpec; 6] = [
+static BUTTON_PROPS: [PropSpec; 7] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "active", ty: PropTy::Bool, fill: PropFill::Bool(false) },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
+    PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
 ];
 
 /// The props of `Row`, `Column` and `Box`, in declaration order.
-static CONTAINER_PROPS: [PropSpec; 3] = [
+static CONTAINER_PROPS: [PropSpec; 4] = [
+    PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
@@ -68,4 +74,17 @@ pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
         ElementRef::Row | ElementRef::Column | ElementRef::Box => &CONTAINER_PROPS,
         ElementRef::Component(_) => &[],
     }
+}
+
+/// The record a key handler takes (#115): the xkb key name, the text it produces and the modifier flags. The labels are
+/// sorted, as every record type is.
+pub fn key_record_ty() -> Ty {
+    let fields = ["alt", "ctrl", "name", "shift", "super", "text"]
+        .iter()
+        .map(|label| {
+            let ty = if *label == "name" || *label == "text" { Ty::Str } else { Ty::Bool };
+            (label.to_string(), ty)
+        })
+        .collect();
+    Ty::Record(fields, None)
 }

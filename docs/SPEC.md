@@ -484,6 +484,10 @@ and a golden test.
   and at the target) or `settle=true` (frames until no transition runs, E0032 after 60 s); it replies `{"advanced": ms}`.
   A scene node whose transitions run carries `animations`: `[{property, from, to, progress, kind}]`, and its `computed`
   carries `transition` (`{groups, duration, easing}`) when a transition is written.
+- M5 (ADR 0071, #115): the prop `on_key` (`fn({name, text, ctrl, alt, shift, super}) -> bool`) on every built-in element,
+  the focus set by clicks, and the bubbling of a key from the focused node to the root (ADR 0071). The inspector method
+  `key {surface, key, text?, mods?}` replies `{"handled_by", "focused"}`; an unknown modifier is E0033. The scene marks the
+  focused node with `"focused": true`.
 - M5 (ADR 0070, #113): the box shadows `s.shadow_none` to `s.shadow_2xl` (Tailwind v4 layers, `s.shadow_color`), the linear
   gradients `s.bg_linear_to_*` with the stops `s.from`, `s.via` and `s.to` (mixed in premultiplied OKLab), and the transition
   group `shadow` (`s.transition_shadow`; `transition` and `transition_all` cover it). Paint only. `computed` carries `shadow`

@@ -12,14 +12,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use kachel_diag::report_to_json;
-use kachel_ir::{Owned, Panic, Runtime, Ty, ROOT_OWNER};
+use kachel_ir::{owned_bool, owned_record, owned_str, Owned, Panic, Runtime, Ty, ROOT_OWNER};
 use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
 use crate::motion::FRAME_MS;
-use crate::shell::{frame_of, Open, PointerAction, SurfaceBackend, SurfaceId};
+use crate::shell::{frame_of, PointerAction, SurfaceBackend, SurfaceId};
 use crate::style::{self, ModifierKind};
-use crate::{named_values, scene, Bounds, Node, Shell, StateError};
+use crate::{named_values, scene, Bounds, Kind, Node, Shell, StateError};
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -327,13 +327,89 @@ fn has(paths: &[String], path: &str) -> bool {
     paths.iter().any(|p| p == path)
 }
 
-/// Sets the hovered and pressed flags of a snapshot from the pointer of its surface, before layout reads them.
-pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer) {
+/// Sets the hovered, pressed and focused flags of a snapshot from the pointer and the focus of its surface, before layout
+/// reads them.
+pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer, focus: Option<&str>) {
     node.hovered = has(&pointer.hovered, path);
     node.pressed = pointer.pressed.as_deref() == Some(path);
+    node.focused = focus == Some(&*node.ident);
     for (i, child) in node.children.iter_mut().enumerate() {
-        mark(child, &format!("{path}/{i}"), pointer);
+        mark(child, &format!("{path}/{i}"), pointer, focus);
     }
+}
+
+/// The key handler of a node: its `on_key`, if the element has one (#115).
+fn key_handler(node: &Node) -> Option<Owned> {
+    node.props
+        .iter()
+        .find(|(label, _)| &**label == "on_key")
+        .map(|(_, value)| value.clone())
+        .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
+}
+
+/// The focus a click at `path` sets (#115): the identity of the nearest ancestor-or-self of that node with `on_key`, or
+/// None (the surface root).
+fn focus_from(root: &Node, path: &str) -> Option<Rc<str>> {
+    chain(path).into_iter().rev().find_map(|p| {
+        node_at(root, &p)
+            .ok()
+            .filter(|node| !node.exiting && key_handler(node).is_some())
+            .map(|node| node.ident.clone())
+    })
+}
+
+/// The focus a click at (x, y) sets (#115): from the topmost node there. None outside the surface.
+fn focus_at(root: &Node, x: f32, y: f32) -> Option<Rc<str>> {
+    let mut found = None;
+    topmost(root, "0", x, y, &mut found);
+    found.and_then(|path| focus_from(root, &path))
+}
+
+/// The path of the surface's root element (#115): the root node, or below it the first node that is not a component. A
+/// component is a wrapper, with no element of its own, so a key with no focus starts at the element the bar draws first.
+fn root_element(root: &Node) -> String {
+    let mut path = "0".to_string();
+    let mut node = root;
+    while let (Kind::Component { .. }, Some(first)) = (&node.kind, node.children.first()) {
+        node = first;
+        path.push_str("/0");
+    }
+    path
+}
+
+/// The index path of the node with the identity `ident`, if it is in the tree and not leaving (#115).
+fn path_of_ident(node: &Node, path: &str, ident: &str) -> Option<String> {
+    if node.exiting {
+        return None;
+    }
+    if &*node.ident == ident {
+        return Some(path.to_string());
+    }
+    node.children.iter().enumerate().find_map(|(i, child)| path_of_ident(child, &format!("{path}/{i}"), ident))
+}
+
+/// A key press as the `on_key` handlers get it (#115): the xkb key name, the text it produces and the modifiers. `logo`
+/// is the `super` modifier.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KeyPress {
+    pub(crate) name: String,
+    pub(crate) text: String,
+    pub(crate) ctrl: bool,
+    pub(crate) alt: bool,
+    pub(crate) shift: bool,
+    pub(crate) logo: bool,
+}
+
+/// The record a key handler takes (#115): its labels are sorted, as the record type of `on_key` is.
+fn key_record(press: &KeyPress) -> Owned {
+    owned_record(vec![
+        (Rc::from("alt"), owned_bool(press.alt)),
+        (Rc::from("ctrl"), owned_bool(press.ctrl)),
+        (Rc::from("name"), owned_str(&press.name)),
+        (Rc::from("shift"), owned_bool(press.shift)),
+        (Rc::from("super"), owned_bool(press.logo)),
+        (Rc::from("text"), owned_str(&press.text)),
+    ])
 }
 
 /// Whether a change from `before` to `after` restyles the nodes: a node whose hovered or pressed state changes and whose
@@ -403,20 +479,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "state.set" => self.state_set(params),
             "screenshot" => self.screenshot(params),
             "click" => self.click(params),
+            "key" => self.key(params),
             "pointer" => self.pointer(params),
             "time.advance" => self.time_advance(params),
             "fake.log" => self.fake_log(params),
             "reload.status" => Ok(self.reload_status()),
             _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
         }
-    }
-
-    /// The open surface named `name` (`bar-OUTPUT`).
-    fn open_named(&self, name: &str) -> Result<&Open, RpcError> {
-        self.open
-            .iter()
-            .find(|open| format!("bar-{}", open.desc.output) == name)
-            .ok_or_else(|| invalid(format!("no open surface `{name}`")))
     }
 
     /// `tree {surface?}`: the scene of each open surface, or of the one named (ADR 0031).
@@ -543,6 +612,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let mut pointer = before.clone();
         let mut clicked = None;
         let mut handler_to_run = None;
+        let mut focus_to_set = None;
         match action {
             PointerAction::Leave => pointer = Pointer::default(),
             PointerAction::Move | PointerAction::Down | PointerAction::Up => {
@@ -556,6 +626,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                         if let Some(path) = pointer.pressed.take() {
                             if let (Ok(node), Some((x, y))) = (node_at(&root, &path), pointer.at) {
                                 if contains(node.painted, x, y) {
+                                    focus_to_set = Some(focus_at(&root, x, y));
                                     if let Some(value) = handler(node) {
                                         handler_to_run = Some(value);
                                         clicked = Some(path);
@@ -567,6 +638,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     _ => {}
                 }
             }
+        }
+        if let Some(focus) = focus_to_set {
+            self.set_focus(index, focus);
         }
         let scope = self.open[index].scope;
         if restyles(&root, "0", &before, &pointer) {
@@ -582,25 +656,63 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// `click {surface, x, y}` or `{surface, node}`: runs the handler of the topmost node at the point, or of the node
     /// (ADR 0031). The result is the index path of the node whose handler ran, or null.
     fn click(&mut self, params: &Json) -> Result<Json, RpcError> {
-        let open = self.open_named(str_param(params, "surface")?)?;
-        let root = open.last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
-        let target = match params.get("node") {
+        let index = self.open_index(str_param(params, "surface")?)?;
+        let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
+        let (target, focus) = match params.get("node") {
             Some(path) => {
                 let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
-                handler(node_at(&root, path)?).map(|value| (path.to_string(), value))
+                let target = handler(node_at(&root, path)?).map(|value| (path.to_string(), value));
+                (target, focus_from(&root, path))
             }
             None => {
                 let (x, y) = (num_param(params, "x")?, num_param(params, "y")?);
                 let mut found = None;
                 hit(&root, "0", x as f32, y as f32, &mut found);
-                found
+                (found, focus_at(&root, x as f32, y as f32))
             }
         };
+        self.set_focus(index, focus);
         let Some((path, value)) = target else {
             return Ok(json!({"clicked": null}));
         };
         self.run_handler(&value)?;
         Ok(json!({"clicked": path}))
+    }
+
+    /// `key {surface, key, text?, mods?}` (#115): delivers a key press to the surface, as the keyboard would (see
+    /// `deliver_key`). `key` is the xkb keysym name (`Escape`, `Down`, `a`); `text` is what the key produces (default empty);
+    /// `mods` is a comma list of `ctrl`, `alt`, `shift` and `super` (E0033 for another name). The result is the path of the
+    /// node that handled the key (null when none did) and the path of the focused node (null for the surface root).
+    fn key(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let index = self.open_index(str_param(params, "surface")?)?;
+        let name = str_param(params, "key")?;
+        if name.is_empty() {
+            return Err(invalid("`key` must not be empty"));
+        }
+        let text = match params.get("text") {
+            Some(text) => text.as_str().ok_or_else(|| invalid("`text` must be a string"))?,
+            None => "",
+        };
+        let mut press = KeyPress { name: name.to_string(), text: text.to_string(), ..KeyPress::default() };
+        if let Some(mods) = params.get("mods") {
+            let mods = mods.as_str().ok_or_else(|| invalid("`mods` must be a string"))?;
+            for modifier in mods.split(',').map(str::trim).filter(|m| !m.is_empty()) {
+                match modifier {
+                    "ctrl" => press.ctrl = true,
+                    "alt" => press.alt = true,
+                    "shift" => press.shift = true,
+                    "super" => press.logo = true,
+                    other => {
+                        return Err(diagnostic(
+                            "E0033",
+                            format!("unknown key modifier `{other}`; the modifiers are ctrl, alt, shift, super"),
+                        ))
+                    }
+                }
+            }
+        }
+        let (handled_by, focused) = self.deliver_key(index, &press)?;
+        Ok(json!({"handled_by": handled_by, "focused": focused}))
     }
 
     /// `pointer {surface, x, y | node, action}` with `action` `move`, `down`, `up` or `leave` (SPEC 11.4, ADR 0033 point 5):
@@ -638,18 +750,56 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .ok_or_else(|| invalid(format!("no open surface `{name}`")))
     }
 
+    /// Sets the focus of the open surface at `index` (#115). A change damages the surface, so its next frame shows it.
+    fn set_focus(&mut self, index: usize, focus: Option<Rc<str>>) {
+        if self.open[index].focus != focus {
+            self.open[index].focus = focus;
+            let scope = self.open[index].scope;
+            self.tree.damage(scope);
+        }
+    }
+
+    /// Delivers a key to the open surface at `index` (#115): it starts at the focused node, or at the root when none is
+    /// focused, and bubbles to the root. Each node on the way that has `on_key` is called with the record; `true` stops
+    /// the bubble. A panic stops it too (it is an error). Leaving nodes are skipped. The result is the path of the node
+    /// that handled the key and the path of the focused node.
+    fn deliver_key(&mut self, index: usize, press: &KeyPress) -> Result<(Option<String>, Option<String>), RpcError> {
+        let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
+        let focused = self.open[index].focus.as_deref().and_then(|ident| path_of_ident(&root, "0", ident));
+        let start = focused.clone().unwrap_or_else(|| root_element(&root));
+        for path in chain(&start).into_iter().rev() {
+            let node = node_at(&root, &path)?;
+            if node.exiting {
+                continue;
+            }
+            let Some(value) = key_handler(node) else {
+                continue;
+            };
+            let handled = self.run_closure(&value, vec![key_record(press)])?;
+            if handled.words()[0] != 0 {
+                return Ok((Some(path), focused));
+            }
+        }
+        Ok((None, focused))
+    }
+
     /// Runs a handler as a transaction (ADR 0009, ADR 0031): if it panics, its writes to state are undone, the panic is
     /// reported, and the error goes back to the client. Actions it has already made are not undone.
     fn run_handler(&mut self, value: &Owned) -> Result<(), RpcError> {
+        self.run_closure(value, Vec::new()).map(|_| ())
+    }
+
+    /// Runs a closure with `args` as a transaction, as `run_handler` does, and returns its result (#115).
+    fn run_closure(&mut self, value: &Owned, args: Vec<Owned>) -> Result<Owned, RpcError> {
         // Where the handler is written, for the stack of a panic: found through the session's evaluator (a JIT closure is not
         // a function index of the program, ADR 0049).
         let session = self.tree.runtime().session();
         let span = session.body_span(value).expect("a handler is a closure or a function");
         session.begin_writes();
-        match session.call_closure(ROOT_OWNER, value, Vec::new(), span) {
-            Ok(_) => {
+        match session.call_closure(ROOT_OWNER, value, args, span) {
+            Ok(result) => {
                 session.commit_writes();
-                Ok(())
+                Ok(result)
             }
             Err(panic) => {
                 session.rollback_writes();
