@@ -14,22 +14,198 @@ use crate::{Node, Owned};
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
 pub const FRAME_MS: i64 = 16;
 
-/// A colour of a node that a transition runs on, as the scene shows it: the property (`background`, `color`,
-/// `border_color`), the colours it goes between, how far it is (a linear fraction of its duration) and its kind.
+/// An animated field of a node (ADR 0068): a colour, the opacity, or a length in logical pixels. The names are those of
+/// `computed_json`, with the sides suffixed. Transitions run on the colours; the springs and tweens of the drivers run on
+/// any field (`Field::get` and `Field::set` read and write the field of the computed values).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Field {
+    Background,
+    Color,
+    BorderColor,
+    Opacity,
+    PaddingTop,
+    PaddingRight,
+    PaddingBottom,
+    PaddingLeft,
+    MarginTop,
+    MarginRight,
+    MarginBottom,
+    MarginLeft,
+    Gap,
+    Width,
+    Height,
+    MinWidth,
+    MinHeight,
+    MaxWidth,
+    MaxHeight,
+    BorderTop,
+    BorderRight,
+    BorderBottom,
+    BorderLeft,
+    Radius,
+    TextSize,
+}
+
+impl Field {
+    /// Every field, the colours first (the order of the animations of a node).
+    pub const ALL: [Field; 25] = [
+        Field::Background,
+        Field::Color,
+        Field::BorderColor,
+        Field::Opacity,
+        Field::PaddingTop,
+        Field::PaddingRight,
+        Field::PaddingBottom,
+        Field::PaddingLeft,
+        Field::MarginTop,
+        Field::MarginRight,
+        Field::MarginBottom,
+        Field::MarginLeft,
+        Field::Gap,
+        Field::Width,
+        Field::Height,
+        Field::MinWidth,
+        Field::MinHeight,
+        Field::MaxWidth,
+        Field::MaxHeight,
+        Field::BorderTop,
+        Field::BorderRight,
+        Field::BorderBottom,
+        Field::BorderLeft,
+        Field::Radius,
+        Field::TextSize,
+    ];
+
+    /// The name of the field in the scene.
+    pub fn name(self) -> &'static str {
+        match self {
+            Field::Background => "background",
+            Field::Color => "color",
+            Field::BorderColor => "border_color",
+            Field::Opacity => "opacity",
+            Field::PaddingTop => "padding_top",
+            Field::PaddingRight => "padding_right",
+            Field::PaddingBottom => "padding_bottom",
+            Field::PaddingLeft => "padding_left",
+            Field::MarginTop => "margin_top",
+            Field::MarginRight => "margin_right",
+            Field::MarginBottom => "margin_bottom",
+            Field::MarginLeft => "margin_left",
+            Field::Gap => "gap",
+            Field::Width => "width",
+            Field::Height => "height",
+            Field::MinWidth => "min_width",
+            Field::MinHeight => "min_height",
+            Field::MaxWidth => "max_width",
+            Field::MaxHeight => "max_height",
+            Field::BorderTop => "border_top",
+            Field::BorderRight => "border_right",
+            Field::BorderBottom => "border_bottom",
+            Field::BorderLeft => "border_left",
+            Field::Radius => "radius",
+            Field::TextSize => "text_size",
+        }
+    }
+
+    /// Whether the field is a colour (its values are RGBA, and transitions run on it).
+    pub fn is_color(self) -> bool {
+        matches!(self, Field::Background | Field::Color | Field::BorderColor)
+    }
+
+    /// The value the field has in `c`. `None` for an optional length that is not set: such a field is never animated.
+    /// The border colour is the text colour when it is not set (`currentColor`).
+    fn get(self, c: &Computed) -> Option<Value> {
+        Some(match self {
+            Field::Background => Value::Color(c.background),
+            Field::Color => Value::Color(c.color),
+            Field::BorderColor => Value::Color(c.border_color.unwrap_or(c.color)),
+            Field::Opacity => Value::Length(c.opacity),
+            Field::PaddingTop => Value::Length(c.padding[0]),
+            Field::PaddingRight => Value::Length(c.padding[1]),
+            Field::PaddingBottom => Value::Length(c.padding[2]),
+            Field::PaddingLeft => Value::Length(c.padding[3]),
+            Field::MarginTop => Value::Length(c.margin[0]),
+            Field::MarginRight => Value::Length(c.margin[1]),
+            Field::MarginBottom => Value::Length(c.margin[2]),
+            Field::MarginLeft => Value::Length(c.margin[3]),
+            Field::Gap => Value::Length(c.gap),
+            Field::Width => return c.width.map(Value::Length),
+            Field::Height => return c.height.map(Value::Length),
+            Field::MinWidth => return c.min_width.map(Value::Length),
+            Field::MinHeight => return c.min_height.map(Value::Length),
+            Field::MaxWidth => return c.max_width.map(Value::Length),
+            Field::MaxHeight => return c.max_height.map(Value::Length),
+            Field::BorderTop => Value::Length(c.border[0]),
+            Field::BorderRight => Value::Length(c.border[1]),
+            Field::BorderBottom => Value::Length(c.border[2]),
+            Field::BorderLeft => Value::Length(c.border[3]),
+            Field::Radius => Value::Length(c.radius),
+            Field::TextSize => Value::Length(c.text_size),
+        })
+    }
+
+    /// Writes `value` into the field of `c`. The value has the kind of the field (a colour for a colour, else a length).
+    fn set(self, c: &mut Computed, value: Value) {
+        match (self, value) {
+            (Field::Background, Value::Color(x)) => c.background = x,
+            (Field::Color, Value::Color(x)) => c.color = x,
+            (Field::BorderColor, Value::Color(x)) => c.border_color = Some(x),
+            (Field::Opacity, Value::Length(x)) => c.opacity = x,
+            (Field::PaddingTop, Value::Length(x)) => c.padding[0] = x,
+            (Field::PaddingRight, Value::Length(x)) => c.padding[1] = x,
+            (Field::PaddingBottom, Value::Length(x)) => c.padding[2] = x,
+            (Field::PaddingLeft, Value::Length(x)) => c.padding[3] = x,
+            (Field::MarginTop, Value::Length(x)) => c.margin[0] = x,
+            (Field::MarginRight, Value::Length(x)) => c.margin[1] = x,
+            (Field::MarginBottom, Value::Length(x)) => c.margin[2] = x,
+            (Field::MarginLeft, Value::Length(x)) => c.margin[3] = x,
+            (Field::Gap, Value::Length(x)) => c.gap = x,
+            (Field::Width, Value::Length(x)) => c.width = Some(x),
+            (Field::Height, Value::Length(x)) => c.height = Some(x),
+            (Field::MinWidth, Value::Length(x)) => c.min_width = Some(x),
+            (Field::MinHeight, Value::Length(x)) => c.min_height = Some(x),
+            (Field::MaxWidth, Value::Length(x)) => c.max_width = Some(x),
+            (Field::MaxHeight, Value::Length(x)) => c.max_height = Some(x),
+            (Field::BorderTop, Value::Length(x)) => c.border[0] = x,
+            (Field::BorderRight, Value::Length(x)) => c.border[1] = x,
+            (Field::BorderBottom, Value::Length(x)) => c.border[2] = x,
+            (Field::BorderLeft, Value::Length(x)) => c.border[3] = x,
+            (Field::Radius, Value::Length(x)) => c.radius = x,
+            (Field::TextSize, Value::Length(x)) => c.text_size = x,
+            _ => unreachable!("`{}` is set with a value of its own kind", self.name()),
+        }
+    }
+}
+
+/// The value of an animated field: a colour, or a length (logical pixels; the opacity is a plain number from 0 to 1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Value {
+    Color([u8; 4]),
+    Length(f32),
+}
+
+impl Value {
+    /// The value as the scene shows it: `#rrggbbaa` for a colour, `12.5px` for a length, `0.5` for the opacity.
+    pub fn text(self, field: Field) -> String {
+        match self {
+            Value::Color(color) => crate::style::hex(color),
+            Value::Length(x) if field == Field::Opacity => x.to_string(),
+            Value::Length(x) => format!("{x}px"),
+        }
+    }
+}
+
+/// A colour or length of a node that a transition or a driver runs on, as the scene shows it: the field, the values it goes
+/// between, how far it is (a fraction of its duration) and its kind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Animation {
+    pub field: Field,
     pub property: &'static str,
-    pub from: [u8; 4],
-    pub to: [u8; 4],
+    pub from: Value,
+    pub to: Value,
     pub progress: f64,
     pub kind: &'static str,
 }
-
-/// The animated properties of a node, by index: the background, the text colour and the border colour.
-const BACKGROUND: usize = 0;
-const COLOR: usize = 1;
-const BORDER_COLOR: usize = 2;
-const PROPERTIES: [&str; 3] = ["background", "color", "border_color"];
 
 /// The group of colours in the bit set of a transition (`transition_colors`).
 const GROUP_COLORS: u32 = 1;
@@ -132,11 +308,11 @@ pub fn ease(easing: Easing, t: f64) -> f64 {
     bezier(u, y1, y2)
 }
 
-/// A transition running on a property: it goes from `from` to `to` between `start_ms` and `start_ms + duration_ms`.
+/// A transition running on a field: it goes from `from` to `to` between `start_ms` and `start_ms + duration_ms`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Run {
-    from: [u8; 4],
-    to: [u8; 4],
+    from: Value,
+    to: Value,
     start_ms: i64,
     duration_ms: i64,
     easing: Easing,
@@ -151,21 +327,30 @@ impl Run {
         ((now - self.start_ms) as f64 / self.duration_ms as f64).clamp(0.0, 1.0)
     }
 
-    fn at(&self, now: i64) -> [u8; 4] {
-        mix(self.from, self.to, ease(self.easing, self.fraction(now)))
+    fn at(&self, now: i64) -> Value {
+        blend(self.from, self.to, ease(self.easing, self.fraction(now)))
     }
 }
 
-/// A property of a node: its last target (the value its style asks for) and the transition running towards it.
+/// The value between `from` and `to` at `t`: a colour by `mix`, a length linearly.
+fn blend(from: Value, to: Value, t: f64) -> Value {
+    match (from, to) {
+        (Value::Color(a), Value::Color(b)) => Value::Color(mix(a, b, t)),
+        (Value::Length(a), Value::Length(b)) => Value::Length(a + (b - a) * t as f32),
+        _ => unreachable!("a run goes between values of one kind"),
+    }
+}
+
+/// A field of a node: its last target (the value its style asks for) and the transition running towards it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Prop {
-    target: [u8; 4],
+    target: Value,
     run: Option<Run>,
 }
 
 impl Prop {
-    /// The colour shown at `now`: the running transition's, else the target.
-    fn shown(&self, now: i64) -> [u8; 4] {
+    /// The value shown at `now`: the running transition's, else the target.
+    fn shown(&self, now: i64) -> Value {
         match self.run {
             Some(run) => run.at(now),
             None => self.target,
@@ -173,8 +358,8 @@ impl Prop {
     }
 }
 
-/// The state of a node: its animated properties, by index (`BACKGROUND`, `COLOR`, `BORDER_COLOR`).
-type NodeProps = [Option<Prop>; 3];
+/// The state of a node: its animated fields, each with its target and its running transition.
+type NodeProps = Vec<(Field, Prop)>;
 
 /// The transitions of one surface. The node paths are those of `mark`: `0` is the root, `0/2` its third child.
 #[derive(Debug, Default)]
@@ -189,7 +374,7 @@ impl Motion {
         self.running
     }
 
-    /// Writes the colours shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the
+    /// Writes the values shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the
     /// transitions running on each node. A node seen for the first time takes its values without animating; a node that
     /// is not in `root` any more is forgotten. Returns whether a transition is still running.
     pub fn step(&mut self, root: &mut Node, now_ms: i64) -> bool {
@@ -211,63 +396,63 @@ fn visit(
     next: &mut HashMap<String, NodeProps>,
     running: &mut bool,
 ) {
-    let previous = prev.get(path).copied().unwrap_or([None; 3]);
+    let previous: &[(Field, Prop)] = prev.get(path).map_or(&[], Vec::as_slice);
     let mut animations = Vec::new();
-    let mut props: NodeProps = [None; 3];
+    let mut props: NodeProps = Vec::new();
     let mut child_color = parent_color;
     if let Some(folded) = node.folded.as_mut() {
         let c: &mut Computed = &mut folded.computed;
         let t = c.transition;
-        // The colours as the style asks for them, before the motion writes the shown ones.
-        let (fresh_background, fresh_color) = (c.background, c.color);
-        let fresh_border = c.border_color.unwrap_or(fresh_color);
-        let background =
-            animate(previous[BACKGROUND], fresh_background, t, now, PROPERTIES[BACKGROUND], &mut animations);
-        c.background = background.shown(now);
-        props[BACKGROUND] = Some(background);
-        if folded.inherited.contains(&"color") {
-            // An inherited colour is the parent's shown colour and runs no transition of its own.
-            let shown = parent_color.unwrap_or(c.color);
-            c.color = shown;
-            props[COLOR] = Some(Prop { target: shown, run: None });
-        } else {
-            let color = animate(previous[COLOR], fresh_color, t, now, PROPERTIES[COLOR], &mut animations);
-            c.color = color.shown(now);
-            props[COLOR] = Some(color);
+        let inherits_color = folded.inherited.contains(&"color");
+        // The values as the style asks for them, before the motion writes the shown ones.
+        let fresh: Vec<(Field, Option<Value>)> = Field::ALL.iter().map(|&field| (field, field.get(c))).collect();
+        for (field, fresh) in fresh {
+            let Some(fresh) = fresh else { continue };
+            let inherited = inherits_color && field == Field::Color;
+            let prop = if inherited {
+                // An inherited colour is the parent's shown colour and runs no transition of its own.
+                let own = match fresh {
+                    Value::Color(own) => own,
+                    Value::Length(_) => unreachable!("the text colour is a colour"),
+                };
+                Prop { target: Value::Color(parent_color.unwrap_or(own)), run: None }
+            } else {
+                let before = previous.iter().find(|(f, _)| *f == field).map(|(_, p)| *p);
+                animate(before, fresh, t, now, field, &mut animations)
+            };
+            if prop.run.is_some() || inherited {
+                field.set(c, prop.shown(now));
+            }
+            props.push((field, prop));
         }
-        let border = animate(previous[BORDER_COLOR], fresh_border, t, now, PROPERTIES[BORDER_COLOR], &mut animations);
-        if border.run.is_some() {
-            c.border_color = Some(border.shown(now));
+        if props.iter().any(|(_, p)| p.run.is_some()) {
+            *running = true;
         }
-        props[BORDER_COLOR] = Some(border);
         child_color = Some(c.color);
     }
-    if props.iter().flatten().any(|p| p.run.is_some()) {
-        *running = true;
-    }
     node.animations = animations;
-    next.insert(path.to_string(), props);
     for (i, child) in node.children.iter_mut().enumerate() {
         visit(prev, child, &format!("{path}/{i}"), child_color, now, next, running);
     }
+    next.insert(path.to_string(), props);
 }
 
-/// The state of one property after `now`: a first sight takes the target, a changed target starts a transition from the
-/// colour shown now (when the node has the colour group and a duration), and a running transition goes on until it ends.
-/// A running transition is listed in `out`.
+/// The state of one field after `now`: a first sight takes the target, a changed target starts a transition from the value
+/// shown now (when the field is a colour, the node has the colour group and the transition has a duration), and a running
+/// transition goes on until it ends. A running transition is listed in `out`.
 fn animate(
     previous: Option<Prop>,
-    target: [u8; 4],
+    target: Value,
     t: Transition,
     now: i64,
-    property: &'static str,
+    field: Field,
     out: &mut Vec<Animation>,
 ) -> Prop {
     let Some(previous) = previous else {
         return Prop { target, run: None };
     };
     let run = if previous.target != target {
-        if t.groups & GROUP_COLORS != 0 && t.duration_ms > 0 {
+        if field.is_color() && t.groups & GROUP_COLORS != 0 && t.duration_ms > 0 {
             Some(Run {
                 from: previous.shown(now),
                 to: target,
@@ -284,7 +469,8 @@ fn animate(
     let prop = Prop { target, run: run.filter(|run| now < run.end()) };
     if let Some(run) = prop.run {
         out.push(Animation {
-            property,
+            field,
+            property: field.name(),
             from: run.from,
             to: run.to,
             progress: (run.fraction(now) * 1000.0).round() / 1000.0,
@@ -469,11 +655,42 @@ mod tests {
         let mut n = node(GREEN, LINEAR_200);
         assert!(motion.step(&mut n, 100));
         assert_eq!(background(&n), shown, "the shown colour is the start");
-        assert_eq!(n.animations[0].from, shown);
-        assert_eq!(n.animations[0].to, GREEN);
+        assert_eq!(n.animations[0].from, Value::Color(shown));
+        assert_eq!(n.animations[0].to, Value::Color(GREEN));
         let mut n = node(GREEN, LINEAR_200);
         motion.step(&mut n, 200);
         assert_eq!(background(&n), mix(shown, GREEN, 0.5), "half of the full 200ms later");
+    }
+
+    /// Every field reads back what it writes, and it is the field of its own name (`computed_json`'s names).
+    #[test]
+    fn every_field_reads_back_what_it_writes() {
+        let mut c = style::NONE;
+        c.width = Some(1.0);
+        c.height = Some(1.0);
+        c.min_width = Some(1.0);
+        c.min_height = Some(1.0);
+        c.max_width = Some(1.0);
+        c.max_height = Some(1.0);
+        for (i, field) in Field::ALL.into_iter().enumerate() {
+            let value =
+                if field.is_color() { Value::Color([i as u8, 2, 3, 255]) } else { Value::Length(i as f32 + 0.5) };
+            field.set(&mut c, value);
+            assert_eq!(field.get(&c), Some(value), "{}", field.name());
+        }
+        assert_eq!(Field::ALL.len(), 25);
+        let names: std::collections::HashSet<&str> = Field::ALL.iter().map(|f| f.name()).collect();
+        assert_eq!(names.len(), Field::ALL.len(), "the names are unique");
+    }
+
+    /// An optional length that is not set has no value, so it is never animated.
+    #[test]
+    fn an_unset_optional_length_has_no_value() {
+        let c = style::NONE;
+        assert_eq!(c.width, None);
+        assert_eq!(Field::Width.get(&c), None);
+        assert_eq!(Field::MaxHeight.get(&c), None);
+        assert_eq!(Field::Gap.get(&c), Some(Value::Length(0.0)));
     }
 
     /// Without the colour group the change is a jump.

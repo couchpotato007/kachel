@@ -581,7 +581,9 @@ fn node_json(node: &Node) -> Json {
         let animations: Vec<Json> = node
             .animations
             .iter()
-            .map(|a| json!({"property": a.property, "from": style::hex(a.from), "to": style::hex(a.to), "progress": a.progress, "kind": a.kind}))
+            .map(|a| {
+                json!({"property": a.property, "from": a.from.text(a.field), "to": a.to.text(a.field), "progress": a.progress, "kind": a.kind})
+            })
             .collect();
         let object = out.as_object_mut().expect("the node is an object");
         object.insert("animations".into(), Json::Array(animations));
