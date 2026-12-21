@@ -35,6 +35,24 @@ translated button needs its painted place, and the `painted` box of the scene JS
 `computed` shows `translate` and `scale` when they are not the default. Children paint under the transform of their parent.
 A transition of a transform is in the `transform` group (see `docs/guides/motion.md`).
 
+Shadows and gradients are paint only too (#113, ADR 0070). `s.shadow_none`, `s.shadow_2xs`, `s.shadow_xs`, `s.shadow_sm`
+(also `s.shadow`), `s.shadow_md`, `s.shadow_lg`, `s.shadow_xl` and `s.shadow_2xl` are Tailwind v4's box shadows, one or two
+layers of black at 5 to 25 %. A shadow is drawn outside the element's box and under its background: nothing of it shows
+under the element. `s.shadow_color(c)` sets the colour of every layer; write it after the shadow it colours
+(`s.shadow_lg, s.shadow_color(#2563eb80)` for a soft blue one). `s.bg_linear_to_t`, `_tr`, `_r`, `_br`, `_b`, `_bl`, `_l` and
+`_tl` make the background a linear gradient towards that side or corner. Its stops follow the direction: `s.from(c)` at
+0 %, `s.via(c)` at 50 % (only when written) and `s.to(c)` at 100 %. A missing `from` or `to` is transparent, so `s.from(c)`
+alone fades to nothing. The stops are mixed in OKLab, premultiplied by alpha, as the colour transitions are. A gradient
+replaces the background colour. `computed` shows `shadow` (its layers) and `gradient` (its direction and stops) when set.
+
+```kachel check
+import "kachel/style" as s
+
+component Panel()
+  Box { style = [s.p(4), s.rounded_lg, s.bg_linear_to_r, s.from(s.sky_500), s.via(s.white), s.to(s.violet_600), s.shadow_md, s.shadow_color(#00000040)] }
+end
+```
+
 ```kachel check
 import "kachel/style" as s
 
