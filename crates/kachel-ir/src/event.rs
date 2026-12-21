@@ -827,6 +827,12 @@ impl<'a> Runtime<'a> {
         self.sched.borrow_mut().connected = true;
     }
 
+    /// The logical size of the output `name` in pixels, if it is listed (#118): a popup's bounds are the output's.
+    pub fn output_size(&self, name: &str) -> Option<(f32, f32)> {
+        let (width, height, _) = self.sched.borrow().niri.output_geometry(name)?;
+        Some((width as f32, height as f32))
+    }
+
     /// Sets the outputs from a backend that knows them itself (the Wayland display, ADR 0032). The answers of niri for the
     /// outputs are ignored from now on. The `each_output` callbacks run for the outputs that are new, and the surfaces of
     /// the outputs that are gone are closed.

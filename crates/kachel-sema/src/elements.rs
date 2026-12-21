@@ -17,6 +17,8 @@ pub enum PropTy {
     HoverHandler,
     /// `[Style]`: the utilities of the `style` property, a list of the type `Style` of `kachel/style` (ADR 0033).
     Styles,
+    /// A prelude enum by name (`Placement`, `Align`), a value of it (#118).
+    Enum(&'static str),
 }
 
 /// How a prop is filled in when it is left out (SPEC 10.1). A value is the default of the prop.
@@ -29,6 +31,10 @@ pub enum PropFill {
     Bool(bool),
     /// The empty list (`style`).
     EmptyArray,
+    /// A variant of a prelude enum without payload, by name (`Below`, `Center`) (#118).
+    Variant(&'static str),
+    /// A `Length` literal in logical pixels (`0px`) (#118).
+    Pixels(f64),
 }
 
 /// One prop of a built-in element: its name, its type and how it is filled in.
@@ -70,6 +76,19 @@ static CONTAINER_PROPS: [PropSpec; 5] = [
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
 ];
 
+/// The props of `Popup`, in declaration order (#118). Its children are its content, not a prop.
+static POPUP_PROPS: [PropSpec; 9] = [
+    PropSpec { name: "placement", ty: PropTy::Enum("Placement"), fill: PropFill::Variant("Below") },
+    PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Variant("Center") },
+    PropSpec { name: "offset", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
+    PropSpec { name: "on_dismiss", ty: PropTy::Handler, fill: PropFill::Optional },
+    PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
+    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
+    PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+];
+
 /// The props of a built-in element (SPEC 10.1) in declaration order, `width` and `height` (optional) included. A
 /// component has no built-in props here, so it gets none.
 pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
@@ -77,6 +96,7 @@ pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
         ElementRef::Text => &TEXT_PROPS,
         ElementRef::Button => &BUTTON_PROPS,
         ElementRef::Row | ElementRef::Column | ElementRef::Box => &CONTAINER_PROPS,
+        ElementRef::Popup => &POPUP_PROPS,
         ElementRef::Component(_) => &[],
     }
 }

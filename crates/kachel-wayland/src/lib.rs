@@ -163,6 +163,10 @@ impl SurfaceBackend for WaylandBackend {
     }
 
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        // Popups are `xdg_popup` surfaces of their bar, which come with M5-12 (#118).
+        if desc.popup.is_some() {
+            return Err("popups on Wayland come with M5-12".to_string());
+        }
         let mut client = self.client.borrow_mut();
         let Some(output) = client.app.output_named(&desc.output) else {
             return Err(format!("there is no output `{}` on the Wayland display", desc.output));

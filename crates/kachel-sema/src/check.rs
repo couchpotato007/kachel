@@ -2338,6 +2338,7 @@ impl<'a> Checker<'a> {
                     "Column" => Some(ElementRef::Column),
                     "Box" => Some(ElementRef::Box),
                     "Button" => Some(ElementRef::Button),
+                    "Popup" => Some(ElementRef::Popup),
                     _ => None,
                 },
             },
@@ -2384,7 +2385,7 @@ impl<'a> Checker<'a> {
             }
             Some(builtin) => {
                 let rule = match builtin {
-                    ElementRef::Row | ElementRef::Column | ElementRef::Box => ChildRule::Allowed,
+                    ElementRef::Row | ElementRef::Column | ElementRef::Box | ElementRef::Popup => ChildRule::Allowed,
                     _ => ChildRule::Refused,
                 };
                 (self.builtin_props(builtin), rule)
@@ -2535,11 +2536,15 @@ impl<'a> Checker<'a> {
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::Enum(name) => {
+                        let en = self.prelude_enum(name).expect("the prelude declares the enum of a built-in prop");
+                        Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
+                    }
                 };
                 let fill = match spec.fill {
                     Fill::Required => PropFill::Required,
                     Fill::Optional => PropFill::Optional,
-                    Fill::Bool(_) | Fill::EmptyArray => PropFill::Default,
+                    Fill::Bool(_) | Fill::EmptyArray | Fill::Variant(_) | Fill::Pixels(_) => PropFill::Default,
                 };
                 (spec.name.to_string(), ty, fill)
             })

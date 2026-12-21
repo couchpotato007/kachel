@@ -1,0 +1,2 @@
+# popup_nested (#118): the inner popup is parented to the outer one, and is named after it.
+inspect --socket {socket} --json tree

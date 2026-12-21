@@ -2459,6 +2459,24 @@ Corrected: make the directory readable, or move it out of the project.
 ",
     },
     CodeInfo {
+        code: "W0014",
+        title: "a popup cannot be opened on the backend",
+        explain: "\
+W0014: a popup cannot be opened on the backend
+
+A `Popup` is shown as its own surface (#118). The backend that presents the shell may refuse to open it: the Wayland
+backend does until popups come with M5-12. The warning names the popup and the reason, once for each popup that the
+backend refuses while its node is in the tree. The popup is skipped, and its parent is not affected: the run goes on, and
+the exit code is not changed. A refused popup is not a refused bar (E0016).
+
+Wrong: a `Popup` in a shell that runs on a backend without popup surfaces.
+
+    shell.bar({output = \"DP-1\", anchor = Top, height = 30px}, Bar {})
+
+Corrected: until the backend supports popups, use the headless backend, or keep the popup's content in the bar.
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\

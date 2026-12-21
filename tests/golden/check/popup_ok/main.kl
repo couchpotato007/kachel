@@ -1,0 +1,11 @@
+component Bar()
+  Box {
+    Popup {
+      placement = Above,
+      align = End,
+      offset = 4px,
+      on_dismiss = fn() print("dismissed") end,
+      Text { text = "menu" },
+    },
+  }
+end

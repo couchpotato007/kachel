@@ -14,12 +14,14 @@ use taffy::prelude::*;
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use reload::{CarriedState, CarriedSurface, Carry, Check, QUIET_MS};
 pub use shell::{
-    BackendEvent, Headless, NoDisplay, PointerAction, Shell, SurfaceBackend, SurfaceDesc, SurfaceId, SurfaceView,
+    BackendEvent, Headless, NoDisplay, PointerAction, PopupDesc, Shell, SurfaceBackend, SurfaceDesc, SurfaceId,
+    SurfaceView,
 };
 pub use tree::{StateError, Tree};
 
 mod inspect;
 mod motion;
+mod positioner;
 mod reload;
 mod shell;
 mod style;
@@ -46,6 +48,15 @@ pub enum Align {
     Stretch,
 }
 
+/// Where a popup sits next to its parent element (#118, `Placement` of the prelude): below, above, left or right of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    Below,
+    Above,
+    Left,
+    Right,
+}
+
 /// What a node of the instance tree is. The look of an element is its `style` (ADR 0033), not a field here.
 #[derive(Debug, Clone)]
 pub enum Kind {
@@ -60,6 +71,8 @@ pub enum Kind {
     /// `Button`: a label. It has no look of its own: `active` is semantic, and a style that depends on it is a reactive
     /// `style` list. It has no children.
     Button { text: String, active: bool },
+    /// `Popup` (#118): anchored to its parent element, with its children as its content. `offset` is in logical pixels.
+    Popup { placement: Placement, align: Align, offset: f32 },
     /// A component instance. Its only child is the element the component returned.
     Component { scope: Scope },
     /// A component that panicked while it was built: its subtree is replaced by this node (ADR 0009 point 5, ADR 0023).
@@ -132,6 +145,11 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
         ElementKind::Column => Kind::Column,
         ElementKind::Box => Kind::Box,
         ElementKind::Button => Kind::Button { text: text_prop(props, "text"), active: bool_prop(props, "active") },
+        ElementKind::Popup => Kind::Popup {
+            placement: placement_prop(props),
+            align: align_prop(props),
+            offset: opt_length(props, "offset").unwrap_or(0.0),
+        },
         ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => {
             unreachable!("a component is built by its instance")
         }
@@ -152,6 +170,25 @@ pub(crate) fn opt_length(props: &[(Rc<str>, Owned)], label: &str) -> Option<f32>
 
 fn text_prop(props: &[(Rc<str>, Owned)], label: &str) -> String {
     prop(props, label).and_then(text_of).map_or_else(String::new, str::to_string)
+}
+
+/// The `placement` prop of a `Popup`: the tag of the prelude's `Placement` (`Below` is 0). Sema gives every prop a value.
+fn placement_prop(props: &[(Rc<str>, Owned)]) -> Placement {
+    match prop(props, "placement").map(Owned::tag) {
+        Some(1) => Placement::Above,
+        Some(2) => Placement::Left,
+        Some(3) => Placement::Right,
+        _ => Placement::Below,
+    }
+}
+
+/// The `align` prop of a `Popup`: the tag of the prelude's `Align` (`Start` is 0, `Center` 1, `End` 2).
+fn align_prop(props: &[(Rc<str>, Owned)]) -> Align {
+    match prop(props, "align").map(Owned::tag) {
+        Some(0) => Align::Start,
+        Some(2) => Align::End,
+        _ => Align::Center,
+    }
 }
 
 fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
@@ -226,7 +263,7 @@ pub fn layout(
         Size { width: AvailableSpace::Definite(width), height: AvailableSpace::Definite(height) },
     )
     .expect("taffy layout");
-    place(root, &tree, top, (0.0, 0.0));
+    place(root, &tree, top, (0.0, 0.0), true);
     set_painted(root, (1.0, 0.0, 0.0));
     LayoutPass::Full
 }
@@ -266,6 +303,7 @@ fn same_layout(node: &Node, old: &Node) -> bool {
         (Kind::Component { .. }, Kind::Component { .. }) => true,
         (Kind::Error { component: a, code: x, .. }, Kind::Error { component: b, code: y, .. }) => a == b && x == y,
         (Kind::Row, Kind::Row) | (Kind::Column, Kind::Column) | (Kind::Box, Kind::Box) => true,
+        (Kind::Popup { .. }, Kind::Popup { .. }) => true,
         _ => false,
     };
     let same_style = match (&node.folded, &old.folded) {
@@ -423,11 +461,32 @@ fn add(
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
-        Kind::Box => {
+        // A popup takes no room in its parent (#118): inside a surface it is out of the flow, with no taffy children. Its
+        // content is laid out on its own surface, where the popup is the root.
+        Kind::Popup { .. } if !root => {
+            tree.new_leaf(Style { display: Display::None, ..Default::default() }).expect("taffy leaf")
+        }
+        Kind::Box | Kind::Popup { .. } => {
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
     }
+}
+
+/// The size a popup takes at its largest (#118): its node laid out at max-content, with its `width` and `height` props
+/// when they are set. Its children are laid out as the children of a column, and its nested popups are out of the flow.
+pub(crate) fn popup_size(node: &Node, fs: &mut FontSystem, measure: &mut Measure) -> (f32, f32) {
+    let mut tree: TaffyTree<()> = TaffyTree::new();
+    let style = container(&computed(node), FlexDirection::Column, false, (0.0, 0.0));
+    let children: Vec<NodeId> =
+        node.children.iter().map(|c| add(c, &mut tree, fs, measure, (0.0, 0.0), false)).collect();
+    let top = tree.new_with_children(style, &children).expect("taffy container");
+    tree.compute_layout(top, Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent })
+        .expect("taffy layout");
+    let size = tree.layout(top).expect("taffy layout").size;
+    let width = opt_length(&node.props, "width").unwrap_or(size.width);
+    let height = opt_length(&node.props, "height").unwrap_or(size.height);
+    (width.ceil(), height.ceil())
 }
 
 /// The taffy node of a flex container with the children of `node`.
@@ -499,20 +558,24 @@ fn error_text(component: &str, code: &str) -> String {
 }
 
 /// Sets the bounds of `node`, whose taffy node is `id`, given the absolute origin of its parent's box.
-fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32)) {
+///
+/// `top` is true for the root of a surface: a popup there is the root of its own surface, and it is placed like a box. A
+/// popup below the root is out of the flow (#118): no bounds, and its children are not placed here.
+fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32), top: bool) {
     let layout = tree.layout(id).expect("taffy layout of a node");
     let x = parent.0 + layout.location.x;
     let y = parent.1 + layout.location.y;
     match node.kind {
         Kind::Component { .. } => {
-            place(&mut node.children[0], tree, id, parent);
+            place(&mut node.children[0], tree, id, parent, top);
             node.bounds = node.children[0].bounds;
         }
+        Kind::Popup { .. } if !top => node.bounds = Bounds::default(),
         _ => {
             node.bounds = Bounds { x, y, w: layout.size.width, h: layout.size.height };
             let child_ids = tree.children(id).expect("taffy children");
             for (child, child_id) in node.children.iter_mut().zip(child_ids) {
-                place(child, tree, child_id, (x, y));
+                place(child, tree, child_id, (x, y), false);
             }
         }
     }
@@ -523,11 +586,24 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32)) 
 /// and an error node shows its line on the red background. The opacity of an element multiplies the alpha of everything it
 /// paints and of its children (ADR 0033).
 pub fn paint(node: &Node, painter: &mut Painter) {
-    paint_at(node, painter, 1.0);
+    // The root of a popup surface is painted itself; the popups below it are on their own surfaces (#118).
+    if let Kind::Popup { .. } = node.kind {
+        let c = computed(node);
+        paint_box(node, painter, &c, c.opacity);
+        for child in &node.children {
+            paint_at(child, painter, c.opacity);
+        }
+    } else {
+        paint_at(node, painter, 1.0);
+    }
 }
 
 /// `paint` with the product of the opacities of the ancestors (`opacity`), the node's own included once it is applied.
 fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
+    // A popup below a surface root is painted on its own surface, not in its parent (#118).
+    if matches!(node.kind, Kind::Popup { .. }) {
+        return;
+    }
     let c = computed(node);
     let opacity = opacity * c.opacity;
     let b = node.painted;
@@ -546,7 +622,8 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
             painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
             centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE * s, 400, scaled(WHITE, opacity));
         }
-        Kind::Component { .. } => {}
+        // A popup returned above: it is painted on its own surface.
+        Kind::Component { .. } | Kind::Popup { .. } => {}
     }
     for child in &node.children {
         paint_at(child, painter, opacity);
@@ -618,6 +695,7 @@ fn node_json(node: &Node) -> Json {
         Kind::Row => ("Row".to_string(), false),
         Kind::Column => ("Column".to_string(), false),
         Kind::Box => ("Box".to_string(), false),
+        Kind::Popup { .. } => ("Popup".to_string(), false),
         Kind::Button { .. } => ("Button".to_string(), false),
         Kind::Component { scope } => (scope.component.clone(), true),
         Kind::Error { .. } => ("Error".to_string(), false),
@@ -714,7 +792,7 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     out.insert("margin".into(), json!(c.margin));
     let direction = match kind {
         Kind::Row => Some("row"),
-        Kind::Column | Kind::Box => Some("column"),
+        Kind::Column | Kind::Box | Kind::Popup { .. } => Some("column"),
         _ => None,
     };
     if direction.is_some() {
@@ -1011,6 +1089,31 @@ mod tests {
     /// A node scales about the centre of its layout box, then translates; its children paint under its transform (#111).
     /// A box of 100 x 40 scaled 50% has its centre at (50, 20) and is 50 x 20 there, and a translate of 8px moves it to x 33.
     /// A child at (10, 10, 20, 10) paints at (38, 15), 10 x 5. An untransformed node paints its layout box exactly.
+    /// A popup takes no room in its parent (#118): a row with a text and a popup lays out as the row with the text alone.
+    #[test]
+    fn a_popup_takes_no_room_in_its_parent() {
+        fn text(label: &str) -> Node {
+            let mut node = boxed(Bounds::default(), style::NONE);
+            node.kind = Kind::Text { text: label.to_string() };
+            node
+        }
+        fn laid_out(children: Vec<Node>) -> Node {
+            let mut row = boxed(Bounds::default(), style::NONE);
+            row.kind = Kind::Row;
+            row.children = children;
+            layout(&mut row, 200.0, 100.0, &mut font_system(), &mut Measure::default(), None, None);
+            row
+        }
+        let mut popup = boxed(Bounds::default(), style::NONE);
+        popup.kind = Kind::Popup { placement: Placement::Below, align: Align::Center, offset: 0.0 };
+        popup.children.push(text("menu"));
+        let without = laid_out(vec![text("label")]);
+        let with = laid_out(vec![text("label"), popup]);
+        assert_eq!(with.bounds, without.bounds, "the row is as big as without the popup");
+        assert_eq!(with.children[0].bounds, without.children[0].bounds, "the text is where it is without the popup");
+        assert_eq!(with.children[1].bounds, Bounds::default(), "the popup has no bounds in its parent");
+    }
+
     #[test]
     fn painted_box_scales_about_the_centre_then_translates() {
         let mut c = style::NONE;

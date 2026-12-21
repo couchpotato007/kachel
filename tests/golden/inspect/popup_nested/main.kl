@@ -1,0 +1,21 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A popup holding a Box with a Button and a second popup, placed Right of that Box. The inner popup's parent is the outer one.
+component Bar({output})
+  Row { style = [s.p(1)],
+    Box {
+      Button { text = "outer" },
+      Popup { placement = Below,
+        Box { style = [s.p(1), s.bg(s.slate_700)],
+          Button { text = "inner" },
+          Popup { placement = Right, Text { text = "inner", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+        },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

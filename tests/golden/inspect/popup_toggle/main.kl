@@ -1,0 +1,19 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A state toggled by a click shows its popup: the popup surface appears with the `if` and goes with it.
+component Bar({output})
+  state open = false
+  Row { style = [s.p(1)],
+    Box {
+      Button { text = "menu", on_click = fn() open = not open end },
+      if open then
+        Popup { placement = Below, Text { text = "menu open", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+      end,
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
