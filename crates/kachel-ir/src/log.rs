@@ -43,6 +43,12 @@ pub struct Ring {
     next: u64,
 }
 
+impl Default for Ring {
+    fn default() -> Ring {
+        Ring::new()
+    }
+}
+
 impl Ring {
     pub const fn new() -> Ring {
         Ring { entries: VecDeque::new(), next: 1 }
