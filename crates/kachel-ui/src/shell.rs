@@ -304,7 +304,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Runs `main` and then the loop until nothing is pending (SPEC 7): the events are handled, the trees of the surfaces are
     /// settled, and the surfaces with damage are rendered, in each iteration (SPEC 10.4). Returns the panics of the callbacks
-    /// and of the components, in order. A panic of `main` ends the run.
+    /// and of the components, in order. A panic of `main` ends the run, and so does the first frame the GPU cannot draw
+    /// (`render_error`).
     pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
         self.backend.start(self.tree.runtime());
         self.tree.runtime().start_main(main)?;
@@ -321,7 +322,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.tree.settle();
             self.frame();
             self.release_after_first_frame();
-            if !self.tree.runtime().step() {
+            // A frame the GPU cannot draw ends the run with its error: the GPU is one per process, so no surface could
+            // draw either, and a bar that stays open would show nothing (ADR 0063 amendment).
+            if self.render_error.is_some() || !self.tree.runtime().step() {
                 break;
             }
             self.serve_inspector();
@@ -494,8 +497,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let mut node = self.tree.surface_snapshot(scope);
             mark(&mut node, "0", &pointer);
             let pass = layout(&mut node, width, height, &mut self.fonts, &mut self.measure, previous);
-            let mut painter = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
-                .expect("a non-empty surface");
+            let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND) else {
+                // The surface is empty after scaling: the GPU cannot draw it (E0029), and the run ends (ADR 0063).
+                let (width, height) = (width as u32, height as u32);
+                self.render_error.get_or_insert(RenderError::EmptyFrame { width, height, scale });
+                continue;
+            };
             paint(&node, &mut painter);
             let list = painter.finish();
             match self.backend.present(open.id, &list, &mut self.fonts) {

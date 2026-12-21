@@ -66,3 +66,6 @@ frame is drawn without a change and that an idle bar uses 0.0 % CPU.
 ## Known limitation (not fixed in M4-11)
 The thread's GPU is created by whoever needs it first. If a headless render (the inspector's `screenshot`) creates it
 before the first Wayland present, the Wayland surface may not be creatable on that GPU, and the present fails with E0028.
+
+## Amendment (2026-12-21)
+The first frame the GPU cannot draw ends the run (E0028/E0029/E0030, exit 1); before, the bar stayed open without frames and without a message. The shell checks `render_error` after each render pass (`Shell::run`), and an empty surface after scaling is E0029 instead of a panic.
