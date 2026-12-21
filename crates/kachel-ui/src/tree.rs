@@ -1006,6 +1006,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     hovered: false,
                     pressed: false,
                     folded: None,
+                    animations: Vec::new(),
                 });
             }
             Entry::Instance { scope } => {
@@ -1038,6 +1039,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     hovered: false,
                     pressed: false,
                     folded: None,
+                    animations: Vec::new(),
                 });
             }
             Entry::Region { groups, .. } => {
@@ -1057,6 +1059,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     hovered: false,
                     pressed: false,
                     folded: None,
+                    animations: Vec::new(),
                 });
             }
         }

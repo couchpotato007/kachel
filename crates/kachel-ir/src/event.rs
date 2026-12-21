@@ -666,6 +666,29 @@ impl<'a> Runtime<'a> {
         Ok(())
     }
 
+    /// The current time in ms: the virtual time of a fake clock, else the real time (ADR 0067).
+    pub fn now_ms(&self) -> i64 {
+        self.sched.borrow().now_ms()
+    }
+
+    /// Calls `callback` once, `after_ms` from now, for the next frame of an animation (ADR 0067). A request that is still
+    /// waiting is replaced, so a surface gets one frame per request however many ask for it.
+    pub fn request_frame(&mut self, after_ms: i64, callback: Rc<dyn Fn()>) {
+        self.sched.borrow_mut().debounce("frame", after_ms, callback);
+    }
+
+    /// The due time of the earliest pending timer of a fake clock (ADR 0067). None on a real clock, or without a timer.
+    pub fn next_due(&self) -> Option<i64> {
+        let sched = self.sched.borrow();
+        sched.fake.as_ref()?;
+        sched
+            .heap
+            .iter()
+            .filter(|Reverse((_, id))| sched.pending.contains_key(id))
+            .map(|Reverse((due, _))| *due)
+            .min()
+    }
+
     /// Fake time (`time.advance`, ADR 0031): moves the virtual clock forward by `ms`. The events that are ready are
     /// handled, and the timers due on the way run in order, as the loop runs them. Only a fake clock can be advanced.
     pub fn advance(&mut self, ms: i64) -> Result<(), String> {

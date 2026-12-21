@@ -19,6 +19,7 @@ pub use shell::{
 pub use tree::{StateError, Tree};
 
 mod inspect;
+mod motion;
 mod reload;
 mod shell;
 mod style;
@@ -88,6 +89,8 @@ pub struct Node {
     pub(crate) pressed: bool,
     /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an error).
     pub(crate) folded: Option<style::Folded>,
+    /// The transitions running on the node in this frame (ADR 0067), set by `Motion::step`. Empty when none runs.
+    pub(crate) animations: Vec<motion::Animation>,
 }
 
 /// The text and size of an error node (ADR 0023): the component and the code, in white on a red background.
@@ -561,6 +564,15 @@ fn node_json(node: &Node) -> Json {
         let utilities: Vec<Json> = folded.entries.iter().map(entry_json).collect();
         object.insert("style".into(), Json::Array(utilities));
         object.insert("computed".into(), computed_json(&node.kind, &folded.computed, &folded.inherited));
+    }
+    if !node.animations.is_empty() {
+        let animations: Vec<Json> = node
+            .animations
+            .iter()
+            .map(|a| json!({"property": a.property, "from": style::hex(a.from), "to": style::hex(a.to), "progress": a.progress, "kind": a.kind}))
+            .collect();
+        let object = out.as_object_mut().expect("the node is an object");
+        object.insert("animations".into(), Json::Array(animations));
     }
     out
 }
