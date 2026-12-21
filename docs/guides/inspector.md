@@ -19,5 +19,11 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
 - `pointer surface=NAME x=X y=Y` or `node=P`, `action=move|down|up|leave`: drives the hover and pressed state of a
   surface; `up` over the pressed node runs its handler as `click` does. The result lists the hovered paths and the
   pressed and clicked paths.
+- `key surface=NAME key=KEYSYM [text=T] [mods=ctrl,alt,shift,super]`: delivers a key as the keyboard would, to the focused
+  node and up through its ancestors (the `on_key` handlers of the surfaces guide). `key` is the xkb keysym name and is
+  required. The reply lists `handled_by`, the path of the node that returned `true` (or null), and `focused`, the path of
+  the focused node (or null for the surface root). An unknown modifier is `E0033`. In a `steps` file a line `key ARGS` is
+  this method.
+- The scene marks the focused node with `"focused": true`; no other node carries the key.
 - `fake.log service=niri`: the actions the fake niri recorded so far. `time.advance ms=N`: moves a fake clock (`E0014`
   with a real one). With `--inspect-socket` the fake clock moves only this way, and the run ends when killed.
