@@ -1,0 +1,14 @@
+import "kachel/shell"
+import "kachel/style" as s
+import "kachel/motion"
+
+-- A fresh shell with a spring and a tween: their first values do not animate (ADR 0068), so the first tree has no `animations`.
+component Bar({output})
+  Row { style = [s.p(1)],
+    Box { width = motion.spring(120px, motion.smooth), height = 20px, style = [s.bg(motion.tween(s.sky_500, {duration = 200ms, easing = s.ease_out}))] },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

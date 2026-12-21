@@ -1,0 +1,15 @@
+import "kachel/shell"
+import "kachel/style" as s
+import "kachel/motion"
+
+-- A box whose width springs (ADR 0068): while the width moves, the layout is run again, so the tree reports `layout: full`.
+component Bar({output})
+  state open = false
+  Row { style = [s.p(1)],
+    Box { width = motion.spring((if open then 200px else 40px end), motion.bouncy), height = 20px, style = [s.bg(s.sky_500)] },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
