@@ -479,7 +479,7 @@ fn bars_on_each_output(backend: &str) {
     fs::create_dir_all(&out).expect("the output directory is created");
     let sway = Sway::start(&base.join("run"));
     let shell = base.join("main.kl");
-    fs::write(&shell, SHELL).expect("the shell is written");
+    fs::write(&shell, PANEL_SHELL).expect("the shell is written");
     let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
 
     // The bar is at the top of the output, and the desktop shows below it (grim, ADR 0032).
@@ -546,6 +546,142 @@ fn bars_on_each_output(backend: &str) {
         try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-2").is_none())
     });
     assert!(surfaces(&socket).get("bar-HEADLESS-1").is_some(), "the bar of HEADLESS-1 stays open");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A bar with a button that toggles a panel (ADR 0073): the panel is a solid magenta box at the top right, 8 px in.
+const PANEL_SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
+
+-- One bar per output: its name, and a button that toggles the panel (ADR 0073).
+component Bar({output})
+  state open = false
+  state hot = false
+  Row { style = [s.gap_px(6px)],
+    Text { text = \"{output}\", style = [s.text_px(16px)] },
+    Button {
+      text = \"panel\",
+      on_click = fn() open = not open end,
+      on_hover = fn(h) hot = h end,
+      style = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)]), s.pressed([s.bg(#64748b)])],
+    },
+    if open then
+      Panel { position = TopRight, margin = 8px, style = [s.bg(#ff00ff), s.w_px(100px), s.h_px(50px)] },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+/// The colour of the panel of `PANEL_SHELL`.
+const MAGENTA: [u8; 3] = [0xff, 0x00, 0xff];
+
+#[test]
+fn a_panel_maps_on_open_and_unmaps_on_close_on_sway() {
+    for tool in ["sway", "grim", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        panel_on(backend);
+    }
+}
+
+/// The focused workspace's rectangle, as sway reports it (`get_workspaces`).
+fn workspace_rect(sway: &Sway) -> Json {
+    let workspaces: Json =
+        serde_json::from_str(&sway.msg(&["-t", "get_workspaces"])).expect("sway lists its workspaces");
+    workspaces
+        .as_array()
+        .expect("a list of workspaces")
+        .iter()
+        .find(|ws| ws["focused"] == true)
+        .expect("a focused workspace")["rect"]
+        .clone()
+}
+
+/// The box (x0, y0, x1, y1), inclusive, of the magenta pixels of a screenshot of HEADLESS-1; None when there are none.
+fn magenta_box(sway: &Sway, file: &Path) -> Option<(usize, usize, usize, usize)> {
+    sway.grim("HEADLESS-1", "ppm", file);
+    let bytes = fs::read(file).expect("the screenshot is read");
+    let (width, height, data) = read_ppm(&bytes);
+    let mut found: Option<(usize, usize, usize, usize)> = None;
+    for y in 0..height {
+        for x in 0..width {
+            if pixel(data, width, x, y) == MAGENTA {
+                found = Some(match found {
+                    None => (x, y, x, y),
+                    Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+                });
+            }
+        }
+    }
+    found
+}
+
+/// The panel of `PANEL_SHELL` on `backend`: a click on its button maps the panel as a `panel` surface, drawn at the top
+/// right, 8 px in and below the bar; the workspace keeps its rectangle (no space reserved); a second click unmaps it (#120).
+fn panel_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-p{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, PANEL_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let shot = base.join("panel.ppm");
+    // The bar is on the screenshot before the pointer is used, as in the bar test: its first frame is shown then.
+    wait_for("the bar to be on the screenshot", || {
+        sway.grim("HEADLESS-1", "ppm", &shot);
+        let bytes = fs::read(&shot).expect("the screenshot is read");
+        let (width, _, data) = read_ppm(&bytes);
+        pixel(data, width, 2, 2) == [0, 0, 0]
+    });
+    let desktop = workspace_rect(&sway);
+
+    // Before the click: no panel, and nothing magenta on the output.
+    assert!(surfaces(&socket).get("panel-1").is_none(), "there is no panel before the click");
+    assert_eq!(magenta_box(&sway, &shot), None, "no panel is drawn before the click");
+
+    // The click on the button (hover, press, release, as in the bar test) opens the panel.
+    let tree = surfaces(&socket);
+    let button = find_node(&tree["bar-HEADLESS-1"]["root"], "Button").expect("the bar has a button");
+    let (x, y) = (
+        button["bounds"]["x"].as_f64().expect("x") + button["bounds"]["w"].as_f64().expect("w") / 2.0,
+        button["bounds"]["y"].as_f64().expect("y") + button["bounds"]["h"].as_f64().expect("h") / 2.0,
+    );
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    pointer.move_to(x as u32, y as u32, OUTPUT_SIZE);
+    // The pointer enters the bar before the button is pressed: the press needs the enter to be handled first.
+    sleep(Duration::from_millis(300));
+    wait_for("the button to be hovered", || button_state(&socket) == Some((true, false)));
+    pointer.press();
+    wait_for("the button to be pressed", || button_state(&socket) == Some((true, true)));
+    pointer.release();
+    wait_for("the panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_some()));
+    assert_eq!(surfaces(&socket)["panel-1"]["kind"], "panel", "the panel is a panel surface");
+    wait_for("the panel to be drawn", || magenta_box(&sway, &shot).is_some());
+    let (x0, y0, x1, y1) = magenta_box(&sway, &shot).expect("the panel is drawn");
+    eprintln!("{backend}: the panel is drawn at x {x0}..={x1}, y {y0}..={y1}");
+    assert_eq!((x1 - x0 + 1, y1 - y0 + 1), (100, 50), "the panel is 100 by 50 px");
+    assert_eq!(x1, 800 - 8 - 1, "the panel is 8 px in from the right edge");
+    assert_eq!(y0, 30 + 8, "the panel is 8 px below the bar");
+    assert_eq!(workspace_rect(&sway), desktop, "the panel reserves no space");
+
+    // A second click unmaps it: the surface is gone, and nothing magenta is left.
+    wait_for("the button to be hovered again", || button_state(&socket) == Some((true, false)));
+    pointer.press();
+    wait_for("the button to be pressed again", || button_state(&socket) == Some((true, true)));
+    pointer.release();
+    wait_for("the panel to unmap", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_none()));
+    wait_for("the panel to leave the screenshot", || magenta_box(&sway, &shot).is_none());
+    assert_eq!(workspace_rect(&sway), desktop, "the workspace is the same after the panel closed");
 
     drop(kachel);
     drop(sway);
