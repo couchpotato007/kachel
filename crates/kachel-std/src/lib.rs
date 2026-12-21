@@ -268,6 +268,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/niri", files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))] },
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
     StdPackage { path: STYLE_PATH, files: &[("style.kl", include_str!("../kachel/style/style.kl"))] },
+    StdPackage { path: "kachel/motion", files: &[("motion.kl", include_str!("../kachel/motion/motion.kl"))] },
 ];
 
 /// The intrinsics of all standard packages.
