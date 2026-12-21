@@ -2556,6 +2556,27 @@ used as `kachel doc std/proc.spawn`.
 ",
     },
     CodeInfo {
+        code: "E0028",
+        title: "no usable GPU adapter",
+        explain: "\
+E0028: no usable GPU adapter
+
+`KACHEL_RENDERER=gpu` draws the frames on the GPU through wgpu (ADR 0060). When the process cannot create a GPU adapter
+or device, the commands that render (`kachel render`, `kachel run --headless --snapshot`, and the inspector's
+`screenshot`) stop with exit code 1 and this error; the message names the reason that wgpu gives. The default renderer
+`cpu` never needs a GPU, and `KACHEL_RENDERER` is the only thing that selects the GPU.
+
+Wrong: this machine has no Vulkan driver, so the GPU renderer finds no adapter (here the driver file is missing).
+
+    KACHEL_RENDERER=gpu VK_ICD_FILENAMES=/nonexistent.json kachel render main.kl --out out.png
+
+Corrected: install the Vulkan driver of the GPU. On a machine without a GPU, use the software Vulkan driver lavapipe and
+point `VK_ICD_FILENAMES` at its ICD file, as the devshell does with `KACHEL_LAVAPIPE_ICD`. Or draw with the CPU renderer.
+
+    KACHEL_RENDERER=gpu VK_ICD_FILENAMES=$KACHEL_LAVAPIPE_ICD kachel render main.kl --out out.png
+",
+    },
+    CodeInfo {
         code: "W0012",
         title: "the aarch64 cross check failed",
         explain: "\
