@@ -89,6 +89,20 @@ static POPUP_PROPS: [PropSpec; 9] = [
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
 ];
 
+/// The props of `Panel`, in declaration order (#120). Its children are its content, not a prop. A panel is open while it is
+/// rendered, on the output of the surface that holds it.
+static PANEL_PROPS: [PropSpec; 9] = [
+    PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
+    PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
+    PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
+    PropSpec { name: "exclusive_zone", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
+    PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
+    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
+    PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+];
+
 /// The props of a built-in element (SPEC 10.1) in declaration order, `width` and `height` (optional) included. A
 /// component has no built-in props here, so it gets none.
 pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
@@ -97,6 +111,7 @@ pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
         ElementRef::Button => &BUTTON_PROPS,
         ElementRef::Row | ElementRef::Column | ElementRef::Box => &CONTAINER_PROPS,
         ElementRef::Popup => &POPUP_PROPS,
+        ElementRef::Panel => &PANEL_PROPS,
         ElementRef::Component(_) => &[],
     }
 }
