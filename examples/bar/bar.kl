@@ -32,6 +32,23 @@ component LongDate()
   }
 end
 
+-- The panel under the clock, shown with the date (#120): a surface of its own at the top right of the output. Escape closes
+-- it through `close`, which is the clock's, so the date hides with it.
+component DatePanel({close})
+  Panel { position = TopRight, margin = 8px, keyboard = OnDemand,
+    on_key = fn(k)
+      if k.name == "Escape" then
+        close()
+        true
+      else
+        false
+      end
+    end,
+    style = [s.bg(#2e3440), s.p(3), s.rounded_lg, s.shadow_lg, s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
+    Text { text = "Escape closes this panel" },
+  }
+end
+
 -- The current time, updated every second. A click shows the date beside it, and Escape hides it again (#115): the row
 -- takes keys once a click has focused it. While the pointer is over the clock it shows the seconds too (#117).
 component Clock({format = "%H:%M", color = #ffffff})
@@ -50,6 +67,7 @@ component Clock({format = "%H:%M", color = #ffffff})
     if show_date then Date { color = color } end,
     Button { text = time.format(time.now(1s), if hovering then "%H:%M:%S" else format end), on_click = fn() show_date = not show_date end, style = [s.fg(color)] },
     if hovering then LongDate {} end,
+    if show_date then DatePanel { close = fn() show_date = false end } end,
   }
 end
 
