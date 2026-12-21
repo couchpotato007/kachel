@@ -772,23 +772,47 @@ pub(crate) fn node_id(node: &Node) -> Option<String> {
 }
 
 /// The ids that more than one node of a surface's tree has (W0015, #121), each with the paths of its nodes in tree order.
-/// Ids are listed in the order of their first node.
+/// Ids are listed in the order of their first node. An exiting node and its subtree are left out: an element that leaves
+/// while its successor with the same id enters is no mistake. A tree without ids allocates nothing, and paths are built
+/// only for the ids that are duplicates.
 pub(crate) fn duplicate_ids(root: &Node) -> Vec<(String, Vec<String>)> {
-    fn collect(node: &Node, path: &str, found: &mut Vec<(String, Vec<String>)>) {
+    /// The child indices of a node below the root (the root's path is empty).
+    fn collect(node: &Node, indices: &mut Vec<usize>, found: &mut Vec<(String, Vec<Vec<usize>>)>) {
+        if node.exiting {
+            return;
+        }
         if let Some(id) = node_id(node) {
             match found.iter_mut().find(|(known, _)| *known == id) {
-                Some((_, paths)) => paths.push(path.to_string()),
-                None => found.push((id, vec![path.to_string()])),
+                Some((_, paths)) => paths.push(indices.clone()),
+                None => found.push((id, vec![indices.clone()])),
             }
         }
         for (i, child) in node.children.iter().enumerate() {
-            collect(child, &format!("{path}/{i}"), found);
+            indices.push(i);
+            collect(child, indices, found);
+            indices.pop();
         }
     }
+    /// Whether a node that is not exiting, or one below it, has an id. Checks the props only, so it allocates nothing.
+    fn has_id(node: &Node) -> bool {
+        !node.exiting
+            && ((!matches!(node.kind, Kind::Component { .. }) && node.props.iter().any(|(label, _)| &**label == "id"))
+                || node.children.iter().any(has_id))
+    }
+    if !has_id(root) {
+        return Vec::new();
+    }
     let mut found = Vec::new();
-    collect(root, "0", &mut found);
-    found.retain(|(_, paths)| paths.len() > 1);
+    collect(root, &mut Vec::new(), &mut found);
     found
+        .into_iter()
+        .filter(|(_, paths)| paths.len() > 1)
+        .map(|(id, paths)| {
+            let texts =
+                paths.iter().map(|indices| indices.iter().fold("0".to_string(), |p, i| format!("{p}/{i}"))).collect();
+            (id, texts)
+        })
+        .collect()
 }
 
 /// The type of a node as the scene writes it (`type`), and whether it is a component (`component`).

@@ -2487,7 +2487,8 @@ The `id` prop (#121) names an element for the inspector: `find id=ID` and an age
 an id must be unique in its surface. A built-in element with the same literal id as another one in its component body is
 reported by `check`, with both places. At runtime a surface whose tree has two nodes with one id is reported once per run
 on stderr, and `tree` shows it in the surface's `warnings` (the code, the id and the paths of the nodes). The run goes on,
-and the exit code does not change. The ids of a `for` that depend on the item are unique: `ws-{idx}` is one id per item.
+and the exit code does not change. An element that is leaving (its exit runs, `exiting`) and its subtree do not count, so an
+id can pass from one element to the next. The ids of a `for` that depend on the item are unique: `ws-{idx}` is one id per item.
 
 Wrong: two buttons with the same id.
 

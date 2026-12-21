@@ -1,0 +1,7 @@
+# The toggle swaps the Box (ghost, `exiting: true`) for a Text with the same id. Mid-exit the tree has no `warnings`, and
+# no W0015 is printed; `find` still returns the ghost, marked `exiting`. After `advance 1s` there is one id left and no warning.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} --json find id=p
+advance 1s
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1

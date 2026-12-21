@@ -4,8 +4,8 @@
 
 use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -69,6 +69,9 @@ impl Criteria<'_> {
             && self.id.is_none_or(|wanted| id.as_deref() == Some(wanted));
         if matches {
             let mut entry = json!({"surface": surface, "path": path, "type": kind});
+            if node.exiting {
+                entry["exiting"] = json!(true);
+            }
             if let Some(id) = &id {
                 entry["id"] = json!(id);
             }
