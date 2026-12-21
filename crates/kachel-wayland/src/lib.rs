@@ -22,6 +22,7 @@ use niri_ipc::Output;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData};
 use smithay_client_toolkit::output::OutputState;
 use smithay_client_toolkit::registry::RegistryState;
+use smithay_client_toolkit::seat::keyboard::Modifiers;
 use smithay_client_toolkit::seat::SeatState;
 use smithay_client_toolkit::shell::wlr_layer::{
     Anchor as EdgeAnchor, KeyboardInteractivity, Layer, LayerShell, LayerSurface,
@@ -193,6 +194,9 @@ impl WaylandBackend {
             compositor,
             layer_shell,
             pointer: None,
+            keyboard: None,
+            focus: None,
+            modifiers: Modifiers::default(),
             bars: Vec::new(),
             events: Vec::new(),
         };

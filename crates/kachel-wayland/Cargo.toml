@@ -16,3 +16,5 @@ wayland-client = "0.31"
 # client_system: the connection's wl_display is shared with wgpu (ADR 0063). libwayland comes from the devshell.
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wgpu = "30"
+# The keysym names of the keyboard (#116): the same crate smithay-client-toolkit uses, for `keysym_get_name`.
+xkbcommon = "0.8"

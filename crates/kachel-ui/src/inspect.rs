@@ -819,13 +819,34 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 }
             }
         }
-        let (handled_by, focused) = self.deliver_key(index, &press)?;
-        let dismissed = if handled_by.is_none() && name == "Escape" { self.dismiss_escape(index)? } else { None };
+        let (handled_by, focused, dismissed) = self.key_press(index, &press)?;
         let mut reply = json!({"handled_by": handled_by, "focused": focused});
         if let Some(dismissed) = dismissed {
             reply["dismissed"] = json!(dismissed);
         }
         Ok(reply)
+    }
+
+    /// A key press of the keyboard focus of the backend on the open surface `id` (#116, ADR 0071): the same as a `key`
+    /// request, and as the shell applies it between two iterations of the loop. A surface that is not open does nothing; a
+    /// panic in a handler is reported and the run goes on.
+    pub(crate) fn key_event(&mut self, id: SurfaceId, press: &KeyPress) {
+        let Some(index) = self.open.iter().position(|open| open.id == id) else {
+            return;
+        };
+        let _ = self.key_press(index, press);
+    }
+
+    /// Delivers `press` to the open surface at `index` (#115, #118): `deliver_key`, then `Escape` that no handler took
+    /// dismisses a popup with an `on_dismiss`. The result is the handling path, the focused path and the dismissed popup.
+    fn key_press(
+        &mut self,
+        index: usize,
+        press: &KeyPress,
+    ) -> Result<(Option<String>, Option<String>, Option<String>), RpcError> {
+        let (handled_by, focused) = self.deliver_key(index, press)?;
+        let dismissed = if handled_by.is_none() && press.name == "Escape" { self.dismiss_escape(index)? } else { None };
+        Ok((handled_by, focused, dismissed))
     }
 
     /// `pointer {surface, x, y | node, action}` with `action` `move`, `down`, `up` or `leave` (SPEC 11.4, ADR 0033 point 5):

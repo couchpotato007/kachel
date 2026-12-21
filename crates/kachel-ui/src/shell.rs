@@ -12,7 +12,7 @@ use kachel_ir::{Anchor, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, Surf
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, RenderError};
 use serde_json::{json, Value as Json};
 
-use crate::inspect::{mark, Inspector, Pointer};
+use crate::inspect::{mark, Inspector, KeyPress, Pointer};
 use crate::motion::{Motion, FRAME_MS};
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
@@ -170,6 +170,10 @@ pub enum BackendEvent {
     /// A frame callback of the surface arrived: the compositor is ready for its next frame (ADR 0032). Only a backend that
     /// `paces_frames` reports these.
     Frame(SurfaceId),
+    /// A key was pressed while `surface` had the keyboard focus (#116, ADR 0071): `name` is the xkb keysym name (`Escape`,
+    /// `Down`, `a`), `text` what the key produces (empty if none), and the modifiers. The shell delivers it as a `key`
+    /// request does. Releases and repeats are not reported.
+    Key { surface: SurfaceId, name: String, text: String, ctrl: bool, alt: bool, shift: bool, super_: bool },
 }
 
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
@@ -529,6 +533,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 BackendEvent::Outputs(outputs) => self.tree.runtime().set_outputs(outputs),
                 BackendEvent::Pointer { surface, action, x, y } => self.pointer_event(surface, action, x, y),
                 BackendEvent::Frame(surface) => self.frame_callback(surface),
+                BackendEvent::Key { surface, name, text, ctrl, alt, shift, super_ } => {
+                    let press = KeyPress { name, text, ctrl, alt, shift, logo: super_ };
+                    self.key_event(surface, &press);
+                }
             }
         }
         self.tree.settle();
@@ -1321,6 +1329,64 @@ end
             assert_eq!(shell.open[0].frames, settled, "a callback after the transition settled draws nothing");
         });
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A bar whose root takes keys and shows the name of the last one (#116).
+    const KEY_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "none"
+  Row {
+    on_key = fn(k)
+      seen = k.name
+      true
+    end,
+    Text { text = seen },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// A key of the keyboard focus runs the `on_key` of the root of its surface (#116): the backend queues it as
+    /// `BackendEvent::Key`, and the shell delivers it on the next iteration of the loop.
+    #[test]
+    fn a_key_event_runs_the_on_key_of_its_surface() {
+        let dir = std::env::temp_dir().join(format!("kachel-key-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, KEY_PROGRAM).expect("the program is written");
+        let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let backend = Paced { inner: Headless::default(), queued: Rc::clone(&queued) };
+        with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+            let id = shell.open[0].id;
+            queued.borrow_mut().push(BackendEvent::Key {
+                surface: id,
+                name: "Down".to_string(),
+                text: String::new(),
+                ctrl: false,
+                alt: false,
+                shift: false,
+                super_: false,
+            });
+            shell.apply_backend_events();
+            let root = &shell.open[0].last.as_ref().expect("a frame").0;
+            assert!(texts(root).iter().any(|t| t == "Down"), "the key ran on_key: {:?}", texts(root));
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn texts(node: &Node) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Kind::Text { text } = &node.kind {
+            out.push(text.clone());
+        }
+        for child in &node.children {
+            out.extend(texts(child));
+        }
+        out
     }
 
     fn first_button(node: &Node) -> Option<Bounds> {
