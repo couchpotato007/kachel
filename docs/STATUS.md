@@ -154,6 +154,10 @@ the wallpaper moved to a new M6 "Editor and theming"; later milestones moved by 
 field, `on_hover`, `Popup`, `shell.panel`, inspector `find`/`id`/revisions/`key`/`clock`/`wait`/`logs`/`reload`,
 `kachel mcp`, Reduce Motion; incremental frames only if the demo panel's 60 Hz slide takes over 2 ms a frame or 5 % CPU.
 New glossary terms: animated binding, frame clock, panel, popup, revision, transition.
+Progress on `m5-motion-panels` (strictly one ticket after another; work orders in `/home/dev/.cache/kachel-m5-notes/`):
+- #107 (M5-00) done: `kachel doc guides`, `kachel doc guide NAME [--json]`, E0031; guides in `docs/guides/` (styles,
+  motion, surfaces, services, inspector, tools) embedded in the binary, their blocks checked on both backends;
+  LANGUAGE.md 790 lines (budget 800, ADR 0061 amendment).
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
