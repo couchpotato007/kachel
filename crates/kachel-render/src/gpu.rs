@@ -246,7 +246,9 @@ const QUAD_STRIDE: u64 = 128;
 fn quad_bytes(quads: &[Quad]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(quads.len() * QUAD_STRIDE as usize);
     for quad in quads {
-        for vector in [quad.rect, quad.inner, quad.params, quad.color, quad.extra[0], quad.extra[1], quad.extra[2], quad.extra[3]] {
+        for vector in
+            [quad.rect, quad.inner, quad.params, quad.color, quad.extra[0], quad.extra[1], quad.extra[2], quad.extra[3]]
+        {
             for v in vector {
                 bytes.extend_from_slice(&v.to_ne_bytes());
             }
@@ -933,7 +935,12 @@ mod tests {
         let draw = |gpu: &mut Gpu, fs: &mut FontSystem| {
             let mut painter = crate::paint::Painter::new(fs, 64, 48, 1.0, [15, 23, 42, 255]).expect("a surface");
             painter.shadow([8.0, 8.0, 24.0, 24.0], 4.0, [0.0, 4.0], 6.0, -1.0, [0, 0, 0, 26]);
-            painter.gradient([36.0, 8.0, 20.0, 24.0], 4.0, 4, &[(0.0, [14, 165, 233, 255]), (0.5, [255, 255, 255, 255]), (1.0, [124, 58, 237, 255])]);
+            painter.gradient(
+                [36.0, 8.0, 20.0, 24.0],
+                4.0,
+                4,
+                &[(0.0, [14, 165, 233, 255]), (0.5, [255, 255, 255, 255]), (1.0, [124, 58, 237, 255])],
+            );
             painter.border([36.0, 8.0, 20.0, 24.0], 4.0, [1.0; 4], [255, 255, 255, 128]);
             gpu.render(&painter.finish(), fs).expect("a frame renders").pixels
         };

@@ -1425,10 +1425,7 @@ mod tests {
     /// `shadow_color` replaces the colour of every layer of the shadow before it.
     #[test]
     fn shadow_color_colours_every_layer_before_it() {
-        let f = fold0(
-            NONE,
-            &[app("shadow", Value::Int(5)), app("shadow_color", Value::Color([37, 99, 235, 128]))],
-        );
+        let f = fold0(NONE, &[app("shadow", Value::Int(5)), app("shadow_color", Value::Color([37, 99, 235, 128]))]);
         let shadow = f.computed.shadow.expect("a shadow");
         assert!(shadow.list().iter().all(|layer| layer.color == [37, 99, 235, 128]));
     }
