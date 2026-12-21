@@ -1,13 +1,11 @@
+import "kachel/motion"
 import "kachel/niri"
 import "kachel/style" as s
 import "std/array"
 import "std/time"
 
--- The look of a workspace button, of the button under the pointer (it fades over 300 ms), and of the focused one.
-let normal = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff), s.transition_colors, s.duration_300, s.hover([s.bg(#4c566a)])]
-let focused = array.concat(normal, [s.bg(#5e81ac)])
-
--- The workspaces of one output as buttons; a click focuses the workspace. The focused one is painted in the accent color.
+-- The workspaces of one output as buttons; a click focuses the workspace. The focused one is painted in the accent color,
+-- and it springs wider (`motion.spring`, ADR 0068): 32px against 20px, so a click shows the spring.
 component Workspaces({output})
   Row { style = [s.gap_px(6px)],
     for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
@@ -15,7 +13,7 @@ component Workspaces({output})
         text = "{ws.idx}",
         active = ws.is_focused,
         on_click = fn() niri.focus_workspace(ws.id) end,
-        style = if ws.is_focused then focused else normal end,
+        style = [s.p(1), s.rounded_sm, s.bg(if ws.is_focused then #5e81ac else #333333 end), s.fg(#ffffff), s.transition_colors, s.duration_300, s.hover([s.bg(if ws.is_focused then #5e81ac else #4c566a end)]), s.min_w_px(motion.spring(if ws.is_focused then 32px else 20px end, motion.bouncy))],
       },
     end,
   }
