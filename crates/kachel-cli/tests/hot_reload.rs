@@ -621,8 +621,47 @@ macro_rules! on_both_backends {
     };
 }
 
+/// `reload` checks the project at once, without the debounce (#122): the new generation is installed, and its tree shows the
+/// edit. The answer is `reload.status` after the reload, with `ok` true.
+fn reload_runs_at_once_without_the_debounce(backend: &str) {
+    let dir = scratch("reload-now", backend);
+    let shell = Shell::start(&dir, &text_bar("before"), backend);
+    assert_eq!(shell.texts(), vec!["before".to_string()]);
+
+    shell.edit(&text_bar("after"));
+    let answer = shell.call("reload", json!({}));
+    assert_eq!(answer["generation"], 2, "the reload ran: {answer}");
+    assert_eq!(answer["ok"], true, "{answer}");
+    shell.wait_for(|| shell.texts() == vec!["after".to_string()], "the new generation shows the edit");
+}
+
+/// `reload` of a project with an error keeps the running version and answers `ok` false with the diagnostics (#122).
+fn reload_with_an_error_keeps_the_version(backend: &str) {
+    let dir = scratch("reload-error", backend);
+    let shell = Shell::start(&dir, &text_bar("before"), backend);
+
+    shell.edit(&text_bar("before").replace("text = \"before\"", "text = 1"));
+    let answer = shell.call("reload", json!({}));
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(answer["generation"], 1, "the running version stays: {answer}");
+    assert!(!answer["diagnostics"].as_array().expect("the diagnostics").is_empty(), "{answer}");
+    assert_eq!(shell.texts(), vec!["before".to_string()], "the tree of the running version");
+}
+
+/// A shell that does not reload (`--no-reload`) refuses `reload` with an invalid request (#122).
+fn reload_needs_a_reloading_shell(backend: &str) {
+    let dir = scratch("reload-none", backend);
+    let shell = Shell::start_with(&dir, &text_bar("one"), backend, &["--no-reload"]);
+    let answer = rpc(&shell.socket, "reload", json!({})).expect("the shell answers");
+    assert_eq!(answer["error"]["code"], -32600, "{answer}");
+    assert_eq!(answer["error"]["message"], "this shell does not reload", "{answer}");
+}
+
 on_both_backends!(
     an_edit_of_a_text_shows_in_the_next_tree,
+    reload_runs_at_once_without_the_debounce,
+    reload_with_an_error_keeps_the_version,
+    reload_needs_a_reloading_shell,
     no_reload_keeps_the_running_version,
     a_bar_is_reused_across_a_reload,
     a_state_survives_an_edit_elsewhere,

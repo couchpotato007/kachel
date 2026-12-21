@@ -538,7 +538,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 break;
             }
             self.serve_inspector();
-            if self.reload.run_due() {
+            // A reload that `reload` (the inspector) ran is the same as one of the watcher: the loop stops for the driver (#122).
+            if self.reload.run_due() || self.reload.reloaded.is_some() {
                 break;
             }
         }

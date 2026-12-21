@@ -1,0 +1,2 @@
+$ inspect --socket {socket} --json reload
+{"generation":2,"pending":false,"ok":true,"diagnostics":[],"ms":null,"compiled":null}

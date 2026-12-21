@@ -733,6 +733,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "wait" => self.wait_fake(params),
             "fake.log" => self.fake_log(params),
             "logs" => self.logs(params),
+            "reload" => self.reload_now(),
             "reload.status" => Ok(self.reload_status()),
             _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
         }
@@ -1315,6 +1316,18 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.report(panic);
         }
         Ok(())
+    }
+
+    /// `reload` (#122): runs a hot reload now, as the watcher does once the edits have settled, even when no file changed. The
+    /// project is checked; with no errors the new generation is installed, and the loop stops after this answer, so that the
+    /// driver runs the new program. The answer is `reload.status` after the reload. A shell that does not reload refuses it.
+    fn reload_now(&mut self) -> Result<Json, RpcError> {
+        if self.reload.check.is_none() {
+            return Err(RpcError { code: INVALID_REQUEST, message: "this shell does not reload".into(), data: None });
+        }
+        self.reload.due.set(true);
+        self.reload.run_due();
+        Ok(self.reload_status())
     }
 
     /// `logs {since?}` (#122): the entries of the log whose `seq` is greater than `since` (all when it is absent), in order,
