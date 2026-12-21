@@ -85,16 +85,31 @@ pub struct WaylandBackend {
     client: Rc<RefCell<Client>>,
 }
 
+/// Why the backend could not connect: the display cannot be reached or used (E0016, the text is the message), or the
+/// run-time library of the client cannot be loaded (E0030, the text is the message).
+#[derive(Debug)]
+pub enum BackendError {
+    Display(String),
+    Library(String),
+}
+
 impl WaylandBackend {
     /// Connects to the display named by `$WAYLAND_DISPLAY` and binds the globals the backend needs: the compositor, the
-    /// layer shell, the seats and the outputs. The outputs are known when this returns. Errors are the text of
-    /// E0016.
-    pub fn connect() -> Result<WaylandBackend, String> {
-        let conn = Connection::connect_to_env().map_err(|e| format!("there is no Wayland display: {e}"))?;
-        let (globals, mut queue) =
-            registry_queue_init::<App>(&conn).map_err(|e| format!("the Wayland display failed: {e}"))?;
+    /// layer shell, the seats and the outputs. The outputs are known when this returns.
+    pub fn connect() -> Result<WaylandBackend, BackendError> {
+        let conn = Connection::connect_to_env().map_err(|e| match e {
+            // wayland-client loads libwayland-client.so when it connects (wayland-sys, feature `dlopen`).
+            wayland_client::ConnectError::NoWaylandLib => BackendError::Library(
+                "libwayland-client.so cannot be loaded, so the bars cannot open on the display: run inside `nix develop` \
+                 or use the `kachel` package (`nix build .#kachel`)"
+                    .to_string(),
+            ),
+            e => BackendError::Display(format!("there is no Wayland display: {e}")),
+        })?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)
+            .map_err(|e| BackendError::Display(format!("the Wayland display failed: {e}")))?;
         let qh = queue.handle();
-        let missing = |what: &str| format!("the Wayland display has no {what}");
+        let missing = |what: &str| BackendError::Display(format!("the Wayland display has no {what}"));
         let compositor = CompositorState::bind(&globals, &qh).map_err(|_| missing("wl_compositor"))?;
         let layer_shell = LayerShell::bind(&globals, &qh).map_err(|_| missing("layer shell (zwlr_layer_shell_v1)"))?;
         let mut app = App {
@@ -109,7 +124,7 @@ impl WaylandBackend {
         };
         // The first roundtrip gets the outputs and seats; the second gets the names and sizes that xdg-output sends after them.
         for _ in 0..2 {
-            queue.roundtrip(&mut app).map_err(|e| format!("the Wayland display failed: {e}"))?;
+            queue.roundtrip(&mut app).map_err(|e| BackendError::Display(format!("the Wayland display failed: {e}")))?;
         }
         app.events.clear();
         Ok(WaylandBackend { client: Rc::new(RefCell::new(Client { conn, queue, app, next: 0 })) })

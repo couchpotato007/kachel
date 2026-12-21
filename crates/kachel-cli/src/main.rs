@@ -9,7 +9,7 @@ use kachel_ir::{lower, parse_fake_niri, run, Clock, Fake, FakeNiri, FnId, Panic,
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::{analyze, analyze_std, Analysis, Arg};
 use kachel_ui::{Carry, Check, Headless, NoDisplay, Shell, SurfaceBackend, SurfaceView};
-use kachel_wayland::WaylandBackend;
+use kachel_wayland::{BackendError, WaylandBackend};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::fs;
@@ -259,7 +259,8 @@ fn run_command(args: &[String]) -> ExitCode {
         } else if display {
             match WaylandBackend::connect() {
                 Ok(shell_backend) => run_shell(program, &mut out, &run, shell_backend, backend),
-                Err(message) => RunEnd::Display(message),
+                Err(BackendError::Display(message)) => RunEnd::Display(message),
+                Err(BackendError::Library(message)) => RunEnd::Library(message),
             }
         } else {
             run_shell(program, &mut out, &run, NoDisplay, backend)
@@ -304,6 +305,11 @@ fn run_command(args: &[String]) -> ExitCode {
         }
         Some(RunEnd::Display(message)) => {
             report.diagnostics.push(driver_error("E0016", message, path));
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+        Some(RunEnd::Library(message)) => {
+            report.diagnostics.push(driver_error("E0030", message, path));
             print_report(&report, json);
             ExitCode::from(1)
         }
@@ -694,6 +700,8 @@ enum RunEnd {
     Panic(Panic),
     Snapshot(String),
     Display(String),
+    /// A run-time library that cannot be loaded (E0030): the Wayland client's, when the bars need the display.
+    Library(String),
     /// A fake of the run could not be set up again for a new generation.
     Driver(Box<Diagnostic>),
     /// The callback panics of earlier generations of a reloaded run, with how the last generation ended (ADR 0034).

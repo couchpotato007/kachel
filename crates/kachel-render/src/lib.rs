@@ -14,10 +14,12 @@ use std::mem::ManuallyDrop;
 
 /// Why a list could not be drawn: the GPU has no usable adapter or device, the reason is the error of wgpu (E0028); or the
 /// GPU cannot draw this frame (E0029): the surface is empty after scaling, larger than the device allows, or its text does
-/// not fit the glyph atlas.
+/// not fit the glyph atlas. A run-time library that cannot be loaded (the Vulkan loader) is E0030, and its text is the message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RenderError {
     NoAdapter(String),
+    /// The message of a run-time library that cannot be loaded (E0030).
+    Library(String),
     /// The frame is `width` x `height` pixels, and the device allows `max` pixels per side.
     FrameSize {
         width: u32,
@@ -40,6 +42,7 @@ impl RenderError {
     pub fn code(&self) -> &'static str {
         match self {
             RenderError::NoAdapter(_) => "E0028",
+            RenderError::Library(_) => "E0030",
             RenderError::FrameSize { .. } | RenderError::Text(_) | RenderError::EmptyFrame { .. } => "E0029",
         }
     }
@@ -48,6 +51,7 @@ impl RenderError {
     pub fn message(&self) -> String {
         match self {
             RenderError::NoAdapter(reason) => format!("no usable GPU adapter: {reason}"),
+            RenderError::Library(message) => message.clone(),
             RenderError::FrameSize { width, height, max } => {
                 format!("the GPU cannot draw a frame of {width}x{height} pixels: the device allows {max} per side")
             }
@@ -63,25 +67,25 @@ thread_local! {
     /// The GPU of this thread, created on first use. A failure is kept too, so that every render reports it.
     /// `ManuallyDrop`: wgpu panics when its queue is dropped during the destruction of thread-local storage, so the GPU
     /// is never dropped there; the process end releases it.
-    static GPU: RefCell<ManuallyDrop<Option<Result<Gpu, String>>>> = const { RefCell::new(ManuallyDrop::new(None)) };
+    static GPU: RefCell<ManuallyDrop<Option<Result<Gpu, RenderError>>>> = const { RefCell::new(ManuallyDrop::new(None)) };
 }
 
-/// Draws `list` on the GPU (ADR 0037). Without a usable adapter it is E0028.
+/// Draws `list` on the GPU (ADR 0037). Without a usable adapter it is E0028; without the Vulkan loader E0030.
 pub fn render(list: &DrawList, fs: &mut FontSystem) -> Result<Frame, RenderError> {
     with_gpu(Gpu::new, |gpu| gpu.render(list, fs))
 }
 
 /// Runs `f` on the GPU of this thread, the one process GPU (ADR 0063). `create` makes it on the first use; if that fails,
-/// every use reports the reason (E0028).
+/// every use reports the same error (E0028, or E0030 for a library that cannot be loaded).
 pub fn with_gpu<R>(
-    create: impl FnOnce() -> Result<Gpu, String>,
+    create: impl FnOnce() -> Result<Gpu, RenderError>,
     f: impl FnOnce(&mut Gpu) -> Result<R, RenderError>,
 ) -> Result<R, RenderError> {
     GPU.with(|slot| {
         let mut slot = slot.borrow_mut();
         match (*slot).get_or_insert_with(create) {
             Ok(gpu) => f(gpu),
-            Err(reason) => Err(RenderError::NoAdapter(reason.clone())),
+            Err(error) => Err(error.clone()),
         }
     })
 }

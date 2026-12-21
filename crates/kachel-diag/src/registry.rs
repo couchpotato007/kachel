@@ -302,7 +302,8 @@ E0016: no Wayland display for the bars
 
 `kachel run` shows its bars on the Wayland display named by `$WAYLAND_DISPLAY` (ADR 0032). When the variable is not set,
 a `shell.bar` the program asks for is refused with this error: the run goes on without the bar and exits with code 1.
-When the variable names a display that cannot be reached, the run stops with this error. `--headless` renders the bars
+When the variable names a display that cannot be reached, the run stops with this error. A display that exists but whose
+library cannot be loaded is E0030. `--headless` renders the bars
 offscreen instead, and needs no display.
 
 Wrong: a bar in a session without a Wayland display.
@@ -2602,6 +2603,29 @@ Wrong: a frame 100000 pixels wide is larger than the GPU allows.
 Corrected: a width within the limit of the GPU, such as 1000 pixels. Less text helps when the atlas is full.
 
     kachel render main.kl --component Hello --size 1000x10 --out out.png",
+    },
+    CodeInfo {
+        code: "E0030",
+        title: "a run-time library cannot be loaded",
+        explain: "\
+E0030: a run-time library cannot be loaded
+
+kachel loads `libwayland-client.so` (for bars on a display) and `libvulkan.so.1` (for every frame) when it runs, not when it
+is linked. They are found through the run path of the binary (the `kachel` package of the flake, `nix build .#kachel`) or
+through `LD_LIBRARY_PATH` (the devshell sets it). When neither names a copy of the library, the command stops with exit
+code 1 and this error; the message names the library. A display that does not exist is E0016 instead.
+
+Wrong: a binary built with `cargo build`, started outside the devshell, where `LD_LIBRARY_PATH` is not set.
+
+    $CARGO_TARGET_DIR/debug/kachel run shell.kl
+
+Corrected: run it inside the devshell, for example `nix develop -c cargo run -p kachel-cli -- run shell.kl`, or use the
+`kachel` package, whose run path names the libraries:
+
+    nix build .#kachel
+    result/bin/kachel run shell.kl
+
+Installing the libraries system-wide also works.",
     },
     CodeInfo {
         code: "W0012",

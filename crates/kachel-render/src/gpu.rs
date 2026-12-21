@@ -15,7 +15,7 @@ use wgpu::rwh;
 use wgpu::util::DeviceExt;
 
 use crate::paint::{attrs, line_height, Command, DrawList, MIN_TEXT_SIZE};
-use crate::Frame;
+use crate::{Frame, RenderError};
 
 /// One rectangle or border in device pixels, as the vertex data of the quad pipeline. `params` is the outer radius, the
 /// radius of the hole, whether there is a hole (1.0 for a border with an inner area) and an unused value.
@@ -232,18 +232,28 @@ impl Target {
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 impl Gpu {
-    /// The Vulkan adapter, its device and the shader. Err with the reason when no adapter or device can be created.
-    pub fn new() -> Result<Gpu, String> {
+    /// The Vulkan adapter, its device and the shader. Err with the reason when no adapter or device can be created (E0028),
+    /// or when the Vulkan loader cannot be loaded (E0030).
+    pub fn new() -> Result<Gpu, RenderError> {
         Gpu::with_instance(None)
     }
 
     /// A GPU whose instance can present to the Wayland display `display` (a `wl_display`, ADR 0063). The display must
     /// outlive the GPU.
-    pub fn for_wayland_display(display: *mut c_void) -> Result<Gpu, String> {
+    pub fn for_wayland_display(display: *mut c_void) -> Result<Gpu, RenderError> {
         Gpu::with_instance(Some(WaylandDisplay(display as usize)))
     }
 
-    fn with_instance(display: Option<WaylandDisplay>) -> Result<Gpu, String> {
+    fn with_instance(display: Option<WaylandDisplay>) -> Result<Gpu, RenderError> {
+        // wgpu opens the same loader below, and without it no frame can be drawn: that is a run-time library error (E0030).
+        // SAFETY: opening the loader only runs its initializers, the same library wgpu opens next.
+        if unsafe { libloading::Library::new("libvulkan.so.1") }.is_err() {
+            return Err(RenderError::Library(
+                "libvulkan.so.1 cannot be loaded, so no frame can be drawn: run inside `nix develop` or use the `kachel` package \
+                 (`nix build .#kachel`)"
+                    .to_string(),
+            ));
+        }
         let mut descriptor = match display {
             Some(display) => wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display)),
             None => wgpu::InstanceDescriptor::new_without_display_handle(),
@@ -256,9 +266,9 @@ impl Gpu {
             apply_limit_buckets: false,
             compatible_surface: None,
         }))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| RenderError::NoAdapter(e.to_string()))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| RenderError::NoAdapter(e.to_string()))?;
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("quad"),

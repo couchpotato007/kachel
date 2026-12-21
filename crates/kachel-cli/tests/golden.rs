@@ -94,6 +94,9 @@ fn lavapipe_icd() -> String {
 fn case_command(dir: &Path, args: &[String]) -> Command {
     // A case never reaches the niri of the developer's session: without a socket the niri service has no backend (W0002).
     // A case may name its own variables in an `env` file, one `NAME=VALUE` per line (for example a socket that does not exist).
+    // `LD_LIBRARY_PATH=/nonexistent` hides libwayland and libvulkan where no system copy exists (the devshell, NixOS, the Debian
+    // container), so that the run-time library error (E0030) can be checked. `WAYLAND_SOCKET=0` (an inherited fd, a valid one
+    // here) makes wayland-client skip the socket path, which would fail first with E0016, and reach the library check.
     let mut command = Command::new(env!("CARGO_BIN_EXE_kachel"));
     // The display of the developer's session is not used either: a run without `--headless` shows its bars there (ADR 0032).
     // Every case runs with the leak check (ADR 0054, point 6): a run that ends with a heap object alive exits with 70.

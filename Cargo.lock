@@ -910,6 +910,7 @@ dependencies = [
  "cosmic-text",
  "fontdb",
  "glyphon",
+ "libloading",
  "png",
  "pollster",
  "wgpu",

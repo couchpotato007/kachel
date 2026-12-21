@@ -1,0 +1,1 @@
+main.kl:1:1: error[E0030]: libwayland-client.so cannot be loaded, so the bars cannot open on the display: run inside `nix develop` or use the `kachel` package (`nix build .#kachel`)
