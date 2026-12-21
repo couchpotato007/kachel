@@ -1,1 +1,1 @@
-render main.kl --component Fade --size 40x40 --settle --out out.png
+render main.kl --component Fade --size 40x40 --at 1200ms --settle --out out.png

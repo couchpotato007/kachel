@@ -51,7 +51,7 @@
             "overridden": false
           },
           {
-            "utility": "bg(#333333ff)",
+            "utility": "bg(#5e81acff)",
             "overridden": false
           }
         ],
@@ -69,7 +69,7 @@
             0.0
           ],
           "gap": 0.0,
-          "background": "#333333ff",
+          "background": "#5e81acff",
           "border": [
             0.0,
             0.0,
