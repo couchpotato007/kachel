@@ -500,7 +500,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     pub(crate) fn frame(&mut self) {
         self.damage_animating();
-        let now = self.tree.runtime().now_ms();
+        let now = self.tree.runtime().frame_time_ms();
         let mut animating = false;
         for scope in self.tree.take_damage() {
             let Some(at) = self.open.iter().position(|open| open.scope == scope) else {

@@ -807,7 +807,7 @@ fn frame_at(
     panics.extend(tree.runtime().take_panics());
     let mut root = tree.snapshot();
     layout(&mut root, width as f32, height as f32, fs, measure, None);
-    motion.step(&mut root, tree.runtime().now_ms());
+    motion.step(&mut root, tree.runtime().frame_time_ms());
     root
 }
 
