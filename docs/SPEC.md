@@ -501,6 +501,8 @@ and a golden test.
   `tree` and `screenshot` show the result; every scene node carries `hovered` and `pressed`.
 - The scene JSON shows each node's utilities as written (overridden ones marked `overridden`) and the computed values
   (inherited ones marked `inherited`), as ADR 0033 point 9 says.
+- `kachel doc` (ADR 0061): the embedded packages, `kachel doc PKG[.NAME]` (E0027 for an unknown one); `kachel doc guides`
+  and `kachel doc guide NAME` print the feature guides of `docs/guides/` (E0031 for an unknown name, ADR 0061 amendment).
 
 ### 11.5 Later (provisional)
 `kachel serve` (JSON-RPC over stdio with cached results) and an LSP adapter over it; an MCP server over the inspector
