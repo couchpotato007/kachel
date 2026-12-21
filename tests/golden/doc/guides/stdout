@@ -1,0 +1,6 @@
+styles     Spacing and colors as typed utilities for the `style` property of every element.
+motion     Transitions, animated bindings and lifecycle animations; written as M5 lands them.
+surfaces   Bars on the outputs of a shell, and the `--headless` mode that renders them offscreen.
+services   Connections to the outside: `std/json`, `std/re`, `std/time`, `std/proc` and `kachel/niri`.
+inspector  `kachel inspect` asks a running program over its socket for its state and its tree.
+tools      The developer tools: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.

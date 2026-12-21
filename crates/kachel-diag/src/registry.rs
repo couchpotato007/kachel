@@ -2631,6 +2631,21 @@ Corrected: run it inside the devshell, for example `nix develop -c cargo run -p 
 Installing the libraries system-wide also works.",
     },
     CodeInfo {
+        code: "E0031",
+        title: "no such guide for kachel doc",
+        explain: "\
+E0031: no such guide for kachel doc
+
+`kachel doc guide NAME` prints one feature guide. NAME is the name of a guide as `kachel doc guides` lists them: `styles`,
+`motion`, `surfaces`, `services`, `inspector` or `tools`. The command stops with exit code 1 when NAME is none of them,
+and the note lists the names.
+
+Wrong: `kachel doc guide motions` (the guide is called `motion`).
+
+Corrected: `kachel doc guide motion`. `kachel doc guides` lists the guides with a one-line summary each.
+",
+    },
+    CodeInfo {
         code: "W0012",
         title: "the aarch64 cross check failed",
         explain: "\

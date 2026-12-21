@@ -1,0 +1,13 @@
+//! The feature guides of `kachel doc` (ADR 0061, amendment): Markdown documents in `docs/guides/`, embedded in the binary.
+//! Each starts with a `# Title` line and a blank line; its first paragraph is the summary. Their code blocks are checked
+//! by the LANGUAGE.md block harness (`tests/language_md.rs`).
+
+/// The guides in the order `kachel doc guides` lists them: the name of each and its Markdown text.
+pub const GUIDES: &[(&str, &str)] = &[
+    ("styles", include_str!("../../../docs/guides/styles.md")),
+    ("motion", include_str!("../../../docs/guides/motion.md")),
+    ("surfaces", include_str!("../../../docs/guides/surfaces.md")),
+    ("services", include_str!("../../../docs/guides/services.md")),
+    ("inspector", include_str!("../../../docs/guides/inspector.md")),
+    ("tools", include_str!("../../../docs/guides/tools.md")),
+];

@@ -19,10 +19,11 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod bench;
+mod guides;
 mod inspect;
 mod leak;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n       kachel doc [PKG[.NAME]] [--json]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n       kachel doc [PKG[.NAME] | guides | guide NAME] [--json]\n";
 
 fn main() -> ExitCode {
     let code = dispatch();
@@ -2293,17 +2294,74 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
     })
 }
 
-/// `kachel doc [PKG[.NAME]] [--json]` (ADR 0061): the reference of the embedded packages, built on their doc comments.
-/// Without an argument it lists the packages with the first sentence of their doc; `PKG` prints the package doc and
-/// every `pub` item (its signature and doc); `PKG.NAME` prints that item. Unknown packages and items are E0027.
+/// `kachel doc [PKG[.NAME] | guides | guide NAME] [--json]` (ADR 0061): the reference of the embedded packages, built on
+/// their doc comments, and the feature guides of `docs/guides/`. Without an argument it lists the packages with the first
+/// sentence of their doc; `PKG` prints the package doc and every `pub` item (its signature and doc); `PKG.NAME` prints
+/// that item. `guides` lists the guides, `guide NAME` prints one. Unknown packages and items are E0027, unknown guides E0031.
 fn doc_command(args: &[String]) -> ExitCode {
     let Some((json, operands)) = split_flags(args) else {
         return usage_error();
     };
     match operands.as_slice() {
         [] => doc_list(json),
+        ["guides"] => guides_list(json),
+        ["guide", name] => guide_show(name, json),
+        ["guide"] => usage_error(),
         [target] => doc_target(target, json),
         _ => usage_error(),
+    }
+}
+
+/// The first paragraph after the `# Title` line of a guide, as one sentence (see `summary_of`).
+fn guide_summary(text: &str) -> String {
+    let body = text.split_once('\n').map_or("", |(_, rest)| rest);
+    let paragraph = body.trim_start().split("\n\n").next().unwrap_or("");
+    summary_of(paragraph)
+}
+
+#[derive(Serialize)]
+struct GuideSummary {
+    name: String,
+    summary: String,
+}
+
+#[derive(Serialize)]
+struct GuideList {
+    guides: Vec<GuideSummary>,
+}
+
+/// `kachel doc guides`: one line per guide, `NAME  SUMMARY`, in the order of `guides::GUIDES`.
+fn guides_list(json: bool) -> ExitCode {
+    let guides: Vec<GuideSummary> = guides::GUIDES
+        .iter()
+        .map(|(name, text)| GuideSummary { name: name.to_string(), summary: guide_summary(text) })
+        .collect();
+    let width = guides.iter().map(|g| g.name.len()).max().unwrap_or(0) + 2;
+    print_answer(&GuideList { guides }, json, |out| {
+        out.guides.iter().map(|g| format!("{:<width$}{}\n", g.name, g.summary)).collect()
+    })
+}
+
+#[derive(Serialize)]
+struct GuideText<'a> {
+    name: &'a str,
+    summary: String,
+    text: &'a str,
+}
+
+/// `kachel doc guide NAME [--json]`: the Markdown of the guide as embedded. An unknown name is E0031.
+fn guide_show(name: &str, json: bool) -> ExitCode {
+    match guides::GUIDES.iter().find(|(guide, _)| *guide == name) {
+        Some((guide, text)) => {
+            let answer = GuideText { name: guide, summary: guide_summary(text), text };
+            print_answer(&answer, json, |a| a.text.to_string())
+        }
+        None => {
+            let names: Vec<&str> = guides::GUIDES.iter().map(|(guide, _)| *guide).collect();
+            let mut diagnostic = query_error("E0031", "no such guide for kachel doc".into(), name);
+            diagnostic.notes.push(format!("the guides are: {}", names.join(", ")));
+            query_failed(vec![diagnostic], json)
+        }
     }
 }
 
