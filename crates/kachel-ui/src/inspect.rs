@@ -19,7 +19,7 @@ use serde_json::{json, Map, Value as Json};
 use crate::motion::FRAME_MS;
 use crate::shell::{dismiss_handler, frame_of, Open, PointerAction, SurfaceBackend, SurfaceId, SurfaceKind};
 use crate::style::{self, ModifierKind};
-use crate::{named_values, scene, Bounds, Keyboard, Kind, Node, Shell, StateError};
+use crate::{kind_of, named_values, node_id, node_text, scene, Bounds, Keyboard, Kind, Node, Shell, StateError};
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -34,6 +34,38 @@ const SETTLE_LIMIT_MS: i64 = 60_000;
 pub(crate) struct Request {
     stream: UnixStream,
     line: String,
+}
+
+/// The criteria of `find` (#121): each one that is given must match.
+struct Criteria<'c> {
+    kind: Option<&'c str>,
+    text: Option<&'c str>,
+    id: Option<&'c str>,
+}
+
+impl Criteria<'_> {
+    /// Adds to `found` the nodes of the tree at `node` (at `path`) that match, in tree order.
+    fn search(&self, node: &Node, path: &str, surface: &str, found: &mut Vec<Json>) {
+        let (kind, _) = kind_of(node);
+        let id = node_id(node);
+        let text = node_text(node);
+        let matches = self.kind.is_none_or(|wanted| wanted == kind)
+            && self.text.is_none_or(|part| text.as_deref().is_some_and(|t| t.contains(part)))
+            && self.id.is_none_or(|wanted| id.as_deref() == Some(wanted));
+        if matches {
+            let mut entry = json!({"surface": surface, "path": path, "type": kind});
+            if let Some(id) = &id {
+                entry["id"] = json!(id);
+            }
+            if let Some(text) = &text {
+                entry["text"] = json!(text);
+            }
+            found.push(entry);
+        }
+        for (i, child) in node.children.iter().enumerate() {
+            self.search(child, &format!("{path}/{i}"), surface, found);
+        }
+    }
 }
 
 /// The inspector socket of a shell (ADR 0031). It keeps the run alive while it is open. The socket file is removed when the
@@ -549,6 +581,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "state.set" => self.state_set(params),
             "screenshot" => self.screenshot(params),
             "click" => self.click(params),
+            "find" => self.find(params),
             "key" => self.key(params),
             "pointer" => self.pointer(params),
             "time.advance" => self.time_advance(params),
@@ -593,6 +626,41 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
         }
         Ok(json!({"generation": self.reload.generation, "surfaces": surfaces}))
+    }
+
+    /// `find {surface?, type?, text?, id?}` (#121): the nodes of the open surfaces, or of `surface`, that match every
+    /// criterion given. `type` is the node type as the scene writes it, `text` is a part of the node's `text` prop (case
+    /// sensitive), `id` is the node's id. The matches are in the order of the surfaces, then in tree order. At least one
+    /// criterion is needed.
+    fn find(&self, params: &Json) -> Result<Json, RpcError> {
+        let optional = |key: &str| -> Result<Option<&str>, RpcError> {
+            match params.get(key) {
+                Some(value) => value.as_str().map(Some).ok_or_else(|| invalid(format!("`{key}` must be a string"))),
+                None => Ok(None),
+            }
+        };
+        let (kind, text, id) = (optional("type")?, optional("text")?, optional("id")?);
+        if kind.is_none() && text.is_none() && id.is_none() {
+            return Err(invalid("`find` needs `type`, `text` or `id`"));
+        }
+        let only = optional("surface")?;
+        if let Some(only) = only {
+            if !self.open.iter().any(|open| open.name == only && open.last.is_some()) {
+                return Err(invalid(format!("no open surface `{only}`")));
+            }
+        }
+        let criteria = Criteria { kind, text, id };
+        let mut matches = Vec::new();
+        for open in &self.open {
+            let Some((node, _)) = &open.last else {
+                continue;
+            };
+            if only.is_some_and(|only| only != open.name) {
+                continue;
+            }
+            criteria.search(node, "0", &open.name, &mut matches);
+        }
+        Ok(json!({"matches": matches}))
     }
 
     /// `reload.status`: the generation, whether changes wait for the reload, whether the last reload had no errors, the

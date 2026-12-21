@@ -1,0 +1,2 @@
+# `find` by text: a part of the text prop, case sensitive; a Text and a Button both match.
+inspect --socket {socket} find text=clo

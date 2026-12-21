@@ -1,0 +1,15 @@
+import "kachel/shell"
+
+-- Four elements, three with an id or a text the `find` cases look for (#121).
+component Bar({output})
+  Row {
+    Text { text = "clock 12:00", id = "clock" },
+    Button { text = "go", id = "go" },
+    Button { text = "clock" },
+    Text { text = "plain" },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {output = "HEADLESS-1"})
+end

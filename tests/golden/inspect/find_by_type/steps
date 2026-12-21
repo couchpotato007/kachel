@@ -1,0 +1,2 @@
+# `find` by type: every Button of the surfaces, in tree order (#121).
+inspect --socket {socket} find type=Button

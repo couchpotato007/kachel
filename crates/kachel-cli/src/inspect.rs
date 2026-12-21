@@ -206,6 +206,26 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             fs::write(path, &bytes).map_err(|e| fail("E0013", format!("cannot write {}: {e}", path.display())))?;
             format!("wrote {} ({}x{})\n", path.display(), result["w"], result["h"])
         }
+        "find" => {
+            let mut text = String::new();
+            for entry in result["matches"].as_array().into_iter().flatten() {
+                let (surface, path, kind) = (&entry["surface"], &entry["path"], &entry["type"]);
+                text.push_str(&format!(
+                    "{} {} {}",
+                    surface.as_str().unwrap_or(""),
+                    path.as_str().unwrap_or(""),
+                    kind.as_str().unwrap_or("")
+                ));
+                if let Some(id) = entry["id"].as_str() {
+                    text.push_str(&format!(" id={id:?}"));
+                }
+                if let Some(content) = entry["text"].as_str() {
+                    text.push_str(&format!(" text={content:?}"));
+                }
+                text.push('\n');
+            }
+            text
+        }
         "click" => match result["clicked"].as_str() {
             Some(path) => format!("clicked {path}\n"),
             None => "clicked nothing\n".to_string(),

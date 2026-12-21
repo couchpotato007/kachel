@@ -791,8 +791,9 @@ pub(crate) fn duplicate_ids(root: &Node) -> Vec<(String, Vec<String>)> {
     found
 }
 
-fn node_json(node: &Node) -> Json {
-    let (kind, component) = match &node.kind {
+/// The type of a node as the scene writes it (`type`), and whether it is a component (`component`).
+pub(crate) fn kind_of(node: &Node) -> (String, bool) {
+    match &node.kind {
         Kind::Text { .. } => ("Text".to_string(), false),
         Kind::Row => ("Row".to_string(), false),
         Kind::Column => ("Column".to_string(), false),
@@ -802,7 +803,20 @@ fn node_json(node: &Node) -> Json {
         Kind::Button { .. } => ("Button".to_string(), false),
         Kind::Component { scope } => (scope.component.clone(), true),
         Kind::Error { .. } => ("Error".to_string(), false),
-    };
+    }
+}
+
+/// The `text` prop of a node, as the scene shows it (`find text=`, #121), or `None` when it has none.
+pub(crate) fn node_text(node: &Node) -> Option<String> {
+    let (_, value) = node.props.iter().find(|(label, _)| &**label == "text")?;
+    match to_json_value(value) {
+        Json::String(text) => Some(text),
+        _ => None,
+    }
+}
+
+fn node_json(node: &Node) -> Json {
+    let (kind, component) = kind_of(node);
     let mut props = Map::new();
     match &node.kind {
         Kind::Error { component, code, message, at } => {
