@@ -53,6 +53,8 @@ pub enum ElementRef {
     Box,
     /// `Button` (SPEC 10.1, built-in).
     Button,
+    /// `Popup` (#118, built-in): anchored to its parent element, its children are its content.
+    Popup,
     /// A component of the package, by global item id.
     Component(usize),
 }

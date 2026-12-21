@@ -1,6 +1,6 @@
 -- The prelude: visible in every package without an import (SPEC 8, ADR 0014).
 
---- The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async` and `Anchor`.
+--- The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async`, `Anchor` and `Placement`.
 
 --- An optional value: `Some(a)` holds one, `None` holds none.
 pub enum Option[a]
@@ -19,6 +19,14 @@ pub enum Align
   Start
   Center
   End
+end
+
+--- Where a popup sits next to its parent element: `Below`, `Above`, `Left` or `Right` of it (#118).
+pub enum Placement
+  Below
+  Above
+  Left
+  Right
 end
 
 --- The value of a source that is not known yet (SPEC 9.2, ADR 0025): `Pending` until the result arrives, then `Done`.

@@ -1096,6 +1096,7 @@ impl<'a> Lowerer<'a> {
                     ElementRef::Column => ElementKind::Column,
                     ElementRef::Box => ElementKind::Box,
                     ElementRef::Button => ElementKind::Button,
+                    ElementRef::Popup => ElementKind::Popup,
                     ElementRef::Component(_) => unreachable!("a component is handled above"),
                 };
                 let mut props = Vec::new();
@@ -1289,12 +1290,29 @@ impl<'a> Lowerer<'a> {
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::Enum(name) => {
+                        let (_, global) = self.enums.prelude_enum(name);
+                        Ty::Enum { id: global, name: name.into(), args: Vec::new() }
+                    }
                 };
                 let fill = match spec.fill {
                     PropFill::Required => Fill::Required,
                     PropFill::Optional => Fill::Optional,
                     PropFill::Bool(b) => Fill::Default(ExprKind::Bool(b)),
                     PropFill::EmptyArray => Fill::Default(ExprKind::Array(Vec::new())),
+                    PropFill::Pixels(px) => Fill::Default(ExprKind::Length(px)),
+                    PropFill::Variant(variant) => {
+                        // A variant of a prelude enum without payload (#118): its tag is its position in the enum.
+                        let PropTy::Enum(name) = spec.ty else {
+                            unreachable!("a variant default is the value of an enum prop");
+                        };
+                        let (enum_id, _) = self.enums.prelude_enum(name);
+                        let tag = self.enums.names[enum_id]
+                            .iter()
+                            .position(|v| v == variant)
+                            .expect("the prelude enum has the default variant");
+                        Fill::Default(ExprKind::Variant { enum_id, tag, args: Vec::new() })
+                    }
                 };
                 (spec.name, ty, fill)
             })

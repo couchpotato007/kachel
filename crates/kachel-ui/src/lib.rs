@@ -46,6 +46,15 @@ pub enum Align {
     Stretch,
 }
 
+/// Where a popup sits next to its parent element (#118, `Placement` of the prelude): below, above, left or right of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    Below,
+    Above,
+    Left,
+    Right,
+}
+
 /// What a node of the instance tree is. The look of an element is its `style` (ADR 0033), not a field here.
 #[derive(Debug, Clone)]
 pub enum Kind {
@@ -60,6 +69,8 @@ pub enum Kind {
     /// `Button`: a label. It has no look of its own: `active` is semantic, and a style that depends on it is a reactive
     /// `style` list. It has no children.
     Button { text: String, active: bool },
+    /// `Popup` (#118): anchored to its parent element, with its children as its content. `offset` is in logical pixels.
+    Popup { placement: Placement, align: Align, offset: f32 },
     /// A component instance. Its only child is the element the component returned.
     Component { scope: Scope },
     /// A component that panicked while it was built: its subtree is replaced by this node (ADR 0009 point 5, ADR 0023).
@@ -132,6 +143,11 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
         ElementKind::Column => Kind::Column,
         ElementKind::Box => Kind::Box,
         ElementKind::Button => Kind::Button { text: text_prop(props, "text"), active: bool_prop(props, "active") },
+        ElementKind::Popup => Kind::Popup {
+            placement: placement_prop(props),
+            align: align_prop(props),
+            offset: opt_length(props, "offset").unwrap_or(0.0),
+        },
         ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => {
             unreachable!("a component is built by its instance")
         }
@@ -152,6 +168,25 @@ pub(crate) fn opt_length(props: &[(Rc<str>, Owned)], label: &str) -> Option<f32>
 
 fn text_prop(props: &[(Rc<str>, Owned)], label: &str) -> String {
     prop(props, label).and_then(text_of).map_or_else(String::new, str::to_string)
+}
+
+/// The `placement` prop of a `Popup`: the tag of the prelude's `Placement` (`Below` is 0). Sema gives every prop a value.
+fn placement_prop(props: &[(Rc<str>, Owned)]) -> Placement {
+    match prop(props, "placement").map(Owned::tag) {
+        Some(1) => Placement::Above,
+        Some(2) => Placement::Left,
+        Some(3) => Placement::Right,
+        _ => Placement::Below,
+    }
+}
+
+/// The `align` prop of a `Popup`: the tag of the prelude's `Align` (`Start` is 0, `Center` 1, `End` 2).
+fn align_prop(props: &[(Rc<str>, Owned)]) -> Align {
+    match prop(props, "align").map(Owned::tag) {
+        Some(0) => Align::Start,
+        Some(2) => Align::End,
+        _ => Align::Center,
+    }
 }
 
 fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
@@ -266,6 +301,7 @@ fn same_layout(node: &Node, old: &Node) -> bool {
         (Kind::Component { .. }, Kind::Component { .. }) => true,
         (Kind::Error { component: a, code: x, .. }, Kind::Error { component: b, code: y, .. }) => a == b && x == y,
         (Kind::Row, Kind::Row) | (Kind::Column, Kind::Column) | (Kind::Box, Kind::Box) => true,
+        (Kind::Popup { .. }, Kind::Popup { .. }) => true,
         _ => false,
     };
     let same_style = match (&node.folded, &old.folded) {
@@ -423,7 +459,7 @@ fn add(
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
-        Kind::Box => {
+        Kind::Box | Kind::Popup { .. } => {
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
@@ -537,7 +573,7 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
             paint_box(node, painter, &c, opacity);
             painter.text(text, b.x, b.y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
         }
-        Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity),
+        Kind::Box | Kind::Row | Kind::Column | Kind::Popup { .. } => paint_box(node, painter, &c, opacity),
         Kind::Button { text, .. } => {
             paint_box(node, painter, &c, opacity);
             centred_text(painter, b, text, c.text_size * s, c.font_weight, scaled(c.color, opacity));
@@ -618,6 +654,7 @@ fn node_json(node: &Node) -> Json {
         Kind::Row => ("Row".to_string(), false),
         Kind::Column => ("Column".to_string(), false),
         Kind::Box => ("Box".to_string(), false),
+        Kind::Popup { .. } => ("Popup".to_string(), false),
         Kind::Button { .. } => ("Button".to_string(), false),
         Kind::Component { scope } => (scope.component.clone(), true),
         Kind::Error { .. } => ("Error".to_string(), false),
@@ -714,7 +751,7 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     out.insert("margin".into(), json!(c.margin));
     let direction = match kind {
         Kind::Row => Some("row"),
-        Kind::Column | Kind::Box => Some("column"),
+        Kind::Column | Kind::Box | Kind::Popup { .. } => Some("column"),
         _ => None,
     };
     if direction.is_some() {
