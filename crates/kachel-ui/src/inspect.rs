@@ -475,6 +475,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// `screenshot {surface, node?}`: the frame of the surface, or the part of it that the node covers (ADR 0031).
     fn screenshot(&self, params: &Json) -> Result<Json, RpcError> {
+        if let Some(error) = self.render_error() {
+            return Err(diagnostic(error.code(), error.message()));
+        }
         let open = self.open_named(str_param(params, "surface")?)?;
         let (root, frame) = open.last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?;
         let scale = open.desc.scale;

@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use kachel_ir::{text_of, to_json_value, Component, ElementKind, Owned, Panic, Program, Runtime, Ty};
-use kachel_render::{cpu, font_system, text_size, FontSystem, Painter};
+use kachel_render::{font_system, text_size, FontSystem, Painter};
 use serde_json::{json, Map, Value as Json};
 use style::Computed;
 use taffy::prelude::*;
@@ -611,6 +611,8 @@ pub struct StateInput {
 pub enum RenderError {
     Panic(Panic),
     State(StateError),
+    /// The renderer that `KACHEL_RENDERER` selects could not draw (E0024, E0028).
+    Renderer(kachel_render::RenderError),
 }
 
 /// How a render looks and runs: the scale and background of the surface, and whether the event loop runs until nothing is
@@ -655,7 +657,8 @@ pub fn render<'a>(
     layout(&mut root, width as f32, height as f32, &mut fs);
     let mut painter = Painter::new(&mut fs, width, height, scale, background).expect("a non-empty surface");
     paint(&root, &mut painter);
-    let png = cpu::render(&painter.finish(), &mut fs).encode_png().expect("a PNG of the surface");
+    let frame = kachel_render::render(&painter.finish(), &mut fs).map_err(RenderError::Renderer)?;
+    let png = frame.encode_png().expect("a PNG of the surface");
     Ok(Rendered { png, scene: scene(&root, width, height, scale), panics })
 }
 

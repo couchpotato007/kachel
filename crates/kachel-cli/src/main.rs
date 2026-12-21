@@ -922,6 +922,9 @@ fn run_generation<B: SurfaceBackend>(
         Ok(panics) => panics,
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
+    if let Some(error) = shell.render_error() {
+        return Generation::Done(RunEnd::Driver(Box::new(driver_error(error.code(), error.message(), &run.project))));
+    }
     if let Some(next) = shell.take_reloaded() {
         let refused = shell.refused();
         let (backend, carry) = shell.into_parts();
@@ -1418,6 +1421,9 @@ fn render_once(
     match rendered {
         Ok(rendered) => RenderOutcome::Rendered(rendered),
         Err(kachel_ui::RenderError::Panic(panic)) => RenderOutcome::Panic(panic),
+        Err(kachel_ui::RenderError::Renderer(e)) => {
+            RenderOutcome::Driver(vec![driver_error(e.code(), e.message(), &request.path)])
+        }
         Err(kachel_ui::RenderError::State(e)) => {
             RenderOutcome::Driver(vec![driver_error(e.code, e.message, &request.path)])
         }

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use kachel_ir::{Anchor, FnId, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
-use kachel_render::{cpu, font_system, FontSystem, Frame, Painter};
+use kachel_render::{font_system, FontSystem, Frame, Painter};
 use serde_json::{json, Value as Json};
 
 use crate::inspect::{mark, Inspector, Pointer};
@@ -183,6 +183,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     carried: Vec<CarriedSurface>,
     /// Called once, when `run` has started `main` (ADR 0058, point 1). Set by `after_main_starts`.
     after_main: Option<Box<dyn FnOnce()>>,
+    /// The first render that the renderer of `KACHEL_RENDERER` could not draw (E0024, E0028). Its surfaces get no frame.
+    render_error: Option<kachel_render::RenderError>,
 }
 
 /// A function that is given the panics of the inspector's requests.
@@ -204,7 +206,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             reload: Reload::new(),
             carried: Vec::new(),
             after_main: None,
+            render_error: None,
         }
+    }
+
+    /// The first error of the renderer, if a frame could not be drawn: the surfaces then show no frame.
+    pub fn render_error(&self) -> Option<&kachel_render::RenderError> {
+        self.render_error.as_ref()
     }
 
     /// Makes the shell hot-reloadable (ADR 0034): its project directory is watched from the first surface on, and `check`
@@ -432,7 +440,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let mut painter = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
                 .expect("a non-empty surface");
             paint(&node, &mut painter);
-            let frame = cpu::render(&painter.finish(), &mut self.fonts);
+            let frame = match kachel_render::render(&painter.finish(), &mut self.fonts) {
+                Ok(frame) => frame,
+                Err(e) => {
+                    self.render_error.get_or_insert(e);
+                    continue;
+                }
+            };
             self.backend.present(open.id, &frame);
             open.frames += 1;
             open.last = Some((node, frame));

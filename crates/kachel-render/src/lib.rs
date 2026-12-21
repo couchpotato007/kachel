@@ -1,11 +1,80 @@
 //! Headless rendering for the shell (SPEC section 10.5, ADR 0018): taffy lays out a box, cosmic-text shapes and
 //! rasterizes its text with the bundled font, tiny-skia composes the pixels. Output is premultiplied RGBA8.
 
+pub mod gpu;
 pub mod paint;
 
+pub use gpu::Gpu;
 pub use paint::{cpu, line_height, text_size, Command, DrawList, Painter};
 
 pub use cosmic_text::FontSystem;
+
+use std::cell::RefCell;
+use std::ffi::OsStr;
+
+/// Which renderer draws a list: the CPU path or the GPU path (ADR 0060).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Renderer {
+    Cpu,
+    Gpu,
+}
+
+/// Why a list could not be drawn with the renderer that was asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderError {
+    /// `KACHEL_RENDERER` names no renderer (E0024).
+    UnknownRenderer(String),
+    /// The GPU renderer has no usable adapter or device; the reason is the error of wgpu (E0028).
+    NoAdapter(String),
+}
+
+impl RenderError {
+    /// The diagnostic code of the error.
+    pub fn code(&self) -> &'static str {
+        match self {
+            RenderError::UnknownRenderer(_) => "E0024",
+            RenderError::NoAdapter(_) => "E0028",
+        }
+    }
+
+    /// The message after the code, without the `error[CODE]: ` prefix.
+    pub fn message(&self) -> String {
+        match self {
+            RenderError::UnknownRenderer(name) => format!("unknown renderer `{name}`: use cpu or gpu"),
+            RenderError::NoAdapter(reason) => format!("no usable GPU adapter: {reason}"),
+        }
+    }
+}
+
+/// The renderer that the value of `KACHEL_RENDERER` names: `cpu` or `gpu`, and the CPU path when it is not set (the
+/// default until M4-12).
+pub fn renderer_from(value: Option<&OsStr>) -> Result<Renderer, RenderError> {
+    match value.map(|v| v.to_string_lossy().into_owned()) {
+        None => Ok(Renderer::Cpu),
+        Some(name) if name == "cpu" => Ok(Renderer::Cpu),
+        Some(name) if name == "gpu" => Ok(Renderer::Gpu),
+        Some(name) => Err(RenderError::UnknownRenderer(name)),
+    }
+}
+
+thread_local! {
+    /// The GPU of this thread, created on first use. A failure is kept too, so that every render reports it.
+    static GPU: RefCell<Option<Result<Gpu, String>>> = const { RefCell::new(None) };
+}
+
+/// Draws `list` with the renderer `KACHEL_RENDERER` names (read at each call).
+pub fn render(list: &DrawList, fs: &mut FontSystem) -> Result<Frame, RenderError> {
+    match renderer_from(std::env::var_os("KACHEL_RENDERER").as_deref())? {
+        Renderer::Cpu => Ok(cpu::render(list, fs)),
+        Renderer::Gpu => GPU.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            match slot.get_or_insert_with(Gpu::new) {
+                Ok(gpu) => Ok(gpu.render(list, fs)),
+                Err(reason) => Err(RenderError::NoAdapter(reason.clone())),
+            }
+        }),
+    }
+}
 
 use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Color, Family, Metrics, Shaping, SwashCache, Wrap};
 use taffy::prelude::*;
@@ -184,6 +253,20 @@ pub fn first_pixel_difference(a: &[u8], b: &[u8]) -> Option<PixelDifference> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_is_cpu_unless_gpu_is_named() {
+        assert_eq!(renderer_from(None), Ok(Renderer::Cpu));
+        assert_eq!(renderer_from(Some(OsStr::new("cpu"))), Ok(Renderer::Cpu));
+        assert_eq!(renderer_from(Some(OsStr::new("gpu"))), Ok(Renderer::Gpu));
+    }
+
+    #[test]
+    fn unknown_renderer_is_e0024_with_the_name_in_the_message() {
+        let error = renderer_from(Some(OsStr::new("gpuu"))).expect_err("an unknown name");
+        assert_eq!(error.code(), "E0024");
+        assert_eq!(error.message(), "unknown renderer `gpuu`: use cpu or gpu");
+    }
 
     /// A 4x3 frame whose pixel (x, y) has the red channel `x` and the green channel `y`.
     fn grid() -> Frame {
