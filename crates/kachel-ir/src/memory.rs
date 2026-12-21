@@ -61,7 +61,8 @@ pub fn release_startup_memory() {
 /// `clean_executable_ranges`. Clean file pages only: they come back on the next access.
 #[cfg(target_os = "linux")]
 fn release_executable_pages() {
-    let (Ok(exe), Ok(smaps)) = (std::fs::read_link("/proc/self/exe"), std::fs::read_to_string("/proc/self/smaps")) else {
+    let (Ok(exe), Ok(smaps)) = (std::fs::read_link("/proc/self/exe"), std::fs::read_to_string("/proc/self/smaps"))
+    else {
         return;
     };
     let Some(exe) = exe.to_str() else { return };
