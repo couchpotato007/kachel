@@ -195,8 +195,13 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     /// The surfaces of the last generation that this one may reuse; the ones it does not reopen are closed after its first
     /// pass over the loop (ADR 0034).
     carried: Vec<CarriedSurface>,
-    /// Called once, when `run` has started `main` (ADR 0058, point 1). Set by `after_main_starts`.
-    after_main: Option<Box<dyn FnOnce()>>,
+    /// The memory release (ADR 0058): called when `run` has started `main`, and after the first frame that is presented.
+    /// Set by `after_main_starts`.
+    release_memory: Option<Box<dyn FnMut()>>,
+    /// A frame was presented on the backend.
+    frame_presented: bool,
+    /// The release after the first presented frame has run (it runs once).
+    released_after_frame: bool,
     /// The first render that the GPU could not draw (E0028). Its surfaces get no frame.
     render_error: Option<kachel_render::RenderError>,
 }
@@ -220,7 +225,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             refused: 0,
             reload: Reload::new(),
             carried: Vec::new(),
-            after_main: None,
+            release_memory: None,
+            frame_presented: false,
+            released_after_frame: false,
             render_error: None,
         }
     }
@@ -289,9 +296,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.reporter = Some(Box::new(report));
     }
 
-    /// Calls `f` once, when `run` has started `main` and before its loop (ADR 0058, point 1).
-    pub fn after_main_starts(&mut self, f: impl FnOnce() + 'static) {
-        self.after_main = Some(Box::new(f));
+    /// Installs the memory release (ADR 0058): `f` runs once when `run` has started `main`, before its loop, and once more
+    /// after the first frame that is presented. Never more often.
+    pub fn after_main_starts(&mut self, f: impl FnMut() + 'static) {
+        self.release_memory = Some(Box::new(f));
     }
 
     /// Runs `main` and then the loop until nothing is pending (SPEC 7): the events are handled, the trees of the surfaces are
@@ -300,8 +308,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
         self.backend.start(self.tree.runtime());
         self.tree.runtime().start_main(main)?;
-        if let Some(hook) = self.after_main.take() {
-            hook();
+        if let Some(release) = self.release_memory.as_mut() {
+            release();
         }
         if let Some(started) = self.reload.started.take() {
             self.reload.ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
@@ -312,6 +320,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.close_carried();
             self.tree.settle();
             self.frame();
+            self.release_after_first_frame();
             if !self.tree.runtime().step() {
                 break;
             }
@@ -454,6 +463,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Lays out and renders each surface with damage, and presents its frame (SPEC 10.4). A surface without damage is not
     /// touched.
+    /// Runs the memory release after the first presented frame, once (ADR 0058).
+    fn release_after_first_frame(&mut self) {
+        if self.frame_presented && !self.released_after_frame {
+            self.released_after_frame = true;
+            if let Some(release) = self.release_memory.as_mut() {
+                release();
+            }
+        }
+    }
+
     pub(crate) fn frame(&mut self) {
         for scope in self.tree.take_damage() {
             let Some(at) = self.open.iter().position(|open| open.scope == scope) else {
@@ -480,7 +499,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             paint(&node, &mut painter);
             let list = painter.finish();
             match self.backend.present(open.id, &list, &mut self.fonts) {
-                Ok(true) => {}
+                Ok(true) => self.frame_presented = true,
                 Ok(false) => {
                     self.tree.damage(scope);
                     continue;
@@ -578,6 +597,34 @@ end
         let file = dir.join("main.kl");
         fs::write(&file, PROGRAM).expect("the program is written");
         with_program(std::slice::from_ref(&file), FAKE, check);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The memory release (ADR 0058) runs once after `main` starts and once after the first presented frame, and not again
+    /// however many frames follow.
+    #[test]
+    fn the_memory_release_runs_after_main_and_after_the_first_frame() {
+        let dir = std::env::temp_dir().join(format!("kachel-release-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, PROGRAM).expect("the program is written");
+        let analysis = analyze(&[Arg { display: "main.kl".into(), path: file.clone() }]).expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = lower(&analysis);
+        let main = program.main.expect("a main");
+        let niri = parse_fake_niri(FAKE).expect("the fake file parses");
+        let mut out: Vec<u8> = Vec::new();
+        let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+        let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+        let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+        let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counter = std::rc::Rc::clone(&calls);
+        shell.after_main_starts(move || counter.set(counter.get() + 1));
+        let panics = shell.run(main).expect("main runs");
+        assert!(panics.is_empty(), "no panic: {panics:?}");
+        assert!(shell.open[0].frames >= 1, "the bar is presented at least once");
+        assert_eq!(calls.get(), 2, "the release runs after main and after the first frame, and not again");
         let _ = fs::remove_dir_all(&dir);
     }
 

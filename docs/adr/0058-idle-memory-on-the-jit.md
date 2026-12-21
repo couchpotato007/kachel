@@ -45,3 +45,6 @@ Idle VmRSS, headless, after 5 s, 5 runs each (`scripts/idle-memory.sh`, kB):
 The JIT is now 478 kB below the interpreter instead of 4292 kB above it. The interpreter is unchanged (no hook). Point 2
 was not measured alone: both points are one hook and the combined effect is reported. Raw logs: `84b-before.txt`,
 `84b-after1.txt` in the notes directory.
+
+## Amendment (2026-12-21)
+2026-12-21: the release runs a second time after the first presented frame; the GPU's start faults the executable's text back in (measured on niri, Intel: 13 MB of text resident). `Shell::after_main_starts` takes the hook as `FnMut` and runs it once after `main` and once after the first frame the backend presents (per shell, that is per generation of a reload).
