@@ -22,6 +22,8 @@ $ inspect --socket {socket} screenshot surface=bar-HDMI-A-1 --out bar-HDMI-A-1.p
 wrote bar-HDMI-A-1.png (5120x60)
 $ inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1 action=move
 {"hovered":["0","0/0","0/0/0","0/0/0/0","0/0/0/0/1"],"pressed":null,"clicked":null}
+$ advance 300ms
+advanced 300
 $ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-hover.png
 wrote bar-DP-1-hover.png (1920x30)
 $ inspect --socket {socket} pointer surface=bar-DP-1 action=leave
