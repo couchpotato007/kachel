@@ -236,7 +236,8 @@ fn set_painted(node: &mut Node, parent: (f32, f32, f32)) {
     let scale_here = parent_scale * scale;
     let x = parent_scale * local_x + parent_x;
     let y = parent_scale * local_y + parent_y;
-    node.painted = Bounds { x: scale_here * b.x + x, y: scale_here * b.y + y, w: scale_here * b.w, h: scale_here * b.h };
+    node.painted =
+        Bounds { x: scale_here * b.x + x, y: scale_here * b.y + y, w: scale_here * b.w, h: scale_here * b.h };
     node.paint_scale = scale_here;
     for child in &mut node.children {
         set_painted(child, (scale_here, x, y));
@@ -886,8 +887,12 @@ mod tests {
 
     /// A box with the layout bounds `b` and the computed values `c`, and no children.
     fn boxed(b: Bounds, c: Computed) -> Node {
-        let folded =
-            style::Folded { entries: Vec::new(), computed: c, inherited: Vec::new(), inherit: style::Inherit::default() };
+        let folded = style::Folded {
+            entries: Vec::new(),
+            computed: c,
+            inherited: Vec::new(),
+            inherit: style::Inherit::default(),
+        };
         Node {
             kind: Kind::Box,
             props: Vec::new(),
