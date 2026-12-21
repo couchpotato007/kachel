@@ -96,6 +96,10 @@ pub struct Node {
     pub(crate) folded: Option<style::Folded>,
     /// The transitions running on the node in this frame (ADR 0067), set by `Motion::step`. Empty when none runs.
     pub(crate) animations: Vec<motion::Animation>,
+    /// The identity of the node, stable across the frames of a surface (#112, ADR 0069): the identity of its parent, `/`,
+    /// and its segment (its index among the entries of its parent, or `[key]` and its index for a node of a region). The
+    /// root is `0`. Motion keys its state by it, where a path would shift when a sibling is toggled.
+    pub(crate) ident: Rc<str>,
 }
 
 /// The text and size of an error node (ADR 0023): the component and the code, in white on a red background.
@@ -905,6 +909,7 @@ mod tests {
             pressed: false,
             folded: Some(folded),
             animations: Vec::new(),
+            ident: Rc::from("0"),
         }
     }
 

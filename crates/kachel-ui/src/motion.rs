@@ -1,5 +1,5 @@
 //! The transitions of a shell (ADR 0067). A node whose colours change animates from the colour it shows to the new one, on
-//! the frame clock of its surface. `Motion` keeps, per surface and per node path, the last target of each animated colour
+//! the frame clock of its surface. `Motion` keeps, per surface and per node identity (#112), the last target of each animated colour
 //! and the transition running on it. `Motion::step` runs after `layout` and before `paint`: it writes the shown colours
 //! into the computed values and the running transitions into the node's `animations` (the scene's `animations`).
 //!
@@ -583,7 +583,7 @@ impl Motion {
     pub fn step(&mut self, root: &mut Node, now_ms: i64) -> bool {
         let mut next = HashMap::new();
         let mut running = false;
-        visit(&self.nodes, root, "0", None, now_ms, &mut next, &mut running);
+        visit(&self.nodes, root, None, now_ms, &mut next, &mut running);
         self.nodes = next;
         self.running = running;
         running
@@ -621,13 +621,13 @@ fn field_named(name: &str) -> Option<Field> {
 fn visit(
     prev: &HashMap<String, NodeProps>,
     node: &mut Node,
-    path: &str,
     parent_color: Option<[u8; 4]>,
     now: i64,
     next: &mut HashMap<String, NodeProps>,
     running: &mut bool,
 ) {
-    let previous: &[(Field, Prop)] = prev.get(path).map_or(&[], Vec::as_slice);
+    let ident = Rc::clone(&node.ident);
+    let previous: &[(Field, Prop)] = prev.get(&*ident).map_or(&[], Vec::as_slice);
     let drives = field_drivers(node);
     let mut animations = Vec::new();
     let mut props: NodeProps = Vec::new();
@@ -664,10 +664,10 @@ fn visit(
         child_color = Some(c.color);
     }
     node.animations = animations;
-    for (i, child) in node.children.iter_mut().enumerate() {
-        visit(prev, child, &format!("{path}/{i}"), child_color, now, next, running);
+    for child in node.children.iter_mut() {
+        visit(prev, child, child_color, now, next, running);
     }
-    next.insert(path.to_string(), props);
+    next.insert(ident.to_string(), props);
 }
 
 /// The state of one field after `now` (ADR 0067, ADR 0068). A first sight takes the target. A changed target starts a run
@@ -850,6 +850,7 @@ mod tests {
             pressed: false,
             folded: Some(folded),
             animations: Vec::new(),
+            ident: Rc::from("0"),
         }
     }
 
