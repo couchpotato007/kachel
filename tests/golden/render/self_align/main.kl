@@ -1,0 +1,11 @@
+import "kachel/style" as s
+
+component SelfAlign()
+  Row { style = [s.items_start, s.h_px(60px), s.bg(s.slate_200)],
+    Box { style = [s.w(8), s.h(6), s.self_start, s.bg(s.red_500)] },
+    Box { style = [s.w(8), s.h(10), s.self_center, s.bg(s.blue_500)] },
+    Box { style = [s.w(8), s.h(4), s.self_end, s.bg(s.green_500)] },
+    Box { style = [s.w(8), s.self_stretch, s.bg(s.amber_500)] },
+    Box { style = [s.w(8), s.h(8), s.bg(s.slate_500)] },
+  }
+end

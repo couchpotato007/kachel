@@ -505,6 +505,10 @@ and a golden test.
   adds `painted` `{x, y, w, h}` when it differs from `bounds`, `computed` shows `translate` (`["8px", "0px"]`) and `scale`
   when not default, and `transition.delay` when not 0. `click`, `pointer node=`, `screenshot node=` and hit testing use the
   painted box.
+- M5 (ADR 0033 amendment, #114): the utilities `self_auto`, `self_start`, `self_center`, `self_end` and `self_stretch` (the
+  cross-axis alignment of one child, over its container's `items`) and `flex_wrap` and `flex_nowrap` (a `Row`, `Column` or `Box`
+  breaks its children onto new lines; `gap` applies between the lines too). The scene node's `computed` shows `align_self`
+  when set and a container shows `"wrap": true` when it wraps.
 
 ### 11.3 M3 (normative)
 - `--backend=jit|interp|both` on `run`, `test`, `render` and headless runs; `jit` is the default. `interp` is the

@@ -236,6 +236,13 @@ pub const UTILITIES: &[Spec] = &[
     Spec { variant: "GradientFrom", written: "from", payload: Payload::Color, named: &[] },
     Spec { variant: "GradientVia", written: "via", payload: Payload::Color, named: &[] },
     Spec { variant: "GradientTo", written: "to", payload: Payload::Color, named: &[] },
+    Spec { variant: "SelfAuto", written: "self_auto", payload: Payload::None, named: &[] },
+    Spec { variant: "SelfStart", written: "self_start", payload: Payload::None, named: &[] },
+    Spec { variant: "SelfCenter", written: "self_center", payload: Payload::None, named: &[] },
+    Spec { variant: "SelfEnd", written: "self_end", payload: Payload::None, named: &[] },
+    Spec { variant: "SelfStretch", written: "self_stretch", payload: Payload::None, named: &[] },
+    Spec { variant: "FlexWrap", written: "flex_wrap", payload: Payload::None, named: &[] },
+    Spec { variant: "FlexNowrap", written: "flex_nowrap", payload: Payload::None, named: &[] },
     Spec { variant: "Hover", written: "hover", payload: Payload::Styles, named: &[] },
     Spec { variant: "Pressed", written: "pressed", payload: Payload::Styles, named: &[] },
     Spec { variant: "Starting", written: "starting", payload: Payload::Styles, named: &[] },
@@ -470,6 +477,8 @@ pub const NONE: Computed = Computed {
     color: DEFAULT_COLOR,
     justify: Justify::Start,
     items: Align::Start,
+    align_self: None,
+    wrap: false,
     grow: 0.0,
     shrink: 1.0,
     width: None,
@@ -509,6 +518,10 @@ pub struct Computed {
     pub color: [u8; 4],
     pub justify: Justify,
     pub items: Align,
+    /// The cross-axis alignment of this child on its own (`self_*`); `None` is auto, the container's `items` (M5-07).
+    pub align_self: Option<Align>,
+    /// Whether a flex container breaks its children onto a new line (`flex_wrap`); not inherited (M5-07).
+    pub wrap: bool,
     pub grow: f32,
     pub shrink: f32,
     pub width: Option<f32>,
@@ -553,6 +566,8 @@ impl Computed {
             gap,
             justify,
             items,
+            align_self,
+            wrap,
             grow,
             shrink,
             width,
@@ -580,6 +595,8 @@ impl Computed {
             && *gap == other.gap
             && *justify == other.justify
             && *items == other.items
+            && *align_self == other.align_self
+            && *wrap == other.wrap
             && *grow == other.grow
             && *shrink == other.shrink
             && *width == other.width
@@ -689,6 +706,8 @@ const BG_LINEAR: u64 = 1 << 39;
 const GRADIENT_FROM: u64 = 1 << 40;
 const GRADIENT_VIA: u64 = 1 << 41;
 const GRADIENT_TO: u64 = 1 << 42;
+const ALIGN_SELF: u64 = 1 << 43;
+const WRAP: u64 = 1 << 44;
 
 /// The fields a utility writes, by its written name: `p` all sides, `px` left and right, `pt` the top, and likewise for
 /// the margin `m*`; `gap`, `bg` and `fg`; the alignments, grow and shrink; the sizes; the borders (`border` all sides,
@@ -733,6 +752,8 @@ fn writes(written: &str) -> u64 {
         "from" => GRADIENT_FROM,
         "via" => GRADIENT_VIA,
         "to" => GRADIENT_TO,
+        "self_auto" | "self_start" | "self_center" | "self_end" | "self_stretch" => ALIGN_SELF,
+        "flex_wrap" | "flex_nowrap" => WRAP,
         _ => {
             let (shift, sides) = match written.as_bytes().first() {
                 Some(b'p') => (0, &written[1..]),
@@ -988,6 +1009,13 @@ fn apply(c: &mut Computed, a: &Applied) {
             "items_start" => c.items = Align::Start,
             "items_center" => c.items = Align::Center,
             "items_end" => c.items = Align::End,
+            "self_auto" => c.align_self = None,
+            "self_start" => c.align_self = Some(Align::Start),
+            "self_center" => c.align_self = Some(Align::Center),
+            "self_end" => c.align_self = Some(Align::End),
+            "self_stretch" => c.align_self = Some(Align::Stretch),
+            "flex_wrap" => c.wrap = true,
+            "flex_nowrap" => c.wrap = false,
             "grow" => c.grow = 1.0,
             "grow_0" => c.grow = 0.0,
             "shrink" => c.shrink = 1.0,
@@ -1151,6 +1179,8 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         color: DEFAULT_COLOR,
         justify: Justify::Start,
         items,
+        align_self: None,
+        wrap: false,
         grow: 0.0,
         shrink: 1.0,
         width: crate::opt_length(props, "width"),
@@ -1661,7 +1691,7 @@ mod tests {
     #[test]
     fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
         type Change = fn(&mut Computed);
-        let table: [(&str, Change, bool); 25] = [
+        let table: [(&str, Change, bool); 27] = [
             ("padding", |c| c.padding[2] = 3.0, true),
             ("margin", |c| c.margin[1] = 3.0, true),
             ("gap", |c| c.gap = 3.0, true),
@@ -1669,6 +1699,8 @@ mod tests {
             ("color", |c| c.color = [1, 2, 3, 4], false),
             ("justify", |c| c.justify = Justify::End, true),
             ("items", |c| c.items = Align::End, true),
+            ("align_self", |c| c.align_self = Some(Align::Start), true),
+            ("wrap", |c| c.wrap = true, true),
             ("grow", |c| c.grow = 2.0, true),
             ("shrink", |c| c.shrink = 0.0, true),
             ("width", |c| c.width = Some(30.0), true),
@@ -1711,5 +1743,56 @@ mod tests {
         let first = fold0(NONE, &[app("from", Value::Color(red)), app("bg_linear", Value::Int(2))]);
         let last = fold0(NONE, &[app("bg_linear", Value::Int(2)), app("from", Value::Color(red))]);
         assert_eq!(first.computed.gradient, last.computed.gradient);
+    }
+
+    /// `self_*` aligns the child on its own, and `self_auto` gives the choice back to the container (none is set): the
+    /// last one written is the one that holds.
+    #[test]
+    fn self_utilities_set_the_child_alignment_and_the_last_one_holds() {
+        let f = fold0(NONE, &[unit("self_center")]);
+        assert_eq!(f.computed.align_self, Some(Align::Center));
+        assert_eq!(f.entries[0].written, "self_center");
+        let auto = fold0(NONE, &[unit("self_start"), unit("self_auto")]);
+        assert_eq!(auto.computed.align_self, None);
+        assert_eq!(auto.entries.iter().map(|e| e.overridden).collect::<Vec<_>>(), vec![true, false]);
+        let stretch = fold0(NONE, &[unit("self_end"), unit("self_stretch")]);
+        assert_eq!(stretch.computed.align_self, Some(Align::Stretch));
+        assert_eq!(fold0(NONE, &[]).computed.align_self, None, "a child is auto by default");
+    }
+
+    /// `flex_wrap` lets the line break; `flex_nowrap` writes it back, and the last one holds.
+    #[test]
+    fn flex_wrap_and_flex_nowrap_set_the_wrap_and_the_last_one_holds() {
+        assert!(!fold0(NONE, &[]).computed.wrap, "a container does not wrap by default");
+        let f = fold0(NONE, &[unit("flex_wrap")]);
+        assert!(f.computed.wrap);
+        assert_eq!(f.entries[0].written, "flex_wrap");
+        let back = fold0(NONE, &[unit("flex_wrap"), unit("flex_nowrap")]);
+        assert!(!back.computed.wrap);
+        assert_eq!(back.entries.iter().map(|e| e.overridden).collect::<Vec<_>>(), vec![true, false]);
+    }
+
+    /// The fields of the table below are the layout fields `align_self` and `wrap` (ADR 0064): a change of either lays
+    /// the boxes out again. They are not inherited.
+    #[test]
+    fn self_and_wrap_are_layout_fields_that_are_not_inherited() {
+        let mut aligned = NONE;
+        aligned.align_self = Some(Align::End);
+        assert!(!NONE.layout_eq(&aligned));
+        let mut wrapping = NONE;
+        wrapping.wrap = true;
+        assert!(!NONE.layout_eq(&wrapping));
+        let parent = fold0(NONE, &[unit("flex_wrap"), unit("self_end")]);
+        let child = fold(NONE, &[], parent.inherit, State::default());
+        assert!(!child.computed.wrap && child.computed.align_self.is_none());
+    }
+
+    /// `self_*` and `flex_wrap` write their own bits, so a later one overrides an earlier one only for the same bit.
+    #[test]
+    fn writes_names_the_bits_of_the_new_utilities() {
+        assert_eq!(writes("self_center"), writes("self_auto"));
+        assert_ne!(writes("self_center"), writes("items_center"));
+        assert_eq!(writes("flex_wrap"), writes("flex_nowrap"));
+        assert_ne!(writes("flex_wrap"), writes("gap"));
     }
 }

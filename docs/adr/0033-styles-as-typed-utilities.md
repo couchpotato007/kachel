@@ -108,3 +108,15 @@ M5 adds transforms and the rest of the transition vocabulary (ADR 0067 for the t
   value shown.
 - **Layout groups.** A transition of a length runs through the motion before the layout (ADR 0068), so a frame of
   `transition_all` on a length changes the layout values and runs a full layout (`layout: full`).
+- **Self alignment and wrapping (#114, proposed, decided by Claude, for review).** `s.self_auto`, `s.self_start`,
+  `s.self_center`, `s.self_end` and `s.self_stretch` set the cross-axis alignment of one child (`Computed` gains
+  `align_self: Option<Align>`, `None` for auto; `Align` gains `Stretch`, which only `self_stretch` writes). `s.flex_wrap` and
+  `s.flex_nowrap` set `wrap: bool` on a container. The variants `SelfAuto`, `SelfStart`, `SelfCenter`, `SelfEnd`,
+  `SelfStretch`, `FlexWrap` and `FlexNowrap` come after `GradientTo`, before `Hover`, in the table `UTILITIES` as well. The
+  bits are `ALIGN_SELF` and `WRAP`. Both are layout fields of `layout_eq` and not inherited.
+- **Taffy mapping.** A child's `align_self` is taffy's `align_self` (`Start` and `End` as `FlexStart` and `FlexEnd`,
+  `Center`, `Stretch`); `None` leaves it to the container's `align_items`. A container with `wrap` gets `flex_wrap: Wrap`
+  and `align_content: Start`, so the lines pack from the start. Its `gap` is the gap between the lines as well: the cross-axis
+  gap is set to the same value only when `wrap` is on, so nothing changes without it.
+- **Scene JSON.** `computed` shows `align_self` (`"center"`, and so on) when set, and a container shows `"wrap": true` when it
+  wraps.

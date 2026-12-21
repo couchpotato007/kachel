@@ -74,6 +74,13 @@ pub enum Style
   GradientFrom(Color)
   GradientVia(Color)
   GradientTo(Color)
+  SelfAuto
+  SelfStart
+  SelfCenter
+  SelfEnd
+  SelfStretch
+  FlexWrap
+  FlexNowrap
   Hover([Style])
   Pressed([Style])
   Starting([Style])
@@ -266,6 +273,27 @@ pub let items_center: Style = ItemsCenter
 
 --- Children at the end of the cross axis.
 pub let items_end: Style = ItemsEnd
+
+--- The child is aligned by its container's `items` (the default; it clears a `self_*` written before).
+pub let self_auto: Style = SelfAuto
+
+--- This child at the start of the cross axis, whatever its container's `items` say.
+pub let self_start: Style = SelfStart
+
+--- This child centered on the cross axis, whatever its container's `items` say.
+pub let self_center: Style = SelfCenter
+
+--- This child at the end of the cross axis, whatever its container's `items` say.
+pub let self_end: Style = SelfEnd
+
+--- This child fills the cross axis of its container, unless it has its own height or width there.
+pub let self_stretch: Style = SelfStretch
+
+--- A `Row`, `Column` or `Box` breaks its children onto a new line when they do not fit; the gap applies between the lines.
+pub let flex_wrap: Style = FlexWrap
+
+--- A `Row`, `Column` or `Box` keeps its children on one line (the default); the last of `flex_wrap` and `flex_nowrap` holds.
+pub let flex_nowrap: Style = FlexNowrap
 
 --- The child takes the free space of its container on the main axis (flex-grow 1). A `Box` with `grow` is a spacer.
 pub let grow: Style = Grow
