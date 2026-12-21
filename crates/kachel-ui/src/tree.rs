@@ -1020,6 +1020,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     folded: None,
                     animations: Vec::new(),
                     ident: Rc::from(ident),
+                    exiting: false,
                 });
             }
             Entry::Instance { scope } => {
@@ -1056,6 +1057,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     folded: None,
                     animations: Vec::new(),
                     ident: Rc::from(ident),
+                    exiting: false,
                 });
             }
             Entry::Region { groups, .. } => {
@@ -1080,6 +1082,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     folded: None,
                     animations: Vec::new(),
                     ident: Rc::from(ident),
+                    exiting: false,
                 });
             }
         }

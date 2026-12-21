@@ -5,7 +5,7 @@
 //!
 //! Colours are interpolated in OKLab, premultiplied by alpha (Björn Ottosson's matrices, sRGB transfer functions).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::style::{self, Computed, Easing, ModifierKind, State, Transition, UTILITIES};
@@ -570,10 +570,42 @@ impl Prop {
 /// The state of a node: its animated fields, each with its target and its run.
 type NodeProps = Vec<(Field, Prop)>;
 
-/// The transitions and drivers of one surface. The node paths are those of `mark`: `0` is the root, `0/2` its third child.
+/// The transitions and drivers of one surface, and its exits (#112, ADR 0069). The node identities are those of
+/// `Node::ident`. A node with an `exiting` modifier is recorded in `exits` with the frame it is in; when it is gone from
+/// the next frame it becomes a ghost in `ghosts`, which `step` puts back into the tree until its glide is done.
 #[derive(Debug, Default)]
 pub struct Motion {
     nodes: HashMap<String, NodeProps>,
+    exits: HashMap<String, LastNode>,
+    ghosts: Vec<Ghost>,
+    running: bool,
+}
+
+/// A node of a frame with an `exiting` modifier: its subtree as it was shown, its parent, the identity of its previous
+/// sibling and the inherited values it was folded under.
+#[derive(Debug, Clone)]
+struct LastNode {
+    node: Node,
+    parent: Rc<str>,
+    previous: Option<Rc<str>>,
+    inherit: style::Inherit,
+}
+
+/// A node that left (#112): a frozen copy of its subtree, whose root runs to the `exiting` values, and where it goes back.
+#[derive(Debug)]
+struct Ghost {
+    node: Node,
+    parent: Rc<str>,
+    previous: Option<Rc<str>>,
+    props: NodeProps,
+}
+
+/// The state of one frame of a surface, which `visit` reads and writes.
+struct Pass<'a> {
+    prev: &'a HashMap<String, NodeProps>,
+    now: i64,
+    next: HashMap<String, NodeProps>,
+    exits: HashMap<String, LastNode>,
     running: bool,
 }
 
@@ -584,16 +616,148 @@ impl Motion {
     }
 
     /// Writes the values shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the runs
-    /// on each node. A node seen for the first time takes its values without animating; a node that is not in `root` any
-    /// more is forgotten. Returns whether a run is still going.
+    /// on each node. A node seen for the first time takes its values without animating, unless its style has a `starting`
+    /// modifier (its glide in); a node that is not in `root` any more is forgotten, unless it has an `exiting` modifier:
+    /// then it stays as a ghost (#112). Returns whether a run is still going.
     pub fn step(&mut self, root: &mut Node, now_ms: i64) -> bool {
-        let mut next = HashMap::new();
-        let mut running = false;
-        visit(&self.nodes, root, None, style::Inherit::default(), now_ms, &mut next, &mut running);
+        // A ghost whose identity is back in the tree is dropped: the node starts from the values the ghost shows (ADR 0069).
+        if !self.ghosts.is_empty() {
+            let mut idents = HashSet::new();
+            identities(root, &mut idents);
+            let (back, gone): (Vec<Ghost>, Vec<Ghost>) =
+                std::mem::take(&mut self.ghosts).into_iter().partition(|ghost| idents.contains(&*ghost.node.ident));
+            for ghost in back {
+                self.nodes.insert(ghost.node.ident.to_string(), ghost.props);
+            }
+            self.ghosts = gone;
+        }
+        let mut pass = Pass {
+            prev: &self.nodes,
+            now: now_ms,
+            next: HashMap::new(),
+            exits: HashMap::new(),
+            running: false,
+        };
+        visit(&mut pass, root, None, style::Inherit::default());
+        let Pass { next, exits, mut running, .. } = pass;
+        // The nodes of the last frame that are gone now, whose parent is still there, become ghosts.
+        let left = std::mem::replace(&mut self.exits, exits);
+        for (ident, last) in left {
+            if next.contains_key(&ident) || !next.contains_key(&*last.parent) {
+                continue;
+            }
+            if let Some(ghost) = ghost_of(last, now_ms) {
+                self.ghosts.push(ghost);
+            }
+        }
+        // A ghost whose parent is gone is dropped; the others go on, and are put back into the tree.
+        let mut ghosts = Vec::new();
+        for mut ghost in std::mem::take(&mut self.ghosts) {
+            if next.contains_key(&*ghost.parent) && advance(&mut ghost, now_ms) {
+                ghosts.push(ghost);
+            }
+        }
+        for ghost in &ghosts {
+            insert_ghost(root, ghost);
+        }
+        running |= !ghosts.is_empty();
         self.nodes = next;
+        self.ghosts = ghosts;
         self.running = running;
         running
     }
+}
+
+/// The identities of the nodes of `node` and below.
+fn identities(node: &Node, out: &mut HashSet<String>) {
+    out.insert(node.ident.to_string());
+    for child in &node.children {
+        identities(child, out);
+    }
+}
+
+/// The ghost of a node that left (#112): its subtree, frozen as it was shown, and the runs of its root from the values it
+/// showed to its `exiting` values. A field that its transition covers glides; another one jumps. A node with no field to
+/// glide has no ghost (it is gone at once).
+fn ghost_of(last: LastNode, now: i64) -> Option<Ghost> {
+    let state = State { hovered: false, pressed: false, starting: false, exiting: true };
+    let exiting = style::of_state(&last.node, last.inherit, state)?;
+    let mut node = last.node;
+    let folded = node.folded.as_mut()?;
+    let t = folded.computed.transition;
+    let mut props: NodeProps = Vec::new();
+    for field in Field::ALL {
+        let (Some(from), Some(to)) = (field.get(&folded.computed), field.get(&exiting.computed)) else {
+            continue;
+        };
+        if from == to {
+            continue;
+        }
+        if t.groups & group_of(field) != 0 && t.duration_ms > 0 {
+            let run = Run::Exit(Tween { from, to, start_ms: now + t.delay_ms, duration_ms: t.duration_ms, easing: t.easing });
+            props.push((field, Prop { target: to, run: Some(run) }));
+        } else {
+            field.set(&mut folded.computed, to);
+        }
+    }
+    if props.is_empty() {
+        return None;
+    }
+    node.hovered = false;
+    node.pressed = false;
+    node.exiting = true;
+    node.animations = Vec::new();
+    Some(Ghost { node, parent: last.parent, previous: last.previous, props })
+}
+
+/// Moves the runs of a ghost to `now` and writes the values they show into its root (#112). Returns whether a run is left.
+fn advance(ghost: &mut Ghost, now: i64) -> bool {
+    let Some(folded) = ghost.node.folded.as_mut() else {
+        return false;
+    };
+    for (field, prop) in ghost.props.iter_mut() {
+        if prop.run.is_some_and(|run| run.done(now)) {
+            prop.run = None;
+        }
+        field.set(&mut folded.computed, prop.shown(now));
+    }
+    ghost.node.animations = ghost
+        .props
+        .iter()
+        .filter_map(|(field, prop)| {
+            prop.run.map(|run| Animation {
+                field: *field,
+                property: field.name(),
+                from: run.start_value(),
+                to: run.target_value(),
+                progress: run.progress(now),
+                kind: run.kind(),
+            })
+        })
+        .collect();
+    ghost.props.iter().any(|(_, prop)| prop.run.is_some())
+}
+
+/// Puts a copy of a ghost back into the tree after its previous sibling if that is still there, else at the end of its
+/// parent's children (#112). A parent that is not in the tree takes nothing.
+fn insert_ghost(root: &mut Node, ghost: &Ghost) {
+    let Some(parent) = find_mut(root, &ghost.parent) else {
+        return;
+    };
+    let at = ghost
+        .previous
+        .as_ref()
+        .and_then(|previous| parent.children.iter().position(|child| child.ident == *previous))
+        .map_or(parent.children.len(), |i| i + 1);
+    parent.children.insert(at, ghost.node.clone());
+}
+
+/// The node with the identity `ident` in `node` and below.
+fn find_mut<'n>(node: &'n mut Node, ident: &str) -> Option<&'n mut Node> {
+    if &*node.ident == ident {
+        return Some(node);
+    }
+    node.children.iter_mut().find_map(|child| find_mut(child, ident))
 }
 
 /// The driver of each field of a node: the drivers of its props, and of the utilities of its style that a site names
@@ -624,15 +788,11 @@ fn field_named(name: &str) -> Option<Field> {
     Field::ALL.into_iter().find(|field| field.name() == name)
 }
 
-fn visit(
-    prev: &HashMap<String, NodeProps>,
-    node: &mut Node,
-    parent_color: Option<[u8; 4]>,
-    parent_inherit: style::Inherit,
-    now: i64,
-    next: &mut HashMap<String, NodeProps>,
-    running: &mut bool,
-) {
+/// One node of a frame and its children (see `Motion::step`): the runs of its fields are recorded in `pass`, and the node is
+/// kept as an exit when it has an `exiting` modifier (#112).
+fn visit(pass: &mut Pass<'_>, node: &mut Node, parent_color: Option<[u8; 4]>, parent_inherit: style::Inherit) {
+    let prev = pass.prev;
+    let now = pass.now;
     let ident = Rc::clone(&node.ident);
     let first_sight = !prev.contains_key(&*ident);
     let previous: &[(Field, Prop)] = prev.get(&*ident).map_or(&[], Vec::as_slice);
@@ -640,7 +800,7 @@ fn visit(
     // The values a node glides in from (#112): its style folded in the `starting` state, on its first frame only.
     let from_values: Option<Computed> = if first_sight && node_has_modifier(node, Some(ModifierKind::Starting)) {
         let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
-        crate::style::of_state(node, parent_inherit, state).map(|folded| folded.computed)
+        style::of_state(node, parent_inherit, state).map(|folded| folded.computed)
     } else {
         None
     };
@@ -681,16 +841,27 @@ fn visit(
             props.push((field, prop));
         }
         if props.iter().any(|(_, p)| p.run.is_some()) {
-            *running = true;
+            pass.running = true;
         }
         child_color = Some(c.color);
         child_inherit = folded.inherit;
     }
     node.animations = animations;
+    let mut previous_child: Option<Rc<str>> = None;
     for child in node.children.iter_mut() {
-        visit(prev, child, child_color, child_inherit, now, next, running);
+        visit(pass, child, child_color, child_inherit);
+        if node_has_modifier(child, Some(ModifierKind::Exiting)) {
+            let last = LastNode {
+                node: child.clone(),
+                parent: Rc::clone(&ident),
+                previous: previous_child.clone(),
+                inherit: child_inherit,
+            };
+            pass.exits.insert(child.ident.to_string(), last);
+        }
+        previous_child = Some(Rc::clone(&child.ident));
     }
-    next.insert(ident.to_string(), props);
+    pass.next.insert(ident.to_string(), props);
 }
 
 /// The run that a node glides in with (#112): the field goes from `from` (its `starting` value, held through the delay) to
@@ -889,6 +1060,7 @@ mod tests {
             folded: Some(folded),
             animations: Vec::new(),
             ident: Rc::from("0"),
+            exiting: false,
         }
     }
 
