@@ -189,7 +189,10 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
 - #121 (M5-14) done (ADR 0031 amendment): `id` on every element, W0015 for duplicates (check and runtime), inspector `find`,
   `revision` in `tree`/`find` and E0034 for a stale action. The revision counts changes of the tree's structure, not state
   writes: a ticking clock would make every revision stale. The sample bar has the ids `clock` and `ws-N`.
-  Next: #122, #124, #123 (work orders written), then #125-#127.
+- #122 (M5-15) done (ADR 0031 amendment): inspector `clock.advance` (was `time.advance`), `wait` (E0035), `logs` (ring of
+  1000 lines), `reload`. The inspector lives across a reload: same socket, requests and parked waits carried on, revision
+  + 1; a reload to a program without a surface therefore keeps the run alive.
+  Next: #124, #123 (work orders written), then #125-#127.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   Escape closes the date panel; hovering the clock shows the seconds
