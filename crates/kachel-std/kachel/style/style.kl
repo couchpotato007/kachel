@@ -68,6 +68,12 @@ pub enum Style
   TranslateY(Size)
   Scale(int)
   TransitionDelay(Duration)
+  Shadow(int)
+  ShadowColor(Color)
+  BgLinear(int)
+  GradientFrom(Color)
+  GradientVia(Color)
+  GradientTo(Color)
   Hover([Style])
   Pressed([Style])
   Starting([Style])
@@ -654,6 +660,79 @@ pub let scale_125: Style = Scale(125)
 
 --- The scale 150%.
 pub let scale_150: Style = Scale(150)
+
+--- A shadow of the element, Tailwind v4 (#113, ADR 0070): `s.shadow_none` is none, `s.shadow_2xs` to `s.shadow_2xl` the steps.
+--- The shadow is drawn outside the element's box, under its background. Write `s.shadow_color` after the shadow it colours.
+pub let shadow_none: Style = Shadow(0)
+
+--- The smallest shadow: 1px down, 5% black.
+pub let shadow_2xs: Style = Shadow(1)
+
+--- A small shadow: 1px down, 2px blur, 5% black.
+pub let shadow_xs: Style = Shadow(2)
+
+--- A small shadow: 1px down, 3px blur, 10% black, in two layers.
+pub let shadow_sm: Style = Shadow(3)
+
+--- The same as `shadow_sm`.
+pub let shadow: Style = Shadow(3)
+
+--- A medium shadow: 4px down, 6px blur, 10% black, in two layers.
+pub let shadow_md: Style = Shadow(4)
+
+--- A large shadow: 10px down, 15px blur, 10% black, in two layers.
+pub let shadow_lg: Style = Shadow(5)
+
+--- An extra large shadow: 20px down, 25px blur, 10% black, in two layers.
+pub let shadow_xl: Style = Shadow(6)
+
+--- The largest shadow: 25px down, 50px blur, 25% black.
+pub let shadow_2xl: Style = Shadow(7)
+
+--- The colour of every layer of the shadow before it: `s.shadow_color(#2563eb80)` for a soft blue one (#113).
+pub fn shadow_color(c: Color): Style
+  ShadowColor(c)
+end
+
+--- A linear gradient of the background towards the top, with the stops `from`, `via` and `to` (#113, ADR 0070).
+--- Write the stops after it: `s.bg_linear_to_r, s.from(#0ea5e9), s.to(#7c3aed)`. A missing stop is transparent.
+pub let bg_linear_to_t: Style = BgLinear(0)
+
+--- A linear gradient towards the top right (see `bg_linear_to_t`).
+pub let bg_linear_to_tr: Style = BgLinear(1)
+
+--- A linear gradient towards the right (see `bg_linear_to_t`).
+pub let bg_linear_to_r: Style = BgLinear(2)
+
+--- A linear gradient towards the bottom right (see `bg_linear_to_t`).
+pub let bg_linear_to_br: Style = BgLinear(3)
+
+--- A linear gradient towards the bottom (see `bg_linear_to_t`).
+pub let bg_linear_to_b: Style = BgLinear(4)
+
+--- A linear gradient towards the bottom left (see `bg_linear_to_t`).
+pub let bg_linear_to_bl: Style = BgLinear(5)
+
+--- A linear gradient towards the left (see `bg_linear_to_t`).
+pub let bg_linear_to_l: Style = BgLinear(6)
+
+--- A linear gradient towards the top left (see `bg_linear_to_t`).
+pub let bg_linear_to_tl: Style = BgLinear(7)
+
+--- The first colour of the gradient, at 0%.
+pub fn from(c: Color): Style
+  GradientFrom(c)
+end
+
+--- The middle colour of the gradient, at 50%: only when written.
+pub fn via(c: Color): Style
+  GradientVia(c)
+end
+
+--- The last colour of the gradient, at 100%.
+pub fn to(c: Color): Style
+  GradientTo(c)
+end
 
 --- The utilities of `styles` while the pointer is over the element (ADR 0033, point 5): `s.hover([s.bg(s.slate_500)])`.
 --- They are folded in place, later still wins; nothing is written while the element is not hovered. Program code cannot

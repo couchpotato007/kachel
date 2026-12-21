@@ -694,6 +694,33 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
         }
         out.insert("transition".into(), transition);
     }
+    if let Some(shadow) = c.shadow {
+        let layers: Vec<Json> = shadow
+            .list()
+            .iter()
+            .map(|layer| {
+                json!({
+                    "x": format!("{}px", layer.x),
+                    "y": format!("{}px", layer.y),
+                    "blur": format!("{}px", layer.blur),
+                    "spread": format!("{}px", layer.spread),
+                    "color": style::hex(layer.color),
+                })
+            })
+            .collect();
+        out.insert("shadow".into(), json!(layers));
+    }
+    if let Some(gradient) = c.gradient {
+        let mut value = json!({
+            "direction": style::direction_name(gradient.direction),
+            "from": style::hex(gradient.from),
+            "to": style::hex(gradient.to),
+        });
+        if let Some(via) = gradient.via {
+            value["via"] = json!(style::hex(via));
+        }
+        out.insert("gradient".into(), value);
+    }
     out.insert("inherited".into(), json!(inherited));
     out.insert("grow".into(), json!(c.grow));
     out.insert("shrink".into(), json!(c.shrink));
