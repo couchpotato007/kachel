@@ -791,15 +791,15 @@ A component that panics while built shows an `Error` node (ADR 0023).
 `kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]` draws one
 component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in the
 std/json mapping; omitted props take their defaults.
-Rendering uses wgpu (ADR 0037, ADR 0060). Headless it needs a Vulkan device: lavapipe through `VK_ICD_FILENAMES`, as the devshell sets it; without one the command stops with E0028.
+Rendering uses wgpu (ADR 0037, ADR 0060). Headless it needs a Vulkan device: lavapipe through `VK_ICD_FILENAMES`, as the devshell sets it; without one the command stops with E0028; E0029 when the frame is too small or too large for the GPU.
 
 ## Styles (`kachel/style`)
 
 `import "kachel/style" as s` gives typed utilities for the `style: [Style]` prop of every element (ADR 0033, ADR 0062;
-reference: `kachel doc kachel/style`). Spacing (`p px py pt pr pb pl`, `m*` likewise, `gap`) takes steps of a 4px
+reference: `kachel doc kachel/style`). Spacing (`p px py pt pr pb pl`, margins `m mx my mt mr mb ml`, `gap`) takes steps of a 4px
 scale, so `s.p(2)` is 8px; `_px` forms take a `Length` (`s.p_px(7px)`); a negative step panics (`E0514`). `s.bg(c)` and
 `s.fg(c)` set background and text color. The palette is Tailwind v3's (`s.slate_800`, `s.white`, `s.transparent`):
-ordinary `Color` values. Layout: `s.justify_start|center|end|between` set the main axis of a `Row`, `Column` or `Box`,
+ordinary `Color` values. A theme is an ordinary package of `Color` and `[Style]` constants; there is no theme mechanism. Layout: `s.justify_start|center|end|between` set the main axis of a `Row`, `Column` or `Box`,
 `s.items_start|center|end` the cross axis (a `Row` starts with `items_center`, the others with `items_start`). `s.grow`, `s.grow_0`, `s.shrink`, `s.shrink_0`
 set the flex factors of a child; a `Box` with `s.grow` is a spacer. Sizes `s.w`, `s.h`, `s.min_w`, `s.min_h`, `s.max_w`,
 `s.max_h` take steps or `_px` lengths (`s.max_w_px(20px)`). Containers in the scene JSON show `direction`, `gap`,
