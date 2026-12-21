@@ -679,6 +679,22 @@ pub struct Motion {
     exits: HashMap<String, LastNode>,
     ghosts: Vec<Ghost>,
     running: bool,
+    /// Reduce Motion (#124): the geometry jumps, and the colours and the opacity still run.
+    reduced: bool,
+}
+
+/// The fade of a node that enters or leaves under Reduce Motion, in ms (#124): an `ease_out` of the opacity.
+pub const REDUCED_FADE_MS: i64 = 150;
+
+/// Whether a field still animates under Reduce Motion (#124): the colours and the opacity do, every other field jumps.
+fn moves_under_reduced(field: Field) -> bool {
+    field.is_color() || field == Field::Opacity
+}
+
+/// Reduce Motion from the environment (#124): `KACHEL_REDUCED_MOTION=1` is on, any other value or none is off. A shell or a
+/// render reads it once when it starts, and gives it to its `Motion`s.
+pub fn reduced_from_env() -> bool {
+    std::env::var("KACHEL_REDUCED_MOTION").is_ok_and(|value| value == "1")
 }
 
 /// A node of a frame with an `exiting` modifier: its subtree as it was shown, its parent, the identity of its previous
@@ -707,9 +723,20 @@ struct Pass<'a> {
     next: HashMap<String, NodeProps>,
     exits: HashMap<String, LastNode>,
     running: bool,
+    reduced: bool,
 }
 
 impl Motion {
+    /// The motion of a surface. `reduced` is Reduce Motion (#124), read once when the shell starts (`reduced_from_env`).
+    pub fn new(reduced: bool) -> Self {
+        Motion { reduced, ..Motion::default() }
+    }
+
+    /// Whether Reduce Motion is on for this motion.
+    pub fn reduced(&self) -> bool {
+        self.reduced
+    }
+
     /// Whether a run was still going after the last `step`.
     pub fn is_running(&self) -> bool {
         self.running
@@ -731,8 +758,14 @@ impl Motion {
             }
             self.ghosts = gone;
         }
-        let mut pass =
-            Pass { prev: &self.nodes, now: now_ms, next: HashMap::new(), exits: HashMap::new(), running: false };
+        let mut pass = Pass {
+            prev: &self.nodes,
+            now: now_ms,
+            next: HashMap::new(),
+            exits: HashMap::new(),
+            running: false,
+            reduced: self.reduced,
+        };
         visit(&mut pass, root, None, style::Inherit::default());
         let Pass { next, exits, mut running, .. } = pass;
         // The nodes of the last frame that are gone now, whose parent is still there, become ghosts.
@@ -741,7 +774,7 @@ impl Motion {
             if next.contains_key(&ident) || !next.contains_key(&*last.parent) {
                 continue;
             }
-            if let Some(ghost) = ghost_of(last, now_ms) {
+            if let Some(ghost) = ghost_of(last, now_ms, self.reduced) {
                 self.ghosts.push(ghost);
             }
         }
@@ -774,7 +807,7 @@ fn identities(node: &Node, out: &mut HashSet<String>) {
 /// The ghost of a node that left (#112): its subtree, frozen as it was shown, and the runs of its root from the values it
 /// showed to its `exiting` values. A field that its transition covers glides; another one jumps. A node with no field to
 /// glide has no ghost (it is gone at once).
-fn ghost_of(last: LastNode, now: i64) -> Option<Ghost> {
+fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
     let state = State { hovered: false, pressed: false, starting: false, exiting: true };
     // A component has no style: the element its body builds is the one that glides out (a component's `if` branch).
     let exiting = style::of_state(element_root(&last.node), last.inherit, state)?;
@@ -782,11 +815,20 @@ fn ghost_of(last: LastNode, now: i64) -> Option<Ghost> {
     let folded = element_root_mut(&mut node).folded.as_mut()?;
     let t = folded.computed.transition;
     let mut props: NodeProps = Vec::new();
+    // Reduce Motion (#124): a change of geometry jumps, and fades the opacity out instead, unless the exiting style sets the opacity.
+    let shown_opacity = Field::Opacity.get(&folded.computed);
+    let sets_opacity = shown_opacity != Field::Opacity.get(&exiting.computed);
+    let mut geometry_jumps = false;
     for field in Field::ALL {
         let (Some(from), Some(to)) = (field.get(&folded.computed), field.get(&exiting.computed)) else {
             continue;
         };
         if from == to {
+            continue;
+        }
+        if reduced && !moves_under_reduced(field) {
+            geometry_jumps = true;
+            field.set(&mut folded.computed, to);
             continue;
         }
         if t.groups & group_of(field) != 0 && t.duration_ms > 0 {
@@ -796,6 +838,16 @@ fn ghost_of(last: LastNode, now: i64) -> Option<Ghost> {
         } else {
             field.set(&mut folded.computed, to);
         }
+    }
+    if let (true, false, Some(from)) = (geometry_jumps, sets_opacity, shown_opacity) {
+        let run = Run::Exit(Tween {
+            from,
+            to: Value::Length(0.0),
+            start_ms: now,
+            duration_ms: REDUCED_FADE_MS,
+            easing: Easing::Out,
+        });
+        props.push((Field::Opacity, Prop { target: Value::Length(0.0), run: Some(run) }));
     }
     if props.is_empty() {
         return None;
@@ -921,12 +973,23 @@ fn visit(pass: &mut Pass<'_>, node: &mut Node, parent_color: Option<[u8; 4]>, pa
     let mut props: NodeProps = Vec::new();
     let mut child_color = parent_color;
     let mut child_inherit = parent_inherit;
+    let reduced = pass.reduced;
     if let Some(folded) = node.folded.as_mut() {
         let c: &mut Computed = &mut folded.computed;
         let t = c.transition;
         let inherits_color = folded.inherited.contains(&"color");
         // The values as the style asks for them, before the motion writes the shown ones.
         let fresh: Vec<(Field, Option<Value>)> = Field::ALL.iter().map(|&field| (field, field.get(c))).collect();
+        // Reduce Motion (#124): a node that enters with a change of geometry fades its opacity in instead, unless its
+        // `starting` style sets the opacity.
+        let fades_in = reduced
+            && first_sight
+            && from_values.as_ref().is_some_and(|values| {
+                let jumps = fresh.iter().any(|(field, now_value)| {
+                    !moves_under_reduced(*field) && field.get(values).is_some_and(|from| Some(from) != *now_value)
+                });
+                jumps && Field::Opacity.get(values) == Field::Opacity.get(c)
+            });
         for (field, fresh) in fresh {
             let Some(fresh) = fresh else { continue };
             let inherited = inherits_color && field == Field::Color;
@@ -937,11 +1000,23 @@ fn visit(pass: &mut Pass<'_>, node: &mut Node, parent_color: Option<[u8; 4]>, pa
                     Value::Length(_) | Value::Shadow(_) => unreachable!("the text colour is a colour"),
                 };
                 Prop { target: Value::Color(parent_color.unwrap_or(own)), run: None }
+            } else if reduced && !moves_under_reduced(field) {
+                // Reduce Motion (#124): the field shows its target at once, and no run starts on it.
+                Prop { target: fresh, run: None }
             } else {
                 let before = previous.iter().find(|(f, _)| *f == field).map(|(_, p)| *p);
                 let drive = drives.iter().find(|(f, _)| *f == field).map(|(_, d)| *d);
                 let entering = from_values.as_ref().and_then(|values| field.get(values)).filter(|from| *from != fresh);
+                let fade = Transition {
+                    groups: GROUP_OPACITY,
+                    duration_ms: REDUCED_FADE_MS,
+                    easing: Easing::Out,
+                    delay_ms: 0,
+                };
                 match (before, entering) {
+                    (None, _) if fades_in && field == Field::Opacity && drive.is_none() => {
+                        enter(Value::Length(0.0), fresh, fade, now, field, &mut animations)
+                    }
                     (None, Some(from)) if t.groups & group_of(field) != 0 && t.duration_ms > 0 => {
                         enter(from, fresh, t, now, field, &mut animations)
                     }
@@ -1394,6 +1469,65 @@ mod tests {
         assert_eq!(Field::Width.get(&c), None);
         assert_eq!(Field::MaxHeight.get(&c), None);
         assert_eq!(Field::Gap.get(&c), Some(Value::Length(0.0)));
+    }
+
+    /// Reduce Motion (#124): a translate transition jumps to its target at once and runs nothing. Without Reduce Motion the same
+    /// change runs (the control).
+    #[test]
+    fn reduced_a_translate_transition_jumps() {
+        let t = Transition { groups: 8, duration_ms: 200, easing: Easing::Linear, delay_ms: 0 };
+        let mut c = style::NONE;
+        c.transition = t;
+        let mut motion = Motion::new(true);
+        motion.step(&mut with_computed(c), 0);
+        c.translate = [8.0, 0.0];
+        let mut n = with_computed(c);
+        assert!(!motion.step(&mut n, 0), "no run under Reduce Motion");
+        assert_eq!(n.folded.as_ref().expect("a built-in node").computed.translate, [8.0, 0.0], "the target at once");
+        assert!(n.animations.is_empty());
+        let mut control = Motion::new(false);
+        control.step(&mut with_computed(style::NONE), 0);
+        let mut n = with_computed(c);
+        assert!(control.step(&mut n, 0), "the same change runs with Reduce Motion off");
+    }
+
+    /// Reduce Motion (#124): a width driven by a spring jumps to its target, and no spring runs (the control runs one).
+    #[test]
+    fn reduced_a_width_spring_jumps() {
+        use kachel_ir::Ty;
+        use kachel_rt::typeinfo::type_info;
+        let ty = Ty::Record(vec![("bounce".into(), Ty::Float), ("duration".into(), Ty::Duration)], None);
+        let spring = Owned::new(vec![0.0f64.to_bits(), 300u64], type_info(&ty));
+        let driven = |width: f32| {
+            let mut c = style::NONE;
+            c.width = Some(width);
+            let mut n = with_computed(c);
+            n.props = vec![(Rc::from("$spring:width"), spring.clone())];
+            n
+        };
+        let mut motion = Motion::new(true);
+        motion.step(&mut driven(100.0), 0);
+        let mut n = driven(200.0);
+        assert!(!motion.step(&mut n, 0), "no spring under Reduce Motion");
+        assert_eq!(n.folded.as_ref().expect("a built-in node").computed.width, Some(200.0));
+        assert!(n.animations.is_empty());
+        let mut control = Motion::new(false);
+        control.step(&mut driven(100.0), 0);
+        assert!(control.step(&mut driven(200.0), 0), "the spring runs with Reduce Motion off");
+    }
+
+    /// Reduce Motion (#124): a colour transition still runs for its full duration, half-way at 100 ms of 200.
+    #[test]
+    fn reduced_a_colour_transition_still_runs() {
+        let mut motion = Motion::new(true);
+        motion.step(&mut node(RED, LINEAR_200), 0);
+        assert!(motion.step(&mut node(BLUE, LINEAR_200), 0), "the colour runs");
+        let mut n = node(BLUE, LINEAR_200);
+        assert!(motion.step(&mut n, 100));
+        assert_eq!(background(&n), mix(RED, BLUE, 0.5));
+        let mut n = node(BLUE, LINEAR_200);
+        assert!(!motion.step(&mut n, 200));
+        assert_eq!(background(&n), BLUE);
     }
 
     /// Without the colour group the change is a jump.

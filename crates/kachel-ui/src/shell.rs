@@ -411,12 +411,20 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     /// The popups the compositor dismissed (`BackendEvent::PopupDone`) whose node is still requested: the next sync closes
     /// and opens them again (#119).
     compositor_dismissed: Vec<SurfaceId>,
+    /// Reduce Motion (#124): given to the `Motion` of each surface the shell opens. Set by `set_reduced_motion`, read once
+    /// from the environment by the caller (`motion::reduced_from_env`).
+    reduced_motion: bool,
 }
 
 /// A function that is given the panics of the inspector's requests.
 pub(crate) type Reporter = Box<dyn FnMut(&Panic)>;
 
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
+    /// Sets Reduce Motion (#124) for the surfaces opened from now on. The caller reads it once (`motion::reduced_from_env`).
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        self.reduced_motion = reduced;
+    }
+
     /// A shell of `program` on `runtime`, presented on `backend`. The runtime takes the surfaces of `shell.bar` from now on.
     pub fn new(runtime: &'s mut Runtime<'a>, program: &'a Program, backend: B) -> Self {
         runtime.enable_surfaces();
@@ -438,6 +446,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             frame_presented: false,
             released_after_frame: false,
             render_error: None,
+            reduced_motion: false,
             frame_due: Rc::new(Cell::new(false)),
             popups_opened: 0,
             panels_opened: 0,
@@ -730,7 +739,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             focus: None,
             laid_out_at: None,
             pass: LayoutPass::Full,
-            motion: Motion::default(),
+            motion: Motion::new(self.reduced_motion),
         });
         // A generation that resumed the inspector of the last one has its socket already (#122): it opens no second one.
         if let Some((path, hold_clock)) = self.inspect_path.take().filter(|_| self.inspector.is_none()) {
@@ -943,7 +952,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     focus: None,
                     laid_out_at: None,
                     pass: LayoutPass::Full,
-                    motion: Motion::default(),
+                    motion: Motion::new(self.reduced_motion),
                 });
                 Some(self.open.len() - 1)
             }
@@ -1468,6 +1477,132 @@ end
             assert!(at_256 >= before + 8, "frames while the transition runs: {before} -> {at_256}");
             assert_eq!(shell.open[0].frames, at_256, "no frame after the transition has settled");
             assert!(!shell.open[0].motion.is_running());
+        });
+    }
+
+    /// A bar with a button that toggles an `if` item: a box with no transition and no opacity, whose `starting` and `exiting`
+    /// move it (#124). Under Reduce Motion the item does not move: it fades in and out.
+    const REDUCED_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  state open = false
+  Row { style = [s.p(1)],
+    Button { text = "toggle", on_click = fn() open = not open end },
+    if open then
+      Box { style = [s.bg(s.slate_700), s.starting([s.translate_y(8)]), s.exiting([s.translate_y(8)])],
+        Text { text = "item" } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+    /// `with_program` for `program` on a headless shell with Reduce Motion on (#124), one bar on HEADLESS-1.
+    fn with_reduced_program(program: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+        let dir = std::env::temp_dir().join(format!("kachel-reduced-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, program).expect("the program is written");
+        let analysis = analyze(&[Arg { display: "main.kl".into(), path: file.clone() }]).expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = lower(&analysis);
+        let main = program.main.expect("a main");
+        let niri = parse_fake_niri(FAKE).expect("the fake file parses");
+        let mut out: Vec<u8> = Vec::new();
+        let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+        let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+        let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+        let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+        shell.set_reduced_motion(true);
+        let panics = shell.run(main).expect("main runs");
+        assert!(panics.is_empty(), "no panic: {panics:?}");
+        check(&mut shell);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The `if` item of REDUCED_PROGRAM in the tree of the bar: the box with its background.
+    fn toggled_item(node: &Node) -> Option<&Node> {
+        let slate = [0x33, 0x41, 0x55, 0xff];
+        if matches!(node.kind, Kind::Box) && node.folded.as_ref().is_some_and(|f| f.computed.background == slate) {
+            return Some(node);
+        }
+        node.children.iter().find_map(toggled_item)
+    }
+
+    /// One click on the button of the bar (a move, a press and a release over it), then a frame.
+    fn click_toggle(shell: &mut Shell<'_, '_, Headless>) {
+        let (root, _) = shell.open[0].last.as_ref().expect("a frame");
+        let b = first_button(root).expect("a button");
+        let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+        let id = shell.open[0].id;
+        for action in [PointerAction::Move, PointerAction::Down, PointerAction::Up] {
+            shell.pointer_event(id, action, x, y);
+        }
+        shell.tree.settle();
+        shell.frame();
+    }
+
+    /// Advances the fake clock by `ms` and draws the frame of that time, as the loop of `run` does.
+    fn advance_and_draw(shell: &mut Shell<'_, '_, Headless>, ms: i64) {
+        shell.tree.runtime().advance(ms).expect("a fake clock");
+        shell.frame_due.set(true);
+        shell.tree.settle();
+        shell.frame();
+    }
+
+    /// The opacity of the `if` item of REDUCED_PROGRAM, and whether it is a ghost (#124).
+    fn item_opacity(shell: &Shell<'_, '_, Headless>) -> Option<(f32, bool, [f32; 2])> {
+        let root = &shell.open[0].last.as_ref().expect("a frame").0;
+        toggled_item(root).map(|item| {
+            let folded = item.folded.as_ref().expect("a built-in node");
+            (folded.computed.opacity, item.exiting, folded.computed.translate)
+        })
+    }
+
+    /// Reduce Motion (#124), with no transition and no opacity in the style: an item that enters does not move, and fades in
+    /// from opacity 0 over 150 ms. When it leaves it fades out over 150 ms, as a ghost, and is gone at 150 ms, with no
+    /// ghost left behind.
+    #[test]
+    fn reduced_motion_fades_an_item_in_and_out_without_moving_it() {
+        with_reduced_program(REDUCED_PROGRAM, |shell| {
+            assert!(item_opacity(shell).is_none(), "the item is not there yet");
+            click_toggle(shell);
+            let (opacity, exiting, translate) = item_opacity(shell).expect("the item after the click");
+            assert_eq!(
+                (opacity, exiting, translate),
+                (0.0, false, [0.0, 0.0]),
+                "the first frame of the fade, no movement"
+            );
+            let mut last = 0.0;
+            for _ in 0..9 {
+                advance_and_draw(shell, 16);
+                let (opacity, _, translate) = item_opacity(shell).expect("the item in its fade");
+                assert_eq!(translate, [0.0, 0.0], "the item does not move");
+                assert!(opacity > last && opacity < 1.0, "the fade goes up, mid-way: {last} -> {opacity}");
+                last = opacity;
+            }
+            advance_and_draw(shell, 6);
+            let item = toggled_item(&shell.open[0].last.as_ref().expect("a frame").0).expect("the item at 150 ms");
+            assert_eq!(item.folded.as_ref().expect("a built-in node").computed.opacity, 1.0, "faded in at 150 ms");
+            assert!(item.animations.is_empty(), "no run left at 150 ms");
+            click_toggle(shell);
+            let (opacity, exiting, translate) = item_opacity(shell).expect("the item as it leaves");
+            assert_eq!((opacity, exiting), (1.0, true), "a ghost from its opacity");
+            assert_eq!(translate, [0.0, 32.0], "the ghost jumps to its exiting translate at once");
+            let mut last = 1.0;
+            for _ in 0..9 {
+                advance_and_draw(shell, 16);
+                let (opacity, exiting, translate) = item_opacity(shell).expect("the ghost in its fade");
+                assert!(exiting && translate == [0.0, 32.0], "the ghost stays where it jumped to");
+                assert!(opacity < last && opacity > 0.0, "the ghost fades out, mid-way: {last} -> {opacity}");
+                last = opacity;
+            }
+            advance_and_draw(shell, 6);
+            assert!(item_opacity(shell).is_none(), "the ghost is gone at 150 ms, and no ghost is left behind");
         });
     }
 
