@@ -61,3 +61,7 @@ frame is drawn without a change and that an idle bar uses 0.0 % CPU.
 - Tests: the sway test runs its scenario on both renderers (`cpu`, `gpu` with the lavapipe ICD) and both backends; the
   bar's frame count does not move over one second of idle time. `an_idle_shell_draws_no_frame_as_ten_seconds_pass` checks
   the same over ten seconds of fake time.
+
+## Known limitation (not fixed in M4-11)
+The thread's GPU is created by whoever needs it first. If a headless render (the inspector's `screenshot`) creates it
+before the first Wayland present, the Wayland surface may not be creatable on that GPU, and the present fails with E0028.

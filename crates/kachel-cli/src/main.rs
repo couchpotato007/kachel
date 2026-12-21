@@ -179,6 +179,9 @@ fn run_command(args: &[String]) -> ExitCode {
         return usage_error();
     };
     let path = *path;
+    if let Err(code) = check_renderer(path, json) {
+        return code;
+    }
     let (backend, fallback) = default_backend(backend);
     // `both` runs each backend's session with no inspector and no fake log of its own: both would write the same socket
     // or file (ADR 0040, M3-20 70-C).
@@ -1161,6 +1164,9 @@ fn render_command(args: &[String]) -> ExitCode {
         return usage_error();
     };
     let path = path.to_string();
+    if let Err(code) = check_renderer(&path, json) {
+        return code;
+    }
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     let (backend, fallback) = default_backend(backend);
@@ -1575,6 +1581,20 @@ fn parse_size(text: &str) -> Option<(u32, u32)> {
 }
 
 /// A driver diagnostic (E00xx) for the file or argument `file`.
+/// Checks `KACHEL_RENDERER` before anything is compiled or drawn (E0024 for a name that is no renderer). A headless run
+/// without a snapshot draws nothing, so it checks here too. Err with the exit code after the report is printed.
+fn check_renderer(file: &str, json: bool) -> Result<(), ExitCode> {
+    match kachel_render::renderer_from(std::env::var_os("KACHEL_RENDERER").as_deref()) {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            let report =
+                Report { diagnostics: vec![driver_error(error.code(), error.message(), file)], files_checked: 0 };
+            print_report(&report, json);
+            Err(ExitCode::from(1))
+        }
+    }
+}
+
 fn driver_error(code: &str, message: String, file: &str) -> Diagnostic {
     Diagnostic {
         code: code.into(),
