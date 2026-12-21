@@ -917,6 +917,8 @@ fn run_generation<B: SurfaceBackend>(
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     let mut shell = Shell::new(&mut runtime, program, backend);
+    // Reduce Motion (#124): read once, when this shell starts.
+    shell.set_reduced_motion(kachel_ui::reduced_from_env());
     if compiled_count.is_some() {
         // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this thread.
         shell.after_main_starts(kachel_ir::release_startup_memory);
@@ -1454,6 +1456,7 @@ fn render_once(
         background: request.background,
         at: request.at,
         settle: request.settle,
+        reduced: kachel_ui::reduced_from_env(),
     };
     let (clock, niri) = (fakes.clock, fakes.niri);
     let rendered = match compiled {

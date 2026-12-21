@@ -834,6 +834,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 Some(only) if only != name => {}
                 _ => {
                     let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
+                    crate::mark_reduced_motion(&mut scene, open.motion.reduced());
                     if let Json::Object(map) = &mut scene {
                         map.insert("frames".into(), json!(open.frames));
                         map.insert("layout".into(), json!(open.pass.name()));

@@ -811,14 +811,23 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
     let state = State { hovered: false, pressed: false, starting: false, exiting: true };
     // A component has no style: the element its body builds is the one that glides out (a component's `if` branch).
     let exiting = style::of_state(element_root(&last.node), last.inherit, state)?;
+    // The opacity of the node in its normal state: an `exiting` style that does not change it leaves it to the fade below.
+    let normal = State { hovered: last.node.hovered, pressed: last.node.pressed, starting: false, exiting: false };
+    let normal_opacity =
+        style::of_state(element_root(&last.node), last.inherit, normal).and_then(|f| Field::Opacity.get(&f.computed));
     let mut node = last.node;
     let folded = element_root_mut(&mut node).folded.as_mut()?;
     let t = folded.computed.transition;
     let mut props: NodeProps = Vec::new();
-    // Reduce Motion (#124): a change of geometry jumps, and fades the opacity out instead, unless the exiting style sets the opacity.
+    // Reduce Motion (#124): a change of geometry jumps, and fades the opacity out instead (from its shown value to 0),
+    // unless the exiting style sets the opacity itself.
     let shown_opacity = Field::Opacity.get(&folded.computed);
-    let sets_opacity = shown_opacity != Field::Opacity.get(&exiting.computed);
-    let mut geometry_jumps = false;
+    let sets_opacity = normal_opacity != Field::Opacity.get(&exiting.computed);
+    let geometry_jumps = reduced
+        && Field::ALL.into_iter().any(|field| {
+            !moves_under_reduced(field)
+                && matches!((field.get(&folded.computed), field.get(&exiting.computed)), (Some(from), Some(to)) if from != to)
+        });
     for field in Field::ALL {
         let (Some(from), Some(to)) = (field.get(&folded.computed), field.get(&exiting.computed)) else {
             continue;
@@ -827,8 +836,10 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
             continue;
         }
         if reduced && !moves_under_reduced(field) {
-            geometry_jumps = true;
             field.set(&mut folded.computed, to);
+            continue;
+        }
+        if geometry_jumps && field == Field::Opacity && !sets_opacity {
             continue;
         }
         if t.groups & group_of(field) != 0 && t.duration_ms > 0 {
