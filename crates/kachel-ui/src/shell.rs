@@ -100,6 +100,26 @@ enum Shown {
     Panel(PanelDesc),
 }
 
+/// The desc of the surface of a popup or a panel `shown` of `parent` at `position` with `width` and `height` (#118, #120). The
+/// output and the scale are those of the parent.
+fn child_desc(
+    desc: &SurfaceDesc,
+    parent: SurfaceId,
+    (x, y): (f32, f32),
+    (width, height): (f32, f32),
+    shown: &Shown,
+) -> SurfaceDesc {
+    SurfaceDesc {
+        output: desc.output.clone(),
+        anchor: desc.anchor,
+        width,
+        height,
+        scale: desc.scale,
+        popup: shown.popup(parent, (x, y)),
+        panel: shown.panel(),
+    }
+}
+
 impl Shown {
     /// The popup description of the surface, in its parent's coordinates at `position`; None for a panel.
     fn popup(&self, parent: SurfaceId, (x, y): (f32, f32)) -> Option<PopupDesc> {
@@ -167,6 +187,11 @@ pub trait SurfaceBackend {
     }
     /// Closes a surface: it is not presented again.
     fn close(&mut self, id: SurfaceId);
+    /// Moves an open surface to `desc` in place, if the backend can (ADR 0073): a panel's place, size or margin on Wayland.
+    /// False when it cannot; the shell then closes the surface and opens it again. The surface is drawn again after it.
+    fn resize(&mut self, _id: SurfaceId, _desc: &SurfaceDesc) -> bool {
+        false
+    }
     /// The logical size of the next frame of the surface, if the backend can take one now. A surface that is not ready
     /// keeps its damage until it is (a Wayland surface is ready once it is configured and its last frame was shown).
     fn ready(&self, id: SurfaceId) -> Option<(f32, f32)>;
@@ -697,8 +722,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                         Some(at)
                     } else {
                         let id = open.id;
-                        self.close_popup(id);
-                        self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown)
+                        let panel = matches!(open.kind, SurfaceKind::Panel { .. }) && matches!(shown, Shown::Panel(_));
+                        let child = child_desc(&desc, parent, position, (width, height), &shown);
+                        if panel && self.resize_panel(at, child, position, &request.ident) {
+                            Some(at)
+                        } else {
+                            self.close_popup(id);
+                            self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown)
+                        }
                     }
                 }
                 None => self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown),
@@ -734,15 +765,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         shown: Shown,
     ) -> Option<usize> {
         let scope = self.open.iter().find(|open| open.id == parent).map(|open| open.scope)?;
-        let child = SurfaceDesc {
-            output: desc.output.clone(),
-            anchor: desc.anchor,
-            width,
-            height,
-            scale: desc.scale,
-            popup: shown.popup(parent, (x, y)),
-            panel: shown.panel(),
-        };
+        let child = child_desc(desc, parent, (x, y), (width, height), &shown);
         match self.backend.open(&child) {
             Ok(id) => {
                 let (kind, name, origin) = match &shown {
@@ -784,9 +807,35 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
+    /// Moves the open panel at `index` to `child` at `position` in place (ADR 0073), if the backend resizes it. Its popups
+    /// are closed with it: they are opened again at its new origin when it is drawn. False when the backend cannot.
+    fn resize_panel(&mut self, index: usize, child: SurfaceDesc, position: (f32, f32), ident: &Rc<str>) -> bool {
+        let id = self.open[index].id;
+        let parent = match &self.open[index].kind {
+            SurfaceKind::Panel { parent, .. } => *parent,
+            _ => return false,
+        };
+        if !self.backend.resize(id, &child) {
+            return false;
+        }
+        self.remove_popups(id);
+        let open = &mut self.open[index];
+        open.kind = SurfaceKind::Panel { parent, ident: ident.clone(), position };
+        open.origin = position;
+        open.desc = child;
+        true
+    }
+
     /// Lays out, paints and presents the popup at `index` from `node`, its surface's root, at `size` (#118). The popups
     /// below it are synced after it.
     fn draw_popup(&mut self, index: usize, mut node: Node, (width, height): (f32, f32)) {
+        // A surface the backend is not ready to draw (a layer surface before its configure) is drawn on a later wake: its
+        // scope is damaged, which keeps the frame loop going (ADR 0073). Popups of a bar share its scope.
+        if self.backend.ready(self.open[index].id).is_none() {
+            let scope = self.open[index].scope;
+            self.tree.damage(scope);
+            return;
+        }
         let open = &mut self.open[index];
         open.desc.width = width;
         open.desc.height = height;
@@ -808,7 +857,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let id = self.open[index].id;
         match self.backend.present(id, &list, &mut self.fonts) {
             Ok(true) => self.frame_presented = true,
-            Ok(false) => return,
+            Ok(false) => {
+                let scope = self.open[index].scope;
+                self.tree.damage(scope);
+                return;
+            }
             Err(e) => {
                 self.render_error.get_or_insert(e);
                 return;
