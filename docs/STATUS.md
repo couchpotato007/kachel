@@ -145,6 +145,16 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   A binary in the Nix store (`nix build .#kachel`) stays at about 40 MB: the kernel does not page out files the process
   cannot write; those pages are reclaimable cache (ADR 0058 amendment, accepted by the user).
 
+## M5 specified
+M5 "Motion and panels" was settled with the user in a grilling session (2026-12-21): spec issue #106 (milestone M5),
+tickets #107–#127 (M5-00 to M5-20, native "blocked by" dependencies); integration branch `m5-motion-panels` from `main`. `kachel serve`, the LSP and theming from
+the wallpaper moved to a new M6 "Editor and theming"; later milestones moved by one (SPEC 13). Decisions: guides in
+`kachel doc` first (LANGUAGE.md down to 800 lines), one frame clock, style transitions plus `spring`/`tween`,
+`starting`/`exiting`, `translate`/`scale`, shadows, linear gradients, `self_*`, `flex_wrap`, keyboard without a text
+field, `on_hover`, `Popup`, `shell.panel`, inspector `find`/`id`/revisions/`key`/`clock`/`wait`/`logs`/`reload`,
+`kachel mcp`, Reduce Motion; incremental frames only if the demo panel's 60 Hz slide takes over 2 ms a frame or 5 % CPU.
+New glossary terms: animated binding, frame clock, panel, popup, revision, transition.
+
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
 
