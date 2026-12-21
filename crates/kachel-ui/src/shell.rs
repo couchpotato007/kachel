@@ -201,7 +201,7 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     carried: Vec<CarriedSurface>,
     /// Set by the frame clock (ADR 0067) when the frame requested for the transitions is due; the next frame then renders
     /// the surfaces whose transitions run.
-    frame_due: Rc<Cell<bool>>,
+    pub(crate) frame_due: Rc<Cell<bool>>,
     /// The memory release (ADR 0058): called when `run` has started `main`, and after the first frame that is presented.
     /// Set by `after_main_starts`.
     release_memory: Option<Box<dyn FnMut()>>,

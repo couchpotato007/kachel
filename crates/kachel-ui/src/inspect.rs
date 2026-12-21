@@ -690,6 +690,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.frame();
         }
         self.move_clock(target)?;
+        // A frame at the target itself, so that the transitions show their state at this time (the frames of the ticks
+        // come every FRAME_MS, and the target is not always one of them).
+        self.frame_due.set(true);
         self.tree.settle();
         self.frame();
         Ok(())

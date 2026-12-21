@@ -1,0 +1,107 @@
+{
+  "size": {
+    "w": 40,
+    "h": 40
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Fade",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 40.0,
+      "h": 40.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Box",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 40.0,
+          "h": 40.0
+        },
+        "props": {},
+        "children": [],
+        "bindings": {
+          "style": [
+            "source time.now(1s)"
+          ]
+        },
+        "hovered": false,
+        "pressed": false,
+        "style": [
+          {
+            "utility": "p(4)",
+            "overridden": false
+          },
+          {
+            "utility": "transition_colors",
+            "overridden": false
+          },
+          {
+            "utility": "duration_500",
+            "overridden": false
+          },
+          {
+            "utility": "ease_linear",
+            "overridden": false
+          },
+          {
+            "utility": "bg(#333333ff)",
+            "overridden": false
+          }
+        ],
+        "computed": {
+          "padding": [
+            16.0,
+            16.0,
+            16.0,
+            16.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 0.0,
+          "background": "#333333ff",
+          "border": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "border_color": "#ffffffff",
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "transition": {
+            "groups": [
+              "colors"
+            ],
+            "duration": "500ms",
+            "easing": "linear"
+          },
+          "inherited": [],
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "column",
+          "justify": "start",
+          "items": "start"
+        }
+      }
+    ],
+    "bindings": {},
+    "hovered": false,
+    "pressed": false,
+    "path": "Fade",
+    "state": {},
+    "derived": {}
+  }
+}
