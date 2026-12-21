@@ -72,8 +72,11 @@ end
   one. A key starts at the focused node and bubbles up through its ancestors, and each `on_key` on the way is called until
   one returns `true`. With nothing focused a key starts at the surface's root element.
 - A panic in a handler stops the bubble and undoes its state writes, as a click does. A leaving node gets no key.
-- There is no text field, no Tab traversal and no IME. On niri a bar takes no keyboard focus of its own, so keys reach a
-  shell where the compositor gives it focus (M5-09). `kachel inspect key` sends a key headless (see the inspector guide).
+- There is no text field, no Tab traversal and no IME. `kachel inspect key` sends a key headless (see the inspector guide).
+- Keys on Wayland need keyboard focus, which the compositor gives (#116, ADR 0032 amendment). A bar never has it, so its
+  `on_key` gets no keys there. A panel has it by its `keyboard` mode: `Exclusive` at once while open, `OnDemand` after a
+  click into it, `Never` not at all. A popup has it with a grab (M5-12). The focused surface gets the keys as the
+  keyboard sends them: the layout of the user's keymap, no key repeat (M5).
 
 ## Popups
 

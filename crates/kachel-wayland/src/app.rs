@@ -7,14 +7,16 @@ use niri_ipc::{LogicalOutput, Output};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputInfo, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers};
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 use std::collections::BTreeMap;
-use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_surface};
+use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
 use wayland_client::{Connection, QueueHandle};
+use xkbcommon::xkb;
 
 /// `BTN_LEFT` of linux/input-event-codes.h: the button that clicks (ADR 0032).
 const BTN_LEFT: u32 = 0x110;
@@ -50,6 +52,12 @@ pub(crate) struct App {
     pub(crate) compositor: CompositorState,
     pub(crate) layer_shell: LayerShell,
     pub(crate) pointer: Option<wl_pointer::WlPointer>,
+    /// The keyboard of the seat, with the keymap the compositor sends (ADR 0071, #116).
+    pub(crate) keyboard: Option<wl_keyboard::WlKeyboard>,
+    /// The bar that has the keyboard focus: the layer surface the compositor entered last (#116).
+    pub(crate) focus: Option<SurfaceId>,
+    /// The modifiers of the keyboard, as the compositor last reported them.
+    pub(crate) modifiers: Modifiers,
     pub(crate) bars: Vec<Bar>,
     /// What the handlers saw since the last `take_events`, in order.
     pub(crate) events: Vec<BackendEvent>,
@@ -241,6 +249,10 @@ impl SeatHandler for App {
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
         }
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            // The keymap is the one the compositor sends: the user's layout (ADR 0071).
+            self.keyboard = self.seat_state.get_keyboard(qh, &seat, None).ok();
+        }
     }
 
     fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
@@ -248,6 +260,12 @@ impl SeatHandler for App {
             if let Some(pointer) = self.pointer.take() {
                 pointer.release();
             }
+        }
+        if capability == Capability::Keyboard {
+            if let Some(keyboard) = self.keyboard.take() {
+                keyboard.release();
+            }
+            self.focus = None;
         }
     }
 
@@ -280,6 +298,82 @@ impl PointerHandler for App {
                 });
             }
         }
+    }
+}
+
+impl App {
+    /// The shell id of the bar whose layer surface is `surface`, if it is one.
+    fn bar_id(&self, surface: &wl_surface::WlSurface) -> Option<SurfaceId> {
+        self.bars.iter().find(|bar| bar.layer.wl_surface() == surface).map(|bar| bar.id)
+    }
+}
+
+impl KeyboardHandler for App {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+        // The keyboard focus goes to the bar the compositor entered; a surface that is not a bar takes none.
+        self.focus = self.bar_id(surface);
+    }
+
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        self.focus = None;
+    }
+
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        // The key goes to the focused surface; a key without a focused bar is dropped. Releases and repeats are ignored
+        // (no repeat in M5, ADR 0032 amendment).
+        let Some(surface) = self.focus else {
+            return;
+        };
+        self.events.push(BackendEvent::Key {
+            surface,
+            name: xkb::keysym_get_name(event.keysym),
+            text: event.utf8.unwrap_or_default(),
+            ctrl: self.modifiers.ctrl,
+            alt: self.modifiers.alt,
+            shift: self.modifiers.shift,
+            super_: self.modifiers.logo,
+        });
+    }
+
+    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
+
+    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {
+    }
+
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        modifiers: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
+        self.modifiers = modifiers;
     }
 }
 

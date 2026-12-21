@@ -35,15 +35,18 @@
         rustPlatform.buildRustPackage {
           pname = "kachel";
           version = "0.1.0";
-          # Only what the build reads: the workspace manifests and the crates (the bundled fonts and shaders are in crates/).
+          # Only what the build reads: the workspace manifests, the crates (the bundled fonts and shaders are in crates/) and
+          # the feature guides that `kachel doc` embeds (ADR 0061).
           src = pkgs.lib.fileset.toSource {
             root = ./.;
-            fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ];
+            fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ./docs/guides ];
           };
           cargoLock.lockFile = ./Cargo.lock;
           cargoBuildFlags = [ "-p" "kachel-cli" ];
           doCheck = false;
-          nativeBuildInputs = [ pkgs.patchelf ];
+          nativeBuildInputs = [ pkgs.patchelf pkgs.pkg-config ];
+          # libxkbcommon for the keyboard input of the Wayland backend (#116).
+          buildInputs = [ pkgs.libxkbcommon ];
           postFixup = ''
             patchelf --add-rpath ${runtimeLibraries pkgs} $out/bin/kachel
           '';
@@ -64,6 +67,11 @@
             # Vulkan loader and tools for the wgpu renderer (ADR 0037); vulkaninfo checks the ICD below.
             pkgs.vulkan-loader
             pkgs.vulkan-tools
+            # Keyboard input on Wayland (ADR 0032 amendment, #116): libxkbcommon for the build (the xkbcommon feature of
+            # smithay-client-toolkit, found through pkg-config), and wtype, which the sway test types keys with.
+            pkgs.libxkbcommon
+            pkgs.pkg-config
+            pkgs.wtype
           ];
           # wgpu dlopens libvulkan and libwayland at run time.
           LD_LIBRARY_PATH = runtimeLibraries pkgs;
