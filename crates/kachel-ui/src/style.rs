@@ -550,6 +550,40 @@ fn writes(written: &str) -> u64 {
     }
 }
 
+/// The names of the animatable fields a utility writes, as `computed_json` names them with the sides suffixed (ADR 0068).
+/// A utility that writes none of them (a flex factor, an alignment, a transition setting) has none.
+pub(crate) fn field_names(written: &str) -> Vec<&'static str> {
+    const FIELDS: [(u64, &str); 25] = [
+        (SIDE_TOP, "padding_top"),
+        (SIDE_RIGHT, "padding_right"),
+        (SIDE_BOTTOM, "padding_bottom"),
+        (SIDE_LEFT, "padding_left"),
+        (SIDE_TOP << MARGIN_SHIFT, "margin_top"),
+        (SIDE_RIGHT << MARGIN_SHIFT, "margin_right"),
+        (SIDE_BOTTOM << MARGIN_SHIFT, "margin_bottom"),
+        (SIDE_LEFT << MARGIN_SHIFT, "margin_left"),
+        (GAP, "gap"),
+        (BACKGROUND, "background"),
+        (COLOR, "color"),
+        (WIDTH, "width"),
+        (HEIGHT, "height"),
+        (MIN_WIDTH, "min_width"),
+        (MIN_HEIGHT, "min_height"),
+        (MAX_WIDTH, "max_width"),
+        (MAX_HEIGHT, "max_height"),
+        (BORDER_TOP, "border_top"),
+        (BORDER_RIGHT, "border_right"),
+        (BORDER_BOTTOM, "border_bottom"),
+        (BORDER_LEFT, "border_left"),
+        (BORDER_COLOR, "border_color"),
+        (RADIUS, "radius"),
+        (TEXT_SIZE, "text_size"),
+        (OPACITY, "opacity"),
+    ];
+    let mask = writes(written);
+    FIELDS.iter().filter(|(bit, _)| mask & bit != 0).map(|(_, name)| *name).collect()
+}
+
 /// The named constant of a utility with the value `x`, if the package has one (the first in its order).
 fn named(spec: &Spec, x: f64) -> Option<&'static str> {
     spec.named.iter().find(|(_, value)| *value == x).map(|(name, _)| *name)

@@ -14,22 +14,198 @@ use crate::{Node, Owned};
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
 pub const FRAME_MS: i64 = 16;
 
-/// A colour of a node that a transition runs on, as the scene shows it: the property (`background`, `color`,
-/// `border_color`), the colours it goes between, how far it is (a linear fraction of its duration) and its kind.
+/// An animated field of a node (ADR 0068): a colour, the opacity, or a length in logical pixels. The names are those of
+/// `computed_json`, with the sides suffixed. Transitions run on the colours; the springs and tweens of the drivers run on
+/// any field (`Field::get` and `Field::set` read and write the field of the computed values).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Field {
+    Background,
+    Color,
+    BorderColor,
+    Opacity,
+    PaddingTop,
+    PaddingRight,
+    PaddingBottom,
+    PaddingLeft,
+    MarginTop,
+    MarginRight,
+    MarginBottom,
+    MarginLeft,
+    Gap,
+    Width,
+    Height,
+    MinWidth,
+    MinHeight,
+    MaxWidth,
+    MaxHeight,
+    BorderTop,
+    BorderRight,
+    BorderBottom,
+    BorderLeft,
+    Radius,
+    TextSize,
+}
+
+impl Field {
+    /// Every field, the colours first (the order of the animations of a node).
+    pub const ALL: [Field; 25] = [
+        Field::Background,
+        Field::Color,
+        Field::BorderColor,
+        Field::Opacity,
+        Field::PaddingTop,
+        Field::PaddingRight,
+        Field::PaddingBottom,
+        Field::PaddingLeft,
+        Field::MarginTop,
+        Field::MarginRight,
+        Field::MarginBottom,
+        Field::MarginLeft,
+        Field::Gap,
+        Field::Width,
+        Field::Height,
+        Field::MinWidth,
+        Field::MinHeight,
+        Field::MaxWidth,
+        Field::MaxHeight,
+        Field::BorderTop,
+        Field::BorderRight,
+        Field::BorderBottom,
+        Field::BorderLeft,
+        Field::Radius,
+        Field::TextSize,
+    ];
+
+    /// The name of the field in the scene.
+    pub fn name(self) -> &'static str {
+        match self {
+            Field::Background => "background",
+            Field::Color => "color",
+            Field::BorderColor => "border_color",
+            Field::Opacity => "opacity",
+            Field::PaddingTop => "padding_top",
+            Field::PaddingRight => "padding_right",
+            Field::PaddingBottom => "padding_bottom",
+            Field::PaddingLeft => "padding_left",
+            Field::MarginTop => "margin_top",
+            Field::MarginRight => "margin_right",
+            Field::MarginBottom => "margin_bottom",
+            Field::MarginLeft => "margin_left",
+            Field::Gap => "gap",
+            Field::Width => "width",
+            Field::Height => "height",
+            Field::MinWidth => "min_width",
+            Field::MinHeight => "min_height",
+            Field::MaxWidth => "max_width",
+            Field::MaxHeight => "max_height",
+            Field::BorderTop => "border_top",
+            Field::BorderRight => "border_right",
+            Field::BorderBottom => "border_bottom",
+            Field::BorderLeft => "border_left",
+            Field::Radius => "radius",
+            Field::TextSize => "text_size",
+        }
+    }
+
+    /// Whether the field is a colour (its values are RGBA, and transitions run on it).
+    pub fn is_color(self) -> bool {
+        matches!(self, Field::Background | Field::Color | Field::BorderColor)
+    }
+
+    /// The value the field has in `c`. `None` for an optional length that is not set: such a field is never animated.
+    /// The border colour is the text colour when it is not set (`currentColor`).
+    fn get(self, c: &Computed) -> Option<Value> {
+        Some(match self {
+            Field::Background => Value::Color(c.background),
+            Field::Color => Value::Color(c.color),
+            Field::BorderColor => Value::Color(c.border_color.unwrap_or(c.color)),
+            Field::Opacity => Value::Length(c.opacity),
+            Field::PaddingTop => Value::Length(c.padding[0]),
+            Field::PaddingRight => Value::Length(c.padding[1]),
+            Field::PaddingBottom => Value::Length(c.padding[2]),
+            Field::PaddingLeft => Value::Length(c.padding[3]),
+            Field::MarginTop => Value::Length(c.margin[0]),
+            Field::MarginRight => Value::Length(c.margin[1]),
+            Field::MarginBottom => Value::Length(c.margin[2]),
+            Field::MarginLeft => Value::Length(c.margin[3]),
+            Field::Gap => Value::Length(c.gap),
+            Field::Width => return c.width.map(Value::Length),
+            Field::Height => return c.height.map(Value::Length),
+            Field::MinWidth => return c.min_width.map(Value::Length),
+            Field::MinHeight => return c.min_height.map(Value::Length),
+            Field::MaxWidth => return c.max_width.map(Value::Length),
+            Field::MaxHeight => return c.max_height.map(Value::Length),
+            Field::BorderTop => Value::Length(c.border[0]),
+            Field::BorderRight => Value::Length(c.border[1]),
+            Field::BorderBottom => Value::Length(c.border[2]),
+            Field::BorderLeft => Value::Length(c.border[3]),
+            Field::Radius => Value::Length(c.radius),
+            Field::TextSize => Value::Length(c.text_size),
+        })
+    }
+
+    /// Writes `value` into the field of `c`. The value has the kind of the field (a colour for a colour, else a length).
+    fn set(self, c: &mut Computed, value: Value) {
+        match (self, value) {
+            (Field::Background, Value::Color(x)) => c.background = x,
+            (Field::Color, Value::Color(x)) => c.color = x,
+            (Field::BorderColor, Value::Color(x)) => c.border_color = Some(x),
+            (Field::Opacity, Value::Length(x)) => c.opacity = x,
+            (Field::PaddingTop, Value::Length(x)) => c.padding[0] = x,
+            (Field::PaddingRight, Value::Length(x)) => c.padding[1] = x,
+            (Field::PaddingBottom, Value::Length(x)) => c.padding[2] = x,
+            (Field::PaddingLeft, Value::Length(x)) => c.padding[3] = x,
+            (Field::MarginTop, Value::Length(x)) => c.margin[0] = x,
+            (Field::MarginRight, Value::Length(x)) => c.margin[1] = x,
+            (Field::MarginBottom, Value::Length(x)) => c.margin[2] = x,
+            (Field::MarginLeft, Value::Length(x)) => c.margin[3] = x,
+            (Field::Gap, Value::Length(x)) => c.gap = x,
+            (Field::Width, Value::Length(x)) => c.width = Some(x),
+            (Field::Height, Value::Length(x)) => c.height = Some(x),
+            (Field::MinWidth, Value::Length(x)) => c.min_width = Some(x),
+            (Field::MinHeight, Value::Length(x)) => c.min_height = Some(x),
+            (Field::MaxWidth, Value::Length(x)) => c.max_width = Some(x),
+            (Field::MaxHeight, Value::Length(x)) => c.max_height = Some(x),
+            (Field::BorderTop, Value::Length(x)) => c.border[0] = x,
+            (Field::BorderRight, Value::Length(x)) => c.border[1] = x,
+            (Field::BorderBottom, Value::Length(x)) => c.border[2] = x,
+            (Field::BorderLeft, Value::Length(x)) => c.border[3] = x,
+            (Field::Radius, Value::Length(x)) => c.radius = x,
+            (Field::TextSize, Value::Length(x)) => c.text_size = x,
+            _ => unreachable!("`{}` is set with a value of its own kind", self.name()),
+        }
+    }
+}
+
+/// The value of an animated field: a colour, or a length (logical pixels; the opacity is a plain number from 0 to 1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Value {
+    Color([u8; 4]),
+    Length(f32),
+}
+
+impl Value {
+    /// The value as the scene shows it: `#rrggbbaa` for a colour, `12.5px` for a length, `0.5` for the opacity.
+    pub fn text(self, field: Field) -> String {
+        match self {
+            Value::Color(color) => crate::style::hex(color),
+            Value::Length(x) if field == Field::Opacity => x.to_string(),
+            Value::Length(x) => format!("{x}px"),
+        }
+    }
+}
+
+/// A colour or length of a node that a transition or a driver runs on, as the scene shows it: the field, the values it goes
+/// between, how far it is (a fraction of its duration) and its kind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Animation {
+    pub field: Field,
     pub property: &'static str,
-    pub from: [u8; 4],
-    pub to: [u8; 4],
+    pub from: Value,
+    pub to: Value,
     pub progress: f64,
     pub kind: &'static str,
 }
-
-/// The animated properties of a node, by index: the background, the text colour and the border colour.
-const BACKGROUND: usize = 0;
-const COLOR: usize = 1;
-const BORDER_COLOR: usize = 2;
-const PROPERTIES: [&str; 3] = ["background", "color", "border_color"];
 
 /// The group of colours in the bit set of a transition (`transition_colors`).
 const GROUP_COLORS: u32 = 1;
@@ -78,13 +254,20 @@ fn from_oklab(lab: [f64; 3]) -> [u8; 3] {
 /// The colour between `from` and `to` at `t` (0 is `from`, 1 is `to`): OKLab, interpolated premultiplied by alpha, so a
 /// transparent colour keeps the hue of the other one. A fully transparent result is transparent black.
 pub fn mix(from: [u8; 4], to: [u8; 4], t: f64) -> [u8; 4] {
-    let premultiplied = |c: [u8; 4]| {
-        let [l, a, b] = to_oklab([c[0], c[1], c[2]]);
-        let alpha = f64::from(c[3]) / 255.0;
-        [l * alpha, a * alpha, b * alpha, alpha]
-    };
     let (p0, p1) = (premultiplied(from), premultiplied(to));
     let p: [f64; 4] = std::array::from_fn(|i| p0[i] + (p1[i] - p0[i]) * t);
+    unpremultiplied(p)
+}
+
+/// The premultiplied OKLab coordinates `[L·α, a·α, b·α, α]` of a colour: the four channels a spring moves (ADR 0068).
+fn premultiplied(c: [u8; 4]) -> [f64; 4] {
+    let [l, a, b] = to_oklab([c[0], c[1], c[2]]);
+    let alpha = f64::from(c[3]) / 255.0;
+    [l * alpha, a * alpha, b * alpha, alpha]
+}
+
+/// The colour of premultiplied OKLab coordinates: transparent black when the alpha is not positive.
+fn unpremultiplied(p: [f64; 4]) -> [u8; 4] {
     let alpha = p[3];
     if alpha <= 0.0 {
         return [0; 4];
@@ -132,17 +315,27 @@ pub fn ease(easing: Easing, t: f64) -> f64 {
     bezier(u, y1, y2)
 }
 
-/// A transition running on a property: it goes from `from` to `to` between `start_ms` and `start_ms + duration_ms`.
+/// The value between `from` and `to` at `t`: a colour by `mix`, a length linearly.
+fn blend(from: Value, to: Value, t: f64) -> Value {
+    match (from, to) {
+        (Value::Color(a), Value::Color(b)) => Value::Color(mix(a, b, t)),
+        (Value::Length(a), Value::Length(b)) => Value::Length(a + (b - a) * t as f32),
+        _ => unreachable!("a run goes between values of one kind"),
+    }
+}
+
+/// A tween along an easing curve: a transition of a colour, or a `tween` driver. It goes from `from` to `to` between
+/// `start_ms` and `start_ms + duration_ms`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Run {
-    from: [u8; 4],
-    to: [u8; 4],
+struct Tween {
+    from: Value,
+    to: Value,
     start_ms: i64,
     duration_ms: i64,
     easing: Easing,
 }
 
-impl Run {
+impl Tween {
     fn end(&self) -> i64 {
         self.start_ms + self.duration_ms
     }
@@ -151,32 +344,196 @@ impl Run {
         ((now - self.start_ms) as f64 / self.duration_ms as f64).clamp(0.0, 1.0)
     }
 
-    fn at(&self, now: i64) -> [u8; 4] {
-        mix(self.from, self.to, ease(self.easing, self.fraction(now)))
+    fn at(&self, now: i64) -> Value {
+        blend(self.from, self.to, ease(self.easing, self.fraction(now)))
     }
 }
 
-/// A property of a node: its last target (the value its style asks for) and the transition running towards it.
+/// A spring (ADR 0068): an analytic damped oscillator of mass 1 whose distance to the target is its position. A value has
+/// one coordinate (a length) or four (a colour, premultiplied OKLab and alpha, ADR 0067); each coordinate is one spring
+/// channel with the same parameters. The run starts from the position and velocity the value had when it was retargeted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Spring {
+    /// The target in coordinates, and the position relative to it (`x0`) and the velocity (`v0`) at the start of the run.
+    goal: [f64; 4],
+    x0: [f64; 4],
+    v0: [f64; 4],
+    start_ms: i64,
+    duration_ms: i64,
+    bounce: f64,
+    colour: bool,
+    from: Value,
+    to: Value,
+}
+
+/// The coordinates of a value: the value itself for a length, the premultiplied OKLab channels for a colour.
+fn coords(value: Value) -> [f64; 4] {
+    match value {
+        Value::Length(x) => [f64::from(x), 0.0, 0.0, 0.0],
+        Value::Color(c) => premultiplied(c),
+    }
+}
+
+/// The value of coordinates: a colour when `colour`, else a length (its first coordinate).
+fn value_of(colour: bool, p: [f64; 4]) -> Value {
+    if colour {
+        Value::Color(unpremultiplied(p))
+    } else {
+        Value::Length(p[0] as f32)
+    }
+}
+
+impl Spring {
+    /// The angular frequency of the spring: one period is the duration.
+    fn omega(&self) -> f64 {
+        2.0 * std::f64::consts::PI / (self.duration_ms as f64 / 1000.0)
+    }
+
+    fn elapsed_ms(&self, now: i64) -> i64 {
+        (now - self.start_ms).max(0)
+    }
+
+    /// Position and velocity of one channel after `t` seconds, relative to the target. With `zeta = 1 - bounce`:
+    /// for `zeta < 1`, `x(t) = e^(-zeta·w0·t)·(x0·cos(wd·t) + ((v0 + zeta·w0·x0)/wd)·sin(wd·t))` with `wd = w0·sqrt(1 - zeta²)`;
+    /// for `zeta = 1`, `x(t) = (x0 + (v0 + w0·x0)·t)·e^(-w0·t)`. The velocity is the derivative of that.
+    fn channel(&self, x0: f64, v0: f64, t: f64) -> (f64, f64) {
+        let w0 = self.omega();
+        let zeta = 1.0 - self.bounce;
+        if zeta < 1.0 {
+            let wd = w0 * (1.0 - zeta * zeta).sqrt();
+            let a = zeta * w0;
+            let b = (v0 + a * x0) / wd;
+            let e = (-a * t).exp();
+            let (c, s) = ((wd * t).cos(), (wd * t).sin());
+            let x = e * (x0 * c + b * s);
+            let v = e * ((b * wd - a * x0) * c - (x0 * wd + a * b) * s);
+            (x, v)
+        } else {
+            let e = (-w0 * t).exp();
+            let x = (x0 + (v0 + w0 * x0) * t) * e;
+            let v = e * (v0 - w0 * (v0 + w0 * x0) * t);
+            (x, v)
+        }
+    }
+
+    /// The coordinates and the velocity of the spring at `now`.
+    fn at(&self, now: i64) -> ([f64; 4], [f64; 4]) {
+        let t = self.elapsed_ms(now) as f64 / 1000.0;
+        let mut position = [0.0; 4];
+        let mut velocity = [0.0; 4];
+        for i in 0..4 {
+            let (x, v) = self.channel(self.x0[i], self.v0[i], t);
+            position[i] = self.goal[i] + x;
+            velocity[i] = v;
+        }
+        (position, velocity)
+    }
+
+    fn shown(&self, now: i64) -> Value {
+        value_of(self.colour, self.at(now).0)
+    }
+
+    /// Settled (ADR 0068): every channel is within 0.01 px (0.0005 for an OKLab or alpha channel) of the target and slower
+    /// than 0.1 px/s (0.005 per second), or 10 durations have passed. Then the target is shown and the run ends.
+    fn settled(&self, now: i64) -> bool {
+        if self.elapsed_ms(now) as f64 >= 10.0 * self.duration_ms as f64 {
+            return true;
+        }
+        let (position_eps, speed_eps) = if self.colour { (0.0005, 0.005) } else { (0.01, 0.1) };
+        let t = self.elapsed_ms(now) as f64 / 1000.0;
+        (0..4).all(|i| {
+            let (x, v) = self.channel(self.x0[i], self.v0[i], t);
+            x.abs() < position_eps && v.abs() < speed_eps
+        })
+    }
+}
+
+/// The run of a field: a transition of a colour (`Transition`), a tween or a spring of a driver (ADR 0068).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Run {
+    Transition(Tween),
+    Tween(Tween),
+    Spring(Spring),
+}
+
+impl Run {
+    fn shown(&self, now: i64) -> Value {
+        match self {
+            Run::Transition(t) | Run::Tween(t) => t.at(now),
+            Run::Spring(s) => s.shown(now),
+        }
+    }
+
+    fn done(&self, now: i64) -> bool {
+        match self {
+            Run::Transition(t) | Run::Tween(t) => now >= t.end(),
+            Run::Spring(s) => s.settled(now),
+        }
+    }
+
+    fn start_value(&self) -> Value {
+        match self {
+            Run::Transition(t) | Run::Tween(t) => t.from,
+            Run::Spring(s) => s.from,
+        }
+    }
+
+    fn target_value(&self) -> Value {
+        match self {
+            Run::Transition(t) | Run::Tween(t) => t.to,
+            Run::Spring(s) => s.to,
+        }
+    }
+
+    /// The fraction of the run done at `now`, rounded to 3 decimals: of the duration (a spring's is capped at 1).
+    fn progress(&self, now: i64) -> f64 {
+        let fraction = match self {
+            Run::Transition(t) | Run::Tween(t) => t.fraction(now),
+            Run::Spring(s) => (s.elapsed_ms(now) as f64 / s.duration_ms as f64).min(1.0),
+        };
+        (fraction * 1000.0).round() / 1000.0
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Run::Transition(_) => "transition",
+            Run::Tween(_) => "tween",
+            Run::Spring(_) => "spring",
+        }
+    }
+
+    /// Whether the run is the one `drive` asks for: a transition for no driver, a tween or a spring for its driver.
+    fn driven_by(&self, drive: Option<Driver>) -> bool {
+        matches!(
+            (self, drive),
+            (Run::Transition(_), None)
+                | (Run::Tween(_), Some(Driver::Tween { .. }))
+                | (Run::Spring(_), Some(Driver::Spring { .. }))
+        )
+    }
+}
+
+/// A field of a node: its last target (the value its style asks for) and the run towards it, if one runs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Prop {
-    target: [u8; 4],
+    target: Value,
     run: Option<Run>,
 }
 
 impl Prop {
-    /// The colour shown at `now`: the running transition's, else the target.
-    fn shown(&self, now: i64) -> [u8; 4] {
+    /// The value shown at `now`: the run's, else the target.
+    fn shown(&self, now: i64) -> Value {
         match self.run {
-            Some(run) => run.at(now),
+            Some(run) => run.shown(now),
             None => self.target,
         }
     }
 }
 
-/// The state of a node: its animated properties, by index (`BACKGROUND`, `COLOR`, `BORDER_COLOR`).
-type NodeProps = [Option<Prop>; 3];
+/// The state of a node: its animated fields, each with its target and its run.
+type NodeProps = Vec<(Field, Prop)>;
 
-/// The transitions of one surface. The node paths are those of `mark`: `0` is the root, `0/2` its third child.
+/// The transitions and drivers of one surface. The node paths are those of `mark`: `0` is the root, `0/2` its third child.
 #[derive(Debug, Default)]
 pub struct Motion {
     nodes: HashMap<String, NodeProps>,
@@ -184,14 +541,14 @@ pub struct Motion {
 }
 
 impl Motion {
-    /// Whether a transition was still running after the last `step`.
+    /// Whether a run was still going after the last `step`.
     pub fn is_running(&self) -> bool {
         self.running
     }
 
-    /// Writes the colours shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the
-    /// transitions running on each node. A node seen for the first time takes its values without animating; a node that
-    /// is not in `root` any more is forgotten. Returns whether a transition is still running.
+    /// Writes the values shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the runs
+    /// on each node. A node seen for the first time takes its values without animating; a node that is not in `root` any
+    /// more is forgotten. Returns whether a run is still going.
     pub fn step(&mut self, root: &mut Node, now_ms: i64) -> bool {
         let mut next = HashMap::new();
         let mut running = false;
@@ -200,6 +557,34 @@ impl Motion {
         self.running = running;
         running
     }
+}
+
+/// The driver of each field of a node: the drivers of its props, and of the utilities of its style that a site names
+/// (ADR 0068). The first driver of a field wins.
+fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
+    let mut out: Vec<(Field, Driver)> = Vec::new();
+    for (site, driver) in drivers(&node.props) {
+        let fields: Vec<Field> = match site {
+            Site::Prop(name) => field_named(&name).into_iter().collect(),
+            Site::StyleItem(k) => match crate::style::node_items(node).get(k) {
+                Some(crate::style::Item::Utility(a)) => {
+                    crate::style::field_names(a.spec.written).into_iter().filter_map(field_named).collect()
+                }
+                _ => Vec::new(),
+            },
+        };
+        for field in fields {
+            if !out.iter().any(|(f, _)| *f == field) {
+                out.push((field, driver));
+            }
+        }
+    }
+    out
+}
+
+/// The field of a name in the scene (`width`, `padding_top`, ...), if it is an animatable field.
+fn field_named(name: &str) -> Option<Field> {
+    Field::ALL.into_iter().find(|field| field.name() == name)
 }
 
 fn visit(
@@ -211,87 +596,128 @@ fn visit(
     next: &mut HashMap<String, NodeProps>,
     running: &mut bool,
 ) {
-    let previous = prev.get(path).copied().unwrap_or([None; 3]);
+    let previous: &[(Field, Prop)] = prev.get(path).map_or(&[], Vec::as_slice);
+    let drives = field_drivers(node);
     let mut animations = Vec::new();
-    let mut props: NodeProps = [None; 3];
+    let mut props: NodeProps = Vec::new();
     let mut child_color = parent_color;
     if let Some(folded) = node.folded.as_mut() {
         let c: &mut Computed = &mut folded.computed;
         let t = c.transition;
-        // The colours as the style asks for them, before the motion writes the shown ones.
-        let (fresh_background, fresh_color) = (c.background, c.color);
-        let fresh_border = c.border_color.unwrap_or(fresh_color);
-        let background =
-            animate(previous[BACKGROUND], fresh_background, t, now, PROPERTIES[BACKGROUND], &mut animations);
-        c.background = background.shown(now);
-        props[BACKGROUND] = Some(background);
-        if folded.inherited.contains(&"color") {
-            // An inherited colour is the parent's shown colour and runs no transition of its own.
-            let shown = parent_color.unwrap_or(c.color);
-            c.color = shown;
-            props[COLOR] = Some(Prop { target: shown, run: None });
-        } else {
-            let color = animate(previous[COLOR], fresh_color, t, now, PROPERTIES[COLOR], &mut animations);
-            c.color = color.shown(now);
-            props[COLOR] = Some(color);
+        let inherits_color = folded.inherited.contains(&"color");
+        // The values as the style asks for them, before the motion writes the shown ones.
+        let fresh: Vec<(Field, Option<Value>)> = Field::ALL.iter().map(|&field| (field, field.get(c))).collect();
+        for (field, fresh) in fresh {
+            let Some(fresh) = fresh else { continue };
+            let inherited = inherits_color && field == Field::Color;
+            let prop = if inherited {
+                // An inherited colour is the parent's shown colour and runs no transition of its own.
+                let own = match fresh {
+                    Value::Color(own) => own,
+                    Value::Length(_) => unreachable!("the text colour is a colour"),
+                };
+                Prop { target: Value::Color(parent_color.unwrap_or(own)), run: None }
+            } else {
+                let before = previous.iter().find(|(f, _)| *f == field).map(|(_, p)| *p);
+                let drive = drives.iter().find(|(f, _)| *f == field).map(|(_, d)| *d);
+                animate(before, fresh, t, drive, now, field, &mut animations)
+            };
+            if prop.run.is_some() || inherited {
+                field.set(c, prop.shown(now));
+            }
+            props.push((field, prop));
         }
-        let border = animate(previous[BORDER_COLOR], fresh_border, t, now, PROPERTIES[BORDER_COLOR], &mut animations);
-        if border.run.is_some() {
-            c.border_color = Some(border.shown(now));
+        if props.iter().any(|(_, p)| p.run.is_some()) {
+            *running = true;
         }
-        props[BORDER_COLOR] = Some(border);
         child_color = Some(c.color);
     }
-    if props.iter().flatten().any(|p| p.run.is_some()) {
-        *running = true;
-    }
     node.animations = animations;
-    next.insert(path.to_string(), props);
     for (i, child) in node.children.iter_mut().enumerate() {
         visit(prev, child, &format!("{path}/{i}"), child_color, now, next, running);
     }
+    next.insert(path.to_string(), props);
 }
 
-/// The state of one property after `now`: a first sight takes the target, a changed target starts a transition from the
-/// colour shown now (when the node has the colour group and a duration), and a running transition goes on until it ends.
-/// A running transition is listed in `out`.
+/// The state of one field after `now` (ADR 0067, ADR 0068). A first sight takes the target. A changed target starts a run
+/// from the value shown now: a driver's run (a spring keeps the velocity it has), or a transition of a colour when the
+/// field has no driver and the node has the colour group and a duration. An unchanged target goes on with its run, if the
+/// run is the one the driver asks for, so a driver that disappears makes the field jump. A run still going is listed in
+/// `out`.
 fn animate(
     previous: Option<Prop>,
-    target: [u8; 4],
+    target: Value,
     t: Transition,
+    drive: Option<Driver>,
     now: i64,
-    property: &'static str,
+    field: Field,
     out: &mut Vec<Animation>,
 ) -> Prop {
     let Some(previous) = previous else {
         return Prop { target, run: None };
     };
     let run = if previous.target != target {
-        if t.groups & GROUP_COLORS != 0 && t.duration_ms > 0 {
-            Some(Run {
-                from: previous.shown(now),
+        start(&previous, target, t, drive, now, field)
+    } else {
+        previous.run.filter(|run| run.driven_by(drive))
+    };
+    let run = run.filter(|run| !run.done(now));
+    if let Some(run) = run {
+        out.push(Animation {
+            field,
+            property: field.name(),
+            from: run.start_value(),
+            to: run.target_value(),
+            progress: run.progress(now),
+            kind: run.kind(),
+        });
+    }
+    Prop { target, run }
+}
+
+/// The run that a changed target starts (see `animate`), from the value the field shows at `now`.
+fn start(previous: &Prop, target: Value, t: Transition, drive: Option<Driver>, now: i64, field: Field) -> Option<Run> {
+    let from = previous.shown(now);
+    match drive {
+        Some(Driver::Spring { duration_ms, bounce }) => {
+            if duration_ms <= 0 {
+                return None;
+            }
+            let goal = coords(target);
+            let x0: [f64; 4] = std::array::from_fn(|i| coords(from)[i] - goal[i]);
+            let v0 = match previous.run {
+                Some(Run::Spring(s)) => s.at(now).1,
+                _ => [0.0; 4],
+            };
+            Some(Run::Spring(Spring {
+                goal,
+                x0,
+                v0,
+                start_ms: now,
+                duration_ms,
+                bounce,
+                colour: field.is_color(),
+                from,
+                to: target,
+            }))
+        }
+        Some(Driver::Tween { duration_ms, easing }) => {
+            (duration_ms > 0).then_some(Run::Tween(Tween { from, to: target, start_ms: now, duration_ms, easing }))
+        }
+        None => {
+            // A driver that disappears jumps: no transition starts from its run.
+            if matches!(previous.run, Some(Run::Spring(_)) | Some(Run::Tween(_))) {
+                return None;
+            }
+            (field.is_color() && t.groups & GROUP_COLORS != 0 && t.duration_ms > 0).then_some(Run::Transition(Tween {
+                from,
                 to: target,
                 start_ms: now,
                 duration_ms: t.duration_ms,
                 easing: t.easing,
-            })
-        } else {
-            None
+            }))
         }
-    } else {
-        previous.run
-    };
-    let prop = Prop { target, run: run.filter(|run| now < run.end()) };
-    if let Some(run) = prop.run {
-        out.push(Animation {
-            property,
-            from: run.from,
-            to: run.to,
-            progress: (run.fraction(now) * 1000.0).round() / 1000.0,
-            kind: "transition",
-        });
     }
-    prop
 }
 
 /// Where an animation runs: a prop of the element, or the utility at an index of its `style` list (ADR 0068).
@@ -469,11 +895,42 @@ mod tests {
         let mut n = node(GREEN, LINEAR_200);
         assert!(motion.step(&mut n, 100));
         assert_eq!(background(&n), shown, "the shown colour is the start");
-        assert_eq!(n.animations[0].from, shown);
-        assert_eq!(n.animations[0].to, GREEN);
+        assert_eq!(n.animations[0].from, Value::Color(shown));
+        assert_eq!(n.animations[0].to, Value::Color(GREEN));
         let mut n = node(GREEN, LINEAR_200);
         motion.step(&mut n, 200);
         assert_eq!(background(&n), mix(shown, GREEN, 0.5), "half of the full 200ms later");
+    }
+
+    /// Every field reads back what it writes, and it is the field of its own name (`computed_json`'s names).
+    #[test]
+    fn every_field_reads_back_what_it_writes() {
+        let mut c = style::NONE;
+        c.width = Some(1.0);
+        c.height = Some(1.0);
+        c.min_width = Some(1.0);
+        c.min_height = Some(1.0);
+        c.max_width = Some(1.0);
+        c.max_height = Some(1.0);
+        for (i, field) in Field::ALL.into_iter().enumerate() {
+            let value =
+                if field.is_color() { Value::Color([i as u8, 2, 3, 255]) } else { Value::Length(i as f32 + 0.5) };
+            field.set(&mut c, value);
+            assert_eq!(field.get(&c), Some(value), "{}", field.name());
+        }
+        assert_eq!(Field::ALL.len(), 25);
+        let names: std::collections::HashSet<&str> = Field::ALL.iter().map(|f| f.name()).collect();
+        assert_eq!(names.len(), Field::ALL.len(), "the names are unique");
+    }
+
+    /// An optional length that is not set has no value, so it is never animated.
+    #[test]
+    fn an_unset_optional_length_has_no_value() {
+        let c = style::NONE;
+        assert_eq!(c.width, None);
+        assert_eq!(Field::Width.get(&c), None);
+        assert_eq!(Field::MaxHeight.get(&c), None);
+        assert_eq!(Field::Gap.get(&c), Some(Value::Length(0.0)));
     }
 
     /// Without the colour group the change is a jump.
@@ -551,5 +1008,140 @@ mod driver_tests {
             (label("$unknown:width"), spring_record(500, 0.0)),
         ];
         assert_eq!(drivers(&props), Vec::new());
+    }
+}
+
+#[cfg(test)]
+mod spring_tests {
+    use super::*;
+
+    const SPRING: Driver = Driver::Spring { duration_ms: 500, bounce: 0.3 };
+    const NO_TRANSITION: Transition = Transition { groups: 0, duration_ms: 0, easing: Easing::Default };
+
+    /// One frame of `field` at `now`: the state `before` moves towards `target` under `drive`.
+    fn frame(before: Prop, target: Value, drive: Driver, field: Field, now: i64) -> Prop {
+        animate(Some(before), target, NO_TRANSITION, Some(drive), now, field, &mut Vec::new())
+    }
+
+    fn length(p: &Prop, now: i64) -> f32 {
+        match p.shown(now) {
+            Value::Length(x) => x,
+            Value::Color(_) => panic!("a length"),
+        }
+    }
+
+    /// The spring run of a prop, which must have one.
+    fn spring_of(p: &Prop) -> Spring {
+        match p.run {
+            Some(Run::Spring(s)) => s,
+            other => panic!("a spring run, got {other:?}"),
+        }
+    }
+
+    /// Frames of 16 ms from 0 to `until` towards `target`, starting at `from`; returns the last prop and the largest length
+    /// shown (for a length field).
+    fn drive_to(from: Value, target: Value, drive: Driver, field: Field, until: i64) -> (Prop, f32) {
+        let mut p = Prop { target: from, run: None };
+        let mut largest = f32::MIN;
+        for now in (0..=until).step_by(16) {
+            p = frame(p, target, drive, field, now);
+            if let Value::Length(x) = p.shown(now) {
+                largest = largest.max(x);
+            }
+        }
+        (p, largest)
+    }
+
+    #[test]
+    fn a_spring_overshoots_and_settles_exactly_on_its_target() {
+        let (p, largest) = drive_to(Value::Length(0.0), Value::Length(100.0), SPRING, Field::Width, 3000);
+        assert!(largest > 100.0, "bounce 0.3 overshoots the target: {largest}");
+        assert!(p.run.is_none(), "the spring has settled by 3000 ms");
+        assert_eq!(p.shown(3000), Value::Length(100.0));
+    }
+
+    #[test]
+    fn a_spring_without_bounce_never_overshoots() {
+        let flat = Driver::Spring { duration_ms: 500, bounce: 0.0 };
+        let (_, largest) = drive_to(Value::Length(0.0), Value::Length(100.0), flat, Field::Width, 3000);
+        assert!(largest <= 100.0 + 1e-4, "critically damped: {largest}");
+    }
+
+    /// A retarget at half time keeps the position and the velocity: the new run starts where the old one is.
+    #[test]
+    fn a_retarget_keeps_the_position_and_the_velocity() {
+        let mut p = Prop { target: Value::Length(0.0), run: None };
+        for now in (0..=250).step_by(10) {
+            p = frame(p, Value::Length(100.0), SPRING, Field::Width, now);
+        }
+        let before = length(&p, 250);
+        let v_before = spring_of(&p).at(250).1[0];
+        let q = frame(p, Value::Length(0.0), SPRING, Field::Width, 250);
+        assert!((length(&q, 250) - before).abs() < 1e-4, "the position is continuous");
+        assert!((spring_of(&q).at(250).1[0] - v_before).abs() < 1e-9, "the velocity is continuous");
+    }
+
+    /// The analytic velocity is the derivative of the analytic position, for an oscillating and a critically damped spring.
+    #[test]
+    fn the_velocity_is_the_finite_difference_of_the_position() {
+        for bounce in [0.3, 0.0] {
+            let s = Spring {
+                goal: [0.0; 4],
+                x0: [-100.0, 0.0, 0.0, 0.0],
+                v0: [5.0, 0.0, 0.0, 0.0],
+                start_ms: 0,
+                duration_ms: 500,
+                bounce,
+                colour: false,
+                from: Value::Length(0.0),
+                to: Value::Length(100.0),
+            };
+            let h = 1e-5;
+            for t in [0.01, 0.1, 0.25, 0.4] {
+                let (xp, _) = s.channel(-100.0, 5.0, t + h);
+                let (xm, _) = s.channel(-100.0, 5.0, t - h);
+                let (_, v) = s.channel(-100.0, 5.0, t);
+                let finite = (xp - xm) / (2.0 * h);
+                assert!((finite - v).abs() < 1e-3 * v.abs().max(1.0), "bounce {bounce} at {t}s: {finite} vs {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tween_is_halfway_at_half_its_duration_with_a_linear_curve() {
+        let linear = Driver::Tween { duration_ms: 200, easing: Easing::Linear };
+        let start = Prop { target: Value::Length(0.0), run: None };
+        let p = frame(start, Value::Length(100.0), linear, Field::Width, 0);
+        assert_eq!(p.shown(100), Value::Length(50.0));
+    }
+
+    #[test]
+    fn a_colour_spring_ends_exactly_on_the_target_colour() {
+        let red = Value::Color([255, 0, 0, 255]);
+        let blue = Value::Color([0, 0, 255, 255]);
+        let (p, _) = drive_to(red, blue, SPRING, Field::Background, 3000);
+        assert!(p.run.is_none());
+        assert_eq!(p.shown(3000), blue);
+    }
+
+    /// A field whose driver disappears (its prop has none any more) jumps to the new target.
+    #[test]
+    fn a_driver_that_disappears_makes_the_field_jump() {
+        let p = frame(Prop { target: Value::Length(0.0), run: None }, Value::Length(100.0), SPRING, Field::Width, 0);
+        assert!(p.run.is_some());
+        let mut out = Vec::new();
+        let q = animate(Some(p), Value::Length(50.0), NO_TRANSITION, None, 100, Field::Width, &mut out);
+        assert!(q.run.is_none());
+        assert_eq!(q.shown(100), Value::Length(50.0));
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_utility_names_the_fields_it_writes() {
+        use crate::style::field_names;
+        assert_eq!(field_names("bg"), vec!["background"]);
+        assert_eq!(field_names("mx"), vec!["margin_right", "margin_left"]);
+        assert_eq!(field_names("w"), vec!["width"]);
+        assert!(field_names("grow").is_empty());
     }
 }

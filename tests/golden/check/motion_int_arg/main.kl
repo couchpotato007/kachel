@@ -1,0 +1,6 @@
+import "kachel/motion"
+import "kachel/style" as s
+
+component Bar()
+  Box { style = [s.p(motion.spring(2, motion.smooth))] }
+end

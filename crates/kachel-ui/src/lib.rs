@@ -19,8 +19,6 @@ pub use shell::{
 pub use tree::{StateError, Tree};
 
 mod inspect;
-// The animation drivers are read by the UI animation of M5 part B (#110); nothing calls them yet.
-#[allow(dead_code)]
 mod motion;
 mod reload;
 mod shell;
@@ -170,6 +168,9 @@ impl LayoutPass {
 /// that, as the surface size is not in the tree). If it has the same shape as `root` and every node has the same layout
 /// values (`Computed::layout_eq`, ADR 0064), its bounds are copied and taffy does not run (`Reused`). Otherwise taffy lays
 /// the tree out (`Full`).
+///
+/// `motion` is the motion of the surface and the frame time (ADR 0067): it runs after `resolve` and before the reuse check,
+/// so that the values it shows are the ones laid out.
 pub fn layout(
     root: &mut Node,
     width: f32,
@@ -177,8 +178,13 @@ pub fn layout(
     fs: &mut FontSystem,
     measure: &mut Measure,
     previous: Option<&Node>,
+    motion: Option<(&mut motion::Motion, i64)>,
 ) -> LayoutPass {
     resolve(root, style::Inherit::default());
+    // The motion runs before the layout (ADR 0068): an animated length is the shown one when the layout reads it.
+    if let Some((motion, now)) = motion {
+        motion.step(root, now);
+    }
     if let Some(previous) = previous {
         if same_layout(root, previous) {
             copy_bounds(root, previous);
@@ -573,7 +579,9 @@ fn node_json(node: &Node) -> Json {
         let animations: Vec<Json> = node
             .animations
             .iter()
-            .map(|a| json!({"property": a.property, "from": style::hex(a.from), "to": style::hex(a.to), "progress": a.progress, "kind": a.kind}))
+            .map(|a| {
+                json!({"property": a.property, "from": a.from.text(a.field), "to": a.to.text(a.field), "progress": a.progress, "kind": a.kind})
+            })
             .collect();
         let object = out.as_object_mut().expect("the node is an object");
         object.insert("animations".into(), Json::Array(animations));
@@ -782,7 +790,7 @@ pub fn render<'a>(
         }
     } else {
         root = tree.snapshot();
-        layout(&mut root, width as f32, height as f32, &mut fs, &mut measure, None);
+        layout(&mut root, width as f32, height as f32, &mut fs, &mut measure, None, None);
     }
     panics.splice(0..0, std::mem::take(&mut tree.panics));
     let Some(mut painter) = Painter::new(&mut fs, width, height, scale, background) else {
@@ -810,8 +818,8 @@ fn frame_at(
     tree.settle();
     panics.extend(tree.runtime().take_panics());
     let mut root = tree.snapshot();
-    layout(&mut root, width as f32, height as f32, fs, measure, None);
-    motion.step(&mut root, tree.runtime().frame_time_ms());
+    let now = tree.runtime().frame_time_ms();
+    layout(&mut root, width as f32, height as f32, fs, measure, None, Some((motion, now)));
     root
 }
 

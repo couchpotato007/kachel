@@ -540,8 +540,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let previous = open.last.as_ref().filter(|_| same_size).map(|(node, _)| node);
             let mut node = self.tree.surface_snapshot(scope);
             mark(&mut node, "0", &pointer);
-            let pass = layout(&mut node, width, height, &mut self.fonts, &mut self.measure, previous);
-            open.motion.step(&mut node, now);
+            let pass = layout(
+                &mut node,
+                width,
+                height,
+                &mut self.fonts,
+                &mut self.measure,
+                previous,
+                Some((&mut open.motion, now)),
+            );
             let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
             else {
                 // The surface is empty after scaling: the GPU cannot draw it (E0029), and the run ends (ADR 0063).
@@ -719,7 +726,7 @@ end
         let mut full = shell.tree.surface_snapshot(open.scope);
         mark(&mut full, "0", &open.pointer);
         let (width, height) = (open.desc.width, open.desc.height);
-        let pass = layout(&mut full, width, height, &mut font_system(), &mut Measure::default(), None);
+        let pass = layout(&mut full, width, height, &mut font_system(), &mut Measure::default(), None, None);
         assert_eq!(pass, LayoutPass::Full);
         assert_eq!(bounds_of(last), bounds_of(&full), "the reused bounds are the bounds of a full layout");
     }
@@ -914,7 +921,7 @@ end
         let start = Instant::now();
         let mut node = shell.tree.surface_snapshot(open.scope);
         mark(&mut node, "0", pointer);
-        let pass = layout(&mut node, width, height, fs, measure, previous);
+        let pass = layout(&mut node, width, height, fs, measure, previous, None);
         let mut painter =
             Painter::new(fs, width as u32, height as u32, scale, BACKGROUND).expect("a non-empty surface");
         paint(&node, &mut painter);
