@@ -601,6 +601,16 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     out.insert("text_size".into(), json!(c.text_size));
     out.insert("font_weight".into(), json!(c.font_weight));
     out.insert("opacity".into(), json!(c.opacity));
+    if c.transition.groups != 0 {
+        let groups: Vec<&str> = [(1, "colors"), (2, "opacity"), (4, "shadow"), (8, "transform"), (16, "layout")]
+            .into_iter()
+            .filter(|(bit, _)| c.transition.groups & bit != 0)
+            .map(|(_, name)| name)
+            .collect();
+        let duration = format!("{}ms", c.transition.duration_ms);
+        let transition = json!({"groups": groups, "duration": duration, "easing": c.transition.easing.name()});
+        out.insert("transition".into(), transition);
+    }
     out.insert("inherited".into(), json!(inherited));
     out.insert("grow".into(), json!(c.grow));
     out.insert("shrink".into(), json!(c.shrink));
