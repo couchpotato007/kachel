@@ -303,6 +303,17 @@ impl SurfaceBackend for Headless {
     }
 }
 
+/// W0015 on stderr (#121): once per run for each surface and id that two nodes of its tree share.
+fn note_duplicate_ids(warned: &mut Vec<(String, String)>, surface: &str, root: &Node) {
+    for (id, paths) in crate::duplicate_ids(root) {
+        if warned.iter().any(|(s, i)| s == surface && *i == id) {
+            continue;
+        }
+        eprintln!("warning[W0015]: duplicate element id `{id}` on `{surface}` at {}", paths.join(", "));
+        warned.push((surface.to_string(), id));
+    }
+}
+
 /// An open surface of the shell: its id in the runtime and in the backend, its scope in the tree, what it was opened with,
 /// its frames so far, and its last frame.
 pub(crate) struct Open {
@@ -383,6 +394,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     panels_opened: u64,
     /// The popups a backend refused, by parent and ident: they are not tried again while their node is there (#118).
     skipped_popups: Vec<(SurfaceId, Rc<str>)>,
+    /// The W0015 duplicate ids printed so far in this run, by surface name and id (#121).
+    warned_ids: Vec<(String, String)>,
     /// The popups the compositor dismissed (`BackendEvent::PopupDone`) whose node is still requested: the next sync closes
     /// and opens them again (#119).
     compositor_dismissed: Vec<SurfaceId>,
@@ -415,6 +428,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             popups_opened: 0,
             panels_opened: 0,
             skipped_popups: Vec::new(),
+            warned_ids: Vec::new(),
             compositor_dismissed: Vec::new(),
         }
     }
@@ -1009,6 +1023,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 return;
             }
         }
+        note_duplicate_ids(&mut self.warned_ids, &self.open[index].name, &node);
         let open = &mut self.open[index];
         open.frames += 1;
         open.last = Some((node, list));
@@ -1090,6 +1105,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     continue;
                 }
             }
+            note_duplicate_ids(&mut self.warned_ids, &open.name, &node);
             open.frames += 1;
             animating |= open.motion.is_running();
             let requests = popups_of(&node, width, height);

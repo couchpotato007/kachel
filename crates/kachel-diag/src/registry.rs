@@ -2478,6 +2478,29 @@ Corrected: on a backend that cannot show popups, use the headless backend, or ke
 ",
     },
     CodeInfo {
+        code: "W0015",
+        title: "duplicate element id",
+        explain: "\
+W0015: duplicate element id `ID`
+
+The `id` prop (#121) names an element for the inspector: `find id=ID` and an agent's `click` address the node by it, so
+an id must be unique in its surface. A built-in element with the same literal id as another one in its component body is
+reported by `check`, with both places. At runtime a surface whose tree has two nodes with one id is reported once per run
+on stderr, and `tree` shows it in the surface's `warnings` (the code, the id and the paths of the nodes). The run goes on,
+and the exit code does not change. The ids of a `for` that depend on the item are unique: `ws-{idx}` is one id per item.
+
+Wrong: two buttons with the same id.
+
+    Button { text = \"ok\", id = \"ok\" }
+    Button { text = \"cancel\", id = \"ok\" }
+
+Corrected: give each one its own id.
+
+    Button { text = \"ok\", id = \"ok\" }
+    Button { text = \"cancel\", id = \"cancel\" }
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\

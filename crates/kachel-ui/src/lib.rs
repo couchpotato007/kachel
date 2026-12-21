@@ -758,6 +758,39 @@ pub fn scene(root: &Node, width: u32, height: u32, scale: f32) -> Json {
     })
 }
 
+/// The `id` prop of a built-in element (#121): the string the program gave it, or `None` when it has none. A component's
+/// own props are not ids, so a component node has none.
+pub(crate) fn node_id(node: &Node) -> Option<String> {
+    if matches!(node.kind, Kind::Component { .. }) {
+        return None;
+    }
+    let (_, value) = node.props.iter().find(|(label, _)| &**label == "id")?;
+    match to_json_value(value) {
+        Json::String(id) => Some(id),
+        _ => None,
+    }
+}
+
+/// The ids that more than one node of a surface's tree has (W0015, #121), each with the paths of its nodes in tree order.
+/// Ids are listed in the order of their first node.
+pub(crate) fn duplicate_ids(root: &Node) -> Vec<(String, Vec<String>)> {
+    fn collect(node: &Node, path: &str, found: &mut Vec<(String, Vec<String>)>) {
+        if let Some(id) = node_id(node) {
+            match found.iter_mut().find(|(known, _)| *known == id) {
+                Some((_, paths)) => paths.push(path.to_string()),
+                None => found.push((id, vec![path.to_string()])),
+            }
+        }
+        for (i, child) in node.children.iter().enumerate() {
+            collect(child, &format!("{path}/{i}"), found);
+        }
+    }
+    let mut found = Vec::new();
+    collect(root, "0", &mut found);
+    found.retain(|(_, paths)| paths.len() > 1);
+    found
+}
+
 fn node_json(node: &Node) -> Json {
     let (kind, component) = match &node.kind {
         Kind::Text { .. } => ("Text".to_string(), false),
@@ -781,7 +814,12 @@ fn node_json(node: &Node) -> Json {
         _ => {
             // `style` is shown as the node's `style` and `computed` (ADR 0033), not as a prop. A `$` prop is an animation
             // binding of the site (`$spring:`, `$tween:`, ADR 0068), read by the UI, not a prop of the element.
-            for (label, value) in node.props.iter().filter(|(label, _)| &**label != "style" && !label.starts_with('$'))
+            // `id` (#121) is shown as the node's own `id`, not as a prop.
+            let has_id = node_id(node).is_some();
+            for (label, value) in node
+                .props
+                .iter()
+                .filter(|(label, _)| &**label != "style" && !label.starts_with('$') && !(has_id && &**label == "id"))
             {
                 props.insert(label.to_string(), scene_value(value));
             }
@@ -816,6 +854,9 @@ fn node_json(node: &Node) -> Json {
         let utilities: Vec<Json> = folded.entries.iter().map(entry_json).collect();
         object.insert("style".into(), Json::Array(utilities));
         object.insert("computed".into(), computed_json(&node.kind, &folded.computed, &folded.inherited));
+    }
+    if let Some(id) = node_id(node) {
+        out["id"] = json!(id);
     }
     if node.focused {
         let object = out.as_object_mut().expect("the node is an object");

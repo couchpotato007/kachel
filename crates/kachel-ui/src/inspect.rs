@@ -575,6 +575,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                         map.insert("frames".into(), json!(open.frames));
                         map.insert("layout".into(), json!(open.pass.name()));
                         surface_kind(map, open, &self.open);
+                        let warnings: Vec<Json> = crate::duplicate_ids(node)
+                            .into_iter()
+                            .map(|(id, paths)| json!({"code": "W0015", "id": id, "paths": paths}))
+                            .collect();
+                        if !warnings.is_empty() {
+                            map.insert("warnings".into(), json!(warnings));
+                        }
                     }
                     surfaces.insert(name, scene);
                 }
