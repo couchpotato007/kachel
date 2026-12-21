@@ -167,6 +167,10 @@ impl SurfaceBackend for WaylandBackend {
         if desc.popup.is_some() {
             return Err("popups on Wayland come with M5-12".to_string());
         }
+        // Panels are layer-shell surfaces of their own, which come with part B of M5-13 (#120).
+        if desc.panel.is_some() {
+            return Err("panels on Wayland come with part B of M5-13".to_string());
+        }
         let mut client = self.client.borrow_mut();
         let Some(output) = client.app.output_named(&desc.output) else {
             return Err(format!("there is no output `{}` on the Wayland display", desc.output));

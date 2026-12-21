@@ -1,0 +1,5 @@
+# panel_keyboard (#120): each mode is in the tree. A click inside the on-demand panel (panel-2, at x 904.5) gives it the focus,
+# and the key then reaches its on_key, which handles it: handled_by is its root (path 0).
+inspect --socket {socket} --json tree
+inspect --socket {socket} click surface=panel-2 x=910 y=10
+inspect --socket {socket} --json key surface=panel-2 key=a text=a

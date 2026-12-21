@@ -19,7 +19,7 @@ use serde_json::{json, Map, Value as Json};
 use crate::motion::FRAME_MS;
 use crate::shell::{dismiss_handler, frame_of, Open, PointerAction, SurfaceBackend, SurfaceId, SurfaceKind};
 use crate::style::{self, ModifierKind};
-use crate::{named_values, scene, Bounds, Kind, Node, Shell, StateError};
+use crate::{named_values, scene, Bounds, Keyboard, Kind, Node, Shell, StateError};
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -256,13 +256,23 @@ fn hover_handler(node: &Node) -> Option<Owned> {
         .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
 }
 
-/// Whether `node` at `path` is a popup inside its surface (#118). A popup is out of its parent's flow and gets no input
-/// there; the root of a popup surface (path `0`) is an input node of its own surface.
+/// Whether `node` at `path` is a popup or a panel inside its surface (#118, #120). It is out of its parent's flow and gets no
+/// input there; the root of its own surface (path `0`) is an input node of that surface.
 fn is_popup_below_root(node: &Node, path: &str) -> bool {
-    path != "0" && matches!(node.kind, Kind::Popup { .. })
+    path != "0" && node.kind.is_own_surface()
 }
 
-/// The `kind` of an open surface in `tree` (#118): `bar`, or `popup` with the name of its `parent` and its `position`.
+/// The name of a keyboard mode in the scene (#120): `never`, `on_demand` or `exclusive`.
+fn keyboard_name(keyboard: Keyboard) -> &'static str {
+    match keyboard {
+        Keyboard::Never => "never",
+        Keyboard::OnDemand => "on_demand",
+        Keyboard::Exclusive => "exclusive",
+    }
+}
+
+/// The `kind` of an open surface in `tree` (#118, #120): `bar`, or `popup` or `panel` with the name of its `parent` and its
+/// `position`. A panel also has its `output`, `keyboard` and `exclusive_zone`.
 fn surface_kind(map: &mut Map<String, Json>, open: &Open, all: &[Open]) {
     match &open.kind {
         SurfaceKind::Bar => {
@@ -275,6 +285,18 @@ fn surface_kind(map: &mut Map<String, Json>, open: &Open, all: &[Open]) {
             map.insert("parent".into(), json!(parent));
             map.insert("position".into(), json!({"x": position.0, "y": position.1}));
             map.insert("grab".into(), json!(grabs(open)));
+        }
+        SurfaceKind::Panel { parent, position, .. } => {
+            let parent =
+                all.iter().find(|other| other.id == *parent).map(|other| other.name.clone()).unwrap_or_default();
+            map.insert("kind".into(), json!("panel"));
+            map.insert("parent".into(), json!(parent));
+            map.insert("output".into(), json!(open.desc.output));
+            map.insert("position".into(), json!({"x": position.0, "y": position.1}));
+            if let Some(panel) = &open.desc.panel {
+                map.insert("keyboard".into(), json!(keyboard_name(panel.keyboard)));
+                map.insert("exclusive_zone".into(), json!(panel.exclusive_zone));
+            }
         }
     }
 }
@@ -840,7 +862,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         loop {
             let parent = self.open.iter().find(|open| open.id == *chain.last().expect("the chain has an id"));
             match parent.map(|open| &open.kind) {
-                Some(SurfaceKind::Popup { parent, .. }) => chain.push(*parent),
+                Some(SurfaceKind::Popup { parent, .. } | SurfaceKind::Panel { parent, .. }) => chain.push(*parent),
                 _ => return chain,
             }
         }
