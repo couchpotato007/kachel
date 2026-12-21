@@ -2386,11 +2386,9 @@ impl<'a> Checker<'a> {
             }
             Some(builtin) => {
                 let rule = match builtin {
-                    ElementRef::Row
-                    | ElementRef::Column
-                    | ElementRef::Box
-                    | ElementRef::Popup
-                    | ElementRef::Panel => ChildRule::Allowed,
+                    ElementRef::Row | ElementRef::Column | ElementRef::Box | ElementRef::Popup | ElementRef::Panel => {
+                        ChildRule::Allowed
+                    }
                     _ => ChildRule::Refused,
                 };
                 (self.builtin_props(builtin), rule)

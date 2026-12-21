@@ -1206,11 +1206,8 @@ mod tests {
 
     #[test]
     fn builtin_labels_are_element_props() {
-        let cases: [(ElementRef, &[&str]); 3] = [
-            (ElementRef::Text, TEXT_LABELS),
-            (ElementRef::Button, BUTTON_LABELS),
-            (ElementRef::Panel, PANEL_LABELS),
-        ];
+        let cases: [(ElementRef, &[&str]); 3] =
+            [(ElementRef::Text, TEXT_LABELS), (ElementRef::Button, BUTTON_LABELS), (ElementRef::Panel, PANEL_LABELS)];
         for (element, labels) in cases {
             let names: Vec<&str> = element_props(element).iter().map(|spec| spec.name).collect();
             for label in labels {
