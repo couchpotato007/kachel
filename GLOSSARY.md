@@ -1,8 +1,9 @@
 # Glossary
 
 - **Action**: an operation a service offers, such as focusing a workspace or setting a volume.
-- **Animated binding**: a binding wrapped in `spring` or `tween`, whose value glides to each new target over time instead
-  of jumping. For geometry and values the program drives; changes of style values glide through a *transition*.
+- **Animated binding**: a value wrapped in `motion.spring` or `motion.tween` (`kachel/motion`), at an element prop or a
+  style utility argument, whose shown value glides to each new target over time instead of jumping. For geometry and
+  values the program drives; changes of style values glide through a *transition*.
 - **Binding**: a property expression in an element that reads state, a derived value or a source; re-evaluated when
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
 - **Component**: a named, reusable piece of UI that takes props and produces an element tree, with its own scope.

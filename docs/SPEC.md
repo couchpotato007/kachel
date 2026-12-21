@@ -484,6 +484,11 @@ and a golden test.
   and at the target) or `settle=true` (frames until no transition runs, E0032 after 60 s); it replies `{"advanced": ms}`.
   A scene node whose transitions run carries `animations`: `[{property, from, to, progress, kind}]`, and its `computed`
   carries `transition` (`{groups, duration, easing}`) when a transition is written.
+- M5 (ADR 0068): the package `kachel/motion` has `spring(target, m)` and `tween(target, t)` (identity functions in program
+  code) and the presets `smooth`, `snappy` and `bouncy`. A call is allowed only as the whole value of a `Length` prop of a
+  built-in element or as a direct argument of a `kachel/style` utility in its `style` list; anywhere else it is E0327.
+  The UI animates such a value with a spring or a tween; `animations` entries of `kind` `spring` or `tween` carry the same
+  fields as the transitions.
 
 ### 11.3 M3 (normative)
 - `--backend=jit|interp|both` on `run`, `test`, `render` and headless runs; `jit` is the default. `interp` is the
@@ -535,7 +540,8 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`).
   `service`, `shortcut`, `desktop_widget`.
 - Styling: typed utilities in `kachel/style` with Tailwind v4's vocabulary, tokens and modifiers (ADR 0033, M4);
   shadows, gradients, grid, wrapping and transitions in M5.
-- Animation: `spring`, `tween`, transitions on `if` and `for`; GPU rendering with wgpu (ADR 0037).
+- Animation: `spring`, `tween` (package `kachel/motion`, ADR 0068), transitions on `if` and `for`; GPU rendering with wgpu
+  (ADR 0037).
 
 ## 13. Milestones
 

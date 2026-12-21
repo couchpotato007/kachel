@@ -26,6 +26,53 @@ end
 - An inherited text colour follows the parent's shown colour.
 - A colour transition changes paint only: the layout of the last frame is reused (`layout: reused`).
 
+## Animated bindings
+
+`kachel/motion` animates a value that the program drives (ADR 0068): `motion.spring(target, m)` and
+`motion.tween(target, t)` take the value the program wants, and the UI glides the shown value to it. In program code a
+call is the identity, so its value is its target.
+
+```kachel check
+import "kachel/motion"
+import "kachel/style" as s
+
+component Bar()
+  state open = false
+  Row { style = [s.p(1)],
+    Box { width = motion.spring(if open then 200px else 40px end, motion.bouncy), height = 20px,
+      style = [s.bg(motion.tween(if open then s.sky_500 else s.slate_700 end, {duration = 200ms, easing = s.ease_out}))] },
+  }
+end
+```
+
+- A call is allowed in two sites only: the whole value of a `width` or `height` prop (or another `Length` prop) of a
+  built-in element (`Text`, `Row`, `Column`, `Box`, `Button`), and a direct argument of a `kachel/style` utility in the
+  `style` list of such an element. Anywhere else it is E0327. A nested call, a call in a modifier list, or a call on a
+  `derived` value is refused by the same rule, and so is a target that is not a `Length`, a `float` or a `Color`.
+
+```kachel error=E0327
+import "kachel/motion"
+component Bar()
+  let x = 10px
+  derived w = motion.spring(x, motion.smooth)
+  Box { width = w }
+end
+```
+
+- `motion.smooth` settles without overshoot (500 ms, bounce 0.0), `motion.snappy` overshoots a little (500 ms, bounce
+  0.15), `motion.bouncy` overshoots visibly (500 ms, bounce 0.3). Write `{duration = 300ms, bounce = 0.1}` for another
+  spring, and `{duration = 300ms, easing = s.ease_in}` for a tween.
+- A spring is an analytic damped oscillator of mass 1 with the period `duration`. `bounce` 0 is critically damped, so
+  it never overshoots. It is settled when every channel is within 0.01 px (0.0005 for a colour) of the target and slower
+  than 0.1 px/s, or after ten durations; the target is then shown exactly.
+- A colour springs in premultiplied OKLab, channel by channel, so it does not pass through grey.
+- The first value of a prop or an argument never animates. A changed target keeps the position and the velocity of a
+  spring; a tween restarts from the value shown, as a transition does.
+- A field driven by a spring or tween is not animated by a transition too: the driver wins.
+- An animated length re-lays out the element on every frame (`layout: full`), since its size changes.
+- The scene lists a running animation in `animations` with `kind` `"spring"` or `"tween"`, and `from` and `to` as
+  `#rrggbbaa` or `"12.5px"`.
+
 ## The frame clock
 
 There is one clock per shell. Headless it is the fake clock of the run, with a frame every 16 ms while a transition
