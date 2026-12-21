@@ -21,7 +21,7 @@ end
 
 -- The date beside the clock: it glides in from the left and out to it (`starting` and `exiting`, #112).
 component Date({color})
-  Text { text = time.format(time.now(1s), "%a %d %b"), style = [s.fg(color), s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_x(2)]), s.exiting([s.opacity(0), s.translate_x(2)])] }
+  Text { text = time.format(time.now(1s), "%a %d %b"), style = [s.fg(color), s.self_end, s.text_xs, s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_x(2)]), s.exiting([s.opacity(0), s.translate_x(2)])] }
 end
 
 -- The current time, updated every second. A click shows the date beside it.
