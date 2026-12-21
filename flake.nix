@@ -35,10 +35,11 @@
         rustPlatform.buildRustPackage {
           pname = "kachel";
           version = "0.1.0";
-          # Only what the build reads: the workspace manifests and the crates (the bundled fonts and shaders are in crates/).
+          # Only what the build reads: the workspace manifests, the crates (the bundled fonts and shaders are in crates/) and
+          # the feature guides that `kachel doc` embeds (ADR 0061).
           src = pkgs.lib.fileset.toSource {
             root = ./.;
-            fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ];
+            fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ./docs/guides ];
           };
           cargoLock.lockFile = ./Cargo.lock;
           cargoBuildFlags = [ "-p" "kachel-cli" ];
