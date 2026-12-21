@@ -71,3 +71,17 @@ Numbers (headless sway, lavapipe, `examples/bar` on the JIT, 6 s after start, 2 
 About 3.5 MB less VmRSS and 4 MB less file-backed RSS in this measurement. The RELRO mapping (1836 kB, dirty) is not
 paged out in either binary, as intended. The `r-xp` mapping is paged out in both binaries and is back at about 0.5 MB
 after 6 s: the running bar faults text pages in again, the same as in point 1.
+
+The user's check on niri (Intel Iris Xe, kernel 7.3.8, NixOS, 2026-12-21, at 4f3cc98), sample bar idle:
+
+| binary | owner, mode | VmRSS | exe `r-xp` | exe first `r--p` |
+|--------|-------------|-------|------------|------------------|
+| `cargo build --release` in `~/.cache/kachel-target` | user, 755 | 23.8 MB | 2368 kB | 532 kB |
+| `nix build .#kachel` in `/nix/store` | root, 555 | 40.4 MB | 14276 kB | 5376 kB |
+
+The kernel ignores `MADV_PAGEOUT` on a file-backed mapping unless the process owns the file or could open it for
+writing (`can_do_file_pageout` in `mm/madvise.c`; it closes a side channel on shared page cache). A binary in the Nix
+store is owned by root and read-only, so its pages stay resident, and kachel cannot change that. They are clean and
+file-backed: the kernel reclaims them first under memory pressure, so the higher VmRSS is cache, not memory kachel
+holds. Decision (user): this is accepted and documented. The idle budget of ADR 0037 is met by a binary the user owns.
+A copy of the binary to a user-owned place at startup was considered and rejected (disk, a copy per start, staleness).
