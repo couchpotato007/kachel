@@ -103,7 +103,14 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   (CPU corners are quadratic, not circular; a text rasterization difference whose cause is still open); the list is
   deleted in #99. Suite 3m45s. Fixed along the way: GPU text baseline (truncate vs round), the thread-local GPU aborting
   at thread exit.
-- Next: #98 (work order `wo-98.md`), then #102, #99, #100.
+- #98 (M4-11) implemented, ADR 0063 (proposed): backends get the `DrawList`, frames for `screenshot`/`--snapshot` are
+  rendered on demand (the headless backend no longer renders); with `KACHEL_RENDERER=gpu` each bar presents through a
+  `wgpu::Surface` (libwayland via `client_system`, Fifo, Bgra8Unorm/Rgba8Unorm, premultiplied alpha), the shm path stays
+  for cpu. `KACHEL_RENDERER` is checked before compiling (`render`, `run`). Headless sway passes on both renderers and
+  both backends; idle shells draw no frame (`an_idle_shell_draws_no_frame_as_ten_seconds_pass`). Idle on headless sway
+  (release, `scripts/idle-memory.sh BIN 2 wayland`): cpu 17.7 MB, gpu on lavapipe 72-75 MB, 0.0-0.1 % CPU. Open: the
+  user's measurement on niri with a real GPU (budget 40 MB).
+- Next: #102 (work order `wo-102.md`), then #99, #100.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
