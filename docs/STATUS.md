@@ -178,10 +178,12 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   focus, so its sway test needs a panel.
 - #118 (M5-11) done, ADR 0072 (proposed): `Popup` headless (positioner with flip and slide, `popup-N` surfaces, grabs
   only with `on_dismiss`, outside click and Escape). Wayland popups follow in #119 (W0014 until then).
+- #120 (M5-13) done, ADR 0073 (proposed): panels are the `Panel` element (not `shell.panel`), layer surfaces on Wayland.
+  Next: #116 (keyboard on Wayland, with panel focus per mode), then #119 (popups on Wayland).
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   Escape hides the date (needs keyboard focus: #116/#120); hovering the clock shows the seconds
-  and a tooltip with the long date (on niri from #119).
+  and a tooltip with the long date (on niri from #119); the clock click also opens a panel at the top right.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
