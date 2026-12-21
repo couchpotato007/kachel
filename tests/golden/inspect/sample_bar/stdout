@@ -26,6 +26,12 @@ $ advance 300ms
 advanced 300
 $ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-hover.png
 wrote bar-DP-1-hover.png (1920x30)
+$ inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1 action=down
+{"hovered":["0","0/0","0/0/0","0/0/0/0","0/0/0/0/1"],"pressed":"0/0/0/0/1","clicked":null}
+$ advance 300ms
+advanced 300
+$ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-pressed.png
+wrote bar-DP-1-pressed.png (1920x30)
 $ inspect --socket {socket} pointer surface=bar-DP-1 action=leave
 {"hovered":[],"pressed":null,"clicked":null}
 $ inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/1

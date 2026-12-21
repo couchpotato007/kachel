@@ -6,6 +6,9 @@ inspect --socket {socket} screenshot surface=bar-HDMI-A-1 --out bar-HDMI-A-1.png
 inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1 action=move
 advance 300ms
 inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-hover.png
+inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1 action=down
+advance 300ms
+inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-pressed.png
 inspect --socket {socket} pointer surface=bar-DP-1 action=leave
 inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/1
 advance 100ms
