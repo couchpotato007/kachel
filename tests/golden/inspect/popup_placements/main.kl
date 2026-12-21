@@ -1,0 +1,29 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- Four buttons on a bar at the bottom edge, each in a Box with a Popup anchored to the Box (a Button takes no children).
+-- The Below popup flips above, because the bar is at the bottom of the output: the other three fit as they are.
+component Bar({output})
+  Row { style = [s.p(1)],
+    Box {
+      Button { text = "below" },
+      Popup { placement = Below, Text { text = "below", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+    },
+    Box {
+      Button { text = "above" },
+      Popup { placement = Above, Text { text = "above", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+    },
+    Box {
+      Button { text = "left" },
+      Popup { placement = Left, Text { text = "left", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+    },
+    Box {
+      Button { text = "right" },
+      Popup { placement = Right, Text { text = "right", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Bottom, height = 60px}, Bar {output = "HEADLESS-1"})
+end
