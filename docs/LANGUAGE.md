@@ -17,7 +17,7 @@ The compact reference for Kachel: what the compiler accepts today.
 and `kachel doc PKG.NAME` one item; `kachel doc guides` lists the feature guides, `kachel doc guide NAME` prints one.
 Each takes `--json`. The guides explain concepts across packages:
 - `styles`: typed utilities for the `style` property (`kachel/style`).
-- `motion`: transitions and animations (a stub until M5-01).
+- `motion`: transitions, the frame clock and stepping through animations.
 - `surfaces`: bars on the outputs of a shell, and `--headless`.
 - `services`: `std/json`, `std/re`, `std/time`, `std/proc` and `kachel/niri`.
 - `inspector`: `kachel inspect`, the requests of a running shell.
