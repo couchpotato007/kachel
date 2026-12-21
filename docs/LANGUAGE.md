@@ -956,8 +956,8 @@ Reference: `kachel doc kachel/niri`.
 `import "kachel/shell"` opens surfaces (SPEC 10.6, ADR 0030). `Anchor` is a prelude enum: `Top` or `Bottom`.
 - An open surface keeps the run alive; a finite run needs `--fake time=FILE` with `until`. Without a Wayland display
   `shell.bar` gives `E0016` and no bar, and the run exits with code 1.
-- `kachel run DIR` shows the bars on `$WAYLAND_DISPLAY` (layer-shell, ADR 0032); a click runs its `on_click`. With
-  the bar is drawn on a GPU surface of the same display (ADR 0063).
+- `kachel run DIR` shows the bars on `$WAYLAND_DISPLAY` (layer-shell, ADR 0032); a click runs its `on_click`. The
+  bar is drawn on a GPU surface of the same display (ADR 0063).
   `kachel run --headless [--snapshot DIR]` renders offscreen: without niri there is one output, `HEADLESS-1`, 1920 by
   1080, and `--snapshot DIR` writes `bar-OUTPUT.png` and `.json` at the end.
 - A bar outside the devshell needs the `kachel` package: `nix build .#kachel`, then `result/bin/kachel run DIR`. Without
