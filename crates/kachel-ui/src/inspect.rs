@@ -250,6 +250,9 @@ fn handler(node: &Node) -> Option<Owned> {
 /// The topmost node at (x, y) that has a handler, as its index path. Paint order is the tree's pre-order, so the last match
 /// is the topmost one (ADR 0031).
 fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Owned)>) {
+    if node.exiting {
+        return;
+    }
     let b = node.painted;
     if let Some(value) = handler(node) {
         if x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h {
@@ -277,6 +280,9 @@ fn contains(b: Bounds, x: f32, y: f32) -> bool {
 
 /// The topmost node at (x, y), of any kind, as its index path: the last one in paint order (pre-order), as `hit` walks.
 fn topmost(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<String>) {
+    if node.exiting {
+        return;
+    }
     if contains(node.painted, x, y) {
         *found = Some(path.to_string());
     }

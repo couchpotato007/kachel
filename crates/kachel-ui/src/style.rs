@@ -202,6 +202,8 @@ pub const UTILITIES: &[Spec] = &[
     },
     Spec { variant: "Hover", written: "hover", payload: Payload::Styles, named: &[] },
     Spec { variant: "Pressed", written: "pressed", payload: Payload::Styles, named: &[] },
+    Spec { variant: "Starting", written: "starting", payload: Payload::Styles, named: &[] },
+    Spec { variant: "Exiting", written: "exiting", payload: Payload::Styles, named: &[] },
 ];
 
 /// The value of a utility: a step of the 4px scale, a free length in logical pixels, a color, an int (a font weight, a
@@ -240,6 +242,10 @@ pub struct Modifier {
 pub enum ModifierKind {
     Hover,
     Pressed,
+    /// The values an element glides from when it appears (#112): applied only in the fold of a first frame (`State::starting`).
+    Starting,
+    /// The values an element glides to while it leaves (#112): applied only in the fold of a ghost (`State::exiting`).
+    Exiting,
 }
 
 impl ModifierKind {
@@ -248,6 +254,8 @@ impl ModifierKind {
         match self {
             ModifierKind::Hover => "Hover",
             ModifierKind::Pressed => "Pressed",
+            ModifierKind::Starting => "Starting",
+            ModifierKind::Exiting => "Exiting",
         }
     }
 
@@ -255,6 +263,8 @@ impl ModifierKind {
         match self {
             ModifierKind::Hover => "hover",
             ModifierKind::Pressed => "pressed",
+            ModifierKind::Starting => "starting",
+            ModifierKind::Exiting => "exiting",
         }
     }
 
@@ -263,6 +273,8 @@ impl ModifierKind {
         match self {
             ModifierKind::Hover => state.hovered,
             ModifierKind::Pressed => state.pressed,
+            ModifierKind::Starting => state.starting,
+            ModifierKind::Exiting => state.exiting,
         }
     }
 }
@@ -272,6 +284,10 @@ impl ModifierKind {
 pub struct State {
     pub hovered: bool,
     pub pressed: bool,
+    /// The first frame of a node that appears: its `starting` values are folded in (#112, ADR 0069).
+    pub starting: bool,
+    /// A ghost that leaves: its `exiting` values are folded in (#112, ADR 0069).
+    pub exiting: bool,
 }
 
 /// The main-axis alignment of a flex container (`s.justify_*`).
@@ -923,6 +939,8 @@ fn item_one(value: &Owned) -> Option<Item> {
         let kind = match spec.written {
             "hover" => ModifierKind::Hover,
             "pressed" => ModifierKind::Pressed,
+            "starting" => ModifierKind::Starting,
+            "exiting" => ModifierKind::Exiting,
             _ => return None,
         };
         let list = value.payload().into_iter().next()?;
@@ -995,8 +1013,14 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
 
 /// The folded style of a built-in element under `parent`, or `None` for a component and an error node, which have none.
 pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
+    let state = State { hovered: node.hovered, pressed: node.pressed, starting: false, exiting: false };
+    of_state(node, parent, state)
+}
+
+/// The folded style of a built-in element under `parent` in `state` (#112): `of` with a state that is not the node's own,
+/// as the motion folds the values a node glides from and to.
+pub fn of_state(node: &Node, parent: Inherit, state: State) -> Option<Folded> {
     let start = start(&node.kind, &node.props)?;
-    let state = State { hovered: node.hovered, pressed: node.pressed };
     Some(fold(start, &node_items(node), parent, state))
 }
 
@@ -1086,8 +1110,8 @@ mod tests {
         fold(NONE, items, Inherit::default(), state)
     }
 
-    const HOVERED: State = State { hovered: true, pressed: false };
-    const PRESSED: State = State { hovered: true, pressed: true };
+    const HOVERED: State = State { hovered: true, pressed: false, starting: false, exiting: false };
+    const PRESSED: State = State { hovered: true, pressed: true, starting: false, exiting: false };
 
     /// `hover` writes its utilities while the node is hovered, and nothing otherwise; the entry is listed either way, with
     /// `active` telling which.
@@ -1139,11 +1163,35 @@ mod tests {
     #[test]
     fn a_modifier_inside_an_inactive_one_does_not_apply() {
         let items = [hover(vec![pressed(utilities(&[app("gap", steps(2))]))])];
-        let f = fold_with(&items, State { hovered: false, pressed: true });
+        let f = fold_with(&items, State { hovered: false, pressed: true, starting: false, exiting: false });
         assert_eq!(f.computed.gap, 0.0);
         assert_eq!(f.entries[0].active, Some(false));
         assert_eq!(f.entries[0].styles[0].active, Some(false));
         assert!(!f.entries[0].styles[0].styles[0].overridden);
+    }
+
+    fn starting(styles: Vec<Item>) -> Item {
+        Item::Modifier(Modifier { kind: ModifierKind::Starting, styles })
+    }
+
+    fn exiting(styles: Vec<Item>) -> Item {
+        Item::Modifier(Modifier { kind: ModifierKind::Exiting, styles })
+    }
+
+    /// `starting` and `exiting` write nothing in a normal fold, and each applies only in its own state (#112).
+    #[test]
+    fn starting_and_exiting_apply_only_in_their_state() {
+        let items = [starting(utilities(&[app("p", steps(3))])), exiting(utilities(&[app("p", steps(5))]))];
+        let idle = fold_with(&items, State::default());
+        assert_eq!(
+            idle.computed.padding,
+            fold_with(&[], State::default()).computed.padding,
+            "nothing in a normal fold"
+        );
+        let from = fold_with(&items, State { starting: true, ..State::default() });
+        assert_eq!(from.computed.padding, [12.0; 4], "the starting values");
+        let to = fold_with(&items, State { exiting: true, ..State::default() });
+        assert_eq!(to.computed.padding, [20.0; 4], "the exiting values");
     }
 
     /// The inherited color of a parent counts only the utilities that apply: an idle `hover(fg)` does not stop the child

@@ -489,6 +489,11 @@ and a golden test.
   built-in element or as a direct argument of a `kachel/style` utility in its `style` list; anywhere else it is E0327.
   The UI animates such a value with a spring or a tween; `animations` entries of `kind` `spring` or `tween` carry the same
   fields as the transitions.
+- M5 (ADR 0069, #112): the modifiers `starting(...)` and `exiting(...)` of `kachel/style`: `starting` lists the values an
+  element glides from when it appears (its first frame, or the `if` or `for` that builds it), `exiting` the values it glides
+  to while it leaves. An exiting node stays in the layout with `"exiting": true` in the scene and takes no pointer input;
+  `animations` entries of `kind` `starting` or `exiting` carry the same fields. It is removed when its glide is done. A
+  node's identity in the scene is stable across frames (ADR 0069).
 - M5 (ADR 0033 amendment, #111): the utilities `translate_x`, `translate_y` (steps or `_px`), `scale` (percent, Tailwind
   v4 constants) and `delay` (ms, Tailwind constants), and the transition groups `transition_colors`, `transition_opacity`,
   `transition`, `transition_transform`, `transition_all` and `transition_none`. Transforms are paint only: the scene node

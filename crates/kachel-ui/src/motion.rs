@@ -1,15 +1,16 @@
 //! The transitions of a shell (ADR 0067). A node whose colours change animates from the colour it shows to the new one, on
-//! the frame clock of its surface. `Motion` keeps, per surface and per node path, the last target of each animated colour
+//! the frame clock of its surface. `Motion` keeps, per surface and per node identity (#112), the last target of each animated colour
 //! and the transition running on it. `Motion::step` runs after `layout` and before `paint`: it writes the shown colours
 //! into the computed values and the running transitions into the node's `animations` (the scene's `animations`).
 //!
 //! Colours are interpolated in OKLab, premultiplied by alpha (Björn Ottosson's matrices, sRGB transfer functions).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::style::{Computed, Easing, Transition, UTILITIES};
-use crate::{Node, Owned};
+use crate::style::node_has_modifier;
+use crate::style::{self, Computed, Easing, ModifierKind, State, Transition, UTILITIES};
+use crate::{Kind, Node, Owned};
 
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
 pub const FRAME_MS: i64 = 16;
@@ -479,39 +480,42 @@ impl Spring {
     }
 }
 
-/// The run of a field: a transition of a colour (`Transition`), a tween or a spring of a driver (ADR 0068).
+/// The run of a field: a transition of a colour (`Transition`), a tween or a spring of a driver (ADR 0068). `Enter` and
+/// `Exit` are the runs of the `starting` and `exiting` values of a node (#112): a transition of the node's own group.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Run {
     Transition(Tween),
     Tween(Tween),
     Spring(Spring),
+    Enter(Tween),
+    Exit(Tween),
 }
 
 impl Run {
     fn shown(&self, now: i64) -> Value {
         match self {
-            Run::Transition(t) | Run::Tween(t) => t.at(now),
+            Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.at(now),
             Run::Spring(s) => s.shown(now),
         }
     }
 
     fn done(&self, now: i64) -> bool {
         match self {
-            Run::Transition(t) | Run::Tween(t) => now >= t.end(),
+            Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => now >= t.end(),
             Run::Spring(s) => s.settled(now),
         }
     }
 
     fn start_value(&self) -> Value {
         match self {
-            Run::Transition(t) | Run::Tween(t) => t.from,
+            Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.from,
             Run::Spring(s) => s.from,
         }
     }
 
     fn target_value(&self) -> Value {
         match self {
-            Run::Transition(t) | Run::Tween(t) => t.to,
+            Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.to,
             Run::Spring(s) => s.to,
         }
     }
@@ -519,7 +523,7 @@ impl Run {
     /// The fraction of the run done at `now`, rounded to 3 decimals: of the duration (a spring's is capped at 1).
     fn progress(&self, now: i64) -> f64 {
         let fraction = match self {
-            Run::Transition(t) | Run::Tween(t) => t.fraction(now),
+            Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.fraction(now),
             Run::Spring(s) => (s.elapsed_ms(now) as f64 / s.duration_ms as f64).min(1.0),
         };
         (fraction * 1000.0).round() / 1000.0
@@ -530,6 +534,8 @@ impl Run {
             Run::Transition(_) => "transition",
             Run::Tween(_) => "tween",
             Run::Spring(_) => "spring",
+            Run::Enter(_) => "starting",
+            Run::Exit(_) => "exiting",
         }
     }
 
@@ -537,7 +543,7 @@ impl Run {
     fn driven_by(&self, drive: Option<Driver>) -> bool {
         matches!(
             (self, drive),
-            (Run::Transition(_), None)
+            (Run::Transition(_) | Run::Enter(_) | Run::Exit(_), None)
                 | (Run::Tween(_), Some(Driver::Tween { .. }))
                 | (Run::Spring(_), Some(Driver::Spring { .. }))
         )
@@ -564,10 +570,42 @@ impl Prop {
 /// The state of a node: its animated fields, each with its target and its run.
 type NodeProps = Vec<(Field, Prop)>;
 
-/// The transitions and drivers of one surface. The node paths are those of `mark`: `0` is the root, `0/2` its third child.
+/// The transitions and drivers of one surface, and its exits (#112, ADR 0069). The node identities are those of
+/// `Node::ident`. A node with an `exiting` modifier is recorded in `exits` with the frame it is in; when it is gone from
+/// the next frame it becomes a ghost in `ghosts`, which `step` puts back into the tree until its glide is done.
 #[derive(Debug, Default)]
 pub struct Motion {
     nodes: HashMap<String, NodeProps>,
+    exits: HashMap<String, LastNode>,
+    ghosts: Vec<Ghost>,
+    running: bool,
+}
+
+/// A node of a frame with an `exiting` modifier: its subtree as it was shown, its parent, the identity of its previous
+/// sibling and the inherited values it was folded under.
+#[derive(Debug, Clone)]
+struct LastNode {
+    node: Node,
+    parent: Rc<str>,
+    previous: Option<Rc<str>>,
+    inherit: style::Inherit,
+}
+
+/// A node that left (#112): a frozen copy of its subtree, whose root runs to the `exiting` values, and where it goes back.
+#[derive(Debug)]
+struct Ghost {
+    node: Node,
+    parent: Rc<str>,
+    previous: Option<Rc<str>>,
+    props: NodeProps,
+}
+
+/// The state of one frame of a surface, which `visit` reads and writes.
+struct Pass<'a> {
+    prev: &'a HashMap<String, NodeProps>,
+    now: i64,
+    next: HashMap<String, NodeProps>,
+    exits: HashMap<String, LastNode>,
     running: bool,
 }
 
@@ -578,16 +616,161 @@ impl Motion {
     }
 
     /// Writes the values shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the runs
-    /// on each node. A node seen for the first time takes its values without animating; a node that is not in `root` any
-    /// more is forgotten. Returns whether a run is still going.
+    /// on each node. A node seen for the first time takes its values without animating, unless its style has a `starting`
+    /// modifier (its glide in); a node that is not in `root` any more is forgotten, unless it has an `exiting` modifier:
+    /// then it stays as a ghost (#112). Returns whether a run is still going.
     pub fn step(&mut self, root: &mut Node, now_ms: i64) -> bool {
-        let mut next = HashMap::new();
-        let mut running = false;
-        visit(&self.nodes, root, "0", None, now_ms, &mut next, &mut running);
+        // A ghost whose identity is back in the tree is dropped: the node starts from the values the ghost shows (ADR 0069).
+        if !self.ghosts.is_empty() {
+            let mut idents = HashSet::new();
+            identities(root, &mut idents);
+            let (back, gone): (Vec<Ghost>, Vec<Ghost>) =
+                std::mem::take(&mut self.ghosts).into_iter().partition(|ghost| idents.contains(&*ghost.node.ident));
+            for ghost in back {
+                self.nodes.insert(ghost.node.ident.to_string(), ghost.props);
+            }
+            self.ghosts = gone;
+        }
+        let mut pass =
+            Pass { prev: &self.nodes, now: now_ms, next: HashMap::new(), exits: HashMap::new(), running: false };
+        visit(&mut pass, root, None, style::Inherit::default());
+        let Pass { next, exits, mut running, .. } = pass;
+        // The nodes of the last frame that are gone now, whose parent is still there, become ghosts.
+        let left = std::mem::replace(&mut self.exits, exits);
+        for (ident, last) in left {
+            if next.contains_key(&ident) || !next.contains_key(&*last.parent) {
+                continue;
+            }
+            if let Some(ghost) = ghost_of(last, now_ms) {
+                self.ghosts.push(ghost);
+            }
+        }
+        // A ghost whose parent is gone is dropped; the others go on, and are put back into the tree.
+        let mut ghosts = Vec::new();
+        for mut ghost in std::mem::take(&mut self.ghosts) {
+            if next.contains_key(&*ghost.parent) && advance(&mut ghost, now_ms) {
+                ghosts.push(ghost);
+            }
+        }
+        for ghost in &ghosts {
+            insert_ghost(root, ghost);
+        }
+        running |= !ghosts.is_empty();
         self.nodes = next;
+        self.ghosts = ghosts;
         self.running = running;
         running
     }
+}
+
+/// The identities of the nodes of `node` and below.
+fn identities(node: &Node, out: &mut HashSet<String>) {
+    out.insert(node.ident.to_string());
+    for child in &node.children {
+        identities(child, out);
+    }
+}
+
+/// The ghost of a node that left (#112): its subtree, frozen as it was shown, and the runs of its root from the values it
+/// showed to its `exiting` values. A field that its transition covers glides; another one jumps. A node with no field to
+/// glide has no ghost (it is gone at once).
+fn ghost_of(last: LastNode, now: i64) -> Option<Ghost> {
+    let state = State { hovered: false, pressed: false, starting: false, exiting: true };
+    // A component has no style: the element its body builds is the one that glides out (a component's `if` branch).
+    let exiting = style::of_state(element_root(&last.node), last.inherit, state)?;
+    let mut node = last.node;
+    let folded = element_root_mut(&mut node).folded.as_mut()?;
+    let t = folded.computed.transition;
+    let mut props: NodeProps = Vec::new();
+    for field in Field::ALL {
+        let (Some(from), Some(to)) = (field.get(&folded.computed), field.get(&exiting.computed)) else {
+            continue;
+        };
+        if from == to {
+            continue;
+        }
+        if t.groups & group_of(field) != 0 && t.duration_ms > 0 {
+            let run =
+                Run::Exit(Tween { from, to, start_ms: now + t.delay_ms, duration_ms: t.duration_ms, easing: t.easing });
+            props.push((field, Prop { target: to, run: Some(run) }));
+        } else {
+            field.set(&mut folded.computed, to);
+        }
+    }
+    if props.is_empty() {
+        return None;
+    }
+    node.hovered = false;
+    node.pressed = false;
+    node.exiting = true;
+    node.animations = Vec::new();
+    Some(Ghost { node, parent: last.parent, previous: last.previous, props })
+}
+
+/// The element a node paints as: the node itself, or for a component (which has no style) the element its body builds.
+fn element_root(node: &Node) -> &Node {
+    match (&node.kind, node.children.first()) {
+        (Kind::Component { .. }, Some(child)) => element_root(child),
+        _ => node,
+    }
+}
+
+/// `element_root`, mutable.
+fn element_root_mut(node: &mut Node) -> &mut Node {
+    if matches!(node.kind, Kind::Component { .. }) && !node.children.is_empty() {
+        return element_root_mut(&mut node.children[0]);
+    }
+    node
+}
+
+/// Moves the runs of a ghost to `now` and writes the values they show into its root (#112). Returns whether a run is left.
+fn advance(ghost: &mut Ghost, now: i64) -> bool {
+    let Some(folded) = element_root_mut(&mut ghost.node).folded.as_mut() else {
+        return false;
+    };
+    for (field, prop) in ghost.props.iter_mut() {
+        if prop.run.is_some_and(|run| run.done(now)) {
+            prop.run = None;
+        }
+        field.set(&mut folded.computed, prop.shown(now));
+    }
+    element_root_mut(&mut ghost.node).animations = ghost
+        .props
+        .iter()
+        .filter_map(|(field, prop)| {
+            prop.run.map(|run| Animation {
+                field: *field,
+                property: field.name(),
+                from: run.start_value(),
+                to: run.target_value(),
+                progress: run.progress(now),
+                kind: run.kind(),
+            })
+        })
+        .collect();
+    ghost.props.iter().any(|(_, prop)| prop.run.is_some())
+}
+
+/// Puts a copy of a ghost back into the tree after its previous sibling if that is still there, else at the end of its
+/// parent's children (#112). A parent that is not in the tree takes nothing.
+fn insert_ghost(root: &mut Node, ghost: &Ghost) {
+    let Some(parent) = find_mut(root, &ghost.parent) else {
+        return;
+    };
+    let at = ghost
+        .previous
+        .as_ref()
+        .and_then(|previous| parent.children.iter().position(|child| child.ident == *previous))
+        .map_or(parent.children.len(), |i| i + 1);
+    parent.children.insert(at, ghost.node.clone());
+}
+
+/// The node with the identity `ident` in `node` and below.
+fn find_mut<'n>(node: &'n mut Node, ident: &str) -> Option<&'n mut Node> {
+    if &*node.ident == ident {
+        return Some(node);
+    }
+    node.children.iter_mut().find_map(|child| find_mut(child, ident))
 }
 
 /// The driver of each field of a node: the drivers of its props, and of the utilities of its style that a site names
@@ -618,20 +801,26 @@ fn field_named(name: &str) -> Option<Field> {
     Field::ALL.into_iter().find(|field| field.name() == name)
 }
 
-fn visit(
-    prev: &HashMap<String, NodeProps>,
-    node: &mut Node,
-    path: &str,
-    parent_color: Option<[u8; 4]>,
-    now: i64,
-    next: &mut HashMap<String, NodeProps>,
-    running: &mut bool,
-) {
-    let previous: &[(Field, Prop)] = prev.get(path).map_or(&[], Vec::as_slice);
+/// One node of a frame and its children (see `Motion::step`): the runs of its fields are recorded in `pass`, and the node is
+/// kept as an exit when it has an `exiting` modifier (#112).
+fn visit(pass: &mut Pass<'_>, node: &mut Node, parent_color: Option<[u8; 4]>, parent_inherit: style::Inherit) {
+    let prev = pass.prev;
+    let now = pass.now;
+    let ident = Rc::clone(&node.ident);
+    let first_sight = !prev.contains_key(&*ident);
+    let previous: &[(Field, Prop)] = prev.get(&*ident).map_or(&[], Vec::as_slice);
     let drives = field_drivers(node);
+    // The values a node glides in from (#112): its style folded in the `starting` state, on its first frame only.
+    let from_values: Option<Computed> = if first_sight && node_has_modifier(node, Some(ModifierKind::Starting)) {
+        let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
+        style::of_state(node, parent_inherit, state).map(|folded| folded.computed)
+    } else {
+        None
+    };
     let mut animations = Vec::new();
     let mut props: NodeProps = Vec::new();
     let mut child_color = parent_color;
+    let mut child_inherit = parent_inherit;
     if let Some(folded) = node.folded.as_mut() {
         let c: &mut Computed = &mut folded.computed;
         let t = c.transition;
@@ -651,7 +840,13 @@ fn visit(
             } else {
                 let before = previous.iter().find(|(f, _)| *f == field).map(|(_, p)| *p);
                 let drive = drives.iter().find(|(f, _)| *f == field).map(|(_, d)| *d);
-                animate(before, fresh, t, drive, now, field, &mut animations)
+                let entering = from_values.as_ref().and_then(|values| field.get(values)).filter(|from| *from != fresh);
+                match (before, entering) {
+                    (None, Some(from)) if t.groups & group_of(field) != 0 && t.duration_ms > 0 => {
+                        enter(from, fresh, t, now, field, &mut animations)
+                    }
+                    _ => animate(before, fresh, t, drive, now, field, &mut animations),
+                }
             };
             if prop.run.is_some() || inherited {
                 field.set(c, prop.shown(now));
@@ -659,15 +854,42 @@ fn visit(
             props.push((field, prop));
         }
         if props.iter().any(|(_, p)| p.run.is_some()) {
-            *running = true;
+            pass.running = true;
         }
         child_color = Some(c.color);
+        child_inherit = folded.inherit;
     }
     node.animations = animations;
-    for (i, child) in node.children.iter_mut().enumerate() {
-        visit(prev, child, &format!("{path}/{i}"), child_color, now, next, running);
+    let mut previous_child: Option<Rc<str>> = None;
+    for child in node.children.iter_mut() {
+        visit(pass, child, child_color, child_inherit);
+        if node_has_modifier(element_root(child), Some(ModifierKind::Exiting)) {
+            let last = LastNode {
+                node: child.clone(),
+                parent: Rc::clone(&ident),
+                previous: previous_child.clone(),
+                inherit: child_inherit,
+            };
+            pass.exits.insert(child.ident.to_string(), last);
+        }
+        previous_child = Some(Rc::clone(&child.ident));
     }
-    next.insert(path.to_string(), props);
+    pass.next.insert(ident.to_string(), props);
+}
+
+/// The run that a node glides in with (#112): the field goes from `from` (its `starting` value, held through the delay) to
+/// `to` on the transition of the node. It is listed with kind `starting`.
+fn enter(from: Value, to: Value, t: Transition, now: i64, field: Field, out: &mut Vec<Animation>) -> Prop {
+    let run = Run::Enter(Tween { from, to, start_ms: now + t.delay_ms, duration_ms: t.duration_ms, easing: t.easing });
+    out.push(Animation {
+        field,
+        property: field.name(),
+        from: run.start_value(),
+        to: run.target_value(),
+        progress: run.progress(now),
+        kind: run.kind(),
+    });
+    Prop { target: to, run: Some(run) }
 }
 
 /// The state of one field after `now` (ADR 0067, ADR 0068). A first sight takes the target. A changed target starts a run
@@ -850,6 +1072,8 @@ mod tests {
             pressed: false,
             folded: Some(folded),
             animations: Vec::new(),
+            ident: Rc::from("0"),
+            exiting: false,
         }
     }
 

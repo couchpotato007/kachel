@@ -96,6 +96,13 @@ pub struct Node {
     pub(crate) folded: Option<style::Folded>,
     /// The transitions running on the node in this frame (ADR 0067), set by `Motion::step`. Empty when none runs.
     pub(crate) animations: Vec<motion::Animation>,
+    /// The identity of the node, stable across the frames of a surface (#112, ADR 0069): the identity of its parent, `/`,
+    /// and its segment (its index among the entries of its parent, or `[key]` and its index for a node of a region). The
+    /// root is `0`. Motion keys its state by it, where a path would shift when a sibling is toggled.
+    pub(crate) ident: Rc<str>,
+    /// The node is leaving (#112, ADR 0069): a ghost of an `exiting` modifier. It takes space in the layout, and it gets no
+    /// pointer input (`hit` and `topmost` skip it and its subtree).
+    pub(crate) exiting: bool,
 }
 
 /// The text and size of an error node (ADR 0023): the component and the code, in white on a red background.
@@ -614,6 +621,10 @@ fn node_json(node: &Node) -> Json {
         object.insert("style".into(), Json::Array(utilities));
         object.insert("computed".into(), computed_json(&node.kind, &folded.computed, &folded.inherited));
     }
+    if node.exiting {
+        let object = out.as_object_mut().expect("the node is an object");
+        object.insert("exiting".into(), json!(true));
+    }
     if !node.animations.is_empty() {
         let animations: Vec<Json> = node
             .animations
@@ -905,6 +916,8 @@ mod tests {
             pressed: false,
             folded: Some(folded),
             animations: Vec::new(),
+            ident: Rc::from("0"),
+            exiting: false,
         }
     }
 

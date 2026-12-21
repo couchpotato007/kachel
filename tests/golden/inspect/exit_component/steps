@@ -1,0 +1,12 @@
+# {socket} is the socket of the shell (ADR 0031). The toggle closes the box: it stays as a ghost (`exiting: true`, #112),
+# takes its place (the box is built by a component, so the element of its body glides) in the layout, and fades out over 200 ms; after `settle` it is gone.
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The ghost is not hit: the pointer over its box hovers the bar and its column only (no `0/0/1`).
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=10 y=30 action=move
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out exit100.png
+settle
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
