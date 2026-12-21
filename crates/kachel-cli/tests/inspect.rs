@@ -204,7 +204,7 @@ fn a_timer_that_writes_the_state_of_a_removed_component_does_not_crash() {
         assert!(clicked.status.success(), "{backend}: {}", stderr_of(&clicked));
         let hidden = shell.inspect(&["state.set", "path=Host", "name=show", "value=false"]);
         assert!(hidden.status.success(), "{backend}: {}", stderr_of(&hidden));
-        let advanced = shell.inspect(&["time.advance", "ms=1000"]);
+        let advanced = shell.inspect(&["clock.advance", "by=1000"]);
         assert!(advanced.status.success(), "{backend}: {}", stderr_of(&advanced));
 
         let tree = shell.inspect(&["tree"]);

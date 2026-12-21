@@ -3,7 +3,7 @@
 //! test ends, also when the test fails. Every wait has a timeout.
 //!
 //! The clock is held by `--inspect-socket`: a reload is due 100 ms after an edit on the fake clock, so each test advances the
-//! clock with `time.advance` once the edit is seen (`reload.status` shows it pending).
+//! clock with `clock.advance` once the edit is seen (`reload.status` shows it pending).
 //!
 //! Every test runs on both backends (ADR 0049): as `interp::NAME` on `--backend=interp` and as `jit::NAME` on `--backend=jit`.
 
@@ -164,7 +164,7 @@ impl Shell {
     fn reload(&self) -> Json {
         let before = self.status()["generation"].as_u64().expect("a generation");
         self.wait_for(|| self.status()["pending"] == true, "the edit is seen");
-        self.call("time.advance", json!({"ms": 100}));
+        self.call("clock.advance", json!({"by": 100}));
         self.wait_for(|| self.status()["generation"].as_u64() != Some(before), "the reload runs");
         self.status()
     }
@@ -278,7 +278,7 @@ fn no_reload_keeps_the_running_version(backend: &str) {
     // The edit is seen by the watch when the loop waits, and a clock advance would run the reload: with `--no-reload` it
     // does not run.
     std::thread::sleep(Duration::from_millis(200));
-    shell.call("time.advance", json!({"ms": 1000}));
+    shell.call("clock.advance", json!({"by": 1000}));
 
     let status = shell.status();
     assert_eq!(status["generation"], 1, "{status}");
@@ -428,7 +428,7 @@ fn an_edit_with_a_type_error_keeps_the_old_tree_and_reports_the_diagnostic(backe
     // A text is a string: the number is a type error, so nothing is replaced.
     shell.edit(&bar("component Bar()\n  Text { text = 1 }\nend\n", "Bar {}"));
     shell.wait_for(|| shell.status()["pending"] == true, "the edit is seen");
-    shell.call("time.advance", json!({"ms": 100}));
+    shell.call("clock.advance", json!({"by": 100}));
     shell.wait_for(|| shell.status()["ok"] == false, "the check reports the error");
 
     let status = shell.status();
@@ -453,7 +453,7 @@ fn virtual_time_goes_on_across_a_reload(backend: &str) {
     let dir = scratch("virtual_time", backend);
     let shell = Shell::start(&dir, &seconds_bar(), backend);
     assert_eq!(shell.texts(), vec!["00".to_string()], "the clock starts at its start");
-    shell.call("time.advance", json!({"ms": 3000}));
+    shell.call("clock.advance", json!({"by": 3000}));
     assert_eq!(shell.texts(), vec!["03".to_string()]);
 
     // A comment is an edit: the program is reloaded, and the reload waits 100 ms of fake time.
@@ -465,7 +465,7 @@ fn virtual_time_goes_on_across_a_reload(backend: &str) {
         "the clock of the new generation starts where the old one stopped"
     );
 
-    shell.call("time.advance", json!({"ms": 900}));
+    shell.call("clock.advance", json!({"by": 900}));
     assert_eq!(shell.texts(), vec!["04".to_string()], "the clock goes on after the reload");
 }
 
@@ -558,13 +558,13 @@ fn scripted_niri_events_and_the_fake_log_go_on_across_a_reload(backend: &str) {
     let shell = Shell::start_with(&dir, NIRI_BAR, backend, &["--fake", "niri=fake.json"]);
     assert_eq!(shell.texts(), vec!["false".to_string()], "the workspace is not active yet");
 
-    shell.call("time.advance", json!({"ms": 1000}));
+    shell.call("clock.advance", json!({"by": 1000}));
     let before = shell.call("fake.log", json!({"service": "niri"}));
     assert_eq!(before.as_array().map(Vec::len), Some(1), "the focus of the first generation is logged: {before}");
 
     shell.reload_after(&format!("{NIRI_BAR}-- an edit\n"));
     assert_eq!(shell.status()["generation"], 2, "the reload ran");
-    shell.call("time.advance", json!({"ms": 2500}));
+    shell.call("clock.advance", json!({"by": 2500}));
 
     assert_eq!(shell.texts(), vec!["true".to_string()], "the scripted event that was due after the reload arrived");
     let after = shell.call("fake.log", json!({"service": "niri"}));

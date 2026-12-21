@@ -44,7 +44,7 @@ $ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-spring.pn
 wrote bar-DP-1-spring.png (1920x30)
 $ inspect --socket {socket} fake.log service=niri
 {"FocusWorkspace":{"reference":{"Id":2}}}
-$ inspect --socket {socket} time.advance ms=60000
+$ inspect --socket {socket} clock.advance by=60000
 advanced 60000
 $ inspect --socket {socket} tree surface=bar-DP-1
 surface bar-DP-1

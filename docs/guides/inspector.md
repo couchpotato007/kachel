@@ -32,7 +32,7 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   dismisses it when no handler took the key; its reply gets `dismissed` with the one name.
 - Panels are surfaces too (ADR 0073): `panel-N` with `kind` `panel`, `parent`, `output`, `position`, `keyboard` and
   `exclusive_zone` in the tree. A `click` on a panel's button or a `key` reaches it like any surface.
-- `fake.log service=niri`: the actions the fake niri recorded so far. `time.advance ms=N`: moves a fake clock (`E0014`
+- `fake.log service=niri`: the actions the fake niri recorded so far. `clock.advance by=N`: moves a fake clock (`E0014`
   with a real one). With `--inspect-socket` the fake clock moves only this way, and the run ends when killed.
 
 ## Finding nodes and revisions (#121)

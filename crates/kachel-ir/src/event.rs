@@ -701,7 +701,7 @@ impl<'a> Runtime<'a> {
         sched.heap.iter().filter(|Reverse((_, id))| sched.pending.contains_key(id)).map(|Reverse((due, _))| *due).min()
     }
 
-    /// Fake time (`time.advance`, ADR 0031): moves the virtual clock forward by `ms`. The events that are ready are
+    /// Fake time (`clock.advance`, ADR 0031): moves the virtual clock forward by `ms`. The events that are ready are
     /// handled, and the timers due on the way run in order, as the loop runs them. Only a fake clock can be advanced.
     pub fn advance(&mut self, ms: i64) -> Result<(), String> {
         let target = {

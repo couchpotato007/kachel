@@ -231,7 +231,7 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             None => "clicked nothing\n".to_string(),
         },
         "state.set" => "ok\n".to_string(),
-        "time.advance" => format!("advanced {}\n", result["advanced"]),
+        "clock.advance" => format!("advanced {}\n", result["advanced"]),
         "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
         _ => format!("{result}\n"),
     })

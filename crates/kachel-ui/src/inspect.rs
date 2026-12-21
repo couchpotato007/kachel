@@ -29,7 +29,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 /// The code of an error the shell reports with a diagnostic in `data` (the state errors, a panic, E0014).
 const APP_ERROR: i64 = -32000;
-/// The fake time after which `time.advance {settle: true}` gives up (E0032).
+/// The fake time after which `clock.advance {settle: true}` gives up (E0032).
 const SETTLE_LIMIT_MS: i64 = 60_000;
 
 /// A request that arrived: the connection to answer on, and the line that was sent.
@@ -95,7 +95,7 @@ pub struct Inspector {
 
 impl Inspector {
     /// Binds the socket at `path` (a stale file there is replaced) and watches it on the loop of `runtime`. With `hold_clock`
-    /// a fake clock moves only with `time.advance` (ADR 0031).
+    /// a fake clock moves only with `clock.advance` (ADR 0031).
     pub(crate) fn open(path: PathBuf, runtime: &mut Runtime<'_>, hold_clock: bool) -> Result<Inspector, String> {
         let _ = fs::remove_file(&path);
         let listener = UnixListener::bind(&path).map_err(|e| format!("cannot open the inspector socket ({e})"))?;
@@ -643,7 +643,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "find" => self.find(params),
             "key" => self.key(params),
             "pointer" => self.pointer(params),
-            "time.advance" => self.time_advance(params),
+            "clock.advance" => self.clock_advance(params),
             "fake.log" => self.fake_log(params),
             "reload.status" => Ok(self.reload_status()),
             _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
@@ -1147,29 +1147,29 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// `time.advance {ms}` or `time.advance {settle: true}` (ADR 0031, ADR 0067). `ms` moves the fake clock forward in frames:
+    /// `clock.advance {by}` or `clock.advance {settle: true}` (ADR 0031, ADR 0067; renamed from `time.advance` in #122). `by` moves the fake clock forward in frames:
     /// each timer due on the way runs, then the tree is settled and a frame drawn, so a state change inside the span starts
     /// its transition at its own time. `settle` steps frames of `FRAME_MS` while a transition runs, and stops with E0032
     /// after `SETTLE_LIMIT_MS`. The reply is the fake time that passed.
-    fn time_advance(&mut self, params: &Json) -> Result<Json, RpcError> {
-        let ms = params.get("ms");
+    fn clock_advance(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let by = params.get("by");
         let settle = params.get("settle");
-        let advanced = match (ms, settle) {
+        let advanced = match (by, settle) {
             (Some(_), None) => {
-                let ms = int_param(params, "ms")?;
-                if ms < 0 {
-                    return Err(invalid("`ms` must not be negative"));
+                let by = int_param(params, "by")?;
+                if by < 0 {
+                    return Err(invalid("`by` must not be negative"));
                 }
-                self.advance_frames(ms)?;
-                ms
+                self.advance_frames(by)?;
+                by
             }
             (None, Some(Json::Bool(true))) => self.settle_transitions()?,
-            _ => return Err(invalid("`time.advance` takes `ms` or `settle: true`, one of them")),
+            _ => return Err(invalid("`clock.advance` takes `by` or `settle: true`, one of them")),
         };
         Ok(json!({"advanced": advanced}))
     }
 
-    /// Moves the fake clock forward by `ms` in frames (see `time_advance`).
+    /// Moves the fake clock forward by `by` ms in frames (see `clock_advance`).
     fn advance_frames(&mut self, ms: i64) -> Result<(), RpcError> {
         let target = self.tree.runtime().now_ms().saturating_add(ms);
         while let Some(due) = self.tree.runtime().next_due().filter(|due| *due <= target) {

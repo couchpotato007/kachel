@@ -57,8 +57,8 @@ fn parse_step(line: &str) -> (bool, &str) {
     }
 }
 
-/// The `kachel inspect` line that a step line runs. `advance DURATION` (`100ms`, `2s`) is `time.advance ms=N`, and `settle`
-/// is `time.advance settle=true` (ADR 0067), and `key ARGS` is `key ARGS` of the inspector (#115); any other line is run as
+/// The `kachel inspect` line that a step line runs. `advance DURATION` (`100ms`, `2s`) is `clock.advance by=N`, and `settle`
+/// is `clock.advance settle=true` (ADR 0067), and `key ARGS` is `key ARGS` of the inspector (#115); any other line is run as
 /// it is written.
 fn step_command(command: &str) -> String {
     if let Some(duration) = command.strip_prefix("advance ") {
@@ -70,10 +70,10 @@ fn step_command(command: &str) -> String {
                     * 1000
             }
         };
-        return format!("inspect --socket {{socket}} time.advance ms={ms}");
+        return format!("inspect --socket {{socket}} clock.advance by={ms}");
     }
     if command == "settle" {
-        return "inspect --socket {socket} time.advance settle=true".to_string();
+        return "inspect --socket {socket} clock.advance settle=true".to_string();
     }
     if let Some(args) = command.strip_prefix("key ") {
         return format!("inspect --socket {{socket}} key {}", args.trim());
@@ -302,8 +302,8 @@ mod tests {
     fn a_bang_prefix_marks_an_expected_failure() {
         assert_eq!(parse_step("inspect --socket {socket} tree"), (false, "inspect --socket {socket} tree"));
         assert_eq!(
-            parse_step("  ! inspect --socket {socket} time.advance ms=10  "),
-            (true, "inspect --socket {socket} time.advance ms=10")
+            parse_step("  ! inspect --socket {socket} clock.advance by=10  "),
+            (true, "inspect --socket {socket} clock.advance by=10")
         );
     }
 

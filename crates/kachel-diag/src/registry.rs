@@ -259,12 +259,12 @@ Corrected: ask a shell that runs, or start one.
     },
     CodeInfo {
         code: "E0014",
-        title: "time.advance needs a fake clock",
+        title: "clock.advance needs a fake clock",
         explain: "\
 E0014: the clock is not fake
 
-`time.advance` moves the virtual clock of the shell (ADR 0031). A real clock cannot be moved, so the shell must run with a
-fake clock, which does not move on its own while an inspector is open.
+`clock.advance` moves the virtual clock of the shell (ADR 0031, renamed from `time.advance` in #122). A real clock cannot be
+moved, so the shell must run with a fake clock, which does not move on its own while an inspector is open.
 
 Wrong: the shell has no fake clock.
 
@@ -2749,7 +2749,7 @@ Corrected: `kachel doc guide motion`. `kachel doc guides` lists the guides with 
         explain: "\
 E0032: the animations did not settle within 60 s
 
-`time.advance` with `settle: true` steps the frames of the shell until no transition runs (ADR 0067). A transition ends
+`clock.advance` with `settle: true` steps the frames of the shell until no transition runs (ADR 0067). A transition ends
 within its duration, so this stops only when something keeps a colour changing: a value that a timer changes every few
 milliseconds under a transition. The inspector stops after 60 s of fake time and reports E0032; the shell is not changed.
 

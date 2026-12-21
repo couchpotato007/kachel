@@ -493,7 +493,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     /// Opens the inspector socket at `path` when the program opens its first surface (ADR 0031). The socket is removed when
-    /// the shell is dropped. With `hold_clock`, a fake clock moves only with `time.advance`.
+    /// the shell is dropped. With `hold_clock`, a fake clock moves only with `clock.advance`.
     pub fn inspect_at(&mut self, path: PathBuf, hold_clock: bool) {
         self.inspect_path = Some((path, hold_clock));
     }
