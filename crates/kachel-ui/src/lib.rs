@@ -753,15 +753,17 @@ pub fn render<'a>(
     let mut panics = Vec::new();
     let mut fs = font_system();
     let mut measure = Measure::default();
-    let mut root = if at.is_some() || settle {
+    let mut root;
+    if at.is_some() || settle {
         let mut motion = motion::Motion::default();
         let size = (width, height);
         let end = tree.runtime().now_ms() + at.unwrap_or(0);
-        let mut root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut panics);
-        // The frames of the timers due before `end`, each at its own time, then the frame at `end`.
+        // The first frame is the start: its values are first sights, which animate nothing.
+        frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut panics);
+        // The frames of the timers due before `end`, each at its own time.
         while let Some(due) = tree.runtime().next_due().filter(|due| *due <= end) {
             advance_to(&mut tree, due, &mut panics)?;
-            root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut panics);
+            frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut panics);
         }
         advance_to(&mut tree, end, &mut panics)?;
         root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut panics);
@@ -774,12 +776,10 @@ pub fn render<'a>(
             advance_to(&mut tree, next, &mut panics)?;
             root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut panics);
         }
-        root
     } else {
-        let mut root = tree.snapshot();
+        root = tree.snapshot();
         layout(&mut root, width as f32, height as f32, &mut fs, &mut measure, None);
-        root
-    };
+    }
     panics.splice(0..0, std::mem::take(&mut tree.panics));
     let Some(mut painter) = Painter::new(&mut fs, width, height, scale, background) else {
         return Err(RenderError::Renderer(kachel_render::RenderError::EmptyFrame { width, height, scale }));
