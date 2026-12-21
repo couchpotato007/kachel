@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use kachel_ir::{text_of, to_json_value, Component, ElementKind, Owned, Panic, Program, Runtime, Ty};
-use kachel_render::{font_system, text_size, FontSystem, Painter};
+use kachel_render::{font_system, FontSystem, Measure, Painter};
 use serde_json::{json, Map, Value as Json};
 use style::Computed;
 use taffy::prelude::*;
@@ -140,13 +140,48 @@ fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
 
 /// The props of a component instance: one value per prop, sorted by label, as the props record of the component is. A
 /// prop left out takes its default, which is a call of the default function in the instance (ADR 0023).
+/// Whether `layout` ran taffy (`Full`) or copied the bounds of the previous layout (`Reused`, ADR 0064).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutPass {
+    Full,
+    Reused,
+}
+
+impl LayoutPass {
+    /// The name of the pass in the scene and the inspector: `full` or `reused`.
+    pub fn name(self) -> &'static str {
+        match self {
+            LayoutPass::Full => "full",
+            LayoutPass::Reused => "reused",
+        }
+    }
+}
+
 /// Lays `root` out on a surface of `width` x `height` logical pixels (taffy's flexbox, ADR 0018). The root fills the
 /// surface in each dimension where it does not set its own size. A `Text` is measured first and has that size as its
 /// leaf size, unless it sets one.
-pub fn layout(root: &mut Node, width: f32, height: f32, fs: &mut FontSystem) {
+///
+/// `previous` is the laid-out tree of the last frame of the same surface, at the same size and scale (the caller checks
+/// that, as the surface size is not in the tree). If it has the same shape as `root` and every node has the same layout
+/// values (`Computed::layout_eq`, ADR 0064), its bounds are copied and taffy does not run (`Reused`). Otherwise taffy lays
+/// the tree out (`Full`).
+pub fn layout(
+    root: &mut Node,
+    width: f32,
+    height: f32,
+    fs: &mut FontSystem,
+    measure: &mut Measure,
+    previous: Option<&Node>,
+) -> LayoutPass {
     resolve(root, style::Inherit::default());
+    if let Some(previous) = previous {
+        if same_layout(root, previous) {
+            copy_bounds(root, previous);
+            return LayoutPass::Reused;
+        }
+    }
     let mut tree: TaffyTree<()> = TaffyTree::new();
-    let top = add(root, &mut tree, fs, (width, height), true);
+    let top = add(root, &mut tree, fs, measure, (width, height), true);
     let surface = tree
         .new_with_children(
             Style {
@@ -163,6 +198,38 @@ pub fn layout(root: &mut Node, width: f32, height: f32, fs: &mut FontSystem) {
     )
     .expect("taffy layout");
     place(root, &tree, top, (0.0, 0.0));
+    LayoutPass::Full
+}
+
+/// Whether `node` lays out as `old` does (ADR 0064): the same kind per node, the same text of a `Text` and a `Button`, the
+/// same error of an error node, the same number of children, the same layout values of every built-in node, recursively.
+/// A component has no style of its own: it compares by kind and children.
+fn same_layout(node: &Node, old: &Node) -> bool {
+    let same_kind = match (&node.kind, &old.kind) {
+        (Kind::Text { text: a }, Kind::Text { text: b }) => a == b,
+        (Kind::Button { text: a, .. }, Kind::Button { text: b, .. }) => a == b,
+        (Kind::Component { .. }, Kind::Component { .. }) => true,
+        (Kind::Error { component: a, code: x, .. }, Kind::Error { component: b, code: y, .. }) => a == b && x == y,
+        (Kind::Row, Kind::Row) | (Kind::Column, Kind::Column) | (Kind::Box, Kind::Box) => true,
+        _ => false,
+    };
+    let same_style = match (&node.folded, &old.folded) {
+        (Some(a), Some(b)) => a.computed.layout_eq(&b.computed),
+        (None, None) => true,
+        _ => false,
+    };
+    same_kind
+        && same_style
+        && node.children.len() == old.children.len()
+        && node.children.iter().zip(&old.children).all(|(n, o)| same_layout(n, o))
+}
+
+/// Sets the bounds of every node of `node` to the bounds of the same node of `old`, which has the same shape (`same_layout`).
+fn copy_bounds(node: &mut Node, old: &Node) {
+    node.bounds = old.bounds;
+    for (child, old_child) in node.children.iter_mut().zip(&old.children) {
+        copy_bounds(child, old_child);
+    }
 }
 
 /// The size of a node: its computed size if the element sets it, else the root's surface size (`fill`) for a root, else
@@ -247,34 +314,41 @@ fn leaf_style(c: &Computed, root: bool, surface: (f32, f32), content: (f32, f32)
 
 /// The taffy node of `node`: a component has the node of its element, so it has none of its own. `root` is true for the
 /// top node of the tree, which takes the surface size where it sets none.
-fn add(node: &Node, tree: &mut TaffyTree<()>, fs: &mut FontSystem, surface: (f32, f32), root: bool) -> NodeId {
+fn add(
+    node: &Node,
+    tree: &mut TaffyTree<()>,
+    fs: &mut FontSystem,
+    measure: &mut Measure,
+    surface: (f32, f32),
+    root: bool,
+) -> NodeId {
     match &node.kind {
-        Kind::Component { .. } => add(&node.children[0], tree, fs, surface, root),
+        Kind::Component { .. } => add(&node.children[0], tree, fs, measure, surface, root),
         Kind::Text { text, .. } => {
             let c = computed(node);
-            let content = padded(text_size(fs, text, c.text_size, c.font_weight), &c);
+            let content = padded(measure.text_size(fs, text, c.text_size, c.font_weight), &c);
             tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
         }
         Kind::Button { text, .. } => {
             let c = computed(node);
-            let content = padded(text_size(fs, text, c.text_size, c.font_weight), &c);
+            let content = padded(measure.text_size(fs, text, c.text_size, c.font_weight), &c);
             tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
         }
         Kind::Error { component, code, .. } => {
-            let content = text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE, 400);
+            let content = measure.text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE, 400);
             tree.new_leaf(leaf_style(&style::NONE, root, surface, content)).expect("taffy leaf")
         }
         Kind::Row => {
             let style = container(&computed(node), FlexDirection::Row, root, surface);
-            add_children(node, style, tree, fs, surface)
+            add_children(node, style, tree, fs, measure, surface)
         }
         Kind::Column => {
             let style = container(&computed(node), FlexDirection::Column, root, surface);
-            add_children(node, style, tree, fs, surface)
+            add_children(node, style, tree, fs, measure, surface)
         }
         Kind::Box => {
             let style = container(&computed(node), FlexDirection::Column, root, surface);
-            add_children(node, style, tree, fs, surface)
+            add_children(node, style, tree, fs, measure, surface)
         }
     }
 }
@@ -285,9 +359,10 @@ fn add_children(
     style: Style,
     tree: &mut TaffyTree<()>,
     fs: &mut FontSystem,
+    measure: &mut Measure,
     surface: (f32, f32),
 ) -> NodeId {
-    let children: Vec<NodeId> = node.children.iter().map(|c| add(c, tree, fs, surface, false)).collect();
+    let children: Vec<NodeId> = node.children.iter().map(|c| add(c, tree, fs, measure, surface, false)).collect();
     tree.new_with_children(style, &children).expect("taffy container")
 }
 
@@ -654,7 +729,7 @@ pub fn render<'a>(
     let mut root = tree.snapshot();
     panics.splice(0..0, std::mem::take(&mut tree.panics));
     let mut fs = font_system();
-    layout(&mut root, width as f32, height as f32, &mut fs);
+    layout(&mut root, width as f32, height as f32, &mut fs, &mut Measure::default(), None);
     let mut painter = Painter::new(&mut fs, width, height, scale, background).expect("a non-empty surface");
     paint(&root, &mut painter);
     let frame = kachel_render::render(&painter.finish(), &mut fs).map_err(RenderError::Renderer)?;

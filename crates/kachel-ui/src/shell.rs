@@ -8,12 +8,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use kachel_ir::{Anchor, FnId, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
-use kachel_render::{font_system, DrawList, FontSystem, Frame, Painter, RenderError};
+use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, RenderError};
 use serde_json::{json, Value as Json};
 
 use crate::inspect::{mark, Inspector, Pointer};
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
-use crate::{layout, paint, scene, Node, Tree};
+use crate::{layout, paint, scene, LayoutPass, Node, Tree};
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
 const BACKGROUND: [u8; 4] = [0, 0, 0, 0xff];
@@ -159,6 +159,10 @@ pub(crate) struct Open {
     pub(crate) frame: Option<Frame>,
     /// The pointer over the surface: the hovered and the pressed nodes (SPEC 11.4), applied to each render.
     pub(crate) pointer: Pointer,
+    /// The width, height and scale that `last` was laid out and drawn at (ADR 0064): a layout is reused only at these.
+    pub(crate) laid_out_at: Option<(f32, f32, f32)>,
+    /// How `last` was laid out: taffy ran (`Full`) or the previous bounds were reused (`Reused`, ADR 0064).
+    pub(crate) pass: LayoutPass,
 }
 
 /// One open surface as the snapshot of a run shows it (ADR 0030): its output, the number of frames rendered for it, its scene
@@ -175,6 +179,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) tree: Tree<'s, 'a>,
     backend: B,
     pub(crate) fonts: FontSystem,
+    /// The text measurements of the layouts (ADR 0064). One per shell: a hot reload builds a new shell, so it starts empty.
+    pub(crate) measure: Measure,
     pub(crate) open: Vec<Open>,
     /// The socket the inspector opens at the first surface, until it is open, and whether it holds the fake clock (ADR 0031).
     pub(crate) inspect_path: Option<(PathBuf, bool)>,
@@ -206,6 +212,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             tree: Tree::new(runtime, program),
             backend,
             fonts: font_system(),
+            measure: Measure::default(),
             open: Vec::new(),
             inspect_path: None,
             inspector: None,
@@ -335,6 +342,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
                 if let Json::Object(map) = &mut scene {
                     map.insert("frames".into(), json!(open.frames));
+                    map.insert("layout".into(), json!(open.pass.name()));
                 }
                 Some(SurfaceView { output: &open.desc.output, frames: open.frames, scene, frame })
             })
@@ -409,6 +417,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             last: None,
             frame: None,
             pointer: Pointer::default(),
+            laid_out_at: None,
+            pass: LayoutPass::Full,
         });
         if let Some((path, hold_clock)) = self.inspect_path.take() {
             match Inspector::open(path.clone(), self.tree.runtime(), hold_clock) {
@@ -459,9 +469,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.desc.height = height;
             let scale = open.desc.scale;
             let pointer = open.pointer.clone();
+            // The last layout is reused only at the same size and scale (ADR 0064); a hot reload has no last layout.
+            let same_size = open.laid_out_at == Some((width, height, scale));
+            let previous = open.last.as_ref().filter(|_| same_size).map(|(node, _)| node);
             let mut node = self.tree.surface_snapshot(scope);
             mark(&mut node, "0", &pointer);
-            layout(&mut node, width, height, &mut self.fonts);
+            let pass = layout(&mut node, width, height, &mut self.fonts, &mut self.measure, previous);
             let mut painter = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
                 .expect("a non-empty surface");
             paint(&node, &mut painter);
@@ -480,6 +493,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.frames += 1;
             open.last = Some((node, list));
             open.frame = None;
+            open.laid_out_at = Some((width, height, scale));
+            open.pass = pass;
         }
     }
 }
@@ -493,4 +508,215 @@ pub(crate) fn frame_of<'o>(open: &'o mut Open, fonts: &mut FontSystem) -> Result
         open.frame = Some(kachel_render::render(list, fonts)?);
     }
     Ok(open.frame.as_ref())
+}
+
+#[cfg(test)]
+mod layout_reuse_tests {
+    use std::fs;
+    use std::time::Instant;
+
+    use kachel_ir::{lower, parse_fake_niri, Clock, Fake, FakeNiri};
+    use kachel_sema::{analyze, Arg};
+
+    use super::*;
+    use crate::{Bounds, Kind};
+
+    /// A bar with two buttons: the first changes only its colour when hovered, the second its padding (ADR 0064).
+    const PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  Row { style = [s.p(1)],
+    Button { text = "colour", style = [s.p(2), s.bg(s.slate_700), s.hover([s.bg(s.slate_500)])] },
+    Button { text = "padding", style = [s.p(2), s.hover([s.p(4)])] },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// One output, HEADLESS-1, with three workspaces (the first focused), for the fake niri service.
+    const FAKE: &str = r#"{"outputs": {"HEADLESS-1": {"name": "HEADLESS-1", "make": "Acme", "model": "One", "modes": [],
+  "current_mode": null, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
+  "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}},
+  "workspaces": [
+    {"id": 1, "idx": 1, "name": null, "output": "HEADLESS-1", "is_urgent": false, "is_active": true, "is_focused": true, "active_window_id": null},
+    {"id": 2, "idx": 2, "name": null, "output": "HEADLESS-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null},
+    {"id": 3, "idx": 3, "name": null, "output": "HEADLESS-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null}
+  ],
+  "windows": [], "events": []}"#;
+
+    /// Runs the program of `files` on a headless shell, with the fake niri `fake`, until the fake clock's 1000 ms, then calls
+    /// `check` with the shell.
+    fn with_program(files: &[PathBuf], fake: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+        let args: Vec<Arg> = files
+            .iter()
+            .map(|path| Arg { display: path.file_name().unwrap().to_string_lossy().into_owned(), path: path.clone() })
+            .collect();
+        let analysis = analyze(&args).expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = lower(&analysis);
+        let main = program.main.expect("a main");
+        let niri = parse_fake_niri(fake).expect("the fake file parses");
+        let mut out: Vec<u8> = Vec::new();
+        let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+        let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+        let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+        let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+        assert_eq!(shell.measure.misses(), 0, "a new shell starts with an empty measurement cache");
+        let panics = shell.run(main).expect("main runs");
+        assert!(panics.is_empty(), "no panic: {panics:?}");
+        check(&mut shell);
+    }
+
+    /// `with_program` for `PROGRAM`, one bar on HEADLESS-1.
+    fn with_bar(check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+        let dir = std::env::temp_dir().join(format!("kachel-layout-reuse-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, PROGRAM).expect("the program is written");
+        with_program(std::slice::from_ref(&file), FAKE, check);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The centre of the button `index` (0 or 1) of the last frame: the bar's root is its `Row`, whose children are the buttons.
+    fn button_centre(shell: &Shell<'_, '_, Headless>, index: usize) -> (f32, f32) {
+        let (root, _) = shell.open[0].last.as_ref().expect("a frame");
+        let b = root.children[0].children[index].bounds;
+        (b.x + b.w / 2.0, b.y + b.h / 2.0)
+    }
+
+    fn bounds_of(node: &Node) -> Vec<Bounds> {
+        let mut out = vec![node.bounds];
+        for child in &node.children {
+            out.extend(bounds_of(child));
+        }
+        out
+    }
+
+    /// The bounds of the last frame are those of a layout that runs taffy from scratch on the same tree.
+    fn assert_same_as_full_layout(shell: &Shell<'_, '_, Headless>) {
+        let open = &shell.open[0];
+        let (last, _) = open.last.as_ref().expect("a frame");
+        let mut full = shell.tree.surface_snapshot(open.scope);
+        mark(&mut full, "0", &open.pointer);
+        let (width, height) = (open.desc.width, open.desc.height);
+        let pass = layout(&mut full, width, height, &mut font_system(), &mut Measure::default(), None);
+        assert_eq!(pass, LayoutPass::Full);
+        assert_eq!(bounds_of(last), bounds_of(&full), "the reused bounds are the bounds of a full layout");
+    }
+
+    fn pointer_to(shell: &mut Shell<'_, '_, Headless>, x: f32, y: f32) {
+        let id = shell.open[0].id;
+        shell.pointer_event(id, PointerAction::Move, x, y);
+        shell.frame();
+    }
+
+    #[test]
+    fn a_hover_that_changes_only_the_colour_reuses_the_layout() {
+        with_bar(|shell| {
+            assert_eq!(shell.open[0].pass, LayoutPass::Full, "the first frame runs taffy");
+            let (x, y) = button_centre(shell, 0);
+            let frames = shell.open[0].frames;
+            pointer_to(shell, x, y);
+            assert_eq!(shell.open[0].frames, frames + 1, "the hover is drawn");
+            assert_eq!(shell.open[0].pass, LayoutPass::Reused);
+            assert_same_as_full_layout(shell);
+        });
+    }
+
+    #[test]
+    fn a_hover_that_changes_the_padding_relayouts_and_the_cache_answers_its_texts() {
+        with_bar(|shell| {
+            let (x, y) = button_centre(shell, 1);
+            let hits = shell.measure.hits();
+            pointer_to(shell, x, y);
+            assert_eq!(shell.open[0].pass, LayoutPass::Full);
+            assert!(shell.measure.hits() > hits, "the full layout measures the texts from the cache");
+            assert_same_as_full_layout(shell);
+        });
+    }
+
+    #[test]
+    fn leaving_the_padding_button_relayouts_back_to_the_base() {
+        with_bar(|shell| {
+            let (x, y) = button_centre(shell, 1);
+            pointer_to(shell, x, y);
+            let id = shell.open[0].id;
+            shell.pointer_event(id, PointerAction::Leave, 0.0, 0.0);
+            shell.frame();
+            assert_eq!(shell.open[0].pass, LayoutPass::Full);
+            assert_same_as_full_layout(shell);
+        });
+    }
+
+    /// The bounds of the first button of the tree, in pre-order.
+    fn first_button(node: &Node) -> Option<Bounds> {
+        if matches!(node.kind, Kind::Button { .. }) {
+            return Some(node.bounds);
+        }
+        node.children.iter().find_map(first_button)
+    }
+
+    /// One frame's work after a change: a snapshot of the tree, the pointer marked, the layout with `previous`, and the paint.
+    /// Returns the pass and the time in microseconds (the backend is not timed).
+    fn timed_frame(
+        shell: &Shell<'_, '_, Headless>,
+        pointer: &Pointer,
+        previous: Option<&Node>,
+        fs: &mut FontSystem,
+        measure: &mut Measure,
+    ) -> (LayoutPass, f64) {
+        let open = &shell.open[0];
+        let (width, height, scale) = (open.desc.width, open.desc.height, open.desc.scale);
+        let start = Instant::now();
+        let mut node = shell.tree.surface_snapshot(open.scope);
+        mark(&mut node, "0", pointer);
+        let pass = layout(&mut node, width, height, fs, measure, previous);
+        let mut painter =
+            Painter::new(fs, width as u32, height as u32, scale, BACKGROUND).expect("a non-empty surface");
+        paint(&node, &mut painter);
+        let _ = painter.finish();
+        (pass, start.elapsed().as_secs_f64() * 1e6)
+    }
+
+    fn median(mut times: Vec<f64>) -> f64 {
+        times.sort_by(f64::total_cmp);
+        times[times.len() / 2]
+    }
+
+    /// The time of one hover frame of the sample bar (`examples/bar`, three workspaces): the layout reused from the idle
+    /// frame, and a full layout, each the median of 50 frames, in microseconds (ADR 0064). Run it on a release build:
+    /// `cargo test --release -p kachel-ui hover_frame_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing: cargo test --release -p kachel-ui hover_frame_timing -- --ignored --nocapture"]
+    fn hover_frame_timing() {
+        let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
+        with_program(std::slice::from_ref(&project), FAKE, |shell| {
+            let idle = shell.open[0].last.as_ref().expect("a frame").0.clone();
+            let button = first_button(&idle).expect("a button");
+            let (x, y) = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+            let id = shell.open[0].id;
+            shell.pointer_event(id, PointerAction::Move, x, y);
+            let hovered = shell.open[0].pointer.clone();
+            let mut fs = font_system();
+            let mut measure = Measure::default();
+            let (mut reused, mut full) = (Vec::new(), Vec::new());
+            for _ in 0..50 {
+                let (pass, us) = timed_frame(shell, &hovered, Some(&idle), &mut fs, &mut measure);
+                assert_eq!(pass, LayoutPass::Reused, "the hover changes only paint values");
+                reused.push(us);
+                let (pass, us) = timed_frame(shell, &hovered, None, &mut fs, &mut measure);
+                assert_eq!(pass, LayoutPass::Full);
+                full.push(us);
+            }
+            println!(
+                "hover frame of examples/bar, median of 50: layout reused {:.1} us, full layout {:.1} us",
+                median(reused),
+                median(full)
+            );
+        });
+    }
 }

@@ -974,7 +974,7 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
 
 - `kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]`: without a socket the only
   one in the directory is used (`E0011` if none, `E0012` if several). A value is JSON, else a string.
-- `tree [surface=NAME]`: the scene of each open surface, named `bar-OUTPUT`, as an outline.
+- `tree [surface=NAME]`: the scene of each open surface, named `bar-OUTPUT`, as an outline; the JSON gives each surface its `frames` and its `layout` (`full`, or `reused` when the last frame kept the previous layout, ADR 0064).
 - `state.get path=P` and `state.set path=P name=N value=JSON`: the `state` and `derived` values of the component at `P`.
 - `screenshot surface=NAME [node=P] --out FILE.png`: the frame, or the part a node covers. A node path is `0` (the
   surface root), then child indices: `0/0/2` is the third child of the root's first child.

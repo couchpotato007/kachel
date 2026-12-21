@@ -425,6 +425,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
                     if let Json::Object(map) = &mut scene {
                         map.insert("frames".into(), json!(open.frames));
+                        map.insert("layout".into(), json!(open.pass.name()));
                     }
                     surfaces.insert(name, scene);
                 }

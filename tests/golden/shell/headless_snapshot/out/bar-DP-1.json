@@ -228,5 +228,6 @@
     "state": {},
     "derived": {}
   },
-  "frames": 1
+  "frames": 1,
+  "layout": "full"
 }
