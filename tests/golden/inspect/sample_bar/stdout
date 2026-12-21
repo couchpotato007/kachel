@@ -64,7 +64,7 @@ advanced 100
 $ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-date-in.png
 wrote bar-DP-1-date-in.png (1920x30)
 $ inspect --socket {socket} screenshot surface=panel-1 --out bar-DP-1-panel.png
-wrote bar-DP-1-panel.png (195x42)
+wrote bar-DP-1-panel.png (195x67)
 $ settle
 advanced 112
 $ key surface=bar-DP-1 key=Escape
