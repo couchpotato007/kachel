@@ -4,7 +4,8 @@
 
 use glyphon::cosmic_text::{Buffer, Metrics, Shaping, Wrap};
 use glyphon::{
-    Cache, Color, FontSystem, Resolution, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
+    Cache, Color, ColorMode, FontSystem, Resolution, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer,
+    Viewport,
 };
 use wgpu::util::DeviceExt;
 
@@ -224,7 +225,8 @@ impl Gpu {
 
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
-        let atlas = TextAtlas::new(&device, &queue, &cache, FORMAT);
+        // The target is Rgba8Unorm holding sRGB values (tiny-skia blends in sRGB), so glyphs must not be linearized.
+        let atlas = TextAtlas::with_color_mode(&device, &queue, &cache, FORMAT, ColorMode::Web);
         Ok(Gpu { device, queue, pipeline, quad_layout, viewport, atlas, text: Vec::new(), swash: SwashCache::new() })
     }
 
