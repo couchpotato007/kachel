@@ -497,7 +497,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let mut node = self.tree.surface_snapshot(scope);
             mark(&mut node, "0", &pointer);
             let pass = layout(&mut node, width, height, &mut self.fonts, &mut self.measure, previous);
-            let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND) else {
+            let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
+            else {
                 // The surface is empty after scaling: the GPU cannot draw it (E0029), and the run ends (ADR 0063).
                 let (width, height) = (width as u32, height as u32);
                 self.render_error.get_or_insert(RenderError::EmptyFrame { width, height, scale });

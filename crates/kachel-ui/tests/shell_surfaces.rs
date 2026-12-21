@@ -228,9 +228,8 @@ fn the_first_frame_the_gpu_cannot_draw_ends_the_run() {
     std::thread::spawn(move || {
         let _ = sender.send(run_without_gpu());
     });
-    let (presents, error) = receiver
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .expect("the run with a failing GPU ends within 10 s");
+    let (presents, error) =
+        receiver.recv_timeout(std::time::Duration::from_secs(10)).expect("the run with a failing GPU ends within 10 s");
     assert_eq!(presents, 1, "the run ends with its first failed frame");
     assert_eq!(error, Some("E0028"), "the shell keeps the GPU error");
 }
