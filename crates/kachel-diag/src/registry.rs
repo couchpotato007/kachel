@@ -2576,6 +2576,34 @@ ICD file, as the devshell does with `KACHEL_LAVAPIPE_ICD`.
     VK_ICD_FILENAMES=$KACHEL_LAVAPIPE_ICD kachel render main.kl --out out.png",
     },
     CodeInfo {
+        code: "E0029",
+        title: "the GPU cannot draw this frame",
+        explain: "\
+E0029: the GPU cannot draw this frame
+
+kachel draws every frame on the GPU (ADR 0037, ADR 0060). A frame that the GPU cannot draw stops the commands that render
+(`kachel render`, `kachel run --headless --snapshot`) with exit code 1 and this error. There are three causes: the surface
+is empty after scaling, because `--size` times `--scale` rounds to 0 pixels on a side (or to more than the address space);
+a side of the frame in pixels is larger than the GPU allows (`max_texture_dimension_2d`, the message names the limit); or
+the text of the frame does not fit the glyph atlas of the GPU. The message names the frame that failed.
+
+Wrong: a surface of 10x10 logical pixels at scale 0.01 has no pixels, because 10 times 0.01 rounds to 0.
+
+    kachel render main.kl --component Hello --size 10x10 --scale 0.01 --out out.png
+
+Corrected: a scale that gives at least one device pixel on each side.
+
+    kachel render main.kl --component Hello --size 10x10 --scale 1 --out out.png
+
+Wrong: a frame 100000 pixels wide is larger than the GPU allows.
+
+    kachel render main.kl --component Hello --size 100000x10 --out out.png
+
+Corrected: a width within the limit of the GPU, such as 1000 pixels. Less text helps when the atlas is full.
+
+    kachel render main.kl --component Hello --size 1000x10 --out out.png",
+    },
+    CodeInfo {
         code: "W0012",
         title: "the aarch64 cross check failed",
         explain: "\

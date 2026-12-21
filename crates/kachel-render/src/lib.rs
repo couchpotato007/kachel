@@ -12,10 +12,27 @@ pub use cosmic_text::FontSystem;
 use std::cell::RefCell;
 use std::mem::ManuallyDrop;
 
-/// Why a list could not be drawn: the GPU has no usable adapter or device; the reason is the error of wgpu (E0028).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Why a list could not be drawn: the GPU has no usable adapter or device, the reason is the error of wgpu (E0028); or the
+/// GPU cannot draw this frame (E0029): the surface is empty after scaling, larger than the device allows, or its text does
+/// not fit the glyph atlas.
+#[derive(Debug, Clone, PartialEq)]
 pub enum RenderError {
     NoAdapter(String),
+    /// The frame is `width` x `height` pixels, and the device allows `max` pixels per side.
+    FrameSize {
+        width: u32,
+        height: u32,
+        max: u32,
+    },
+    /// The text of the frame could not be prepared or drawn: the error of glyphon.
+    Text(String),
+    /// The surface is `width` x `height` logical pixels at `scale`, which rounds to no pixels or to more than the address
+    /// space.
+    EmptyFrame {
+        width: u32,
+        height: u32,
+        scale: f32,
+    },
 }
 
 impl RenderError {
@@ -23,6 +40,7 @@ impl RenderError {
     pub fn code(&self) -> &'static str {
         match self {
             RenderError::NoAdapter(_) => "E0028",
+            RenderError::FrameSize { .. } | RenderError::Text(_) | RenderError::EmptyFrame { .. } => "E0029",
         }
     }
 
@@ -30,6 +48,13 @@ impl RenderError {
     pub fn message(&self) -> String {
         match self {
             RenderError::NoAdapter(reason) => format!("no usable GPU adapter: {reason}"),
+            RenderError::FrameSize { width, height, max } => {
+                format!("the GPU cannot draw a frame of {width}x{height} pixels: the device allows {max} per side")
+            }
+            RenderError::Text(reason) => format!("the GPU cannot draw the text of the frame: {reason}"),
+            RenderError::EmptyFrame { width, height, scale } => format!(
+                "the surface is {width}x{height} at scale {scale}, which rounds to no pixels or to more than the address space"
+            ),
         }
     }
 }
@@ -43,7 +68,7 @@ thread_local! {
 
 /// Draws `list` on the GPU (ADR 0037). Without a usable adapter it is E0028.
 pub fn render(list: &DrawList, fs: &mut FontSystem) -> Result<Frame, RenderError> {
-    with_gpu(Gpu::new, |gpu| Ok(gpu.render(list, fs)))
+    with_gpu(Gpu::new, |gpu| gpu.render(list, fs))
 }
 
 /// Runs `f` on the GPU of this thread, the one process GPU (ADR 0063). `create` makes it on the first use; if that fails,

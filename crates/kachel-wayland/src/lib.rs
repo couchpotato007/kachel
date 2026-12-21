@@ -251,7 +251,7 @@ impl WaylandBackend {
                     other => return Err(RenderError::NoAdapter(format!("the surface gives no texture: {other:?}"))),
                 };
                 let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
-                gpu.render_into(list, fonts, &view, slot.format);
+                gpu.render_into(list, fonts, &view, slot.format)?;
                 drop(view);
                 wl.damage_buffer(0, 0, width as i32, height as i32);
                 wl.frame(&qh, FrameCallbackData(wl.clone()));

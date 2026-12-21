@@ -686,7 +686,7 @@ pub struct StateInput {
 pub enum RenderError {
     Panic(Panic),
     State(StateError),
-    /// The GPU could not draw the list (E0028).
+    /// The GPU could not draw the list (E0028), or cannot draw this frame (E0029).
     Renderer(kachel_render::RenderError),
 }
 
@@ -730,7 +730,9 @@ pub fn render<'a>(
     panics.splice(0..0, std::mem::take(&mut tree.panics));
     let mut fs = font_system();
     layout(&mut root, width as f32, height as f32, &mut fs, &mut Measure::default(), None);
-    let mut painter = Painter::new(&mut fs, width, height, scale, background).expect("a non-empty surface");
+    let Some(mut painter) = Painter::new(&mut fs, width, height, scale, background) else {
+        return Err(RenderError::Renderer(kachel_render::RenderError::EmptyFrame { width, height, scale }));
+    };
     paint(&root, &mut painter);
     let frame = kachel_render::render(&painter.finish(), &mut fs).map_err(RenderError::Renderer)?;
     let png = frame.encode_png().expect("a PNG of the surface");

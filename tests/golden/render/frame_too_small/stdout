@@ -1,0 +1,1 @@
+main.kl:1:1: error[E0029]: the surface is 10x10 at scale 0.01, which rounds to no pixels or to more than the address space

@@ -360,9 +360,14 @@ impl Gpu {
         self.queue.present(texture);
     }
 
-    /// Draws `list` into an offscreen texture and reads it back as premultiplied RGBA8.
-    pub fn render(&mut self, list: &DrawList, fs: &mut FontSystem) -> Frame {
+    /// Draws `list` into an offscreen texture and reads it back as premultiplied RGBA8. A frame with a side longer than the
+    /// device allows is E0029 (`FrameSize`), checked before any texture is made; so is text the atlas cannot hold.
+    pub fn render(&mut self, list: &DrawList, fs: &mut FontSystem) -> Result<Frame, crate::RenderError> {
         let (w, h) = (list.width, list.height);
+        let max = self.device.limits().max_texture_dimension_2d;
+        if w > max || h > max {
+            return Err(crate::RenderError::FrameSize { width: w, height: h, max });
+        }
         let target = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("target"),
             size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -374,7 +379,7 @@ impl Gpu {
             view_formats: &[],
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        self.render_into(list, fs, &view, FORMAT);
+        self.render_into(list, fs, &view, FORMAT)?;
 
         let row = (w * 4).div_ceil(256) * 256;
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -410,7 +415,7 @@ impl Gpu {
         }
         drop(data);
         readback.unmap();
-        Frame { width: w, height: h, pixels }
+        Ok(Frame { width: w, height: h, pixels })
     }
 
     /// Draws `list` into `view`, a texture of `format` (ADR 0063), and submits the work. The same drawing as `render`
@@ -421,7 +426,7 @@ impl Gpu {
         fs: &mut FontSystem,
         view: &wgpu::TextureView,
         format: wgpu::TextureFormat,
-    ) {
+    ) -> Result<(), crate::RenderError> {
         let (w, h) = (list.width, list.height);
         let steps = plan(list);
         self.viewport.update(&self.queue, Resolution { width: w, height: h });
@@ -472,7 +477,7 @@ impl Gpu {
                 .collect();
             target.text[run_index]
                 .prepare(&self.device, &self.queue, fs, &mut target.atlas, &self.viewport, areas, &mut self.swash)
-                .expect("the text of a frame fits the atlas");
+                .map_err(|e| crate::RenderError::Text(e.to_string()))?;
             run_index += 1;
         }
 
@@ -523,7 +528,7 @@ impl Gpu {
                     Step::Text(_) => {
                         target.text[run_index]
                             .render(&target.atlas, &self.viewport, &mut pass)
-                            .expect("the text of a frame renders");
+                            .map_err(|e| crate::RenderError::Text(e.to_string()))?;
                         run_index += 1;
                     }
                 }
@@ -531,6 +536,7 @@ impl Gpu {
         }
         self.queue.submit(Some(encoder.finish()));
         target.atlas.trim();
+        Ok(())
     }
 }
 
@@ -662,7 +668,7 @@ mod tests {
                 let mut painter = crate::paint::Painter::new(&mut fs, 160, 60, 1.0, background).expect("a surface");
                 painter.text("Kachel 12:34", 4.0, 4.0, size, 400, [255, 255, 255, 255]);
                 let list = painter.finish();
-                let gpu = Gpu::new().expect("lavapipe renders").render(&list, &mut fs);
+                let gpu = Gpu::new().expect("lavapipe renders").render(&list, &mut fs).expect("a frame renders");
                 (size, first_ink_row(&gpu, background))
             })
             .collect();
@@ -680,7 +686,7 @@ mod tests {
         painter.text("Kachel", 4.0, 4.0, 12.0, 400, [255, 255, 255, 255]);
         let list = painter.finish();
         let mut gpu = Gpu::new().expect("lavapipe renders");
-        let offscreen = gpu.render(&list, &mut fs);
+        let offscreen = gpu.render(&list, &mut fs).expect("a frame renders");
 
         let (w, h) = (list.width, list.height);
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -694,7 +700,7 @@ mod tests {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        gpu.render_into(&list, &mut fs, &view, wgpu::TextureFormat::Bgra8Unorm);
+        gpu.render_into(&list, &mut fs, &view, wgpu::TextureFormat::Bgra8Unorm).expect("a frame renders");
 
         let row = (w * 4).div_ceil(256) * 256;
         let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
