@@ -8,7 +8,8 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::style::{Computed, Easing, Transition, UTILITIES};
+use crate::style::{self, Computed, Easing, ModifierKind, State, Transition, UTILITIES};
+use crate::style::node_has_modifier;
 use crate::{Node, Owned};
 
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
@@ -479,39 +480,42 @@ impl Spring {
     }
 }
 
-/// The run of a field: a transition of a colour (`Transition`), a tween or a spring of a driver (ADR 0068).
+/// The run of a field: a transition of a colour (`Transition`), a tween or a spring of a driver (ADR 0068). `Enter` and
+/// `Exit` are the runs of the `starting` and `exiting` values of a node (#112): a transition of the node's own group.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Run {
     Transition(Tween),
     Tween(Tween),
     Spring(Spring),
+    Enter(Tween),
+    Exit(Tween),
 }
 
 impl Run {
     fn shown(&self, now: i64) -> Value {
         match self {
-            Run::Transition(t) | Run::Tween(t) => t.at(now),
+            Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.at(now),
             Run::Spring(s) => s.shown(now),
         }
     }
 
     fn done(&self, now: i64) -> bool {
         match self {
-            Run::Transition(t) | Run::Tween(t) => now >= t.end(),
+            Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => now >= t.end(),
             Run::Spring(s) => s.settled(now),
         }
     }
 
     fn start_value(&self) -> Value {
         match self {
-            Run::Transition(t) | Run::Tween(t) => t.from,
+            Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.from,
             Run::Spring(s) => s.from,
         }
     }
 
     fn target_value(&self) -> Value {
         match self {
-            Run::Transition(t) | Run::Tween(t) => t.to,
+            Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.to,
             Run::Spring(s) => s.to,
         }
     }
@@ -519,7 +523,7 @@ impl Run {
     /// The fraction of the run done at `now`, rounded to 3 decimals: of the duration (a spring's is capped at 1).
     fn progress(&self, now: i64) -> f64 {
         let fraction = match self {
-            Run::Transition(t) | Run::Tween(t) => t.fraction(now),
+            Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.fraction(now),
             Run::Spring(s) => (s.elapsed_ms(now) as f64 / s.duration_ms as f64).min(1.0),
         };
         (fraction * 1000.0).round() / 1000.0
@@ -530,6 +534,8 @@ impl Run {
             Run::Transition(_) => "transition",
             Run::Tween(_) => "tween",
             Run::Spring(_) => "spring",
+            Run::Enter(_) => "starting",
+            Run::Exit(_) => "exiting",
         }
     }
 
@@ -537,7 +543,7 @@ impl Run {
     fn driven_by(&self, drive: Option<Driver>) -> bool {
         matches!(
             (self, drive),
-            (Run::Transition(_), None)
+            (Run::Transition(_) | Run::Enter(_) | Run::Exit(_), None)
                 | (Run::Tween(_), Some(Driver::Tween { .. }))
                 | (Run::Spring(_), Some(Driver::Spring { .. }))
         )
@@ -583,7 +589,7 @@ impl Motion {
     pub fn step(&mut self, root: &mut Node, now_ms: i64) -> bool {
         let mut next = HashMap::new();
         let mut running = false;
-        visit(&self.nodes, root, None, now_ms, &mut next, &mut running);
+        visit(&self.nodes, root, None, style::Inherit::default(), now_ms, &mut next, &mut running);
         self.nodes = next;
         self.running = running;
         running
@@ -622,16 +628,26 @@ fn visit(
     prev: &HashMap<String, NodeProps>,
     node: &mut Node,
     parent_color: Option<[u8; 4]>,
+    parent_inherit: style::Inherit,
     now: i64,
     next: &mut HashMap<String, NodeProps>,
     running: &mut bool,
 ) {
     let ident = Rc::clone(&node.ident);
+    let first_sight = !prev.contains_key(&*ident);
     let previous: &[(Field, Prop)] = prev.get(&*ident).map_or(&[], Vec::as_slice);
     let drives = field_drivers(node);
+    // The values a node glides in from (#112): its style folded in the `starting` state, on its first frame only.
+    let from_values: Option<Computed> = if first_sight && node_has_modifier(node, Some(ModifierKind::Starting)) {
+        let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
+        crate::style::of_state(node, parent_inherit, state).map(|folded| folded.computed)
+    } else {
+        None
+    };
     let mut animations = Vec::new();
     let mut props: NodeProps = Vec::new();
     let mut child_color = parent_color;
+    let mut child_inherit = parent_inherit;
     if let Some(folded) = node.folded.as_mut() {
         let c: &mut Computed = &mut folded.computed;
         let t = c.transition;
@@ -651,7 +667,13 @@ fn visit(
             } else {
                 let before = previous.iter().find(|(f, _)| *f == field).map(|(_, p)| *p);
                 let drive = drives.iter().find(|(f, _)| *f == field).map(|(_, d)| *d);
-                animate(before, fresh, t, drive, now, field, &mut animations)
+                let entering = from_values.as_ref().and_then(|values| field.get(values)).filter(|from| *from != fresh);
+                match (before, entering) {
+                    (None, Some(from)) if t.groups & group_of(field) != 0 && t.duration_ms > 0 => {
+                        enter(from, fresh, t, now, field, &mut animations)
+                    }
+                    _ => animate(before, fresh, t, drive, now, field, &mut animations),
+                }
             };
             if prop.run.is_some() || inherited {
                 field.set(c, prop.shown(now));
@@ -662,12 +684,28 @@ fn visit(
             *running = true;
         }
         child_color = Some(c.color);
+        child_inherit = folded.inherit;
     }
     node.animations = animations;
     for child in node.children.iter_mut() {
-        visit(prev, child, child_color, now, next, running);
+        visit(prev, child, child_color, child_inherit, now, next, running);
     }
     next.insert(ident.to_string(), props);
+}
+
+/// The run that a node glides in with (#112): the field goes from `from` (its `starting` value, held through the delay) to
+/// `to` on the transition of the node. It is listed with kind `starting`.
+fn enter(from: Value, to: Value, t: Transition, now: i64, field: Field, out: &mut Vec<Animation>) -> Prop {
+    let run = Run::Enter(Tween { from, to, start_ms: now + t.delay_ms, duration_ms: t.duration_ms, easing: t.easing });
+    out.push(Animation {
+        field,
+        property: field.name(),
+        from: run.start_value(),
+        to: run.target_value(),
+        progress: run.progress(now),
+        kind: run.kind(),
+    });
+    Prop { target: to, run: Some(run) }
 }
 
 /// The state of one field after `now` (ADR 0067, ADR 0068). A first sight takes the target. A changed target starts a run
