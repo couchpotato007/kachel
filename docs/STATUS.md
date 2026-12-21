@@ -173,8 +173,10 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
 - #113 (M5-06) done, ADR 0070 (proposed): Tailwind v4 shadows (erf blur on the GPU), linear gradients in OKLab,
   `transition_shadow`.
 - #114 (M5-07) done: `self_*`, `flex_wrap` (ADR 0033 amendment).
+- #115 (M5-08) done, ADR 0071 (proposed): `on_key` with focus by click and bubbling; inspector `key`, E0033.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
-  one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow.
+  one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
+  Escape hides the date (needs keyboard focus: #116/#120).
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
