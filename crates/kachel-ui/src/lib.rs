@@ -686,7 +686,7 @@ pub struct StateInput {
 pub enum RenderError {
     Panic(Panic),
     State(StateError),
-    /// The renderer that `KACHEL_RENDERER` selects could not draw (E0024, E0028).
+    /// The GPU could not draw the list (E0028).
     Renderer(kachel_render::RenderError),
 }
 

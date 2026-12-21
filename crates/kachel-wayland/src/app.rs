@@ -11,8 +11,6 @@ use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, Poin
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
 use smithay_client_toolkit::shell::WaylandSurface;
-use smithay_client_toolkit::shm::slot::SlotPool;
-use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 use std::collections::BTreeMap;
 use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_surface};
@@ -33,8 +31,6 @@ pub(crate) struct Bar {
     /// The GPU surface, if the bar is drawn by the GPU. It is the first field: it is dropped before the layer surface.
     pub(crate) gpu: Option<GpuSurface>,
     pub(crate) id: SurfaceId,
-    /// The name of the output, as niri names it (the xdg-output name).
-    pub(crate) output: String,
     pub(crate) layer: LayerSurface,
     /// The logical size: the size the bar was asked for, until the compositor configures it.
     pub(crate) size: (f32, f32),
@@ -53,8 +49,6 @@ pub(crate) struct App {
     pub(crate) seat_state: SeatState,
     pub(crate) compositor: CompositorState,
     pub(crate) layer_shell: LayerShell,
-    pub(crate) shm: Shm,
-    pub(crate) pool: SlotPool,
     pub(crate) pointer: Option<wl_pointer::WlPointer>,
     pub(crate) bars: Vec<Bar>,
     /// What the handlers saw since the last `take_events`, in order.
@@ -283,12 +277,6 @@ impl PointerHandler for App {
                 });
             }
         }
-    }
-}
-
-impl ShmHandler for App {
-    fn shm_state(&mut self) -> &mut Shm {
-        &mut self.shm
     }
 }
 

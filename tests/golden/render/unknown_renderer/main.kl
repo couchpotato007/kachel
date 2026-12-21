@@ -1,3 +1,0 @@
-component Hello()
-  Text { text = "hi" }
-end

@@ -271,6 +271,7 @@ fn on_path(name: &str) -> bool {
 /// `kachel inspect --socket SOCKET METHOD ... --json`, parsed; None while the socket does not answer.
 fn try_inspect(socket: &Path, args: &[&str]) -> Option<Json> {
     let out = Command::new(KACHEL)
+        .env("VK_ICD_FILENAMES", lavapipe_icd())
         .args(["inspect", "--socket"])
         .arg(socket)
         .args(args)
@@ -346,9 +347,6 @@ fn pixel(data: &[u8], width: usize, x: usize, y: usize) -> [u8; 3] {
     [data[i], data[i + 1], data[i + 2]]
 }
 
-/// The renderers of the test: the CPU path, and the GPU path presenting on the Wayland surface (ADR 0063).
-const RENDERERS: [&str; 2] = ["cpu", "gpu"];
-
 #[test]
 fn bars_show_on_each_output_take_clicks_and_close_with_their_output() {
     for tool in ["sway", "grim", "timeout"] {
@@ -357,17 +355,20 @@ fn bars_show_on_each_output_take_clicks_and_close_with_their_output() {
             return;
         }
     }
-    for renderer in RENDERERS {
-        for backend in BACKENDS {
-            bars_on_each_output(backend, renderer);
-        }
+    for backend in BACKENDS {
+        bars_on_each_output(backend);
     }
 }
 
-/// The scenario of the test on `backend` and `renderer` (ADR 0049): its own sway, and its own shell on that sway's display.
-/// The GPU runs on lavapipe (`KACHEL_LAVAPIPE_ICD`, the devshell); without it the GPU scenario cannot run.
-fn bars_on_each_output(backend: &str, renderer: &str) {
-    let base = std::env::temp_dir().join(format!("kachel-sway-{}-{backend}-{renderer}", std::process::id()));
+/// The lavapipe ICD file of the devshell, for the `kachel` processes of the scenario (ADR 0037).
+fn lavapipe_icd() -> String {
+    std::env::var("KACHEL_LAVAPIPE_ICD").expect("the devshell sets KACHEL_LAVAPIPE_ICD for the sway scenario")
+}
+
+/// The scenario of the test on `backend` (ADR 0049): its own sway, and its own shell on that sway's display. The bars are
+/// drawn on the GPU presenting on the Wayland surface (ADR 0063), on lavapipe (`KACHEL_LAVAPIPE_ICD`, the devshell).
+fn bars_on_each_output(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-{backend}", std::process::id()));
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wayland-sway");
     fs::create_dir_all(&out).expect("the output directory is created");
     let sway = Sway::start(&base.join("run"));
@@ -386,13 +387,7 @@ fn bars_on_each_output(backend: &str, renderer: &str) {
         .env("XDG_RUNTIME_DIR", &sway.dir)
         .env("WAYLAND_DISPLAY", &sway.display)
         .env_remove("NIRI_SOCKET")
-        .env_remove("KACHEL_RENDERER")
-        .env_remove("VK_ICD_FILENAMES");
-    if renderer == "gpu" {
-        let icd =
-            std::env::var("KACHEL_LAVAPIPE_ICD").expect("the devshell sets KACHEL_LAVAPIPE_ICD for the GPU scenario");
-        command.env("KACHEL_RENDERER", "gpu").env("VK_ICD_FILENAMES", icd);
-    }
+        .env("VK_ICD_FILENAMES", lavapipe_icd());
     let kachel = Process(
         command
             .stdout(Stdio::null())
@@ -416,9 +411,9 @@ fn bars_on_each_output(backend: &str, renderer: &str) {
     let (width, height, data) = read_ppm(&bytes);
     assert_eq!((width, height), (800, 600), "the output is 800 by 600");
     assert_eq!(pixel(data, width, 2, 300), DESKTOP, "the desktop shows below the bar");
-    let png = out.join(format!("bar-HEADLESS-1-{backend}-{renderer}.png"));
+    let png = out.join(format!("bar-HEADLESS-1-{backend}.png"));
     sway.grim("HEADLESS-1", "png", &png);
-    eprintln!("{backend} {renderer}: the bar is on the output; its screenshot is {}", png.display());
+    eprintln!("{backend}: the bar is on the output; its screenshot is {}", png.display());
 
     // An idle bar draws no frame (ADR 0063): its frame count does not move over a second without a change.
     let idle = bar_frames(&surfaces(&socket), "bar-HEADLESS-1");

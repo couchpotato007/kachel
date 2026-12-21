@@ -6,6 +6,7 @@
 //! (ADR 0057, 83-B findings): gcc keeps both recursive calls at `-O1`, as the Kachel program does, so its ratio is the
 //! goal's measure for fib. It asserts nothing about the times: the container has 2 cores and its timings are noisy. Both
 //! sides time the run inside the process: `run_ms` of Kachel, and the time each reference prints on stderr.
+mod common;
 
 use serde_json::Value;
 use std::fs;
@@ -78,6 +79,7 @@ fn min_and_median(times: &[f64]) -> (f64, f64) {
 fn kachel_checksum(name: &str) -> String {
     let program = repo_root().join("bench").join(name).join("main.kl");
     let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+        .env("VK_ICD_FILENAMES", common::lavapipe_icd())
         .arg("run")
         .arg("--backend=jit")
         .arg(&program)
@@ -94,6 +96,7 @@ fn kachel_benchmarks_against_their_c_references() {
     assert!(!names.is_empty(), "bench/ has benchmarks with a ref.c");
 
     let bench = Command::new(env!("CARGO_BIN_EXE_kachel"))
+        .env("VK_ICD_FILENAMES", common::lavapipe_icd())
         .args(["bench", "bench", "--backend", "both", "--json", "--runs", "5"])
         .current_dir(repo_root())
         .output()

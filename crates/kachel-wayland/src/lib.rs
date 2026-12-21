@@ -1,8 +1,7 @@
-//! The Wayland surface backend (SPEC 10.5, 10.6, ADR 0032): each bar is a layer-shell surface on its output. The CPU
-//! renderer draws it into a `wl_shm` buffer; with `KACHEL_RENDERER=gpu` the GPU draws it onto a `wgpu` surface on the same
-//! display (ADR 0063). Frames are paced by the frame callback; the connection is a source of the event loop, so an idle
-//! shell does not wake up. The client is wayland-client with sctk; the GPU path shares the connection's `wl_display`, so
-//! libwayland is needed (the devshell provides it, as Mesa's Wayland WSI does).
+//! The Wayland surface backend (SPEC 10.5, 10.6, ADR 0032): each bar is a layer-shell surface on its output. The GPU draws
+//! each bar onto a `wgpu` surface on the same display (ADR 0063). Frames are paced by the frame callback; the connection
+//! is a source of the event loop, so an idle shell does not wake up. The client is wayland-client with sctk; the GPU path
+//! shares the connection's `wl_display`, so libwayland is needed (the devshell provides it, as Mesa's Wayland WSI does).
 
 mod app;
 
@@ -17,9 +16,7 @@ use app::{App, Bar, GpuSurface};
 use calloop::generic::Generic;
 use calloop::{Interest, Mode, PostAction};
 use kachel_ir::{Anchor, Runtime};
-use kachel_render::{
-    cpu, renderer_from, rgba_to_argb8888_in_place, with_gpu, DrawList, FontSystem, Frame, Gpu, RenderError, Renderer,
-};
+use kachel_render::{with_gpu, DrawList, FontSystem, Gpu, RenderError};
 use kachel_ui::{BackendEvent, SurfaceBackend, SurfaceDesc, SurfaceId};
 use niri_ipc::Output;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData};
@@ -28,15 +25,10 @@ use smithay_client_toolkit::registry::RegistryState;
 use smithay_client_toolkit::seat::SeatState;
 use smithay_client_toolkit::shell::wlr_layer::{Anchor as EdgeAnchor, KeyboardInteractivity, Layer, LayerShell};
 use smithay_client_toolkit::shell::WaylandSurface;
-use smithay_client_toolkit::shm::slot::SlotPool;
-use smithay_client_toolkit::shm::Shm;
 use wayland_client::globals::registry_queue_init;
-use wayland_client::protocol::{wl_shm, wl_surface};
+use wayland_client::protocol::wl_surface;
 use wayland_client::{Connection, EventQueue, Proxy};
 use wgpu::CurrentSurfaceTexture;
-
-/// The size of the shared memory pool at the start; it grows with the buffers.
-const POOL_BYTES: usize = 1 << 20;
 
 /// The namespace of the layer surfaces: a compositor may use it for its rules.
 const NAMESPACE: &str = "kachel";
@@ -95,7 +87,7 @@ pub struct WaylandBackend {
 
 impl WaylandBackend {
     /// Connects to the display named by `$WAYLAND_DISPLAY` and binds the globals the backend needs: the compositor, the
-    /// layer shell, `wl_shm`, the seats and the outputs. The outputs are known when this returns. Errors are the text of
+    /// layer shell, the seats and the outputs. The outputs are known when this returns. Errors are the text of
     /// E0016.
     pub fn connect() -> Result<WaylandBackend, String> {
         let conn = Connection::connect_to_env().map_err(|e| format!("there is no Wayland display: {e}"))?;
@@ -105,16 +97,12 @@ impl WaylandBackend {
         let missing = |what: &str| format!("the Wayland display has no {what}");
         let compositor = CompositorState::bind(&globals, &qh).map_err(|_| missing("wl_compositor"))?;
         let layer_shell = LayerShell::bind(&globals, &qh).map_err(|_| missing("layer shell (zwlr_layer_shell_v1)"))?;
-        let shm = Shm::bind(&globals, &qh).map_err(|_| missing("wl_shm"))?;
-        let pool = SlotPool::new(POOL_BYTES, &shm).map_err(|e| format!("cannot create the shared memory pool: {e}"))?;
         let mut app = App {
             registry_state: RegistryState::new(&globals),
             output_state: OutputState::new(&globals, &qh),
             seat_state: SeatState::new(&globals, &qh),
             compositor,
             layer_shell,
-            shm,
-            pool,
             pointer: None,
             bars: Vec::new(),
             events: Vec::new(),
@@ -185,7 +173,6 @@ impl SurfaceBackend for WaylandBackend {
         client.app.bars.push(Bar {
             gpu: None,
             id,
-            output: desc.output.clone(),
             layer,
             size: (desc.width, desc.height),
             configured: false,
@@ -213,14 +200,7 @@ impl SurfaceBackend for WaylandBackend {
     }
 
     fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
-        match renderer_from(std::env::var_os("KACHEL_RENDERER").as_deref())? {
-            Renderer::Cpu => {
-                let frame = cpu::render(list, fonts);
-                self.present_frame(id, &frame);
-                Ok(true)
-            }
-            Renderer::Gpu => self.present_gpu(id, list, fonts),
-        }
+        self.present_gpu(id, list, fonts)
     }
 
     fn take_events(&mut self) -> Vec<BackendEvent> {
@@ -229,39 +209,6 @@ impl SurfaceBackend for WaylandBackend {
 }
 
 impl WaylandBackend {
-    /// Presents a rendered frame in a `wl_shm` buffer (the CPU renderer).
-    fn present_frame(&mut self, id: SurfaceId, frame: &Frame) {
-        let mut client = self.client.borrow_mut();
-        let qh = client.queue.handle();
-        let conn = client.conn.clone();
-        let app = &mut client.app;
-        let Some(bar) = app.bars.iter_mut().find(|bar| bar.id == id) else {
-            return;
-        };
-        let (width, height) = (frame.width as i32, frame.height as i32);
-        let stride = width * 4;
-        let (buffer, canvas) = match app.pool.create_buffer(width, height, stride, wl_shm::Format::Argb8888) {
-            Ok(buffer) => buffer,
-            Err(e) => {
-                eprintln!("error[E0016]: cannot create a buffer for the bar of {}: {e}", bar.output);
-                return;
-            }
-        };
-        let pixels = &frame.pixels[..];
-        canvas[..pixels.len()].copy_from_slice(pixels);
-        rgba_to_argb8888_in_place(&mut canvas[..pixels.len()]);
-        let wl: &wl_surface::WlSurface = bar.layer.wl_surface();
-        wl.damage_buffer(0, 0, width, height);
-        wl.frame(&qh, FrameCallbackData(wl.clone()));
-        if buffer.attach_to(wl).is_err() {
-            eprintln!("error[E0016]: cannot attach the buffer of the bar of {}", bar.output);
-            return;
-        }
-        bar.layer.commit();
-        bar.frame_pending = true;
-        let _ = conn.flush();
-    }
-
     /// Draws the list on the GPU onto the bar's surface (ADR 0063). The GPU and the surface are made on the first frame;
     /// the surface is configured for the pixel size of the list. The frame callback is requested before the present,
     /// which commits the surface. Ok(false) when the surface has no texture this time (the damage stays).

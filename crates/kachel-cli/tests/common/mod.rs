@@ -11,6 +11,14 @@ pub fn flag(backend: &str) -> String {
     format!("--backend={backend}")
 }
 
+/// The lavapipe ICD file of the devshell (`KACHEL_LAVAPIPE_ICD`): every `kachel` child of the suite draws on it, so that
+/// the GPU is the same on every machine (ADR 0037). It panics when the variable is missing: run the suite in the devshell.
+#[allow(dead_code)]
+pub fn lavapipe_icd() -> String {
+    std::env::var("KACHEL_LAVAPIPE_ICD")
+        .expect("KACHEL_LAVAPIPE_ICD is not set: run the suite with `nix develop -c cargo test`")
+}
+
 /// A `kachel` command that never reaches the developer's desktop: the niri socket and the Wayland display of the
 /// session running the tests are removed, as the golden harness does. Without this, a test run inside niri or another
 /// Wayland compositor talks to it, and a program waiting on its event stream never ends.
@@ -18,6 +26,7 @@ pub fn flag(backend: &str) -> String {
 pub fn kachel() -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_kachel"));
     command.env_remove("NIRI_SOCKET").env_remove("WAYLAND_DISPLAY");
+    command.env("VK_ICD_FILENAMES", lavapipe_icd());
     command
 }
 

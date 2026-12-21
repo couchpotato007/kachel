@@ -1,2 +1,1 @@
-KACHEL_RENDERER=gpu
 VK_ICD_FILENAMES=/nonexistent.json

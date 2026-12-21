@@ -75,7 +75,7 @@ pub trait SurfaceBackend {
     /// keeps its damage until it is (a Wayland surface is ready once it is configured and its last frame was shown).
     fn ready(&self, id: SurfaceId) -> Option<(f32, f32)>;
     /// Presents what the surface paints: its draw list, at the surface's size in pixels (its logical size times the
-    /// scale). A backend draws it with the renderer `KACHEL_RENDERER` names, or counts it (`Headless`). Ok(false) when
+    /// scale). A backend draws it on the GPU, or counts it (`Headless`). Ok(false) when
     /// the surface could not take the frame now (the damage stays, the frame is not counted); an error is the first one
     /// of the shell, and the surface then gets no frame.
     fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError>;
@@ -197,7 +197,7 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     carried: Vec<CarriedSurface>,
     /// Called once, when `run` has started `main` (ADR 0058, point 1). Set by `after_main_starts`.
     after_main: Option<Box<dyn FnOnce()>>,
-    /// The first render that the renderer of `KACHEL_RENDERER` could not draw (E0024, E0028). Its surfaces get no frame.
+    /// The first render that the GPU could not draw (E0028). Its surfaces get no frame.
     render_error: Option<kachel_render::RenderError>,
 }
 

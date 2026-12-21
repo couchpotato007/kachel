@@ -3,8 +3,9 @@
 # usage: scripts/idle-memory.sh KACHEL_BINARY [RUNS] [wayland]
 #   Without `wayland`: the bar runs headless with a fake niri (tests/golden/inspect/sample_bar), VmRSS after 5 s per
 #   backend, RUNS runs (default 5) and their mean. Each bar is killed after its measurement.
-#   With `wayland`: one bar on the current $WAYLAND_DISPLAY and $NIRI_SOCKET (no fake, no --headless), backend jit, with
-#   KACHEL_RENDERER from the environment: per run, VmRSS after 5 s and the CPU % over seconds 5-15 (from /proc/PID/stat).
+#   Headless runs set VK_ICD_FILENAMES to $KACHEL_LAVAPIPE_ICD when it is set (lavapipe, ADR 0037).
+#   With `wayland`: one bar on the current $WAYLAND_DISPLAY and $NIRI_SOCKET (no fake, no --headless), backend jit, on the
+#   real GPU (VK_ICD_FILENAMES is unset): per run, VmRSS after 5 s and the CPU % over seconds 5-15 (from /proc/PID/stat).
 set -euo pipefail
 bin=$1
 runs=${2:-5}
@@ -12,6 +13,7 @@ mode=${3:-headless}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
 if [ "$mode" = wayland ]; then
+  unset VK_ICD_FILENAMES
   ticks=$(getconf CLK_TCK)
   for run in $(seq 1 "$runs"); do
     "$bin" run --no-reload --backend=jit "$repo/examples/bar" >/dev/null 2>&1 &
@@ -24,13 +26,16 @@ if [ "$mode" = wayland ]; then
     kill "$pid"
     wait "$pid" 2>/dev/null || true
     cpu=$(awk -v d="$((after - before))" -v t="$ticks" 'BEGIN { printf "%.2f", d / t / 10 * 100 }')
-    echo "wayland renderer=${KACHEL_RENDERER:-cpu} run$run vmrss_kB=$rss cpu_percent=$cpu"
+    echo "wayland run$run vmrss_kB=$rss cpu_percent=$cpu"
   done
   exit 0
 fi
 
 cd "$repo/tests/golden/inspect/sample_bar"
 unset NIRI_SOCKET WAYLAND_DISPLAY
+if [ -n "${KACHEL_LAVAPIPE_ICD:-}" ]; then
+  export VK_ICD_FILENAMES=$KACHEL_LAVAPIPE_ICD
+fi
 for backend in interp jit; do
   total=0
   for run in $(seq 1 "$runs"); do

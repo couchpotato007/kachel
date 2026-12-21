@@ -1,5 +1,6 @@
 //! `KACHEL_LEAK_CHECK=1` (ADR 0054, point 6): a run that ends with a heap object alive exits with the internal error 70.
 //! These programs run on both backends with the check on; each must finish with no object left.
+mod common;
 
 use std::fs;
 use std::process::Command;
@@ -14,6 +15,7 @@ fn a_program_with_strings_and_arrays_leaves_no_object_alive_on_either_backend() 
 
     for backend in ["--backend=interp", "--backend=jit"] {
         let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+            .env("VK_ICD_FILENAMES", common::lavapipe_icd())
             .args(["run", backend, "main.kl"])
             .env("KACHEL_LEAK_CHECK", "1")
             .env_remove("NIRI_SOCKET")

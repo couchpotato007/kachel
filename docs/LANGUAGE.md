@@ -791,7 +791,7 @@ A component that panics while built shows an `Error` node (ADR 0023).
 `kachel render PATH --component NAME [--props JSON] --size WxH --out FILE.png [--scale N] [--background COLOR]` draws one
 component of the root package to a PNG and writes the scene next to it as `FILE.json`. `--props` is JSON in the
 std/json mapping; omitted props take their defaults.
-`KACHEL_RENDERER=gpu` draws on the GPU through wgpu (headless on lavapipe, ADR 0060); the default is `cpu` until M4-12.
+Rendering uses wgpu (ADR 0037, ADR 0060). Headless it needs a Vulkan device: lavapipe through `VK_ICD_FILENAMES`, as the devshell sets it; without one the command stops with E0028.
 
 ## Styles (`kachel/style`)
 
@@ -957,7 +957,7 @@ Reference: `kachel doc kachel/niri`.
 - An open surface keeps the run alive; a finite run needs `--fake time=FILE` with `until`. Without a Wayland display
   `shell.bar` gives `E0016` and no bar, and the run exits with code 1.
 - `kachel run DIR` shows the bars on `$WAYLAND_DISPLAY` (layer-shell, ADR 0032); a click runs its `on_click`. With
-  `KACHEL_RENDERER=gpu` the bar is drawn on a GPU surface of the same display (ADR 0063).
+  the bar is drawn on a GPU surface of the same display (ADR 0063).
   `kachel run --headless [--snapshot DIR]` renders offscreen: without niri there is one output, `HEADLESS-1`, 1920 by
   1080, and `--snapshot DIR` writes `bar-OUTPUT.png` and `.json` at the end.
 - A surface is rendered only when a binding in its tree changed or it opens: an idle shell renders nothing.

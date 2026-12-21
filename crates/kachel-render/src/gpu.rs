@@ -222,7 +222,7 @@ impl Target {
             multiview_mask: None,
             cache: None,
         });
-        // The targets hold sRGB values (tiny-skia blends in sRGB), so glyphs must not be linearized.
+        // The targets hold sRGB values (the colours are not linearized), so glyphs must not be linearized.
         let atlas = TextAtlas::with_color_mode(device, queue, cache, format, ColorMode::Web);
         Target { pipeline, atlas, text: Vec::new() }
     }
@@ -645,36 +645,35 @@ mod tests {
         })
     }
 
-    /// Text on the GPU sits on the rows where the CPU path puts it: glyphon rounds the line position, cosmic-text
-    /// truncates it (see `baseline_shift`). Needs lavapipe; without `KACHEL_LAVAPIPE_ICD` the test has nothing to compare.
+    /// The sizes of the text-row test, and the first row with ink that the text starts on at each size (lavapipe, M4-12).
+    /// Glyphon rounds the line position: a change here is a change of the text layout.
+    const TEXT_ROWS: [(f32, Option<u32>); 6] =
+        [(9.0, Some(5)), (12.0, Some(5)), (14.0, Some(6)), (18.0, Some(7)), (24.0, Some(8)), (30.0, Some(10))];
+
+    /// Text on the GPU starts on its fixed row for each size (see `TEXT_ROWS`).
     #[test]
-    fn text_on_the_gpu_starts_on_the_row_of_the_cpu_text() {
-        let Ok(icd) = std::env::var("KACHEL_LAVAPIPE_ICD") else {
-            return;
-        };
-        std::env::set_var("VK_ICD_FILENAMES", icd);
+    fn text_on_the_gpu_starts_on_its_row() {
+        crate::use_lavapipe();
         let background = [15, 23, 42, 255];
         let mut fs = crate::font_system();
-        for size in [9.0, 12.0, 14.0, 18.0, 24.0, 30.0] {
-            let mut painter = crate::paint::Painter::new(&mut fs, 160, 60, 1.0, background).expect("a surface");
-            painter.text("Kachel 12:34", 4.0, 4.0, size, 400, [255, 255, 255, 255]);
-            let list = painter.finish();
-            let cpu = crate::cpu::render(&list, &mut fs);
-            let gpu = Gpu::new().expect("lavapipe renders").render(&list, &mut fs);
-            let rows = (first_ink_row(&cpu, background), first_ink_row(&gpu, background));
-            assert!(rows.0.is_some(), "the CPU text at size {size} has ink");
-            assert_eq!(rows.0, rows.1, "the first ink row at size {size}");
-        }
+        let rows: Vec<(f32, Option<u32>)> = TEXT_ROWS
+            .iter()
+            .map(|&(size, _)| {
+                let mut painter = crate::paint::Painter::new(&mut fs, 160, 60, 1.0, background).expect("a surface");
+                painter.text("Kachel 12:34", 4.0, 4.0, size, 400, [255, 255, 255, 255]);
+                let list = painter.finish();
+                let gpu = Gpu::new().expect("lavapipe renders").render(&list, &mut fs);
+                (size, first_ink_row(&gpu, background))
+            })
+            .collect();
+        assert_eq!(rows, TEXT_ROWS.to_vec(), "the first ink row of the text at each size");
     }
 
     /// A list drawn into a `Bgra8Unorm` texture (the format of a Wayland surface) reads back as the pixels of `render`,
-    /// with red and blue swapped (ADR 0063): the surface shows what the offscreen path shows. Needs lavapipe.
+    /// with red and blue swapped (ADR 0063): the surface shows what the offscreen path shows.
     #[test]
     fn a_bgra_target_shows_the_pixels_of_render() {
-        let Ok(icd) = std::env::var("KACHEL_LAVAPIPE_ICD") else {
-            return;
-        };
-        std::env::set_var("VK_ICD_FILENAMES", icd);
+        crate::use_lavapipe();
         let mut fs = crate::font_system();
         let mut painter = crate::paint::Painter::new(&mut fs, 40, 20, 1.0, [15, 23, 42, 255]).expect("a surface");
         painter.rect(2.0, 2.0, 20.0, 10.0, 3.0, [200, 30, 60, 255]);

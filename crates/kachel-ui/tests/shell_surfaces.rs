@@ -64,8 +64,20 @@ fn run_headless(name: &str, fake: &str) -> Vec<(String, u64, u32, u32)> {
     run_headless_until(name, fake, 1_000)
 }
 
+/// Points wgpu at lavapipe for the frames of these tests (ADR 0037): once per test process, from `KACHEL_LAVAPIPE_ICD`
+/// (set by the devshell). It panics when the variable is missing.
+fn use_lavapipe() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let icd = std::env::var("KACHEL_LAVAPIPE_ICD")
+            .expect("KACHEL_LAVAPIPE_ICD is not set: run the tests with `nix develop -c cargo test`");
+        std::env::set_var("VK_ICD_FILENAMES", icd);
+    });
+}
+
 /// `run_headless` with the fake clock running until `until` milliseconds.
 fn run_headless_until(name: &str, fake: &str, until: i64) -> Vec<(String, u64, u32, u32)> {
+    use_lavapipe();
     let dir = std::env::temp_dir().join(format!("kachel-shell-surfaces-{}-{name}", std::process::id()));
     fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join("main.kl");

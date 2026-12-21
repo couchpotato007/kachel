@@ -157,6 +157,7 @@ fn kachel(dir: &Path, args: &[&str], socket: Option<&str>) -> Run {
     let stdout = dir.join("stdout.txt");
     let stderr = dir.join("stderr.txt");
     let mut command = Command::new(env!("CARGO_BIN_EXE_kachel"));
+    command.env("VK_ICD_FILENAMES", common::lavapipe_icd());
     command
         .args(args)
         .current_dir(dir)
