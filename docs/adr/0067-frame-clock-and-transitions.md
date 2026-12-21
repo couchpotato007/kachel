@@ -10,11 +10,12 @@ runs (`kachel render`, the inspector, the golden tests) must be deterministic, s
 clock of the run (ADR 0031).
 
 ## Decision
-1. **Transition utilities.** `s.transition(groups)` is a bit set of groups; bit 1 is the colours (`s.transition_colors`).
-   Bits 2 (opacity), 4 (shadow), 8 (transform) and 16 (layout) are reserved. `s.duration(d)` and `s.duration_75` to
-   `s.duration_1000` give the duration in ms (a negative one is 0ms). `s.ease(n)` and `s.ease_linear`, `s.ease_in`,
-   `s.ease_out`, `s.ease_in_out` give the curve. Defaults: 150ms and the default curve, `cubic-bezier(0.4, 0, 0.2, 1)`
-   (Tailwind v4). A transition is not inherited.
+1. **Transition utilities.** The variant `Transition(int)` holds a bit set of groups; bit 1 is the colours
+   (`s.transition_colors`). Bits 2 (opacity), 4 (shadow), 8 (transform) and 16 (layout) are reserved. `s.duration(d)` and
+   `s.duration_75` to `s.duration_1000` give the duration in ms (a negative one is 0ms). `s.ease_linear`, `s.ease_in`,
+   `s.ease_out`, `s.ease_in_out` give the curve (variant `Ease(int)`). Groups and curves have only named constants, no
+   function taking the number, so no bit set or curve number reaches program code. Defaults: 150ms and the default
+   curve, `cubic-bezier(0.4, 0, 0.2, 1)` (Tailwind v4). A transition is not inherited.
 2. **Paint only.** `Computed::transition` is a paint field: `layout_eq` ignores it, so a transition reuses the layout
    (ADR 0064). Its scene entry is `"transition"` in `computed`, and it is written only when a group is set.
 3. **Colour space.** Colours are interpolated in OKLab (Björn Ottosson's matrices, sRGB transfer functions), premultiplied
