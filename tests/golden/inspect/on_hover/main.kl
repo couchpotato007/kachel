@@ -1,0 +1,27 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A Row holding two Boxes, each with its own on_hover. The log in the state of the bar records the calls in order: the Row
+-- and the Boxes are entered and left as the pointer moves.
+component Bar({output})
+  state log = ""
+  Row { style = [s.p(1)],
+    on_hover = fn(h)
+      if h then log = log .. "row:in " else log = log .. "row:out " end
+    end,
+    Box { width = 40px, height = 40px,
+      on_hover = fn(h)
+        if h then log = log .. "a:in " else log = log .. "a:out " end
+      end,
+    },
+    Box { width = 40px, height = 40px,
+      on_hover = fn(h)
+        if h then log = log .. "b:in " else log = log .. "b:out " end
+      end,
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
