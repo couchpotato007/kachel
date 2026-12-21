@@ -36,12 +36,14 @@ pub struct Scope {
     pub derived: Vec<(Rc<str>, Owned)>,
 }
 
-/// How the children of a flex container line up across its cross axis (`items`, the `style` utilities `items_*`).
+/// How the children of a flex container line up across its cross axis (`items`, the `style` utilities `items_*`), and how
+/// one child lines up on its own (`align_self`, the `self_*` utilities; `Stretch` is only written there).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
     Start,
     Center,
     End,
+    Stretch,
 }
 
 /// What a node of the instance tree is. The look of an element is its `style` (ADR 0033), not a field here.
@@ -356,9 +358,20 @@ fn leaf_style(c: &Computed, root: bool, surface: (f32, f32), content: (f32, f32)
         max_size,
         margin: margin_rect(c.margin),
         border: border_rect(c.border),
+        align_self: c.align_self.map(taffy_align),
         flex_grow: c.grow,
         flex_shrink: c.shrink,
         ..Default::default()
+    }
+}
+
+/// The taffy alignment of a cross-axis alignment: the `items` of a container and the `align_self` of a child (M5-07).
+fn taffy_align(align: Align) -> AlignItems {
+    match align {
+        Align::Start => AlignItems::START,
+        Align::Center => AlignItems::CENTER,
+        Align::End => AlignItems::END,
+        Align::Stretch => AlignItems::STRETCH,
     }
 }
 
@@ -419,26 +432,31 @@ fn add_children(
 /// The style of a flex container: its direction, the computed `gap` along the main axis, the computed padding and margin,
 /// `justify` along the main axis and `items` across it, its flex factors and its sizes.
 fn container(c: &Computed, direction: FlexDirection, root: bool, surface: (f32, f32)) -> Style {
-    let cross = match c.items {
-        Align::Start => AlignItems::START,
-        Align::Center => AlignItems::CENTER,
-        Align::End => AlignItems::END,
-    };
+    let cross = taffy_align(c.items);
     let main = match c.justify {
         style::Justify::Start => JustifyContent::START,
         style::Justify::Center => JustifyContent::CENTER,
         style::Justify::End => JustifyContent::END,
         style::Justify::Between => JustifyContent::SPACE_BETWEEN,
     };
-    let gap = match direction {
-        FlexDirection::Row => Size { width: length(c.gap), height: length(0.0) },
-        _ => Size { width: length(0.0), height: length(c.gap) },
+    // The gap along the main axis. With `flex_wrap` the gap between the lines (the cross axis) is the same; without it the
+    // cross gap stays 0, so a container that does not wrap lays out as before (M5-07).
+    let gap = match (direction, c.wrap) {
+        (FlexDirection::Row, false) => Size { width: length(c.gap), height: length(0.0) },
+        (FlexDirection::Row, true) => Size { width: length(c.gap), height: length(c.gap) },
+        (_, false) => Size { width: length(0.0), height: length(c.gap) },
+        (_, true) => Size { width: length(c.gap), height: length(c.gap) },
     };
+    let (flex_wrap, align_content) =
+        if c.wrap { (FlexWrap::Wrap, AlignContent::START) } else { (FlexWrap::NoWrap, AlignContent::NORMAL) };
     let pad = c.padding;
     let (min_size, max_size) = bounds(c);
     Style {
         flex_direction: direction,
+        flex_wrap,
+        align_content,
         align_items: cross,
+        align_self: c.align_self.map(taffy_align),
         justify_content: main,
         gap,
         padding: taffy::Rect {
@@ -737,6 +755,9 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
         }
         out.insert("gradient".into(), value);
     }
+    if let Some(align) = c.align_self {
+        out.insert("align_self".into(), json!(items_name(align)));
+    }
     out.insert("inherited".into(), json!(inherited));
     out.insert("grow".into(), json!(c.grow));
     out.insert("shrink".into(), json!(c.shrink));
@@ -744,6 +765,9 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
         out.insert("direction".into(), json!(direction));
         out.insert("justify".into(), json!(justify_name(c.justify)));
         out.insert("items".into(), json!(items_name(c.items)));
+        if c.wrap {
+            out.insert("wrap".into(), json!(true));
+        }
     }
     for (label, size) in [
         ("width", c.width),
@@ -779,6 +803,7 @@ fn items_name(items: Align) -> &'static str {
         Align::Start => "start",
         Align::Center => "center",
         Align::End => "end",
+        Align::Stretch => "stretch",
     }
 }
 
