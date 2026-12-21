@@ -34,8 +34,10 @@ end
 
 -- The panel under the clock, shown with the date (#120): a surface of its own at the top right of the output. Escape closes
 -- it through `close`, which is the clock's, so the date hides with it. It is `Exclusive` (#116): on niri, Escape reaches it
--- right after the clock click, with no click into the panel.
+-- right after the clock click, with no click into the panel. Its `year` button opens the year in a popup (#119): an outside
+-- click or Escape closes that popup, and a second Escape closes the panel.
 component DatePanel({close})
+  state year_open = false
   Panel { position = TopRight, margin = 8px, keyboard = Exclusive,
     on_key = fn(k)
       if k.name == "Escape" then
@@ -46,6 +48,15 @@ component DatePanel({close})
       end
     end,
     style = [s.bg(#2e3440), s.p(3), s.rounded_lg, s.shadow_lg, s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
+    Box {
+      Button { text = "year", on_click = fn() year_open = true end, style = [s.p(1), s.bg(#4c566a), s.fg(#ffffff)] },
+      if year_open then
+        Popup { placement = Below, offset = 4px,
+          on_dismiss = fn() year_open = false end,
+          Text { text = time.format(time.now(1s), "%Y"), style = [s.bg(#3b4252), s.p(2), s.rounded_md, s.text_xs] },
+        },
+      end,
+    },
     Text { text = "Escape closes this panel" },
   }
 end

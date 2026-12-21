@@ -498,7 +498,8 @@ and a golden test.
   default, `End`); `offset` is a length (default `0px`). A popup with `on_dismiss` grabs: an outside `click` or `pointer`
   `down` calls it and is consumed, and an unhandled `Escape` calls it. The scene of a popup surface carries `kind`
   `popup`, `parent`, `position` and `grab`; a bar carries `kind` `bar`. The replies of `click`, `pointer` and `key` carry
-  `dismissed` (names, in call order) only when a popup was dismissed. W0014 on Wayland until M5-12.
+  `dismissed` (names, in call order) only when a popup was dismissed. On Wayland a popup is an `xdg_popup` (M5-12, #119);
+  W0014 there only for a compositor without `xdg_wm_base`.
 - M5 (ADR 0073, #120): the element `Panel {position, margin, keyboard, exclusive_zone, width, height, style, on_hover, on_key}`:
   a surface of its own, open while it is rendered (`if open then Panel { ... } end`), on the output of the surface that holds
   it. `position` is the prelude enum `Position` (nine places, `TopCenter` default), `keyboard` the prelude enum `Keyboard`

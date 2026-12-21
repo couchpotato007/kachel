@@ -69,3 +69,17 @@ and a size, and the headless backend must give the same positions as the composi
 - Grabs without a compositor grab are a model: the goldens check the order and the consumption, and M5-12 has to match
   them on niri.
 - The deviations in 7 are kept small on purpose; each is a candidate for a later ticket, not for M5-11.
+
+## Amendment (2026-12-21, M5-12, #119, decided by Claude, for review)
+Status: proposed (decided by Claude, for review).
+- Point 7: a changed popup is moved in place on Wayland (`xdg_popup.reposition`, ADR 0032 amendment), and headless still closes
+  and opens it again. Point 11 is done: a popup is an `xdg_popup` on Wayland, and W0014 is only for a compositor without
+  `xdg_wm_base`.
+- Point 6: the inspector reports the position the compositor chose on Wayland (the configure's position), and the headless
+  positioner's otherwise. The origin of a popup follows it.
+- Point 5 is unchanged for the headless backend. On Wayland the same rules are the compositor's: the gap is grown into the anchor
+  rectangle (ADR 0032 amendment), which keeps it on both sides of a flip.
+- The change check of a popup leaves the anchor out: the requested x, y, placement, align, offset, grab and size decide. An anchor
+  that moves the popup changes x or y and is applied; an anchor that moves without changing the position (the slide clamps it)
+  changes nothing. This keeps the popups of the sample bar's golden unchanged; the anchor stays in the desc for the positioner.
+- Point 9: a backend key of a surface with an open grabbing popup goes to that popup (ADR 0032 amendment).

@@ -858,3 +858,161 @@ fn keys_on(backend: &str) {
     drop(sway);
     let _ = fs::remove_dir_all(&base);
 }
+
+/// A bar at the bottom of each output with a button that opens a popup (#119). The popup is 80 by 40 px, magenta, placed below
+/// the button: at the bottom edge of the output it flips above the bar. Its `on_dismiss` closes it and its `on_key` records
+/// the last key, which the bar's text shows. A second button opens a panel with an exclusive keyboard, whose button opens a
+/// popup with the same `on_key`: a popup of a layer surface gets no keyboard focus from sway, so its keys go through the panel.
+const POPUP_SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
+
+component Bar({output})
+  state open = false
+  state keys_open = false
+  state keys_menu = false
+  state last = \"none\"
+  Row { style = [s.gap_px(6px)],
+    Box {
+      Button { text = \"menu\", on_click = fn() open = true end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+      if open then
+        Popup { placement = Below, offset = 4px,
+          on_dismiss = fn()
+            open = false
+          end,
+          on_key = fn(k)
+            last = k.name
+            true
+          end,
+          style = [s.bg(#ff00ff), s.w_px(80px), s.h_px(40px)] },
+      end,
+    },
+    Button { text = \"keys\", on_click = fn() keys_open = not keys_open end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+    Text { text = last, style = [s.text_px(16px)] },
+    if keys_open then
+      Panel { position = TopRight, margin = 8px, keyboard = Exclusive,
+        Box {
+          Button { text = \"menu\", on_click = fn() keys_menu = true end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+          if keys_menu then
+            Popup { placement = Below, offset = 4px,
+              on_dismiss = fn()
+                keys_menu = false
+              end,
+              on_key = fn(k)
+                last = k.name
+                true
+              end,
+              style = [s.bg(#ff00ff), s.w_px(80px), s.h_px(40px)] },
+          end,
+        },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Bottom, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+#[test]
+fn a_popup_flips_takes_keys_and_is_dismissed_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        popup_on(backend);
+    }
+}
+
+/// The boolean state `key` of the bar of `POPUP_SHELL`; None while the inspector cannot answer.
+fn bar_flag(socket: &Path, key: &str) -> Option<bool> {
+    try_inspect(socket, &["state.get", "path=Bar"])?["state"][key].as_bool()
+}
+
+/// The popup of `POPUP_SHELL` on `backend` (#119): a click on its button opens it as a popup surface of the bar, flipped above
+/// the bar and drawn 4 px above it; an outside click on the desktop dismisses it (popup_done); a click on the bar outside the
+/// popup dismisses it too (ADR 0072 point 9); and the keys of a panel with an exclusive keyboard reach the popup in the panel.
+fn popup_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-o{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, POPUP_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let shot = base.join("popup.ppm");
+    // The bar is at the bottom of the 600 px output: its top is at 570.
+    const BAR_TOP: usize = 570;
+    wait_for("the bar to be on the screenshot", || {
+        sway.grim("HEADLESS-1", "ppm", &shot);
+        let bytes = fs::read(&shot).expect("the screenshot is read");
+        let (width, height, data) = read_ppm(&bytes);
+        height == 600 && pixel(data, width, 2, 599) == [0, 0, 0]
+    });
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    // `bar_button_centre` is relative to the bar, which is at the bottom here: its top is the output's y 570.
+    let (menu_x, menu_y) = bar_button_centre(&socket, 0);
+    let menu = (menu_x, menu_y + BAR_TOP as u32);
+
+    // The click on the button opens the popup, which is a popup surface of the bar, flipped above it.
+    assert!(surfaces(&socket).get("popup-1").is_none(), "there is no popup before the click");
+    click_at(&mut pointer, menu);
+    wait_for("the popup to map", || try_surfaces(&socket).is_some_and(|s| s.get("popup-1").is_some()));
+    let tree = surfaces(&socket);
+    assert_eq!(tree["popup-1"]["kind"], "popup", "the popup is a popup surface");
+    assert_eq!(tree["popup-1"]["parent"], "bar-HEADLESS-1", "the parent of the popup is the bar");
+    // The button is at y 2 of the bar (scene), so the flipped popup sits 4 px above its top: y = 2 - (4 + 40) = -42.
+    assert_eq!(
+        tree["popup-1"]["position"]["y"].as_f64(),
+        Some(-42.0),
+        "Below at the bottom edge flips above: y = 2 - (4 + 40)"
+    );
+    let mut boxed = None;
+    wait_for("the popup to be drawn", || {
+        boxed = magenta_box(&sway, &shot);
+        boxed.is_some()
+    });
+    let (x0, y0, x1, y1) = boxed.expect("the popup is drawn");
+    eprintln!("{backend}: the popup is drawn at x {x0}..={x1}, y {y0}..={y1}");
+    assert_eq!((x1 - x0 + 1, y1 - y0 + 1), (80, 40), "the popup is 80 by 40 px");
+    assert_eq!(y1 + 1 + 4, BAR_TOP + 2, "the popup's bottom is 4 px above the button's top (the bar's y 2)");
+
+    // An outside click on the desktop (no surface there) dismisses the popup: sway sends popup_done.
+    click_at(&mut pointer, (400, 300));
+    wait_for("the popup to close on an outside click", || bar_flag(&socket, "open") == Some(false));
+    wait_for("the popup to be gone", || try_surfaces(&socket).is_some_and(|s| s.get("popup-1").is_none()));
+
+    // Opened again, a click on the bar's own text (outside the popup) dismisses it.
+    click_at(&mut pointer, menu);
+    wait_for("the popup to map again", || try_surfaces(&socket).is_some_and(|s| s.get("popup-2").is_some()));
+    let text = find_node(&surfaces(&socket)["bar-HEADLESS-1"]["root"], "Text").expect("the bar has its text").clone();
+    let at = (
+        text["bounds"]["x"].as_f64().expect("x") + text["bounds"]["w"].as_f64().expect("w") / 2.0,
+        text["bounds"]["y"].as_f64().expect("y") + text["bounds"]["h"].as_f64().expect("h") / 2.0,
+    );
+    click_at(&mut pointer, (at.0 as u32, at.1 as u32 + BAR_TOP as u32));
+    wait_for("the popup to close on a click on the bar", || bar_flag(&socket, "open") == Some(false));
+    wait_for("the second popup to be gone", || try_surfaces(&socket).is_some_and(|s| s.get("popup-2").is_none()));
+
+    // The keys: the keyboard is on the exclusive panel, and the popup in it takes them through its panel (#119).
+    let (keys_x, keys_y) = bar_button_centre(&socket, 1);
+    click_at(&mut pointer, (keys_x, keys_y + BAR_TOP as u32));
+    wait_for("the panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_some()));
+    let panel = surfaces(&socket)["panel-1"].clone();
+    let button = find_node(&panel["root"], "Button").expect("the panel has its button").clone();
+    let px = panel["position"]["x"].as_f64().expect("x")
+        + button["bounds"]["x"].as_f64().expect("x")
+        + button["bounds"]["w"].as_f64().expect("w") / 2.0;
+    let py = panel["position"]["y"].as_f64().expect("y")
+        + button["bounds"]["y"].as_f64().expect("y")
+        + button["bounds"]["h"].as_f64().expect("h") / 2.0;
+    click_at(&mut pointer, (px as u32, py as u32));
+    wait_for("the popup in the panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("popup-3").is_some()));
+    type_keys(&sway, &["-k", "Down"]);
+    wait_for("the popup in the panel to get Down", || bar_state(&socket, "last").as_deref() == Some("Down"));
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}

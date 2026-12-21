@@ -12,11 +12,14 @@ use kachel_ir::{Anchor, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, Surf
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, RenderError};
 use serde_json::{json, Value as Json};
 
-use crate::inspect::{mark, Inspector, KeyPress, Pointer};
+use crate::inspect::{grabs, mark, Inspector, KeyPress, Pointer};
 use crate::motion::{Motion, FRAME_MS};
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
-use crate::{layout, opt_length, paint, popup_size, scene, Bounds, Keyboard, Kind, LayoutPass, Node, Position, Tree};
+use crate::{
+    layout, opt_length, paint, popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass, Node, Placement, Position,
+    Tree,
+};
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
 const BACKGROUND: [u8; 4] = [0, 0, 0, 0xff];
@@ -48,6 +51,11 @@ pub struct PopupDesc {
     pub y: f32,
     /// Whether the popup grabs the pointer and the keyboard: it has an `on_dismiss` (#118). Wayland uses it in M5-12.
     pub grab: bool,
+    /// The rectangle of the anchor, in the parent's coordinates: the input of the positioner (#119, ADR 0072 point 3).
+    pub anchor: Bounds,
+    pub placement: Placement,
+    pub align: Align,
+    pub offset: f32,
 }
 
 /// Where a panel surface sits and how it is shown (#120): its place on the output, its margin, its keyboard mode and the
@@ -93,9 +101,13 @@ impl SurfaceKind {
 
 /// How a popup or a panel node is shown, as the sync decides it (#118, #120).
 enum Shown {
-    /// A popup, which grabs when it has an `on_dismiss`.
+    /// A popup, which grabs when it has an `on_dismiss`, and the inputs of its positioner (#119).
     Popup {
         grab: bool,
+        anchor: Bounds,
+        placement: Placement,
+        align: Align,
+        offset: f32,
     },
     Panel(PanelDesc),
 }
@@ -124,7 +136,16 @@ impl Shown {
     /// The popup description of the surface, in its parent's coordinates at `position`; None for a panel.
     fn popup(&self, parent: SurfaceId, (x, y): (f32, f32)) -> Option<PopupDesc> {
         match self {
-            Shown::Popup { grab } => Some(PopupDesc { parent, x, y, grab: *grab }),
+            Shown::Popup { grab, anchor, placement, align, offset } => Some(PopupDesc {
+                parent,
+                x,
+                y,
+                grab: *grab,
+                anchor: *anchor,
+                placement: *placement,
+                align: *align,
+                offset: *offset,
+            }),
             Shown::Panel(_) => None,
         }
     }
@@ -174,6 +195,12 @@ pub enum BackendEvent {
     /// `Down`, `a`), `text` what the key produces (empty if none), and the modifiers. The shell delivers it as a `key`
     /// request does. Releases and repeats are not reported.
     Key { surface: SurfaceId, name: String, text: String, ctrl: bool, alt: bool, shift: bool, super_: bool },
+    /// The compositor placed the popup `surface` at (x, y), in its parent's coordinates (#119, ADR 0072 point 6). The shell
+    /// reports that position from now on; the popup is not opened again.
+    PopupPlaced { surface: SurfaceId, x: f32, y: f32 },
+    /// The compositor dismissed the popup `surface`: an outside click on another client's surface, or a press the compositor
+    /// took for its grab (#119). The shell runs the dismissal of the popup as a press outside does (ADR 0072 point 9).
+    PopupDone(SurfaceId),
 }
 
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
@@ -191,7 +218,8 @@ pub trait SurfaceBackend {
     }
     /// Closes a surface: it is not presented again.
     fn close(&mut self, id: SurfaceId);
-    /// Moves an open surface to `desc` in place, if the backend can (ADR 0073): a panel's place, size or margin on Wayland.
+    /// Moves an open surface to `desc` in place, if the backend can (ADR 0073): a panel's place, size or margin on Wayland, a
+    /// popup's anchor and placement (#119).
     /// False when it cannot; the shell then closes the surface and opens it again. The surface is drawn again after it.
     fn resize(&mut self, _id: SurfaceId, _desc: &SurfaceDesc) -> bool {
         false
@@ -355,6 +383,9 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     panels_opened: u64,
     /// The popups a backend refused, by parent and ident: they are not tried again while their node is there (#118).
     skipped_popups: Vec<(SurfaceId, Rc<str>)>,
+    /// The popups the compositor dismissed (`BackendEvent::PopupDone`) whose node is still requested: the next sync closes
+    /// and opens them again (#119).
+    compositor_dismissed: Vec<SurfaceId>,
 }
 
 /// A function that is given the panics of the inspector's requests.
@@ -384,6 +415,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             popups_opened: 0,
             panels_opened: 0,
             skipped_popups: Vec::new(),
+            compositor_dismissed: Vec::new(),
         }
     }
 
@@ -535,12 +567,29 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 BackendEvent::Frame(surface) => self.frame_callback(surface),
                 BackendEvent::Key { surface, name, text, ctrl, alt, shift, super_ } => {
                     let press = KeyPress { name, text, ctrl, alt, shift, logo: super_ };
-                    self.key_event(surface, &press);
+                    let target = self.key_target(surface);
+                    self.key_event(target, &press);
                 }
+                BackendEvent::PopupPlaced { surface, x, y } => self.popup_placed(surface, (x, y)),
+                BackendEvent::PopupDone(surface) => self.popup_done(surface),
             }
         }
         self.tree.settle();
         self.frame();
+    }
+
+    /// The surface a key of the keyboard focus of `surface` goes to (#119): the most recently opened grabbing popup of it, its
+    /// descendants included, which holds the keys while it grabs; `surface` itself when it has none. Sway gives a popup of a
+    /// layer surface no keyboard focus, so the keys go through the parent. Only the backend's keys are routed: the inspector's
+    /// `key` names its surface.
+    fn key_target(&self, surface: SurfaceId) -> SurfaceId {
+        self.open
+            .iter()
+            .enumerate()
+            .filter(|(_, open)| open.id != surface && grabs(open) && self.ancestry(open.id).contains(&surface))
+            .map(|(at, open)| (at, open.id))
+            .max_by_key(|(at, _)| *at)
+            .map_or(surface, |(_, id)| id)
     }
 
     /// A frame callback of `surface` arrived (ADR 0032): its running transition is drawn again. A surface without a running
@@ -701,7 +750,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let (position, shown) = match request.node.kind {
                 Kind::Popup { placement, align, offset } => {
                     let at = positioner::place(request.anchor, (width, height), placement, align, offset, popup_area);
-                    (at, Shown::Popup { grab: dismiss_handler(&request.node).is_some() })
+                    let grab = dismiss_handler(&request.node).is_some();
+                    let shown = Shown::Popup { grab, anchor: request.anchor, placement, align, offset };
+                    (at, shown)
                 }
                 Kind::Panel { position, margin, keyboard, exclusive_zone } => {
                     let at = positioner::place_panel(position, margin, (width, height), panel_area);
@@ -721,18 +772,35 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let index = match existing {
                 Some(at) => {
                     let open = &self.open[at];
-                    let unchanged = open.kind.position() == Some(position)
+                    // A popup's position is the compositor's on Wayland (`PopupPlaced`), so the requested desc is compared,
+                    // not the reported position (#119). The anchor is left out: a move of it changes x and y if it moves the
+                    // popup, and changes nothing otherwise. A panel's position is the one it was opened at.
+                    let placed = match shown {
+                        Shown::Popup { .. } => true,
+                        Shown::Panel(_) => open.kind.position() == Some(position),
+                    };
+                    let marked = self.compositor_dismissed.contains(&open.id);
+                    let unchanged = !marked
+                        && placed
                         && open.desc.width == width
                         && open.desc.height == height
-                        && open.desc.popup == shown.popup(parent, position)
+                        && open.desc.popup.as_ref().map(popup_key)
+                            == shown.popup(parent, position).as_ref().map(popup_key)
                         && open.desc.panel == shown.panel();
                     if unchanged {
                         Some(at)
                     } else {
                         let id = open.id;
-                        let panel = matches!(open.kind, SurfaceKind::Panel { .. }) && matches!(shown, Shown::Panel(_));
+                        // Moved in place when the backend can: a panel, or a popup whose grab did not change (#119).
+                        let resizable = match (&open.kind, &shown) {
+                            (SurfaceKind::Panel { .. }, Shown::Panel(_)) => true,
+                            (SurfaceKind::Popup { .. }, Shown::Popup { grab, .. }) => {
+                                open.desc.popup.as_ref().is_some_and(|popup| popup.grab == *grab)
+                            }
+                            _ => false,
+                        };
                         let child = child_desc(&desc, parent, position, (width, height), &shown);
-                        if panel && self.resize_panel(at, child, position, &request.ident) {
+                        if resizable && !marked && self.resize_child(at, child, position, origin, &request.ident) {
                             Some(at)
                         } else {
                             self.close_popup(id);
@@ -815,23 +883,89 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// Moves the open panel at `index` to `child` at `position` in place (ADR 0073), if the backend resizes it. Its popups
-    /// are closed with it: they are opened again at its new origin when it is drawn. False when the backend cannot.
-    fn resize_panel(&mut self, index: usize, child: SurfaceDesc, position: (f32, f32), ident: &Rc<str>) -> bool {
+    /// Moves the open popup or panel at `index` to `child` at `position` in place (ADR 0073, #119), if the backend resizes it.
+    /// Its popups are closed with it: they are opened again at its new origin when it is drawn. False when the backend cannot.
+    fn resize_child(
+        &mut self,
+        index: usize,
+        child: SurfaceDesc,
+        position: (f32, f32),
+        origin: (f32, f32),
+        ident: &Rc<str>,
+    ) -> bool {
         let id = self.open[index].id;
-        let parent = match &self.open[index].kind {
-            SurfaceKind::Panel { parent, .. } => *parent,
-            _ => return false,
+        let (parent, popup) = match &self.open[index].kind {
+            SurfaceKind::Panel { parent, .. } => (*parent, false),
+            SurfaceKind::Popup { parent, .. } => (*parent, true),
+            SurfaceKind::Bar => return false,
         };
         if !self.backend.resize(id, &child) {
             return false;
         }
         self.remove_popups(id);
         let open = &mut self.open[index];
-        open.kind = SurfaceKind::Panel { parent, ident: ident.clone(), position };
-        open.origin = position;
+        if popup {
+            open.kind = SurfaceKind::Popup { parent, ident: ident.clone(), position };
+            open.origin = (origin.0 + position.0, origin.1 + position.1);
+        } else {
+            open.kind = SurfaceKind::Panel { parent, ident: ident.clone(), position };
+            open.origin = position;
+        }
         open.desc = child;
         true
+    }
+
+    /// The compositor placed the popup `surface` at `position`, in its parent's coordinates (#119). The reported position and
+    /// origin change; the popup is not opened again, and it is drawn again when its position moved.
+    fn popup_placed(&mut self, surface: SurfaceId, position: (f32, f32)) {
+        let Some(index) = self.open.iter().position(|open| open.id == surface) else {
+            return;
+        };
+        let parent = match self.open[index].kind {
+            SurfaceKind::Popup { parent, .. } => parent,
+            _ => return,
+        };
+        let Some(parent_origin) = self.open.iter().find(|open| open.id == parent).map(|open| open.origin) else {
+            return;
+        };
+        let open = &mut self.open[index];
+        let moved = match &mut open.kind {
+            SurfaceKind::Popup { position: at, .. } if *at != position => {
+                *at = position;
+                true
+            }
+            _ => false,
+        };
+        if moved {
+            open.origin = (parent_origin.0 + position.0, parent_origin.1 + position.1);
+            let scope = open.scope;
+            self.tree.damage(scope);
+        }
+    }
+
+    /// The compositor dismissed the popup `surface` (#119): the popup and its open grabbing descendants are dismissed as a
+    /// press outside dismisses them, the deepest first. A popup whose node is still requested after that is closed and
+    /// opened again at the next sync; its parent is damaged so that the sync runs. A popup that is not open is ignored.
+    fn popup_done(&mut self, surface: SurfaceId) {
+        let Some(index) = self.open.iter().position(|open| open.id == surface) else {
+            return;
+        };
+        let SurfaceKind::Popup { parent, .. } = self.open[index].kind else {
+            return;
+        };
+        let candidates: Vec<usize> = self
+            .open
+            .iter()
+            .enumerate()
+            .filter(|(_, open)| grabs(open) && self.ancestry(open.id).contains(&surface))
+            .map(|(at, _)| at)
+            .collect();
+        // A panic of a handler is reported by the handler's transaction; the others still run.
+        let _ = self.dismiss(candidates);
+        self.compositor_dismissed.push(surface);
+        if let Some(scope) = self.open.iter().find(|open| open.id == parent).map(|open| open.scope) {
+            self.tree.damage(scope);
+        }
     }
 
     /// Lays out, paints and presents the popup at `index` from `node`, its surface's root, at `size` (#118). The popups
@@ -888,6 +1022,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Closes the popup `id` and the popups of it (#118).
     fn close_popup(&mut self, id: SurfaceId) {
         self.remove_popups(id);
+        self.compositor_dismissed.retain(|dismissed| *dismissed != id);
         if let Some(at) = self.open.iter().position(|open| open.id == id) {
             let open = self.open.remove(at);
             self.backend.close(open.id);
@@ -980,6 +1115,11 @@ pub(crate) struct PopupRequest {
     ident: Rc<str>,
     anchor: Bounds,
     node: Node,
+}
+
+/// The part of a popup desc that decides whether an open popup is kept (#119): everything but the anchor (see `sync_popups`).
+fn popup_key(popup: &PopupDesc) -> (SurfaceId, f32, f32, bool, Placement, Align, f32) {
+    (popup.parent, popup.x, popup.y, popup.grab, popup.placement, popup.align, popup.offset)
 }
 
 /// The `on_dismiss` handler of a popup node (#118), if it has one: a popup with one grabs (see `PopupDesc::grab`).
@@ -1374,6 +1514,142 @@ end
             shell.apply_backend_events();
             let root = &shell.open[0].last.as_ref().expect("a frame").0;
             assert!(texts(root).iter().any(|t| t == "Down"), "the key ran on_key: {:?}", texts(root));
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A bar whose popup is open from the start. Its text shows how often the `on_dismiss` of the popup ran (#119).
+    const POPUP_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  state open = true
+  state dismissed = 0
+  Box {
+    Text { text = "{dismissed}" },
+    if open then
+      Popup { placement = Below, offset = 4px,
+        on_dismiss = fn()
+          open = false
+          dismissed = dismissed + 1
+        end,
+        style = [s.w_px(80px), s.h_px(40px)] },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// A key that the backend reports for a bar with an open grabbing popup goes to the popup (#119): the bar has no `on_key`, so
+    /// an Escape the popup does not handle dismisses it. Without the routing the bar would take the key and nothing would close.
+    #[test]
+    fn a_backend_key_goes_to_the_grabbing_popup_of_its_surface() {
+        let dir = std::env::temp_dir().join(format!("kachel-route-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, POPUP_PROGRAM).expect("the program is written");
+        let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let opened = Rc::new(Cell::new(0));
+        let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+        with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+            let bar = shell.open[0].id;
+            queued.borrow_mut().push(BackendEvent::Key {
+                surface: bar,
+                name: "Escape".to_string(),
+                text: String::new(),
+                ctrl: false,
+                alt: false,
+                shift: false,
+                super_: false,
+            });
+            shell.apply_backend_events();
+            let root = &shell.open[0].last.as_ref().expect("a frame").0;
+            assert_eq!(texts(root), vec!["1".to_string()], "the Escape reached the popup and dismissed it");
+            assert_eq!(shell.open.len(), 1, "the popup is closed");
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A backend that gives the events the test queues, and counts the surfaces it opens (#119).
+    struct Scripted {
+        inner: Headless,
+        queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+        opened: Rc<Cell<usize>>,
+    }
+
+    impl SurfaceBackend for Scripted {
+        fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+            self.opened.set(self.opened.get() + 1);
+            self.inner.open(desc)
+        }
+
+        fn close(&mut self, id: SurfaceId) {
+            self.inner.close(id);
+        }
+
+        fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+            self.inner.ready(id)
+        }
+
+        fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+            self.inner.present(id, list, fonts)
+        }
+
+        fn take_events(&mut self) -> Vec<BackendEvent> {
+            std::mem::take(&mut self.queued.borrow_mut())
+        }
+    }
+
+    /// `PopupPlaced` gives the position the compositor chose: the popup is not opened again, and the position it reports is
+    /// the compositor's, with the origin on the output (#119, ADR 0072 point 6).
+    #[test]
+    fn a_popup_placed_by_the_compositor_keeps_its_surface_and_reports_its_position() {
+        let dir = std::env::temp_dir().join(format!("kachel-placed-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, POPUP_PROGRAM).expect("the program is written");
+        let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let opened = Rc::new(Cell::new(0));
+        let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+        with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+            assert_eq!(shell.open.len(), 2, "the bar and its popup are open");
+            let popup = shell.open[1].id;
+            let opens = opened.get();
+            queued.borrow_mut().push(BackendEvent::PopupPlaced { surface: popup, x: 5.0, y: -44.0 });
+            shell.apply_backend_events();
+            assert_eq!(opened.get(), opens, "the popup is not opened again");
+            assert_eq!(shell.open.len(), 2, "the popup stays open");
+            assert_eq!(shell.open[1].kind.position(), Some((5.0, -44.0)), "the reported position is the compositor's");
+            assert_eq!(shell.open[1].origin, (5.0, -44.0), "the origin is the bar's origin plus the position");
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// `PopupDone` runs the `on_dismiss` of the popup once, and closes the popup, whose node is gone then. A second
+    /// `PopupDone` for the closed popup does nothing (#119, ADR 0072 point 9).
+    #[test]
+    fn a_popup_done_runs_its_on_dismiss_once_and_a_closed_popup_does_nothing() {
+        let dir = std::env::temp_dir().join(format!("kachel-done-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, POPUP_PROGRAM).expect("the program is written");
+        let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let opened = Rc::new(Cell::new(0));
+        let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+        with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+            let popup = shell.open[1].id;
+            queued.borrow_mut().push(BackendEvent::PopupDone(popup));
+            shell.apply_backend_events();
+            let root = &shell.open[0].last.as_ref().expect("a frame").0;
+            assert_eq!(texts(root), vec!["1".to_string()], "on_dismiss ran once");
+            assert_eq!(shell.open.len(), 1, "the popup is closed: its node is gone");
+            queued.borrow_mut().push(BackendEvent::PopupDone(popup));
+            shell.apply_backend_events();
+            let root = &shell.open[0].last.as_ref().expect("a frame").0;
+            assert_eq!(texts(root), vec!["1".to_string()], "a closed popup runs nothing");
         });
         let _ = fs::remove_dir_all(&dir);
     }

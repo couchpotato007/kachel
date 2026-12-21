@@ -169,8 +169,11 @@ pub fn unbase64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// What a key press did on a surface: the path of the node that handled it, the focused path, and the popup it dismissed (#118).
+type KeyOutcome = (Option<String>, Option<String>, Option<String>);
+
 /// A failed request: its JSON-RPC code, a message, and the data (a diagnostic has `code` and `message` there).
-struct RpcError {
+pub(crate) struct RpcError {
     code: i64,
     message: String,
     data: Option<Json>,
@@ -302,7 +305,7 @@ fn surface_kind(map: &mut Map<String, Json>, open: &Open, all: &[Open]) {
 }
 
 /// Whether an open surface is a popup that grabs (#118): it has an `on_dismiss`, so an outside press or `Escape` dismisses it.
-fn grabs(open: &Open) -> bool {
+pub(crate) fn grabs(open: &Open) -> bool {
     matches!(open.kind, SurfaceKind::Popup { .. }) && open.desc.popup.as_ref().is_some_and(|popup| popup.grab)
 }
 
@@ -839,11 +842,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Delivers `press` to the open surface at `index` (#115, #118): `deliver_key`, then `Escape` that no handler took
     /// dismisses a popup with an `on_dismiss`. The result is the handling path, the focused path and the dismissed popup.
-    fn key_press(
-        &mut self,
-        index: usize,
-        press: &KeyPress,
-    ) -> Result<(Option<String>, Option<String>, Option<String>), RpcError> {
+    fn key_press(&mut self, index: usize, press: &KeyPress) -> Result<KeyOutcome, RpcError> {
         let (handled_by, focused) = self.deliver_key(index, press)?;
         let dismissed = if handled_by.is_none() && press.name == "Escape" { self.dismiss_escape(index)? } else { None };
         Ok((handled_by, focused, dismissed))
@@ -878,7 +877,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     /// The surfaces from `id` up to its root, `id` first (#118).
-    fn ancestry(&self, id: SurfaceId) -> Vec<SurfaceId> {
+    pub(crate) fn ancestry(&self, id: SurfaceId) -> Vec<SurfaceId> {
         let mut chain = vec![id];
         loop {
             let parent = self.open.iter().find(|open| open.id == *chain.last().expect("the chain has an id"));
@@ -894,13 +893,22 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// does not stop the others. Returns the names of the dismissed popups in call order, and the first error.
     fn dismiss_outside(&mut self, index: usize) -> (Vec<String>, Result<(), RpcError>) {
         let ancestors = self.ancestry(self.open[index].id);
-        let mut candidates: Vec<(usize, usize)> = self
+        let candidates: Vec<usize> = self
             .open
             .iter()
             .enumerate()
             .filter(|(_, open)| grabs(open) && !ancestors.contains(&open.id))
-            .map(|(at, open)| (self.ancestry(open.id).len(), at))
+            .map(|(at, _)| at)
             .collect();
+        self.dismiss(candidates)
+    }
+
+    /// Runs the dismissal of the open popups at `candidates` (indices of `open`) (#118, #119): the deepest first, each
+    /// `on_dismiss` once and as its own transaction. A panic does not stop the others. Shared by a press outside and by the
+    /// compositor's `popup_done`. Returns the names of the dismissed popups in call order, and the first error.
+    pub(crate) fn dismiss(&mut self, candidates: Vec<usize>) -> (Vec<String>, Result<(), RpcError>) {
+        let mut candidates: Vec<(usize, usize)> =
+            candidates.into_iter().map(|at| (self.ancestry(self.open[at].id).len(), at)).collect();
         candidates.sort_by_key(|&(depth, _)| std::cmp::Reverse(depth));
         let mut dismissed = Vec::new();
         let mut first = Ok(());
