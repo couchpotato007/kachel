@@ -195,7 +195,7 @@ fn direction_vector(direction: u8, w: f32, h: f32) -> [f32; 2] {
 }
 
 /// The sRGB transfer function decoded to linear light (for the OKLab conversion of a stop).
-fn srgb_decode(c: f32) -> f32 {
+fn srgb_decode(c: f64) -> f64 {
     if c <= 0.04045 {
         c / 12.92
     } else {
@@ -204,19 +204,20 @@ fn srgb_decode(c: f32) -> f32 {
 }
 
 /// A colour (straight RGBA) as the premultiplied OKLab stop of a gradient: `[L, a, b, alpha]` with the Lab components
-/// multiplied by the alpha, so a transparent stop mixes as nothing (ADR 0070). The shader inverts it.
+/// multiplied by the alpha, so a transparent stop mixes as nothing (ADR 0070). The shader inverts it. The conversion runs in
+/// `f64` and rounds once to `f32`.
 fn premultiplied_oklab(c: [u8; 4]) -> [f32; 4] {
-    let alpha = f32::from(c[3]) / 255.0;
-    let [r, g, b] = [c[0], c[1], c[2]].map(|v| srgb_decode(f32::from(v) / 255.0));
-    let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
-    let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
-    let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
+    let alpha = f64::from(c[3]) / 255.0;
+    let [r, g, b] = [c[0], c[1], c[2]].map(|v| srgb_decode(f64::from(v) / 255.0));
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
     let lab = [
-        0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
-        1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
-        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
     ];
-    [lab[0] * alpha, lab[1] * alpha, lab[2] * alpha, alpha]
+    [(lab[0] * alpha) as f32, (lab[1] * alpha) as f32, (lab[2] * alpha) as f32, alpha as f32]
 }
 
 fn quads(steps: &mut Vec<Step>) -> &mut Vec<Quad> {
