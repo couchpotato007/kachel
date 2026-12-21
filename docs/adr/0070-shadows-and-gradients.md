@@ -72,5 +72,5 @@ them without a picture. The language stays minimal (ADR 0010): the features are 
   solid path is unchanged, and the goldens of rectangles and borders are byte-identical.
 - The shadow's `erf` is a polynomial, so its output is the same on every driver; a golden pins it.
 - A gradient or shadow adds one quad per layer or stop set; the paint-only frame (ADR 0064) is unaffected.
-- A shadow written before its colour and a stop written before its direction are order-dependent by design, as the other
-  utilities are.
+- The shadow colour and the gradient stops apply wherever they are written in the list, as Tailwind's variables do: the
+  fold applies them after every other utility (amended at the merge of #113).

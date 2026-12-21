@@ -692,13 +692,13 @@ pub let shadow_xl: Style = Shadow(6)
 --- The largest shadow: 25px down, 50px blur, 25% black.
 pub let shadow_2xl: Style = Shadow(7)
 
---- The colour of every layer of the shadow before it: `s.shadow_color(#2563eb80)` for a soft blue one (#113).
+--- The colour of every layer of the element's shadow, wherever it is written in the list: `s.shadow_color(#2563eb80)` for a soft blue one (#113).
 pub fn shadow_color(c: Color): Style
   ShadowColor(c)
 end
 
 --- A linear gradient of the background towards the top, with the stops `from`, `via` and `to` (#113, ADR 0070).
---- Write the stops after it: `s.bg_linear_to_r, s.from(#0ea5e9), s.to(#7c3aed)`. A missing stop is transparent.
+--- The stops may be written before or after it: `s.bg_linear_to_r, s.from(#0ea5e9), s.to(#7c3aed)`. A missing stop is transparent.
 pub let bg_linear_to_t: Style = BgLinear(0)
 
 --- A linear gradient towards the top right (see `bg_linear_to_t`).

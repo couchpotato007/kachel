@@ -855,7 +855,13 @@ pub fn fold(start: Computed, items: &[Item], parent: Inherit, state: State) -> F
             inherited.push("font_weight");
         }
     }
-    for a in leaves {
+    // The shadow colour and the gradient stops colour the shadow or gradient of the element wherever they are written, as
+    // Tailwind's variables do: they are applied after every other utility (ADR 0070).
+    let colours_a_layer = |a: &&Applied| matches!(a.spec.written, "shadow_color" | "from" | "via" | "to");
+    for a in leaves.iter().filter(|a| !colours_a_layer(a)) {
+        apply(&mut computed, a);
+    }
+    for a in leaves.iter().filter(|a| colours_a_layer(a)) {
         apply(&mut computed, a);
     }
     let mut next = 0;
@@ -1694,5 +1700,16 @@ mod tests {
             );
             assert!(NONE.layout_eq(&NONE), "`{name}`: a value lays out like itself");
         }
+    }
+    #[test]
+    fn shadow_colour_and_stops_apply_wherever_they_are_written() {
+        let blue = [37, 99, 235, 128];
+        let before = fold0(NONE, &[app("shadow_color", Value::Color(blue)), app("shadow", Value::Int(5))]);
+        let after = fold0(NONE, &[app("shadow", Value::Int(5)), app("shadow_color", Value::Color(blue))]);
+        assert_eq!(before.computed.shadow, after.computed.shadow);
+        let red = [255, 0, 0, 255];
+        let first = fold0(NONE, &[app("from", Value::Color(red)), app("bg_linear", Value::Int(2))]);
+        let last = fold0(NONE, &[app("bg_linear", Value::Int(2)), app("from", Value::Color(red))]);
+        assert_eq!(first.computed.gradient, last.computed.gradient);
     }
 }
