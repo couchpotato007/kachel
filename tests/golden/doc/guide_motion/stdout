@@ -164,6 +164,24 @@ end
 - `starting` also applies on the first frame of a surface: a bar or a panel whose root child has `starting` animates in when
   it opens.
 
+## Reduce Motion (#124)
+
+`KACHEL_REDUCED_MOTION=1` turns Reduce Motion on for `kachel run` and `kachel render`. Any other value, or none, is off. The
+variable is read once when the shell (or the render) starts. ADR 0068 (its amendment of 2026-12-21) has the rules:
+
+- Colours and opacity animate as they do without it: a colour transition runs its full duration.
+- Every other field (translate, scale, sizes, padding, margin, gap, borders, radius, text size, shadow) jumps to its target
+  at once. A spring or a tween on such a field shows its target at once and runs nothing.
+- An element that enters or leaves with `starting` or `exiting` does not move. It fades its opacity over 150 ms (`ease_out`)
+  instead, unless its `starting` or `exiting` style sets the opacity itself: then that opacity runs as written.
+
+The scene of a surface has `"reduced_motion": true` at its top level (`kachel inspect --json tree`, `kachel render --json`);
+the key is absent when Reduce Motion is off. To try it on the sample bar on niri, run
+`KACHEL_REDUCED_MOTION=1 kachel run examples/bar`: the date no longer slides in, it fades, and the colours still fade.
+
+To test it headless, give a golden case an `env` file with `KACHEL_REDUCED_MOTION=1`. `tests/golden/inspect/reduced_motion_on`
+runs the same shell as `reduced_motion_off` and differs from it only by that file.
+
 ## The frame clock
 
 There is one clock per shell. Headless it is the fake clock of the run, with a frame every 16 ms while a transition

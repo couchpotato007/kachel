@@ -21,6 +21,7 @@ pub use tree::{StateError, Tree};
 
 mod inspect;
 mod motion;
+pub use motion::reduced_from_env;
 mod positioner;
 mod reload;
 mod shell;
@@ -748,6 +749,14 @@ fn centred_text(painter: &mut Painter, b: Bounds, text: &str, size: f32, weight:
     painter.text(text, b.x + (b.w - w) / 2.0, b.y + (b.h - h) / 2.0, size, weight, color);
 }
 
+/// Puts `"reduced_motion": true` at the top of a scene when Reduce Motion is on (#124). The key is absent when it is off, so
+/// the scenes of the other runs do not change.
+pub(crate) fn mark_reduced_motion(scene: &mut Json, reduced: bool) {
+    if let (true, Json::Object(map)) = (reduced, scene) {
+        map.insert("reduced_motion".into(), json!(true));
+    }
+}
+
 /// The scene JSON of a laid-out tree (ADR 0022): the surface size and scale, and the nodes with their type, bounds and
 /// props (as the std/json mapping writes them).
 pub fn scene(root: &Node, width: u32, height: u32, scale: f32) -> Json {
@@ -1109,6 +1118,8 @@ pub struct Options {
     pub background: [u8; 4],
     pub at: Option<i64>,
     pub settle: bool,
+    /// Reduce Motion (#124): the motion jumps as a shell's does, and the scene says so.
+    pub reduced: bool,
 }
 
 /// Renders `component` with the props given (`None` for a prop left out, which takes its default) and the `states` set
@@ -1127,7 +1138,7 @@ pub fn render<'a>(
     options: Options,
     runtime: impl FnOnce(&'a Program) -> Result<Runtime<'a>, Panic>,
 ) -> Result<Rendered, RenderError> {
-    let Options { scale, background, at, settle } = options;
+    let Options { scale, background, at, settle, reduced } = options;
     let mut runtime = runtime(program).map_err(RenderError::Panic)?;
     let mut tree = Tree::new(&mut runtime, program);
     tree.build_root_as(component, instance, given);
@@ -1139,7 +1150,7 @@ pub fn render<'a>(
     let mut measure = Measure::default();
     let mut root;
     if at.is_some() || settle {
-        let mut motion = motion::Motion::default();
+        let mut motion = motion::Motion::new(reduced);
         let size = (width, height);
         let end = tree.runtime().now_ms() + at.unwrap_or(0);
         // The first frame is the start: its values are first sights, which animate nothing.
@@ -1171,7 +1182,9 @@ pub fn render<'a>(
     paint(&root, &mut painter);
     let frame = kachel_render::render(&painter.finish(), &mut fs).map_err(RenderError::Renderer)?;
     let png = frame.encode_png().expect("a PNG of the surface");
-    Ok(Rendered { png, scene: scene(&root, width, height, scale), panics })
+    let mut scene = scene(&root, width, height, scale);
+    mark_reduced_motion(&mut scene, reduced);
+    Ok(Rendered { png, scene, panics })
 }
 
 /// The time a render's motion is settled to, after which E0032 is reported (ADR 0067), in ms of fake time.
