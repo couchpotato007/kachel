@@ -241,7 +241,9 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             .as_array()
             .into_iter()
             .flatten()
-            .map(|entry| format!("{}: {}\n", entry["stream"].as_str().unwrap_or("?"), entry["text"].as_str().unwrap_or("")))
+            .map(|entry| {
+                format!("{}: {}\n", entry["stream"].as_str().unwrap_or("?"), entry["text"].as_str().unwrap_or(""))
+            })
             .collect(),
         _ => format!("{result}\n"),
     })

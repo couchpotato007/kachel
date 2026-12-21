@@ -81,7 +81,9 @@ impl Sched {
     /// it gives E0016 (W0008 before ADR 0032). Returns whether it was queued.
     pub(crate) fn open_surface(&mut self, output: &str, anchor: Anchor, height: f64, root: Owned) -> bool {
         if height < 1.0 {
-            crate::logged_eprintln!("warning[W0009]: shell.bar: height {height}px is less than 1px; the bar is not opened");
+            crate::logged_eprintln!(
+                "warning[W0009]: shell.bar: height {height}px is less than 1px; the bar is not opened"
+            );
             return false;
         }
         self.niri_start();

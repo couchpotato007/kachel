@@ -169,7 +169,9 @@ fn open(path: &Path, sched: &mut Sched) -> Result<(), String> {
                         _ => {}
                     }
                     if !sched.niri.apply(event.clone()) {
-                        crate::logged_eprintln!("warning[W0006]: niri sent an event the service cannot apply: {event:?}");
+                        crate::logged_eprintln!(
+                            "warning[W0006]: niri sent an event the service cannot apply: {event:?}"
+                        );
                     }
                 }
                 Err(e) => crate::logged_eprintln!("warning[W0006]: niri sent a line that is not an event: {e}"),

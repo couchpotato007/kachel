@@ -309,7 +309,10 @@ fn note_duplicate_ids(warned: &mut Vec<(String, String)>, surface: &str, root: &
         if warned.iter().any(|(s, i)| s == surface && *i == id) {
             continue;
         }
-        kachel_ir::logged_eprintln!("warning[W0015]: duplicate element id `{id}` on `{surface}` at {}", paths.join(", "));
+        kachel_ir::logged_eprintln!(
+            "warning[W0015]: duplicate element id `{id}` on `{surface}` at {}",
+            paths.join(", ")
+        );
         warned.push((surface.to_string(), id));
     }
 }
@@ -699,7 +702,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let on_change: Rc<dyn Fn()> = Rc::new(move || pending.set(true));
             let on_quiet: Rc<dyn Fn()> = Rc::new(move || due.set(true));
             if let Err(e) = self.tree.runtime().watch_files(&root, QUIET_MS, on_change, on_quiet) {
-                kachel_ir::logged_eprintln!("warning[W0010]: hot reload cannot watch the project root {}: {e}", root.display());
+                kachel_ir::logged_eprintln!(
+                    "warning[W0010]: hot reload cannot watch the project root {}: {e}",
+                    root.display()
+                );
             }
         }
     }
