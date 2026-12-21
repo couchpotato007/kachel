@@ -168,8 +168,10 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   E0327, lowered to hidden `$spring:`/`$tween:` props), analytic springs and tweens per field before the layout.
 - #111 (M5-04) done, ADR 0033 amendment: `translate_*`, `scale_*` (paint-only, painted bounds for paint and hit testing),
   groups `transition`/`_opacity`/`_transform`/`_all`/`_none`, `delay_*`.
+- #112 (M5-05) done, ADR 0069 (proposed): stable node idents; `starting`/`exiting` with ghosts that keep their place and
+  take no input; keyed `for` items keep their identity.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
-  one springs wider.
+  one springs wider; a click on the clock slides the date in and out.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
