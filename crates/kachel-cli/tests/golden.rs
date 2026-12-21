@@ -288,7 +288,8 @@ fn png_difference(cpu: &[u8], gpu: &[u8]) -> Result<PngDifference, String> {
     }
     let width = cpu.width() as usize;
     let mut difference = PngDifference { pixels: 0, differing: 0, max_channel: 0, first: None };
-    for (index, (a, b)) in cpu.data().chunks_exact(4).zip(gpu.data().chunks_exact(4)).enumerate() {
+    let (cpu_px, gpu_px) = (cpu.data().as_chunks::<4>().0, gpu.data().as_chunks::<4>().0);
+    for (index, (a, b)) in cpu_px.iter().zip(gpu_px).enumerate() {
         let channel = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
         difference.pixels += 1;
         difference.max_channel = difference.max_channel.max(channel);
@@ -434,7 +435,7 @@ mod tests {
     /// An opaque PNG of `width` x `height` pixels; pixel `i` (row-major) is `pixel(i)`.
     fn png(width: u32, height: u32, pixel: impl Fn(usize) -> [u8; 4]) -> Vec<u8> {
         let mut pixmap = kachel_render::Pixmap::new(width, height).expect("a pixmap");
-        for (i, px) in pixmap.data_mut().chunks_exact_mut(4).enumerate() {
+        for (i, px) in pixmap.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
             px.copy_from_slice(&pixel(i));
         }
         pixmap.encode_png().expect("the pixmap encodes")

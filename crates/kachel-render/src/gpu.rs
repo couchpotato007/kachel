@@ -492,7 +492,7 @@ mod tests {
     fn first_ink_row(frame: &Frame, background: [u8; 4]) -> Option<u32> {
         (0..frame.height).find(|&y| {
             let row = &frame.pixels[(y * frame.width * 4) as usize..((y + 1) * frame.width * 4) as usize];
-            row.chunks_exact(4).any(|px| px != background)
+            row.as_chunks::<4>().0.iter().any(|px| *px != background)
         })
     }
 
