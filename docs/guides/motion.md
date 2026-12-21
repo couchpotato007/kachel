@@ -29,7 +29,8 @@ end
 ## The frame clock
 
 There is one clock per shell. Headless it is the fake clock of the run, with a frame every 16 ms while a transition
-runs. An idle shell requests no frame and draws nothing.
+runs. An idle shell requests no frame and draws nothing. On Wayland each surface draws on its frame callbacks while it
+animates, at its output's refresh rate; an idle surface requests none.
 
 The scene JSON (`kachel inspect --json tree`) lists what is moving on each node:
 `"animations": [{"property": "background", "from": "#334155ff", "to": "#0ea5e9ff", "progress": 0.5, "kind":

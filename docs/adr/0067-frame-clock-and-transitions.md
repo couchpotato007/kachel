@@ -46,4 +46,5 @@ clock of the run (ADR 0031).
 - Animations cost frames only while they run; the idle shell is unchanged (the `shell_surfaces` idle test).
 - Colour is the only animated group. Opacity, shadow, transform and layout follow with M5-04 and M5-06 in the reserved bits.
 - A tree that changes its shape at a path animates against the node that held the path before; M5-05 fixes this with keys.
-- The interval of 16 ms is a headless choice; a real display frame clock (vsync) stays a later question.
+- The interval of 16 ms is the headless choice. On Wayland the frame clock is the frame callbacks of each surface, see the
+  ADR 0032 amendment of 2026-12-21.
