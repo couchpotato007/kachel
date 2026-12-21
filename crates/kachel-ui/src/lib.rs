@@ -710,15 +710,21 @@ pub enum RenderError {
     State(StateError),
     /// The GPU could not draw the list (E0028), or cannot draw this frame (E0029).
     Renderer(kachel_render::RenderError),
+    /// The clock cannot be moved: `--at` and `--settle` need a fake clock (E0014).
+    Clock(String),
+    /// The animations did not settle within 60 s of fake time (E0032).
+    Settle,
 }
 
-/// How a render looks and runs: the scale and background of the surface, and whether the event loop runs until nothing is
-/// pending before the snapshot (`--advance`). The runtime (the clock, the fake niri service, the evaluator) is given to
-/// `render` separately (ADR 0049).
+/// How a render looks and runs: the scale and background of the surface, the time it is rendered at (`at`, the fake time
+/// after the start, ADR 0067) and whether the transitions are run until they settle (`settle`). Without `at` nor `settle`
+/// the render is the snapshot of the tree as it is. The runtime (the clock, the fake niri service, the evaluator) is given
+/// to `render` separately (ADR 0049).
 pub struct Options {
     pub scale: f32,
     pub background: [u8; 4],
-    pub run: bool,
+    pub at: Option<i64>,
+    pub settle: bool,
 }
 
 /// Renders `component` with the props given (`None` for a prop left out, which takes its default) and the `states` set
@@ -737,7 +743,7 @@ pub fn render<'a>(
     options: Options,
     runtime: impl FnOnce(&'a Program) -> Result<Runtime<'a>, Panic>,
 ) -> Result<Rendered, RenderError> {
-    let Options { scale, background, run } = options;
+    let Options { scale, background, at, settle } = options;
     let mut runtime = runtime(program).map_err(RenderError::Panic)?;
     let mut tree = Tree::new(&mut runtime, program);
     tree.build_root_as(component, instance, given);
@@ -745,13 +751,36 @@ pub fn render<'a>(
         tree.set_state(&input.path, &input.name, &input.json).map_err(RenderError::State)?;
     }
     let mut panics = Vec::new();
-    if run {
-        panics.extend(tree.run_pending());
-    }
-    let mut root = tree.snapshot();
-    panics.splice(0..0, std::mem::take(&mut tree.panics));
     let mut fs = font_system();
-    layout(&mut root, width as f32, height as f32, &mut fs, &mut Measure::default(), None);
+    let mut measure = Measure::default();
+    let mut root = if at.is_some() || settle {
+        let mut motion = motion::Motion::default();
+        let size = (width, height);
+        let end = tree.runtime().now_ms() + at.unwrap_or(0);
+        let mut root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut panics);
+        // The frames of the timers due before `end`, each at its own time, then the frame at `end`.
+        while let Some(due) = tree.runtime().next_due().filter(|due| *due <= end) {
+            advance_to(&mut tree, due, &mut panics)?;
+            root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut panics);
+        }
+        advance_to(&mut tree, end, &mut panics)?;
+        root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut panics);
+        // `settle`: frames of `FRAME_MS` until no transition runs, or E0032 after `SETTLE_LIMIT_MS`.
+        while settle && motion.is_running() {
+            if tree.runtime().now_ms() - end >= SETTLE_LIMIT_MS {
+                return Err(RenderError::Settle);
+            }
+            let next = tree.runtime().now_ms() + motion::FRAME_MS;
+            advance_to(&mut tree, next, &mut panics)?;
+            root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut panics);
+        }
+        root
+    } else {
+        let mut root = tree.snapshot();
+        layout(&mut root, width as f32, height as f32, &mut fs, &mut measure, None);
+        root
+    };
+    panics.splice(0..0, std::mem::take(&mut tree.panics));
     let Some(mut painter) = Painter::new(&mut fs, width, height, scale, background) else {
         return Err(RenderError::Renderer(kachel_render::RenderError::EmptyFrame { width, height, scale }));
     };
@@ -759,6 +788,35 @@ pub fn render<'a>(
     let frame = kachel_render::render(&painter.finish(), &mut fs).map_err(RenderError::Renderer)?;
     let png = frame.encode_png().expect("a PNG of the surface");
     Ok(Rendered { png, scene: scene(&root, width, height, scale), panics })
+}
+
+/// The time a render's motion is settled to, after which E0032 is reported (ADR 0067), in ms of fake time.
+const SETTLE_LIMIT_MS: i64 = 60_000;
+
+/// The frame of a render at the clock's time: the tree settled and snapshotted, laid out, and its transitions stepped to
+/// the time (ADR 0067). The panics of the callbacks that ran are kept in `panics`.
+fn frame_at(
+    tree: &mut Tree<'_, '_>,
+    motion: &mut motion::Motion,
+    fs: &mut FontSystem,
+    measure: &mut Measure,
+    (width, height): (u32, u32),
+    panics: &mut Vec<Panic>,
+) -> Node {
+    tree.settle();
+    panics.extend(tree.runtime().take_panics());
+    let mut root = tree.snapshot();
+    layout(&mut root, width as f32, height as f32, fs, measure, None);
+    motion.step(&mut root, tree.runtime().now_ms());
+    root
+}
+
+/// Moves the clock of a render to `time` (fake time, ms), running the callbacks due on the way (E0014 on a real clock).
+fn advance_to(tree: &mut Tree<'_, '_>, time: i64, panics: &mut Vec<Panic>) -> Result<(), RenderError> {
+    let delta = time - tree.runtime().now_ms();
+    tree.runtime().advance(delta).map_err(RenderError::Clock)?;
+    panics.extend(tree.runtime().take_panics());
+    Ok(())
 }
 
 #[cfg(test)]

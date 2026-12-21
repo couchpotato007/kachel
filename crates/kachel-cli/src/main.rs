@@ -23,7 +23,7 @@ mod guides;
 mod inspect;
 mod leak;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n       kachel doc [PKG[.NAME] | guides | guide NAME] [--json]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS | --at DURATION] [--settle] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n       kachel doc [PKG[.NAME] | guides | guide NAME] [--json]\n";
 
 fn main() -> ExitCode {
     let code = dispatch();
@@ -1102,8 +1102,9 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
 }
 
 /// `kachel render PATH --component Name [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH
-/// --out x.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]`
-/// (SPEC 11.2, ADR 0022): analyses the project like `run`, renders the component `Name` of its root package headless,
+/// --out x.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS | --at DURATION]
+/// [--settle] [--json]` (SPEC 11.2, ADR 0022, ADR 0067): `--at` renders the frame at a fake time (`150ms`, `2s`), its
+/// transitions as they run; `--settle` runs the transitions until they end; `--advance MS` is `--at MSms`. Analyses the project like `run`, renders the component `Name` of its root package headless,
 /// writes the PNG to `x.png` and the scene JSON to `x.json`. `--props` defaults to `{}`, `--background` to `#000000`.
 /// `--backend` picks the evaluator of the runtime (ADR 0049, default `interp`); `both` renders on each and compares them
 /// (ADR 0040). The render runs on one thread, whose stack depends on the backend (`render_stack`).
@@ -1117,6 +1118,9 @@ fn render_command(args: &[String]) -> ExitCode {
     let mut fakes = Vec::new();
     let mut fake_log = None;
     let mut advance = None;
+    let mut at = None;
+    let mut bad_at = None;
+    let mut settle = false;
     let mut size = None;
     let mut out = None;
     let mut scale = 1.0_f32;
@@ -1149,6 +1153,14 @@ fn render_command(args: &[String]) -> ExitCode {
                 Some(ms) if ms >= 0 => advance = Some(ms),
                 _ => return usage_error(),
             },
+            "--at" => match value() {
+                Some(text) => match parse_duration(&text) {
+                    Some(ms) => at = Some(ms),
+                    None => bad_at = Some(text),
+                },
+                None => return usage_error(),
+            },
+            "--settle" => settle = true,
             "--state" => match value().as_deref().and_then(parse_state) {
                 Some(state) => states.push(state),
                 None => return usage_error(),
@@ -1179,6 +1191,16 @@ fn render_command(args: &[String]) -> ExitCode {
     let path = path.to_string();
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
+    if let Some(text) = bad_at {
+        let message = format!("`--at` takes a duration such as `150ms` or `2s`, not `{text}`");
+        report.diagnostics.push(driver_error("E0010", message, &path));
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
+    // `--advance MS` is `--at MSms`; `--at` and `--settle` need a fake clock, which starts at 0.
+    let at = at.or(advance);
+    let clock_ms = if at.is_none() && settle { Some(0) } else { at };
+    let advance = clock_ms;
     let (backend, fallback) = default_backend(backend);
     let mut analysis = match analyse(&[path.as_str()], &mut report) {
         Ok(analysis) => analysis,
@@ -1191,7 +1213,6 @@ fn render_command(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    let advance_run = advance.is_some();
     let request = RenderRequest {
         path,
         component,
@@ -1204,7 +1225,8 @@ fn render_command(args: &[String]) -> ExitCode {
         fakes,
         fake_log,
         advance,
-        run: advance_run,
+        at,
+        settle,
     };
     on_stack(render_stack(backend), move || render_run(analysis, request, backend, fallback, json, report))
 }
@@ -1231,9 +1253,21 @@ struct RenderRequest {
     background: [u8; 4],
     fakes: Vec<String>,
     fake_log: Option<String>,
+    /// The fake clock's start is 0 and it stops at this time when given (`--advance`, `--at`, `--settle`).
     advance: Option<i64>,
-    /// Whether the event loop runs before the snapshot (`--advance`).
-    run: bool,
+    /// The time the frame is rendered at, after the start (`--at`, `--advance`).
+    at: Option<i64>,
+    /// Whether the transitions run until they settle (`--settle`).
+    settle: bool,
+}
+
+/// A duration of the command line: `150ms` or `2s`, never negative. Anything else is None.
+fn parse_duration(text: &str) -> Option<i64> {
+    let ms = match text.strip_suffix("ms") {
+        Some(number) => number.parse::<i64>().ok()?,
+        None => text.strip_suffix('s')?.parse::<i64>().ok()?.checked_mul(1000)?,
+    };
+    (ms >= 0).then_some(ms)
 }
 
 /// A `--state PATH.NAME=JSON` value: the path of the instance (its component, then `/` and the child names), the name of
@@ -1415,7 +1449,12 @@ fn render_once(
         Ok(fakes) => fakes,
         Err(diagnostic) => return RenderOutcome::Driver(vec![*diagnostic]),
     };
-    let options = kachel_ui::Options { scale: request.scale, background: request.background, run: request.run };
+    let options = kachel_ui::Options {
+        scale: request.scale,
+        background: request.background,
+        at: request.at,
+        settle: request.settle,
+    };
     let (clock, niri) = (fakes.clock, fakes.niri);
     let rendered = match compiled {
         None => kachel_ui::render(
@@ -1452,6 +1491,14 @@ fn render_once(
         Err(kachel_ui::RenderError::State(e)) => {
             RenderOutcome::Driver(vec![driver_error(e.code, e.message, &request.path)])
         }
+        Err(kachel_ui::RenderError::Clock(message)) => {
+            RenderOutcome::Driver(vec![driver_error("E0014", message, &request.path)])
+        }
+        Err(kachel_ui::RenderError::Settle) => RenderOutcome::Driver(vec![driver_error(
+            "E0032",
+            "the animations did not settle within 60 s".into(),
+            &request.path,
+        )]),
     }
 }
 
