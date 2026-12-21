@@ -1170,6 +1170,7 @@ mod tests {
             paint_scale: 1.0,
             hovered: false,
             pressed: false,
+            focused: false,
             folded: Some(folded),
             animations: Vec::new(),
             ident: Rc::from("0"),

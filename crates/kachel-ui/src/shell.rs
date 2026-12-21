@@ -169,6 +169,9 @@ pub(crate) struct Open {
     pub(crate) frame: Option<Frame>,
     /// The pointer over the surface: the hovered and the pressed nodes (SPEC 11.4), applied to each render.
     pub(crate) pointer: Pointer,
+    /// The focused node of the surface (#115): the identity (ADR 0069) of the last node that a click reached with `on_key`
+    /// set, or None for the surface root. A key starts there. A focus that is no longer in the tree counts as None.
+    pub(crate) focus: Option<Rc<str>>,
     /// The width, height and scale that `last` was laid out and drawn at (ADR 0064): a layout is reused only at these.
     pub(crate) laid_out_at: Option<(f32, f32, f32)>,
     /// How `last` was laid out: taffy ran (`Full`) or the previous bounds were reused (`Reused`, ADR 0064).
@@ -456,6 +459,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             last: None,
             frame: None,
             pointer: Pointer::default(),
+            focus: None,
             laid_out_at: None,
             pass: LayoutPass::Full,
             motion: Motion::default(),
@@ -535,11 +539,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.desc.height = height;
             let scale = open.desc.scale;
             let pointer = open.pointer.clone();
+            let focus = open.focus.clone();
             // The last layout is reused only at the same size and scale (ADR 0064); a hot reload has no last layout.
             let same_size = open.laid_out_at == Some((width, height, scale));
             let previous = open.last.as_ref().filter(|_| same_size).map(|(node, _)| node);
             let mut node = self.tree.surface_snapshot(scope);
-            mark(&mut node, "0", &pointer);
+            mark(&mut node, "0", &pointer, focus.as_deref());
             let pass = layout(
                 &mut node,
                 width,
@@ -724,7 +729,7 @@ end
         let open = &shell.open[0];
         let (last, _) = open.last.as_ref().expect("a frame");
         let mut full = shell.tree.surface_snapshot(open.scope);
-        mark(&mut full, "0", &open.pointer);
+        mark(&mut full, "0", &open.pointer, open.focus.as_deref());
         let (width, height) = (open.desc.width, open.desc.height);
         let pass = layout(&mut full, width, height, &mut font_system(), &mut Measure::default(), None, None);
         assert_eq!(pass, LayoutPass::Full);
@@ -920,7 +925,7 @@ end
         let (width, height, scale) = (open.desc.width, open.desc.height, open.desc.scale);
         let start = Instant::now();
         let mut node = shell.tree.surface_snapshot(open.scope);
-        mark(&mut node, "0", pointer);
+        mark(&mut node, "0", pointer, None);
         let pass = layout(&mut node, width, height, fs, measure, previous, None);
         let mut painter =
             Painter::new(fs, width as u32, height as u32, scale, BACKGROUND).expect("a non-empty surface");

@@ -94,6 +94,9 @@ pub struct Node {
     pub(crate) hovered: bool,
     /// The node is pressed by the pointer (SPEC 11.4), set by the surface before `layout`.
     pub(crate) pressed: bool,
+    /// The node is the focused node of its surface (#115): the last click that reached a node with `on_key` set it.
+    /// Set by `mark`, before `layout`.
+    pub(crate) focused: bool,
     /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an error).
     pub(crate) folded: Option<style::Folded>,
     /// The transitions running on the node in this frame (ADR 0067), set by `Motion::step`. Empty when none runs.
@@ -666,6 +669,10 @@ fn node_json(node: &Node) -> Json {
         object.insert("style".into(), Json::Array(utilities));
         object.insert("computed".into(), computed_json(&node.kind, &folded.computed, &folded.inherited));
     }
+    if node.focused {
+        let object = out.as_object_mut().expect("the node is an object");
+        object.insert("focused".into(), json!(true));
+    }
     if node.exiting {
         let object = out.as_object_mut().expect("the node is an object");
         object.insert("exiting".into(), json!(true));
@@ -993,6 +1000,7 @@ mod tests {
             paint_scale: 1.0,
             hovered: false,
             pressed: false,
+            focused: false,
             folded: Some(folded),
             animations: Vec::new(),
             ident: Rc::from("0"),
