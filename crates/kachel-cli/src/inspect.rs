@@ -64,8 +64,10 @@ pub fn inspect_command(args: &[String]) -> ExitCode {
         eprintln!("error[E0024]: `screenshot` writes its PNG to a file: give it `--out FILE`");
         return ExitCode::from(1);
     }
+    // A `wait` may run for its whole `timeout` before it answers (#122), so the read waits that long too.
+    let patience = if method == "wait" { params.get("timeout").and_then(Json::as_u64).unwrap_or(5_000) } else { 0 };
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": Json::Object(params)});
-    let answer = resolve_socket(socket, pid).and_then(|path| call(&path, &request));
+    let answer = resolve_socket(socket, pid).and_then(|path| call(&path, &request, patience));
     let response = match answer {
         Ok(response) => response,
         Err(failure) => {
@@ -168,11 +170,12 @@ fn live_sockets(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Sends the request on the socket and reads the answer line (within 30 s). A socket that does not answer is E0013.
-fn call(path: &Path, request: &Json) -> Result<Json, Failure> {
+/// Sends the request on the socket and reads the answer line, within 30 s and `patience` ms more (a `wait` answers after its
+/// timeout, #122). A socket that does not answer is E0013.
+fn call(path: &Path, request: &Json, patience: u64) -> Result<Json, Failure> {
     let refused = |e: std::io::Error| fail("E0013", format!("cannot talk to {}: {e}", path.display()));
     let mut stream = UnixStream::connect(path).map_err(refused)?;
-    stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(refused)?;
+    stream.set_read_timeout(Some(Duration::from_secs(30) + Duration::from_millis(patience))).map_err(refused)?;
     writeln!(stream, "{request}").map_err(refused)?;
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line).map_err(refused)?;

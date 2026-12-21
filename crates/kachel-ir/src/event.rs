@@ -146,7 +146,13 @@ pub(crate) type Queue = VecDeque<(Option<u64>, Action)>;
 struct Pending {
     action: Action,
     token: Option<RegistrationToken>,
+    /// The time the timer is due, in the clock of `Sched::now_ms` (#122).
+    due: i64,
 }
+
+/// The name of the timer that wakes the loop while an inspector `wait` is parked (#122). It is not a timer of the program, so
+/// `Runtime::next_timer_due` leaves it out.
+pub(crate) const WAIT_WAKE: &str = "inspector.wait";
 
 /// The state of the loop that the signals of the program need: the clock, the timers, and the queue of timers that are due.
 pub(crate) struct Sched {
@@ -341,7 +347,7 @@ impl Sched {
             self.heap.push(Reverse((due, id)));
             None
         };
-        self.pending.insert(id, Pending { action, token });
+        self.pending.insert(id, Pending { action, token, due });
         id
     }
 
@@ -692,6 +698,29 @@ impl<'a> Runtime<'a> {
     /// waiting is replaced, so a surface gets one frame per request however many ask for it.
     pub fn request_frame(&mut self, after_ms: i64, callback: Rc<dyn Fn()>) {
         self.sched.borrow_mut().debounce("frame", after_ms, callback);
+    }
+
+    /// The due time of the earliest timer of the program that is pending, on either clock (#122). The timer that wakes a parked
+    /// inspector `wait` does not count. None without a timer.
+    pub fn next_timer_due(&self) -> Option<i64> {
+        let sched = self.sched.borrow();
+        sched
+            .pending
+            .values()
+            .filter(|p| !matches!(&p.action, Action::Host { name, .. } if *name == WAIT_WAKE))
+            .map(|p| p.due)
+            .min()
+    }
+
+    /// Wakes the loop after `delay` ms, so that a parked inspector `wait` is checked again (#122). A wake still waiting is
+    /// replaced, so one wake is pending at a time.
+    pub fn wake_for_wait(&mut self, delay: i64) {
+        self.sched.borrow_mut().debounce(WAIT_WAKE, delay, Rc::new(|| {}));
+    }
+
+    /// Whether the clock is fake (ADR 0031): it moves only with `advance`.
+    pub fn is_fake(&self) -> bool {
+        self.sched.borrow().fake.is_some()
     }
 
     /// The due time of the earliest pending timer of a fake clock (ADR 0067). None on a real clock, or without a timer.

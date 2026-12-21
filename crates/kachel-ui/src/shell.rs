@@ -367,6 +367,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) inspect_path: Option<(PathBuf, bool)>,
     /// The inspector, once its socket is open.
     pub(crate) inspector: Option<Inspector>,
+    /// The `wait`s of the inspector that wait for the shell to become idle, on a real clock (#122).
+    pub(crate) parked: Vec<crate::inspect::Parked>,
     /// Gets the panics of the handlers of the inspector as they happen (ADR 0031).
     pub(crate) reporter: Option<Reporter>,
     /// The surfaces the backend refused to open (E0016).
@@ -420,6 +422,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open: Vec::new(),
             inspect_path: None,
             inspector: None,
+            parked: Vec::new(),
             reporter: None,
             refused: 0,
             reload: Reload::new(),

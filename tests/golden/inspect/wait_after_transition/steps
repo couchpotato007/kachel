@@ -1,0 +1,6 @@
+# {socket} is the socket of the shell (ADR 0031); the clock is the held fake clock of the file.
+# A hover starts a 300 ms colour transition. `wait` answers once nothing animates: `waited` is at least 300 (fake time), and
+# the scene shows no animation after it.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=20 action=move
+inspect --socket {socket} --json wait
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1

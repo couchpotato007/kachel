@@ -31,11 +31,28 @@ const INVALID_PARAMS: i64 = -32602;
 const APP_ERROR: i64 = -32000;
 /// The fake time after which `clock.advance {settle: true}` gives up (E0032).
 const SETTLE_LIMIT_MS: i64 = 60_000;
+/// The `timeout` of `wait` when it has none, in ms (#122).
+const WAIT_DEFAULT_MS: i64 = 5_000;
 
 /// A request that arrived: the connection to answer on, and the line that was sent.
 pub(crate) struct Request {
     stream: UnixStream,
     line: String,
+}
+
+/// A `wait` on a real clock that is not idle yet (#122): its connection, its request id, the frame time it started at, and its
+/// timeout. It is answered from the loop, when the shell is idle or the timeout has passed.
+pub(crate) struct Parked {
+    stream: UnixStream,
+    id: Json,
+    started: i64,
+    timeout: i64,
+}
+
+/// What a request comes to: an answer at once, or a `wait` to park until the shell is idle.
+enum Begun {
+    Answer(Json),
+    Park { id: Json, timeout: i64 },
 }
 
 /// The structure of a tree for the revision (#121): per node in pre-order its `ident`, its type, its id, whether it exits, and
@@ -236,6 +253,23 @@ fn invalid(message: impl Into<String>) -> RpcError {
 /// An error that carries a diagnostic code (E0006, E0007, E0008, E0010, E0014).
 fn diagnostic(code: &str, message: String) -> RpcError {
     RpcError { code: APP_ERROR, data: Some(json!({"code": code, "message": message})), message }
+}
+
+/// The `timeout` of a `wait` in ms: `WAIT_DEFAULT_MS` when it is absent, never negative (#122).
+fn wait_timeout(params: &Json) -> Result<i64, RpcError> {
+    if params.get("timeout").is_none() {
+        return Ok(WAIT_DEFAULT_MS);
+    }
+    let timeout = int_param(params, "timeout")?;
+    if timeout < 0 {
+        return Err(invalid("`timeout` must not be negative"));
+    }
+    Ok(timeout)
+}
+
+/// The E0035 of a `wait` that did not see the shell idle within `timeout` ms (#122).
+fn not_idle(timeout: i64) -> RpcError {
+    diagnostic("E0035", format!("the shell did not become idle within {timeout} ms"))
 }
 
 fn state_error(error: StateError) -> RpcError {
@@ -559,18 +593,90 @@ fn pointer_position(params: &Json, root: &Node, action: PointerAction) -> Result
 
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Answers the requests that arrived since the last iteration (ADR 0031). Each request runs; then the shell settles and
-    /// renders, as after an event, and only then the answer is sent.
+    /// renders, as after an event, and only then the answer is sent. A `wait` on a real clock that is not idle is parked, and
+    /// answered by `serve_parked` (#122).
     pub(crate) fn serve_inspector(&mut self) {
         let requests = match &self.inspector {
             Some(inspector) => inspector.take(),
             None => return,
         };
         for Request { stream, line } in requests {
-            let answer = self.answer(&line);
-            self.tree.settle();
-            self.frame();
-            reply(stream, &answer);
+            match self.begin(&line) {
+                Begun::Answer(answer) => self.answer_on(stream, &answer),
+                Begun::Park { id, timeout } => {
+                    let started = self.tree.runtime().frame_time_ms();
+                    self.parked.push(Parked { stream, id, started, timeout });
+                }
+            }
         }
+        self.serve_parked();
+    }
+
+    /// Settles and renders the tree as after an event, then sends `answer` on `stream`.
+    fn answer_on(&mut self, stream: UnixStream, answer: &Json) {
+        self.tree.settle();
+        self.frame();
+        reply(stream, answer);
+    }
+
+    /// Answers the parked `wait`s (#122): one whose shell is idle gets `waited` (the real time it took), one whose timeout has
+    /// passed gets E0035. The others stay parked, and the loop is woken to check them again within a frame: nothing is parked
+    /// while no `wait` is waiting, so the loop is not woken then.
+    fn serve_parked(&mut self) {
+        if self.parked.is_empty() {
+            return;
+        }
+        let now = self.tree.runtime().frame_time_ms();
+        for parked in std::mem::take(&mut self.parked) {
+            let waited = now - parked.started;
+            if self.is_idle() {
+                self.answer_on(parked.stream, &response(parked.id, Ok(json!({"waited": waited}))));
+            } else if waited >= parked.timeout {
+                self.answer_on(parked.stream, &response(parked.id, Err(not_idle(parked.timeout))));
+            } else {
+                self.parked.push(parked);
+            }
+        }
+        if !self.parked.is_empty() {
+            self.tree.runtime().wake_for_wait(FRAME_MS);
+        }
+    }
+
+    /// Reads a request and runs it, unless it is a `wait` on a real clock that is not idle: that one is parked (#122).
+    fn begin(&mut self, line: &str) -> Begun {
+        self.sync_revision();
+        let request: Json = match serde_json::from_str(line) {
+            Ok(request) => request,
+            Err(e) => {
+                let error = RpcError { code: PARSE_ERROR, message: format!("parse error: {e}"), data: None };
+                return Begun::Answer(response(Json::Null, Err(error)));
+            }
+        };
+        let id = request.get("id").cloned().unwrap_or(Json::Null);
+        let Some(method) = request.get("method").and_then(Json::as_str) else {
+            let error = RpcError { code: INVALID_REQUEST, message: "a request needs a `method`".into(), data: None };
+            return Begun::Answer(response(id, Err(error)));
+        };
+        let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+        if method == "wait" && !self.tree.runtime().is_fake() {
+            return match wait_timeout(&params) {
+                Err(error) => Begun::Answer(response(id, Err(error))),
+                Ok(_) if self.is_idle() => Begun::Answer(response(id, Ok(json!({"waited": 0})))),
+                Ok(timeout) => Begun::Park { id, timeout },
+            };
+        }
+        let outcome = self.call(method, &params);
+        Begun::Answer(response(id, outcome))
+    }
+
+    /// Whether the shell is idle (#122): no surface's motion runs, and no timer of the program is due within `FRAME_MS`.
+    fn is_idle(&mut self) -> bool {
+        if self.open.iter().any(|open| open.motion.is_running()) {
+            return false;
+        }
+        let runtime = self.tree.runtime();
+        let now = runtime.now_ms();
+        runtime.next_timer_due().is_none_or(|due| due > now + FRAME_MS)
     }
 
     /// Brings the revision up to date (#121). It changes when the structure of the tree changes: an element appears or
@@ -613,26 +719,6 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Err(RpcError { code: APP_ERROR, message, data: Some(data) })
     }
 
-    /// The answer to one request line: a JSON-RPC response, with the same id as the request.
-    fn answer(&mut self, line: &str) -> Json {
-        self.sync_revision();
-        let request: Json = match serde_json::from_str(line) {
-            Ok(request) => request,
-            Err(e) => {
-                let error = RpcError { code: PARSE_ERROR, message: format!("parse error: {e}"), data: None };
-                return response(Json::Null, Err(error));
-            }
-        };
-        let id = request.get("id").cloned().unwrap_or(Json::Null);
-        let Some(method) = request.get("method").and_then(Json::as_str) else {
-            let error = RpcError { code: INVALID_REQUEST, message: "a request needs a `method`".into(), data: None };
-            return response(id, Err(error));
-        };
-        let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-        let outcome = self.call(method, &params);
-        response(id, outcome)
-    }
-
     fn call(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
         match method {
             "tree" => self.tree_of(params),
@@ -644,6 +730,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "key" => self.key(params),
             "pointer" => self.pointer(params),
             "clock.advance" => self.clock_advance(params),
+            "wait" => self.wait_fake(params),
             "fake.log" => self.fake_log(params),
             "reload.status" => Ok(self.reload_status()),
             _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
@@ -1167,6 +1254,23 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             _ => return Err(invalid("`clock.advance` takes `by` or `settle: true`, one of them")),
         };
         Ok(json!({"advanced": advanced}))
+    }
+
+    /// `wait {timeout?}` on a fake clock (#122): steps frames of `FRAME_MS` (the timers due on the way run) until the shell is
+    /// idle. The reply is the fake time that passed; E0035 once `timeout` of fake time has passed without it.
+    fn wait_fake(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let timeout = wait_timeout(params)?;
+        let start = self.tree.runtime().now_ms();
+        loop {
+            let elapsed = self.tree.runtime().now_ms() - start;
+            if self.is_idle() {
+                return Ok(json!({"waited": elapsed}));
+            }
+            if elapsed >= timeout {
+                return Err(not_idle(timeout));
+            }
+            self.advance_frames(FRAME_MS.min(timeout - elapsed))?;
+        }
     }
 
     /// Moves the fake clock forward by `by` ms in frames (see `clock_advance`).

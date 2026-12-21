@@ -2527,6 +2527,26 @@ Corrected: read the tree again and use its revision.
 ",
     },
     CodeInfo {
+        code: "E0035",
+        title: "the shell did not become idle within the timeout",
+        explain: "\
+E0035: the shell did not become idle within N ms
+
+`wait` answers once the shell is idle: no surface's motion runs, and no timer of the program is due within a frame (#122).
+A timer that repeats every few milliseconds, or an animation that never ends, keeps the shell busy. The inspector gives up
+after `timeout` (5000 ms by default) and reports E0035; the shell is not changed.
+
+Wrong: a `time.every` that ticks every 10 ms, so that the shell is never idle, and a `wait` with the default timeout.
+
+    inspect wait
+
+Corrected: stop the loop, or wait for a fixed time instead with `clock.advance by=N`, and raise the timeout only when the
+animation really is long.
+
+    inspect wait timeout=10000
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\
