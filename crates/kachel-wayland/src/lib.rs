@@ -12,7 +12,7 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::rc::Rc;
 
-use app::{positioner_params, App, Bar, GpuSurface, Role};
+use app::{anchor_rect, positioner_params, App, Bar, GpuSurface, Role};
 use calloop::generic::Generic;
 use calloop::{Interest, Mode, PostAction};
 use kachel_ir::{Anchor, Runtime};
@@ -485,21 +485,15 @@ impl WaylandBackend {
     }
 }
 
-/// Sets the requests of the positioner of `popup` for a popup of `size` (#119): its size, its anchor rectangle (rounded, at
-/// least 1 px), and the anchor, gravity, offset and constraint adjustment of `positioner_params`.
+/// Sets the requests of the positioner of `popup` for a popup of `size` (#119): its size, its anchor rectangle with the gap
+/// (`anchor_rect`), and the anchor, gravity and constraint adjustment of `positioner_params`. No offset is set.
 fn configure_positioner(positioner: &XdgPositioner, popup: &PopupDesc, size: (f32, f32)) {
-    let (anchor, gravity, (x, y), adjustment) = positioner_params(popup);
-    let rect = popup.anchor;
+    let (anchor, gravity, adjustment) = positioner_params(popup);
+    let (x, y, w, h) = anchor_rect(popup);
     positioner.set_size((size.0.round() as i32).max(1), (size.1.round() as i32).max(1));
-    positioner.set_anchor_rect(
-        rect.x.round() as i32,
-        rect.y.round() as i32,
-        (rect.w.round() as i32).max(1),
-        (rect.h.round() as i32).max(1),
-    );
+    positioner.set_anchor_rect(x, y, w, h);
     positioner.set_anchor(anchor);
     positioner.set_gravity(gravity);
-    positioner.set_offset(x, y);
     positioner.set_constraint_adjustment(adjustment);
 }
 

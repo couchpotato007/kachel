@@ -455,11 +455,10 @@ impl PopupHandler for App {
     }
 }
 
-/// The positioner of a popup (#119, ADR 0072 point 5): the anchor, the gravity, the offset and the constraint adjustment for
-/// `popup`, from the table of the placements. `Stretch` is aligned as `Start`.
-pub(crate) fn positioner_params(popup: &PopupDesc) -> (Anchor, Gravity, (i32, i32), ConstraintAdjustment) {
+/// The positioner of a popup (#119, ADR 0072 point 5): the anchor, the gravity and the constraint adjustment for `popup`,
+/// from the table of the placements. `Stretch` is aligned as `Start`. The gap is not an offset: see `anchor_rect`.
+pub(crate) fn positioner_params(popup: &PopupDesc) -> (Anchor, Gravity, ConstraintAdjustment) {
     use ConstraintAdjustment as C;
-    let o = popup.offset.round() as i32;
     // The anchor and the gravity of a placement, for its start, centre and end aligns.
     let (start, center, end) = match popup.placement {
         Placement::Below => (
@@ -486,13 +485,26 @@ pub(crate) fn positioner_params(popup: &PopupDesc) -> (Anchor, Gravity, (i32, i3
         Align::Center => center,
         Align::End => end,
     };
-    let (offset, adjustment) = match popup.placement {
-        Placement::Below => ((0, o), C::FlipY | C::SlideX),
-        Placement::Above => ((0, -o), C::FlipY | C::SlideX),
-        Placement::Right => ((o, 0), C::FlipX | C::SlideY),
-        Placement::Left => ((-o, 0), C::FlipX | C::SlideY),
+    let adjustment = match popup.placement {
+        Placement::Below | Placement::Above => C::FlipY | C::SlideX,
+        Placement::Right | Placement::Left => C::FlipX | C::SlideY,
     };
-    (anchor, gravity, offset, adjustment)
+    (anchor, gravity, adjustment)
+}
+
+/// The anchor rectangle of a popup, in its parent's coordinates (#119, ADR 0072 point 5): the anchor, rounded, and grown by
+/// the gap `offset` on both sides of the main axis (up and down for Below and Above, left and right otherwise), at least
+/// 1 by 1. The gap is in the rectangle and not in an offset of the positioner: a flip inverts the anchor and the gravity and
+/// keeps the offset as it is (sway does), so an offset would put the gap on the wrong side of a flipped popup.
+pub(crate) fn anchor_rect(popup: &PopupDesc) -> (i32, i32, i32, i32) {
+    let a = popup.anchor;
+    let o = popup.offset.round() as i32;
+    let (x, y, w, h) = (a.x.round() as i32, a.y.round() as i32, a.w.round() as i32, a.h.round() as i32);
+    let (x, y, w, h) = match popup.placement {
+        Placement::Below | Placement::Above => (x, y - o, w, h + 2 * o),
+        Placement::Left | Placement::Right => (x - o, y, w + 2 * o, h),
+    };
+    (x, y, w.max(1), h.max(1))
 }
 
 impl ProvidesRegistryState for App {
@@ -508,7 +520,7 @@ smithay_client_toolkit::delegate_dispatch2!(App);
 
 #[cfg(test)]
 mod tests {
-    use super::positioner_params;
+    use super::{anchor_rect, positioner_params};
     use kachel_ui::{Align, Bounds, Placement, PopupDesc, SurfaceId};
     use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
         Anchor, ConstraintAdjustment as C, Gravity,
@@ -531,26 +543,42 @@ mod tests {
     #[test]
     fn the_positioner_of_each_placement_and_align_is_the_table() {
         let rows = [
-            (Placement::Below, Align::Start, Anchor::BottomLeft, Gravity::BottomRight, (0, 4), C::FlipY | C::SlideX),
-            (Placement::Below, Align::Center, Anchor::Bottom, Gravity::Bottom, (0, 4), C::FlipY | C::SlideX),
-            (Placement::Below, Align::End, Anchor::BottomRight, Gravity::BottomLeft, (0, 4), C::FlipY | C::SlideX),
-            (Placement::Above, Align::Start, Anchor::TopLeft, Gravity::TopRight, (0, -4), C::FlipY | C::SlideX),
-            (Placement::Above, Align::Center, Anchor::Top, Gravity::Top, (0, -4), C::FlipY | C::SlideX),
-            (Placement::Above, Align::End, Anchor::TopRight, Gravity::TopLeft, (0, -4), C::FlipY | C::SlideX),
-            (Placement::Right, Align::Start, Anchor::TopRight, Gravity::BottomRight, (4, 0), C::FlipX | C::SlideY),
-            (Placement::Right, Align::Center, Anchor::Right, Gravity::Right, (4, 0), C::FlipX | C::SlideY),
-            (Placement::Right, Align::End, Anchor::BottomRight, Gravity::TopRight, (4, 0), C::FlipX | C::SlideY),
-            (Placement::Left, Align::Start, Anchor::TopLeft, Gravity::BottomLeft, (-4, 0), C::FlipX | C::SlideY),
-            (Placement::Left, Align::Center, Anchor::Left, Gravity::Left, (-4, 0), C::FlipX | C::SlideY),
-            (Placement::Left, Align::End, Anchor::BottomLeft, Gravity::TopLeft, (-4, 0), C::FlipX | C::SlideY),
+            (Placement::Below, Align::Start, Anchor::BottomLeft, Gravity::BottomRight, C::FlipY | C::SlideX),
+            (Placement::Below, Align::Center, Anchor::Bottom, Gravity::Bottom, C::FlipY | C::SlideX),
+            (Placement::Below, Align::End, Anchor::BottomRight, Gravity::BottomLeft, C::FlipY | C::SlideX),
+            (Placement::Above, Align::Start, Anchor::TopLeft, Gravity::TopRight, C::FlipY | C::SlideX),
+            (Placement::Above, Align::Center, Anchor::Top, Gravity::Top, C::FlipY | C::SlideX),
+            (Placement::Above, Align::End, Anchor::TopRight, Gravity::TopLeft, C::FlipY | C::SlideX),
+            (Placement::Right, Align::Start, Anchor::TopRight, Gravity::BottomRight, C::FlipX | C::SlideY),
+            (Placement::Right, Align::Center, Anchor::Right, Gravity::Right, C::FlipX | C::SlideY),
+            (Placement::Right, Align::End, Anchor::BottomRight, Gravity::TopRight, C::FlipX | C::SlideY),
+            (Placement::Left, Align::Start, Anchor::TopLeft, Gravity::BottomLeft, C::FlipX | C::SlideY),
+            (Placement::Left, Align::Center, Anchor::Left, Gravity::Left, C::FlipX | C::SlideY),
+            (Placement::Left, Align::End, Anchor::BottomLeft, Gravity::TopLeft, C::FlipX | C::SlideY),
         ];
-        for (placement, align, anchor, gravity, offset, adjustment) in rows {
+        for (placement, align, anchor, gravity, adjustment) in rows {
             assert_eq!(
                 positioner_params(&popup(placement, align)),
-                (anchor, gravity, offset, adjustment),
+                (anchor, gravity, adjustment),
                 "{placement:?} {align:?}"
             );
         }
+    }
+
+    /// The gap is grown into the anchor rectangle on both sides of the main axis, so a flipped popup keeps it (#119).
+    #[test]
+    fn the_gap_is_in_the_anchor_rectangle_on_both_sides_of_the_main_axis() {
+        let anchored = |placement| PopupDesc {
+            anchor: Bounds { x: 2.0, y: 2.0, w: 48.0, h: 26.0 },
+            offset: 4.0,
+            ..popup(placement, Align::Center)
+        };
+        assert_eq!(anchor_rect(&anchored(Placement::Below)), (2, -2, 48, 34));
+        assert_eq!(anchor_rect(&anchored(Placement::Above)), (2, -2, 48, 34));
+        assert_eq!(anchor_rect(&anchored(Placement::Right)), (-2, 2, 56, 26));
+        assert_eq!(anchor_rect(&anchored(Placement::Left)), (-2, 2, 56, 26));
+        let none = PopupDesc { offset: 0.0, ..anchored(Placement::Below) };
+        assert_eq!(anchor_rect(&none), (2, 2, 48, 26), "no gap: the anchor itself");
     }
 
     #[test]

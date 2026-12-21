@@ -567,7 +567,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 BackendEvent::Frame(surface) => self.frame_callback(surface),
                 BackendEvent::Key { surface, name, text, ctrl, alt, shift, super_ } => {
                     let press = KeyPress { name, text, ctrl, alt, shift, logo: super_ };
-                    self.key_event(surface, &press);
+                    let target = self.key_target(surface);
+                    self.key_event(target, &press);
                 }
                 BackendEvent::PopupPlaced { surface, x, y } => self.popup_placed(surface, (x, y)),
                 BackendEvent::PopupDone(surface) => self.popup_done(surface),
@@ -575,6 +576,20 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         self.tree.settle();
         self.frame();
+    }
+
+    /// The surface a key of the keyboard focus of `surface` goes to (#119): the most recently opened grabbing popup of it, its
+    /// descendants included, which holds the keys while it grabs; `surface` itself when it has none. Sway gives a popup of a
+    /// layer surface no keyboard focus, so the keys go through the parent. Only the backend's keys are routed: the inspector's
+    /// `key` names its surface.
+    fn key_target(&self, surface: SurfaceId) -> SurfaceId {
+        self.open
+            .iter()
+            .enumerate()
+            .filter(|(_, open)| open.id != surface && grabs(open) && self.ancestry(open.id).contains(&surface))
+            .map(|(at, open)| (at, open.id))
+            .max_by_key(|(at, _)| *at)
+            .map_or(surface, |(_, id)| id)
     }
 
     /// A frame callback of `surface` arrived (ADR 0032): its running transition is drawn again. A surface without a running
@@ -1527,6 +1542,36 @@ pub fn main()
   shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
 end
 "#;
+
+    /// A key that the backend reports for a bar with an open grabbing popup goes to the popup (#119): the bar has no `on_key`, so
+    /// an Escape the popup does not handle dismisses it. Without the routing the bar would take the key and nothing would close.
+    #[test]
+    fn a_backend_key_goes_to_the_grabbing_popup_of_its_surface() {
+        let dir = std::env::temp_dir().join(format!("kachel-route-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, POPUP_PROGRAM).expect("the program is written");
+        let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let opened = Rc::new(Cell::new(0));
+        let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+        with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+            let bar = shell.open[0].id;
+            queued.borrow_mut().push(BackendEvent::Key {
+                surface: bar,
+                name: "Escape".to_string(),
+                text: String::new(),
+                ctrl: false,
+                alt: false,
+                shift: false,
+                super_: false,
+            });
+            shell.apply_backend_events();
+            let root = &shell.open[0].last.as_ref().expect("a frame").0;
+            assert_eq!(texts(root), vec!["1".to_string()], "the Escape reached the popup and dismissed it");
+            assert_eq!(shell.open.len(), 1, "the popup is closed");
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     /// A backend that gives the events the test queues, and counts the surfaces it opens (#119).
     struct Scripted {
