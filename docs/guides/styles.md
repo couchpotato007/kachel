@@ -61,6 +61,25 @@ component Lift()
 end
 ```
 
+`s.self_start`, `s.self_center`, `s.self_end` and `s.self_stretch` align one child on the cross axis of its container, whatever
+the container's `items` say (CSS `align-self`; `items_*` is the default for every child). `s.self_stretch` fills the cross
+axis (the height in a `Row`, the width in a `Column`) unless the child has its own size there. `s.self_auto` gives the choice
+back to `items`, the default. `s.flex_wrap` lets a `Row`, `Column` or `Box` continue on the next line when its children do
+not fit, and `s.flex_nowrap` (the default) keeps them on one line. With `flex_wrap` the `gap` applies between the lines too.
+The scene JSON shows `align_self` on a child that has one, and `wrap` on a container that wraps.
+
+```kachel check
+import "kachel/style" as s
+
+component Tags()
+  Row { style = [s.flex_wrap, s.gap(1), s.w_px(120px), s.items_start],
+    Box { style = [s.w(10), s.h(10), s.self_end, s.bg(s.red_500)] },
+    Box { style = [s.w(10), s.h(20), s.self_center, s.bg(s.blue_500)] },
+    Box { style = [s.w(10), s.self_stretch, s.bg(s.green_500)] },
+  }
+end
+```
+
 ```kachel run
 import "kachel/style" as s
 import "std/array"

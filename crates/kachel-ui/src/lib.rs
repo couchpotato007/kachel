@@ -358,20 +358,31 @@ fn leaf_style(c: &Computed, root: bool, surface: (f32, f32), content: (f32, f32)
         max_size,
         margin: margin_rect(c.margin),
         border: border_rect(c.border),
-        align_self: c.align_self.map(taffy_align),
+        align_self: c.align_self.map(taffy_self),
         flex_grow: c.grow,
         flex_shrink: c.shrink,
         ..Default::default()
     }
 }
 
-/// The taffy alignment of a cross-axis alignment: the `items` of a container and the `align_self` of a child (M5-07).
+/// The taffy alignment of a cross-axis alignment: the `items` of a container (M4).
 fn taffy_align(align: Align) -> AlignItems {
     match align {
         Align::Start => AlignItems::START,
         Align::Center => AlignItems::CENTER,
         Align::End => AlignItems::END,
         Align::Stretch => AlignItems::STRETCH,
+    }
+}
+
+/// The taffy `align_self` of a child (`self_*`, M5-07): the same alignments as `items`, with `FlexStart` and `FlexEnd`
+/// for the two ends.
+fn taffy_self(align: Align) -> AlignSelf {
+    match align {
+        Align::Start => AlignSelf::FLEX_START,
+        Align::Center => AlignSelf::CENTER,
+        Align::End => AlignSelf::FLEX_END,
+        Align::Stretch => AlignSelf::STRETCH,
     }
 }
 
@@ -456,7 +467,7 @@ fn container(c: &Computed, direction: FlexDirection, root: bool, surface: (f32, 
         flex_wrap,
         align_content,
         align_items: cross,
-        align_self: c.align_self.map(taffy_align),
+        align_self: c.align_self.map(taffy_self),
         justify_content: main,
         gap,
         padding: taffy::Rect {
