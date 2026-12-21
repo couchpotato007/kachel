@@ -97,6 +97,12 @@ pub enum Command {
     Border { rect: [f32; 4], radius: f32, widths: [f32; 4], color: [u8; 4] },
     /// One line of text with its top left corner at (`x`, `y`), in `size` and a font `weight`.
     Text { text: String, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4] },
+    /// A box shadow of the rectangle `rect` (`[x, y, w, h]`) with corners of `radius`: the shadow rectangle is moved by
+    /// `x` and `y`, grown by `spread` on every side, and blurred with `blur` (ADR 0070). It is not painted under `rect`.
+    Shadow { rect: [f32; 4], radius: f32, x: f32, y: f32, blur: f32, spread: f32, color: [u8; 4] },
+    /// A linear gradient of the rectangle `rect` with corners of `radius`, in `direction` (0 up, clockwise, 0 to 7, see
+    /// `gpu`), through the colour `stops` (position from 0 to 1, straight RGBA), mixed in OKLab (ADR 0070).
+    Gradient { rect: [f32; 4], radius: f32, direction: u8, stops: Vec<(f32, [u8; 4])> },
 }
 
 /// What a surface paints: its size in device pixels, its scale, its background (straight RGBA) and the commands in paint
@@ -156,6 +162,20 @@ impl<'a> Painter<'a> {
     /// one: the inner corners have the radius less the widest side, at least 0 (ADR 0033).
     pub fn border(&mut self, rect: [f32; 4], radius: f32, widths: [f32; 4], color: [u8; 4]) {
         self.list.commands.push(Command::Border { rect, radius, widths, color });
+    }
+
+    /// Records a box shadow of the rectangle `rect` (`[x, y, w, h]`, logical pixels) with corners of `radius`, moved by
+    /// `offset` (`[x, y]`), grown by `spread` on every side, blurred with `blur` (CSS blur radius), in `color` (straight
+    /// RGBA). It is not painted under `rect` (ADR 0070).
+    pub fn shadow(&mut self, rect: [f32; 4], radius: f32, offset: [f32; 2], blur: f32, spread: f32, color: [u8; 4]) {
+        let [x, y] = offset;
+        self.list.commands.push(Command::Shadow { rect, radius, x, y, blur, spread, color });
+    }
+
+    /// Records a linear gradient of the rectangle `rect` with corners of `radius`, in `direction` (0 to 7), through the
+    /// colour `stops` (position from 0 to 1, straight RGBA) (ADR 0070).
+    pub fn gradient(&mut self, rect: [f32; 4], radius: f32, direction: u8, stops: &[(f32, [u8; 4])]) {
+        self.list.commands.push(Command::Gradient { rect, radius, direction, stops: stops.to_vec() });
     }
 
     /// The recorded list of commands.
