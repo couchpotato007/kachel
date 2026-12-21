@@ -1,11 +1,14 @@
 import "kachel/shell"
 
--- A button that writes its state on a click; the revision of the tree changes with the write (#121).
+-- A button that shows a text the first time it is clicked: the click adds an element, so the structure changes and the
+-- revision moves (#121).
 component Bar({output})
-  state clicks = 0
+  state shown = false
   Row {
-    Button { text = "go", id = "go", on_click = fn() clicks = clicks + 1 end },
-    Text { text = "clicks {clicks}" },
+    Button { text = "go", id = "go", on_click = fn() shown = true end },
+    if shown then
+      Text { text = "shown" },
+    end,
   }
 end
 

@@ -3,6 +3,8 @@
 //! answers each request after it has settled and rendered, so an answer shows the frame that follows the request.
 
 use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -34,6 +36,19 @@ const SETTLE_LIMIT_MS: i64 = 60_000;
 pub(crate) struct Request {
     stream: UnixStream,
     line: String,
+}
+
+/// The structure of a tree for the revision (#121): per node in pre-order its `ident`, its type, its id, whether it exits, and
+/// its number of children, so that trees of another shape do not give the same sequence.
+fn shape_of(node: &Node, hasher: &mut impl Hasher) {
+    node.ident.hash(hasher);
+    kind_of(node).0.hash(hasher);
+    node_id(node).hash(hasher);
+    node.exiting.hash(hasher);
+    node.children.len().hash(hasher);
+    for child in &node.children {
+        shape_of(child, hasher);
+    }
 }
 
 /// The criteria of `find` (#121): each one that is given must match.
@@ -555,18 +570,29 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// The answer to one request line: a JSON-RPC response, with the same id as the request.
-    /// Brings the revision up to date (#121): it counts the writes to state, the reloads and the surfaces that open or
-    /// close. Hover, press, focus and animation frames do not count. It is synced before each request, so the request and
-    /// its answer see the same revision.
+    /// Brings the revision up to date (#121). It changes when the structure of the tree changes: an element appears or
+    /// leaves, a `for` is reordered, a surface opens or closes, a reload installs new code. A text, a style, a prop value
+    /// or a size does not change it. Synced before each request, so a request and its answer see the same revision.
     fn sync_revision(&mut self) {
-        let writes = self.tree.runtime().session().write_count();
-        let surfaces: Vec<SurfaceId> = self.open.iter().map(|open| open.id).collect();
-        let now = (writes, self.reload.generation, surfaces);
-        if matches!(&self.revision_seen, Some(seen) if *seen != now) {
+        let shape = self.shape_hash();
+        if matches!(self.revision_seen, Some(seen) if seen != shape) {
             self.revision += 1;
         }
-        self.revision_seen = Some(now);
+        self.revision_seen = Some(shape);
+    }
+
+    /// The hash of the structure the revision follows (#121): the reload generation and, per open surface in order, its id,
+    /// its name and the shape of its last tree.
+    fn shape_hash(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.reload.generation.hash(&mut hasher);
+        for open in &self.open {
+            (open.id, &open.name, open.last.is_some()).hash(&mut hasher);
+            if let Some((node, _)) = &open.last {
+                shape_of(node, &mut hasher);
+            }
+        }
+        hasher.finish()
     }
 
     /// The `revision` an action names (#121): when it is not the current one, the action is not performed and the error
@@ -584,6 +610,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Err(RpcError { code: APP_ERROR, message, data: Some(data) })
     }
 
+    /// The answer to one request line: a JSON-RPC response, with the same id as the request.
     fn answer(&mut self, line: &str) -> Json {
         self.sync_revision();
         let request: Json = match serde_json::from_str(line) {

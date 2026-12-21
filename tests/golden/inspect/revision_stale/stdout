@@ -5,8 +5,8 @@ clicked 0/0/0
 $ inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0 revision=1
 {"error":{"code":-32000,"message":"the tree changed since revision 1","data":{"code":"E0034","message":"the tree changed since revision 1","revision":2}}}
 exit 1
-$ inspect --socket {socket} state.get path=Bar
-state clicks = 1
 $ inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
 error[E0034]: the tree changed since revision 1
 exit 1
+$ inspect --socket {socket} state.get path=Bar
+state shown = true

@@ -1,0 +1,8 @@
+# The revision is 1. Ticks of the clock and a click that changes only a text leave the structure as it is: the revision
+# stays, and a click with it still runs.
+inspect --socket {socket} --json find id=go
+advance 3s
+inspect --socket {socket} --json find id=go
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+inspect --socket {socket} --json find id=go
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1

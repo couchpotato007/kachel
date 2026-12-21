@@ -40,12 +40,15 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
 - `find [surface=NAME] [type=T] [text=S] [id=ID]`: the nodes that match every criterion given (at least one is needed).
   `type` is the node type as `tree` writes it (`Button`), `text` a part of the node's `text` prop (case sensitive), `id`
   the node's id. Each match gives its surface, its path (the form `click` takes), its type, and its id and text when it has
-  them. `find` and `tree` also report the `revision`.
+  them. A node that is leaving (`exiting`, a ghost of an `if`) is still found, with `"exiting": true`. `find` and `tree`
+  also report the `revision`.
 - `id` is a prop of every built-in element: `Button { text = "go", id = "go" }`. It names the element for `find` and for
   agents; it changes neither layout nor paint. Two elements of one surface with the same id give W0015 (`kachel explain
-  W0015`): once on stderr at runtime, and in the `warnings` of the surface in `tree`.
-- The `revision` starts at 1 and changes when state is written (a handler, a timer, a service, `state.set`), when a surface
-  opens or closes, and when a reload installs new code. Hover, press, focus and animation frames do not change it.
+  W0015`): once on stderr at runtime, and in the `warnings` of the surface in `tree`. An element that is leaving does not
+  count, so an id can move from one element to the next.
+- The `revision` starts at 1 and changes when the structure of the tree changes: an element appears or leaves, a `for` is
+  reordered, a surface opens or closes, a reload installs new code. Text, style, prop values and sizes do not change it,
+  so a ticking clock keeps the revision; a node path stays valid while it does.
 - `click`, `pointer` and `key` accept `revision=N`. When the tree has another revision, the action is not performed and the
   error is E0034 (`kachel explain E0034`), with the current revision in its data.
 

@@ -398,9 +398,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     warned_ids: Vec<(String, String)>,
     /// The revision of the tree (#121): it starts at 1 and counts the changes the inspector can see (see `sync_revision`).
     pub(crate) revision: u64,
-    /// What the revision was last synced with: the writes, the reload generation and the open surfaces. `None` before the
-    /// first request.
-    pub(crate) revision_seen: Option<(u64, u64, Vec<SurfaceId>)>,
+    /// The hash of the tree structure the revision was last synced with (`shape_hash`). `None` before the first request.
+    pub(crate) revision_seen: Option<u64>,
     /// The popups the compositor dismissed (`BackendEvent::PopupDone`) whose node is still requested: the next sync closes
     /// and opens them again (#119).
     compositor_dismissed: Vec<SurfaceId>,
