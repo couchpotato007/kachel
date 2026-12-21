@@ -16,6 +16,33 @@ Bars on the outputs of a shell, and the `--headless` mode that renders them offs
   machine's GPU unless a `VK_*` driver variable is set (ADR 0066).
 - A surface is rendered only when a binding in its tree changed or it opens: an idle shell renders nothing.
 
+## Hover
+
+`on_hover` is a prop of every element (`Text`, `Button`, `Row`, `Column`, `Box`): a function `fn(h) -> ()` that is called
+with `true` when the pointer enters the node and with `false` when it leaves (#117). Use it for tooltips and for effects
+the `hover` style cannot express.
+
+```kachel check
+import "kachel/style" as s
+
+component Tip()
+  state hot = false
+  Row { style = [s.p(1)],
+    on_hover = fn(h) hot = h end,
+    Text { text = if hot then "over the row" else "" end },
+  }
+end
+```
+
+- Order: when the pointer moves, the nodes it left are called with `false`, deepest first, and then the nodes it entered
+  are called with `true`, from the root down. A node the pointer stays over is not called. A node that is leaving gets no
+  call.
+- There is no readable hovered signal: a handler cannot ask whether the pointer is over its node. It sees the changes, so
+  it writes its own state from them.
+- A panic in a handler is reported and undoes its state writes, as a click does. The other calls of the same move still
+  run, and the first error goes back to the client.
+- The headless inspector's `pointer` and the pointer of a Wayland bar fire the same handlers in the same order.
+
 ## Keyboard
 
 `on_key` is a prop of every element (`Text`, `Button`, `Row`, `Column`, `Box`): a function `fn(k) -> bool` that returns

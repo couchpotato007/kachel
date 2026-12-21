@@ -40,6 +40,7 @@ import \"kachel/style\" as s
 -- One bar per output: its name and the clicks of its button.
 component Bar({output})
   state clicks = 0
+  state hot = false
   Row { style = [s.gap_px(6px)],
     Text { text = \"{output} {clicks}\", style = [s.text_px(16px)] },
     Button {
@@ -47,6 +48,7 @@ component Bar({output})
       on_click = fn()
         clicks = clicks + 1
       end,
+      on_hover = fn(h) hot = h end,
       style = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)]), s.pressed([s.bg(#64748b)])],
     },
   }
@@ -311,6 +313,11 @@ fn bar_text(surfaces: &Json, bar: &str) -> Option<String> {
 }
 
 /// The `hovered` and `pressed` flags of the Button of `bar-HEADLESS-1`, as the inspector shows them; None while not drawn.
+/// The `hot` state of the test bar, which its button's `on_hover` sets (#117), or None while the inspector cannot answer.
+fn hot_state(socket: &Path) -> Option<bool> {
+    try_inspect(socket, &["state.get", "path=Bar"])?["state"]["hot"].as_bool()
+}
+
 fn button_state(socket: &Path) -> Option<(bool, bool)> {
     let surfaces = try_surfaces(socket)?;
     let button = find_node(&surfaces["bar-HEADLESS-1"]["root"], "Button")?;
@@ -509,6 +516,8 @@ fn bars_on_each_output(backend: &str) {
     sleep(Duration::from_millis(300));
     // Over the button it is hovered (ADR 0033), not pressed.
     wait_for("the button to be hovered", || button_state(&socket) == Some((true, false)));
+    // The enter reached the button's on_hover (#117): the bar's state says so.
+    wait_for("the on_hover of the button to be called with true", || hot_state(&socket) == Some(true));
     // A press presses it; its release unpresses it and runs its on_click, which the bar shows (ADR 0032).
     pointer.press();
     wait_for("the button to be pressed", || button_state(&socket) == Some((true, true)));
@@ -524,6 +533,7 @@ fn bars_on_each_output(backend: &str) {
     // Off the bar is a leave: nothing is hovered or pressed any more.
     pointer.move_to(400, 300, OUTPUT_SIZE);
     wait_for("the button to be left", || button_state(&socket) == Some((false, false)));
+    wait_for("the on_hover of the button to be called with false", || hot_state(&socket) == Some(false));
     assert_eq!(surfaces(&socket)["bar-HEADLESS-1"]["root"]["hovered"], false, "the bar itself is not hovered either");
 
     // A created output gets a bar; unplugging it closes the bar and leaves the other one (SPEC 10.6).

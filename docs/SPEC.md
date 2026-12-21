@@ -484,6 +484,10 @@ and a golden test.
   and at the target) or `settle=true` (frames until no transition runs, E0032 after 60 s); it replies `{"advanced": ms}`.
   A scene node whose transitions run carries `animations`: `[{property, from, to, progress, kind}]`, and its `computed`
   carries `transition` (`{groups, duration, easing}`) when a transition is written.
+- M5 (ADR 0033 amendment, #117): the prop `on_hover` (`fn(bool) -> ()`) on every built-in element, beside `on_key`. The
+  pointer calls it with `false` for each node it leaves (deepest first), then with `true` for each node it enters (root
+  down). The same order on the headless inspector and on Wayland. The handlers are not told whether the pointer is over
+  them.
 - M5 (ADR 0071, #115): the prop `on_key` (`fn({name, text, ctrl, alt, shift, super}) -> bool`) on every built-in element,
   the focus set by clicks, and the bubbling of a key from the focused node to the root (ADR 0071). The inspector method
   `key {surface, key, text?, mods?}` replies `{"handled_by", "focused"}`; an unknown modifier is E0033. The scene marks the

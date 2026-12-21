@@ -1,0 +1,2 @@
+main.kl:3:16: error[E0301]: expected fn(bool) -> (), found fn(int) -> int
+  label at 3:26: int because of this operand

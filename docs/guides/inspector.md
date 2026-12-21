@@ -18,7 +18,8 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   the node. A panicking handler has its state writes undone and is reported; its actions stay.
 - `pointer surface=NAME x=X y=Y` or `node=P`, `action=move|down|up|leave`: drives the hover and pressed state of a
   surface; `up` over the pressed node runs its handler as `click` does. The result lists the hovered paths and the
-  pressed and clicked paths.
+  pressed and clicked paths. A change of the hovered paths calls the `on_hover` handlers of those nodes (the surfaces
+  guide).
 - `key surface=NAME key=KEYSYM [text=T] [mods=ctrl,alt,shift,super]`: delivers a key as the keyboard would, to the focused
   node and up through its ancestors (the `on_key` handlers of the surfaces guide). `key` is the xkb keysym name and is
   required. The reply lists `handled_by`, the path of the node that returned `true` (or null), and `focused`, the path of

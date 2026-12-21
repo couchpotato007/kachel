@@ -1,0 +1,16 @@
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=30 action=move
+{"hovered":["0","0/0","0/0/0"],"pressed":null,"clicked":null}
+$ inspect --socket {socket} state.get path=Bar
+state log = "row:in a:in "
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=60 y=30 action=move
+{"hovered":["0","0/0","0/0/1"],"pressed":null,"clicked":null}
+$ inspect --socket {socket} state.get path=Bar
+state log = "row:in a:in a:out b:in "
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=300 y=30 action=move
+{"hovered":["0","0/0"],"pressed":null,"clicked":null}
+$ inspect --socket {socket} state.get path=Bar
+state log = "row:in a:in a:out b:in b:out "
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+{"hovered":[],"pressed":null,"clicked":null}
+$ inspect --socket {socket} state.get path=Bar
+state log = "row:in a:in a:out b:in b:out row:out "

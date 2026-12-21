@@ -247,6 +247,15 @@ fn handler(node: &Node) -> Option<Owned> {
         .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
 }
 
+/// The `on_hover` handler of a node, if the element has one (#117).
+fn hover_handler(node: &Node) -> Option<Owned> {
+    node.props
+        .iter()
+        .find(|(label, _)| &**label == "on_hover")
+        .map(|(_, value)| value.clone())
+        .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
+}
+
 /// The topmost node at (x, y) that has a handler, as its index path. Paint order is the tree's pre-order, so the last match
 /// is the topmost one (ADR 0031).
 fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Owned)>) {
@@ -647,10 +656,37 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.tree.damage(scope);
         }
         self.open[index].pointer = pointer.clone();
-        if let Some(value) = handler_to_run {
-            self.run_handler(&value)?;
-        }
+        let hover = self.run_hover(&root, &before.hovered, &pointer.hovered);
+        let clicking = match handler_to_run {
+            Some(value) => self.run_handler(&value),
+            None => Ok(()),
+        };
+        hover?;
+        clicking?;
         Ok((pointer, clicked))
+    }
+
+    /// Calls the `on_hover` handlers for a change of the hovered paths (#117): the nodes the pointer left are called with
+    /// `false`, deepest first, then the nodes it entered are called with `true`, from the root down. Each call is a
+    /// transaction (`run_closure`); a panic does not stop the other calls, and the first error is returned. A path that is
+    /// not in `root`, or a node that is exiting, is skipped.
+    fn run_hover(&mut self, root: &Node, before: &[String], after: &[String]) -> Result<(), RpcError> {
+        let left = before.iter().rev().filter(|path| !has(after, path)).map(|path| (path.clone(), false));
+        let entered = after.iter().filter(|path| !has(before, path)).map(|path| (path.clone(), true));
+        let calls: Vec<(String, bool)> = left.chain(entered).collect();
+        let mut first = Ok(());
+        for (path, hovered) in calls {
+            let handler = node_at(root, &path).ok().filter(|node| !node.exiting).and_then(hover_handler);
+            let Some(value) = handler else {
+                continue;
+            };
+            if let Err(error) = self.run_closure(&value, vec![owned_bool(hovered)]) {
+                if first.is_ok() {
+                    first = Err(error);
+                }
+            }
+        }
+        first
     }
 
     /// `click {surface, x, y}` or `{surface, node}`: runs the handler of the topmost node at the point, or of the node
