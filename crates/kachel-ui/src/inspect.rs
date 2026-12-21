@@ -169,6 +169,9 @@ pub fn unbase64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// What a key press did on a surface: the path of the node that handled it, the focused path, and the popup it dismissed (#118).
+type KeyOutcome = (Option<String>, Option<String>, Option<String>);
+
 /// A failed request: its JSON-RPC code, a message, and the data (a diagnostic has `code` and `message` there).
 pub(crate) struct RpcError {
     code: i64,
@@ -839,11 +842,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Delivers `press` to the open surface at `index` (#115, #118): `deliver_key`, then `Escape` that no handler took
     /// dismisses a popup with an `on_dismiss`. The result is the handling path, the focused path and the dismissed popup.
-    fn key_press(
-        &mut self,
-        index: usize,
-        press: &KeyPress,
-    ) -> Result<(Option<String>, Option<String>, Option<String>), RpcError> {
+    fn key_press(&mut self, index: usize, press: &KeyPress) -> Result<KeyOutcome, RpcError> {
         let (handled_by, focused) = self.deliver_key(index, press)?;
         let dismissed = if handled_by.is_none() && press.name == "Escape" { self.dismiss_escape(index)? } else { None };
         Ok((handled_by, focused, dismissed))
