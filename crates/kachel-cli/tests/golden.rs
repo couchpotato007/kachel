@@ -58,7 +58,8 @@ fn parse_step(line: &str) -> (bool, &str) {
 }
 
 /// The `kachel inspect` line that a step line runs. `advance DURATION` (`100ms`, `2s`) is `time.advance ms=N`, and `settle`
-/// is `time.advance settle=true` (ADR 0067); any other line is run as it is written.
+/// is `time.advance settle=true` (ADR 0067), and `key ARGS` is `key ARGS` of the inspector (#115); any other line is run as
+/// it is written.
 fn step_command(command: &str) -> String {
     if let Some(duration) = command.strip_prefix("advance ") {
         let duration = duration.trim();
@@ -73,6 +74,9 @@ fn step_command(command: &str) -> String {
     }
     if command == "settle" {
         return "inspect --socket {socket} time.advance settle=true".to_string();
+    }
+    if let Some(args) = command.strip_prefix("key ") {
+        return format!("inspect --socket {{socket}} key {}", args.trim());
     }
     command.to_string()
 }

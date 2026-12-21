@@ -2691,6 +2691,20 @@ Corrected: change the value less often than the transition ends, or give the ele
 ",
     },
     CodeInfo {
+        code: "E0033",
+        title: "unknown key modifier",
+        explain: "\
+E0033: unknown key modifier `NAME`; the modifiers are ctrl, alt, shift, super
+
+The inspector's `key` method takes `mods` as a comma list of modifiers (#115): `ctrl`, `alt`, `shift` and `super`. Another
+name is an error, and no key is delivered. The keys themselves are not checked: `key` is any xkb keysym name.
+
+Wrong: `kachel inspect key surface=bar-DP-1 key=Escape mods=hyper`.
+
+Corrected: `kachel inspect key surface=bar-DP-1 key=Escape mods=super`.
+",
+    },
+    CodeInfo {
         code: "W0012",
         title: "the aarch64 cross check failed",
         explain: "\

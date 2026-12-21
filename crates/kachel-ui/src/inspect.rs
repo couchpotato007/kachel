@@ -17,7 +17,7 @@ use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
 use crate::motion::FRAME_MS;
-use crate::shell::{frame_of, Open, PointerAction, SurfaceBackend, SurfaceId};
+use crate::shell::{frame_of, PointerAction, SurfaceBackend, SurfaceId};
 use crate::style::{self, ModifierKind};
 use crate::{named_values, scene, Bounds, Node, Shell, StateError};
 
@@ -467,20 +467,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "state.set" => self.state_set(params),
             "screenshot" => self.screenshot(params),
             "click" => self.click(params),
+            "key" => self.key(params),
             "pointer" => self.pointer(params),
             "time.advance" => self.time_advance(params),
             "fake.log" => self.fake_log(params),
             "reload.status" => Ok(self.reload_status()),
             _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
         }
-    }
-
-    /// The open surface named `name` (`bar-OUTPUT`).
-    fn open_named(&self, name: &str) -> Result<&Open, RpcError> {
-        self.open
-            .iter()
-            .find(|open| format!("bar-{}", open.desc.output) == name)
-            .ok_or_else(|| invalid(format!("no open surface `{name}`")))
     }
 
     /// `tree {surface?}`: the scene of each open surface, or of the one named (ADR 0031).
@@ -672,6 +665,42 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         };
         self.run_handler(&value)?;
         Ok(json!({"clicked": path}))
+    }
+
+    /// `key {surface, key, text?, mods?}` (#115): delivers a key press to the surface, as the keyboard would (see
+    /// `deliver_key`). `key` is the xkb keysym name (`Escape`, `Down`, `a`); `text` is what the key produces (default empty);
+    /// `mods` is a comma list of `ctrl`, `alt`, `shift` and `super` (E0033 for another name). The result is the path of the
+    /// node that handled the key (null when none did) and the path of the focused node (null for the surface root).
+    fn key(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let index = self.open_index(str_param(params, "surface")?)?;
+        let name = str_param(params, "key")?;
+        if name.is_empty() {
+            return Err(invalid("`key` must not be empty"));
+        }
+        let text = match params.get("text") {
+            Some(text) => text.as_str().ok_or_else(|| invalid("`text` must be a string"))?,
+            None => "",
+        };
+        let mut press = KeyPress { name: name.to_string(), text: text.to_string(), ..KeyPress::default() };
+        if let Some(mods) = params.get("mods") {
+            let mods = mods.as_str().ok_or_else(|| invalid("`mods` must be a string"))?;
+            for modifier in mods.split(',').map(str::trim).filter(|m| !m.is_empty()) {
+                match modifier {
+                    "ctrl" => press.ctrl = true,
+                    "alt" => press.alt = true,
+                    "shift" => press.shift = true,
+                    "super" => press.logo = true,
+                    other => {
+                        return Err(diagnostic(
+                            "E0033",
+                            format!("unknown key modifier `{other}`; the modifiers are ctrl, alt, shift, super"),
+                        ))
+                    }
+                }
+            }
+        }
+        let (handled_by, focused) = self.deliver_key(index, &press)?;
+        Ok(json!({"handled_by": handled_by, "focused": focused}))
     }
 
     /// `pointer {surface, x, y | node, action}` with `action` `move`, `down`, `up` or `leave` (SPEC 11.4, ADR 0033 point 5):
