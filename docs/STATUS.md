@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-20
+Last update: 2026-12-21
 
 ## Where we are
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
@@ -121,7 +121,16 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   lighter); scene goldens unchanged. Tests that start `kachel` set `VK_ICD_FILENAMES` from `KACHEL_LAVAPIPE_ICD`.
   Suite 4m47s -> 3m06s; stripped release binary 26.2 MB -> 25.9 MB; headless idle VmRSS of the sample bar 13.1 MB (JIT),
   13.9 MB (interpreter).
-- Next: #100.
+- #100 (M4-13) done: a read-only review of the branch (Haiku, `/home/dev/.cache/kachel-m4-notes/review-m4.md`) found
+  that a frame the GPU cannot draw panicked (`--size 10x10 --scale 0.01`, a side over the device limit, text over the
+  glyph atlas): now E0029 with goldens `render/frame_too_small`, `render/frame_too_large`; stale CPU-path comments
+  reworded; golden `render/style_margins` covers `m mx my mr mb shrink border_r`, the last utilities no golden used.
+  LANGUAGE.md: themes are packages of constants, the margin list, E0029 (1047 lines). Release numbers (lavapipe,
+  headless): sample bar compile JIT 30.5 ms, interpreter 16.8 ms (median of 5); reload of `bar.kl` JIT 28 ms,
+  interpreter 18 ms; idle VmRSS JIT 13.9 MB, interpreter 14.9 MB. Known gaps are in the comment on #87.
+- **M4 is implemented**; PR #103 is ready for review. Open before the merge: the user's measurement on niri with a real
+  GPU (`KACHEL_RENDERER` is gone, so the bar always renders on the GPU now; budget 40 MB VmRSS, 0.0 % CPU idle, at most
+  0.6 % while moving the pointer), which closes #98 and #102.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
