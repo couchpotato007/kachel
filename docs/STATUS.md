@@ -180,11 +180,17 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   only with `on_dismiss`, outside click and Escape). Wayland popups follow in #119 (W0014 until then).
 - #120 (M5-13) done, ADR 0073 (proposed): panels are the `Panel` element (not `shell.panel`), layer surfaces on Wayland.
 - #116 (M5-09) done: keys on Wayland (xkbcommon), focus per panel mode; the release build embeds the guides again.
-  Next: #119 (popups on Wayland), then #121-#127.
+- #119 (M5-12) done (ADR 0032 and 0072 amendments): popups are xdg_popups of the layer surface (or the outer popup),
+  placed by xdg_positioner; the gap is part of the anchor rectangle (sway keeps an offset on a flip), the compositor's
+  position (configure) is what the inspector reports, grabs with the serial of the last press or key, popup_done runs the
+  shared dismissal, reposition on xdg_wm_base v3. Sway gives a popup of a layer surface no keyboard focus, so backend keys
+  go to the newest grabbing popup of the focused surface. Sway test: flip above a bottom bar, keys in a popup of an
+  Exclusive panel, dismissal by a desktop click and by a bar click. Work orders for #121, #122, #124 are written.
+  Next: #121, #122, #124, then #123, #125-#127.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   Escape closes the date panel; hovering the clock shows the seconds
-  and a tooltip with the long date (on niri from #119); the clock click also opens a panel at the top right.
+  and a tooltip with the long date; the clock click also opens a panel at the top right, whose `year` button opens a popup.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
