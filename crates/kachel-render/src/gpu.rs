@@ -15,18 +15,20 @@ use wgpu::rwh;
 use wgpu::util::DeviceExt;
 
 use crate::paint::{attrs, line_height, Command, DrawList, MIN_TEXT_SIZE};
-use crate::{software_drivers_hidden, Frame, RenderError};
+use crate::{chosen_drivers, DriverChoice, Frame, RenderError};
 
-/// The end of an E0028 message when `hide_software_drivers` hid the software drivers (ADR 0066).
+/// The end of an E0028 message when `choose_vulkan_drivers` hid the software drivers (ADR 0066).
 const HIDDEN_DRIVERS_HINT: &str = "; kachel hid the software Vulkan drivers (lavapipe, dzn) because no VK_* driver variable is set: set VK_LOADER_DRIVERS_SELECT='*' to use them";
 
-/// The E0028 error of a failed adapter or device request, with the hint when the software drivers are hidden.
+/// The E0028 error of a failed adapter or device request, with the hint of the driver choice when kachel made one.
 fn no_adapter(error: impl std::fmt::Display) -> RenderError {
     let reason = error.to_string();
-    if software_drivers_hidden() {
-        RenderError::NoAdapter(format!("{reason}{HIDDEN_DRIVERS_HINT}"))
-    } else {
-        RenderError::NoAdapter(reason)
+    match chosen_drivers() {
+        Some(DriverChoice::Select(globs)) => RenderError::NoAdapter(format!(
+            "{reason}; kachel loaded only the Vulkan drivers {globs} for this machine's GPU because no VK_* driver variable is set: set VK_LOADER_DRIVERS_SELECT='*' to load them all"
+        )),
+        Some(DriverChoice::Disable(_)) => RenderError::NoAdapter(format!("{reason}{HIDDEN_DRIVERS_HINT}")),
+        None => RenderError::NoAdapter(reason),
     }
 }
 

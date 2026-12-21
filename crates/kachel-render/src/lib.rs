@@ -11,7 +11,7 @@ pub use cosmic_text::FontSystem;
 
 use std::cell::RefCell;
 use std::mem::ManuallyDrop;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 /// Why a list could not be drawn: the GPU has no usable adapter or device, the reason is the error of wgpu (E0028); or the
 /// GPU cannot draw this frame (E0029): the surface is empty after scaling, larger than the device allows, or its text does
@@ -71,8 +71,8 @@ thread_local! {
     static GPU: RefCell<ManuallyDrop<Option<Result<Gpu, RenderError>>>> = const { RefCell::new(ManuallyDrop::new(None)) };
 }
 
-/// The software Vulkan drivers the loader finds in the devshell: lavapipe and dzn (ADR 0066). Hidden by
-/// `hide_software_drivers`, so that the loader does not load them when a real GPU is there.
+/// The software Vulkan drivers the loader finds in the devshell: lavapipe and dzn (ADR 0066). Hidden when the machine's
+/// GPU cannot be told from the render nodes, so that the loader does not load them when a real GPU is there.
 pub const SOFTWARE_DRIVERS: &str = "*lvp_icd*,*dzn_icd*";
 
 /// The variables that name the Vulkan drivers or select among them. A user who sets one of them chose the drivers.
@@ -84,29 +84,93 @@ const DRIVER_VARIABLES: [&str; 5] = [
     "VK_LOADER_DRIVERS_DISABLE",
 ];
 
-/// Set when `hide_software_drivers` hid the software drivers of this process.
-static HIDDEN: AtomicBool = AtomicBool::new(false);
+/// The kernel drivers of the GPUs kachel knows, with the glob of the ICD manifest names of their Vulkan drivers. The globs
+/// match the ICD manifest names of Mesa (`intel_icd`, `intel_hasvk_icd`, `radeon_icd`, ...) and NVIDIA (`nvidia_icd`).
+const KERNEL_DRIVERS: &[(&str, &str)] = &[
+    ("i915", "*intel*"),
+    ("xe", "*intel*"),
+    ("amdgpu", "*radeon*"),
+    ("radeon", "*radeon*"),
+    ("nouveau", "*nouveau*"),
+    ("nvidia", "*nvidia*"),
+    ("msm", "*freedreno*"),
+    ("asahi", "*asahi*"),
+    ("panfrost", "*panfrost*"),
+    ("panthor", "*panfrost*"),
+    ("v3d", "*broadcom*"),
+    ("vc4", "*broadcom*"),
+    ("virtio_gpu", "*virtio*"),
+];
 
-/// The value of `VK_LOADER_DRIVERS_DISABLE` that hides the software drivers, or `None` when a user variable from
-/// `DRIVER_VARIABLES` is set to a non-empty value: the user chose the drivers, and kachel does not interfere (ADR 0066).
-/// `var` reads an environment variable.
-pub fn software_drivers_filter(var: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
-    let user_chose = DRIVER_VARIABLES.iter().any(|name| var(name).is_some_and(|value| !value.is_empty()));
-    (!user_chose).then_some(SOFTWARE_DRIVERS)
+/// What kachel does with the Vulkan loader for this process (ADR 0066).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriverChoice {
+    /// Load only the drivers whose ICD manifest names match these globs (`VK_LOADER_DRIVERS_SELECT`).
+    Select(String),
+    /// Hide the software drivers of the devshell (`VK_LOADER_DRIVERS_DISABLE`), when the GPU is unknown.
+    Disable(&'static str),
 }
 
-/// Hides the software Vulkan drivers from the loader for this process, when no user variable names the drivers (ADR
-/// 0066). The environment is process-wide, so this must be called before any other thread starts.
-pub fn hide_software_drivers() {
-    if let Some(filter) = software_drivers_filter(|name| std::env::var(name).ok()) {
-        std::env::set_var("VK_LOADER_DRIVERS_DISABLE", filter);
-        HIDDEN.store(true, Ordering::SeqCst);
+/// The driver choice for this process, or `None` when a user variable of `DRIVER_VARIABLES` is set to a non-empty value:
+/// the user chose the drivers, and kachel does not interfere. `var` reads an environment variable; `kernel_drivers` are
+/// the kernel drivers of the render nodes. The globs of the known kernel drivers are selected, each once, in table order;
+/// without any, the software drivers are hidden (ADR 0066).
+pub fn driver_choice(var: impl Fn(&str) -> Option<String>, kernel_drivers: &[String]) -> Option<DriverChoice> {
+    let user_chose = DRIVER_VARIABLES.iter().any(|name| var(name).is_some_and(|value| !value.is_empty()));
+    if user_chose {
+        return None;
+    }
+    let mut globs: Vec<&str> = Vec::new();
+    for (kernel, glob) in KERNEL_DRIVERS {
+        if kernel_drivers.iter().any(|driver| driver == kernel) && !globs.contains(glob) {
+            globs.push(glob);
+        }
+    }
+    if globs.is_empty() {
+        Some(DriverChoice::Disable(SOFTWARE_DRIVERS))
+    } else {
+        Some(DriverChoice::Select(globs.join(",")))
     }
 }
 
-/// Whether `hide_software_drivers` hid the software drivers of this process.
-pub(crate) fn software_drivers_hidden() -> bool {
-    HIDDEN.load(Ordering::SeqCst)
+/// The kernel drivers of the render nodes (`/sys/class/drm/renderD*/device/driver`), sorted. Entries that cannot be read
+/// are skipped.
+fn render_node_drivers() -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
+        return Vec::new();
+    };
+    let mut drivers: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+        .filter_map(|entry| std::fs::read_link(entry.path().join("device/driver")).ok())
+        .filter_map(|link| link.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .collect();
+    drivers.sort();
+    drivers
+}
+
+/// The driver choice made by `choose_vulkan_drivers`, or unset when none was made (no user variable applies, or no call).
+static CHOICE: OnceLock<DriverChoice> = OnceLock::new();
+
+/// Sets the Vulkan loader variables for this process so that it loads only the drivers of the machine's GPU, selected by
+/// the kernel drivers of the render nodes; when none is known, it hides the software drivers (ADR 0066). Nothing is set
+/// when a user variable names the drivers. The environment is process-wide, so this must be called before any other
+/// thread starts. Measured on niri (Intel Iris Xe, kernel driver i915): `VK_LOADER_DRIVERS_SELECT='*intel*'` leaves out
+/// LLVM, which hiding lavapipe and dzn did not.
+pub fn choose_vulkan_drivers() {
+    let Some(choice) = driver_choice(|name| std::env::var(name).ok(), &render_node_drivers()) else {
+        return;
+    };
+    match &choice {
+        DriverChoice::Select(globs) => std::env::set_var("VK_LOADER_DRIVERS_SELECT", globs),
+        DriverChoice::Disable(globs) => std::env::set_var("VK_LOADER_DRIVERS_DISABLE", globs),
+    }
+    let _ = CHOICE.set(choice);
+}
+
+/// The driver choice that `choose_vulkan_drivers` made for this process, if it made one.
+pub(crate) fn chosen_drivers() -> Option<&'static DriverChoice> {
+    CHOICE.get()
 }
 
 /// Draws `list` on the GPU (ADR 0037). Without a usable adapter it is E0028; without the Vulkan loader E0030.
@@ -365,28 +429,40 @@ mod tests {
         assert_eq!(first_pixel_difference(&a, b"not a png"), None, "a file that does not decode");
     }
 
-    /// The filter of the software drivers when the variables in `set` (name, value) are set and no others are.
-    fn filter_with(set: &[(&str, &str)]) -> Option<&'static str> {
-        software_drivers_filter(|name| set.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string()))
+    /// The choice for the variables in `set` (name, value) and the kernel drivers `kernel`.
+    fn choice_with(set: &[(&str, &str)], kernel: &[&str]) -> Option<DriverChoice> {
+        let kernel: Vec<String> = kernel.iter().map(|s| s.to_string()).collect();
+        driver_choice(|name| set.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string()), &kernel)
+    }
+
+    fn select(globs: &str) -> Option<DriverChoice> {
+        Some(DriverChoice::Select(globs.to_string()))
     }
 
     #[test]
-    fn the_software_drivers_are_hidden_when_no_vulkan_driver_variable_is_set() {
-        assert_eq!(filter_with(&[]), Some(SOFTWARE_DRIVERS));
-        assert_eq!(filter_with(&[("WAYLAND_DISPLAY", "wayland-1")]), Some(SOFTWARE_DRIVERS));
-    }
-
-    #[test]
-    fn a_user_driver_variable_keeps_every_driver_visible() {
+    fn a_user_driver_variable_leaves_the_drivers_alone() {
         for name in DRIVER_VARIABLES {
-            assert_eq!(filter_with(&[(name, "/some/value")]), None, "{name} is set by the user");
+            assert_eq!(choice_with(&[(name, "/some/value")], &["i915"]), None, "{name} is set by the user");
         }
     }
 
     #[test]
     fn an_empty_driver_variable_counts_as_unset() {
         for name in DRIVER_VARIABLES {
-            assert_eq!(filter_with(&[(name, "")]), Some(SOFTWARE_DRIVERS), "{name} is empty");
+            assert_eq!(choice_with(&[(name, "")], &["i915"]), select("*intel*"), "{name} is empty");
         }
+    }
+
+    #[test]
+    fn the_drivers_of_the_render_node_are_selected() {
+        assert_eq!(choice_with(&[], &["i915"]), select("*intel*"));
+        assert_eq!(choice_with(&[], &["i915", "amdgpu"]), select("*intel*,*radeon*"));
+        assert_eq!(choice_with(&[], &["xe", "i915"]), select("*intel*"), "one glob per driver name");
+    }
+
+    #[test]
+    fn an_unknown_kernel_driver_falls_back_to_hiding_the_software_drivers() {
+        assert_eq!(choice_with(&[], &[]), Some(DriverChoice::Disable(SOFTWARE_DRIVERS)));
+        assert_eq!(choice_with(&[], &["vkms"]), Some(DriverChoice::Disable(SOFTWARE_DRIVERS)));
     }
 }

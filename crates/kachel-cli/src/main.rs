@@ -180,10 +180,11 @@ fn run_command(args: &[String]) -> ExitCode {
     };
     let path = *path;
     // A run on a display shows its bars there. The Vulkan loader loads every installed driver when the instance is made,
-    // and lavapipe and dzn cost about 28 MB of idle RSS beside a real GPU (ADR 0066), so they are hidden here, before any
-    // thread starts: the environment is process-wide.
+    // and that costs idle RSS (ADR 0066: lavapipe with LLVM was 22 MB, `VK_LOADER_DRIVERS_SELECT='*intel*'` gave 34.1 MB
+    // VmRSS instead of 61.8 MB), so the drivers of the machine's GPU are selected here, before any thread starts: the
+    // environment is process-wide.
     if !headless && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty()) {
-        kachel_render::hide_software_drivers();
+        kachel_render::choose_vulkan_drivers();
     }
     let (backend, fallback) = default_backend(backend);
     // `both` runs each backend's session with no inspector and no fake log of its own: both would write the same socket
