@@ -11,6 +11,7 @@ pub use cosmic_text::FontSystem;
 
 use std::cell::RefCell;
 use std::ffi::OsStr;
+use std::mem::ManuallyDrop;
 
 /// Which renderer draws a list: the CPU path or the GPU path (ADR 0060).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +60,9 @@ pub fn renderer_from(value: Option<&OsStr>) -> Result<Renderer, RenderError> {
 
 thread_local! {
     /// The GPU of this thread, created on first use. A failure is kept too, so that every render reports it.
-    static GPU: RefCell<Option<Result<Gpu, String>>> = const { RefCell::new(None) };
+    /// `ManuallyDrop`: wgpu panics when its queue is dropped during the destruction of thread-local storage, so the GPU
+    /// is never dropped there; the process end releases it.
+    static GPU: RefCell<ManuallyDrop<Option<Result<Gpu, String>>>> = const { RefCell::new(ManuallyDrop::new(None)) };
 }
 
 /// Draws `list` with the renderer `KACHEL_RENDERER` names (read at each call).
@@ -68,7 +71,7 @@ pub fn render(list: &DrawList, fs: &mut FontSystem) -> Result<Frame, RenderError
         Renderer::Cpu => Ok(cpu::render(list, fs)),
         Renderer::Gpu => GPU.with(|slot| {
             let mut slot = slot.borrow_mut();
-            match slot.get_or_insert_with(Gpu::new) {
+            match (*slot).get_or_insert_with(Gpu::new) {
                 Ok(gpu) => Ok(gpu.render(list, fs)),
                 Err(reason) => Err(RenderError::NoAdapter(reason.clone())),
             }
@@ -253,6 +256,27 @@ pub fn first_pixel_difference(a: &[u8], b: &[u8]) -> Option<PixelDifference> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A thread that rendered on the GPU ends without a panic: its GPU is dropped while the thread-local storage is being
+    /// destroyed, which wgpu does not allow (the golden run of M4-10 panicked there). With lavapipe the render must work.
+    #[test]
+    fn a_thread_that_rendered_on_the_gpu_ends_without_a_panic() {
+        let lavapipe = std::env::var("KACHEL_LAVAPIPE_ICD").ok();
+        if let Some(icd) = &lavapipe {
+            std::env::set_var("VK_ICD_FILENAMES", icd);
+        }
+        let handle = std::thread::spawn(move || {
+            std::env::set_var("KACHEL_RENDERER", "gpu");
+            let mut fs = font_system();
+            let mut painter = Painter::new(&mut fs, 8, 8, 1.0, [0, 0, 0, 255]).expect("a surface");
+            painter.rect(0.0, 0.0, 4.0, 4.0, 0.0, [255, 0, 0, 255]);
+            let rendered = render(&painter.finish(), &mut fs);
+            if lavapipe.is_some() {
+                rendered.expect("the GPU renders with lavapipe");
+            }
+        });
+        handle.join().expect("the thread ends without a panic");
+    }
 
     #[test]
     fn renderer_is_cpu_unless_gpu_is_named() {
