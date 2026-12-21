@@ -96,7 +96,9 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   niri (0b20c2c): hover, leave and click work; VmRSS 18.8 MB, CPU at most 0.6 % while moving the pointer, 0.0 % idle.
 - #102 (M4-11b, added at the user's request): paint-only frames and a text measurement cache, after #98; incremental
   layout and damage rectangles are noted for M5 (SPEC 13).
-- Next: #97 (wgpu headless).
+- #97 (M4-10) in progress: Step 1 (DrawList, CPU path) and an unreviewed WIP of the gpu module are on the local branch
+  `m4-10-wip` (not pushed); handover in `/home/dev/.cache/kachel-m4-notes/HANDOVER.md`.
+- Next: finish #97, then #98, #102, #99, #100.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
