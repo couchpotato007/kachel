@@ -24,7 +24,39 @@ end
 - The first value of an element never animates. A change during a transition starts a new one from the colour shown at
   that moment, with the full duration.
 - An inherited text colour follows the parent's shown colour.
-- A colour transition changes paint only: the layout of the last frame is reused (`layout: reused`).
+- A colour, opacity or transform transition changes paint only: the layout of the last frame is reused
+  (`layout: reused`).
+
+### Groups
+
+A transition utility is a group of values; the groups are a bit set, and the later transition utility of a list wins, as
+in Tailwind (`transition_colors` then `transition_opacity` is the opacity alone). Names follow Tailwind v4.
+
+| Utility | Covers | Layout |
+| --- | --- | --- |
+| `s.transition_colors` | background, text and border colours | reused |
+| `s.transition_opacity` | opacity | reused |
+| `s.transition_transform` | `translate_x`, `translate_y`, `scale` | reused |
+| `s.transition` | colours and opacity; the shadow once M5-06 adds it | reused |
+| `s.transition_all` | all of the above, and every length: padding, margin, gap, sizes, border widths, radius, text size | full on every frame |
+| `s.transition_none` | nothing: a change jumps | |
+
+`s.transition` does not include the transform: a transform is animated by `transition_transform` or `transition_all`
+(decided in #106). `transition_all` forces a full layout on each frame of the transition, because the lengths change;
+use it for what needs one.
+
+```kachel check
+import "kachel/style" as s
+
+component Card()
+  Button { text = "card", style = [s.p(2), s.transition_all, s.duration_300, s.hover([s.p(4), s.translate_y(-1)])] }
+end
+```
+
+`s.delay_75`, `_100`, `_150`, `_200`, `_300`, `_500`, `_700`, `_1000`, or `s.delay(100ms)`, wait before the transition starts
+(a negative delay is 0). Until the delay has passed the element shows the value it had, and the run is listed in
+`animations` with `progress` 0. A change during the delay starts the new transition from the value shown, with its own
+delay.
 
 ## Animated bindings
 

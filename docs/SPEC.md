@@ -489,6 +489,12 @@ and a golden test.
   built-in element or as a direct argument of a `kachel/style` utility in its `style` list; anywhere else it is E0327.
   The UI animates such a value with a spring or a tween; `animations` entries of `kind` `spring` or `tween` carry the same
   fields as the transitions.
+- M5 (ADR 0033 amendment, #111): the utilities `translate_x`, `translate_y` (steps or `_px`), `scale` (percent, Tailwind
+  v4 constants) and `delay` (ms, Tailwind constants), and the transition groups `transition_colors`, `transition_opacity`,
+  `transition`, `transition_transform`, `transition_all` and `transition_none`. Transforms are paint only: the scene node
+  adds `painted` `{x, y, w, h}` when it differs from `bounds`, `computed` shows `translate` (`["8px", "0px"]`) and `scale`
+  when not default, and `transition.delay` when not 0. `click`, `pointer node=`, `screenshot node=` and hit testing use the
+  painted box.
 
 ### 11.3 M3 (normative)
 - `--backend=jit|interp|both` on `run`, `test`, `render` and headless runs; `jit` is the default. `interp` is the

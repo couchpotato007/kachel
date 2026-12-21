@@ -27,6 +27,22 @@ the root defaults (white, 14px, 400) apply. `inherited` in the scene JSON lists 
 presses it; they fold in place (a later utility still wins) and may nest. Program code cannot read this state: the
 inspector drives it (`pointer`), and the scene JSON shows each node's `hovered` and `pressed`.
 
+Transforms are paint only (#111): `s.translate_x(n)` and `s.translate_y(n)` move the element by steps of the 4px scale
+(`s.translate_y(-1)` lifts it 4px), `s.translate_x_px(8px)` and `s.translate_y_px(-2px)` by a free length. `s.scale(percent)`
+and `s.scale_50`, `_75`, `_90`, `_95`, `_100`, `_105`, `_110`, `_125`, `_150` scale it about its centre (Tailwind v4's values;
+a negative percent is 0). The layout does not move: the element is painted and hit-tested where it is drawn, so a click on a
+translated button needs its painted place, and the `painted` box of the scene JSON shows it when it differs from `bounds`.
+`computed` shows `translate` and `scale` when they are not the default. Children paint under the transform of their parent.
+A transition of a transform is in the `transform` group (see `docs/guides/motion.md`).
+
+```kachel check
+import "kachel/style" as s
+
+component Lift()
+  Button { text = "lift", style = [s.p(2), s.translate_y(-1), s.scale_95, s.bg(s.slate_700)] }
+end
+```
+
 ```kachel run
 import "kachel/style" as s
 import "std/array"
