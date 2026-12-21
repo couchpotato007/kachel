@@ -65,14 +65,19 @@ closure grows by 2.8 GB (Mesa 1.07 GB, LLVM 0.6 GB), the same for both variants.
 - **Display list.** `Painter` records `DrawList` commands; `cpu::render` (tiny-skia) and `gpu::Gpu` draw the same list
   into a `Frame` (premultiplied RGBA8). `KACHEL_RENDERER` is `cpu` (default until M4-12) or `gpu`; an unknown value is
   E0024. Without an adapter the GPU path reports E0028 (exit 1, the wgpu reason in the message).
+  M4-12: `cpu::render`, `KACHEL_RENDERER` and its E0024 are removed; the GPU is the only renderer.
 - **Cross-check.** Every golden case with PNG artifacts runs again on lavapipe (`KACHEL_LAVAPIPE_ICD`). A pixel differs
   when a channel differs by more than 48; a case passes at most 1.0 % differing pixels. Stdout, stderr, exit code and
   the scene JSON must be identical. Each PNG case runs twice on the GPU: the bytes are identical in every case (lavapipe
-  is byte-stable).
+  is byte-stable). M4-12: the cross-check against the CPU and the second GPU run against it are removed; each PNG case
+  still runs twice and must write identical bytes.
 - **Known differences.** Five cases exceed 1.0 %, for CPU-side causes (see the experiment below). They are listed in
   `tests/golden/gpu_known_differences.txt` with their measured share; a listed case passes up to that share plus 0.10
   points, and a listed case under 1.0 % is stale. The list is deleted in M4-12 (#99), when tiny-skia goes and the PNGs
   are re-blessed from the GPU. The CPU PNGs stay the expected ones until then.
+  M4-12: the list is deleted and the PNGs are re-blessed from the GPU (45 files). The spike test
+  (`crates/kachel-render/tests/spike.rs`) was removed with tiny-skia; its font check is a unit test in
+  `crates/kachel-render/src/lib.rs`.
 - **Experiment (CPU side, reverted).** Corners as cubic Béziers with kappa 0.5522847 instead of `quad_to`: `style_radius`
   goes from 1.40 % (max 224) to 0.00 % (max 34). The quadratic corner lies up to 0.06 r outside the circle, so the CPU
   corners are fuller than the GPU's circle (CSS). Rounding the text origins did not help: the text cases stay at

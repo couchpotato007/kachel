@@ -23,7 +23,7 @@ frame is drawn without a change and that an idle bar uses 0.0 % CPU.
 3. **One GPU per process.** `kachel_render::with_gpu(create, f)` runs `f` on the GPU of the thread, created by `create`
    on first use. The Wayland backend creates it with the display (`Gpu::for_wayland_display`), so the offscreen renders
    (`render`, screenshots, snapshots) use the same instance. A failure is kept and reported as E0028 at every use.
-4. **Surface per bar.** With `KACHEL_RENDERER=gpu`, each bar gets one `wgpu::Surface` from the `wl_display` and its
+4. **Surface per bar.** (M4-12: every bar is drawn this way; the `KACHEL_RENDERER` switch is removed.) Each bar gets one `wgpu::Surface` from the `wl_display` and its
    `wl_surface`, made on the first frame. It is configured on the first frame and whenever the pixel size changes
    (logical size times the render scale).
    - Format: the first of `Bgra8Unorm`, `Rgba8Unorm` in the surface capabilities. No sRGB format is used, because the
@@ -49,7 +49,8 @@ frame is drawn without a change and that an idle bar uses 0.0 % CPU.
   failure reason. `with_gpu(create, f)` keeps one slot and one failure path.
 
 ## Consequences
-- `kachel run` with `KACHEL_RENDERER` unset or `cpu` is unchanged on screen. A headless run no longer renders a bar's
+- M4-12: superseded: `KACHEL_RENDERER` and the `wl_shm` path are removed, and every bar is drawn on the GPU. The
+  following was true until then: `kachel run` with `KACHEL_RENDERER` unset or `cpu` was unchanged on screen. A headless run no longer renders a bar's
   frame per change, so an unknown `KACHEL_RENDERER` is reported when a frame is taken on screen or a screenshot is
   made, not on every headless frame.
 - The Wayland client needs libwayland at run time (the devshell sets it up).

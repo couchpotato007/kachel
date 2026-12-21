@@ -38,3 +38,8 @@ paths to maintain. GPU output is not byte-identical across drivers, and the deve
   at most 1 LSB difference per channel, recorded as a further amendment.
 - **Idle budget.** Idle VmRSS of the sample bar under 40 MB on real niri with a GPU, 0.0 % CPU when idle, and no frame
   drawn without a change (measured with `scripts/idle-memory.sh`).
+
+### Done in M4-12 (#99)
+- tiny-skia is removed: one paint path, the GPU. The Wayland backend presents only through `wgpu` surfaces, and the PNG
+  encoder is the `png` crate. The PNG goldens are re-blessed once from wgpu on lavapipe: 45 files, all other golden
+  output unchanged.
