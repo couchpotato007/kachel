@@ -819,11 +819,11 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
     let folded = element_root_mut(&mut node).folded.as_mut()?;
     let t = folded.computed.transition;
     let mut props: NodeProps = Vec::new();
-    // Reduce Motion (#124): a change of geometry jumps, and fades the opacity out instead (from its shown value to 0),
+    // Reduce Motion (#124): a change of geometry is left out, and the opacity fades out instead (from its shown value to 0),
     // unless the exiting style sets the opacity itself.
     let shown_opacity = Field::Opacity.get(&folded.computed);
     let sets_opacity = normal_opacity != Field::Opacity.get(&exiting.computed);
-    let geometry_jumps = reduced
+    let geometry_changes = reduced
         && Field::ALL.into_iter().any(|field| {
             !moves_under_reduced(field)
                 && matches!((field.get(&folded.computed), field.get(&exiting.computed)), (Some(from), Some(to)) if from != to)
@@ -835,11 +835,11 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
         if from == to {
             continue;
         }
+        // The ghost stays as it was shown: a jump to the exiting geometry would be the movement the fade replaces.
         if reduced && !moves_under_reduced(field) {
-            field.set(&mut folded.computed, to);
             continue;
         }
-        if geometry_jumps && field == Field::Opacity && !sets_opacity {
+        if geometry_changes && field == Field::Opacity && !sets_opacity {
             continue;
         }
         if t.groups & group_of(field) != 0 && t.duration_ms > 0 {
@@ -850,7 +850,7 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
             field.set(&mut folded.computed, to);
         }
     }
-    if let (true, false, Some(from)) = (geometry_jumps, sets_opacity, shown_opacity) {
+    if let (true, false, Some(from)) = (geometry_changes, sets_opacity, shown_opacity) {
         let run = Run::Exit(Tween {
             from,
             to: Value::Length(0.0),

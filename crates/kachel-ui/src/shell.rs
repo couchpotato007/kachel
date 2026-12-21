@@ -1593,12 +1593,12 @@ end
             click_toggle(shell);
             let (opacity, exiting, translate) = item_opacity(shell).expect("the item as it leaves");
             assert_eq!((opacity, exiting), (1.0, true), "a ghost from its opacity");
-            assert_eq!(translate, [0.0, 32.0], "the ghost jumps to its exiting translate at once");
+            assert_eq!(translate, [0.0, 0.0], "the ghost stays in its place");
             let mut last = 1.0;
             for _ in 0..9 {
                 advance_and_draw(shell, 16);
                 let (opacity, exiting, translate) = item_opacity(shell).expect("the ghost in its fade");
-                assert!(exiting && translate == [0.0, 32.0], "the ghost stays where it jumped to");
+                assert!(exiting && translate == [0.0, 0.0], "the ghost does not move while it fades");
                 assert!(opacity < last && opacity > 0.0, "the ghost fades out, mid-way: {last} -> {opacity}");
                 last = opacity;
             }
