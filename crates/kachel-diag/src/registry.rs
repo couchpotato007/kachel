@@ -2566,8 +2566,9 @@ kachel draws every frame on the GPU through wgpu (ADR 0037, ADR 0060). When the 
 or device, the commands that render (`kachel render`, `kachel run --headless --snapshot`, and the inspector's
 `screenshot`) stop with exit code 1 and this error; the message names the reason that wgpu gives. Headless, the GPU is
 lavapipe, the software Vulkan driver of the devshell (ADR 0037), so `VK_ICD_FILENAMES` must name its ICD file. A run on a
-display hides the software drivers (lavapipe and dzn) from the loader when no `VK_*` driver variable is set (ADR 0066), and
-the message then says so; setting `VK_LOADER_DRIVERS_SELECT='*'` stops kachel from hiding them.
+display loads only the Vulkan drivers of the machine's GPU when no `VK_*` driver variable is set (ADR 0066), and the message
+then names them; without a known GPU it hides the software drivers (lavapipe and dzn) instead. Setting
+`VK_LOADER_DRIVERS_SELECT='*'` loads all drivers.
 
 Wrong: this machine has no Vulkan driver, so the GPU finds no adapter (here the driver file is missing).
 

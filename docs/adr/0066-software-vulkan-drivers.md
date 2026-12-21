@@ -38,3 +38,24 @@ ADR 0037 is under 40 MB VmRSS.
 - The E0028 hint is shown only when the software drivers were hidden by kachel; other E0028 messages are unchanged.
 - The measured numbers are from the user's niri machine. The development container has lavapipe as its only driver, so
   the idle RSS was not measured with a real GPU here.
+
+## Amendment (2026-12-21): select the drivers of the GPU
+The user measured the merged filter on niri (Intel Iris Xe, kernel driver i915, Mesa 26.3): lavapipe and dzn are gone,
+but `libLLVM.so` (22 MB resident) stays mapped and `libvulkan_asahi.so` is loaded too. Neither `libvulkan_intel.so` nor
+`libvulkan_asahi.so` links LLVM, so the loader opened another driver that does (probably RADV), which found no device
+and was closed, but LLVM cannot be unloaded once loaded. Hiding every Mesa driver by name chases a list without end. With
+`VK_LOADER_DRIVERS_SELECT='*intel*'` the same bar had 34.1 MB VmRSS and no LLVM.
+
+The rule is now:
+1. **Select by kernel driver.** `choose_vulkan_drivers` reads the kernel driver of each render node
+   (`/sys/class/drm/renderD*/device/driver`) and sets `VK_LOADER_DRIVERS_SELECT` to the globs of the known kernel drivers
+   (`KERNEL_DRIVERS` in `kachel-render`: i915 and xe to `*intel*`, amdgpu and radeon to `*radeon*`, nouveau, nvidia, msm,
+   asahi, panfrost and panthor, v3d and vc4, virtio_gpu). The globs match the ICD manifest names of Mesa and NVIDIA.
+2. **Fallback: hide the software drivers.** When no render node or no known kernel driver is found, kachel sets
+   `VK_LOADER_DRIVERS_DISABLE='*lvp_icd*,*dzn_icd*'` as before (point 1 of the decision above).
+3. **The user variables still decide.** When one of `DRIVER_VARIABLES` is set to a non-empty value, kachel sets nothing.
+4. **E0028 names the choice.** For a selection the message names the loaded drivers and says that
+   `VK_LOADER_DRIVERS_SELECT='*'` loads them all; for the fallback the hint is as in point 3 of the decision.
+
+The `VK_LOADER_DRIVERS_SELECT='*'` escape stays. The numbers of the Context and the consequences above stand for the
+fallback path; the selection is what the user measured.

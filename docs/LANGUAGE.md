@@ -961,8 +961,8 @@ Reference: `kachel doc kachel/niri`.
   `kachel run --headless [--snapshot DIR]` renders offscreen: without niri there is one output, `HEADLESS-1`, 1920 by
   1080, and `--snapshot DIR` writes `bar-OUTPUT.png` and `.json` at the end.
 - A bar outside the devshell needs the `kachel` package: `nix build .#kachel`, then `result/bin/kachel run DIR`. Without
-  libwayland or libvulkan the run stops with `E0030` (ADR 0065). On a display the software Vulkan drivers stay hidden
-  unless a `VK_*` driver variable is set (ADR 0066).
+  libwayland or libvulkan the run stops with `E0030` (ADR 0065). On a display kachel loads only the Vulkan drivers of the
+  machine's GPU unless a `VK_*` driver variable is set (ADR 0066).
 - A surface is rendered only when a binding in its tree changed or it opens: an idle shell renders nothing.
 
 The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
