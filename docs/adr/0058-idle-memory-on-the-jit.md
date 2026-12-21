@@ -48,3 +48,26 @@ was not measured alone: both points are one hook and the combined effect is repo
 
 ## Amendment (2026-12-21)
 2026-12-21: the release runs a second time after the first presented frame; the GPU's start faults the executable's text back in (measured on niri, Intel: 13 MB of text resident). `Shell::after_main_starts` takes the hook as `FnMut` and runs it once after `main` and once after the first frame the backend presents (per shell, that is per generation of a reload).
+
+## Amendment 2 (2026-12-21, #104): clean read-only mappings
+The user's data from #104: after the release, the `r-xp` mapping of the executable is 5.9 MB resident, and the remaining
+~6.7 MB sit in its `r--p` mappings (the read-only data after the text, and the RELRO data). Point 1 pages out only the
+`r-xp` mapping, so the `r--p` pages stayed resident.
+
+The new rule: the hook pages out the mappings of the executable that are clean, read-only and file-backed. A mapping
+qualifies when its perms are `r-xp` or `r--p` and its `Private_Dirty` in `/proc/self/smaps` is `0 kB`. A `r--p` mapping
+with dirty pages is RELRO, relocated at startup: its pages are anonymous copies, and `MADV_PAGEOUT` would write them to
+swap, so such a mapping is never paged out. A `rw-p` mapping is never paged out, even when clean. The selection is
+`clean_executable_ranges` in `kachel-ir` (`memory.rs`), which reads `/proc/self/smaps` instead of `/proc/self/maps`.
+
+Numbers (headless sway, lavapipe, `examples/bar` on the JIT, 6 s after start, 2 runs each; the full table is in
+`wo104-numbers.md` in the notes directory):
+
+| binary | VmRSS kB (mean) | RssFile kB (mean) | exe `r--p` first mapping kB | exe `r-xp` kB | exe `r--p` RELRO kB |
+|--------|-----------------|-------------------|-----------------------------|---------------|---------------------|
+| before (r-xp only) | 58430 | 35520 | 4072 | 528 | 1836 |
+| after (clean r-xp and r--p) | 54904 | 31570 | 84 | 556 | 1840 |
+
+About 3.5 MB less VmRSS and 4 MB less file-backed RSS in this measurement. The RELRO mapping (1836 kB, dirty) is not
+paged out in either binary, as intended. The `r-xp` mapping is paged out in both binaries and is back at about 0.5 MB
+after 6 s: the running bar faults text pages in again, the same as in point 1.
