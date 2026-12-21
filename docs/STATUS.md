@@ -136,9 +136,12 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   hint on E0028). The startup memory release runs again after the first presented frame (ADR 0058 amendment; on
   lavapipe the resident executable text drops 10.2 -> 6.4 MB). Found along the way: a bar whose frames the GPU cannot
   draw stayed open without a frame or a message; the first such error now ends the run (ADR 0063 amendment).
-- **M4 is implemented**; PR #103 is ready for review. Open before the merge: the user's measurement on niri with a real
-  GPU (`KACHEL_RENDERER` is gone, so the bar always renders on the GPU now; budget 40 MB VmRSS, 0.0 % CPU idle, at most
-  0.6 % while moving the pointer), which closes #98 and #102.
+- The hidden software drivers still left libLLVM mapped (another Mesa driver pulled it in and cannot unload it), so
+  kachel now selects the Vulkan driver by the render node's kernel driver (`i915` -> `*intel*`, ADR 0066 amendment).
+  User's measurement on niri at d9e15e0: **32.2 MB VmRSS / 27.4 MB PSS idle, 0.0 % CPU**, 0.4-0.8 % while moving the
+  pointer (accepted). #98 and #102 are closed.
+- **M4 is implemented**; PR #103 is ready for review. Open, not M4: #104, the executable text stays resident on the
+  user's machine (12.6 MB, against 6.4 MB on headless sway).
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
