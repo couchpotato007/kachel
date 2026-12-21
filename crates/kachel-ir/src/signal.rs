@@ -118,6 +118,8 @@ struct Store<V, E> {
     rt: usize,
     /// While a transaction runs (ADR 0031): the cells written so far, each with the value it had before the write.
     journal: Option<Vec<(NodeId, V)>>,
+    /// The writes to cells so far (`Signals::writes`): the revision of the inspector counts them (#121).
+    writes: u64,
 }
 
 impl<V, E> Store<V, E> {
@@ -203,6 +205,7 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
                 queue: Vec::new(),
                 rt,
                 journal: None,
+                writes: 0,
             })),
         }
     }
@@ -419,6 +422,7 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
         if st.node(id).is_some_and(|n| n.released) {
             return;
         }
+        st.writes += 1;
         if st.journal.is_some() {
             let old = match &st.node(id).expect("write to a live cell").outcome {
                 Some(Ok(old)) => old.clone(),
@@ -452,11 +456,14 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
     /// undoing writes are not logged; the readers of the cells run at the next `flush`, as after any write.
     pub fn rollback_journal(&self) {
         let entries = self.inner.borrow_mut().journal.take().unwrap_or_default();
+        // The undoing writes count as no writes: a rolled-back transaction leaves the count where it was (#121).
+        let before = self.inner.borrow().writes.saturating_sub(entries.len() as u64);
         for (id, old) in entries.into_iter().rev() {
             if self.is_live(id) {
                 self.write(id, old);
             }
         }
+        self.inner.borrow_mut().writes = before;
     }
 
     /// Refreshes the stale computed nodes, the lowest first, each at most once. Returns the bindings whose outcome
@@ -532,6 +539,11 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
     /// The number of live nodes (released cells are not counted).
     pub fn live_count(&self) -> usize {
         self.inner.borrow().slots.iter().filter(|s| s.node.as_ref().is_some_and(|n| !n.released)).count()
+    }
+
+    /// The writes to cells so far, a rolled-back transaction excepted. A transaction that commits with a write changes it.
+    pub fn writes(&self) -> u64 {
+        self.inner.borrow().writes
     }
 
     /// Whether a node is still alive.

@@ -556,7 +556,36 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     /// The answer to one request line: a JSON-RPC response, with the same id as the request.
+    /// Brings the revision up to date (#121): it counts the writes to state, the reloads and the surfaces that open or
+    /// close. Hover, press, focus and animation frames do not count. It is synced before each request, so the request and
+    /// its answer see the same revision.
+    fn sync_revision(&mut self) {
+        let writes = self.tree.runtime().session().write_count();
+        let surfaces: Vec<SurfaceId> = self.open.iter().map(|open| open.id).collect();
+        let now = (writes, self.reload.generation, surfaces);
+        if matches!(&self.revision_seen, Some(seen) if *seen != now) {
+            self.revision += 1;
+        }
+        self.revision_seen = Some(now);
+    }
+
+    /// The `revision` an action names (#121): when it is not the current one, the action is not performed and the error
+    /// carries the current revision (E0034). Without `revision` nothing is checked.
+    fn check_revision(&self, params: &Json) -> Result<(), RpcError> {
+        let Some(given) = params.get("revision") else {
+            return Ok(());
+        };
+        let given = given.as_u64().ok_or_else(|| invalid("`revision` must be a whole number"))?;
+        if given == self.revision {
+            return Ok(());
+        }
+        let message = format!("the tree changed since revision {given}");
+        let data = json!({"code": "E0034", "message": message, "revision": self.revision});
+        Err(RpcError { code: APP_ERROR, message, data: Some(data) })
+    }
+
     fn answer(&mut self, line: &str) -> Json {
+        self.sync_revision();
         let request: Json = match serde_json::from_str(line) {
             Ok(request) => request,
             Err(e) => {
@@ -625,7 +654,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 return Err(invalid(format!("no open surface `{only}`")));
             }
         }
-        Ok(json!({"generation": self.reload.generation, "surfaces": surfaces}))
+        Ok(json!({"generation": self.reload.generation, "revision": self.revision, "surfaces": surfaces}))
     }
 
     /// `find {surface?, type?, text?, id?}` (#121): the nodes of the open surfaces, or of `surface`, that match every
@@ -660,7 +689,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             criteria.search(node, "0", &open.name, &mut matches);
         }
-        Ok(json!({"matches": matches}))
+        Ok(json!({"matches": matches, "revision": self.revision}))
     }
 
     /// `reload.status`: the generation, whether changes wait for the reload, whether the last reload had no errors, the
@@ -837,6 +866,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// `click {surface, x, y}` or `{surface, node}`: runs the handler of the topmost node at the point, or of the node
     /// (ADR 0031). The result is the index path of the node whose handler ran, or null.
     fn click(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
         let index = self.open_index(str_param(params, "surface")?)?;
         let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
         let (dismissed, dismissal) = self.dismiss_outside(index);
@@ -870,6 +900,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// `mods` is a comma list of `ctrl`, `alt`, `shift` and `super` (E0033 for another name). The result is the path of the
     /// node that handled the key (null when none did) and the path of the focused node (null for the surface root).
     fn key(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
         let index = self.open_index(str_param(params, "surface")?)?;
         let name = str_param(params, "key")?;
         if name.is_empty() {
@@ -927,6 +958,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// drives the hover and pressed state of the surface. `down` presses the node `pointer_position` names; `up` over the
     /// pressed node runs its handler, as `click` does. The result is the hovered paths, the pressed path and the clicked path.
     fn pointer(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
         let index = self.open_index(str_param(params, "surface")?)?;
         let action = str_param(params, "action")?;
         if !matches!(action, "move" | "down" | "up" | "leave") {

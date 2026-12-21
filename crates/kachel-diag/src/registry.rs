@@ -2501,6 +2501,30 @@ Corrected: give each one its own id.
 ",
     },
     CodeInfo {
+        code: "E0034",
+        title: "the tree changed since the revision",
+        explain: "\
+E0034: the tree changed since revision N
+
+`tree` and `find` report a `revision` (#121): it counts the writes to state, the reloads and the surfaces that open or
+close, so it changes when the tree an agent read can differ from the one it sees now. Hover, press, focus and animation
+frames do not change it. An action that names the revision it was decided on (`click`, `pointer` or `key` with
+`revision=N`) is refused when the revision is not the current one: the action is not performed, and the error's data
+carries the current `revision`. Without `revision` the action runs as before.
+
+Call `tree` or `find` again, look at the node you want, and retry the action with the new revision.
+
+Wrong: a click on a node read before a timer wrote state, with the old revision.
+
+    inspect click surface=bar-DP-1 node=0/0/2 revision=3
+
+Corrected: read the tree again and use its revision.
+
+    inspect --json find id=ok
+    inspect click surface=bar-DP-1 node=0/0/2 revision=4
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\

@@ -581,6 +581,11 @@ impl<'a> Session<'a> {
         self.evaluator.state().signals.commit_journal();
     }
 
+    /// The writes to cells so far in the run (#121): a revision of the inspector changes when it does.
+    pub fn write_count(&self) -> u64 {
+        self.evaluator.state().signals.writes()
+    }
+
     /// Ends the transaction and undoes its writes (a handler that panics changes nothing, ADR 0009).
     pub fn rollback_writes(&mut self) {
         self.evaluator.state().signals.rollback_journal();

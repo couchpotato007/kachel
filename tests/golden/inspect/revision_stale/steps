@@ -1,0 +1,5 @@
+# A click with a revision the tree no longer has is refused (E0034): it is not performed, and the error carries the current revision.
+inspect --socket {socket} --json find id=go
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+! inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+inspect --socket {socket} state.get path=Bar

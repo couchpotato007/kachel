@@ -1,0 +1,4 @@
+# The first revision is 1. A click with it runs (its write changes the revision), so the next tree is at 2.
+inspect --socket {socket} --json find id=go
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+inspect --socket {socket} --json find id=go

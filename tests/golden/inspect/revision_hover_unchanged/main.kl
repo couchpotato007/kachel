@@ -1,0 +1,14 @@
+import "kachel/shell"
+
+-- A button that writes its state on a click; the revision of the tree changes with the write (#121).
+component Bar({output})
+  state clicks = 0
+  Row {
+    Button { text = "go", id = "go", on_click = fn() clicks = clicks + 1 end },
+    Text { text = "clicks {clicks}" },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {output = "HEADLESS-1"})
+end

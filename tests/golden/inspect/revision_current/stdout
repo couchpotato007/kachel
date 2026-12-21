@@ -1,0 +1,6 @@
+$ inspect --socket {socket} --json find id=go
+{"matches":[{"surface":"bar-HEADLESS-1","path":"0/0/0","type":"Button","id":"go","text":"go"}],"revision":1}
+$ inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+clicked 0/0/0
+$ inspect --socket {socket} --json find id=go
+{"matches":[{"surface":"bar-HEADLESS-1","path":"0/0/0","type":"Button","id":"go","text":"go"}],"revision":2}
