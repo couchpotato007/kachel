@@ -625,6 +625,12 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     out.insert("text_size".into(), json!(c.text_size));
     out.insert("font_weight".into(), json!(c.font_weight));
     out.insert("opacity".into(), json!(c.opacity));
+    if c.translate != [0.0; 2] {
+        out.insert("translate".into(), json!([format!("{}px", c.translate[0]), format!("{}px", c.translate[1])]));
+    }
+    if c.scale != 1.0 {
+        out.insert("scale".into(), json!(c.scale));
+    }
     if c.transition.groups != 0 {
         let groups: Vec<&str> = [(1, "colors"), (2, "opacity"), (4, "shadow"), (8, "transform"), (16, "layout")]
             .into_iter()
@@ -632,7 +638,10 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
             .map(|(_, name)| name)
             .collect();
         let duration = format!("{}ms", c.transition.duration_ms);
-        let transition = json!({"groups": groups, "duration": duration, "easing": c.transition.easing.name()});
+        let mut transition = json!({"groups": groups, "duration": duration, "easing": c.transition.easing.name()});
+        if c.transition.delay_ms != 0 {
+            transition["delay"] = json!(format!("{}ms", c.transition.delay_ms));
+        }
         out.insert("transition".into(), transition);
     }
     out.insert("inherited".into(), json!(inherited));
