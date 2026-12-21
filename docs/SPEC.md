@@ -499,6 +499,13 @@ and a golden test.
   `down` calls it and is consumed, and an unhandled `Escape` calls it. The scene of a popup surface carries `kind`
   `popup`, `parent`, `position` and `grab`; a bar carries `kind` `bar`. The replies of `click`, `pointer` and `key` carry
   `dismissed` (names, in call order) only when a popup was dismissed. W0014 on Wayland until M5-12.
+- M5 (ADR 0073, #120): the element `Panel {position, margin, keyboard, exclusive_zone, width, height, style, on_hover, on_key}`:
+  a surface of its own, open while it is rendered (`if open then Panel { ... } end`), on the output of the surface that holds
+  it. `position` is the prelude enum `Position` (nine places, `TopCenter` default), `keyboard` the prelude enum `Keyboard`
+  (`Never`, `OnDemand` default, `Exclusive`), `margin` and `exclusive_zone` lengths (`0px` default: no space reserved). On
+  Wayland a layer-shell surface; a changed panel moves in place. The scene of a panel surface carries `kind` `panel`,
+  `parent`, `output`, `position`, `keyboard` and `exclusive_zone`. The panel is not `shell.panel`: a function called in `main`
+  cannot see the state of a click (ADR 0073).
 - M5 (ADR 0070, #113): the box shadows `s.shadow_none` to `s.shadow_2xl` (Tailwind v4 layers, `s.shadow_color`), the linear
   gradients `s.bg_linear_to_*` with the stops `s.from`, `s.via` and `s.to` (mixed in premultiplied OKLab), and the transition
   group `shadow` (`s.transition_shadow`; `transition` and `transition_all` cover it). Paint only. `computed` carries `shadow`

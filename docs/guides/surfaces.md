@@ -135,6 +135,60 @@ end
 - Until M5-12 a popup on Wayland is refused with W0014, and the run goes on without it. The headless backend shows popups
   in full.
 
+## Panels
+
+`Panel { ... }` (#120, ADR 0073) shows its children as a surface of its own: on Wayland a layer-shell surface on the output
+of the surface that holds it, over the bars. It is open while it is rendered, so `if open then Panel { ... } end` opens it
+and removing it closes it. A `Panel` takes no room in its parent's flow, like a popup.
+
+- Props, with their defaults: `position` is `TopCenter`, one of the nine places of the prelude enum `Position` (`TopLeft`,
+  `TopCenter`, `TopRight`, `MiddleLeft`, `Middle`, `MiddleRight`, `BottomLeft`, `BottomCenter`, `BottomRight`). `margin` is
+  `0px`, the gap to the edges the panel sits on. `keyboard` is `OnDemand`, the prelude enum `Keyboard`: `Never`, `OnDemand`
+  (the panel takes the keyboard when it is clicked) or `Exclusive` (always, while open). `exclusive_zone` is `0px`: the
+  space the panel reserves at its edge, none by default, so no window is moved. `width` and `height` set the size; without
+  them the panel is as large as its content (max-content). `style`, `on_hover` and `on_key` are the props of the other
+  elements.
+- Per output: a panel belongs to the surface that holds it. A shell with one bar per output gets one panel per output,
+  each on its own output.
+- Headless the panel is placed by the rules of `position` and `margin`; on Wayland the compositor places the layer surface
+  with the same anchors. A changed position, size, margin, zone or keyboard mode moves the panel in place on Wayland and is
+  drawn again headless (its surface is closed and opened again there).
+- Keyboard: the mode is set on the layer surface. Keys reach a panel on Wayland once the keyboard focus is delivered (#116);
+  headless, `kachel inspect key` sends them as for a bar.
+- Lifecycle: `starting` runs when the panel opens, and a removed panel keeps its surface until its `exiting` style has
+  settled.
+- A `Popup` inside a panel is a surface of the panel (`popup-N`, parented to it).
+- Each panel is named `panel-N`, counted from 1 per run. Its scene has `kind` `panel`, `parent`, `output`, `position` (the
+  top left corner on its output), `keyboard` and `exclusive_zone`.
+
+```kachel check
+import "kachel/style" as s
+
+component Calendar()
+  state open = false
+  Row {
+    Button { text = "calendar", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 8px, keyboard = OnDemand,
+        on_key = fn(k)
+          if k.name == "Escape" then
+            open = false
+            true
+          else
+            false
+          end
+        end,
+        style = [s.bg(s.slate_700), s.p(3), s.rounded_lg, s.shadow_lg, s.starting([s.opacity(0)]), s.exiting([s.opacity(0)]), s.transition_all, s.duration_200],
+        Text { text = "calendar" },
+      },
+    end,
+  }
+end
+```
+
+The button opens the panel at the top right, and Escape closes it once the panel has the keyboard (on Wayland, from #116).
+Until #116 a click on the button is the only way to close it on niri.
+
 The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
 `kachel check examples/bar` is clean.
 Reference: `kachel doc kachel/shell`.
