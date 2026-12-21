@@ -988,14 +988,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// The nodes of the entry at `idx` into `out`. `ident` is the identity of the entry (#112): the identity of its parent,
     /// `/` and its index among the entries of the parent. A region has no node of its own: its groups' children are its
     /// nodes, with the identities `ident[key]j` (the key of the group shown, `j` the index of the child in the group).
-    fn nodes(
-        &self,
-        idx: Idx,
-        paths: &[String],
-        names: &HashMap<NodeId, String>,
-        ident: &str,
-        out: &mut Vec<Node>,
-    ) {
+    fn nodes(&self, idx: Idx, paths: &[String], names: &HashMap<NodeId, String>, ident: &str, out: &mut Vec<Node>) {
         match &self.entries[idx] {
             Entry::Free => {}
             Entry::Element { kind, props, children, .. } => {

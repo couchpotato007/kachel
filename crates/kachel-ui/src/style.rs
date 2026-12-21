@@ -1183,7 +1183,11 @@ mod tests {
     fn starting_and_exiting_apply_only_in_their_state() {
         let items = [starting(utilities(&[app("p", steps(3))])), exiting(utilities(&[app("p", steps(5))]))];
         let idle = fold_with(&items, State::default());
-        assert_eq!(idle.computed.padding, fold_with(&[], State::default()).computed.padding, "nothing in a normal fold");
+        assert_eq!(
+            idle.computed.padding,
+            fold_with(&[], State::default()).computed.padding,
+            "nothing in a normal fold"
+        );
         let from = fold_with(&items, State { starting: true, ..State::default() });
         assert_eq!(from.computed.padding, [12.0; 4], "the starting values");
         let to = fold_with(&items, State { exiting: true, ..State::default() });

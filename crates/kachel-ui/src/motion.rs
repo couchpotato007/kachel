@@ -8,8 +8,8 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::style::{self, Computed, Easing, ModifierKind, State, Transition, UTILITIES};
 use crate::style::node_has_modifier;
+use crate::style::{self, Computed, Easing, ModifierKind, State, Transition, UTILITIES};
 use crate::{Node, Owned};
 
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
@@ -631,13 +631,8 @@ impl Motion {
             }
             self.ghosts = gone;
         }
-        let mut pass = Pass {
-            prev: &self.nodes,
-            now: now_ms,
-            next: HashMap::new(),
-            exits: HashMap::new(),
-            running: false,
-        };
+        let mut pass =
+            Pass { prev: &self.nodes, now: now_ms, next: HashMap::new(), exits: HashMap::new(), running: false };
         visit(&mut pass, root, None, style::Inherit::default());
         let Pass { next, exits, mut running, .. } = pass;
         // The nodes of the last frame that are gone now, whose parent is still there, become ghosts.
@@ -694,7 +689,8 @@ fn ghost_of(last: LastNode, now: i64) -> Option<Ghost> {
             continue;
         }
         if t.groups & group_of(field) != 0 && t.duration_ms > 0 {
-            let run = Run::Exit(Tween { from, to, start_ms: now + t.delay_ms, duration_ms: t.duration_ms, easing: t.easing });
+            let run =
+                Run::Exit(Tween { from, to, start_ms: now + t.delay_ms, duration_ms: t.duration_ms, easing: t.easing });
             props.push((field, Prop { target: to, run: Some(run) }));
         } else {
             field.set(&mut folded.computed, to);
