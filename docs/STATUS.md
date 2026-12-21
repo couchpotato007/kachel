@@ -162,6 +162,8 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   (`kachel-ui/src/motion.rs`); a 16 ms fake-time frame tick only while animating; scene `animations`; inspector
   `time.advance ms=|settle=true` (E0032), steps `advance`/`settle`; `render --at`/`--settle`; golden steps cases run on
   both backends. `motion` guide written.
+- #109 (M5-02) done: on Wayland the frame callbacks are the frame clock (`BackendEvent::Frame`, `paces_frames`, ADR 0032
+  amendment); motion uses the monotonic `Runtime::frame_time_ms`. Headless sway: a 300 ms fade draws ~20 frames, then none.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
