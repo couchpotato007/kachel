@@ -120,3 +120,7 @@ pointer. Scene nodes carry `hovered` and `pressed`.
    checked; on success the new generation is installed and the loop stops after the answer, so the driver runs the new
    program. The answer is `reload.status` after the reload (`ok` false with the diagnostics when the reload failed, and the
    running version stays). A shell that does not reload (`--no-reload`) answers an invalid request.
+5. **The inspector lives across a reload.** The socket, the connections waiting in its backlog, the requests not yet
+   answered and the parked waits (with the time they waited so far) go on to the new generation: the socket file is never
+   missing in between, and is removed only when the run ends. The new generation answers once its surfaces have their
+   first frame, and it starts with the old revision + 1, so a revision read before the reload is refused (E0034).

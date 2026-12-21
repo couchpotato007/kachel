@@ -10,6 +10,7 @@ use std::time::Instant;
 use kachel_diag::{report_to_json, report_to_text, Report};
 use kachel_ir::{Owned, Program};
 
+use crate::inspect::CarriedInspector;
 use crate::shell::{SurfaceDesc, SurfaceId};
 
 /// The delay after the last change before the project is checked, on the loop clock (ADR 0034).
@@ -47,6 +48,10 @@ pub struct Carry {
     pub ms: Option<u64>,
     /// The instances the last reload compiled on the JIT (`reload.status`, "compiled"); None on the interpreter.
     pub compiled: Option<usize>,
+    /// The inspector of the previous generation, if it had one: its socket, its requests and its parked waits (#122).
+    pub inspector: Option<CarriedInspector>,
+    /// The revision of the tree (#121): the next generation starts one higher.
+    pub revision: u64,
 }
 
 /// The hot reload of a shell: its generation (the number of the program that runs; the first one is 1), the state of the

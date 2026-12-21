@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 const GOLDEN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
 
 /// Applied to stdout and stderr before comparing, on both sides. It masks the timings of the JSON outputs: the number after
-/// `"duration_ms": ` (`kachel test --json`), or after `"compile_ms": `, `"min": ` and `"median": ` (`kachel bench --json`)
-/// becomes 0.
+/// `"duration_ms": ` (`kachel test --json`), or after `"compile_ms": `, `"min": ` and `"median": ` (`kachel bench --json`),
+/// or after `"ms": ` (`reload.status`) becomes 0.
 fn normalize(output: &str) -> String {
-    const KEYS: &[&str] = &["\"duration_ms\":", "\"compile_ms\":", "\"min\":", "\"median\":"];
+    const KEYS: &[&str] = &["\"duration_ms\":", "\"compile_ms\":", "\"ms\":", "\"min\":", "\"median\":"];
     let mut out = String::with_capacity(output.len());
     let mut rest = output;
     while let Some((at, key)) = KEYS.iter().filter_map(|key| rest.find(key).map(|at| (at, *key))).min() {
@@ -30,7 +30,10 @@ fn normalize(output: &str) -> String {
         // The spacing after the colon stays as it is (pretty or compact JSON).
         let value = tail.trim_start_matches(' ');
         out.push_str(&tail[..tail.len() - value.len()]);
-        out.push('0');
+        // A time that was not measured (`null`) stays as it is.
+        if value.starts_with(|c: char| c.is_ascii_digit()) {
+            out.push('0');
+        }
         rest = value.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
     }
     out.push_str(rest);

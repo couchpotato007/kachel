@@ -12,7 +12,7 @@ use kachel_ir::{Anchor, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, Surf
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, RenderError};
 use serde_json::{json, Value as Json};
 
-use crate::inspect::{grabs, mark, Inspector, KeyPress, Pointer};
+use crate::inspect::{grabs, mark, CarriedWait, Inspector, KeyPress, Pointer};
 use crate::motion::{Motion, FRAME_MS};
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
@@ -372,6 +372,9 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) inspector: Option<Inspector>,
     /// The `wait`s of the inspector that wait for the shell to become idle, on a real clock (#122).
     pub(crate) parked: Vec<crate::inspect::Parked>,
+    /// Set on a resumed inspector until each surface of this generation has its first frame (#122): until then it answers
+    /// nothing, so a `tree` right after a reload shows the new surfaces.
+    pub(crate) awaits_first_frame: bool,
     /// Gets the panics of the handlers of the inspector as they happen (ADR 0031).
     pub(crate) reporter: Option<Reporter>,
     /// The surfaces the backend refused to open (E0016).
@@ -426,6 +429,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             inspect_path: None,
             inspector: None,
             parked: Vec::new(),
+            awaits_first_frame: false,
             reporter: None,
             refused: 0,
             reload: Reload::new(),
@@ -464,24 +468,46 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     /// Starts the shell as the next generation of a reloaded program: its generation and the states it keeps (ADR 0034).
-    pub fn resume(&mut self, carry: Carry) {
+    pub fn resume(&mut self, mut carry: Carry) {
         self.reload.generation = carry.generation;
         self.reload.started = carry.started;
         self.reload.ms = carry.ms;
         self.reload.compiled = carry.compiled;
         self.tree.adopt(carry.states);
         self.carried = carry.surfaces;
+        self.revision = carry.revision + 1;
+        // The inspector lives across the reload (#122): its listener is watched before `main` runs, so the socket never
+        // goes away, and a connection made in the gap waits for this generation.
+        if let Some(mut inspector) = carry.inspector.take() {
+            let waits = std::mem::take(&mut inspector.waits);
+            match Inspector::adopt(inspector, self.tree.runtime()) {
+                Ok(adopted) => {
+                    self.inspector = Some(adopted);
+                    self.awaits_first_frame = true;
+                    let now = self.tree.runtime().frame_time_ms();
+                    self.parked = waits.into_iter().map(|wait| wait.adopt(now)).collect();
+                    if !self.parked.is_empty() {
+                        self.tree.runtime().wake_for_wait(FRAME_MS);
+                    }
+                }
+                Err(message) => kachel_ir::logged_eprintln!("error[E0015]: {message}"),
+            }
+        }
     }
 
     /// The backend, and what the next generation of the program keeps: the generation, the states (ADR 0034), and the times
     /// of the reloads (ADR 0053, point 2).
-    pub fn into_parts(self) -> (B, Carry) {
+    pub fn into_parts(mut self) -> (B, Carry) {
         let mut surfaces = self.carried;
         surfaces.extend(self.open.iter().map(|open| CarriedSurface {
             id: open.id,
             desc: open.desc.clone(),
             frames: open.frames,
         }));
+        let now = self.tree.runtime().frame_time_ms();
+        let waits: Vec<CarriedWait> =
+            std::mem::take(&mut self.parked).into_iter().map(|wait| wait.carry(now)).collect();
+        let inspector = self.inspector.take().map(|inspector| inspector.into_carry(waits));
         let carry = Carry {
             generation: self.reload.generation,
             states: self.tree.carry_out(),
@@ -489,6 +515,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             started: self.reload.started,
             ms: self.reload.ms,
             compiled: self.reload.compiled,
+            inspector,
+            revision: self.revision,
         };
         (self.backend, carry)
     }
@@ -537,7 +565,20 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.release_after_first_frame();
             // A frame the GPU cannot draw ends the run with its error: the GPU is one per process, so no surface could
             // draw either, and a bar that stays open would show nothing (ADR 0063 amendment).
-            if self.render_error.is_some() || !self.tree.runtime().step() {
+            if self.render_error.is_some() {
+                break;
+            }
+            // The first frames of a resumed generation are there: what waited for them is answered before the loop sleeps,
+            // and the next iteration applies what the answers changed (#122).
+            if self.awaits_first_frame && self.open.iter().all(|open| open.last.is_some()) {
+                self.awaits_first_frame = false;
+                self.serve_inspector();
+                if self.reload.reloaded.is_some() {
+                    break;
+                }
+                continue;
+            }
+            if !self.tree.runtime().step() {
                 break;
             }
             self.serve_inspector();
@@ -691,7 +732,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             pass: LayoutPass::Full,
             motion: Motion::default(),
         });
-        if let Some((path, hold_clock)) = self.inspect_path.take() {
+        // A generation that resumed the inspector of the last one has its socket already (#122): it opens no second one.
+        if let Some((path, hold_clock)) = self.inspect_path.take().filter(|_| self.inspector.is_none()) {
             match Inspector::open(path.clone(), self.tree.runtime(), hold_clock) {
                 Ok(inspector) => self.inspector = Some(inspector),
                 Err(message) => kachel_ir::logged_eprintln!("error[E0015]: {message}: {}", path.display()),

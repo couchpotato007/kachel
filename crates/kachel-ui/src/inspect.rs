@@ -104,10 +104,42 @@ impl Criteria<'_> {
 }
 
 /// The inspector socket of a shell (ADR 0031). It keeps the run alive while it is open. The socket file is removed when the
-/// inspector is dropped.
+/// inspector is dropped, unless it was carried on to the next generation (#122).
 pub struct Inspector {
-    path: PathBuf,
+    file: SocketFile,
     requests: Rc<RefCell<Vec<Request>>>,
+    /// A clone of the listener, kept for the next generation (#122): the loop's source owns the other one.
+    kept: UnixListener,
+    hold_clock: bool,
+}
+
+/// The file of the inspector's socket, removed when it is dropped. It moves with the inspector from one generation to the
+/// next (#122), so it is removed when the run ends, also when a carried inspector is never resumed.
+struct SocketFile(PathBuf);
+
+impl Drop for SocketFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The inspector of a generation that a reload hands on (#122): its socket, its requests not yet answered, and its parked
+/// waits. The socket stays open between two generations, so a connection made in between waits in its backlog.
+pub struct CarriedInspector {
+    file: SocketFile,
+    listener: UnixListener,
+    hold_clock: bool,
+    requests: Vec<Request>,
+    pub(crate) waits: Vec<CarriedWait>,
+}
+
+/// A `wait` parked on a real clock, carried to the next generation (#122): its connection, its request id, its timeout, and the
+/// ms it has waited so far (the frame time starts anew with each runtime).
+pub struct CarriedWait {
+    stream: UnixStream,
+    id: Json,
+    waited: i64,
+    timeout: i64,
 }
 
 impl Inspector {
@@ -116,7 +148,24 @@ impl Inspector {
     pub(crate) fn open(path: PathBuf, runtime: &mut Runtime<'_>, hold_clock: bool) -> Result<Inspector, String> {
         let _ = fs::remove_file(&path);
         let listener = UnixListener::bind(&path).map_err(|e| format!("cannot open the inspector socket ({e})"))?;
-        let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+        Self::watch_listener(SocketFile(path), listener, runtime, hold_clock, Rc::default())
+    }
+
+    /// Takes over the inspector of the previous generation (#122): its listener is watched by `runtime` at once, and its
+    /// requests are queued as they were. The socket file is not touched.
+    pub(crate) fn adopt(carried: CarriedInspector, runtime: &mut Runtime<'_>) -> Result<Inspector, String> {
+        let requests = Rc::new(RefCell::new(carried.requests));
+        Self::watch_listener(carried.file, carried.listener, runtime, carried.hold_clock, requests)
+    }
+
+    fn watch_listener(
+        file: SocketFile,
+        listener: UnixListener,
+        runtime: &mut Runtime<'_>,
+        hold_clock: bool,
+        requests: Rc<RefCell<Vec<Request>>>,
+    ) -> Result<Inspector, String> {
+        let kept = listener.try_clone().map_err(|e| format!("cannot open the inspector socket ({e})"))?;
         let queue = Rc::clone(&requests);
         runtime
             .watch_listener(listener, hold_clock, move |listener: &UnixListener| {
@@ -136,18 +185,37 @@ impl Inspector {
                 }
             })
             .map_err(|e| format!("cannot watch the inspector socket ({e})"))?;
-        Ok(Inspector { path, requests })
+        Ok(Inspector { file, requests, kept, hold_clock })
     }
 
     /// The requests that arrived since the last call, in order.
     pub(crate) fn take(&self) -> Vec<Request> {
         std::mem::take(&mut self.requests.borrow_mut())
     }
+
+    /// Puts back requests that were taken but not answered: the next generation answers them (#122).
+    fn put_back(&self, unanswered: impl Iterator<Item = Request>) {
+        self.requests.borrow_mut().splice(0..0, unanswered);
+    }
+
+    /// Gives the inspector to the next generation (#122), with the parked waits of the shell.
+    pub(crate) fn into_carry(self, waits: Vec<CarriedWait>) -> CarriedInspector {
+        let requests = std::mem::take(&mut *self.requests.borrow_mut());
+        CarriedInspector { file: self.file, listener: self.kept, hold_clock: self.hold_clock, requests, waits }
+    }
 }
 
-impl Drop for Inspector {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+impl Parked {
+    /// The parked wait as the next generation takes it (#122): the ms it has waited at `now` (the frame time of this runtime).
+    pub(crate) fn carry(self, now: i64) -> CarriedWait {
+        CarriedWait { stream: self.stream, id: self.id, waited: now - self.started, timeout: self.timeout }
+    }
+}
+
+impl CarriedWait {
+    /// The parked wait in the next generation: it has waited `waited` ms already, at the frame time `now` of its runtime.
+    pub(crate) fn adopt(self, now: i64) -> Parked {
+        Parked { stream: self.stream, id: self.id, started: now - self.waited, timeout: self.timeout }
     }
 }
 
@@ -594,13 +662,18 @@ fn pointer_position(params: &Json, root: &Node, action: PointerAction) -> Result
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Answers the requests that arrived since the last iteration (ADR 0031). Each request runs; then the shell settles and
     /// renders, as after an event, and only then the answer is sent. A `wait` on a real clock that is not idle is parked, and
-    /// answered by `serve_parked` (#122).
+    /// answered by `serve_parked` (#122). After a reload, nothing is answered until the new generation has drawn its surfaces,
+    /// and what follows a `reload` is left for the next generation.
     pub(crate) fn serve_inspector(&mut self) {
+        if self.awaits_first_frame {
+            return;
+        }
         let requests = match &self.inspector {
             Some(inspector) => inspector.take(),
             None => return,
         };
-        for Request { stream, line } in requests {
+        let mut requests = requests.into_iter();
+        for Request { stream, line } in requests.by_ref() {
             match self.begin(&line) {
                 Begun::Answer(answer) => self.answer_on(stream, &answer),
                 Begun::Park { id, timeout } => {
@@ -608,6 +681,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     self.parked.push(Parked { stream, id, started, timeout });
                 }
             }
+            if self.reload.reloaded.is_some() {
+                break;
+            }
+        }
+        if self.reload.reloaded.is_some() {
+            if let Some(inspector) = &self.inspector {
+                inspector.put_back(requests);
+            }
+            return;
         }
         self.serve_parked();
     }

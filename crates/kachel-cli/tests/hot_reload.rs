@@ -95,15 +95,23 @@ impl Shell {
     /// As `start`, with the extra arguments of `kachel run` (before the path of the program). The backend `"default"` passes
     /// no `--backend` flag, so the default backend runs (the JIT, with the W0011 fallback to the interpreter).
     fn start_with(dir: &Path, program: &str, backend: &str, extra: &[&str]) -> Shell {
+        Shell::start_clock(dir, program, backend, extra, true)
+    }
+
+    /// As `start`, on the real clock: no `--fake time`, so a timer runs on the wall clock (#122).
+    fn start_real_clock(dir: &Path, program: &str, backend: &str) -> Shell {
+        Shell::start_clock(dir, program, backend, &[], false)
+    }
+
+    fn start_clock(dir: &Path, program: &str, backend: &str, extra: &[&str], fake: bool) -> Shell {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
         let socket = dir.join("s.sock");
         let mut command = common::kachel();
-        command
-            .current_dir(dir)
-            .args(["run", "--headless", "--inspect-socket"])
-            .arg(&socket)
-            .args(["--fake", "time=clock.json"]);
+        command.current_dir(dir).args(["run", "--headless", "--inspect-socket"]).arg(&socket);
+        if fake {
+            command.args(["--fake", "time=clock.json"]);
+        }
         if backend != "default" {
             command.arg(common::flag(backend));
         }
@@ -223,6 +231,15 @@ fn collect_texts(node: &Json, out: &mut Vec<String>) {
     for child in node["children"].as_array().into_iter().flatten() {
         collect_texts(child, out);
     }
+}
+
+/// `kachel inspect --socket SOCKET ARGS`, as a process (#122): the answer as the CLI gives it.
+fn inspect_cli(socket: &Path, args: &[&str]) -> std::process::Output {
+    common::kachel().arg("inspect").arg("--socket").arg(socket).args(args).output().expect("kachel inspect runs")
+}
+
+fn stderr_of(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 /// One request on the socket: the response, or the reason the socket did not answer.
@@ -609,6 +626,46 @@ fn a_reload_from_the_interpreter_to_the_jit_keeps_the_state() {
     assert_eq!(shell.w0011_count(), 1, "the JIT compiles the second generation: no new warning");
 }
 
+/// The program of a bar whose text is read every 10 ms: a timer is always due, so the shell is never idle (#122).
+fn looping_bar() -> String {
+    bar(
+        "import \"std/time\"\n\ncomponent Bar()\n  Text { text = time.format(time.now(10ms), \"%3f\") }\nend\n",
+        "Bar {}",
+    )
+}
+
+/// `reload` followed at once by `tree`, through `kachel inspect`, 20 times in a row (#122): the socket answers across the gap
+/// of each reload, and each tree is the generation after the reload.
+fn reload_then_tree_answers_across_the_gap(backend: &str) {
+    let dir = scratch("reload-tree", backend);
+    let shell = Shell::start(&dir, &text_bar("one"), backend);
+    for n in 0..20u64 {
+        let reloaded = inspect_cli(&shell.socket, &["--json", "reload"]);
+        assert!(reloaded.status.success(), "{backend}: reload {n}: {}", stderr_of(&reloaded));
+        let tree = inspect_cli(&shell.socket, &["--json", "tree"]);
+        assert!(tree.status.success(), "{backend}: tree after reload {n}: {}", stderr_of(&tree));
+        let tree: Json = serde_json::from_slice(&tree.stdout).expect("the tree is JSON");
+        assert_eq!(tree["generation"], n + 2, "{backend}: the tree of reload {n}: {tree}");
+    }
+}
+
+/// A `wait` parked on the real clock while the file change reloads the program to one without its timer (#122): the wait
+/// goes on in the new generation and answers with `waited`.
+fn a_parked_wait_answers_in_the_generation_after_a_reload(backend: &str) {
+    let dir = scratch("wait-reload", backend);
+    let shell = Shell::start_real_clock(&dir, &looping_bar(), backend);
+    let socket = shell.socket.clone();
+    let parked = std::thread::spawn(move || inspect_cli(&socket, &["--json", "wait", "timeout=20000"]));
+    std::thread::sleep(Duration::from_millis(500));
+    shell.edit(&text_bar("calm"));
+
+    let waited = parked.join().expect("the parked wait returns");
+    assert!(waited.status.success(), "{backend}: the wait answers: {}", stderr_of(&waited));
+    let answer: Json = serde_json::from_slice(&waited.stdout).expect("the answer is JSON");
+    assert!(answer["waited"].as_u64().is_some(), "{backend}: {answer}");
+    assert_eq!(shell.status()["generation"], 2, "{backend}: the reload ran");
+}
+
 /// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
 macro_rules! on_both_backends {
     ($($test:ident),* $(,)?) => {
@@ -662,6 +719,8 @@ on_both_backends!(
     reload_runs_at_once_without_the_debounce,
     reload_with_an_error_keeps_the_version,
     reload_needs_a_reloading_shell,
+    reload_then_tree_answers_across_the_gap,
+    a_parked_wait_answers_in_the_generation_after_a_reload,
     no_reload_keeps_the_running_version,
     a_bar_is_reused_across_a_reload,
     a_state_survives_an_edit_elsewhere,

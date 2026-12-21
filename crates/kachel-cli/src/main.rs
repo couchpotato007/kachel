@@ -854,7 +854,7 @@ fn run_shell<B: SurfaceBackend>(
                 refused += count;
                 program = next;
                 backend = next_backend;
-                carry = Some(next_carry);
+                carry = Some(*next_carry);
                 fakes = *next_fakes;
             }
         }
@@ -865,7 +865,7 @@ fn run_shell<B: SurfaceBackend>(
 /// the new program on the same backend, with what this one kept and its fakes.
 enum Generation<B> {
     Done(RunEnd),
-    Reloaded { program: Program, backend: B, carry: Carry, fakes: Box<Fakes>, panics: Vec<Panic>, refused: usize },
+    Reloaded { program: Program, backend: B, carry: Box<Carry>, fakes: Box<Fakes>, panics: Vec<Panic>, refused: usize },
 }
 
 /// Runs one generation of the program: its runtime and shell, from `main` until the loop ends or the project is reloaded.
@@ -948,7 +948,7 @@ fn run_generation<B: SurfaceBackend>(
         return Generation::Reloaded {
             program: next,
             backend,
-            carry,
+            carry: Box::new(carry),
             fakes: Box::new(Fakes { clock, niri }),
             panics,
             refused,
