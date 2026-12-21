@@ -164,6 +164,9 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   both backends. `motion` guide written.
 - #109 (M5-02) done: on Wayland the frame callbacks are the frame clock (`BackendEvent::Frame`, `paces_frames`, ADR 0032
   amendment); motion uses the monotonic `Runtime::frame_time_ms`. Headless sway: a 300 ms fade draws ~20 frames, then none.
+- #110 (M5-03) done, ADR 0068 (proposed): `kachel/motion` with `spring`/`tween` (identity in code; sites checked by
+  E0327, lowered to hidden `$spring:`/`$tween:` props), analytic springs and tweens per field before the layout.
+- Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover; the focused one springs wider.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
