@@ -33,9 +33,10 @@ component LongDate()
 end
 
 -- The panel under the clock, shown with the date (#120): a surface of its own at the top right of the output. Escape closes
--- it through `close`, which is the clock's, so the date hides with it.
+-- it through `close`, which is the clock's, so the date hides with it. It is `Exclusive` (#116): on niri, Escape reaches it
+-- right after the clock click, with no click into the panel.
 component DatePanel({close})
-  Panel { position = TopRight, margin = 8px, keyboard = OnDemand,
+  Panel { position = TopRight, margin = 8px, keyboard = Exclusive,
     on_key = fn(k)
       if k.name == "Escape" then
         close()
