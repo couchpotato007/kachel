@@ -192,7 +192,9 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
 - #122 (M5-15) done (ADR 0031 amendment): inspector `clock.advance` (was `time.advance`), `wait` (E0035), `logs` (ring of
   1000 lines), `reload`. The inspector lives across a reload: same socket, requests and parked waits carried on, revision
   + 1; a reload to a program without a surface therefore keeps the run alive.
-  Next: #124, #123 (work orders written), then #125-#127.
+- #124 (M5-17) done (ADR 0068 amendment): `KACHEL_REDUCED_MOTION=1`, read once at the start: colours and opacity run, every
+  other field jumps, elements with a moving `starting`/`exiting` fade in place in 150 ms; scene key `reduced_motion`.
+  Next: #123 (work order written), then #125-#127.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   Escape closes the date panel; hovering the clock shows the seconds
