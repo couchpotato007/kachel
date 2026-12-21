@@ -492,6 +492,13 @@ and a golden test.
   the focus set by clicks, and the bubbling of a key from the focused node to the root (ADR 0071). The inspector method
   `key {surface, key, text?, mods?}` replies `{"handled_by", "focused"}`; an unknown modifier is E0033. The scene marks the
   focused node with `"focused": true`.
+- M5 (ADR 0072, #118): the element `Popup {placement, align, offset, on_dismiss, on_hover, on_key, style, width, height}`:
+  its children are its content, it takes no room in its parent, and it is a surface anchored to its nearest non-component
+  ancestor. The prelude enums `Placement` (`Below` default, `Above`, `Left`, `Right`) and `Align` (`Start`, `Center`
+  default, `End`); `offset` is a length (default `0px`). A popup with `on_dismiss` grabs: an outside `click` or `pointer`
+  `down` calls it and is consumed, and an unhandled `Escape` calls it. The scene of a popup surface carries `kind`
+  `popup`, `parent`, `position` and `grab`; a bar carries `kind` `bar`. The replies of `click`, `pointer` and `key` carry
+  `dismissed` (names, in call order) only when a popup was dismissed. W0014 on Wayland until M5-12.
 - M5 (ADR 0070, #113): the box shadows `s.shadow_none` to `s.shadow_2xl` (Tailwind v4 layers, `s.shadow_color`), the linear
   gradients `s.bg_linear_to_*` with the stops `s.from`, `s.via` and `s.to` (mixed in premultiplied OKLab), and the transition
   group `shadow` (`s.transition_shadow`; `transition` and `transition_all` cover it). Paint only. `computed` carries `shadow`

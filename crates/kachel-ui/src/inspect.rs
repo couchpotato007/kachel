@@ -17,7 +17,7 @@ use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
 use crate::motion::FRAME_MS;
-use crate::shell::{frame_of, Open, PointerAction, SurfaceBackend, SurfaceId, SurfaceKind};
+use crate::shell::{dismiss_handler, frame_of, Open, PointerAction, SurfaceBackend, SurfaceId, SurfaceKind};
 use crate::style::{self, ModifierKind};
 use crate::{named_values, scene, Bounds, Kind, Node, Shell, StateError};
 
@@ -274,8 +274,22 @@ fn surface_kind(map: &mut Map<String, Json>, open: &Open, all: &[Open]) {
             map.insert("kind".into(), json!("popup"));
             map.insert("parent".into(), json!(parent));
             map.insert("position".into(), json!({"x": position.0, "y": position.1}));
+            map.insert("grab".into(), json!(grabs(open)));
         }
     }
+}
+
+/// Whether an open surface is a popup that grabs (#118): it has an `on_dismiss`, so an outside press or `Escape` dismisses it.
+fn grabs(open: &Open) -> bool {
+    matches!(open.kind, SurfaceKind::Popup { .. }) && open.desc.popup.as_ref().is_some_and(|popup| popup.grab)
+}
+
+/// Adds `dismissed` to a reply when a press dismissed popups (#118): the names in call order, nothing when there are none.
+fn with_dismissed(mut reply: Json, dismissed: Vec<String>) -> Json {
+    if !dismissed.is_empty() {
+        reply["dismissed"] = json!(dismissed);
+    }
+    reply
 }
 
 /// The topmost node at (x, y) that has a handler, as its index path. Paint order is the tree's pre-order, so the last match
@@ -638,9 +652,17 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         index: usize,
         action: PointerAction,
         at: Option<(f32, f32)>,
-    ) -> Result<(Pointer, Option<String>), RpcError> {
+    ) -> Result<(Pointer, Option<String>, Vec<String>), RpcError> {
         let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
         let before = self.open[index].pointer.clone();
+        if action == PointerAction::Down {
+            // A press outside a grabbing popup dismisses it and is consumed, as a Wayland grab does (#118).
+            let (dismissed, dismissal) = self.dismiss_outside(index);
+            dismissal?;
+            if !dismissed.is_empty() {
+                return Ok((before, None, dismissed));
+            }
+        }
         let mut pointer = before.clone();
         let mut clicked = None;
         let mut handler_to_run = None;
@@ -686,7 +708,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         };
         hover?;
         clicking?;
-        Ok((pointer, clicked))
+        Ok((pointer, clicked, Vec::new()))
     }
 
     /// Calls the `on_hover` handlers for a change of the hovered paths (#117): the nodes the pointer left are called with
@@ -717,6 +739,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     fn click(&mut self, params: &Json) -> Result<Json, RpcError> {
         let index = self.open_index(str_param(params, "surface")?)?;
         let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
+        let (dismissed, dismissal) = self.dismiss_outside(index);
+        dismissal?;
+        if !dismissed.is_empty() {
+            return Ok(with_dismissed(json!({"clicked": null}), dismissed));
+        }
         let (target, focus) = match params.get("node") {
             Some(path) => {
                 let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
@@ -771,7 +798,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
         }
         let (handled_by, focused) = self.deliver_key(index, &press)?;
-        Ok(json!({"handled_by": handled_by, "focused": focused}))
+        let dismissed = if handled_by.is_none() && name == "Escape" { self.dismiss_escape(index)? } else { None };
+        let mut reply = json!({"handled_by": handled_by, "focused": focused});
+        if let Some(dismissed) = dismissed {
+            reply["dismissed"] = json!(dismissed);
+        }
+        Ok(reply)
     }
 
     /// `pointer {surface, x, y | node, action}` with `action` `move`, `down`, `up` or `leave` (SPEC 11.4, ADR 0033 point 5):
@@ -797,8 +829,64 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 pointer_position(params, &root, action)?
             }
         };
-        let (pointer, clicked) = self.drive_pointer(index, action, at)?;
-        Ok(json!({"hovered": pointer.hovered, "pressed": pointer.pressed, "clicked": clicked}))
+        let (pointer, clicked, dismissed) = self.drive_pointer(index, action, at)?;
+        let reply = json!({"hovered": pointer.hovered, "pressed": pointer.pressed, "clicked": clicked});
+        Ok(with_dismissed(reply, dismissed))
+    }
+
+    /// The surfaces from `id` up to its root, `id` first (#118).
+    fn ancestry(&self, id: SurfaceId) -> Vec<SurfaceId> {
+        let mut chain = vec![id];
+        loop {
+            let parent = self.open.iter().find(|open| open.id == *chain.last().expect("the chain has an id"));
+            match parent.map(|open| &open.kind) {
+                Some(SurfaceKind::Popup { parent, .. }) => chain.push(*parent),
+                _ => return chain,
+            }
+        }
+    }
+
+    /// An outside press on the surface at `index` (#118): every open popup that grabs, and is neither that surface nor one
+    /// of its ancestors, is dismissed, the deepest first (a popup's children before it). Each `on_dismiss` runs once; a panic
+    /// does not stop the others. Returns the names of the dismissed popups in call order, and the first error.
+    fn dismiss_outside(&mut self, index: usize) -> (Vec<String>, Result<(), RpcError>) {
+        let ancestors = self.ancestry(self.open[index].id);
+        let mut candidates: Vec<(usize, usize)> = self
+            .open
+            .iter()
+            .enumerate()
+            .filter(|(_, open)| grabs(open) && !ancestors.contains(&open.id))
+            .map(|(at, open)| (self.ancestry(open.id).len(), at))
+            .collect();
+        candidates.sort_by_key(|&(depth, _)| std::cmp::Reverse(depth));
+        let mut dismissed = Vec::new();
+        let mut first = Ok(());
+        for (_, at) in candidates {
+            let Some(value) = self.open[at].last.as_ref().and_then(|(node, _)| dismiss_handler(node)) else {
+                continue;
+            };
+            dismissed.push(self.open[at].name.clone());
+            if let Err(error) = self.run_closure(&value, Vec::new()) {
+                if first.is_ok() {
+                    first = Err(error);
+                }
+            }
+        }
+        (dismissed, first)
+    }
+
+    /// `Escape` that no handler took on the surface at `index` (#118): a popup with an `on_dismiss` runs it. Returns the name
+    /// of the popup dismissed, or None.
+    fn dismiss_escape(&mut self, index: usize) -> Result<Option<String>, RpcError> {
+        if !matches!(self.open[index].kind, SurfaceKind::Popup { .. }) {
+            return Ok(None);
+        }
+        let Some(value) = self.open[index].last.as_ref().and_then(|(node, _)| dismiss_handler(node)) else {
+            return Ok(None);
+        };
+        let name = self.open[index].name.clone();
+        self.run_closure(&value, Vec::new())?;
+        Ok(Some(name))
     }
 
     /// The index of the open surface named `name` in `open` (`bar-OUTPUT`).

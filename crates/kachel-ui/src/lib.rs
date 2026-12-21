@@ -611,7 +611,9 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
     match &node.kind {
         Kind::Text { text, .. } => {
             paint_box(node, painter, &c, opacity);
-            painter.text(text, b.x, b.y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
+            // The line starts in the content box: inside the border and the padding (left and top).
+            let (x, y) = (b.x + (c.border[3] + c.padding[3]) * s, b.y + (c.border[0] + c.padding[0]) * s);
+            painter.text(text, x, y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
         }
         Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity),
         Kind::Button { text, .. } => {

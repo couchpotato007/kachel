@@ -75,6 +75,66 @@ end
 - There is no text field, no Tab traversal and no IME. On niri a bar takes no keyboard focus of its own, so keys reach a
   shell where the compositor gives it focus (M5-09). `kachel inspect key` sends a key headless (see the inspector guide).
 
+## Popups
+
+`Popup { ... }` (#118, ADR 0072) shows its children as a surface of its own, next to its parent element. It takes no room
+in its parent's flow, and its own surface gets the input of the popup, not the bar's.
+
+- Props, with their defaults: `placement` is `Below` (`Below`, `Above`, `Left`, `Right`), `align` is `Center` (`Start`,
+  `Center`, `End`), `offset` is `0px` (the gap between the anchor and the popup, on the placement's axis), `on_dismiss`
+  (below), and `on_hover`, `on_key`, `style`, `width` and `height` as on the other elements. `width` and `height` win over
+  the size of the content.
+- The anchor is the nearest ancestor that is not a component. A `Button` has no children, so to attach a popup to a
+  button, wrap both in a `Box`.
+- The size is the content at its largest (max-content). A popup that would leave its output flips to the opposite side of
+  its anchor, then slides along the other axis to stay inside (the rules of `xdg_positioner`).
+- A `Popup` inside the content of another popup is parented to it. Each popup is named `popup-N`, counted from 1 per run.
+
+```kachel check
+import "kachel/style" as s
+
+component Info()
+  state hot = false
+  Box {
+    on_hover = fn(h) hot = h end,
+    Text { text = "info" },
+    if hot then
+      Popup { placement = Right, offset = 4px,
+        Text { text = "a tooltip", style = [s.p(1)] },
+      },
+    end,
+  }
+end
+```
+
+A popup with `on_dismiss` is a menu: it grabs. A click or a pointer press on another surface, or an unhandled `Escape` on
+the popup itself, calls `on_dismiss` once and makes the press consumed: the element under it gets no hover, press or
+`on_click`. A popup without `on_dismiss` (a tooltip) never grabs and is never dismissed by a click.
+
+```kachel check
+import "kachel/style" as s
+
+component Menu()
+  state open = false
+  Box {
+    Button { text = "menu", on_click = fn() open = not open end },
+    if open then
+      Popup { placement = Below, on_dismiss = fn() open = false end,
+        Text { text = "menu", style = [s.p(2), s.bg(s.slate_700)] },
+      },
+    end,
+  }
+end
+```
+
+- Nested menus: a click on the outer menu dismisses only the inner one. A click on the bar dismisses both, the inner first:
+  a popup's children are dismissed before it.
+- In the inspector each popup is a surface named `popup-N`, with `kind` `popup`, the name of its `parent`, its `position`
+  in the parent's coordinates and `grab` (`true` only with `on_dismiss`). The `click`, `pointer` and `key` replies carry
+  `dismissed` (the names, in call order) when a popup was dismissed. The inspector guide has the methods.
+- Until M5-12 a popup on Wayland is refused with W0014, and the run goes on without it. The headless backend shows popups
+  in full.
+
 The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
 `kachel check examples/bar` is clean.
 Reference: `kachel doc kachel/shell`.

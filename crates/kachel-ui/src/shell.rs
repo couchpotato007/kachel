@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use kachel_ir::{Anchor, FnId, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
+use kachel_ir::{Anchor, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest, Ty};
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, RenderError};
 use serde_json::{json, Value as Json};
 
@@ -44,6 +44,8 @@ pub struct PopupDesc {
     pub parent: SurfaceId,
     pub x: f32,
     pub y: f32,
+    /// Whether the popup grabs the pointer and the keyboard: it has an `on_dismiss` (#118). Wayland uses it in M5-12.
+    pub grab: bool,
 }
 
 /// What an open surface is (#118): a bar of an output, or a popup of another surface, with the ident of its `Popup` node.
@@ -583,6 +585,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             };
             let (width, height) = popup_size(&request.node, &mut self.fonts, &mut self.measure);
             let (x, y) = positioner::place(request.anchor, (width, height), placement, align, offset, output);
+            let grab = dismiss_handler(&request.node).is_some();
             if self.skipped_popups.iter().any(|(p, i)| *p == parent && *i == request.ident) {
                 continue;
             }
@@ -594,16 +597,17 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     let open = &self.open[at];
                     let unchanged = matches!(open.kind, SurfaceKind::Popup { position, .. } if position == (x, y))
                         && open.desc.width == width
-                        && open.desc.height == height;
+                        && open.desc.height == height
+                        && open.desc.popup.as_ref().is_some_and(|popup| popup.grab == grab);
                     if unchanged {
                         Some(at)
                     } else {
                         let id = open.id;
                         self.close_popup(id);
-                        self.open_popup(parent, &desc, &request.ident, (x, y), (width, height), origin)
+                        self.open_popup(parent, &desc, &request.ident, (x, y), (width, height), origin, grab)
                     }
                 }
-                None => self.open_popup(parent, &desc, &request.ident, (x, y), (width, height), origin),
+                None => self.open_popup(parent, &desc, &request.ident, (x, y), (width, height), origin, grab),
             };
             if let Some(index) = index {
                 self.draw_popup(index, request.node, (width, height));
@@ -633,6 +637,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         (x, y): (f32, f32),
         (width, height): (f32, f32),
         origin: (f32, f32),
+        grab: bool,
     ) -> Option<usize> {
         let scope = self.open.iter().find(|open| open.id == parent).map(|open| open.scope)?;
         let popup = SurfaceDesc {
@@ -641,7 +646,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             width,
             height,
             scale: desc.scale,
-            popup: Some(PopupDesc { parent, x, y }),
+            popup: Some(PopupDesc { parent, x, y, grab }),
         };
         match self.backend.open(&popup) {
             Ok(id) => {
@@ -810,6 +815,15 @@ pub(crate) struct PopupRequest {
     ident: Rc<str>,
     anchor: Bounds,
     node: Node,
+}
+
+/// The `on_dismiss` handler of a popup node (#118), if it has one: a popup with one grabs (see `PopupDesc::grab`).
+pub(crate) fn dismiss_handler(node: &Node) -> Option<Owned> {
+    node.props
+        .iter()
+        .find(|(label, _)| &**label == "on_dismiss")
+        .map(|(_, value)| value.clone())
+        .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
 }
 
 /// The popups of a laid-out surface of `width` x `height`, in tree order.

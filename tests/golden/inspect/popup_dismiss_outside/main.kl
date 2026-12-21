@@ -1,0 +1,25 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A menu popup that grabs (it has an on_dismiss). A click on the bar outside it dismisses it and is consumed: the
+-- second button's on_click does not run; the next click runs it.
+component Bar({output})
+  state open = false
+  state taps = ""
+  Row { style = [s.p(1)],
+    Box {
+      Button { text = "menu", on_click = fn() open = not open end },
+      if open then
+        Popup { placement = Below, on_dismiss = fn() open = false end,
+          Text { text = "menu", style = [s.bg(s.slate_700), s.p(2), s.rounded] },
+        },
+      end,
+    },
+    Button { text = "tap", on_click = fn() taps = taps .. "x" end },
+    Text { text = taps },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
