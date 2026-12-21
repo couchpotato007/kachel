@@ -96,9 +96,14 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   niri (0b20c2c): hover, leave and click work; VmRSS 18.8 MB, CPU at most 0.6 % while moving the pointer, 0.0 % idle.
 - #102 (M4-11b, added at the user's request): paint-only frames and a text measurement cache, after #98; incremental
   layout and damage rectangles are noted for M5 (SPEC 13).
-- #97 (M4-10) in progress: Step 1 (DrawList, CPU path) and an unreviewed WIP of the gpu module are on the local branch
-  `m4-10-wip` (not pushed); handover in `/home/dev/.cache/kachel-m4-notes/HANDOVER.md`.
-- Next: finish #97, then #98, #102, #99, #100.
+- #97 (M4-10) done: `Painter` records a `DrawList`; `cpu::render` (tiny-skia) and `gpu::Gpu` (wgpu SDF quads + glyphon,
+  `ColorMode::Web`) draw it; `KACHEL_RENDERER=cpu|gpu` (default cpu until M4-12), E0024 for unknown values, E0028 "no
+  usable GPU adapter" (golden `render/gpu_no_adapter`). Every PNG case is cross-checked on lavapipe (48 per channel,
+  1.0 % of pixels) and is byte-identical across two GPU runs. Five cases are in `tests/golden/gpu_known_differences.txt`
+  (CPU corners are quadratic, not circular; a text rasterization difference whose cause is still open); the list is
+  deleted in #99. Suite 3m45s. Fixed along the way: GPU text baseline (truncate vs round), the thread-local GPU aborting
+  at thread exit.
+- Next: #98 (work order `wo-98.md`), then #102, #99, #100.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
