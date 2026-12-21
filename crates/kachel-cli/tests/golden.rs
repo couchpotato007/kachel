@@ -57,6 +57,26 @@ fn parse_step(line: &str) -> (bool, &str) {
     }
 }
 
+/// The `kachel inspect` line that a step line runs. `advance DURATION` (`100ms`, `2s`) is `time.advance ms=N`, and `settle`
+/// is `time.advance settle=true` (ADR 0067); any other line is run as it is written.
+fn step_command(command: &str) -> String {
+    if let Some(duration) = command.strip_prefix("advance ") {
+        let duration = duration.trim();
+        let ms = match duration.strip_suffix("ms") {
+            Some(ms) => ms.parse::<i64>().expect("a duration in ms"),
+            None => {
+                duration.strip_suffix('s').expect("a duration in ms or s").parse::<i64>().expect("a duration in s")
+                    * 1000
+            }
+        };
+        return format!("inspect --socket {{socket}} time.advance ms={ms}");
+    }
+    if command == "settle" {
+        return "inspect --socket {socket} time.advance settle=true".to_string();
+    }
+    command.to_string()
+}
+
 /// Whether a step failed: a non-zero exit, or an error (`error[`) printed on either stream.
 fn step_failed(success: bool, output: &str) -> bool {
     !success || output.contains("error[")
@@ -162,7 +182,8 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let mut step_problems = Vec::new();
     for line in steps.lines().filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#')) {
         let (expect_failure, command) = parse_step(line);
-        let args: Vec<String> = substitute(command).split_whitespace().map(str::to_string).collect();
+        let run = step_command(command);
+        let args: Vec<String> = substitute(&run).split_whitespace().map(str::to_string).collect();
         let output = case_command(dir, &args).output().expect("kachel runs");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -190,12 +211,12 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
 fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
     let cmd =
         fs::read_to_string(dir.join("cmd")).unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
-    if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
-        return run_steps(dir, &cmd, &steps);
-    }
     let mut args: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
     if let Some(flag) = backend {
         args.insert(1, flag.to_string());
+    }
+    if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
+        return run_steps(dir, &args.join(" "), &steps);
     }
     let output = case_command(dir, &args).output().expect("kachel runs");
     Actual {
@@ -311,15 +332,15 @@ mod tests {
     }
 }
 
-/// Whether a case takes part in the interpreter pass: it runs `run`, `test` or `render`, it has no `steps` file, it names no
-/// backend itself (the cases that test the JIT's own diagnostics), and it has no `env` file (the cases that set the JIT's
-/// test-only fault switch, which would make the JIT differ on purpose).
+/// Whether a case takes part in the interpreter pass: it runs `run`, `test` or `render`, it names no backend itself (the
+/// cases that test the JIT's own diagnostics), and it has no `env` file (the cases that set the JIT's test-only fault
+/// switch, which would make the JIT differ on purpose). A case with `steps` takes part too (ADR 0067): its shell runs on
+/// the interpreter and its steps must give the same output.
 fn has_interp_pass(dir: &Path) -> bool {
     let Ok(cmd) = fs::read_to_string(dir.join("cmd")) else {
         return false;
     };
     matches!(cmd.split_whitespace().next(), Some("run" | "test" | "render"))
-        && !dir.join("steps").exists()
         && !dir.join("env").exists()
         && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
 }

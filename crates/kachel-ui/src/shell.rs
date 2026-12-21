@@ -3,6 +3,7 @@
 //! then lays out and renders the surfaces with damage and presents them on a backend. A surface without damage is not laid
 //! out or rendered, so an idle shell renders nothing.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -12,6 +13,7 @@ use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, 
 use serde_json::{json, Value as Json};
 
 use crate::inspect::{mark, Inspector, Pointer};
+use crate::motion::{Motion, FRAME_MS};
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
 use crate::{layout, paint, scene, LayoutPass, Node, Tree};
 
@@ -163,6 +165,8 @@ pub(crate) struct Open {
     pub(crate) laid_out_at: Option<(f32, f32, f32)>,
     /// How `last` was laid out: taffy ran (`Full`) or the previous bounds were reused (`Reused`, ADR 0064).
     pub(crate) pass: LayoutPass,
+    /// The transitions of the surface (ADR 0067): their colours, and whether one still runs after the last frame.
+    pub(crate) motion: Motion,
 }
 
 /// One open surface as the snapshot of a run shows it (ADR 0030): its output, the number of frames rendered for it, its scene
@@ -195,6 +199,9 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     /// The surfaces of the last generation that this one may reuse; the ones it does not reopen are closed after its first
     /// pass over the loop (ADR 0034).
     carried: Vec<CarriedSurface>,
+    /// Set by the frame clock (ADR 0067) when the frame requested for the transitions is due; the next frame then renders
+    /// the surfaces whose transitions run.
+    pub(crate) frame_due: Rc<Cell<bool>>,
     /// The memory release (ADR 0058): called when `run` has started `main`, and after the first frame that is presented.
     /// Set by `after_main_starts`.
     release_memory: Option<Box<dyn FnMut()>>,
@@ -229,6 +236,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             frame_presented: false,
             released_after_frame: false,
             render_error: None,
+            frame_due: Rc::new(Cell::new(false)),
         }
     }
 
@@ -431,6 +439,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             pointer: Pointer::default(),
             laid_out_at: None,
             pass: LayoutPass::Full,
+            motion: Motion::default(),
         });
         if let Some((path, hold_clock)) = self.inspect_path.take() {
             match Inspector::open(path.clone(), self.tree.runtime(), hold_clock) {
@@ -476,7 +485,23 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
+    /// Damages the surfaces whose transitions run, when the frame they asked for is due (ADR 0067). A surface without a
+    /// running transition is not drawn again: an idle shell requests no frame.
+    fn damage_animating(&mut self) {
+        if !self.frame_due.replace(false) {
+            return;
+        }
+        for open in &self.open {
+            if open.motion.is_running() {
+                self.tree.damage(open.scope);
+            }
+        }
+    }
+
     pub(crate) fn frame(&mut self) {
+        self.damage_animating();
+        let now = self.tree.runtime().now_ms();
+        let mut animating = false;
         for scope in self.tree.take_damage() {
             let Some(at) = self.open.iter().position(|open| open.scope == scope) else {
                 continue;
@@ -497,6 +522,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let mut node = self.tree.surface_snapshot(scope);
             mark(&mut node, "0", &pointer);
             let pass = layout(&mut node, width, height, &mut self.fonts, &mut self.measure, previous);
+            open.motion.step(&mut node, now);
             let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
             else {
                 // The surface is empty after scaling: the GPU cannot draw it (E0029), and the run ends (ADR 0063).
@@ -518,10 +544,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 }
             }
             open.frames += 1;
+            animating |= open.motion.is_running();
             open.last = Some((node, list));
             open.frame = None;
             open.laid_out_at = Some((width, height, scale));
             open.pass = pass;
+        }
+        if animating {
+            let due = Rc::clone(&self.frame_due);
+            self.tree.runtime().request_frame(FRAME_MS, Rc::new(move || due.set(true)));
         }
     }
 }
@@ -708,6 +739,56 @@ end
     }
 
     /// The bounds of the first button of the tree, in pre-order.
+    /// A bar with one button that changes to its hover colour over 200 ms (ADR 0067).
+    const FADE_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  Button {
+    text = "fade",
+    style = [s.p(2), s.transition_colors, s.duration_200, s.ease_linear, s.bg(#333333), s.hover([s.bg(#5e81ac)])],
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// `with_program` for `FADE_PROGRAM`, one bar on HEADLESS-1.
+    fn with_fade(check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+        let dir = std::env::temp_dir().join(format!("kachel-fade-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, FADE_PROGRAM).expect("the program is written");
+        with_program(std::slice::from_ref(&file), FAKE, check);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A hover that starts a 200 ms transition draws frames while it runs, one every 16 ms of fake time, and none after it
+    /// has settled: between 250 ms and 10 s the frame count does not move (ADR 0067).
+    #[test]
+    fn a_hover_transition_draws_frames_until_it_settles() {
+        with_fade(|shell| {
+            let b = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+            let before = shell.open[0].frames;
+            pointer_to(shell, x, y);
+            assert!(shell.open[0].motion.is_running(), "the hover starts the transition");
+            let mut at_256 = 0;
+            for elapsed in (16..=10_000).step_by(16) {
+                shell.tree.runtime().advance(16).expect("a fake clock");
+                shell.frame();
+                if elapsed == 256 {
+                    at_256 = shell.open[0].frames;
+                }
+            }
+            assert!(at_256 >= before + 8, "frames while the transition runs: {before} -> {at_256}");
+            assert_eq!(shell.open[0].frames, at_256, "no frame after the transition has settled");
+            assert!(!shell.open[0].motion.is_running());
+        });
+    }
+
     fn first_button(node: &Node) -> Option<Bounds> {
         if matches!(node.kind, Kind::Button { .. }) {
             return Some(node.bounds);

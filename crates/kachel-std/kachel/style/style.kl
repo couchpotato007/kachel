@@ -61,6 +61,9 @@ pub enum Style
   TextSize(Length)
   FontWeight(int)
   Opacity(int)
+  Transition(int)
+  TransitionDuration(Duration)
+  Ease(int)
   Hover([Style])
   Pressed([Style])
 end
@@ -488,6 +491,54 @@ end
 pub fn opacity(n: int): Style
   Opacity(percent(n))
 end
+
+-- The transition groups are a bit set (ADR 0067): bit 1 is the colours (`transition_colors`). The bits 2 (opacity), 4
+-- (shadow), 8 (transform) and 16 (layout) are reserved for later groups.
+
+--- Animates the background, text and border colours when they change: 150ms and the default curve (Tailwind v4's
+--- `cubic-bezier(0.4, 0, 0.2, 1)`) unless `duration_*` or `ease_*` is written too.
+pub let transition_colors: Style = Transition(1)
+
+--- The duration of the transition, in milliseconds: `s.duration(200ms)`. A negative duration is taken as 0ms.
+pub fn duration(d: Duration): Style
+  TransitionDuration(d)
+end
+
+--- A transition of 75ms.
+pub let duration_75: Style = TransitionDuration(75ms)
+
+--- A transition of 100ms.
+pub let duration_100: Style = TransitionDuration(100ms)
+
+--- A transition of 150ms (the default).
+pub let duration_150: Style = TransitionDuration(150ms)
+
+--- A transition of 200ms.
+pub let duration_200: Style = TransitionDuration(200ms)
+
+--- A transition of 300ms.
+pub let duration_300: Style = TransitionDuration(300ms)
+
+--- A transition of 500ms.
+pub let duration_500: Style = TransitionDuration(500ms)
+
+--- A transition of 700ms.
+pub let duration_700: Style = TransitionDuration(700ms)
+
+--- A transition of 1000ms.
+pub let duration_1000: Style = TransitionDuration(1000ms)
+
+--- A transition at a constant speed.
+pub let ease_linear: Style = Ease(0)
+
+--- A transition that starts slowly.
+pub let ease_in: Style = Ease(1)
+
+--- A transition that ends slowly.
+pub let ease_out: Style = Ease(2)
+
+--- A transition that starts and ends slowly.
+pub let ease_in_out: Style = Ease(3)
 
 --- The utilities of `styles` while the pointer is over the element (ADR 0033, point 5): `s.hover([s.bg(s.slate_500)])`.
 --- They are folded in place, later still wins; nothing is written while the element is not hovered. Program code cannot

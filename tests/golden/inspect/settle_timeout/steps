@@ -1,0 +1,4 @@
+# {socket} is the socket of the shell (ADR 0031); the clock is the held fake clock of the file.
+# The tone changes every 100 ms, so a transition is always running: settle stops with E0032 after 60 s of fake time.
+advance 300ms
+! settle

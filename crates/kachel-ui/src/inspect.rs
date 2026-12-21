@@ -16,6 +16,7 @@ use kachel_ir::{Owned, Panic, Runtime, Ty, ROOT_OWNER};
 use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
+use crate::motion::FRAME_MS;
 use crate::shell::{frame_of, Open, PointerAction, SurfaceBackend, SurfaceId};
 use crate::style::{self, ModifierKind};
 use crate::{named_values, scene, Bounds, Node, Shell, StateError};
@@ -26,6 +27,8 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 /// The code of an error the shell reports with a diagnostic in `data` (the state errors, a panic, E0014).
 const APP_ERROR: i64 = -32000;
+/// The fake time after which `time.advance {settle: true}` gives up (E0032).
+const SETTLE_LIMIT_MS: i64 = 60_000;
 
 /// A request that arrived: the connection to answer on, and the line that was sent.
 pub(crate) struct Request {
@@ -656,21 +659,69 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// `time.advance {ms}`: moves the fake clock forward by `ms`, running the timers due on the way (ADR 0031).
+    /// `time.advance {ms}` or `time.advance {settle: true}` (ADR 0031, ADR 0067). `ms` moves the fake clock forward in frames:
+    /// each timer due on the way runs, then the tree is settled and a frame drawn, so a state change inside the span starts
+    /// its transition at its own time. `settle` steps frames of `FRAME_MS` while a transition runs, and stops with E0032
+    /// after `SETTLE_LIMIT_MS`. The reply is the fake time that passed.
     fn time_advance(&mut self, params: &Json) -> Result<Json, RpcError> {
-        let ms = int_param(params, "ms")?;
-        if ms < 0 {
-            return Err(invalid("`ms` must not be negative"));
+        let ms = params.get("ms");
+        let settle = params.get("settle");
+        let advanced = match (ms, settle) {
+            (Some(_), None) => {
+                let ms = int_param(params, "ms")?;
+                if ms < 0 {
+                    return Err(invalid("`ms` must not be negative"));
+                }
+                self.advance_frames(ms)?;
+                ms
+            }
+            (None, Some(Json::Bool(true))) => self.settle_transitions()?,
+            _ => return Err(invalid("`time.advance` takes `ms` or `settle: true`, one of them")),
+        };
+        Ok(json!({"advanced": advanced}))
+    }
+
+    /// Moves the fake clock forward by `ms` in frames (see `time_advance`).
+    fn advance_frames(&mut self, ms: i64) -> Result<(), RpcError> {
+        let target = self.tree.runtime().now_ms().saturating_add(ms);
+        while let Some(due) = self.tree.runtime().next_due().filter(|due| *due <= target) {
+            self.move_clock(due)?;
+            self.tree.settle();
+            self.frame();
         }
+        self.move_clock(target)?;
+        // A frame at the target itself, so that the transitions show their state at this time (the frames of the ticks
+        // come every FRAME_MS, and the target is not always one of them).
+        self.frame_due.set(true);
+        self.tree.settle();
+        self.frame();
+        Ok(())
+    }
+
+    /// Steps frames until no transition runs: the fake time that passed. E0032 after `SETTLE_LIMIT_MS`.
+    fn settle_transitions(&mut self) -> Result<i64, RpcError> {
+        let start = self.tree.runtime().now_ms();
+        while self.open.iter().any(|open| open.motion.is_running()) {
+            if self.tree.runtime().now_ms() - start >= SETTLE_LIMIT_MS {
+                return Err(diagnostic("E0032", "the animations did not settle within 60 s".into()));
+            }
+            self.advance_frames(FRAME_MS)?;
+        }
+        Ok(self.tree.runtime().now_ms() - start)
+    }
+
+    /// Moves the fake clock to `time` (running the timers due on the way) and reports the panics of the callbacks.
+    fn move_clock(&mut self, time: i64) -> Result<(), RpcError> {
         let runtime = self.tree.runtime();
-        if let Err(message) = runtime.advance(ms) {
+        let delta = time - runtime.now_ms();
+        if let Err(message) = runtime.advance(delta) {
             return Err(diagnostic("E0014", message));
         }
-        let panics = runtime.take_panics();
+        let panics = self.tree.runtime().take_panics();
         for panic in &panics {
             self.report(panic);
         }
-        Ok(json!({"advanced": ms}))
+        Ok(())
     }
 
     /// `fake.log {service}`: the actions the fake of the service recorded so far, as an array (ADR 0031).

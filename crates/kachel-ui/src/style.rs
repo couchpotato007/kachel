@@ -19,6 +19,8 @@ pub enum Payload {
     Color,
     /// A `Length` in logical pixels, not on the 4px scale (`s.border_px(3px)`).
     Length,
+    /// A `Duration` in milliseconds (`s.duration(200ms)`), a negative one read as 0.
+    Duration,
     /// An `int` (`s.font_weight(500)`, `s.opacity(50)`).
     Int,
     /// No payload: the utility is a constant of the package (`s.grow`, `s.justify_between`).
@@ -129,6 +131,28 @@ pub const UTILITIES: &[Spec] = &[
         named: &[("font_normal", 400.0), ("font_medium", 500.0), ("font_semibold", 600.0), ("font_bold", 700.0)],
     },
     Spec { variant: "Opacity", written: "opacity", payload: Payload::Int, named: &[] },
+    Spec { variant: "Transition", written: "transition", payload: Payload::Int, named: &[("transition_colors", 1.0)] },
+    Spec {
+        variant: "TransitionDuration",
+        written: "duration",
+        payload: Payload::Duration,
+        named: &[
+            ("duration_75", 75.0),
+            ("duration_100", 100.0),
+            ("duration_150", 150.0),
+            ("duration_200", 200.0),
+            ("duration_300", 300.0),
+            ("duration_500", 500.0),
+            ("duration_700", 700.0),
+            ("duration_1000", 1000.0),
+        ],
+    },
+    Spec {
+        variant: "Ease",
+        written: "ease",
+        payload: Payload::Int,
+        named: &[("ease_linear", 0.0), ("ease_in", 1.0), ("ease_out", 2.0), ("ease_in_out", 3.0)],
+    },
     Spec { variant: "Hover", written: "hover", payload: Payload::Styles, named: &[] },
     Spec { variant: "Pressed", written: "pressed", payload: Payload::Styles, named: &[] },
 ];
@@ -212,6 +236,63 @@ pub enum Justify {
     Between,
 }
 
+/// The easing curve of a transition (`s.ease_out`). `Default` is the curve of Tailwind v4 (`cubic-bezier(0.4, 0, 0.2, 1)`),
+/// the one a transition has when no `ease_*` is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Easing {
+    Default,
+    Linear,
+    In,
+    Out,
+    InOut,
+}
+
+impl Easing {
+    /// The easing of the `ease` utility's number (`ease_linear` is 0, `ease_in_out` is 3); other numbers are `Default`.
+    fn from_int(n: i64) -> Easing {
+        match n {
+            0 => Easing::Linear,
+            1 => Easing::In,
+            2 => Easing::Out,
+            3 => Easing::InOut,
+            _ => Easing::Default,
+        }
+    }
+
+    /// The name the scene shows.
+    pub fn name(self) -> &'static str {
+        match self {
+            Easing::Default => "default",
+            Easing::Linear => "linear",
+            Easing::In => "ease_in",
+            Easing::Out => "ease_out",
+            Easing::InOut => "ease_in_out",
+        }
+    }
+
+    /// The control points `[x1, y1, x2, y2]` of the cubic bezier of the curve, or `None` for a linear curve.
+    pub fn bezier(self) -> Option<[f32; 4]> {
+        match self {
+            Easing::Default | Easing::InOut => Some([0.4, 0.0, 0.2, 1.0]),
+            Easing::In => Some([0.4, 0.0, 1.0, 1.0]),
+            Easing::Out => Some([0.0, 0.0, 0.2, 1.0]),
+            Easing::Linear => None,
+        }
+    }
+}
+
+/// The transition of an element (ADR 0067): the groups of properties that animate when they change (a bit set; bit 1 is
+/// the colours), the duration in milliseconds and the easing. Not inherited; paint only.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transition {
+    pub groups: u32,
+    pub duration_ms: i64,
+    pub easing: Easing,
+}
+
+/// The transition of an element that writes none: no group, 150ms, the default curve.
+const NO_TRANSITION: Transition = Transition { groups: 0, duration_ms: 150, easing: Easing::Default };
+
 /// The computed values of an element with no style: nothing is padded, margined or colored, and it is not sized. The
 /// flex factors are the defaults of taffy (no grow, shrink 1), which is what an element without a style gets.
 pub const NONE: Computed = Computed {
@@ -236,6 +317,7 @@ pub const NONE: Computed = Computed {
     text_size: DEFAULT_TEXT_SIZE,
     font_weight: DEFAULT_FONT_WEIGHT,
     opacity: 1.0,
+    transition: NO_TRANSITION,
 };
 
 /// The values an element has when neither it nor an ancestor sets them (the root defaults of the inherited fields): white
@@ -276,6 +358,8 @@ pub struct Computed {
     pub font_weight: i64,
     /// The opacity of the element and everything it paints, from 0 to 1.
     pub opacity: f32,
+    /// The transition of the colours and their duration and easing (ADR 0067). Paint only, and not inherited.
+    pub transition: Transition,
 }
 
 impl Computed {
@@ -305,6 +389,7 @@ impl Computed {
             border_color: _,
             radius: _,
             opacity: _,
+            transition: _,
         } = self;
         *padding == other.padding
             && *margin == other.margin
@@ -379,39 +464,42 @@ pub struct Folded {
 // The fields a utility writes, as bits: the padding sides (top, right, bottom, left), the margin sides in the same order
 // shifted by four, then the gap, the background, the color, the main-axis and cross-axis alignment, the grow and shrink
 // factors, and the width, height and their minimum and maximum. The M4-06 fields follow (the borders, the radius, the
-// text size, the font weight, the opacity).
-const SIDE_TOP: u32 = 1;
-const SIDE_RIGHT: u32 = 2;
-const SIDE_BOTTOM: u32 = 4;
-const SIDE_LEFT: u32 = 8;
-const MARGIN_SHIFT: u32 = 4;
-const GAP: u32 = 1 << 8;
-const BACKGROUND: u32 = 1 << 9;
-const COLOR: u32 = 1 << 10;
-const JUSTIFY: u32 = 1 << 11;
-const ITEMS: u32 = 1 << 12;
-const GROW: u32 = 1 << 13;
-const SHRINK: u32 = 1 << 14;
-const WIDTH: u32 = 1 << 15;
-const HEIGHT: u32 = 1 << 16;
-const MIN_WIDTH: u32 = 1 << 17;
-const MIN_HEIGHT: u32 = 1 << 18;
-const MAX_WIDTH: u32 = 1 << 19;
-const MAX_HEIGHT: u32 = 1 << 20;
-const BORDER_TOP: u32 = 1 << 21;
-const BORDER_RIGHT: u32 = 1 << 22;
-const BORDER_BOTTOM: u32 = 1 << 23;
-const BORDER_LEFT: u32 = 1 << 24;
-const BORDER_COLOR: u32 = 1 << 25;
-const RADIUS: u32 = 1 << 26;
-const TEXT_SIZE: u32 = 1 << 27;
-const FONT_WEIGHT: u32 = 1 << 28;
-const OPACITY: u32 = 1 << 29;
+// text size, the font weight, the opacity), then the transition groups, duration and easing.
+const SIDE_TOP: u64 = 1;
+const SIDE_RIGHT: u64 = 2;
+const SIDE_BOTTOM: u64 = 4;
+const SIDE_LEFT: u64 = 8;
+const MARGIN_SHIFT: u64 = 4;
+const GAP: u64 = 1 << 8;
+const BACKGROUND: u64 = 1 << 9;
+const COLOR: u64 = 1 << 10;
+const JUSTIFY: u64 = 1 << 11;
+const ITEMS: u64 = 1 << 12;
+const GROW: u64 = 1 << 13;
+const SHRINK: u64 = 1 << 14;
+const WIDTH: u64 = 1 << 15;
+const HEIGHT: u64 = 1 << 16;
+const MIN_WIDTH: u64 = 1 << 17;
+const MIN_HEIGHT: u64 = 1 << 18;
+const MAX_WIDTH: u64 = 1 << 19;
+const MAX_HEIGHT: u64 = 1 << 20;
+const BORDER_TOP: u64 = 1 << 21;
+const BORDER_RIGHT: u64 = 1 << 22;
+const BORDER_BOTTOM: u64 = 1 << 23;
+const BORDER_LEFT: u64 = 1 << 24;
+const BORDER_COLOR: u64 = 1 << 25;
+const RADIUS: u64 = 1 << 26;
+const TEXT_SIZE: u64 = 1 << 27;
+const FONT_WEIGHT: u64 = 1 << 28;
+const OPACITY: u64 = 1 << 29;
+const TRANSITION_GROUPS: u64 = 1 << 30;
+const TRANSITION_DURATION: u64 = 1 << 31;
+const TRANSITION_EASE: u64 = 1 << 32;
 
 /// The fields a utility writes, by its written name: `p` all sides, `px` left and right, `pt` the top, and likewise for
 /// the margin `m*`; `gap`, `bg` and `fg`; the alignments, grow and shrink; the sizes; the borders (`border` all sides,
-/// `border_x` left and right, `border_t` the top, ...); `border_color`; `rounded`; `text`; `font_weight`; `opacity`.
-fn writes(written: &str) -> u32 {
+/// `border_x` left and right, `border_t` the top, ...); `border_color`; `rounded`; `text`; `font_weight`; `opacity`; `transition`, `duration`, `ease`.
+fn writes(written: &str) -> u64 {
     match written {
         "gap" => GAP,
         "bg" => BACKGROUND,
@@ -438,6 +526,9 @@ fn writes(written: &str) -> u32 {
         "text" => TEXT_SIZE,
         "font_weight" => FONT_WEIGHT,
         "opacity" => OPACITY,
+        "transition" => TRANSITION_GROUPS,
+        "duration" => TRANSITION_DURATION,
+        "ease" => TRANSITION_EASE,
         _ => {
             let (shift, sides) = match written.as_bytes().first() {
                 Some(b'p') => (0, &written[1..]),
@@ -499,7 +590,7 @@ impl Applied {
 pub fn fold(start: Computed, items: &[Item], parent: Inherit, state: State) -> Folded {
     let mut leaves = Vec::new();
     flatten(items, state, true, &mut leaves);
-    let masks: Vec<u32> = leaves.iter().map(|a| writes(a.spec.written)).collect();
+    let masks: Vec<u64> = leaves.iter().map(|a| writes(a.spec.written)).collect();
     let overridden: Vec<bool> =
         (0..masks.len()).map(|i| masks[i] & !masks[i + 1..].iter().fold(0, |acc, m| acc | m) == 0).collect();
     let written = masks.iter().fold(0, |acc, m| acc | m);
@@ -528,7 +619,7 @@ pub fn fold(start: Computed, items: &[Item], parent: Inherit, state: State) -> F
     }
     let mut next = 0;
     let entries = entries_of(items, state, true, &overridden, &mut next);
-    let passes = |bit: u32, name: &'static str| written & bit != 0 || inherited.contains(&name);
+    let passes = |bit: u64, name: &'static str| written & bit != 0 || inherited.contains(&name);
     let inherit = Inherit {
         color: Passed { value: computed.color, utility: passes(COLOR, "color") },
         text_size: Passed { value: computed.text_size, utility: passes(TEXT_SIZE, "text_size") },
@@ -641,6 +732,15 @@ fn apply(c: &mut Computed, a: &Applied) {
             if mask & FONT_WEIGHT != 0 {
                 c.font_weight = n;
             }
+            if mask & TRANSITION_GROUPS != 0 {
+                c.transition.groups = n as u32;
+            }
+            if mask & TRANSITION_DURATION != 0 {
+                c.transition.duration_ms = n;
+            }
+            if mask & TRANSITION_EASE != 0 {
+                c.transition.easing = Easing::from_int(n);
+            }
         }
         Value::Steps(_) | Value::Pixels(_) => {
             let amount = a.amount();
@@ -735,6 +835,7 @@ fn applied_one(value: &Owned) -> Option<Applied> {
         Payload::Color => Value::Color((arg.words()[0] as u32).to_le_bytes()),
         Payload::Length => Value::Pixels(f64::from_bits(arg.words()[0]) as f32),
         Payload::Int => Value::Int(arg.words()[0] as i64),
+        Payload::Duration => Value::Int((arg.words()[0] as i64).max(0)),
     };
     Some(Applied { spec, value })
 }
@@ -771,6 +872,7 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         text_size: DEFAULT_TEXT_SIZE,
         font_weight: DEFAULT_FONT_WEIGHT,
         opacity: 1.0,
+        transition: NO_TRANSITION,
     })
 }
 
@@ -822,6 +924,11 @@ mod tests {
 
     /// The table has the variants of `Style` in order, and every one of its written names is a function of the package, or
     /// a function with the `_px` suffix (`text` is `text_px(l)`, and its named constants are constants of the package).
+    /// A variant whose values are all named constants (`Transition`, `Ease`) has no function: its written name is never
+    /// shown, and no number reaches the public API.
+    /// The variants that are built only from their named constants.
+    const NAMED_ONLY: &[&str] = &["Transition", "Ease"];
+
     #[test]
     fn table_matches_the_style_enum_and_its_functions() {
         let (variants, functions) = source_variants_and_functions();
@@ -829,7 +936,8 @@ mod tests {
         assert_eq!(table, variants, "the table must list the variants of `Style` in order");
         for spec in UTILITIES {
             assert!(
-                functions.iter().any(|f| f == spec.written || *f == format!("{}_px", spec.written)),
+                functions.iter().any(|f| f == spec.written || *f == format!("{}_px", spec.written))
+                    || NAMED_ONLY.contains(&spec.variant),
                 "`{}` is not a function of kachel/style",
                 spec.written
             );
@@ -931,6 +1039,23 @@ mod tests {
         let hovered = fold_with(&[hover(utilities(&[app("fg", Value::Color([9, 9, 9, 9]))]))], HOVERED);
         let child = fold(NONE, &[], hovered.inherit, State::default());
         assert_eq!(child.computed.color, [9, 9, 9, 9]);
+    }
+
+    /// `transition_colors`, `duration_200` and `ease_out` fold into one transition; the scene names them as written. An
+    /// element with none has no transition: no group, 150ms and the default curve.
+    #[test]
+    fn transition_utilities_fold_into_the_transition() {
+        let f = fold0(
+            EMPTY,
+            &[app("transition", Value::Int(1)), app("duration", Value::Int(200)), app("ease", Value::Int(2))],
+        );
+        assert_eq!(f.computed.transition, Transition { groups: 1, duration_ms: 200, easing: Easing::Out });
+        assert_eq!(f.entries[0].written, "transition_colors");
+        assert_eq!(f.entries[1].written, "duration_200");
+        assert_eq!(f.entries[2].written, "ease_out");
+        assert_eq!(fold0(EMPTY, &[]).computed.transition, NO_TRANSITION);
+        assert_eq!(NO_TRANSITION.duration_ms, 150);
+        assert_eq!(NO_TRANSITION.easing.bezier(), Some([0.4, 0.0, 0.2, 1.0]));
     }
 
     fn steps(n: i64) -> Value {

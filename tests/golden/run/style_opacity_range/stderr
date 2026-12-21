@@ -1,4 +1,4 @@
 panic[E0515]: opacity must be between 0 and 100, found 150
-  at kachel/style.percent (kachel/style/style.kl:483:3)
-  at kachel/style.opacity (kachel/style/style.kl:489:11)
+  at kachel/style.percent (kachel/style/style.kl:486:3)
+  at kachel/style.opacity (kachel/style/style.kl:492:11)
   at main (main.kl:5:9)

@@ -474,9 +474,16 @@ and a golden test.
 - `kachel render PATH --component Name --props JSON --state JSON --fake SERVICE=FILE --size WxH --out x.png
   [--scale 2]`: renders one component headless, and writes the scene tree as JSON (element type, bounds, properties,
   and for each bound property its current dependencies) next to the PNG.
+- M5 (ADR 0067): `kachel render` takes `--at DURATION` (`150ms`, `2s`; E0010 otherwise) for the frame at that fake time,
+  with the frames of the timers due on the way, and `--settle` to run the transitions until they end (E0032 after 60 s).
+  `--advance MS` stays and means `--at MSms`.
 - A running shell opens an inspector socket at `$XDG_RUNTIME_DIR/kachel/<pid>.sock` (JSON-RPC 2.0) with `tree`,
   `state` (read and write), `screenshot` (surface or node) and `click`; `kachel inspect METHOD [args]` is its CLI
   client.
+- M5 (ADR 0067): `time.advance` takes `ms=N` (the clock moves by frames, the transitions show their state at each frame
+  and at the target) or `settle=true` (frames until no transition runs, E0032 after 60 s); it replies `{"advanced": ms}`.
+  A scene node whose transitions run carries `animations`: `[{property, from, to, progress, kind}]`, and its `computed`
+  carries `transition` (`{groups, duration, easing}`) when a transition is written.
 
 ### 11.3 M3 (normative)
 - `--backend=jit|interp|both` on `run`, `test`, `render` and headless runs; `jit` is the default. `interp` is the
