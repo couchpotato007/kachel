@@ -1,21 +1,25 @@
-//! The Wayland surface backend (SPEC 10.5, 10.6, ADR 0032): each bar is a layer-shell surface on its output, rendered by the
-//! same renderer as `kachel render` into a `wl_shm` buffer. Frames are paced by the frame callback; the connection is a
-//! source of the event loop, so an idle shell does not wake up. The client is pure Rust (wayland-client, sctk); no
-//! libwayland is needed.
+//! The Wayland surface backend (SPEC 10.5, 10.6, ADR 0032): each bar is a layer-shell surface on its output. The CPU
+//! renderer draws it into a `wl_shm` buffer; with `KACHEL_RENDERER=gpu` the GPU draws it onto a `wgpu` surface on the same
+//! display (ADR 0063). Frames are paced by the frame callback; the connection is a source of the event loop, so an idle
+//! shell does not wake up. The client is wayland-client with sctk; the GPU path shares the connection's `wl_display`, so
+//! libwayland is needed (the devshell provides it, as Mesa's Wayland WSI does).
 
 mod app;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::ffi::c_void;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::rc::Rc;
 
-use app::{App, Bar};
+use app::{App, Bar, GpuSurface};
 use calloop::generic::Generic;
 use calloop::{Interest, Mode, PostAction};
 use kachel_ir::{Anchor, Runtime};
-use kachel_render::{rgba_to_argb8888_in_place, DrawList, FontSystem, RenderError};
+use kachel_render::{
+    cpu, renderer_from, rgba_to_argb8888_in_place, with_gpu, DrawList, FontSystem, Frame, Gpu, RenderError, Renderer,
+};
 use kachel_ui::{BackendEvent, SurfaceBackend, SurfaceDesc, SurfaceId};
 use niri_ipc::Output;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData};
@@ -28,7 +32,8 @@ use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::Shm;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::{wl_shm, wl_surface};
-use wayland_client::{Connection, EventQueue};
+use wayland_client::{Connection, EventQueue, Proxy};
+use wgpu::CurrentSurfaceTexture;
 
 /// The size of the shared memory pool at the start; it grows with the buffers.
 const POOL_BYTES: usize = 1 << 20;
@@ -178,6 +183,7 @@ impl SurfaceBackend for WaylandBackend {
         client.next += 1;
         let id = SurfaceId(client.next);
         client.app.bars.push(Bar {
+            gpu: None,
             id,
             output: desc.output.clone(),
             layer,
@@ -192,6 +198,10 @@ impl SurfaceBackend for WaylandBackend {
 
     fn close(&mut self, id: SurfaceId) {
         let mut client = self.client.borrow_mut();
+        // The GPU surface goes before the layer surface it is drawn on (ADR 0063).
+        for bar in client.app.bars.iter_mut().filter(|bar| bar.id == id) {
+            bar.gpu = None;
+        }
         client.app.bars.retain(|bar| bar.id != id);
         let _ = client.conn.flush();
     }
@@ -202,14 +212,31 @@ impl SurfaceBackend for WaylandBackend {
         (bar.configured && !bar.frame_pending && !bar.closed).then_some(bar.size)
     }
 
-    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<(), RenderError> {
-        let frame = kachel_render::render(list, fonts)?;
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        match renderer_from(std::env::var_os("KACHEL_RENDERER").as_deref())? {
+            Renderer::Cpu => {
+                let frame = cpu::render(list, fonts);
+                self.present_frame(id, &frame);
+                Ok(true)
+            }
+            Renderer::Gpu => self.present_gpu(id, list, fonts),
+        }
+    }
+
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.client.borrow_mut().app.events)
+    }
+}
+
+impl WaylandBackend {
+    /// Presents a rendered frame in a `wl_shm` buffer (the CPU renderer).
+    fn present_frame(&mut self, id: SurfaceId, frame: &Frame) {
         let mut client = self.client.borrow_mut();
         let qh = client.queue.handle();
         let conn = client.conn.clone();
         let app = &mut client.app;
         let Some(bar) = app.bars.iter_mut().find(|bar| bar.id == id) else {
-            return Ok(());
+            return;
         };
         let (width, height) = (frame.width as i32, frame.height as i32);
         let stride = width * 4;
@@ -217,7 +244,7 @@ impl SurfaceBackend for WaylandBackend {
             Ok(buffer) => buffer,
             Err(e) => {
                 eprintln!("error[E0016]: cannot create a buffer for the bar of {}: {e}", bar.output);
-                return Ok(());
+                return;
             }
         };
         let pixels = &frame.pixels[..];
@@ -228,16 +255,68 @@ impl SurfaceBackend for WaylandBackend {
         wl.frame(&qh, FrameCallbackData(wl.clone()));
         if buffer.attach_to(wl).is_err() {
             eprintln!("error[E0016]: cannot attach the buffer of the bar of {}", bar.output);
-            return Ok(());
+            return;
         }
         bar.layer.commit();
         bar.frame_pending = true;
         let _ = conn.flush();
-        Ok(())
     }
 
-    fn take_events(&mut self) -> Vec<BackendEvent> {
-        std::mem::take(&mut self.client.borrow_mut().app.events)
+    /// Draws the list on the GPU onto the bar's surface (ADR 0063). The GPU and the surface are made on the first frame;
+    /// the surface is configured for the pixel size of the list. The frame callback is requested before the present,
+    /// which commits the surface. Ok(false) when the surface has no texture this time (the damage stays).
+    fn present_gpu(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        let mut client = self.client.borrow_mut();
+        let qh = client.queue.handle();
+        let conn = client.conn.clone();
+        let display = client.conn.backend().display_ptr().cast::<c_void>();
+        let Some(bar) = client.app.bars.iter_mut().find(|bar| bar.id == id) else {
+            return Ok(true);
+        };
+        let wl: wl_surface::WlSurface = bar.layer.wl_surface().clone();
+        let window = wl.id().as_ptr().cast::<c_void>();
+        let (width, height) = (list.width, list.height);
+        let presented = with_gpu(
+            || Gpu::for_wayland_display(display),
+            |gpu| {
+                if bar.gpu.is_none() {
+                    // SAFETY: the display outlives the GPU, and the bar's `wl_surface` outlives its GPU surface: `close`
+                    // drops the GPU surface before the layer surface.
+                    let surface = unsafe { gpu.wayland_surface(display, window) }.map_err(RenderError::NoAdapter)?;
+                    bar.gpu = Some(GpuSurface { surface, size: None, format: wgpu::TextureFormat::Rgba8Unorm });
+                }
+                let slot = bar.gpu.as_mut().expect("the GPU surface was made above");
+                if slot.size != Some((width, height)) {
+                    slot.format =
+                        gpu.configure_surface(&slot.surface, width, height).map_err(RenderError::NoAdapter)?;
+                    slot.size = Some((width, height));
+                }
+                let mut acquired = slot.surface.get_current_texture();
+                if matches!(acquired, CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Lost) {
+                    // The surface changed under us: configure it once more and ask again.
+                    slot.format =
+                        gpu.configure_surface(&slot.surface, width, height).map_err(RenderError::NoAdapter)?;
+                    acquired = slot.surface.get_current_texture();
+                }
+                let texture = match acquired {
+                    CurrentSurfaceTexture::Success(texture) | CurrentSurfaceTexture::Suboptimal(texture) => texture,
+                    CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => return Ok(false),
+                    other => return Err(RenderError::NoAdapter(format!("the surface gives no texture: {other:?}"))),
+                };
+                let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
+                gpu.render_into(list, fonts, &view, slot.format);
+                drop(view);
+                wl.damage_buffer(0, 0, width as i32, height as i32);
+                wl.frame(&qh, FrameCallbackData(wl.clone()));
+                gpu.present(texture);
+                Ok(true)
+            },
+        )?;
+        if presented {
+            bar.frame_pending = true;
+        }
+        let _ = conn.flush();
+        Ok(presented)
     }
 }
 

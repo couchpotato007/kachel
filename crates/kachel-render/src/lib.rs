@@ -69,14 +69,23 @@ thread_local! {
 pub fn render(list: &DrawList, fs: &mut FontSystem) -> Result<Frame, RenderError> {
     match renderer_from(std::env::var_os("KACHEL_RENDERER").as_deref())? {
         Renderer::Cpu => Ok(cpu::render(list, fs)),
-        Renderer::Gpu => GPU.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            match (*slot).get_or_insert_with(Gpu::new) {
-                Ok(gpu) => Ok(gpu.render(list, fs)),
-                Err(reason) => Err(RenderError::NoAdapter(reason.clone())),
-            }
-        }),
+        Renderer::Gpu => with_gpu(Gpu::new, |gpu| Ok(gpu.render(list, fs))),
     }
+}
+
+/// Runs `f` on the GPU of this thread, the one process GPU (ADR 0063). `create` makes it on the first use; if that fails,
+/// every use reports the reason (E0028).
+pub fn with_gpu<R>(
+    create: impl FnOnce() -> Result<Gpu, String>,
+    f: impl FnOnce(&mut Gpu) -> Result<R, RenderError>,
+) -> Result<R, RenderError> {
+    GPU.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        match (*slot).get_or_insert_with(create) {
+            Ok(gpu) => f(gpu),
+            Err(reason) => Err(RenderError::NoAdapter(reason.clone())),
+        }
+    })
 }
 
 use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Color, Family, Metrics, Shaping, SwashCache, Wrap};

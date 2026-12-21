@@ -21,8 +21,17 @@ use wayland_client::{Connection, QueueHandle};
 /// `BTN_LEFT` of linux/input-event-codes.h: the button that clicks (ADR 0032).
 const BTN_LEFT: u32 = 0x110;
 
+/// The GPU surface of a bar in the GPU renderer (ADR 0063): the surface, and the size and format it is configured for.
+pub(crate) struct GpuSurface {
+    pub(crate) surface: wgpu::Surface<'static>,
+    pub(crate) size: Option<(u32, u32)>,
+    pub(crate) format: wgpu::TextureFormat,
+}
+
 /// A bar: a layer surface on an output, with the state of its frames.
 pub(crate) struct Bar {
+    /// The GPU surface, if the bar is drawn by the GPU. It is the first field: it is dropped before the layer surface.
+    pub(crate) gpu: Option<GpuSurface>,
     pub(crate) id: SurfaceId,
     /// The name of the output, as niri names it (the xdg-output name).
     pub(crate) output: String,

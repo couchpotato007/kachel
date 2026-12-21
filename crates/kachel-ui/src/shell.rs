@@ -75,9 +75,10 @@ pub trait SurfaceBackend {
     /// keeps its damage until it is (a Wayland surface is ready once it is configured and its last frame was shown).
     fn ready(&self, id: SurfaceId) -> Option<(f32, f32)>;
     /// Presents what the surface paints: its draw list, at the surface's size in pixels (its logical size times the
-    /// scale). A backend draws it with the renderer `KACHEL_RENDERER` names, or counts it (`Headless`). An error is the
-    /// first one of the shell; the surface then gets no frame.
-    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<(), RenderError>;
+    /// scale). A backend draws it with the renderer `KACHEL_RENDERER` names, or counts it (`Headless`). Ok(false) when
+    /// the surface could not take the frame now (the damage stays, the frame is not counted); an error is the first one
+    /// of the shell, and the surface then gets no frame.
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError>;
     /// What happened in the backend since the last call.
     fn take_events(&mut self) -> Vec<BackendEvent> {
         Vec::new()
@@ -101,8 +102,8 @@ impl SurfaceBackend for NoDisplay {
         None
     }
 
-    fn present(&mut self, _id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<(), RenderError> {
-        Ok(())
+    fn present(&mut self, _id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        Ok(true)
     }
 }
 
@@ -138,9 +139,9 @@ impl SurfaceBackend for Headless {
         self.sizes.get(&id).copied()
     }
 
-    fn present(&mut self, id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<(), RenderError> {
+    fn present(&mut self, id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<bool, RenderError> {
         *self.presented.entry(id).or_insert(0) += 1;
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -465,9 +466,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 .expect("a non-empty surface");
             paint(&node, &mut painter);
             let list = painter.finish();
-            if let Err(e) = self.backend.present(open.id, &list, &mut self.fonts) {
-                self.render_error.get_or_insert(e);
-                continue;
+            match self.backend.present(open.id, &list, &mut self.fonts) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.tree.damage(scope);
+                    continue;
+                }
+                Err(e) => {
+                    self.render_error.get_or_insert(e);
+                    continue;
+                }
             }
             open.frames += 1;
             open.last = Some((node, list));
