@@ -166,7 +166,10 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   amendment); motion uses the monotonic `Runtime::frame_time_ms`. Headless sway: a 300 ms fade draws ~20 frames, then none.
 - #110 (M5-03) done, ADR 0068 (proposed): `kachel/motion` with `spring`/`tween` (identity in code; sites checked by
   E0327, lowered to hidden `$spring:`/`$tween:` props), analytic springs and tweens per field before the layout.
-- Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover; the focused one springs wider.
+- #111 (M5-04) done, ADR 0033 amendment: `translate_*`, `scale_*` (paint-only, painted bounds for paint and hit testing),
+  groups `transition`/`_opacity`/`_transform`/`_all`/`_none`, `delay_*`.
+- Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
+  one springs wider.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
