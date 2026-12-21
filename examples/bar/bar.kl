@@ -25,9 +25,10 @@ component Date({color})
 end
 
 -- The current time, updated every second. A click shows the date beside it, and Escape hides it again (#115): the row
--- takes keys once a click has focused it.
+-- takes keys once a click has focused it. While the pointer is over the clock it shows the seconds too (#117).
 component Clock({format = "%H:%M", color = #ffffff})
   state show_date = false
+  state hovering = false
   Row { style = [s.gap_px(6px), s.items_center],
     on_key = fn(k)
       if k.name == "Escape" then
@@ -37,8 +38,9 @@ component Clock({format = "%H:%M", color = #ffffff})
         false
       end
     end,
+    on_hover = fn(h) hovering = h end,
     if show_date then Date { color = color } end,
-    Button { text = time.format(time.now(1s), format), on_click = fn() show_date = not show_date end, style = [s.fg(color)] },
+    Button { text = time.format(time.now(1s), if hovering then "%H:%M:%S" else format end), on_click = fn() show_date = not show_date end, style = [s.fg(color)] },
   }
 end
 

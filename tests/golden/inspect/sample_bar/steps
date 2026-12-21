@@ -25,3 +25,8 @@ settle
 key surface=bar-DP-1 key=Escape
 advance 100ms
 inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-date-out.png
+# The pointer over the clock (#117): the clock's row is hovered, so its button shows the seconds. Then the pointer leaves.
+inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/1/0/0 action=move
+advance 300ms
+inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-clock-hover.png
+inspect --socket {socket} pointer surface=bar-DP-1 action=leave
