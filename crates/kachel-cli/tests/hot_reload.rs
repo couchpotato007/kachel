@@ -135,7 +135,7 @@ impl Shell {
         shell
     }
 
-    /// The result of a request. A reload closes the socket for a moment, so a request that cannot connect is retried for
+    /// The result of a request. A request that cannot connect is retried for
     /// up to 20 s; an error of the shell is a panic.
     fn call(&self, method: &str, params: Json) -> Json {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -646,6 +646,10 @@ fn reload_then_tree_answers_across_the_gap(backend: &str) {
         assert!(tree.status.success(), "{backend}: tree after reload {n}: {}", stderr_of(&tree));
         let tree: Json = serde_json::from_slice(&tree.stdout).expect("the tree is JSON");
         assert_eq!(tree["generation"], n + 2, "{backend}: the tree of reload {n}: {tree}");
+        assert!(
+            tree["surfaces"]["bar-HEADLESS-1"]["root"].is_object(),
+            "{backend}: no first frame yet, reload {n}: {tree}"
+        );
     }
 }
 
@@ -664,6 +668,60 @@ fn a_parked_wait_answers_in_the_generation_after_a_reload(backend: &str) {
     let answer: Json = serde_json::from_slice(&waited.stdout).expect("the answer is JSON");
     assert!(answer["waited"].as_u64().is_some(), "{backend}: {answer}");
     assert_eq!(shell.status()["generation"], 2, "{backend}: the reload ran");
+}
+
+/// Requests sent in one burst behind a `reload` are answered by the new generation, with its surfaces (#122).
+fn requests_behind_a_reload_are_answered_by_the_new_generation(backend: &str) {
+    let dir = scratch("reload-burst", backend);
+    let shell = Shell::start(&dir, &text_bar("one"), backend);
+    shell.edit(&text_bar("two"));
+    let send = |method: &str| {
+        let mut stream = UnixStream::connect(&shell.socket).expect("the socket is open");
+        stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a read timeout");
+        writeln!(stream, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": method})).expect("the request is sent");
+        stream
+    };
+    let reload = send("reload");
+    let trees: Vec<UnixStream> = (0..5).map(|_| send("tree")).collect();
+    let answer = |stream: UnixStream| -> Json {
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).expect("the shell answers");
+        serde_json::from_str(&line).expect("the answer is JSON")
+    };
+    assert_eq!(answer(reload)["result"]["generation"], 2, "{backend}");
+    for tree in trees {
+        let tree = answer(tree);
+        assert_eq!(tree["result"]["generation"], 2, "{backend}: {tree}");
+        let mut texts = Vec::new();
+        collect_texts(&tree["result"]["surfaces"]["bar-HEADLESS-1"]["root"], &mut texts);
+        assert_eq!(texts, ["two"], "{backend}: {tree}");
+    }
+}
+
+/// A run that ends in the generation after a reload (its `main` panics) removes the socket file it took over (#122).
+fn the_socket_file_is_removed_when_the_run_ends_after_a_reload(backend: &str) {
+    let dir = scratch("reload-end", backend);
+    let mut shell = Shell::start(&dir, &text_bar("one"), backend);
+    shell.edit("pub fn main()\n  panic(\"the end\")\nend\n");
+    let _ = rpc(&shell.socket, "reload", json!({}));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while shell.child.try_wait().expect("the shell is waited for").is_none() {
+        assert!(Instant::now() < deadline, "{backend}: the run did not end within 20 s");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!shell.socket.exists(), "{backend}: the socket file is left behind");
+}
+
+/// A reload to a program without a surface keeps the run and its socket, so the next edit brings the bar back (#122).
+fn a_reload_to_no_surface_keeps_the_socket(backend: &str) {
+    let dir = scratch("reload-empty", backend);
+    let shell = Shell::start(&dir, &text_bar("one"), backend);
+    shell.edit("pub fn main()\nend\n");
+    assert_eq!(shell.call("reload", json!({}))["generation"], 2, "{backend}");
+    assert_eq!(shell.call("tree", json!({}))["surfaces"], json!({}), "{backend}: no surface is open");
+    shell.edit(&text_bar("back"));
+    assert_eq!(shell.call("reload", json!({}))["generation"], 3, "{backend}");
+    assert_eq!(shell.texts(), ["back"], "{backend}");
 }
 
 /// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
@@ -721,6 +779,9 @@ on_both_backends!(
     reload_needs_a_reloading_shell,
     reload_then_tree_answers_across_the_gap,
     a_parked_wait_answers_in_the_generation_after_a_reload,
+    requests_behind_a_reload_are_answered_by_the_new_generation,
+    the_socket_file_is_removed_when_the_run_ends_after_a_reload,
+    a_reload_to_no_surface_keeps_the_socket,
     no_reload_keeps_the_running_version,
     a_bar_is_reused_across_a_reload,
     a_state_survives_an_edit_elsewhere,
