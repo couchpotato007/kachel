@@ -7,6 +7,7 @@ mod check;
 pub mod elements;
 mod exhaust;
 mod load;
+mod motion;
 mod nodes;
 pub mod query;
 mod types;
@@ -345,6 +346,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     // The prelude is loaded with every program; its enums are visible in every other package (SPEC 8).
     let prelude_index = pkgs.iter().position(|p| p.name == kachel_std::PRELUDE_PATH);
     let style_index = pkgs.iter().position(|p| p.name == kachel_std::STYLE_PATH);
+    let motion_index = pkgs.iter().position(|p| p.name == kachel_std::MOTION_PATH);
     let mut checked = Vec::new();
     let mut checked_index = vec![None; pkgs.len()];
     // The item ids: each package takes the range after the others in package order, and the embedded style package
@@ -419,6 +421,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
             exports: &exports,
             prelude: prelude_index,
             style: style_index,
+            motion: motion_index,
             base: item_base,
             intrinsics: &intrinsics,
         });
