@@ -2646,6 +2646,21 @@ Corrected: `kachel doc guide motion`. `kachel doc guides` lists the guides with 
 ",
     },
     CodeInfo {
+        code: "E0032",
+        title: "the animations did not settle within 60 s",
+        explain: "\
+E0032: the animations did not settle within 60 s
+
+`time.advance` with `settle: true` steps the frames of the shell until no transition runs (ADR 0067). A transition ends
+within its duration, so this stops only when something keeps a colour changing: a value that a timer changes every few
+milliseconds under a transition. The inspector stops after 60 s of fake time and reports E0032; the shell is not changed.
+
+Wrong: a state that changes every 100 ms under a 200 ms colour transition, so that a transition always runs.
+
+Corrected: change the value less often than the transition ends, or give the element no transition.
+",
+    },
+    CodeInfo {
         code: "W0012",
         title: "the aarch64 cross check failed",
         explain: "\
