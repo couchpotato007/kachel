@@ -186,7 +186,10 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   shared dismissal, reposition on xdg_wm_base v3. Sway gives a popup of a layer surface no keyboard focus, so backend keys
   go to the newest grabbing popup of the focused surface. Sway test: flip above a bottom bar, keys in a popup of an
   Exclusive panel, dismissal by a desktop click and by a bar click. Work orders for #121, #122, #124 are written.
-  Next: #121, #122, #124, then #123, #125-#127.
+- #121 (M5-14) done (ADR 0031 amendment): `id` on every element, W0015 for duplicates (check and runtime), inspector `find`,
+  `revision` in `tree`/`find` and E0034 for a stale action. The revision counts changes of the tree's structure, not state
+  writes: a ticking clock would make every revision stale. The sample bar has the ids `clock` and `ws-N`.
+  Next: #122, #124, #123 (work orders written), then #125-#127.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   Escape closes the date panel; hovering the clock shows the seconds
