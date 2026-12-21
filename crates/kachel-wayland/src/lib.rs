@@ -17,13 +17,15 @@ use calloop::generic::Generic;
 use calloop::{Interest, Mode, PostAction};
 use kachel_ir::{Anchor, Runtime};
 use kachel_render::{with_gpu, DrawList, FontSystem, Gpu, RenderError};
-use kachel_ui::{BackendEvent, SurfaceBackend, SurfaceDesc, SurfaceId};
+use kachel_ui::{BackendEvent, Keyboard, Position, SurfaceBackend, SurfaceDesc, SurfaceId};
 use niri_ipc::Output;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData};
 use smithay_client_toolkit::output::OutputState;
 use smithay_client_toolkit::registry::RegistryState;
 use smithay_client_toolkit::seat::SeatState;
-use smithay_client_toolkit::shell::wlr_layer::{Anchor as EdgeAnchor, KeyboardInteractivity, Layer, LayerShell};
+use smithay_client_toolkit::shell::wlr_layer::{
+    Anchor as EdgeAnchor, KeyboardInteractivity, Layer, LayerShell, LayerSurface,
+};
 use smithay_client_toolkit::shell::WaylandSurface;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_surface;
@@ -32,6 +34,78 @@ use wgpu::CurrentSurfaceTexture;
 
 /// The namespace of the layer surfaces: a compositor may use it for its rules.
 const NAMESPACE: &str = "kachel";
+
+/// The layer-shell parameters of a surface (ADR 0032, ADR 0073): its anchor, the margins of its anchored edges (top, right,
+/// bottom, left), its size, the space it reserves and its keyboard mode.
+struct Layout {
+    anchor: EdgeAnchor,
+    margin: (i32, i32, i32, i32),
+    size: (u32, u32),
+    exclusive_zone: i32,
+    keyboard: KeyboardInteractivity,
+}
+
+/// The layout of a surface from its desc: a bar is the full width of its output, at the height of the bar, with its space
+/// reserved; a panel is anchored by its position, with its margin on the anchored edges, its size, and the zone and the
+/// keyboard mode of its props (ADR 0073). The keyboard requests are set here; `wl_keyboard` is #116.
+fn layout_of(desc: &SurfaceDesc) -> Layout {
+    match &desc.panel {
+        None => {
+            let edge = match desc.anchor {
+                Anchor::Top => EdgeAnchor::TOP,
+                Anchor::Bottom => EdgeAnchor::BOTTOM,
+            };
+            Layout {
+                anchor: edge | EdgeAnchor::LEFT | EdgeAnchor::RIGHT,
+                margin: (0, 0, 0, 0),
+                size: (0, desc.height.round().max(0.0) as u32),
+                exclusive_zone: desc.height.round() as i32,
+                keyboard: KeyboardInteractivity::None,
+            }
+        }
+        Some(panel) => {
+            let anchor = panel_anchor(panel.position);
+            let gap = panel.margin.round() as i32;
+            let on = |edge: EdgeAnchor| if anchor.contains(edge) { gap } else { 0 };
+            Layout {
+                anchor,
+                margin: (on(EdgeAnchor::TOP), on(EdgeAnchor::RIGHT), on(EdgeAnchor::BOTTOM), on(EdgeAnchor::LEFT)),
+                size: (desc.width.round().max(0.0) as u32, desc.height.round().max(0.0) as u32),
+                exclusive_zone: panel.exclusive_zone.round() as i32,
+                keyboard: match panel.keyboard {
+                    Keyboard::Never => KeyboardInteractivity::None,
+                    Keyboard::OnDemand => KeyboardInteractivity::OnDemand,
+                    Keyboard::Exclusive => KeyboardInteractivity::Exclusive,
+                },
+            }
+        }
+    }
+}
+
+/// The anchor of a panel at `position`: its edges, none for the middle (the surface is centred then).
+fn panel_anchor(position: Position) -> EdgeAnchor {
+    match position {
+        Position::TopLeft => EdgeAnchor::TOP | EdgeAnchor::LEFT,
+        Position::TopCenter => EdgeAnchor::TOP,
+        Position::TopRight => EdgeAnchor::TOP | EdgeAnchor::RIGHT,
+        Position::MiddleLeft => EdgeAnchor::LEFT,
+        Position::Middle => EdgeAnchor::empty(),
+        Position::MiddleRight => EdgeAnchor::RIGHT,
+        Position::BottomLeft => EdgeAnchor::BOTTOM | EdgeAnchor::LEFT,
+        Position::BottomCenter => EdgeAnchor::BOTTOM,
+        Position::BottomRight => EdgeAnchor::BOTTOM | EdgeAnchor::RIGHT,
+    }
+}
+
+/// Sets the layer-shell requests of `layout` on `layer`; the caller commits.
+fn apply(layer: &LayerSurface, layout: &Layout) {
+    let (top, right, bottom, left) = layout.margin;
+    layer.set_anchor(layout.anchor);
+    layer.set_margin(top, right, bottom, left);
+    layer.set_size(layout.size.0, layout.size.1);
+    layer.set_exclusive_zone(layout.exclusive_zone);
+    layer.set_keyboard_interactivity(layout.keyboard);
+}
 
 /// The connection, its event queue and the state of the client. The event loop and the backend share it.
 struct Client {
@@ -163,13 +237,9 @@ impl SurfaceBackend for WaylandBackend {
     }
 
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
-        // Popups are `xdg_popup` surfaces of their bar, which come with M5-12 (#118).
+        // Popups are `xdg_popup` surfaces of their bar, which come with M5-12 (#118). Panels are layer surfaces (ADR 0073).
         if desc.popup.is_some() {
             return Err("popups on Wayland come with M5-12".to_string());
-        }
-        // Panels are layer-shell surfaces of their own, which come with part B of M5-13 (#120).
-        if desc.panel.is_some() {
-            return Err("panels on Wayland come with part B of M5-13".to_string());
         }
         let mut client = self.client.borrow_mut();
         let Some(output) = client.app.output_named(&desc.output) else {
@@ -180,15 +250,7 @@ impl SurfaceBackend for WaylandBackend {
         surface.set_buffer_scale(buffer_scale(desc.scale));
         let layer =
             client.app.layer_shell.create_layer_surface(&qh, surface, Layer::Top, Some(NAMESPACE), Some(&output));
-        let edge = match desc.anchor {
-            Anchor::Top => EdgeAnchor::TOP,
-            Anchor::Bottom => EdgeAnchor::BOTTOM,
-        };
-        // Full width of the output (width 0, anchored left and right), the height of the bar, and its space reserved.
-        layer.set_anchor(edge | EdgeAnchor::LEFT | EdgeAnchor::RIGHT);
-        layer.set_size(0, desc.height.round().max(0.0) as u32);
-        layer.set_exclusive_zone(desc.height.round() as i32);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        apply(&layer, &layout_of(desc));
         // The first commit has no buffer: the compositor answers with the configure that allows the first frame.
         layer.commit();
         client.next += 1;
@@ -204,6 +266,24 @@ impl SurfaceBackend for WaylandBackend {
         });
         let _ = client.conn.flush();
         Ok(id)
+    }
+
+    fn resize(&mut self, id: SurfaceId, desc: &SurfaceDesc) -> bool {
+        // Only panels move in place: a bar belongs to its output and is reopened instead.
+        if desc.panel.is_none() {
+            return false;
+        }
+        let mut client = self.client.borrow_mut();
+        let Some(bar) = client.app.bars.iter_mut().find(|bar| bar.id == id) else {
+            return false;
+        };
+        apply(&bar.layer, &layout_of(desc));
+        bar.layer.commit();
+        bar.size = (desc.width, desc.height);
+        // The compositor answers the change with a configure, which brings the size; the panel is drawn again then.
+        bar.configured = false;
+        let _ = client.conn.flush();
+        true
     }
 
     fn close(&mut self, id: SurfaceId) {

@@ -92,3 +92,11 @@ nothing and no further frame or callback follows. Each surface follows its own c
 refresh rates each draw at their own rate, all sampled on the one `Runtime::frame_time_ms`: the milliseconds of a
 monotonic clock from the runtime's start, which a wall-clock jump does not move. Without pacing (headless) the 16 ms timer
 of ADR 0067 and the fake clock are unchanged.
+
+## Amendment (2026-12-21, M5-13, decided by Claude, for review)
+Status: proposed (decided by Claude, for review).
+A panel (ADR 0073) is a layer-shell surface on its output, in the same list as the bars: `open` anchors it by its position,
+`set_margin` sets the margin on the anchored edges, `set_size` its size, `set_exclusive_zone` its zone (0 by default), and
+`set_keyboard_interactivity` its keyboard mode. A changed panel is moved in place by `SurfaceBackend::resize` (Wayland
+applies the requests and commits, and the configure brings the size); a bar is still reopened. The configure of a surface is
+awaited before it is presented (`ready`), so the layer surface never gets a buffer before its first configure.

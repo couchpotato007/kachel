@@ -517,9 +517,10 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     println!("reload of examples/bar/bar.kl after a one-line edit on jit: {small} instances compiled");
     // The first compilation of the bar compiled 45 instances at the time of 71-C, and the sample bar grows with the M5 demos;
     // a one-line edit must stay far below that. After #112 (the clock has a state, a branch and a handler) the edit of the
-    // clock's format compiles 13 instances, after #117 (a hover handler and a second branch) 17 (measured with `--nocapture`).
-    // The bound leaves room for the remaining M5 demos in the clock.
-    assert!(small > 0 && small <= 24, "a one-line edit compiles a few instances, not {small}: {status}");
+    // clock's format compiles 13 instances, after #117 (a hover handler and a second branch) 17, after #120 (the panel's
+    // branch and its closure) 25 (measured with `--nocapture`). The clock hosts the M5 demos, so the count grows with them;
+    // the bound stays well below a full compilation of the bar, and #126 measures the finished sample bar.
+    assert!(small > 0 && small <= 32, "a one-line edit compiles a few instances, not {small}: {status}");
 }
 
 /// The fake niri of the scripted test: one workspace, which a scripted event makes active at 2 s on the fake clock.

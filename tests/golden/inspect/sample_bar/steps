@@ -21,6 +21,8 @@ inspect --socket {socket} tree surface=bar-DP-1
 inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0
 advance 100ms
 inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-date-in.png
+# The date opens the panel under it (#120): its surface is screenshotted, its Escape closes it with the date.
+inspect --socket {socket} screenshot surface=panel-1 --out bar-DP-1-panel.png
 settle
 key surface=bar-DP-1 key=Escape
 advance 100ms
