@@ -1,6 +1,6 @@
 # 0054: Borrowed parameters and in-place reuse (Perceus, M3-17, #67)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0004 and ADR 0035 point 4 ask for the second and third stage of reference counting: borrowed parameters, and

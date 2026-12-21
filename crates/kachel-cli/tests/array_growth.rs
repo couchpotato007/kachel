@@ -1,5 +1,6 @@
 //! Building an array with `xs = append(xs, i)` in a loop stays linear (ADR 0036, "Interpreter (M3-08)", G4): an unshared
 //! array grows in place, so 100 000 appends take far less than a copy per append would (about 5 * 10^9 element copies).
+mod common;
 
 use std::fs;
 use std::process::Command;
@@ -24,6 +25,7 @@ fn appends_in_linear_time(args: &[&str], dir_name: &str) {
 
     let started = Instant::now();
     let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+        .env("VK_ICD_FILENAMES", common::lavapipe_icd())
         .args(args)
         .env_remove("NIRI_SOCKET")
         .env_remove("WAYLAND_DISPLAY")

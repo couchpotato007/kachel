@@ -1,0 +1,11 @@
+import "kachel/style" as s
+import "std/array" as array
+
+let card = [s.p(2), s.bg(s.slate_800), s.fg(s.slate_100)]
+
+component Compose()
+  Column { style = array.concat(card, [s.gap(1)]),
+    Box { style = card, Text { text = "card" } },
+    Text { text = "after" },
+  }
+end

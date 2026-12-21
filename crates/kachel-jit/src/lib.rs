@@ -7,15 +7,15 @@
 //! their first argument; Rust calls them only through the SystemV shims generated for each entry point.
 
 mod keys;
-mod perf_map;
 mod lower;
+mod perf_map;
 mod rc;
 mod runtime;
 mod unit;
 
 use kachel_diag::Span;
-use kachel_ir::signal::Host;
 use kachel_ir::services::ServiceHost;
+use kachel_ir::signal::Host;
 use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, Program, SessionState, Ty};
 use keys::{closure_word, instance_keys};
 use lower::{CachedFn, Entry};
@@ -32,7 +32,11 @@ use unit::CodeUnit;
 pub enum JitError {
     Panic(Panic),
     /// `what` names the construct; `file` and `span` locate it.
-    Unsupported { what: String, file: String, span: Span },
+    Unsupported {
+        what: String,
+        file: String,
+        span: Span,
+    },
 }
 
 /// Runs the entry `entry` (a function given to `monomorphize`, a test or `main`) after the initializers of the top-level
@@ -55,11 +59,7 @@ pub struct ClifFunction {
 /// them. The shims are not included. Nothing runs.
 pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
     let product = lower::compile(mono, &mut JitCache::default(), false, true)?;
-    Ok(product
-        .clif
-        .into_iter()
-        .map(|(name, clif)| ClifFunction { name, clif })
-        .collect())
+    Ok(product.clif.into_iter().map(|(name, clif)| ClifFunction { name, clif }).collect())
 }
 
 /// One instance of the mono program as `kachel dump --stage=low` shows it (ADR 0054, point 7).
@@ -241,7 +241,13 @@ impl Compiled {
         let product = lower::compile(mono, cache, session, false)?;
         // An interpreter call site is in the unit, or in a unit it calls (ADR 0050).
         let interp = product.interp || product.deps.iter().any(|dep| dep.interp);
-        let unit = Arc::new(CodeUnit::new(product.module, product.closures, product.globals.base.clone(), interp, product.deps));
+        let unit = Arc::new(CodeUnit::new(
+            product.module,
+            product.closures,
+            product.globals.base.clone(),
+            interp,
+            product.deps,
+        ));
         for (key, addr, signature, borrowed) in product.compiled {
             cache.code.insert(key, CachedFn { addr, signature, unit: Arc::clone(&unit), borrowed });
         }
@@ -462,7 +468,12 @@ impl<'a> JitEvaluator<'a> {
     /// The evaluator of a session with `state` that runs `compiled` (of `compile_session`) for `program`, with the program
     /// output going to `out`. The enums of the program are installed on this thread, where the session runs. Nothing runs
     /// here: the session sets the top-level lets (`Evaluator::run_initializers`).
-    pub fn new(compiled: Compiled, program: &'a Program, out: &'a mut dyn Write, state: SessionState) -> JitEvaluator<'a> {
+    pub fn new(
+        compiled: Compiled,
+        program: &'a Program,
+        out: &'a mut dyn Write,
+        state: SessionState,
+    ) -> JitEvaluator<'a> {
         kachel_ir::install_enum_defs(&compiled.enums);
         let mut state = Box::new(state);
         let mut globals = vec![0i64; compiled.global_words].into_boxed_slice();
@@ -586,7 +597,10 @@ mod cross_tests;
 mod tests {
     //! Programs built as IR, run on the JIT and on the interpreter: the output and the panic must agree.
     use super::*;
-    use kachel_ir::{Arm, BinOp, Builtin, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, MonoProgram, Native, Program, Stmt, StrPart, Ty};
+    use kachel_ir::{
+        Arm, BinOp, Builtin, EnumDef, Expr, ExprKind, FnId, Function, MatchPat, MonoProgram, Native, Program, Stmt,
+        StrPart, Ty,
+    };
     use kachel_std::StrOp;
 
     fn span() -> Span {
@@ -602,48 +616,21 @@ mod tests {
     }
 
     fn binary(op: BinOp, ty: Ty, lhs: Expr, rhs: Expr) -> Expr {
-        expr(
-            ty,
-            ExprKind::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            },
-        )
+        expr(ty, ExprKind::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs) })
     }
 
     fn print(arg: Expr) -> Expr {
         let callee = expr(Ty::Unit, ExprKind::Builtin(Builtin::Print));
-        expr(
-            Ty::Unit,
-            ExprKind::Call {
-                callee: Box::new(callee),
-                args: vec![arg],
-                tail: false,
-            },
-        )
+        expr(Ty::Unit, ExprKind::Call { callee: Box::new(callee), args: vec![arg], tail: false })
     }
 
     fn call(function: FnId, ty: Ty, args: Vec<Expr>) -> Expr {
         let callee = expr(Ty::Unit, ExprKind::Function(function));
-        expr(
-            ty,
-            ExprKind::Call {
-                callee: Box::new(callee),
-                args,
-                tail: false,
-            },
-        )
+        expr(ty, ExprKind::Call { callee: Box::new(callee), args, tail: false })
     }
 
     fn block(stmts: Vec<Stmt>, tail: Option<Expr>) -> Expr {
-        expr(
-            tail.as_ref().map_or(Ty::Unit, |t| t.ty.clone()),
-            ExprKind::Block {
-                stmts,
-                tail: tail.map(Box::new),
-            },
-        )
+        expr(tail.as_ref().map_or(Ty::Unit, |t| t.ty.clone()), ExprKind::Block { stmts, tail: tail.map(Box::new) })
     }
 
     fn function(name: &str, params: usize, ret: Ty, body: Expr) -> Function {
@@ -703,23 +690,12 @@ mod tests {
 
     /// The kind of a call of `time.format`, a standard library native the JIT does not compile yet (M2).
     fn time_native() -> ExprKind {
-        ExprKind::Native {
-            native: kachel_ir::Native::Time(kachel_std::TimeOp::Now),
-            args: Vec::new(),
-            tys: Vec::new(),
-        }
+        ExprKind::Native { native: kachel_ir::Native::Time(kachel_std::TimeOp::Now), args: Vec::new(), tys: Vec::new() }
     }
 
     fn builtin_call(builtin: Builtin, ty: Ty, args: Vec<Expr>) -> Expr {
         let callee = expr(Ty::Unit, ExprKind::Builtin(builtin));
-        expr(
-            ty,
-            ExprKind::Call {
-                callee: Box::new(callee),
-                args,
-                tail: false,
-            },
-        )
+        expr(ty, ExprKind::Call { callee: Box::new(callee), args, tail: false })
     }
 
     fn negate(x: Expr) -> Expr {
@@ -740,12 +716,7 @@ mod tests {
         let minus_seven = expr(Ty::Int, ExprKind::Neg(Box::new(int(7))));
         let body = block(
             vec![
-                Stmt::Expr(print(binary(
-                    BinOp::Mul,
-                    Ty::Int,
-                    binary(BinOp::Sub, Ty::Int, int(7), int(10)),
-                    int(3),
-                ))),
+                Stmt::Expr(print(binary(BinOp::Mul, Ty::Int, binary(BinOp::Sub, Ty::Int, int(7), int(10)), int(3)))),
                 Stmt::Expr(print(binary(BinOp::Div, Ty::Int, minus_seven.clone(), int(2)))),
                 Stmt::Expr(print(binary(BinOp::Rem, Ty::Int, minus_seven, int(2)))),
                 Stmt::Expr(print(binary(BinOp::Rem, Ty::Int, int(i64::MIN), int(-1)))),
@@ -790,12 +761,7 @@ mod tests {
     #[test]
     fn overflow_in_a_callee_gives_the_interpreters_stack() {
         // fn big(n) = i64::MAX + n; main prints big(1)
-        let add = binary(
-            BinOp::Add,
-            Ty::Int,
-            int(i64::MAX),
-            expr(Ty::Int, ExprKind::Local(0)),
-        );
+        let add = binary(BinOp::Add, Ty::Int, int(i64::MAX), expr(Ty::Int, ExprKind::Local(0)));
         let main = block(vec![Stmt::Expr(print(call(1, Ty::Int, vec![int(1)])))], None);
         let functions = vec![function("main", 0, Ty::Unit, main), function("big", 1, Ty::Int, add)];
         let panic = agree(&program(functions, 0)).expect_err("the addition overflows");
@@ -806,10 +772,7 @@ mod tests {
 
     #[test]
     fn division_by_zero_is_e0502() {
-        let main = block(
-            vec![Stmt::Expr(print(binary(BinOp::Rem, Ty::Int, int(5), int(0))))],
-            None,
-        );
+        let main = block(vec![Stmt::Expr(print(binary(BinOp::Rem, Ty::Int, int(5), int(0))))], None);
         let panic = agree(&program(vec![function("main", 0, Ty::Unit, main)], 0)).expect_err("division by zero");
         assert_eq!(panic.code, "E0502");
         assert_eq!(panic.message, "division by zero");
@@ -818,12 +781,7 @@ mod tests {
     #[test]
     fn dump_lists_the_compiled_functions_in_compile_order_with_their_clif() {
         // fn big(n) = i64::MAX + n; main prints big(1): main is compiled first, then the callee it reaches.
-        let add = binary(
-            BinOp::Add,
-            Ty::Int,
-            int(i64::MAX),
-            expr(Ty::Int, ExprKind::Local(0)),
-        );
+        let add = binary(BinOp::Add, Ty::Int, int(i64::MAX), expr(Ty::Int, ExprKind::Local(0)));
         let main = block(vec![Stmt::Expr(print(call(1, Ty::Int, vec![int(1)])))], None);
         let functions = vec![function("main", 0, Ty::Unit, main), function("big", 1, Ty::Int, add)];
         let dumped = dump_clif(&mono_of(&program(functions, 0))).expect("the program compiles");
@@ -938,11 +896,9 @@ mod tests {
     fn int_of_a_nan_or_an_out_of_range_float_panics_like_the_interpreter() {
         // print(int(nan)) panics with E0507; print(int(9.3e18)) too, with the other message.
         for (value, message) in [(f64::NAN, "cannot convert NaN to int"), (9.3e18, "float out of int range")] {
-            let body = block(
-                vec![Stmt::Expr(print(builtin_call(Builtin::Int, Ty::Int, vec![float(value)])))],
-                None,
-            );
-            let panic = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0)).expect_err("the conversion panics");
+            let body = block(vec![Stmt::Expr(print(builtin_call(Builtin::Int, Ty::Int, vec![float(value)])))], None);
+            let panic =
+                agree(&program(vec![function("main", 0, Ty::Unit, body)], 0)).expect_err("the conversion panics");
             assert_eq!(panic.code, "E0507");
             assert_eq!(panic.message, message);
         }
@@ -983,10 +939,7 @@ mod tests {
             StrPart::Expr(float(1.5)),
             StrPart::Text("!".into()),
         ]);
-        let second = interpolated(vec![
-            StrPart::Expr(expr(Ty::Bool, ExprKind::Bool(true))),
-            StrPart::Expr(text("q")),
-        ]);
+        let second = interpolated(vec![StrPart::Expr(expr(Ty::Bool, ExprKind::Bool(true))), StrPart::Expr(text("q"))]);
         let body = block(vec![Stmt::Expr(print(first)), Stmt::Expr(print(second))], None);
         let out = agree(&program(vec![function("main", 0, Ty::Unit, body)], 0));
         assert_eq!(out.as_deref(), Ok("x = 3, y = 1.5!\ntrueq\n"));
@@ -1015,14 +968,7 @@ mod tests {
     fn std_str_and_show_agree_with_the_interpreter() {
         // print(str.len("héllo")), print(show(1.5)), print(str.upper("héllo"))
         let native = |op: StrOp, ty: Ty, args: Vec<Expr>| {
-            expr(
-                ty,
-                ExprKind::Native {
-                    native: Native::Str(op),
-                    args,
-                    tys: Vec::new(),
-                },
-            )
+            expr(ty, ExprKind::Native { native: Native::Str(op), args, tys: Vec::new() })
         };
         let body = block(
             vec![
@@ -1075,25 +1021,11 @@ mod tests {
 
     fn tail_call(function: FnId, ty: Ty, args: Vec<Expr>) -> Expr {
         let callee = expr(Ty::Unit, ExprKind::Function(function));
-        expr(
-            ty,
-            ExprKind::Call {
-                callee: Box::new(callee),
-                args,
-                tail: true,
-            },
-        )
+        expr(ty, ExprKind::Call { callee: Box::new(callee), args, tail: true })
     }
 
     fn str_native(op: StrOp, ty: Ty, args: Vec<Expr>) -> Expr {
-        expr(
-            ty,
-            ExprKind::Native {
-                native: Native::Str(op),
-                args,
-                tys: Vec::new(),
-            },
-        )
+        expr(ty, ExprKind::Native { native: Native::Str(op), args, tys: Vec::new() })
     }
 
     /// A program of three functions: `main` (0), `greet(name) = "hi " .. name` (1) and
@@ -1144,10 +1076,7 @@ mod tests {
         let global = expr(Ty::Str, ExprKind::Global(0));
         let main = block(
             vec![
-                Stmt::Let {
-                    slot: 0,
-                    value: call(1, Ty::Str, vec![text("x")]),
-                },
+                Stmt::Let { slot: 0, value: call(1, Ty::Str, vec![text("x")]) },
                 Stmt::Expr(print(local(0, Ty::Str))),
                 Stmt::Expr(print(call(2, Ty::Str, vec![local(0, Ty::Str), int(3)]))),
                 Stmt::Expr(print(interpolated)),
@@ -1161,19 +1090,9 @@ mod tests {
 
     /// The program that panics midway with a string local alive: `let s = greet("x"); print(str.slice(s, 1, 99))`.
     fn panicking_program() -> Program {
-        let slice = str_native(
-            StrOp::Slice,
-            Ty::Str,
-            vec![local(0, Ty::Str), int(1), int(99)],
-        );
+        let slice = str_native(StrOp::Slice, Ty::Str, vec![local(0, Ty::Str), int(1), int(99)]);
         let main = block(
-            vec![
-                Stmt::Let {
-                    slot: 0,
-                    value: call(1, Ty::Str, vec![text("x")]),
-                },
-                Stmt::Expr(print(slice)),
-            ],
+            vec![Stmt::Let { slot: 0, value: call(1, Ty::Str, vec![text("x")]) }, Stmt::Expr(print(slice))],
             None,
         );
         string_program(main)
@@ -1223,25 +1142,12 @@ mod tests {
     }
 
     fn while_loop(cond: Expr, body: Expr) -> Expr {
-        expr(
-            Ty::Unit,
-            ExprKind::While {
-                cond: Box::new(cond),
-                body: Box::new(body),
-            },
-        )
+        expr(Ty::Unit, ExprKind::While { cond: Box::new(cond), body: Box::new(body) })
     }
 
     fn if_then(cond: Expr, then: Expr) -> Expr {
         let els = expr(Ty::Unit, ExprKind::Unit);
-        expr(
-            Ty::Unit,
-            ExprKind::If {
-                cond: Box::new(cond),
-                then: Box::new(then),
-                els: Box::new(els),
-            },
-        )
+        expr(Ty::Unit, ExprKind::If { cond: Box::new(cond), then: Box::new(then), els: Box::new(els) })
     }
 
     #[test]
@@ -1257,10 +1163,7 @@ mod tests {
                     binary(BinOp::Eq, Ty::Bool, binary(BinOp::Rem, Ty::Int, i(), int(2)), int(0)),
                     block(vec![Stmt::Continue], None),
                 )),
-                Stmt::Expr(if_then(
-                    binary(BinOp::Gt, Ty::Bool, i(), int(7)),
-                    block(vec![Stmt::Break], None),
-                )),
+                Stmt::Expr(if_then(binary(BinOp::Gt, Ty::Bool, i(), int(7)), block(vec![Stmt::Break], None))),
                 assign(1, binary(BinOp::Add, Ty::Int, sum(), i())),
             ],
             None,
@@ -1382,7 +1285,13 @@ mod tests {
     }
 
     /// A lambda of `params` int parameters (ADR 0044): its captured slots are `captures`, of the types `capture_tys`.
-    fn lambda_function(params: usize, captures: Vec<usize>, capture_tys: Vec<Ty>, slots: usize, body: Expr) -> Function {
+    fn lambda_function(
+        params: usize,
+        captures: Vec<usize>,
+        capture_tys: Vec<Ty>,
+        slots: usize,
+        body: Expr,
+    ) -> Function {
         let ret = body.ty.clone();
         Function {
             name: "<lambda>".into(),
@@ -1457,7 +1366,8 @@ mod tests {
     #[test]
     fn a_panic_in_a_lambda_has_the_lambda_as_its_frame() {
         // let half = fn(d) 10 / d end; print(half(2)); print(half(0)) -- E0502 in <lambda>, called from main
-        let half = lambda_function(1, Vec::new(), Vec::new(), 1, binary(BinOp::Div, Ty::Int, int(10), local(0, Ty::Int)));
+        let half =
+            lambda_function(1, Vec::new(), Vec::new(), 1, binary(BinOp::Div, Ty::Int, int(10), local(0, Ty::Int)));
         let fn_ty = Ty::Fn(vec![Ty::Int], Box::new(Ty::Int));
         let body = block(
             vec![
@@ -1524,7 +1434,13 @@ mod tests {
     fn a_closure_called_from_rust_runs_through_the_runtimes_callback() {
         // An initializer makes `fn(a: int, b: int): int a / b end`; Rust calls it as a native does (`RtCtx::call`).
         let fn_ty = Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int));
-        let divide = lambda_function(2, Vec::new(), Vec::new(), 2, binary(BinOp::Div, Ty::Int, local(0, Ty::Int), local(1, Ty::Int)));
+        let divide = lambda_function(
+            2,
+            Vec::new(),
+            Vec::new(),
+            2,
+            binary(BinOp::Div, Ty::Int, local(0, Ty::Int), local(1, Ty::Int)),
+        );
         let init = function("divide", 0, fn_ty.clone(), lambda_value(1, fn_ty, Vec::new()));
         let program = Program {
             functions: vec![init, divide],
@@ -1541,7 +1457,8 @@ mod tests {
         let shim = compiled.inits[0].1;
         let mut globals = vec![0i64; compiled.global_words];
         let mut out = Vec::new();
-        let mut ctx = JitCtx::new(compiled.tables.as_ptr(), globals.as_mut_ptr(), &mut out, false, std::ptr::null_mut(), None);
+        let mut ctx =
+            JitCtx::new(compiled.tables.as_ptr(), globals.as_mut_ptr(), &mut out, false, std::ptr::null_mut(), None);
         let mut value = [0u64; 4];
         call_shim(shim, &mut ctx, std::ptr::null(), value.as_mut_ptr());
         let closure = value[0];
@@ -1584,7 +1501,8 @@ mod tests {
         // fn() s .. "!" end (captures slot 0 of the frame that makes it)
         let bang = typed_lambda(Vec::new(), vec![0], vec![Ty::Str], 1, concat(local(0, Ty::Str), text("!")));
         // fn(k) k .. s end (captures slot 1, its own; slot 0 is k)
-        let greet = typed_lambda(vec![Ty::Str], vec![1], vec![Ty::Str], 2, concat(local(0, Ty::Str), local(1, Ty::Str)));
+        let greet =
+            typed_lambda(vec![Ty::Str], vec![1], vec![Ty::Str], 2, concat(local(0, Ty::Str), local(1, Ty::Str)));
         let body = block(
             vec![
                 Stmt::Let { slot: 0, value: text("a") },
@@ -1626,7 +1544,13 @@ mod tests {
         // let s = "x"; let n = 0; let f = fn() 10 / n end (captures n); let g = fn() s .. "!" end; print(f())
         let int_fn = Ty::Fn(Vec::new(), Box::new(Ty::Int));
         let str_fn = Ty::Fn(Vec::new(), Box::new(Ty::Str));
-        let divide = typed_lambda(Vec::new(), vec![0], vec![Ty::Int], 1, binary(BinOp::Div, Ty::Int, int(10), local(0, Ty::Int)));
+        let divide = typed_lambda(
+            Vec::new(),
+            vec![0],
+            vec![Ty::Int],
+            1,
+            binary(BinOp::Div, Ty::Int, int(10), local(0, Ty::Int)),
+        );
         let bang = typed_lambda(Vec::new(), vec![0], vec![Ty::Str], 1, concat(local(0, Ty::Str), text("!")));
         let body = block(
             vec![
@@ -1654,10 +1578,8 @@ mod tests {
         // let g = init(): the initializer makes a closure over its own string; main calls the global.
         let str_fn = Ty::Fn(Vec::new(), Box::new(Ty::Str));
         let capture = typed_lambda(Vec::new(), vec![0], vec![Ty::Str], 1, local(0, Ty::Str));
-        let init_body = block(
-            vec![Stmt::Let { slot: 0, value: text("held") }],
-            Some(lambda_value(1, str_fn.clone(), vec![0])),
-        );
+        let init_body =
+            block(vec![Stmt::Let { slot: 0, value: text("held") }], Some(lambda_value(1, str_fn.clone(), vec![0])));
         let init = Function { slots: 1, ..function("init", 0, str_fn.clone(), init_body) };
         let main_body = print(call_value(expr(str_fn, ExprKind::Global(0)), Ty::Str, Vec::new(), false));
         let main = function("main", 0, Ty::Unit, main_body);
@@ -1678,24 +1600,15 @@ mod tests {
     fn cache_program(helper_k: i64, main_plus: i64) -> Program {
         let main_body = block(
             vec![
-                Stmt::Expr(print(binary(
-                    BinOp::Add,
-                    Ty::Int,
-                    call(2, Ty::Int, vec![int(3)]),
-                    int(main_plus),
-                ))),
+                Stmt::Expr(print(binary(BinOp::Add, Ty::Int, call(2, Ty::Int, vec![int(3)]), int(main_plus)))),
                 Stmt::Expr(print(call(3, Ty::Int, vec![int(1)]))),
             ],
             None,
         );
         let main = function("main", 0, Ty::Unit, main_body);
         let helper = function("helper", 1, Ty::Int, binary(BinOp::Add, Ty::Int, local(0, Ty::Int), int(helper_k)));
-        let mid = function(
-            "mid",
-            1,
-            Ty::Int,
-            binary(BinOp::Mul, Ty::Int, call(1, Ty::Int, vec![local(0, Ty::Int)]), int(2)),
-        );
+        let mid =
+            function("mid", 1, Ty::Int, binary(BinOp::Mul, Ty::Int, call(1, Ty::Int, vec![local(0, Ty::Int)]), int(2)));
         let other = function("other", 1, Ty::Int, binary(BinOp::Sub, Ty::Int, local(0, Ty::Int), int(1)));
         program(vec![main, helper, mid, other], 0)
     }
@@ -1762,29 +1675,11 @@ mod tests {
             functions.push(function("fresh", 0, Ty::Int, int(7)));
         }
         let maker_call = call(1 + shift, fn_ty.clone(), Vec::new());
-        let applied = expr(
-            Ty::Int,
-            ExprKind::Call {
-                callee: Box::new(maker_call),
-                args: vec![int(4)],
-                tail: false,
-            },
-        );
+        let applied = expr(Ty::Int, ExprKind::Call { callee: Box::new(maker_call), args: vec![int(4)], tail: false });
         functions.push(function("main", 0, Ty::Unit, block(vec![Stmt::Expr(print(applied))], None)));
-        let lambda = expr(
-            fn_ty.clone(),
-            ExprKind::Lambda {
-                func: 2 + shift,
-                captures: Vec::new(),
-            },
-        );
+        let lambda = expr(fn_ty.clone(), ExprKind::Lambda { func: 2 + shift, captures: Vec::new() });
         functions.push(function("maker", 0, fn_ty, lambda));
-        functions.push(function(
-            "lam",
-            1,
-            Ty::Int,
-            binary(BinOp::Add, Ty::Int, local(0, Ty::Int), int(1)),
-        ));
+        functions.push(function("lam", 1, Ty::Int, binary(BinOp::Add, Ty::Int, local(0, Ty::Int), int(1))));
         let mut program = program(functions, shift);
         if renumbered {
             let init = program.functions.len();
@@ -1859,7 +1754,8 @@ mod tests {
     }
 
     fn record_of(fields: Vec<(&str, Expr)>) -> Expr {
-        let mut tys: Vec<(String, Ty)> = fields.iter().map(|(label, item)| (label.to_string(), item.ty.clone())).collect();
+        let mut tys: Vec<(String, Ty)> =
+            fields.iter().map(|(label, item)| (label.to_string(), item.ty.clone())).collect();
         tys.sort_by(|a, b| a.0.cmp(&b.0));
         let fields = fields.into_iter().map(|(label, item)| (label.into(), item)).collect();
         expr(Ty::Record(tys, None), ExprKind::Record(fields))
@@ -1908,7 +1804,10 @@ mod tests {
                 Stmt::Let { slot: 1, value: tuple_of(vec![int(2), text("pp")]) },
                 Stmt::Let { slot: 2, value: record_of(vec![("y", int(3)), ("x", text("xx"))]) },
                 Stmt::Let { slot: 3, value: tuple_of(vec![local(1, pair_ty.clone()), local(0, big_ty())]) },
-                Stmt::Let { slot: 4, value: update_of(local(0, big_ty()), vec![("b", text("new")), ("c", float(2.0))]) },
+                Stmt::Let {
+                    slot: 4,
+                    value: update_of(local(0, big_ty()), vec![("b", text("new")), ("c", float(2.0))]),
+                },
                 Stmt::Let { slot: 5, value: update_of(local(2, rec2_ty.clone()), vec![("x", text("zz"))]) },
                 Stmt::Expr(print(local(0, big_ty()))),
                 Stmt::Expr(print(local(4, big_ty()))),
@@ -1943,13 +1842,7 @@ mod tests {
     #[test]
     fn a_panic_midway_releases_the_boxed_and_unboxed_values_of_the_frame() {
         // let r = {a = 2, b = "abc", ...}; let t = (1, "x", 2.0, true, "y"); print(str.slice(r.b, 1, 99))
-        let tuple = tuple_of(vec![
-            int(1),
-            text("x"),
-            float(2.0),
-            expr(Ty::Bool, ExprKind::Bool(true)),
-            text("y"),
-        ]);
+        let tuple = tuple_of(vec![int(1), text("x"), float(2.0), expr(Ty::Bool, ExprKind::Bool(true)), text("y")]);
         let body = block(
             vec![
                 Stmt::Let { slot: 0, value: big_of(2, "abc") },
@@ -1979,7 +1872,8 @@ mod tests {
         let boxed_ty = Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Float, Ty::Bool, Ty::Str]);
         let pair_ty = Ty::Tuple(vec![Ty::Int, Ty::Str]);
         let fn_ty = Ty::Fn(vec![boxed_ty.clone(), pair_ty.clone()], Box::new(Ty::Str));
-        let body = concat(item_of(local(1, pair_ty.clone()), 1, Ty::Str), item_of(local(0, boxed_ty.clone()), 4, Ty::Str));
+        let body =
+            concat(item_of(local(1, pair_ty.clone()), 1, Ty::Str), item_of(local(0, boxed_ty.clone()), 4, Ty::Str));
         let lambda = typed_lambda(vec![boxed_ty.clone(), pair_ty.clone()], Vec::new(), Vec::new(), 2, body);
         let init = function("make", 0, fn_ty.clone(), lambda_value(1, fn_ty, Vec::new()));
         let program = Program {
@@ -1998,7 +1892,8 @@ mod tests {
         let shim = compiled.inits[0].1;
         let mut globals = vec![0i64; compiled.global_words];
         let mut out = Vec::new();
-        let mut ctx = JitCtx::new(compiled.tables.as_ptr(), globals.as_mut_ptr(), &mut out, false, std::ptr::null_mut(), None);
+        let mut ctx =
+            JitCtx::new(compiled.tables.as_ptr(), globals.as_mut_ptr(), &mut out, false, std::ptr::null_mut(), None);
         let mut value = [0u64; 4];
         call_shim(shim, &mut ctx, std::ptr::null(), value.as_mut_ptr());
         let closure = value[0];
@@ -2010,7 +1905,8 @@ mod tests {
             (Ty::Str, vec![true]),
         ];
         // The boxed tuple takes its references: the strings are moved into it.
-        let boxed = kachel_rt::boxed_new(parts, &[1, kachel_rt::str_new("p"), 1.5f64.to_bits(), 1, kachel_rt::str_new("e")]);
+        let boxed =
+            kachel_rt::boxed_new(parts, &[1, kachel_rt::str_new("p"), 1.5f64.to_bits(), 1, kachel_rt::str_new("e")]);
         let q = kachel_rt::str_new("q");
         let boxed_info = kachel_rt::type_info(&boxed_ty);
         let pair_info = kachel_rt::type_info(&pair_ty);
@@ -2206,7 +2102,8 @@ mod tests {
             None,
         );
         let main = Function { slots: 0, ..function("main", 0, Ty::Unit, body) };
-        let program = Program { enums: vec![node_enum(), option_enum()], ..program(vec![main, plus_one_function()], 0) };
+        let program =
+            Program { enums: vec![node_enum(), option_enum()], ..program(vec![main, plus_one_function()], 0) };
         let expected = agree(&program).expect("the interpreter runs the program");
         assert_eq!(expected, "Some(4)\nNone\n");
         let (outcome, live_in_run, delta) = run_counting(&program);
@@ -2245,9 +2142,21 @@ mod tests {
         let body = block(
             vec![
                 Stmt::Expr(print(builtin_call(Builtin::Min, node_ty(), vec![pair("y", 2), pair("x", 1)]))),
-                Stmt::Expr(print(builtin_call(Builtin::Max, node_ty(), vec![pair("y", 2), variant_of(node_ty(), 0, 0, Vec::new())]))),
-                Stmt::Expr(print(builtin_call(Builtin::Min, Ty::Tuple(vec![Ty::Int, Ty::Str]), vec![tuples(2, "a"), tuples(1, "z")]))),
-                Stmt::Expr(print(builtin_call(Builtin::Max, Ty::Tuple(vec![Ty::Int, Ty::Str]), vec![tuples(2, "a"), tuples(2, "b")]))),
+                Stmt::Expr(print(builtin_call(
+                    Builtin::Max,
+                    node_ty(),
+                    vec![pair("y", 2), variant_of(node_ty(), 0, 0, Vec::new())],
+                ))),
+                Stmt::Expr(print(builtin_call(
+                    Builtin::Min,
+                    Ty::Tuple(vec![Ty::Int, Ty::Str]),
+                    vec![tuples(2, "a"), tuples(1, "z")],
+                ))),
+                Stmt::Expr(print(builtin_call(
+                    Builtin::Max,
+                    Ty::Tuple(vec![Ty::Int, Ty::Str]),
+                    vec![tuples(2, "a"), tuples(2, "b")],
+                ))),
             ],
             None,
         );
@@ -2265,7 +2174,8 @@ mod tests {
     /// function 0 and sets the one global.
     fn op_program(op: BinOp) -> Program {
         let fn_ty = Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int));
-        let lam = lambda_function(2, Vec::new(), Vec::new(), 2, binary(op, Ty::Int, local(0, Ty::Int), local(1, Ty::Int)));
+        let lam =
+            lambda_function(2, Vec::new(), Vec::new(), 2, binary(op, Ty::Int, local(0, Ty::Int), local(1, Ty::Int)));
         let init = function("divide", 0, fn_ty.clone(), lambda_value(1, fn_ty, Vec::new()));
         Program {
             functions: vec![init, lam],

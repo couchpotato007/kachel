@@ -1,6 +1,6 @@
 # 0051: The rest of M2 on the JIT (M3-20, #70)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0049 put the UI on the JIT. Issue #70 moves the rest of the M2 natives: the regular expressions (`std/re`), JSON

@@ -1,0 +1,1 @@
+render main.kl --component Inherit --size 240x120 --out out.png

@@ -1,11 +1,13 @@
+import "kachel/style" as s
+
 component Set()
-  Column { spacing = 8px, padding = 10px, align = Center,
-    Text { text = "Text", color = #ebcb8b, size = 20px },
-    Row { spacing = 6px, padding = 4px, align = End,
-      Button { text = "active", active = true, on_click = fn() () end, background = #3b4252, active_background = #88c0d0, padding = 6px, radius = 6px, size = 16px },
-      Button { text = "idle", radius = 0px },
+  Column { style = [s.gap(2), s.p_px(10px), s.items_center],
+    Text { text = "Text", style = [s.fg(#ebcb8b), s.text_xl] },
+    Row { style = [s.gap_px(6px), s.p(1), s.items_end],
+      Button { text = "active", active = true, on_click = fn() () end, style = [s.p_px(6px), s.rounded_md, s.bg(#88c0d0), s.fg(#ffffff), s.text_base] },
+      Button { text = "idle", style = [s.p(1), s.rounded_none, s.bg(#333333), s.fg(#ffffff)] },
     },
-    Box { padding = 6px, background = #434c5e, radius = 10px, align = End, width = 160px,
+    Box { style = [s.p_px(6px), s.bg(#434c5e), s.rounded_px(10px), s.items_end], width = 160px,
       Text { text = "boxed" },
       Text { text = "below" },
     },

@@ -23,8 +23,10 @@ fn runtime_on<'a>(backend: &str, program: &'a Program, out: &'a mut Vec<u8>, clo
             let entries: Vec<FnId> = program.components.iter().map(|component| component.function).collect();
             let mono = kachel_ir::monomorphize(program, &entries);
             let compiled = Compiled::compile_session(&mono).expect("the components compile on the JIT");
-            Runtime::with_evaluator(program, clock, None, move |state| Box::new(JitEvaluator::new(compiled, program, out, state)))
-                .expect("a runtime")
+            Runtime::with_evaluator(program, clock, None, move |state| {
+                Box::new(JitEvaluator::new(compiled, program, out, state))
+            })
+            .expect("a runtime")
         }
         other => panic!("there is no backend {other}"),
     }
@@ -53,24 +55,12 @@ fn a_destroyed_component_takes_its_source_and_timer_with_it() {
         fs::create_dir_all(&dir).expect("a directory");
         let file = dir.join("main.kl");
         fs::write(&file, PROGRAM).expect("the program is written");
-        let analysis = analyze(&[Arg {
-            display: "main.kl".into(),
-            path: file,
-        }])
-        .expect("the program is read");
+        let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
         assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
         let program = kachel_ir::lower(&analysis);
-        let host = program
-            .components
-            .iter()
-            .find(|c| c.name == "Host")
-            .expect("the program has Host");
+        let host = program.components.iter().find(|c| c.name == "Host").expect("the program has Host");
 
-        let clock = Clock::Fake(Fake {
-            start: 0,
-            until: 60_000,
-            zone: None,
-        });
+        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
         let mut out = Vec::new();
         let mut runtime = runtime_on(backend, &program, &mut out, clock);
         let mut tree = Tree::new(&mut runtime, &program);
@@ -107,24 +97,12 @@ fn a_destroyed_component_kills_the_process_of_its_lines_source() {
         fs::create_dir_all(&dir).expect("a directory");
         let file = dir.join("main.kl");
         fs::write(&file, LINES_PROGRAM).expect("the program is written");
-        let analysis = analyze(&[Arg {
-            display: "main.kl".into(),
-            path: file,
-        }])
-        .expect("the program is read");
+        let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
         assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
         let program = kachel_ir::lower(&analysis);
-        let host = program
-            .components
-            .iter()
-            .find(|c| c.name == "Host")
-            .expect("the program has Host");
+        let host = program.components.iter().find(|c| c.name == "Host").expect("the program has Host");
 
-        let clock = Clock::Fake(Fake {
-            start: 0,
-            until: 60_000,
-            zone: None,
-        });
+        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
         let mut out = Vec::new();
         let mut runtime = runtime_on(backend, &program, &mut out, clock);
         let mut tree = Tree::new(&mut runtime, &program);

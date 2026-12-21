@@ -16,7 +16,11 @@ fn run_counting(name: &str, source: &str) -> (Result<String, Panic>, u64, u64) {
     let path = dir.join("main.kl");
     std::fs::write(&path, source).expect("the program can be written");
     let analysis = analyze(&[Arg { display: "main.kl".into(), path }]).expect("the program can be read");
-    assert!(analysis.diagnostics.is_empty(), "the program has diagnostics: {:?}", analysis.diagnostics.first().map(|d| d.message.clone()));
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "the program has diagnostics: {:?}",
+        analysis.diagnostics.first().map(|d| d.message.clone())
+    );
     let program = lower(&analysis);
     let main = program.main.expect("the program has a main");
     let mono = monomorphize(&program, &[main]);
@@ -212,7 +216,8 @@ fn element_writes_to_an_unshared_array_allocate_nothing() {
 /// (b) Aliasing: after `let ys = xs`, a write to `xs` leaves `ys` with the old element.
 #[test]
 fn an_element_write_leaves_an_alias_with_the_old_value() {
-    let source = "pub fn main()\n  var xs = [1, 2, 3]\n  let ys = xs\n  xs[0] = 9\n  print(xs[0])\n  print(ys[0])\nend\n";
+    let source =
+        "pub fn main()\n  var xs = [1, 2, 3]\n  let ys = xs\n  xs[0] = 9\n  print(xs[0])\n  print(ys[0])\nend\n";
     let (out, _) = output_and_allocations("array_alias", source);
     assert_eq!(out, "9\n1\n");
 }
@@ -287,9 +292,11 @@ fn list_program(n: usize, body: &str) -> String {
 #[test]
 fn mapping_a_unique_list_of_ten_thousand_cells_allocates_nothing() {
     const N: usize = 10_000;
-    let (out_without, allocated_without) = output_and_allocations("list_unique_none", &list_program(N, "  print(sum(xs))\n"));
+    let (out_without, allocated_without) =
+        output_and_allocations("list_unique_none", &list_program(N, "  print(sum(xs))\n"));
     assert_eq!(out_without, "49995000\n");
-    let (out_with, allocated_with) = output_and_allocations("list_unique_all", &list_program(N, "  let ys = inc(xs)\n  print(sum(ys))\n"));
+    let (out_with, allocated_with) =
+        output_and_allocations("list_unique_all", &list_program(N, "  let ys = inc(xs)\n  print(sum(ys))\n"));
     assert_eq!(out_with, "50005000\n");
     assert_eq!(allocated_with - allocated_without, 0, "the map allocates on a unique list");
 }
@@ -299,9 +306,19 @@ fn mapping_a_unique_list_of_ten_thousand_cells_allocates_nothing() {
 #[test]
 fn mapping_a_shared_list_allocates_each_cell_and_keeps_the_alias() {
     const N: usize = 10_000;
-    let (out_without, allocated_without) = output_and_allocations("list_shared_none", &list_program(N, "  let ys = xs\n  print(sum(xs))\n  print(sum(ys))\n"));
+    let (out_without, allocated_without) = output_and_allocations(
+        "list_shared_none",
+        &list_program(N, "  let ys = xs\n  print(sum(xs))\n  print(sum(ys))\n"),
+    );
     assert_eq!(out_without, "49995000\n49995000\n");
-    let (out_with, allocated_with) = output_and_allocations("list_shared_all", &list_program(N, "  let ys = inc(xs)\n  print(sum(xs))\n  print(sum(ys))\n"));
+    let (out_with, allocated_with) = output_and_allocations(
+        "list_shared_all",
+        &list_program(N, "  let ys = inc(xs)\n  print(sum(xs))\n  print(sum(ys))\n"),
+    );
     assert_eq!(out_with, "49995000\n50005000\n", "the alias keeps the old values");
-    assert_eq!(allocated_with - allocated_without, N as u64 + 1, "the shared map allocates a cell per element and the Nil");
+    assert_eq!(
+        allocated_with - allocated_without,
+        N as u64 + 1,
+        "the shared map allocates a cell per element and the Nil"
+    );
 }

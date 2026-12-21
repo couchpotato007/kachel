@@ -1,7 +1,7 @@
 //! The Wayland backend against headless sway (ADR 0032, M2 #30). `sway` and `grim` must be on PATH, as in the devshell; without
 //! them the test prints why it does nothing. The test starts sway with `WLR_BACKENDS=headless WLR_RENDERER=pixman`, runs a shell
-//! on its display, and checks that the bar is on the output (grim), that a pointer click reaches the bar's button, and that a
-//! created output gets a bar that closes when the output is unplugged. Every wait has a timeout, and every process is killed on
+//! on its display, and checks that the bar is on the output (grim), that the pointer hovers and presses the bar's button and
+//! that a click reaches it, and that a created output gets a bar that closes when the output is unplugged. Every wait has a timeout, and every process is killed on
 //! the way out, also when the test fails.
 
 use std::fs;
@@ -35,17 +35,19 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A bar with a text and a button; the text shows the clicks of the button (its state, ADR 0024).
 const SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
 
 -- One bar per output: its name and the clicks of its button.
 component Bar({output})
   state clicks = 0
-  Row { spacing = 6px,
-    Text { text = \"{output} {clicks}\", size = 16px },
+  Row { style = [s.gap_px(6px)],
+    Text { text = \"{output} {clicks}\", style = [s.text_px(16px)] },
     Button {
       text = \"+\",
       on_click = fn()
         clicks = clicks + 1
       end,
+      style = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)]), s.pressed([s.bg(#64748b)])],
     },
   }
 end
@@ -104,12 +106,8 @@ impl Sway {
             .stderr(log)
             .spawn()
             .expect("sway starts");
-        let mut sway = Sway {
-            _process: Process(child),
-            dir: dir.to_path_buf(),
-            display: String::new(),
-            ipc: PathBuf::new(),
-        };
+        let mut sway =
+            Sway { _process: Process(child), dir: dir.to_path_buf(), display: String::new(), ipc: PathBuf::new() };
         wait_for("the sway display", || {
             let display = names_in(dir, "wayland-").into_iter().find(|name| !name.ends_with(".lock"));
             let ipc = names_in(dir, "sway-ipc.").into_iter().find(|name| name.ends_with(".sock"));
@@ -180,15 +178,39 @@ fn wait_for(what: &str, mut check: impl FnMut() -> bool) {
 struct Nothing;
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Nothing {
-    fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for Nothing {
-    fn event(_: &mut Self, _: &ZwlrVirtualPointerManagerV1, _: <ZwlrVirtualPointerManagerV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerManagerV1,
+        _: <ZwlrVirtualPointerManagerV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<ZwlrVirtualPointerV1, ()> for Nothing {
-    fn event(_: &mut Self, _: &ZwlrVirtualPointerV1, _: <ZwlrVirtualPointerV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerV1,
+        _: <ZwlrVirtualPointerV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 /// A virtual pointer of sway (wlr-virtual-pointer-unstable-v1). A headless seat has no input device, so it has no pointer
@@ -206,14 +228,10 @@ impl VirtualPointer {
         let conn = Connection::from_socket(stream).expect("the connection to the display is made");
         let (globals, queue) = registry_queue_init::<Nothing>(&conn).expect("the globals are listed");
         let qh = queue.handle();
-        let manager: ZwlrVirtualPointerManagerV1 = globals.bind(&qh, 1..=2, ()).expect("sway has the virtual pointer manager");
+        let manager: ZwlrVirtualPointerManagerV1 =
+            globals.bind(&qh, 1..=2, ()).expect("sway has the virtual pointer manager");
         let pointer = manager.create_virtual_pointer(None, &qh, ());
-        let mut virtual_pointer = VirtualPointer {
-            conn,
-            queue,
-            state: Nothing,
-            pointer,
-        };
+        let mut virtual_pointer = VirtualPointer { conn, queue, state: Nothing, pointer };
         virtual_pointer.flush();
         virtual_pointer
     }
@@ -230,10 +248,15 @@ impl VirtualPointer {
         self.flush();
     }
 
-    /// A press and a release of the left button.
-    fn click(&mut self) {
+    /// A press of the left button.
+    fn press(&mut self) {
         self.pointer.button(0, BTN_LEFT, wl_pointer::ButtonState::Pressed);
         self.pointer.frame();
+        self.flush();
+    }
+
+    /// A release of the left button.
+    fn release(&mut self) {
         self.pointer.button(0, BTN_LEFT, wl_pointer::ButtonState::Released);
         self.pointer.frame();
         self.flush();
@@ -248,6 +271,7 @@ fn on_path(name: &str) -> bool {
 /// `kachel inspect --socket SOCKET METHOD ... --json`, parsed; None while the socket does not answer.
 fn try_inspect(socket: &Path, args: &[&str]) -> Option<Json> {
     let out = Command::new(KACHEL)
+        .env("VK_ICD_FILENAMES", lavapipe_icd())
         .args(["inspect", "--socket"])
         .arg(socket)
         .args(args)
@@ -284,6 +308,18 @@ fn bar_text(surfaces: &Json, bar: &str) -> Option<String> {
     let root = &surfaces[bar]["root"];
     let text = find_node(root, "Text")?;
     text["props"]["text"].as_str().map(str::to_string)
+}
+
+/// The `hovered` and `pressed` flags of the Button of `bar-HEADLESS-1`, as the inspector shows them; None while not drawn.
+fn button_state(socket: &Path) -> Option<(bool, bool)> {
+    let surfaces = try_surfaces(socket)?;
+    let button = find_node(&surfaces["bar-HEADLESS-1"]["root"], "Button")?;
+    Some((button["hovered"].as_bool()?, button["pressed"].as_bool()?))
+}
+
+/// The frames the bar `bar` has drawn, from its scene (`frames`).
+fn bar_frames(surfaces: &Json, bar: &str) -> Option<u64> {
+    surfaces[bar]["frames"].as_u64()
 }
 
 /// A PPM (P6) image: its size and its RGB bytes.
@@ -324,7 +360,13 @@ fn bars_show_on_each_output_take_clicks_and_close_with_their_output() {
     }
 }
 
-/// The scenario of the test on `backend` (ADR 0049): its own sway, and its own shell on that sway's display.
+/// The lavapipe ICD file of the devshell, for the `kachel` processes of the scenario (ADR 0037).
+fn lavapipe_icd() -> String {
+    std::env::var("KACHEL_LAVAPIPE_ICD").expect("the devshell sets KACHEL_LAVAPIPE_ICD for the sway scenario")
+}
+
+/// The scenario of the test on `backend` (ADR 0049): its own sway, and its own shell on that sway's display. The bars are
+/// drawn on the GPU presenting on the Wayland surface (ADR 0063), on lavapipe (`KACHEL_LAVAPIPE_ICD`, the devshell).
 fn bars_on_each_output(backend: &str) {
     let base = std::env::temp_dir().join(format!("kachel-sway-{}-{backend}", std::process::id()));
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wayland-sway");
@@ -335,16 +377,19 @@ fn bars_on_each_output(backend: &str) {
 
     // The shell runs on the display; the inspector socket opens with its first bar.
     let socket = base.join("inspect.sock");
+    let mut command = Command::new(KACHEL);
+    command
+        .arg("run")
+        .arg(flag(backend))
+        .arg("--inspect-socket")
+        .arg(&socket)
+        .arg(&shell)
+        .env("XDG_RUNTIME_DIR", &sway.dir)
+        .env("WAYLAND_DISPLAY", &sway.display)
+        .env_remove("NIRI_SOCKET")
+        .env("VK_ICD_FILENAMES", lavapipe_icd());
     let kachel = Process(
-        Command::new(KACHEL)
-            .arg("run")
-            .arg(flag(backend))
-            .arg("--inspect-socket")
-            .arg(&socket)
-            .arg(&shell)
-            .env("XDG_RUNTIME_DIR", &sway.dir)
-            .env("WAYLAND_DISPLAY", &sway.display)
-            .env_remove("NIRI_SOCKET")
+        command
             .stdout(Stdio::null())
             .stderr(fs::File::create(base.join("kachel.err")).expect("the stderr log is created"))
             .spawn()
@@ -370,6 +415,11 @@ fn bars_on_each_output(backend: &str) {
     sway.grim("HEADLESS-1", "png", &png);
     eprintln!("{backend}: the bar is on the output; its screenshot is {}", png.display());
 
+    // An idle bar draws no frame (ADR 0063): its frame count does not move over a second without a change.
+    let idle = bar_frames(&surfaces(&socket), "bar-HEADLESS-1");
+    sleep(Duration::from_secs(1));
+    assert_eq!(bar_frames(&surfaces(&socket), "bar-HEADLESS-1"), idle, "the idle bar draws no frame");
+
     // A pointer click on the button reaches the bar's `on_click` (ADR 0032).
     let tree = surfaces(&socket);
     let button = find_node(&tree["bar-HEADLESS-1"]["root"], "Button").expect("the bar has a button");
@@ -381,10 +431,24 @@ fn bars_on_each_output(backend: &str) {
     pointer.move_to(x as u32, y as u32, OUTPUT_SIZE);
     // The pointer enters the bar before the button is pressed: the press needs the enter to be handled first.
     sleep(Duration::from_millis(300));
-    pointer.click();
+    // Over the button it is hovered (ADR 0033), not pressed.
+    wait_for("the button to be hovered", || button_state(&socket) == Some((true, false)));
+    // A press presses it; its release unpresses it and runs its on_click, which the bar shows (ADR 0032).
+    pointer.press();
+    wait_for("the button to be pressed", || button_state(&socket) == Some((true, true)));
+    pointer.release();
     wait_for("the click to count", || {
         try_surfaces(&socket).and_then(|s| bar_text(&s, "bar-HEADLESS-1")).as_deref() == Some("HEADLESS-1 1")
     });
+    assert_eq!(
+        button_state(&socket),
+        Some((true, false)),
+        "the release unpresses the button; the pointer is still over it"
+    );
+    // Off the bar is a leave: nothing is hovered or pressed any more.
+    pointer.move_to(400, 300, OUTPUT_SIZE);
+    wait_for("the button to be left", || button_state(&socket) == Some((false, false)));
+    assert_eq!(surfaces(&socket)["bar-HEADLESS-1"]["root"]["hovered"], false, "the bar itself is not hovered either");
 
     // A created output gets a bar; unplugging it closes the bar and leaves the other one (SPEC 10.6).
     sway.msg(&["create_output"]);

@@ -118,7 +118,12 @@ unsafe extern "C" fn compile(_ctx: *mut RtCtx, tys: *const &'static TypeInfo, ar
 }
 
 /// `is_match(r: Regex, s: string): bool`.
-unsafe extern "C" fn is_match(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn is_match(
+    _ctx: *mut RtCtx,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     put_words(ret, &[u64::from(regex(*args).regex.is_match(text(args, 1)))]);
     OK
 }
@@ -135,7 +140,12 @@ unsafe extern "C" fn find(_ctx: *mut RtCtx, tys: *const &'static TypeInfo, args:
 }
 
 /// `find_all(r: Regex, s: string): [string]`: every match, in order.
-unsafe extern "C" fn find_all(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn find_all(
+    _ctx: *mut RtCtx,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     let items: Vec<u64> = regex(*args).regex.find_iter(text(args, 1)).map(|m| str_new(m.as_str())).collect();
     put_words(ret, &[array_new(Ty::Str, vec![true], items.len(), items)]);
     OK

@@ -761,4 +761,3 @@ mod reuse_tests {
         assert_eq!(live_objects(), start);
     }
 }
-

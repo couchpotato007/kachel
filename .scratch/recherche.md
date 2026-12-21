@@ -43,3 +43,17 @@ Die README nennt DankMaterialShell nicht. danklinux.com leitet aber auf duxlabs.
 - https://noctalia.dev/ethos
 - https://github.com/duxlabs-dev/dux-shell (README)
 - https://quickshell.org/docs/v0.1.0/guide/faq
+
+## rune (github.com/anomalyco/rune), gelesen 2026-12-20 (HEAD 311cae7)
+Rust-UI-Framework „für Agenten“, pre-release, keine PRs. Eigene GPU-Backends (Metal/DX12/Vulkan/WebGPU), wgpu und naga
+ausgebaut, eigener WGSL-Compiler, eigenes Layout (rune-layout), eigener Font-Stack, gebündelte Fonts (Inter, IBM Plex Mono).
+Für uns brauchbar:
+- Headless mit echtem Renderer, virtueller Uhr, `--snap`, `--tree`, `--script` (wie unser `--headless --snapshot`).
+- CPU-Orakel `rune-ref` vergleicht GPU-Pixel gegen eine skalare Referenz mit Toleranz (`compare(.., tolerance: u8)`),
+  Layer-Tests verlangen max. 1 LSB Abweichung.
+- Inspect-Socket: JSON-RPC 2.0 über Unix-Socket; Methoden hello, windows, tree, tree.diff, a11y.audit, find, action,
+  capture.save, snap, input, wait, clock, window.*, record.*, quit. `find` nach role/key/testId/label/text;
+  `action` mit Revision (veraltete Revision → Fehler). `input`: move/down/up/click/drag/type/key/wheel/... (Hover über move).
+  MCP-Adapter `rune inspect mcp` über dem Socket.
+- Styling: Builder-Methoden (`.fill().radius()`, `hover_fill`), Tokens/Themes in rune-core, kein Tailwind.
+- Generierter, grepbarer API-Index (`docs/api-index.md`) für Agenten. Kein explain-System für Fehlercodes.

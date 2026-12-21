@@ -4,8 +4,9 @@
 use std::fs;
 
 use kachel_ir::{lower, parse_fake_niri, Clock, Fake, FakeNiri, Runtime};
+use kachel_render::{DrawList, FontSystem, RenderError};
 use kachel_sema::{analyze, Arg};
-use kachel_ui::{Headless, Shell};
+use kachel_ui::{Headless, Shell, SurfaceBackend, SurfaceDesc, SurfaceId};
 
 /// Two outputs: DP-1 (1920 wide) with three workspaces, and HDMI-A-1 (2560 wide) with one.
 const OUTPUTS: &str = r#""outputs": {
@@ -61,35 +62,50 @@ end
 /// Runs the program with the fake niri `fake` on a headless shell, and returns each open surface's output, frames and width
 /// and height in pixels.
 fn run_headless(name: &str, fake: &str) -> Vec<(String, u64, u32, u32)> {
+    run_headless_until(name, fake, 1_000)
+}
+
+/// Points wgpu at lavapipe for the frames of these tests (ADR 0037): once per test process, from `KACHEL_LAVAPIPE_ICD`
+/// (set by the devshell). It panics when the variable is missing.
+fn use_lavapipe() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let icd = std::env::var("KACHEL_LAVAPIPE_ICD")
+            .expect("KACHEL_LAVAPIPE_ICD is not set: run the tests with `nix develop -c cargo test`");
+        std::env::set_var("VK_ICD_FILENAMES", icd);
+    });
+}
+
+/// `run_headless` with the fake clock running until `until` milliseconds.
+fn run_headless_until(name: &str, fake: &str, until: i64) -> Vec<(String, u64, u32, u32)> {
+    use_lavapipe();
     let dir = std::env::temp_dir().join(format!("kachel-shell-surfaces-{}-{name}", std::process::id()));
     fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join("main.kl");
     fs::write(&file, PROGRAM).expect("the program is written");
-    let analysis = analyze(&[Arg {
-        display: "main.kl".into(),
-        path: file,
-    }])
-    .expect("the program is read");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
     let program = lower(&analysis);
     let main = program.main.expect("a main");
     let niri = parse_fake_niri(fake).expect("the fake file parses");
-    let clock = Clock::Fake(Fake {
-        start: 0,
-        until: 1_000,
-        zone: None,
-    });
+    let clock = Clock::Fake(Fake { start: 0, until, zone: None });
     let mut out: Vec<u8> = Vec::new();
     let result = {
-        let mut runtime = Runtime::with_niri(&program, &mut out, clock, Some(FakeNiri { file: niri, log: None, recorded: Vec::new() }))
-            .expect("a runtime");
+        let mut runtime = Runtime::with_niri(
+            &program,
+            &mut out,
+            clock,
+            Some(FakeNiri { file: niri, log: None, recorded: Vec::new() }),
+        )
+        .expect("a runtime");
         let mut shell = Shell::new(&mut runtime, &program, Headless::default());
         let panics = shell.run(main).expect("main runs");
         assert!(panics.is_empty(), "no panic: {panics:?}");
         shell
             .surfaces()
+            .expect("the frames render")
             .iter()
-            .map(|s| (s.output.to_string(), s.frames, s.frame.width(), s.frame.height()))
+            .map(|s| (s.output.to_string(), s.frames, s.frame.width, s.frame.height))
             .collect::<Vec<_>>()
     };
     let _ = fs::remove_dir_all(&dir);
@@ -118,9 +134,102 @@ fn with_no_source_changes_each_surface_is_rendered_once() {
     assert_eq!(frames_of(&surfaces, "HDMI-A-1"), 1, "{surfaces:?}");
 }
 
+/// The idle shell draws nothing as time passes (ADR 0037 amendment, ADR 0063): ten seconds of fake time with no change keep
+/// the frame count of each bar at its value after the first frame.
+#[test]
+fn an_idle_shell_draws_no_frame_as_ten_seconds_pass() {
+    let surfaces = run_headless_until("idle_ten_seconds", &still(), 10_000);
+    assert_eq!(frames_of(&surfaces, "DP-1"), 1, "{surfaces:?}");
+    assert_eq!(frames_of(&surfaces, "HDMI-A-1"), 1, "{surfaces:?}");
+}
+
 #[test]
 fn a_scripted_event_renders_only_the_bar_whose_workspaces_changed() {
     let surfaces = run_headless("damage", &focus_on_dp1());
     assert_eq!(frames_of(&surfaces, "DP-1"), 2, "DP-1's bar renders again: {surfaces:?}");
     assert_eq!(frames_of(&surfaces, "HDMI-A-1"), 1, "HDMI-A-1's bar is not rendered again: {surfaces:?}");
+}
+
+/// A clock bar that needs a frame each second (its timer), on a shell whose GPU cannot draw.
+const CLOCK_PROGRAM: &str = r#"import "std/time"
+import "kachel/shell"
+
+component Clock({size = 32px})
+  Text { text = time.format(time.now(1s), "%H:%M:%S") }
+end
+
+pub fn main()
+  shell.bar({output = "DP-1", anchor = Top, height = 30px}, Clock {})
+end
+"#;
+
+/// A backend whose frames the GPU cannot draw: every `present` fails with E0028, as a shell without an adapter would.
+struct NoGpu {
+    opened: u64,
+    presents: u64,
+}
+
+impl SurfaceBackend for NoGpu {
+    fn open(&mut self, _desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        self.opened += 1;
+        Ok(SurfaceId(self.opened))
+    }
+
+    fn close(&mut self, _id: SurfaceId) {}
+
+    fn ready(&self, _id: SurfaceId) -> Option<(f32, f32)> {
+        Some((1920.0, 30.0))
+    }
+
+    fn present(&mut self, _id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        self.presents += 1;
+        Err(RenderError::NoAdapter("no adapter in the test".into()))
+    }
+}
+
+/// Runs the clock bar for five seconds of fake time on the failing backend. Returns the number of presents and the code of
+/// the shell's render error. Everything is built here, so that the test can run it on its own thread.
+fn run_without_gpu() -> (u64, Option<&'static str>) {
+    let dir = std::env::temp_dir().join(format!("kachel-shell-surfaces-{}-no-gpu", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, CLOCK_PROGRAM).expect("the program is written");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    let program = lower(&analysis);
+    let main = program.main.expect("a main");
+    let niri = parse_fake_niri(&still()).expect("the fake file parses");
+    let clock = Clock::Fake(Fake { start: 0, until: 5_000, zone: None });
+    let mut out: Vec<u8> = Vec::new();
+    let result = {
+        let mut runtime = Runtime::with_niri(
+            &program,
+            &mut out,
+            clock,
+            Some(FakeNiri { file: niri, log: None, recorded: Vec::new() }),
+        )
+        .expect("a runtime");
+        let mut shell = Shell::new(&mut runtime, &program, NoGpu { opened: 0, presents: 0 });
+        let panics = shell.run(main).expect("main runs");
+        assert!(panics.is_empty(), "no panic: {panics:?}");
+        let error = shell.render_error().map(|e| e.code());
+        (shell.backend().presents, error)
+    };
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+/// The first frame the GPU cannot draw ends the run with its error (ADR 0063 amendment): the clock's timer would draw again
+/// each second, so a run that goes on shows more than one present. A regression fails here after ten seconds instead of
+/// hanging.
+#[test]
+fn the_first_frame_the_gpu_cannot_draw_ends_the_run() {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(run_without_gpu());
+    });
+    let (presents, error) =
+        receiver.recv_timeout(std::time::Duration::from_secs(10)).expect("the run with a failing GPU ends within 10 s");
+    assert_eq!(presents, 1, "the run ends with its first failed frame");
+    assert_eq!(error, Some("E0028"), "the shell keeps the GPU error");
 }

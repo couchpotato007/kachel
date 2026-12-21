@@ -1,0 +1,766 @@
+//! The GPU path (ADR 0060): wgpu draws the rectangles and borders as instanced signed-distance quads into an offscreen
+//! texture, glyphon draws the text with the `FontSystem` the caller laid it out with. Commands are drawn in paint order: the
+//! rectangles between two lines of text form one draw call, each run of text its own text renderer.
+
+use glyphon::cosmic_text::{Buffer, Metrics, Shaping, Wrap};
+use glyphon::{
+    Cache, Color, ColorMode, FontSystem, Resolution, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer,
+    Viewport,
+};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::ptr::NonNull;
+
+use wgpu::rwh;
+use wgpu::util::DeviceExt;
+
+use crate::paint::{attrs, line_height, Command, DrawList, MIN_TEXT_SIZE};
+use crate::{chosen_drivers, DriverChoice, Frame, RenderError};
+
+/// The end of an E0028 message when `choose_vulkan_drivers` hid the software drivers (ADR 0066).
+const HIDDEN_DRIVERS_HINT: &str = "; kachel hid the software Vulkan drivers (lavapipe, dzn) because no VK_* driver variable is set: set VK_LOADER_DRIVERS_SELECT='*' to use them";
+
+/// The E0028 error of a failed adapter or device request, with the hint of the driver choice when kachel made one.
+fn no_adapter(error: impl std::fmt::Display) -> RenderError {
+    let reason = error.to_string();
+    match chosen_drivers() {
+        Some(DriverChoice::Select(globs)) => RenderError::NoAdapter(format!(
+            "{reason}; kachel loaded only the Vulkan drivers {globs} for this machine's GPU because no VK_* driver variable is set: set VK_LOADER_DRIVERS_SELECT='*' to load them all"
+        )),
+        Some(DriverChoice::Disable(_)) => RenderError::NoAdapter(format!("{reason}{HIDDEN_DRIVERS_HINT}")),
+        None => RenderError::NoAdapter(reason),
+    }
+}
+
+/// One rectangle or border in device pixels, as the vertex data of the quad pipeline. `params` is the outer radius, the
+/// radius of the hole, whether there is a hole (1.0 for a border with an inner area) and an unused value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Quad {
+    pub(crate) rect: [f32; 4],
+    pub(crate) inner: [f32; 4],
+    pub(crate) params: [f32; 4],
+    pub(crate) color: [f32; 4],
+}
+
+/// One line of text in device pixels: its text, its top left corner, its font size and line height, its weight and colour.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TextRun {
+    pub(crate) text: String,
+    pub(crate) left: f32,
+    pub(crate) top: f32,
+    pub(crate) size: f32,
+    pub(crate) line: f32,
+    pub(crate) weight: i64,
+    pub(crate) color: [u8; 4],
+}
+
+/// A step of the GPU path, in paint order: the quads of consecutive rectangles, or the text of consecutive lines.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Step {
+    Quads(Vec<Quad>),
+    Text(Vec<TextRun>),
+}
+
+/// The geometry of a list: the steps in paint order, in device pixels (a radius is clamped to half the smaller side
+/// first, a border's hole has the radius less the widest side).
+pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
+    let s = list.scale;
+    let mut steps: Vec<Step> = Vec::new();
+    for command in &list.commands {
+        match command {
+            Command::Rect { rect: [x, y, w, h], radius, color } => {
+                let r = radius.clamp(0.0, (w.min(*h) / 2.0).max(0.0));
+                let quad = Quad {
+                    rect: [x * s, y * s, w * s, h * s],
+                    inner: [0.0; 4],
+                    params: [r * s, 0.0, 0.0, 0.0],
+                    color: unit(*color),
+                };
+                quads(&mut steps).push(quad);
+            }
+            Command::Border { rect: [x, y, w, h], radius, widths, color } => {
+                let [top, right, bottom, left] = *widths;
+                let r = radius.clamp(0.0, (w.min(*h) / 2.0).max(0.0));
+                let (iw, ih) = (w - left - right, h - top - bottom);
+                let (inner, inner_r, has_hole) = if iw > 0.0 && ih > 0.0 {
+                    let widest = widths.iter().copied().fold(0.0_f32, f32::max);
+                    let inner_r = (r - widest).clamp(0.0, (iw.min(ih) / 2.0).max(0.0));
+                    ([(x + left) * s, (y + top) * s, iw * s, ih * s], inner_r * s, 1.0)
+                } else {
+                    ([0.0; 4], 0.0, 0.0)
+                };
+                let quad = Quad {
+                    rect: [x * s, y * s, w * s, h * s],
+                    inner,
+                    params: [r * s, inner_r, has_hole, 0.0],
+                    color: unit(*color),
+                };
+                quads(&mut steps).push(quad);
+            }
+            Command::Text { text, x, y, size, weight, color } => {
+                let size = size.max(MIN_TEXT_SIZE);
+                let run = TextRun {
+                    text: text.clone(),
+                    left: x * s,
+                    top: y * s,
+                    size: size * s,
+                    line: line_height(size) * s,
+                    weight: *weight,
+                    color: *color,
+                };
+                texts(&mut steps).push(run);
+            }
+        }
+    }
+    steps
+}
+
+fn unit(c: [u8; 4]) -> [f32; 4] {
+    c.map(|v| f32::from(v) / 255.0)
+}
+
+fn quads(steps: &mut Vec<Step>) -> &mut Vec<Quad> {
+    if !matches!(steps.last(), Some(Step::Quads(_))) {
+        steps.push(Step::Quads(Vec::new()));
+    }
+    match steps.last_mut() {
+        Some(Step::Quads(quads)) => quads,
+        _ => unreachable!("the last step is quads"),
+    }
+}
+
+fn texts(steps: &mut Vec<Step>) -> &mut Vec<TextRun> {
+    if !matches!(steps.last(), Some(Step::Text(_))) {
+        steps.push(Step::Text(Vec::new()));
+    }
+    match steps.last_mut() {
+        Some(Step::Text(runs)) => runs,
+        _ => unreachable!("the last step is text"),
+    }
+}
+
+/// The vertex bytes of quads: each quad is its four vectors, one after the other, as native-endian f32.
+fn quad_bytes(quads: &[Quad]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(quads.len() * 64);
+    for quad in quads {
+        for vector in [quad.rect, quad.inner, quad.params, quad.color] {
+            for v in vector {
+                bytes.extend_from_slice(&v.to_ne_bytes());
+            }
+        }
+    }
+    bytes
+}
+
+/// The display of a Wayland connection, as the address of its `wl_display`. It is `Send` and `Sync` (the instance keeps it
+/// as a display handle); the connection outlives the GPU in the Wayland backend.
+#[derive(Debug, Clone, Copy)]
+struct WaylandDisplay(usize);
+
+impl rwh::HasDisplayHandle for WaylandDisplay {
+    fn display_handle(&self) -> Result<rwh::DisplayHandle<'_>, rwh::HandleError> {
+        let display = NonNull::new(self.0 as *mut c_void).ok_or(rwh::HandleError::Unavailable)?;
+        // SAFETY: the pointer is the `wl_display` of a live connection (see `WaylandDisplay`).
+        Ok(unsafe {
+            rwh::DisplayHandle::borrow_raw(rwh::RawDisplayHandle::Wayland(rwh::WaylandDisplayHandle::new(display)))
+        })
+    }
+}
+
+/// The wgpu renderer of one process (ADR 0037, ADR 0063): the instance, the adapter, the device and the queue, the quad
+/// shader, and per texture format a pipeline with its glyphon atlas. Created once and reused.
+pub struct Gpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    shader: wgpu::ShaderModule,
+    quad_layout: wgpu::BindGroupLayout,
+    pipeline_layout: wgpu::PipelineLayout,
+    cache: Cache,
+    viewport: Viewport,
+    /// What draws into each texture format, created on first use.
+    targets: HashMap<wgpu::TextureFormat, Target>,
+    swash: SwashCache,
+}
+
+/// What draws into one texture format: its quad pipeline, its glyphon atlas, and one text renderer per run of text in a
+/// list (each is prepared once per frame, its buffer is written at submission).
+struct Target {
+    pipeline: wgpu::RenderPipeline,
+    atlas: TextAtlas,
+    text: Vec<TextRenderer>,
+}
+
+impl Target {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shader: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+        cache: &Cache,
+        format: wgpu::TextureFormat,
+    ) -> Target {
+        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4];
+        let vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: 64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &attributes,
+        };
+        let premultiplied = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("quad"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(vertex_layout)],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState { color: premultiplied, alpha: premultiplied }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        // The targets hold sRGB values (the colours are not linearized), so glyphs must not be linearized.
+        let atlas = TextAtlas::with_color_mode(device, queue, cache, format, ColorMode::Web);
+        Target { pipeline, atlas, text: Vec::new() }
+    }
+}
+
+/// The texture format of the offscreen target of `render`: the values are sRGB, and no conversion happens.
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+impl Gpu {
+    /// The Vulkan adapter, its device and the shader. Err with the reason when no adapter or device can be created (E0028),
+    /// or when the Vulkan loader cannot be loaded (E0030).
+    pub fn new() -> Result<Gpu, RenderError> {
+        Gpu::with_instance(None)
+    }
+
+    /// A GPU whose instance can present to the Wayland display `display` (a `wl_display`, ADR 0063). The display must
+    /// outlive the GPU.
+    pub fn for_wayland_display(display: *mut c_void) -> Result<Gpu, RenderError> {
+        Gpu::with_instance(Some(WaylandDisplay(display as usize)))
+    }
+
+    fn with_instance(display: Option<WaylandDisplay>) -> Result<Gpu, RenderError> {
+        // wgpu opens the same loader below, and without it no frame can be drawn: that is a run-time library error (E0030).
+        // SAFETY: opening the loader only runs its initializers, the same library wgpu opens next.
+        if unsafe { libloading::Library::new("libvulkan.so.1") }.is_err() {
+            return Err(RenderError::Library(
+                "libvulkan.so.1 cannot be loaded, so no frame can be drawn: run inside `nix develop` or use the `kachel` package \
+                 (`nix build .#kachel`)"
+                    .to_string(),
+            ));
+        }
+        let mut descriptor = match display {
+            Some(display) => wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display)),
+            None => wgpu::InstanceDescriptor::new_without_display_handle(),
+        };
+        descriptor.backends = wgpu::Backends::VULKAN;
+        let instance = wgpu::Instance::new(descriptor);
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+            compatible_surface: None,
+        }))
+        .map_err(no_adapter)?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).map_err(no_adapter)?;
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("quad"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("gpu/quad.wgsl").into()),
+        });
+        let quad_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("globals"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("quad"),
+            bind_group_layouts: &[Some(&quad_layout)],
+            immediate_size: 0,
+        });
+        let cache = Cache::new(&device);
+        let viewport = Viewport::new(&device, &cache);
+        Ok(Gpu {
+            instance,
+            adapter,
+            device,
+            queue,
+            shader,
+            quad_layout,
+            pipeline_layout,
+            cache,
+            viewport,
+            targets: HashMap::new(),
+            swash: SwashCache::new(),
+        })
+    }
+
+    /// A surface of the Wayland window `window` (a `wl_surface`) on the display this GPU was made for.
+    ///
+    /// # Safety
+    ///
+    /// `display` and `window` must be live Wayland objects of the display of this GPU, and both must outlive the surface.
+    pub unsafe fn wayland_surface(
+        &self,
+        display: *mut c_void,
+        window: *mut c_void,
+    ) -> Result<wgpu::Surface<'static>, String> {
+        let display = NonNull::new(display).ok_or("the Wayland display is a null pointer")?;
+        let window = NonNull::new(window).ok_or("the Wayland surface is a null pointer")?;
+        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(rwh::RawDisplayHandle::Wayland(rwh::WaylandDisplayHandle::new(display))),
+            raw_window_handle: rwh::RawWindowHandle::Wayland(rwh::WaylandWindowHandle::new(window)),
+        };
+        // SAFETY: the caller keeps the Wayland objects alive for the surface (see the safety comment above).
+        unsafe { self.instance.create_surface_unsafe(target) }.map_err(|e| e.to_string())
+    }
+
+    /// Configures `surface` for `width` x `height` device pixels (ADR 0063): the first of `Bgra8Unorm` and `Rgba8Unorm` in
+    /// its capabilities (never an sRGB format), `Fifo`, premultiplied alpha when offered, one frame in flight. Returns the
+    /// format. Err with the capabilities when neither format is offered.
+    pub fn configure_surface(
+        &self,
+        surface: &wgpu::Surface<'static>,
+        width: u32,
+        height: u32,
+    ) -> Result<wgpu::TextureFormat, String> {
+        let caps = surface.get_capabilities(&self.adapter);
+        let format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm]
+            .into_iter()
+            .find(|format| caps.formats.contains(format))
+            .ok_or_else(|| format!("the surface offers no Bgra8Unorm or Rgba8Unorm: {:?}", caps.formats))?;
+        let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
+            wgpu::CompositeAlphaMode::PreMultiplied
+        } else {
+            wgpu::CompositeAlphaMode::Auto
+        };
+        surface.configure(
+            &self.device,
+            &wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format,
+                width,
+                height,
+                present_mode: wgpu::PresentMode::Fifo,
+                alpha_mode,
+                view_formats: vec![],
+                desired_maximum_frame_latency: 1,
+                color_space: wgpu::SurfaceColorSpace::Auto,
+            },
+        );
+        Ok(format)
+    }
+
+    /// Presents a texture acquired from a surface configured on this GPU.
+    pub fn present(&self, texture: wgpu::SurfaceTexture) {
+        self.queue.present(texture);
+    }
+
+    /// Draws `list` into an offscreen texture and reads it back as premultiplied RGBA8. A frame with a side longer than the
+    /// device allows is E0029 (`FrameSize`), checked before any texture is made; so is text the atlas cannot hold.
+    pub fn render(&mut self, list: &DrawList, fs: &mut FontSystem) -> Result<Frame, crate::RenderError> {
+        let (w, h) = (list.width, list.height);
+        let max = self.device.limits().max_texture_dimension_2d;
+        if w > max || h > max {
+            return Err(crate::RenderError::FrameSize { width: w, height: h, max });
+        }
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("target"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        self.render_into(list, fs, &view, FORMAT)?;
+
+        let row = (w * 4).div_ceil(256) * 256;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: u64::from(row) * u64::from(h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder =
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("readback") });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &target,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |result| result.expect("the readback maps"));
+        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("the device polls");
+        let data = slice.get_mapped_range().expect("the readback is mapped");
+        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h as usize {
+            let start = y * row as usize;
+            pixels.extend_from_slice(&data[start..start + (w * 4) as usize]);
+        }
+        drop(data);
+        readback.unmap();
+        Ok(Frame { width: w, height: h, pixels })
+    }
+
+    /// Draws `list` into `view`, a texture of `format` (ADR 0063), and submits the work. The same drawing as `render`
+    /// without the readback: a surface shows the pixels `render` reads back.
+    pub fn render_into(
+        &mut self,
+        list: &DrawList,
+        fs: &mut FontSystem,
+        view: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) -> Result<(), crate::RenderError> {
+        let (w, h) = (list.width, list.height);
+        let steps = plan(list);
+        self.viewport.update(&self.queue, Resolution { width: w, height: h });
+        let bounds = TextBounds { left: 0, top: 0, right: w as i32, bottom: h as i32 };
+        let target = self.targets.entry(format).or_insert_with(|| {
+            Target::new(&self.device, &self.queue, &self.shader, &self.pipeline_layout, &self.cache, format)
+        });
+
+        // Shape the text of every run, then prepare each run with its own text renderer.
+        let mut shaped: Vec<Vec<Buffer>> = Vec::new();
+        for step in &steps {
+            if let Step::Text(runs) = step {
+                let mut buffers = Vec::with_capacity(runs.len());
+                for run in runs {
+                    buffers.push(shape(fs, run));
+                }
+                shaped.push(buffers);
+            }
+        }
+        let mut run_index = 0;
+        for step in &steps {
+            let Step::Text(runs) = step else {
+                continue;
+            };
+            if target.text.len() <= run_index {
+                target.text.push(TextRenderer::new(
+                    &mut target.atlas,
+                    &self.device,
+                    wgpu::MultisampleState::default(),
+                    None,
+                ));
+            }
+            let areas: Vec<TextArea> = runs
+                .iter()
+                .zip(&shaped[run_index])
+                .map(|(run, buffer)| {
+                    let [r, g, b, a] = run.color;
+                    TextArea {
+                        buffer,
+                        left: run.left,
+                        top: run.top - baseline_shift(buffer),
+                        scale: 1.0,
+                        bounds,
+                        default_color: Color::rgba(r, g, b, a),
+                        custom_glyphs: &[],
+                    }
+                })
+                .collect();
+            target.text[run_index]
+                .prepare(&self.device, &self.queue, fs, &mut target.atlas, &self.viewport, areas, &mut self.swash)
+                .map_err(|e| crate::RenderError::Text(e.to_string()))?;
+            run_index += 1;
+        }
+
+        let globals = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("globals"),
+            contents: &quad_bytes_of_vector([w as f32, h as f32, 0.0, 0.0]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &self.quad_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }],
+        });
+
+        let [r, g, b, a] = list.background.map(|v| f64::from(v) / 255.0);
+        let clear = wgpu::Color { r: r * a, g: g * a, b: b * a, a };
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        let mut buffers = Vec::new();
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("frame"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let mut run_index = 0;
+            for step in &steps {
+                match step {
+                    Step::Quads(quads) => {
+                        let instances = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("quads"),
+                            contents: &quad_bytes(quads),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        });
+                        pass.set_pipeline(&target.pipeline);
+                        pass.set_bind_group(0, &bind, &[]);
+                        pass.set_vertex_buffer(0, instances.slice(..));
+                        pass.draw(0..6, 0..quads.len() as u32);
+                        buffers.push(instances);
+                    }
+                    Step::Text(_) => {
+                        target.text[run_index]
+                            .render(&target.atlas, &self.viewport, &mut pass)
+                            .map_err(|e| crate::RenderError::Text(e.to_string()))?;
+                        run_index += 1;
+                    }
+                }
+            }
+        }
+        self.queue.submit(Some(encoder.finish()));
+        target.atlas.trim();
+        Ok(())
+    }
+}
+
+/// The bytes of one four-float vector, native-endian.
+fn quad_bytes_of_vector(v: [f32; 4]) -> Vec<u8> {
+    v.iter().flat_map(|f| f.to_ne_bytes()).collect()
+}
+
+/// The shift that places a shaped run at the line position cosmic-text uses. cosmic-text truncates the line position
+/// (`truncf`), glyphon rounds it; they differ by one device pixel when the line position has a fraction of 0.5 or more.
+/// The run is one line (no wrapping).
+fn baseline_shift(buffer: &Buffer) -> f32 {
+    buffer.layout_runs().next().map_or(0.0, |line| line.line_y.round() - line.line_y.trunc())
+}
+
+/// Shapes one run of text with the bundled font, at its device size (no hinting, no wrapping).
+fn shape(fs: &mut FontSystem, run: &TextRun) -> Buffer {
+    let mut buffer = Buffer::new(fs, Metrics::new(run.size, run.line));
+    {
+        let mut shaped = buffer.borrow_with(fs);
+        shaped.set_size(None, None);
+        shaped.set_wrap(Wrap::None);
+        shaped.set_text(&run.text, &attrs(run.weight), Shaping::Advanced, None);
+        shaped.shape_until_scroll(false);
+    }
+    buffer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(scale: f32, commands: Vec<Command>) -> DrawList {
+        DrawList { width: 20, height: 20, scale, background: [0, 0, 0, 0], commands }
+    }
+
+    #[test]
+    fn a_border_is_its_outer_rectangle_with_a_hole_of_the_radius_less_the_widest_side() {
+        // Outer 10x10 with radius 2 and 1 px on each side: the hole is 8x8 at (1, 1), its radius 2 - 1 = 1; scale 2.
+        let steps = plan(&list(
+            2.0,
+            vec![Command::Border {
+                rect: [0.0, 0.0, 10.0, 10.0],
+                radius: 2.0,
+                widths: [1.0; 4],
+                color: [255, 0, 0, 255],
+            }],
+        ));
+        assert_eq!(
+            steps,
+            vec![Step::Quads(vec![Quad {
+                rect: [0.0, 0.0, 20.0, 20.0],
+                inner: [2.0, 2.0, 16.0, 16.0],
+                params: [4.0, 2.0, 1.0, 0.0],
+                color: [1.0, 0.0, 0.0, 1.0],
+            }])]
+        );
+    }
+
+    #[test]
+    fn a_border_wider_than_its_box_has_no_hole() {
+        let steps = plan(&list(
+            1.0,
+            vec![Command::Border { rect: [0.0, 0.0, 10.0, 10.0], radius: 0.0, widths: [6.0; 4], color: [0; 4] }],
+        ));
+        let Step::Quads(quads) = &steps[0] else {
+            panic!("one step of quads");
+        };
+        assert_eq!(quads[0].params[2], 0.0, "no hole");
+    }
+
+    #[test]
+    fn text_between_two_rectangles_splits_the_quads_so_the_paint_order_holds() {
+        let rect = Command::Rect { rect: [0.0, 0.0, 5.0, 5.0], radius: 0.0, color: [0, 0, 0, 255] };
+        let text = Command::Text { text: "a".into(), x: 1.0, y: 1.0, size: 10.0, weight: 400, color: [0; 4] };
+        let steps = plan(&list(1.0, vec![rect.clone(), text, rect]));
+        let kinds: Vec<&str> = steps
+            .iter()
+            .map(|step| match step {
+                Step::Quads(quads) if quads.len() == 1 => "quad",
+                Step::Quads(_) => "many quads",
+                Step::Text(runs) if runs.len() == 1 => "text",
+                Step::Text(_) => "many texts",
+            })
+            .collect();
+        assert_eq!(kinds, ["quad", "text", "quad"]);
+    }
+
+    #[test]
+    fn text_is_planned_in_device_pixels_with_the_line_height_of_its_size() {
+        let text = Command::Text { text: "a".into(), x: 1.0, y: 2.0, size: 10.0, weight: 700, color: [1, 2, 3, 4] };
+        let steps = plan(&list(2.0, vec![text]));
+        assert_eq!(
+            steps,
+            vec![Step::Text(vec![TextRun {
+                text: "a".into(),
+                left: 2.0,
+                top: 4.0,
+                size: 20.0,
+                line: 25.0,
+                weight: 700,
+                color: [1, 2, 3, 4],
+            }])]
+        );
+    }
+
+    /// The first row with a pixel that is not the background (`None` for an empty frame).
+    fn first_ink_row(frame: &Frame, background: [u8; 4]) -> Option<u32> {
+        (0..frame.height).find(|&y| {
+            let row = &frame.pixels[(y * frame.width * 4) as usize..((y + 1) * frame.width * 4) as usize];
+            row.as_chunks::<4>().0.iter().any(|px| *px != background)
+        })
+    }
+
+    /// The sizes of the text-row test, and the first row with ink that the text starts on at each size (lavapipe, M4-12).
+    /// Glyphon rounds the line position: a change here is a change of the text layout.
+    const TEXT_ROWS: [(f32, Option<u32>); 6] =
+        [(9.0, Some(5)), (12.0, Some(5)), (14.0, Some(6)), (18.0, Some(7)), (24.0, Some(8)), (30.0, Some(10))];
+
+    /// Text on the GPU starts on its fixed row for each size (see `TEXT_ROWS`).
+    #[test]
+    fn text_on_the_gpu_starts_on_its_row() {
+        crate::use_lavapipe();
+        let background = [15, 23, 42, 255];
+        let mut fs = crate::font_system();
+        let rows: Vec<(f32, Option<u32>)> = TEXT_ROWS
+            .iter()
+            .map(|&(size, _)| {
+                let mut painter = crate::paint::Painter::new(&mut fs, 160, 60, 1.0, background).expect("a surface");
+                painter.text("Kachel 12:34", 4.0, 4.0, size, 400, [255, 255, 255, 255]);
+                let list = painter.finish();
+                let gpu = Gpu::new().expect("lavapipe renders").render(&list, &mut fs).expect("a frame renders");
+                (size, first_ink_row(&gpu, background))
+            })
+            .collect();
+        assert_eq!(rows, TEXT_ROWS.to_vec(), "the first ink row of the text at each size");
+    }
+
+    /// A list drawn into a `Bgra8Unorm` texture (the format of a Wayland surface) reads back as the pixels of `render`,
+    /// with red and blue swapped (ADR 0063): the surface shows what the offscreen path shows.
+    #[test]
+    fn a_bgra_target_shows_the_pixels_of_render() {
+        crate::use_lavapipe();
+        let mut fs = crate::font_system();
+        let mut painter = crate::paint::Painter::new(&mut fs, 40, 20, 1.0, [15, 23, 42, 255]).expect("a surface");
+        painter.rect(2.0, 2.0, 20.0, 10.0, 3.0, [200, 30, 60, 255]);
+        painter.text("Kachel", 4.0, 4.0, 12.0, 400, [255, 255, 255, 255]);
+        let list = painter.finish();
+        let mut gpu = Gpu::new().expect("lavapipe renders");
+        let offscreen = gpu.render(&list, &mut fs).expect("a frame renders");
+
+        let (w, h) = (list.width, list.height);
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("bgra target"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        gpu.render_into(&list, &mut fs, &view, wgpu::TextureFormat::Bgra8Unorm).expect("a frame renders");
+
+        let row = (w * 4).div_ceil(256) * 256;
+        let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bgra readback"),
+            size: u64::from(row) * u64::from(h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        gpu.queue.submit(Some(encoder.finish()));
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |result| result.expect("the readback maps"));
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("the device polls");
+        let data = slice.get_mapped_range().expect("the readback is mapped");
+        let mut bgra = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h as usize {
+            let start = y * row as usize;
+            bgra.extend_from_slice(&data[start..start + (w * 4) as usize]);
+        }
+        drop(data);
+        readback.unmap();
+        bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|px| px.swap(0, 2));
+        assert_eq!(bgra, offscreen.pixels, "the surface shows the pixels of the offscreen render");
+    }
+}

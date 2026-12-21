@@ -1,6 +1,6 @@
 # 0035: The Cranelift JIT (M3)
 
-Date: 2026-12-19 · Status: accepted (decided by the user; details marked "Claude" are proposed for review)
+Date: 2026-12-19 · Status: accepted (decided by the user; details marked "Claude" proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0003 makes a Cranelift JIT the production backend once the semantics and the first bar are stable. M2 is done, so

@@ -1,8 +1,10 @@
-//! Painting for the shell (SPEC 10.5, ADR 0022): a premultiplied RGBA pixmap that elements paint into, with text drawn in
-//! the bundled font. Positions and sizes are logical pixels; the painter multiplies them by its scale when it draws.
+//! Painting for the shell (SPEC 10.5, ADR 0022): a `Painter` records the commands that elements paint, in logical pixels,
+//! into a `DrawList`; the GPU draws the list (`gpu::Gpu::render`) into premultiplied RGBA8 pixels. Text is drawn in the
+//! bundled font. Positions and sizes are logical pixels; the list's scale multiplies them when a backend draws.
 
-use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Wrap};
-use tiny_skia::{Color as SkColor, FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
+use std::collections::HashMap;
+
+use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap};
 
 use crate::FONT_FAMILY;
 
@@ -14,111 +16,190 @@ pub fn line_height(size: f32) -> f32 {
     size * 1.25
 }
 
-/// The width and height of one line of `text` at `size`, in logical pixels. Text is never wrapped.
-pub fn text_size(fs: &mut FontSystem, text: &str, size: f32) -> (f32, f32) {
+/// The face of a font weight (ADR 0033): the bold face from 600 (`s.font_semibold`), the regular face below it. The
+/// database holds exactly these two faces (`font_system`).
+pub fn face_weight(weight: i64) -> Weight {
+    if weight >= 600 {
+        Weight::BOLD
+    } else {
+        Weight::NORMAL
+    }
+}
+
+/// The attributes of one line of text in the bundled font, at a font weight.
+pub(crate) fn attrs(weight: i64) -> Attrs<'static> {
+    Attrs::new()
+        .family(Family::Name(FONT_FAMILY))
+        .weight(face_weight(weight))
+        .cache_key_flags(CacheKeyFlags::DISABLE_HINTING)
+}
+
+/// The width and height of one line of `text` at `size` and a font weight, in logical pixels. Text is never wrapped.
+pub fn text_size(fs: &mut FontSystem, text: &str, size: f32, weight: i64) -> (f32, f32) {
     let size = size.max(MIN_TEXT_SIZE);
     let mut buffer = Buffer::new(fs, Metrics::new(size, line_height(size)));
     let mut buffer = buffer.borrow_with(fs);
     buffer.set_size(None, None);
     buffer.set_wrap(Wrap::None);
-    let attrs = Attrs::new()
-        .family(Family::Name(FONT_FAMILY))
-        .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
-    buffer.set_text(text, &attrs, Shaping::Advanced, None);
+    buffer.set_text(text, &attrs(weight), Shaping::Advanced, None);
     buffer.shape_until_scroll(false);
     let width = buffer.layout_runs().map(|run| run.line_w).fold(0.0_f32, f32::max);
     (width, line_height(size))
 }
 
-/// Paints one surface: `width` x `height` logical pixels at `scale`, filled with the background first.
+/// The most entries a `Measure` keeps; when it is full, the cache is cleared (ADR 0064).
+pub const MEASURE_LIMIT: usize = 4096;
+
+/// The text measurement cache of a surface session (ADR 0064): the size of one line of text, by text, font size (its bits)
+/// and weight. A layout asks for the sizes of its texts through it, so a frame that lays out the same texts again measures
+/// nothing. It is owned by one shell generation: a hot reload starts an empty one.
+#[derive(Debug, Default)]
+pub struct Measure {
+    sizes: HashMap<(String, u32, i64), (f32, f32)>,
+    hits: u64,
+    misses: u64,
+}
+
+impl Measure {
+    /// `text_size` of the text, from the cache when it has the same text, size and weight, else measured and kept.
+    pub fn text_size(&mut self, fs: &mut FontSystem, text: &str, size: f32, weight: i64) -> (f32, f32) {
+        let key = (text.to_owned(), size.to_bits(), weight);
+        if let Some(&measured) = self.sizes.get(&key) {
+            self.hits += 1;
+            return measured;
+        }
+        self.misses += 1;
+        let measured = text_size(fs, text, size, weight);
+        if self.sizes.len() >= MEASURE_LIMIT {
+            self.sizes.clear();
+        }
+        self.sizes.insert(key, measured);
+        measured
+    }
+
+    /// The number of measurements answered from the cache.
+    pub fn hits(&self) -> u64 {
+        self.hits
+    }
+
+    /// The number of measurements that ran the shaper.
+    pub fn misses(&self) -> u64 {
+        self.misses
+    }
+}
+
+/// One recorded drawing command, in logical pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    /// A filled rectangle `[x, y, w, h]` with corners of `radius`.
+    Rect { rect: [f32; 4], radius: f32, color: [u8; 4] },
+    /// The border of the rectangle `[x, y, w, h]`: widths `[top, right, bottom, left]`, corners of `radius`.
+    Border { rect: [f32; 4], radius: f32, widths: [f32; 4], color: [u8; 4] },
+    /// One line of text with its top left corner at (`x`, `y`), in `size` and a font `weight`.
+    Text { text: String, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4] },
+}
+
+/// What a surface paints: its size in device pixels, its scale, its background (straight RGBA) and the commands in paint
+/// order. The GPU (`gpu::Gpu::render`) draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawList {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+    pub background: [u8; 4],
+    pub commands: Vec<Command>,
+}
+
+/// Records the commands of one surface: `width` x `height` logical pixels at `scale`, on the `background`.
 pub struct Painter<'a> {
     fs: &'a mut FontSystem,
-    cache: SwashCache,
-    pixmap: Pixmap,
-    scale: f32,
+    list: DrawList,
 }
 
 impl<'a> Painter<'a> {
-    /// A pixmap of `width * scale` by `height * scale` pixels, filled with `background` (straight RGBA).
+    /// A list of `width * scale` by `height * scale` pixels, with `background` (straight RGBA).
     /// Returns `None` if the size is empty or too large for a pixmap.
     pub fn new(fs: &'a mut FontSystem, width: u32, height: u32, scale: f32, background: [u8; 4]) -> Option<Self> {
         let w = (width as f32 * scale).round() as u32;
         let h = (height as f32 * scale).round() as u32;
-        let mut pixmap = Pixmap::new(w, h)?;
-        let [r, g, b, a] = background;
-        pixmap.fill(SkColor::from_rgba8(r, g, b, a));
-        Some(Painter {
-            fs,
-            cache: SwashCache::new(),
-            pixmap,
-            scale,
-        })
+        if w == 0 || h == 0 || w > i32::MAX as u32 || h > i32::MAX as u32 {
+            return None;
+        }
+        let len = (w as usize).checked_mul(4)?.checked_mul(h as usize)?;
+        if len > isize::MAX as usize {
+            return None;
+        }
+        let list = DrawList { width: w, height: h, scale, background, commands: Vec::new() };
+        Some(Painter { fs, list })
     }
 
-
-    /// Draws one line of `text` with its top left corner at (`x`, `y`), in logical pixels, in `color` (straight RGBA).
-    pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, color: [u8; 4]) {
+    /// Records one line of `text` with its top left corner at (`x`, `y`), in logical pixels, at `size` and a font `weight`,
+    /// in `color` (straight RGBA).
+    pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4]) {
         let size = size.max(MIN_TEXT_SIZE);
-        let scale = self.scale;
-        let Painter {
-            fs, cache, pixmap, ..
-        } = self;
-        let mut buffer = Buffer::new(fs, Metrics::new(size * scale, line_height(size) * scale));
-        let mut buffer = buffer.borrow_with(fs);
-        buffer.set_size(None, None);
-        buffer.set_wrap(Wrap::None);
-        let attrs = Attrs::new()
-            .family(Family::Name(FONT_FAMILY))
-            .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
-        buffer.set_text(text, &attrs, Shaping::Advanced, None);
-        buffer.shape_until_scroll(false);
-        let [r, g, b, a] = color;
-        let (ox, oy) = (x * scale, y * scale);
-        buffer.draw(cache, Color::rgba(r, g, b, a), |gx, gy, w, h, c| {
-            let mut paint = Paint::default();
-            paint.set_color_rgba8(c.r(), c.g(), c.b(), c.a());
-            if let Some(rect) = Rect::from_xywh(ox + gx as f32, oy + gy as f32, w as f32, h as f32) {
-                pixmap.fill_rect(rect, &paint, Transform::identity(), None);
-            }
-        });
+        self.list.commands.push(Command::Text { text: text.to_string(), x, y, size, weight, color });
     }
 
-    /// The width and height of one line of `text` at `size`, in logical pixels (as `text_size`).
-    pub fn measure(&mut self, text: &str, size: f32) -> (f32, f32) {
-        text_size(self.fs, text, size)
+    /// The width and height of one line of `text` at `size` and a font weight, in logical pixels (as `text_size`).
+    pub fn measure(&mut self, text: &str, size: f32, weight: i64) -> (f32, f32) {
+        text_size(self.fs, text, size, weight)
     }
 
-    /// Fills the rectangle at (`x`, `y`) of `w` by `h` logical pixels with `color` (straight RGBA). Its corners are
+    /// Records a rectangle at (`x`, `y`) of `w` by `h` logical pixels, filled with `color` (straight RGBA). Its corners are
     /// rounded with `radius`, at most half the smaller side.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: [u8; 4]) {
-        let scale = self.scale;
-        let r = radius.clamp(0.0, (w.min(h) / 2.0).max(0.0)) * scale;
-        let (l, t) = (x * scale, y * scale);
-        let (rt, b) = ((x + w) * scale, (y + h) * scale);
-        let mut path = PathBuilder::new();
-        path.move_to(l + r, t);
-        path.line_to(rt - r, t);
-        path.quad_to(rt, t, rt, t + r);
-        path.line_to(rt, b - r);
-        path.quad_to(rt, b, rt - r, b);
-        path.line_to(l + r, b);
-        path.quad_to(l, b, l, b - r);
-        path.line_to(l, t + r);
-        path.quad_to(l, t, l + r, t);
-        path.close();
-        let Some(path) = path.finish() else {
-            return;
-        };
-        let [r, g, b, a] = color;
-        let mut paint = Paint::default();
-        paint.set_color_rgba8(r, g, b, a);
-        paint.anti_alias = true;
-        self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        self.list.commands.push(Command::Rect { rect: [x, y, w, h], radius, color });
     }
 
-    /// The painted pixmap (premultiplied RGBA8).
-    pub fn into_pixmap(self) -> Pixmap {
-        self.pixmap
+    /// Records the border of the rectangle `[x, y, w, h]` in logical pixels, with the widths `[top, right, bottom, left]`
+    /// and corners of `radius`, in `color` (straight RGBA). The border is the outer rounded rectangle without the inner
+    /// one: the inner corners have the radius less the widest side, at least 0 (ADR 0033).
+    pub fn border(&mut self, rect: [f32; 4], radius: f32, widths: [f32; 4], color: [u8; 4]) {
+        self.list.commands.push(Command::Border { rect, radius, widths, color });
+    }
+
+    /// The recorded list of commands.
+    pub fn finish(self) -> DrawList {
+        self.list
+    }
+}
+
+#[cfg(test)]
+mod measure_tests {
+    use super::*;
+    use crate::font_system;
+
+    #[test]
+    fn a_second_measurement_of_the_same_text_size_and_weight_is_a_hit() {
+        let mut fs = font_system();
+        let mut measure = Measure::default();
+        let first = measure.text_size(&mut fs, "presses 0", 14.0, 400);
+        assert_eq!((measure.hits(), measure.misses()), (0, 1));
+        let second = measure.text_size(&mut fs, "presses 0", 14.0, 400);
+        assert_eq!((measure.hits(), measure.misses()), (1, 1));
+        assert_eq!(first, second);
+        assert_eq!(first, text_size(&mut fs, "presses 0", 14.0, 400), "the cache answers what the shaper measures");
+    }
+
+    #[test]
+    fn a_different_weight_or_size_or_text_is_a_miss() {
+        let mut fs = font_system();
+        let mut measure = Measure::default();
+        measure.text_size(&mut fs, "bar", 14.0, 400);
+        measure.text_size(&mut fs, "bar", 14.0, 700);
+        measure.text_size(&mut fs, "bar", 15.0, 400);
+        measure.text_size(&mut fs, "baz", 14.0, 400);
+        assert_eq!((measure.hits(), measure.misses()), (0, 4));
+    }
+
+    #[test]
+    fn a_full_cache_is_cleared_and_stays_bounded() {
+        let mut fs = font_system();
+        let mut measure = Measure::default();
+        for i in 0..=MEASURE_LIMIT {
+            measure.text_size(&mut fs, "x", 1.0 + i as f32, 400);
+        }
+        assert!(measure.sizes.len() < MEASURE_LIMIT, "the cache holds at most the limit: {}", measure.sizes.len());
+        assert_eq!(measure.misses(), MEASURE_LIMIT as u64 + 1);
     }
 }

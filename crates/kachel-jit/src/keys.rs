@@ -24,16 +24,15 @@ pub(crate) fn closure_word(key: u64) -> u64 {
 /// order (by function name, then type arguments).
 pub(crate) fn instance_keys(mono: &MonoProgram) -> Vec<u64> {
     let n = mono.instances.len();
-    let edges: Vec<Vec<usize>> = mono
-        .instances
-        .iter()
-        .map(|instance| referenced_instances(&instance.func.body))
-        .collect();
+    let edges: Vec<Vec<usize>> =
+        mono.instances.iter().map(|instance| referenced_instances(&instance.func.body)).collect();
     let mut keys = vec![0u64; n];
     // Tarjan emits a component after every component it reaches, so the callees' keys are known when a component is hashed.
     for component in strongly_connected_components(&edges) {
         let mut order = component.clone();
-        order.sort_by_cached_key(|&m| (mono.instances[m].func.name.clone(), format!("{:?}", mono.instances[m].type_args)));
+        order.sort_by_cached_key(|&m| {
+            (mono.instances[m].func.name.clone(), format!("{:?}", mono.instances[m].type_args))
+        });
         let mut rank = vec![usize::MAX; n];
         for (position, &m) in order.iter().enumerate() {
             rank[m] = position;

@@ -6,18 +6,22 @@
 use std::rc::Rc;
 
 use kachel_ir::{text_of, to_json_value, Component, ElementKind, Owned, Panic, Program, Runtime, Ty};
-use kachel_render::{font_system, text_size, FontSystem, Painter};
+use kachel_render::{font_system, FontSystem, Measure, Painter};
 use serde_json::{json, Map, Value as Json};
+use style::Computed;
 use taffy::prelude::*;
 
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
-pub use shell::{BackendEvent, Headless, NoDisplay, Shell, SurfaceBackend, SurfaceDesc, SurfaceId, SurfaceView};
-pub use reload::{Carry, CarriedState, CarriedSurface, Check, QUIET_MS};
+pub use reload::{CarriedState, CarriedSurface, Carry, Check, QUIET_MS};
+pub use shell::{
+    BackendEvent, Headless, NoDisplay, PointerAction, Shell, SurfaceBackend, SurfaceDesc, SurfaceId, SurfaceView,
+};
 pub use tree::{StateError, Tree};
 
 mod inspect;
 mod reload;
 mod shell;
+mod style;
 mod tree;
 
 /// A component instance: its id (unique within one tree, the root is 0), its name, its path (`Counter/Row[1]`, SPEC 10.2),
@@ -31,7 +35,7 @@ pub struct Scope {
     pub derived: Vec<(Rc<str>, Owned)>,
 }
 
-/// How the children of a flex container line up across its cross axis (`align`, SPEC 10.1).
+/// How the children of a flex container line up across its cross axis (`items`, the `style` utilities `items_*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
     Start,
@@ -39,37 +43,24 @@ pub enum Align {
     End,
 }
 
-/// What a node of the instance tree is. The colors are RGBA and the lengths are logical pixels.
+/// What a node of the instance tree is. The look of an element is its `style` (ADR 0033), not a field here.
 #[derive(Debug, Clone)]
 pub enum Kind {
     /// `Text`: one line of text.
-    Text { text: String, color: [u8; 4], size: f32 },
-    /// `Row`: children in a row, with `spacing` between them and `padding` on every side.
-    Row { spacing: f32, padding: f32, align: Align },
-    /// `Column`: children in a column, with `spacing` between them and `padding` on every side.
-    Column { spacing: f32, padding: f32, align: Align },
-    /// `Box`: children in a column with no spacing, on a background with rounded corners.
-    Box { padding: f32, background: [u8; 4], radius: f32, align: Align },
-    /// `Button`: a label on a background, `active_background` when `active`. It has no children.
-    Button {
-        text: String,
-        active: bool,
-        color: [u8; 4],
-        background: [u8; 4],
-        active_background: [u8; 4],
-        padding: f32,
-        radius: f32,
-        size: f32,
-    },
+    Text { text: String },
+    /// `Row`: children in a row.
+    Row,
+    /// `Column`: children in a column.
+    Column,
+    /// `Box`: children in a column.
+    Box,
+    /// `Button`: a label. It has no look of its own: `active` is semantic, and a style that depends on it is a reactive
+    /// `style` list. It has no children.
+    Button { text: String, active: bool },
     /// A component instance. Its only child is the element the component returned.
     Component { scope: Scope },
     /// A component that panicked while it was built: its subtree is replaced by this node (ADR 0009 point 5, ADR 0023).
-    Error {
-        component: String,
-        code: &'static str,
-        message: String,
-        at: String,
-    },
+    Error { component: String, code: &'static str, message: String, at: String },
 }
 
 /// A rectangle in logical pixels, relative to the surface.
@@ -91,6 +82,12 @@ pub struct Node {
     pub deps: Vec<(Rc<str>, Vec<String>)>,
     pub children: Vec<Node>,
     pub bounds: Bounds,
+    /// The pointer is over the node or a node below it (SPEC 11.4), set by the surface before `layout`.
+    pub(crate) hovered: bool,
+    /// The node is pressed by the pointer (SPEC 11.4), set by the surface before `layout`.
+    pub(crate) pressed: bool,
+    /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an error).
+    pub(crate) folded: Option<style::Folded>,
 }
 
 /// The text and size of an error node (ADR 0023): the component and the code, in white on a red background.
@@ -98,42 +95,26 @@ const ERROR_TEXT_SIZE: f32 = 12.0;
 const ERROR_BACKGROUND: [u8; 4] = [0xbf, 0x61, 0x6a, 0xff];
 const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
+/// The labels of the props that `builtin_kind` reads per element. The test checks each one against the element props
+/// table (`kachel_sema::elements`), so a label read here that the table lacks fails the suite. Test-only: `builtin_kind`
+/// spells the labels out, because its `Kind` fields are typed.
+#[cfg(test)]
+const TEXT_LABELS: &[&str] = &["text"];
+#[cfg(test)]
+const BUTTON_LABELS: &[&str] = &["text", "active"];
+
 /// The kind of a built-in element with its props (SPEC 10.1). Sema gives every prop a value: the defaults are in the
 /// lowered element. A component is not built-in.
 fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
     match kind {
-        ElementKind::Text => Kind::Text {
-            text: text_prop(props, "text"),
-            color: color_prop(props, "color"),
-            size: length_prop(props, "size"),
-        },
-        ElementKind::Row => Kind::Row {
-            spacing: length_prop(props, "spacing"),
-            padding: length_prop(props, "padding"),
-            align: align_prop(props, "align"),
-        },
-        ElementKind::Column => Kind::Column {
-            spacing: length_prop(props, "spacing"),
-            padding: length_prop(props, "padding"),
-            align: align_prop(props, "align"),
-        },
-        ElementKind::Box => Kind::Box {
-            padding: length_prop(props, "padding"),
-            background: color_prop(props, "background"),
-            radius: length_prop(props, "radius"),
-            align: align_prop(props, "align"),
-        },
-        ElementKind::Button => Kind::Button {
-            text: text_prop(props, "text"),
-            active: bool_prop(props, "active"),
-            color: color_prop(props, "color"),
-            background: color_prop(props, "background"),
-            active_background: color_prop(props, "active_background"),
-            padding: length_prop(props, "padding"),
-            radius: length_prop(props, "radius"),
-            size: length_prop(props, "size"),
-        },
-        ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => unreachable!("a component is built by its instance"),
+        ElementKind::Text => Kind::Text { text: text_prop(props, "text") },
+        ElementKind::Row => Kind::Row,
+        ElementKind::Column => Kind::Column,
+        ElementKind::Box => Kind::Box,
+        ElementKind::Button => Kind::Button { text: text_prop(props, "text"), active: bool_prop(props, "active") },
+        ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => {
+            unreachable!("a component is built by its instance")
+        }
     }
 }
 
@@ -142,22 +123,10 @@ fn prop<'v>(props: &'v [(Rc<str>, Owned)], label: &str) -> Option<&'v Owned> {
 }
 
 /// A `Length` prop in logical pixels, if the element has it.
-fn opt_length(props: &[(Rc<str>, Owned)], label: &str) -> Option<f32> {
+pub(crate) fn opt_length(props: &[(Rc<str>, Owned)], label: &str) -> Option<f32> {
     match prop(props, label).map(|value| (value.info().ty(), value.words()[0])) {
         Some((Ty::Length, bits)) => Some(f64::from_bits(bits) as f32),
         _ => None,
-    }
-}
-
-/// A `Length` prop in logical pixels (0 if the element does not have it).
-fn length_prop(props: &[(Rc<str>, Owned)], label: &str) -> f32 {
-    opt_length(props, label).unwrap_or(0.0)
-}
-
-fn color_prop(props: &[(Rc<str>, Owned)], label: &str) -> [u8; 4] {
-    match prop(props, label) {
-        Some(value) if matches!(value.info().ty(), Ty::Color) => (value.words()[0] as u32).to_le_bytes(),
-        _ => [0, 0, 0, 0],
     }
 }
 
@@ -169,30 +138,54 @@ fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
     matches!(prop(props, label), Some(value) if matches!(value.info().ty(), Ty::Bool) && value.words()[0] != 0)
 }
 
-/// An `Align` prop: the variant of the prelude enum by its tag (Start, Center, End in declaration order).
-fn align_prop(props: &[(Rc<str>, Owned)], label: &str) -> Align {
-    match prop(props, label).map(Owned::tag) {
-        Some(0) => Align::Start,
-        Some(2) => Align::End,
-        _ => Align::Center,
+/// The props of a component instance: one value per prop, sorted by label, as the props record of the component is. A
+/// prop left out takes its default, which is a call of the default function in the instance (ADR 0023).
+/// Whether `layout` ran taffy (`Full`) or copied the bounds of the previous layout (`Reused`, ADR 0064).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutPass {
+    Full,
+    Reused,
+}
+
+impl LayoutPass {
+    /// The name of the pass in the scene and the inspector: `full` or `reused`.
+    pub fn name(self) -> &'static str {
+        match self {
+            LayoutPass::Full => "full",
+            LayoutPass::Reused => "reused",
+        }
     }
 }
 
-/// The props of a component instance: one value per prop, sorted by label, as the props record of the component is. A
-/// prop left out takes its default, which is a call of the default function in the instance (ADR 0023).
 /// Lays `root` out on a surface of `width` x `height` logical pixels (taffy's flexbox, ADR 0018). The root fills the
 /// surface in each dimension where it does not set its own size. A `Text` is measured first and has that size as its
 /// leaf size, unless it sets one.
-pub fn layout(root: &mut Node, width: f32, height: f32, fs: &mut FontSystem) {
+///
+/// `previous` is the laid-out tree of the last frame of the same surface, at the same size and scale (the caller checks
+/// that, as the surface size is not in the tree). If it has the same shape as `root` and every node has the same layout
+/// values (`Computed::layout_eq`, ADR 0064), its bounds are copied and taffy does not run (`Reused`). Otherwise taffy lays
+/// the tree out (`Full`).
+pub fn layout(
+    root: &mut Node,
+    width: f32,
+    height: f32,
+    fs: &mut FontSystem,
+    measure: &mut Measure,
+    previous: Option<&Node>,
+) -> LayoutPass {
+    resolve(root, style::Inherit::default());
+    if let Some(previous) = previous {
+        if same_layout(root, previous) {
+            copy_bounds(root, previous);
+            return LayoutPass::Reused;
+        }
+    }
     let mut tree: TaffyTree<()> = TaffyTree::new();
-    let top = add(root, &mut tree, fs, (width, height), true);
+    let top = add(root, &mut tree, fs, measure, (width, height), true);
     let surface = tree
         .new_with_children(
             Style {
-                size: Size {
-                    width: length(width),
-                    height: length(height),
-                },
+                size: Size { width: length(width), height: length(height) },
                 align_items: AlignItems::START,
                 ..Default::default()
             },
@@ -201,115 +194,219 @@ pub fn layout(root: &mut Node, width: f32, height: f32, fs: &mut FontSystem) {
         .expect("taffy root");
     tree.compute_layout(
         surface,
-        Size {
-            width: AvailableSpace::Definite(width),
-            height: AvailableSpace::Definite(height),
-        },
+        Size { width: AvailableSpace::Definite(width), height: AvailableSpace::Definite(height) },
     )
     .expect("taffy layout");
     place(root, &tree, top, (0.0, 0.0));
+    LayoutPass::Full
 }
 
-/// The size of a node: the prop `name` if the element sets it, else the root's surface size (`fill`) for a root, else
+/// Whether `node` lays out as `old` does (ADR 0064): the same kind per node, the same text of a `Text` and a `Button`, the
+/// same error of an error node, the same number of children, the same layout values of every built-in node, recursively.
+/// A component has no style of its own: it compares by kind and children.
+fn same_layout(node: &Node, old: &Node) -> bool {
+    let same_kind = match (&node.kind, &old.kind) {
+        (Kind::Text { text: a }, Kind::Text { text: b }) => a == b,
+        (Kind::Button { text: a, .. }, Kind::Button { text: b, .. }) => a == b,
+        (Kind::Component { .. }, Kind::Component { .. }) => true,
+        (Kind::Error { component: a, code: x, .. }, Kind::Error { component: b, code: y, .. }) => a == b && x == y,
+        (Kind::Row, Kind::Row) | (Kind::Column, Kind::Column) | (Kind::Box, Kind::Box) => true,
+        _ => false,
+    };
+    let same_style = match (&node.folded, &old.folded) {
+        (Some(a), Some(b)) => a.computed.layout_eq(&b.computed),
+        (None, None) => true,
+        _ => false,
+    };
+    same_kind
+        && same_style
+        && node.children.len() == old.children.len()
+        && node.children.iter().zip(&old.children).all(|(n, o)| same_layout(n, o))
+}
+
+/// Sets the bounds of every node of `node` to the bounds of the same node of `old`, which has the same shape (`same_layout`).
+fn copy_bounds(node: &mut Node, old: &Node) {
+    node.bounds = old.bounds;
+    for (child, old_child) in node.children.iter_mut().zip(&old.children) {
+        copy_bounds(child, old_child);
+    }
+}
+
+/// The size of a node: its computed size if the element sets it, else the root's surface size (`fill`) for a root, else
 /// the size of its content (`content`), else automatic.
-fn dimension(props: &[(Rc<str>, Owned)], name: &str, fill: Option<f32>, content: Option<f32>) -> Dimension {
-    match opt_length(props, name).or(fill).or(content) {
+fn dimension(size: Option<f32>, fill: Option<f32>, content: Option<f32>) -> Dimension {
+    match size.or(fill).or(content) {
         Some(x) => length(x),
         None => auto(),
     }
 }
 
-/// The style of a leaf: its size is its content (`content`), or the surface for a root.
-fn leaf_style(node: &Node, root: bool, surface: (f32, f32), content: (f32, f32)) -> Style {
+/// The computed values of a built-in node (ADR 0033): none for a component or an error node.
+fn computed(node: &Node) -> Computed {
+    node.folded.as_ref().map_or(style::NONE, |folded| folded.computed)
+}
+
+/// Folds the style of every node top-down (ADR 0033, point 8): a built-in element takes the values its parent passes on,
+/// and a component passes the values of its parent on to its element.
+fn resolve(node: &mut Node, parent: style::Inherit) {
+    if matches!(node.kind, Kind::Component { .. } | Kind::Error { .. }) {
+        node.folded = None;
+        for child in &mut node.children {
+            resolve(child, parent);
+        }
+        return;
+    }
+    let folded = style::of(node, parent).expect("a built-in element has a style");
+    let inherit = folded.inherit;
+    node.folded = Some(folded);
+    for child in &mut node.children {
+        resolve(child, inherit);
+    }
+}
+
+/// The taffy border of the computed border widths `[top, right, bottom, left]`.
+fn border_rect(b: [f32; 4]) -> taffy::Rect<LengthPercentage> {
+    taffy::Rect { top: length(b[0]), right: length(b[1]), bottom: length(b[2]), left: length(b[3]) }
+}
+
+/// The taffy margin of the computed margin, as `[top, right, bottom, left]`.
+fn margin_rect(m: [f32; 4]) -> taffy::Rect<LengthPercentageAuto> {
+    taffy::Rect { top: length(m[0]), right: length(m[1]), bottom: length(m[2]), left: length(m[3]) }
+}
+
+/// The size of a content box with the computed padding and border around it.
+fn padded(content: (f32, f32), c: &Computed) -> (f32, f32) {
+    (
+        content.0 + c.padding[1] + c.padding[3] + c.border[1] + c.border[3],
+        content.1 + c.padding[0] + c.padding[2] + c.border[0] + c.border[2],
+    )
+}
+
+/// The minimum and maximum sizes of the computed values, as taffy's `min_size` and `max_size` (automatic where unset).
+fn bounds(c: &Computed) -> (Size<LengthPercentageAuto>, Size<LengthPercentageAuto>) {
+    let bound = |x: Option<f32>| match x {
+        Some(x) => length(x),
+        None => auto(),
+    };
+    (
+        Size { width: bound(c.min_width), height: bound(c.min_height) },
+        Size { width: bound(c.max_width), height: bound(c.max_height) },
+    )
+}
+
+/// The style of a leaf: its size is its content (`content`), or the surface for a root; `c` is its computed values.
+fn leaf_style(c: &Computed, root: bool, surface: (f32, f32), content: (f32, f32)) -> Style {
+    let (min_size, max_size) = bounds(c);
     Style {
         size: Size {
-            width: dimension(&node.props, "width", root.then_some(surface.0), Some(content.0)),
-            height: dimension(&node.props, "height", root.then_some(surface.1), Some(content.1)),
+            width: dimension(c.width, root.then_some(surface.0), Some(content.0)),
+            height: dimension(c.height, root.then_some(surface.1), Some(content.1)),
         },
+        min_size,
+        max_size,
+        margin: margin_rect(c.margin),
+        border: border_rect(c.border),
+        flex_grow: c.grow,
+        flex_shrink: c.shrink,
         ..Default::default()
     }
 }
 
 /// The taffy node of `node`: a component has the node of its element, so it has none of its own. `root` is true for the
 /// top node of the tree, which takes the surface size where it sets none.
-fn add(node: &Node, tree: &mut TaffyTree<()>, fs: &mut FontSystem, surface: (f32, f32), root: bool) -> NodeId {
+fn add(
+    node: &Node,
+    tree: &mut TaffyTree<()>,
+    fs: &mut FontSystem,
+    measure: &mut Measure,
+    surface: (f32, f32),
+    root: bool,
+) -> NodeId {
     match &node.kind {
-        Kind::Component { .. } => add(&node.children[0], tree, fs, surface, root),
-        Kind::Text { text, size, .. } => {
-            let content = text_size(fs, text, *size);
-            tree.new_leaf(leaf_style(node, root, surface, content)).expect("taffy leaf")
+        Kind::Component { .. } => add(&node.children[0], tree, fs, measure, surface, root),
+        Kind::Text { text, .. } => {
+            let c = computed(node);
+            let content = padded(measure.text_size(fs, text, c.text_size, c.font_weight), &c);
+            tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
         }
-        Kind::Button { text, size, padding, .. } => {
-            let (w, h) = text_size(fs, text, *size);
-            let content = (w + 2.0 * padding, h + 2.0 * padding);
-            tree.new_leaf(leaf_style(node, root, surface, content)).expect("taffy leaf")
+        Kind::Button { text, .. } => {
+            let c = computed(node);
+            let content = padded(measure.text_size(fs, text, c.text_size, c.font_weight), &c);
+            tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
         }
         Kind::Error { component, code, .. } => {
-            let content = text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE);
-            tree.new_leaf(leaf_style(node, root, surface, content)).expect("taffy leaf")
+            let content = measure.text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE, 400);
+            tree.new_leaf(leaf_style(&style::NONE, root, surface, content)).expect("taffy leaf")
         }
-        Kind::Row { spacing, padding, align } => {
-            let style = container(node, FlexDirection::Row, *spacing, *padding, *align, root, surface);
-            add_children(node, style, tree, fs, surface)
+        Kind::Row => {
+            let style = container(&computed(node), FlexDirection::Row, root, surface);
+            add_children(node, style, tree, fs, measure, surface)
         }
-        Kind::Column { spacing, padding, align } => {
-            let style = container(node, FlexDirection::Column, *spacing, *padding, *align, root, surface);
-            add_children(node, style, tree, fs, surface)
+        Kind::Column => {
+            let style = container(&computed(node), FlexDirection::Column, root, surface);
+            add_children(node, style, tree, fs, measure, surface)
         }
-        Kind::Box { padding, align, .. } => {
-            let style = container(node, FlexDirection::Column, 0.0, *padding, *align, root, surface);
-            add_children(node, style, tree, fs, surface)
+        Kind::Box => {
+            let style = container(&computed(node), FlexDirection::Column, root, surface);
+            add_children(node, style, tree, fs, measure, surface)
         }
     }
 }
 
 /// The taffy node of a flex container with the children of `node`.
-fn add_children(node: &Node, style: Style, tree: &mut TaffyTree<()>, fs: &mut FontSystem, surface: (f32, f32)) -> NodeId {
-    let children: Vec<NodeId> = node.children.iter().map(|c| add(c, tree, fs, surface, false)).collect();
+fn add_children(
+    node: &Node,
+    style: Style,
+    tree: &mut TaffyTree<()>,
+    fs: &mut FontSystem,
+    measure: &mut Measure,
+    surface: (f32, f32),
+) -> NodeId {
+    let children: Vec<NodeId> = node.children.iter().map(|c| add(c, tree, fs, measure, surface, false)).collect();
     tree.new_with_children(style, &children).expect("taffy container")
 }
 
-/// The style of a flex container: its direction, `spacing` along the main axis, `padding` on every side, and `align`
-/// across it.
-fn container(
-    node: &Node,
-    direction: FlexDirection,
-    spacing: f32,
-    padding: f32,
-    align: Align,
-    root: bool,
-    surface: (f32, f32),
-) -> Style {
-    let cross = match align {
+/// The style of a flex container: its direction, the computed `gap` along the main axis, the computed padding and margin,
+/// `justify` along the main axis and `items` across it, its flex factors and its sizes.
+fn container(c: &Computed, direction: FlexDirection, root: bool, surface: (f32, f32)) -> Style {
+    let cross = match c.items {
         Align::Start => AlignItems::START,
         Align::Center => AlignItems::CENTER,
         Align::End => AlignItems::END,
     };
-    let gap = match direction {
-        FlexDirection::Row => Size {
-            width: length(spacing),
-            height: length(0.0),
-        },
-        _ => Size {
-            width: length(0.0),
-            height: length(spacing),
-        },
+    let main = match c.justify {
+        style::Justify::Start => JustifyContent::START,
+        style::Justify::Center => JustifyContent::CENTER,
+        style::Justify::End => JustifyContent::END,
+        style::Justify::Between => JustifyContent::SPACE_BETWEEN,
     };
-    let pad = length(padding);
+    let gap = match direction {
+        FlexDirection::Row => Size { width: length(c.gap), height: length(0.0) },
+        _ => Size { width: length(0.0), height: length(c.gap) },
+    };
+    let pad = c.padding;
+    let (min_size, max_size) = bounds(c);
     Style {
         flex_direction: direction,
         align_items: cross,
+        justify_content: main,
         gap,
         padding: taffy::Rect {
-            left: pad,
-            right: pad,
-            top: pad,
-            bottom: pad,
+            top: length(pad[0]),
+            right: length(pad[1]),
+            bottom: length(pad[2]),
+            left: length(pad[3]),
         },
+        margin: margin_rect(c.margin),
+        border: border_rect(c.border),
         size: Size {
-            width: dimension(&node.props, "width", root.then_some(surface.0), None),
-            height: dimension(&node.props, "height", root.then_some(surface.1), None),
+            width: dimension(c.width, root.then_some(surface.0), None),
+            height: dimension(c.height, root.then_some(surface.1), None),
         },
+        min_size,
+        max_size,
+        flex_grow: c.grow,
+        flex_shrink: c.shrink,
         ..Default::default()
     }
 }
@@ -330,12 +427,7 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32)) 
             node.bounds = node.children[0].bounds;
         }
         _ => {
-            node.bounds = Bounds {
-                x,
-                y,
-                w: layout.size.width,
-                h: layout.size.height,
-            };
+            node.bounds = Bounds { x, y, w: layout.size.width, h: layout.size.height };
             let child_ids = tree.children(id).expect("taffy children");
             for (child, child_id) in node.children.iter_mut().zip(child_ids) {
                 place(child, tree, child_id, (x, y));
@@ -344,48 +436,69 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32)) 
     }
 }
 
-/// Paints the tree in order (SPEC 10.5): a box and a button fill their bounds, a text draws its line at its bounds, a
-/// button centres its label, and an error node shows its line on the red background.
+/// Paints the tree in order (SPEC 10.5): every built-in element fills its computed background (`bg`) and draws its border,
+/// with corners of its radius. A text draws its line at its bounds in its font size and weight, a button centres its label,
+/// and an error node shows its line on the red background. The opacity of an element multiplies the alpha of everything it
+/// paints and of its children (ADR 0033).
 pub fn paint(node: &Node, painter: &mut Painter) {
+    paint_at(node, painter, 1.0);
+}
+
+/// `paint` with the product of the opacities of the ancestors (`opacity`), the node's own included once it is applied.
+fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
+    let c = computed(node);
+    let opacity = opacity * c.opacity;
     let b = node.bounds;
     match &node.kind {
-        Kind::Text { text, color, size } => painter.text(text, b.x, b.y, *size, *color),
-        Kind::Box {
-            background, radius, ..
-        } => {
-            if background[3] > 0 {
-                painter.rect(b.x, b.y, b.w, b.h, *radius, *background);
-            }
+        Kind::Text { text, .. } => {
+            paint_box(node, painter, &c, opacity);
+            painter.text(text, b.x, b.y, c.text_size, c.font_weight, scaled(c.color, opacity));
         }
-        Kind::Button {
-            text,
-            active,
-            color,
-            background,
-            active_background,
-            radius,
-            size,
-            ..
-        } => {
-            let fill = if *active { *active_background } else { *background };
-            painter.rect(b.x, b.y, b.w, b.h, *radius, fill);
-            centred_text(painter, b, text, *size, *color);
+        Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity),
+        Kind::Button { text, .. } => {
+            paint_box(node, painter, &c, opacity);
+            centred_text(painter, b, text, c.text_size, c.font_weight, scaled(c.color, opacity));
         }
         Kind::Error { component, code, .. } => {
-            painter.rect(b.x, b.y, b.w, b.h, 0.0, ERROR_BACKGROUND);
-            centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE, WHITE);
+            painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
+            centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE, 400, scaled(WHITE, opacity));
         }
-        Kind::Row { .. } | Kind::Column { .. } | Kind::Component { .. } => {}
+        Kind::Component { .. } => {}
     }
     for child in &node.children {
-        paint(child, painter);
+        paint_at(child, painter, opacity);
     }
 }
 
-/// Draws `text` centred in the box `b`.
-fn centred_text(painter: &mut Painter, b: Bounds, text: &str, size: f32, color: [u8; 4]) {
-    let (w, h) = painter.measure(text, size);
-    painter.text(text, b.x + (b.w - w) / 2.0, b.y + (b.h - h) / 2.0, size, color);
+/// Fills the bounds of `node` with its computed background, with its corners, and draws its border over it. A transparent
+/// background is not filled.
+fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
+    let b = node.bounds;
+    if c.background[3] > 0 {
+        painter.rect(b.x, b.y, b.w, b.h, c.radius, scaled(c.background, opacity));
+    }
+    draw_border(node, painter, c, opacity);
+}
+
+/// Draws the border of `node` where a width is set: the color is the text color unless `border_color` sets one.
+fn draw_border(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
+    if c.border.iter().any(|width| *width > 0.0) {
+        let b = node.bounds;
+        let color = c.border_color.unwrap_or(c.color);
+        painter.border([b.x, b.y, b.w, b.h], c.radius, c.border, scaled(color, opacity));
+    }
+}
+
+/// A color with its alpha multiplied by `opacity`.
+fn scaled(color: [u8; 4], opacity: f32) -> [u8; 4] {
+    let [r, g, b, a] = color;
+    [r, g, b, (f32::from(a) * opacity).round() as u8]
+}
+
+/// Draws `text` centred in the box `b`, at a font size and weight.
+fn centred_text(painter: &mut Painter, b: Bounds, text: &str, size: f32, weight: i64, color: [u8; 4]) {
+    let (w, h) = painter.measure(text, size, weight);
+    painter.text(text, b.x + (b.w - w) / 2.0, b.y + (b.h - h) / 2.0, size, weight, color);
 }
 
 /// The scene JSON of a laid-out tree (ADR 0022): the surface size and scale, and the nodes with their type, bounds and
@@ -401,39 +514,32 @@ pub fn scene(root: &Node, width: u32, height: u32, scale: f32) -> Json {
 fn node_json(node: &Node) -> Json {
     let (kind, component) = match &node.kind {
         Kind::Text { .. } => ("Text".to_string(), false),
-        Kind::Row { .. } => ("Row".to_string(), false),
-        Kind::Column { .. } => ("Column".to_string(), false),
-        Kind::Box { .. } => ("Box".to_string(), false),
+        Kind::Row => ("Row".to_string(), false),
+        Kind::Column => ("Column".to_string(), false),
+        Kind::Box => ("Box".to_string(), false),
         Kind::Button { .. } => ("Button".to_string(), false),
         Kind::Component { scope } => (scope.component.clone(), true),
         Kind::Error { .. } => ("Error".to_string(), false),
     };
     let mut props = Map::new();
     match &node.kind {
-        Kind::Error {
-            component,
-            code,
-            message,
-            at,
-        } => {
+        Kind::Error { component, code, message, at } => {
             props.insert("component".into(), json!(component));
             props.insert("code".into(), json!(code));
             props.insert("message".into(), json!(message));
             props.insert("at".into(), json!(at));
         }
         _ => {
-            for (label, value) in &node.props {
+            // `style` is shown as the node's `style` and `computed` (ADR 0033), not as a prop.
+            for (label, value) in node.props.iter().filter(|(label, _)| &**label != "style") {
                 props.insert(label.to_string(), scene_value(value));
             }
         }
     }
     let bounds = node.bounds;
     let children: Vec<Json> = node.children.iter().map(node_json).collect();
-    let bindings: Map<String, Json> = node
-        .deps
-        .iter()
-        .map(|(label, names)| (label.to_string(), json!(names)))
-        .collect();
+    let bindings: Map<String, Json> =
+        node.deps.iter().map(|(label, names)| (label.to_string(), json!(names))).collect();
     let mut out = json!({
         "type": kind,
         "component": component,
@@ -441,6 +547,8 @@ fn node_json(node: &Node) -> Json {
         "props": Json::Object(props),
         "children": children,
         "bindings": Json::Object(bindings),
+        "hovered": node.hovered,
+        "pressed": node.pressed,
     });
     if let Kind::Component { scope } = &node.kind {
         let object = out.as_object_mut().expect("the node is an object");
@@ -448,17 +556,99 @@ fn node_json(node: &Node) -> Json {
         object.insert("state".into(), named_values(&scope.state));
         object.insert("derived".into(), named_values(&scope.derived));
     }
+    if let Some(folded) = &node.folded {
+        let object = out.as_object_mut().expect("the node is an object");
+        let utilities: Vec<Json> = folded.entries.iter().map(entry_json).collect();
+        object.insert("style".into(), Json::Array(utilities));
+        object.insert("computed".into(), computed_json(&node.kind, &folded.computed, &folded.inherited));
+    }
     out
+}
+
+/// One entry of a `style` list as the scene shows it (ADR 0062, ADR 0033 point 5): a utility with its written form, or a
+/// modifier with whether it applies and its own entries.
+fn entry_json(entry: &style::Entry) -> Json {
+    match entry.active {
+        None => json!({"utility": entry.written, "overridden": entry.overridden}),
+        Some(active) => json!({
+            "utility": entry.written,
+            "active": active,
+            "styles": entry.styles.iter().map(entry_json).collect::<Vec<Json>>(),
+            "overridden": entry.overridden,
+        }),
+    }
+}
+
+/// The computed values as the scene shows them (ADR 0033): padding and margin as `[top, right, bottom, left]`, the
+/// background always, the flex factors, the sizes that are set, the `direction`, `gap`, `justify` and `items` of a flex
+/// container (`Row`, `Column`, `Box`) and the `color` of a text or a button.
+fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
+    let mut out = Map::new();
+    out.insert("padding".into(), json!(c.padding));
+    out.insert("margin".into(), json!(c.margin));
+    let direction = match kind {
+        Kind::Row => Some("row"),
+        Kind::Column | Kind::Box => Some("column"),
+        _ => None,
+    };
+    if direction.is_some() {
+        out.insert("gap".into(), json!(c.gap));
+    }
+    out.insert("background".into(), json!(style::hex(c.background)));
+    out.insert("border".into(), json!(c.border));
+    out.insert("border_color".into(), json!(style::hex(c.border_color.unwrap_or(c.color))));
+    out.insert("radius".into(), json!(c.radius));
+    out.insert("text_size".into(), json!(c.text_size));
+    out.insert("font_weight".into(), json!(c.font_weight));
+    out.insert("opacity".into(), json!(c.opacity));
+    out.insert("inherited".into(), json!(inherited));
+    out.insert("grow".into(), json!(c.grow));
+    out.insert("shrink".into(), json!(c.shrink));
+    if let Some(direction) = direction {
+        out.insert("direction".into(), json!(direction));
+        out.insert("justify".into(), json!(justify_name(c.justify)));
+        out.insert("items".into(), json!(items_name(c.items)));
+    }
+    for (label, size) in [
+        ("width", c.width),
+        ("height", c.height),
+        ("min_width", c.min_width),
+        ("min_height", c.min_height),
+        ("max_width", c.max_width),
+        ("max_height", c.max_height),
+    ] {
+        if let Some(size) = size {
+            out.insert(label.into(), json!(size));
+        }
+    }
+    if matches!(kind, Kind::Text { .. } | Kind::Button { .. }) {
+        out.insert("color".into(), json!(style::hex(c.color)));
+    }
+    Json::Object(out)
+}
+
+/// The written name of a main-axis alignment in the scene.
+fn justify_name(justify: style::Justify) -> &'static str {
+    match justify {
+        style::Justify::Start => "start",
+        style::Justify::Center => "center",
+        style::Justify::End => "end",
+        style::Justify::Between => "between",
+    }
+}
+
+/// The written name of a cross-axis alignment in the scene.
+fn items_name(items: Align) -> &'static str {
+    match items {
+        Align::Start => "start",
+        Align::Center => "center",
+        Align::End => "end",
+    }
 }
 
 /// The values of named signals (`state`, `derived`) as the scene shows them.
 fn named_values(values: &[(Rc<str>, Owned)]) -> Json {
-    Json::Object(
-        values
-            .iter()
-            .map(|(name, value)| (name.to_string(), scene_value(value)))
-            .collect(),
-    )
+    Json::Object(values.iter().map(|(name, value)| (name.to_string(), scene_value(value))).collect())
 }
 
 /// A prop as the scene shows it: its std/json value, or `true` for a function (an `on_click` that is set, ADR 0023).
@@ -496,6 +686,8 @@ pub struct StateInput {
 pub enum RenderError {
     Panic(Panic),
     State(StateError),
+    /// The GPU could not draw the list (E0028), or cannot draw this frame (E0029).
+    Renderer(kachel_render::RenderError),
 }
 
 /// How a render looks and runs: the scale and background of the surface, and whether the event loop runs until nothing is
@@ -537,13 +729,30 @@ pub fn render<'a>(
     let mut root = tree.snapshot();
     panics.splice(0..0, std::mem::take(&mut tree.panics));
     let mut fs = font_system();
-    layout(&mut root, width as f32, height as f32, &mut fs);
-    let mut painter = Painter::new(&mut fs, width, height, scale, background).expect("a non-empty surface");
+    layout(&mut root, width as f32, height as f32, &mut fs, &mut Measure::default(), None);
+    let Some(mut painter) = Painter::new(&mut fs, width, height, scale, background) else {
+        return Err(RenderError::Renderer(kachel_render::RenderError::EmptyFrame { width, height, scale }));
+    };
     paint(&root, &mut painter);
-    let png = painter.into_pixmap().encode_png().expect("a PNG of the surface");
-    Ok(Rendered {
-        png,
-        scene: scene(&root, width, height, scale),
-        panics,
-    })
+    let frame = kachel_render::render(&painter.finish(), &mut fs).map_err(RenderError::Renderer)?;
+    let png = frame.encode_png().expect("a PNG of the surface");
+    Ok(Rendered { png, scene: scene(&root, width, height, scale), panics })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kachel_sema::elements::element_props;
+    use kachel_sema::ElementRef;
+
+    #[test]
+    fn builtin_labels_are_element_props() {
+        let cases: [(ElementRef, &[&str]); 2] = [(ElementRef::Text, TEXT_LABELS), (ElementRef::Button, BUTTON_LABELS)];
+        for (element, labels) in cases {
+            let names: Vec<&str> = element_props(element).iter().map(|spec| spec.name).collect();
+            for label in labels {
+                assert!(names.contains(label), "{element:?} reads `{label}`, which its props table lacks");
+            }
+        }
+    }
 }

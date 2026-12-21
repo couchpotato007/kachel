@@ -1,6 +1,9 @@
 -- std/array (SPEC 8, M1 ticket #13): functions on arrays. `len`, `append` and `range` are built-ins; `slice` and
 -- `sort_by` are native (see the intrinsic table in `kachel-std/src/lib.rs`). Indexes count from 0.
 
+--- Functions on arrays: lookups, transforms, folds, sorting and sums. Indexes count from 0.
+--- `len`, `append` and `range` are built-ins and need no import.
+
 --- The element at index `i`, or None if `i` is out of range.
 pub fn get(xs: [a], i: int): Option[a]
   if i >= 0 and i < len(xs) then
@@ -83,6 +86,17 @@ pub fn filter(xs: [a], pred: fn(a) -> bool): [a]
 end
 
 --- Folds from the left: `f` gets the accumulator (starting with `init`) and each element in turn.
+---
+--- ```kachel run
+--- import "std/array"
+---
+--- pub fn main()
+---   print(array.fold([1, 2, 3], 0, fn(acc, x) acc + x end))
+--- end
+--- ```
+--- ```output
+--- 6
+--- ```
 pub fn fold(xs: [a], init: b, f: fn(b, a) -> b): b
   var acc = init
   for x in xs do

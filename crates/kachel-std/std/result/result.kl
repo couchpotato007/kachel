@@ -1,5 +1,7 @@
 -- std/result (SPEC 8, M1 ticket #13): functions on the prelude's `Result`. Subject first, so they fit pipes.
 
+--- Functions on the prelude's `Result`. The subject comes first, so they fit pipes.
+
 --- Whether the result is `Ok`.
 pub fn is_ok(r: Result[a, e]): bool
   match r

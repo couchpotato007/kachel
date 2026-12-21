@@ -1,6 +1,6 @@
 # 0040: `--backend=both` and the backend-mismatch diagnostic (M3-02)
 
-Date: 2026-12-19 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-19 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0035 makes the interpreter the oracle of the JIT, and ADR 0039 compares the backends in the golden harness: a case

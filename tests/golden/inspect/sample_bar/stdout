@@ -1,29 +1,33 @@
 $ inspect --socket {socket} tree
 surface bar-DP-1
   Bar [0.0,0.0 1920.0x30.0]
-    Box [0.0,0.0 1920.0x30.0]
-      Row [4.0,4.0 96.0x26.0]
-        Workspaces [4.0,4.0 40.0x26.0]
-          Row [4.0,4.0 40.0x26.0]
-            Button [4.0,4.0 17.0x26.0] text="1"
-            Button [27.0,4.0 17.0x26.0] text="2"
-        Clock [60.0,8.0 40.0x18.0]
-          Text [60.0,8.0 40.0x18.0] text="10:00"
+    Row [0.0,0.0 1920.0x30.0]
+      Workspaces [4.0,2.0 40.0x26.0]
+        Row [4.0,2.0 40.0x26.0]
+          Button [4.0,2.0 17.0x26.0] text="1"
+          Button [27.0,2.0 17.0x26.0] text="2"
+      Clock [1876.0,6.0 40.0x18.0]
+        Text [1876.0,6.0 40.0x18.0] text="10:00"
 surface bar-HDMI-A-1
   Bar [0.0,0.0 2560.0x30.0]
-    Box [0.0,0.0 2560.0x30.0]
-      Row [4.0,4.0 73.0x26.0]
-        Workspaces [4.0,4.0 17.0x26.0]
-          Row [4.0,4.0 17.0x26.0]
-            Button [4.0,4.0 17.0x26.0] text="1"
-        Clock [37.0,8.0 40.0x18.0]
-          Text [37.0,8.0 40.0x18.0] text="10:00"
+    Row [0.0,0.0 2560.0x30.0]
+      Workspaces [4.0,2.0 17.0x26.0]
+        Row [4.0,2.0 17.0x26.0]
+          Button [4.0,2.0 17.0x26.0] text="1"
+      Clock [2516.0,6.0 40.0x18.0]
+        Text [2516.0,6.0 40.0x18.0] text="10:00"
 $ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1.png
 wrote bar-DP-1.png (1920x30)
 $ inspect --socket {socket} screenshot surface=bar-HDMI-A-1 --out bar-HDMI-A-1.png
 wrote bar-HDMI-A-1.png (5120x60)
-$ inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/0/1
-clicked 0/0/0/0/0/1
+$ inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1 action=move
+{"hovered":["0","0/0","0/0/0","0/0/0/0","0/0/0/0/1"],"pressed":null,"clicked":null}
+$ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-hover.png
+wrote bar-DP-1-hover.png (1920x30)
+$ inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+{"hovered":[],"pressed":null,"clicked":null}
+$ inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/1
+clicked 0/0/0/0/1
 $ inspect --socket {socket} fake.log service=niri
 {"FocusWorkspace":{"reference":{"Id":2}}}
 $ inspect --socket {socket} time.advance ms=60000
@@ -31,11 +35,10 @@ advanced 60000
 $ inspect --socket {socket} tree surface=bar-DP-1
 surface bar-DP-1
   Bar [0.0,0.0 1920.0x30.0]
-    Box [0.0,0.0 1920.0x30.0]
-      Row [4.0,4.0 96.0x26.0]
-        Workspaces [4.0,4.0 40.0x26.0]
-          Row [4.0,4.0 40.0x26.0]
-            Button [4.0,4.0 17.0x26.0] text="1"
-            Button [27.0,4.0 17.0x26.0] text="2"
-        Clock [60.0,8.0 40.0x18.0]
-          Text [60.0,8.0 40.0x18.0] text="10:01"
+    Row [0.0,0.0 1920.0x30.0]
+      Workspaces [4.0,2.0 40.0x26.0]
+        Row [4.0,2.0 40.0x26.0]
+          Button [4.0,2.0 17.0x26.0] text="1"
+          Button [27.0,2.0 17.0x26.0] text="2"
+      Clock [1876.0,6.0 40.0x18.0]
+        Text [1876.0,6.0 40.0x18.0] text="10:01"

@@ -1,6 +1,6 @@
 # 0045: Tuples and records on the JIT (M3-13)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0036 fixes the runtime layout of tuples and records: a tuple or record of at most `UNBOXED_WORDS` (4) words is passed

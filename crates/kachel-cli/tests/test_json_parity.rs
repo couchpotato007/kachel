@@ -33,15 +33,8 @@ end
 
 /// The JSON of `kachel test --json` on `backend` (`--backend=interp` or `--backend=jit`) in `dir`, with its exit code.
 fn test_json(dir: &Path, backend: &str) -> (i32, String) {
-    let output = common::kachel()
-        .args(["test", "--json", backend])
-        .current_dir(dir)
-        .output()
-        .expect("kachel runs");
-    (
-        output.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-    )
+    let output = common::kachel().args(["test", "--json", backend]).current_dir(dir).output().expect("kachel runs");
+    (output.status.code().unwrap_or(-1), String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Every `"duration_ms": <number>` becomes `"duration_ms": 0`: the durations differ between two runs.
@@ -72,5 +65,9 @@ fn json_on_the_jit_equals_the_interpreters_except_durations() {
     assert_eq!(jit_code, interp_code, "the exit codes differ");
     assert!(interp.contains("\"status\": \"pass\"") && interp.contains("\"status\": \"fail\""), "{interp}");
     assert!(interp.contains("\"code\": \"E0504\"") && interp.contains("\"code\": \"E0503\""), "{interp}");
-    assert_eq!(without_durations(&jit), without_durations(&interp), "the JSON of the JIT differs from the interpreter's");
+    assert_eq!(
+        without_durations(&jit),
+        without_durations(&interp),
+        "the JSON of the JIT differs from the interpreter's"
+    );
 }

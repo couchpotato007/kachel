@@ -1,0 +1,17 @@
+import "kachel/style" as s
+
+component Fade()
+  Column { style = [s.p(2), s.gap(2), s.bg(s.white)],
+    Box { style = [s.opacity(50), s.bg(s.red_500), s.p(2), s.gap(1)],
+      Text { text = "half", style = [s.fg(s.black)] },
+      Box { style = [s.bg(s.blue_500), s.w(10), s.h(4)] },
+    },
+    Row { style = [s.gap(2)],
+      Box { style = [s.opacity(25), s.bg(s.green_500), s.w(10), s.h(10)] },
+      Box { style = [s.opacity(50), s.p(1), s.bg(s.amber_500)],
+        Box { style = [s.opacity(50), s.bg(s.black), s.w(10), s.h(10)] },
+      },
+      Box { style = [s.opacity(0), s.bg(s.black), s.w(10), s.h(10)] },
+    },
+  }
+end

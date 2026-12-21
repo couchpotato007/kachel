@@ -14,7 +14,11 @@ pub(crate) type Sig = Vec<(String, usize)>;
 pub(crate) enum Pat {
     Wild,
     /// A variant of enum `enum_id` with tag `tag`, and its payload patterns.
-    Ctor { enum_id: usize, tag: usize, args: Vec<Pat> },
+    Ctor {
+        enum_id: usize,
+        tag: usize,
+        args: Vec<Pat>,
+    },
     /// A literal of an infinite type, by its text (`1`, `"a"`). Never a complete signature.
     Lit(String),
     Tuple(Vec<Pat>),
@@ -126,19 +130,12 @@ fn specialise(rows: &[Vec<Pat>], key: &Key, sigs: &dyn Fn(usize) -> Sig) -> Vec<
 
 /// The rows with a wildcard head, without the column.
 fn default_rows(rows: &[Vec<Pat>]) -> Vec<Vec<Pat>> {
-    rows.iter()
-        .filter(|row| matches!(row[0], Pat::Wild))
-        .map(|row| row[1..].to_vec())
-        .collect()
+    rows.iter().filter(|row| matches!(row[0], Pat::Wild)).map(|row| row[1..].to_vec()).collect()
 }
 
 fn key_pat(key: &Key, args: Vec<Pat>) -> Pat {
     match key {
-        Key::Ctor(enum_id, tag) => Pat::Ctor {
-            enum_id: *enum_id,
-            tag: *tag,
-            args,
-        },
+        Key::Ctor(enum_id, tag) => Pat::Ctor { enum_id: *enum_id, tag: *tag, args },
         Key::Lit(text) => Pat::Lit(text.clone()),
         Key::Tuple(_) => Pat::Tuple(args),
         Key::Record(labels) => Pat::Record(labels.iter().cloned().zip(args).collect()),
@@ -180,10 +177,9 @@ pub(crate) fn missing(mut rows: Vec<Vec<Pat>>, n: usize, sigs: &dyn Fn(usize) ->
         return out;
     }
     let candidates: Vec<Key> = match &heads[0] {
-        Key::Ctor(enum_id, _) => (0..sigs(*enum_id).len())
-            .map(|t| Key::Ctor(*enum_id, t))
-            .filter(|k| !heads.contains(k))
-            .collect(),
+        Key::Ctor(enum_id, _) => {
+            (0..sigs(*enum_id).len()).map(|t| Key::Ctor(*enum_id, t)).filter(|k| !heads.contains(k)).collect()
+        }
         _ => Vec::new(),
     };
     if candidates.is_empty() {

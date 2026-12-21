@@ -7,5 +7,9 @@ edition = "2021"
 # Default features of cosmic-text include fontconfig; they are off so that no system font code is linked (ADR 0018).
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
 fontdb = "0.23"
-taffy = "0.17"
-tiny-skia = "0.12"
+png = "0.18"
+wgpu = "30"
+glyphon = "0.12"
+pollster = "0.4"
+# The Vulkan loader is opened before wgpu, to report a missing library as E0030 (ADR 0065).
+libloading = "0.8"

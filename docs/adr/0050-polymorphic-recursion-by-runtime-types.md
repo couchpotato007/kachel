@@ -1,7 +1,7 @@
 # 0050: Polymorphic recursion on the JIT by runtime types
 
 Status: accepted (decided by the user: run it like Rust's `dyn` instead of forbidding it; then, on 2026-12-20, run the
-dynamic components in the interpreter, see "Amendment"); the details are proposed (decided by Claude, for review)
+dynamic components in the interpreter, see "Amendment"); the details are proposed by Claude, accepted by the user 2026-12-20
 
 ## Context
 

@@ -71,7 +71,8 @@ pub(crate) fn borrow_signatures(funcs: &[FuncInfo], shape: ReuseShape) -> Vec<Ve
                     if !*counted || owned[m][p] {
                         continue;
                     }
-                    let not_borrowed_read = plan.slot_reads.iter().any(|(slot, read)| *slot == p && *read != Read::Borrow);
+                    let not_borrowed_read =
+                        plan.slot_reads.iter().any(|(slot, read)| *slot == p && *read != Read::Borrow);
                     if not_borrowed_read || writes(f.body, p) {
                         owned[m][p] = true;
                         changed = true;
@@ -147,7 +148,8 @@ impl RcPlan {
         sigs: &[Vec<bool>],
         shape: ReuseShape,
     ) -> RcPlan {
-        let borrowed_slot: Vec<bool> = (0..slots).map(|slot| slot < params && borrowed.get(slot) == Some(&true)).collect();
+        let borrowed_slot: Vec<bool> =
+            (0..slots).map(|slot| slot < params && borrowed.get(slot) == Some(&true)).collect();
         let mut owned: Vec<bool> = (0..slots).map(|slot| slot < params && !borrowed_slot[slot]).collect();
         mark_lets(body, &mut owned);
         for &slot in captures {
@@ -169,7 +171,11 @@ impl RcPlan {
             reuse: HashMap::new(),
         };
         analysis.live(body, vec![false; slots]);
-        let slot_reads = analysis.reads.iter().filter_map(|(addr, read)| analysis.read_slots.get(addr).map(|slot| (*slot, *read))).collect();
+        let slot_reads = analysis
+            .reads
+            .iter()
+            .filter_map(|(addr, read)| analysis.read_slots.get(addr).map(|slot| (*slot, *read)))
+            .collect();
         RcPlan { reads: analysis.reads, owned: owned_slots, slot_reads, tails: analysis.tails, reuse: analysis.reuse }
     }
 
@@ -227,9 +233,10 @@ fn mark_lets(e: &Expr, owned: &mut Vec<bool>) {
                         }
                         mark_lets(value, owned);
                     }
-                    Stmt::Assign { value, .. } | Stmt::WriteState { value, .. } | Stmt::Update { value, .. } | Stmt::Return(value) => {
-                        mark_lets(value, owned)
-                    }
+                    Stmt::Assign { value, .. }
+                    | Stmt::WriteState { value, .. }
+                    | Stmt::Update { value, .. }
+                    | Stmt::Return(value) => mark_lets(value, owned),
                     Stmt::Expr(value) => mark_lets(value, owned),
                     Stmt::Break | Stmt::Continue => {}
                 }
@@ -281,7 +288,9 @@ fn subexprs(e: &Expr) -> Option<Vec<&Expr>> {
         ExprKind::Call { callee, args, .. } => std::iter::once(&**callee).chain(args.iter()).collect(),
         ExprKind::Index { base, index } => vec![&**base, &**index],
         ExprKind::Record(fields) => fields.iter().map(|(_, x)| x).collect(),
-        ExprKind::RecordUpdate { base, fields } => std::iter::once(&**base).chain(fields.iter().map(|(_, x)| x)).collect(),
+        ExprKind::RecordUpdate { base, fields } => {
+            std::iter::once(&**base).chain(fields.iter().map(|(_, x)| x)).collect()
+        }
         ExprKind::Field { base, .. } | ExprKind::TupleItem { base, .. } => vec![&**base],
         ExprKind::Neg(x) | ExprKind::Not(x) => vec![&**x],
         ExprKind::Binary { lhs, rhs, .. } => vec![&**lhs, &**rhs],
@@ -322,9 +331,9 @@ fn writes(e: &Expr, slot: usize) -> bool {
     match &e.kind {
         ExprKind::Block { stmts, tail } => {
             stmts.iter().any(|stmt| match stmt {
-                Stmt::Let { slot: s, value } | Stmt::Assign { slot: s, value } | Stmt::WriteState { slot: s, value, .. } => {
-                    *s == slot || writes(value, slot)
-                }
+                Stmt::Let { slot: s, value }
+                | Stmt::Assign { slot: s, value }
+                | Stmt::WriteState { slot: s, value, .. } => *s == slot || writes(value, slot),
                 Stmt::Update { slot: s, value, .. } => *s == slot || writes(value, slot),
                 Stmt::Expr(value) | Stmt::Return(value) => writes(value, slot),
                 Stmt::Break | Stmt::Continue => false,
@@ -384,9 +393,9 @@ fn mentions(e: &Expr, slot: usize) -> bool {
         ExprKind::Lambda { captures, .. } | ExprKind::LambdaInstance { captures, .. } => captures.contains(&slot),
         ExprKind::Block { stmts, tail } => {
             stmts.iter().any(|stmt| match stmt {
-                Stmt::Let { slot: s, value } | Stmt::Assign { slot: s, value } | Stmt::WriteState { slot: s, value, .. } => {
-                    *s == slot || mentions(value, slot)
-                }
+                Stmt::Let { slot: s, value }
+                | Stmt::Assign { slot: s, value }
+                | Stmt::WriteState { slot: s, value, .. } => *s == slot || mentions(value, slot),
                 Stmt::Update { slot: s, path, value, .. } => {
                     *s == slot
                         || mentions(value, slot)
@@ -596,9 +605,11 @@ impl Analysis<'_> {
             }
             ExprKind::Field { base, .. } | ExprKind::TupleItem { base, .. } => self.consumer(&[(base, true)], after),
             ExprKind::Index { base, index } => self.consumer(&[(base, true), (index, false)], after),
-            ExprKind::Binary { op: BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, lhs, rhs } => {
-                self.consumer(&[(lhs, true), (rhs, true)], after)
-            }
+            ExprKind::Binary {
+                op: BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge,
+                lhs,
+                rhs,
+            } => self.consumer(&[(lhs, true), (rhs, true)], after),
             ExprKind::Native { args, .. } => {
                 let items: Vec<(&Expr, bool)> = args.iter().map(|a| (a, true)).collect();
                 self.consumer(&items, after)
@@ -616,7 +627,8 @@ impl Analysis<'_> {
                             .collect();
                         self.tails.push(TailSite { callee: fid, frame_owned });
                     }
-                    let items: Vec<(&Expr, bool)> = args.iter().enumerate().map(|(i, a)| (a, self.borrows_arg(fid, i))).collect();
+                    let items: Vec<(&Expr, bool)> =
+                        args.iter().enumerate().map(|(i, a)| (a, self.borrows_arg(fid, i))).collect();
                     self.consumer(&items, after)
                 }
                 // A built-in that runs on words is a native: it borrows its arguments.
@@ -654,7 +666,9 @@ impl Analysis<'_> {
                             .iter()
                             .map(|arm| {
                                 let value = arm_value(&arm.body);
-                                let reusable = !mentions_arm(arm, slot) && is_constructor(value) && (self.shape)(arm, &scrutinee.ty, value);
+                                let reusable = !mentions_arm(arm, slot)
+                                    && is_constructor(value)
+                                    && (self.shape)(arm, &scrutinee.ty, value);
                                 reusable.then(|| addr_of(value))
                             })
                             .collect();
@@ -881,7 +895,11 @@ mod tests {
     fn each_branch_of_an_if_moves_its_read() {
         let body = e(
             Ty::Str,
-            ExprKind::If { cond: Box::new(e(Ty::Bool, ExprKind::Bool(true))), then: Box::new(local(0)), els: Box::new(local(0)) },
+            ExprKind::If {
+                cond: Box::new(e(Ty::Bool, ExprKind::Bool(true))),
+                then: Box::new(local(0)),
+                els: Box::new(local(0)),
+            },
         );
         let plan = RcPlan::for_body(&body, 1, 1, &[]);
         let ExprKind::If { then, els, .. } = &body.kind else { unreachable!() };
@@ -892,10 +910,7 @@ mod tests {
     /// A read before an assignment to the slot is a last use: the assignment redefines the slot.
     #[test]
     fn a_read_before_an_assignment_to_its_slot_moves() {
-        let body = block(
-            vec![expr_stmt(tuple(vec![local(0)])), Stmt::Assign { slot: 0, value: text() }],
-            None,
-        );
+        let body = block(vec![expr_stmt(tuple(vec![local(0)])), Stmt::Assign { slot: 0, value: text() }], None);
         let plan = RcPlan::for_body(&body, 1, 1, &[]);
         let ExprKind::Block { stmts, .. } = &body.kind else { unreachable!() };
         let Stmt::Expr(read) = &stmts[0] else { unreachable!() };
@@ -1073,10 +1088,8 @@ mod tests {
     #[test]
     fn a_record_update_moves_its_base_and_dups_the_field_reads() {
         let field_read = e(Ty::Int, ExprKind::Field { base: Box::new(local(0)), label: "x".into() });
-        let update = e(
-            Ty::Str,
-            ExprKind::RecordUpdate { base: Box::new(local(0)), fields: vec![("x".into(), field_read)] },
-        );
+        let update =
+            e(Ty::Str, ExprKind::RecordUpdate { base: Box::new(local(0)), fields: vec![("x".into(), field_read)] });
         let body = block(vec![Stmt::Assign { slot: 0, value: update }], None);
         let plan = RcPlan::for_body(&body, 1, 1, &[]);
         let ExprKind::Block { stmts, .. } = &body.kind else { unreachable!() };
@@ -1177,10 +1190,7 @@ mod tests {
     /// owned: the frame releases its locals before the call, so the callee must own the value (ADR 0054, point 4).
     #[test]
     fn a_tail_call_in_a_component_with_an_owned_argument_makes_the_callee_parameter_owned() {
-        let body = block(
-            vec![Stmt::Let { slot: 1, value: text() }],
-            Some(call(0, vec![local(1)], true)),
-        );
+        let body = block(vec![Stmt::Let { slot: 1, value: text() }], Some(call(0, vec![local(1)], true)));
         let func = FuncInfo { body: &body, slots: 2, params: 1, captures: &[], counted: vec![true], closure: false };
         assert_eq!(signatures(&[func]), vec![vec![false]]);
     }
@@ -1228,7 +1238,8 @@ mod tests {
 
     /// `match scrutinee { Variant(_) => value }` on the enum variant 1.
     fn one_arm_match(scrutinee: Expr, value: Expr) -> Expr {
-        let arm = Arm { pat: MatchPat::Variant { enum_id: 0, tag: 1, args: vec![MatchPat::Wild] }, guard: None, body: value };
+        let arm =
+            Arm { pat: MatchPat::Variant { enum_id: 0, tag: 1, args: vec![MatchPat::Wild] }, guard: None, body: value };
         e(Ty::Str, ExprKind::Match { scrutinee: Box::new(scrutinee), arms: vec![arm] })
     }
 

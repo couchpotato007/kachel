@@ -1,6 +1,6 @@
 # 0059: The JIT as the default backend, its refusals, and aarch64 (M3-24, #74)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 SPEC 11.3 makes `jit` the default backend of `run`, `test`, `render` and headless runs, and the interpreter the oracle,
@@ -34,3 +34,8 @@ without running it.
 - The JIT's E0017 is only seen with `--backend=jit`; W0011 tells an agent which construct keeps a program on the
   interpreter.
 - The known gaps (the two refusals, the speed goal of #85) are listed in the closing comment of #34.
+
+## Amendment (2026-12-20, decided by Claude, for review)
+The line budget of `docs/LANGUAGE.md` is 1200 lines, checked by `crates/kachel-cli/tests/language_md.rs`; it was raised from about
+1000 because the M2 examples and `kachel/style` need room.
+Superseded the same day by ADR 0061: with the package reference in `kachel doc`, the budget is 1100 lines.

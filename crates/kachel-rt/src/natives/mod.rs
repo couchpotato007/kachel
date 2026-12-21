@@ -4,21 +4,22 @@
 
 mod array;
 mod builtins;
-mod map;
 pub mod json;
+mod map;
 mod math;
 pub mod re;
-pub mod time;
 mod str;
+mod style;
+pub mod time;
 
 #[cfg(test)]
 mod json_tests;
 #[cfg(test)]
-mod time_tests;
-#[cfg(test)]
 mod re_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod time_tests;
 
 use kachel_std::Native;
 
@@ -38,6 +39,7 @@ pub fn native_fn(native: Native) -> Option<NativeFn> {
         Native::Re(op) => Some(re::re_fn(op)),
         Native::Json(op) => json::json_fn(op),
         Native::Time(op) => time::time_fn(op),
+        Native::Style(op) => Some(style::style_fn(op)),
         _ => None,
     }
 }

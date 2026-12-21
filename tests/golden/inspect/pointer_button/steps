@@ -1,0 +1,13 @@
+# The look of the button at rest, over it (hover), pressed, released (its handler runs) and after the pointer leaves.
+inspect --socket {socket} tree
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out idle.png
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=30 action=move
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out hover.png
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out pressed.png
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+inspect --socket {socket} state.get path=Bar
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out released.png
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out left.png

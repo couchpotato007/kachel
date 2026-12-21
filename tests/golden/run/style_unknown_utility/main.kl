@@ -1,0 +1,5 @@
+import "kachel/style" as s
+
+pub fn main()
+  print(s.pp(2))
+end

@@ -18,7 +18,12 @@ pub fn time_fn(op: TimeOp) -> Option<NativeFn> {
 }
 
 /// `format(t: Time, fmt: string): string`.
-unsafe extern "C" fn format_native(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn format_native(
+    _ctx: *mut RtCtx,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     // SAFETY: the second argument is a live string object, borrowed for the call.
     let text = time::format(*args as i64, str_get(*args.add(1)));
     put_words(ret, &[str_new(&text)]);

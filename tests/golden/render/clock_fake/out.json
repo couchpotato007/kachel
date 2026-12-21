@@ -27,22 +27,64 @@
           "h": 60.0
         },
         "props": {
-          "color": "#ebcb8bff",
-          "size": 32.0,
           "text": "13:34:00"
         },
         "children": [],
         "bindings": {
-          "size": [
+          "style": [
             "prop Clock.size"
           ],
           "text": [
             "source time.now(1s)"
           ]
+        },
+        "hovered": false,
+        "pressed": false,
+        "style": [
+          {
+            "utility": "text_px(32px)",
+            "overridden": false
+          },
+          {
+            "utility": "fg(#ebcb8bff)",
+            "overridden": false
+          }
+        ],
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "background": "#00000000",
+          "border": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "border_color": "#ebcb8bff",
+          "radius": 0.0,
+          "text_size": 32.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "inherited": [],
+          "grow": 0.0,
+          "shrink": 1.0,
+          "color": "#ebcb8bff"
         }
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Clock",
     "state": {},
     "derived": {}

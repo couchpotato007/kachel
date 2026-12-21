@@ -1,0 +1,1 @@
+render main.kl --component Radius --size 600x64 --out out.png

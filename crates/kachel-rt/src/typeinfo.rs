@@ -114,10 +114,7 @@ pub struct Installed;
 impl Decls for Installed {
     fn has_payload(&self, enum_id: usize) -> bool {
         TABLE.with(|t| {
-            t.borrow()
-                .enums
-                .get(&enum_id)
-                .is_some_and(|variants| variants.iter().any(|(_, arity)| *arity > 0))
+            t.borrow().enums.get(&enum_id).is_some_and(|variants| variants.iter().any(|(_, arity)| *arity > 0))
         })
     }
 }

@@ -43,6 +43,28 @@ struct Actual {
     stderr: String,
     /// The exit code as text, without a newline.
     exit: String,
+    /// The steps of a `steps` file that did not match their expectation (see `step_mismatch`).
+    step_problems: Vec<String>,
+}
+
+/// One line of a `steps` file without its `! ` prefix, and whether the step is expected to fail. The prefix marks a step
+/// whose error is the expected result (an error test of the shell): without it, a failing step fails the case.
+fn parse_step(line: &str) -> (bool, &str) {
+    let trimmed = line.trim();
+    match trimmed.strip_prefix("! ") {
+        Some(rest) => (true, rest.trim_start()),
+        None => (false, trimmed),
+    }
+}
+
+/// Whether a step failed: a non-zero exit, or an error (`error[`) printed on either stream.
+fn step_failed(success: bool, output: &str) -> bool {
+    !success || output.contains("error[")
+}
+
+/// Whether a step contradicts its expectation: a step marked `!` must fail, any other step must not.
+fn step_mismatch(expect_failure: bool, failed: bool) -> bool {
+    expect_failure != failed
 }
 
 fn collect_cases(dir: &Path, cases: &mut Vec<PathBuf>) {
@@ -61,19 +83,33 @@ fn collect_cases(dir: &Path, cases: &mut Vec<PathBuf>) {
     }
 }
 
+/// The lavapipe ICD file of the devshell: every `kachel` process of the suite draws on it (ADR 0037). It panics when the
+/// variable is missing, which only happens outside the devshell.
+fn lavapipe_icd() -> String {
+    std::env::var("KACHEL_LAVAPIPE_ICD")
+        .expect("KACHEL_LAVAPIPE_ICD is not set: run the suite with `nix develop -c cargo test`")
+}
+
 /// A `kachel` command for a case: its arguments, run in the case directory with the variables of its `env` file.
 fn case_command(dir: &Path, args: &[String]) -> Command {
     // A case never reaches the niri of the developer's session: without a socket the niri service has no backend (W0002).
     // A case may name its own variables in an `env` file, one `NAME=VALUE` per line (for example a socket that does not exist).
+    // `LD_LIBRARY_PATH=/nonexistent` hides libwayland and libvulkan where no system copy exists (the devshell, NixOS, the Debian
+    // container), so that the run-time library error (E0030) can be checked. `WAYLAND_SOCKET=0` (an inherited fd, a valid one
+    // here) makes wayland-client skip the socket path, which would fail first with E0016, and reach the library check.
     let mut command = Command::new(env!("CARGO_BIN_EXE_kachel"));
     // The display of the developer's session is not used either: a run without `--headless` shows its bars there (ADR 0032).
     // Every case runs with the leak check (ADR 0054, point 6): a run that ends with a heap object alive exits with 70.
     // Every case also runs the aarch64 cross check (ADR 0059, point 3): a failing lowering is an unexpected stderr line.
+    // Every process draws on the GPU, the lavapipe of the devshell (ADR 0037): a developer's shell does not decide.
     command
         .args(args)
         .env("KACHEL_LEAK_CHECK", "1")
         .env("KACHEL_JIT_CROSS_CHECK", "1")
-        .env_remove("NIRI_SOCKET").env_remove("WAYLAND_DISPLAY").current_dir(dir);
+        .env_remove("NIRI_SOCKET")
+        .env_remove("WAYLAND_DISPLAY")
+        .env("VK_ICD_FILENAMES", lavapipe_icd())
+        .current_dir(dir);
     if let Ok(env) = fs::read_to_string(dir.join("env")) {
         for line in env.lines().filter(|line| !line.trim().is_empty()) {
             let (name, value) = line
@@ -111,11 +147,8 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let substitute = |line: &str| line.replace("{socket}", &socket.display().to_string());
     let shell_args: Vec<String> = substitute(cmd).split_whitespace().map(str::to_string).collect();
     let shell_err = fs::File::create(scratch.join("shell.err")).expect("a file for the stderr of the shell");
-    let child = case_command(dir, &shell_args)
-        .stdout(Stdio::null())
-        .stderr(shell_err)
-        .spawn()
-        .expect("the shell starts");
+    let child =
+        case_command(dir, &shell_args).stdout(Stdio::null()).stderr(shell_err).spawn().expect("the shell starts");
     let mut shell = Shell(child);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !socket.exists() {
@@ -126,14 +159,23 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
         std::thread::sleep(Duration::from_millis(20));
     }
     let mut transcript = String::new();
+    let mut step_problems = Vec::new();
     for line in steps.lines().filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#')) {
-        let args: Vec<String> = substitute(line).split_whitespace().map(str::to_string).collect();
+        let (expect_failure, command) = parse_step(line);
+        let args: Vec<String> = substitute(command).split_whitespace().map(str::to_string).collect();
         let output = case_command(dir, &args).output().expect("kachel runs");
-        transcript.push_str(&format!("$ {}\n", line.trim()));
-        transcript.push_str(&String::from_utf8_lossy(&output.stdout));
-        transcript.push_str(&String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        transcript.push_str(&format!("$ {command}\n"));
+        transcript.push_str(&stdout);
+        transcript.push_str(&stderr);
         if !output.status.success() {
             transcript.push_str(&format!("exit {}\n", output.status.code().unwrap_or(-1)));
+        }
+        let failed = step_failed(output.status.success(), &format!("{stdout}{stderr}"));
+        if step_mismatch(expect_failure, failed) {
+            let expectation = if expect_failure { "was marked `!` and should fail" } else { "failed" };
+            step_problems.push(format!("  step `{command}` {expectation}"));
         }
     }
     shell.0.kill().expect("the shell is killed");
@@ -141,17 +183,13 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let stderr = fs::read_to_string(scratch.join("shell.err")).unwrap_or_default();
     let _ = fs::remove_dir_all(&scratch);
     drop(shell);
-    Actual {
-        stdout: normalize(&transcript),
-        stderr: normalize(&stderr),
-        exit: "0".to_string(),
-    }
+    Actual { stdout: normalize(&transcript), stderr: normalize(&stderr), exit: "0".to_string(), step_problems }
 }
 
 /// Runs a case. `backend` is a flag inserted right after the subcommand (the interpreter pass passes `--backend=interp`).
 fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
-    let cmd = fs::read_to_string(dir.join("cmd"))
-        .unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
+    let cmd =
+        fs::read_to_string(dir.join("cmd")).unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
     if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
         return run_steps(dir, &cmd, &steps);
     }
@@ -164,6 +202,7 @@ fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
         stdout: normalize(&String::from_utf8_lossy(&output.stdout)),
         stderr: normalize(&String::from_utf8_lossy(&output.stderr)),
         exit: output.status.code().unwrap_or(-1).to_string(),
+        step_problems: Vec::new(),
     }
 }
 
@@ -211,6 +250,12 @@ fn read_artifacts(dir: &Path) -> Vec<(String, Option<Vec<u8>>)> {
         .collect()
 }
 
+/// Whether blessing writes an `exit` file: when the case has one already, or when the exit code is not 0. A missing `exit`
+/// file means exit code 0 (`compare`), so a case that exits 0 without the file keeps having none.
+fn exit_file_wanted(has_file: bool, exit: &str) -> bool {
+    has_file || exit.trim() != "0"
+}
+
 fn write_expected(dir: &Path, actual: &Actual) {
     if !actual.stdout.is_empty() || dir.join("stdout").exists() {
         fs::write(dir.join("stdout"), &actual.stdout).expect("write stdout");
@@ -218,7 +263,52 @@ fn write_expected(dir: &Path, actual: &Actual) {
     if !actual.stderr.is_empty() || dir.join("stderr").exists() {
         fs::write(dir.join("stderr"), &actual.stderr).expect("write stderr");
     }
-    fs::write(dir.join("exit"), format!("{}\n", actual.exit)).expect("write exit");
+    if exit_file_wanted(dir.join("exit").exists(), &actual.exit) {
+        fs::write(dir.join("exit"), format!("{}\n", actual.exit)).expect("write exit");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{exit_file_wanted, parse_step, step_failed, step_mismatch};
+
+    /// A `!` prefix marks a step that is expected to fail; the harness runs the command without it.
+    #[test]
+    fn a_bang_prefix_marks_an_expected_failure() {
+        assert_eq!(parse_step("inspect --socket {socket} tree"), (false, "inspect --socket {socket} tree"));
+        assert_eq!(
+            parse_step("  ! inspect --socket {socket} time.advance ms=10  "),
+            (true, "inspect --socket {socket} time.advance ms=10")
+        );
+    }
+
+    /// A step fails on a non-zero exit or on an `error[` line of either stream, and only then.
+    #[test]
+    fn a_step_fails_on_exit_or_on_an_error_line() {
+        assert!(!step_failed(true, "tree\n"));
+        assert!(step_failed(false, "no node\n"));
+        assert!(step_failed(true, "error[E0025]: no node at `0/9`\n"));
+    }
+
+    /// A step without `!` must succeed; a step with `!` must fail. Both other combinations are a mismatch.
+    #[test]
+    fn a_step_must_fail_exactly_when_it_is_marked() {
+        assert!(!step_mismatch(false, false));
+        assert!(!step_mismatch(true, true));
+        assert!(step_mismatch(false, true));
+        assert!(step_mismatch(true, false));
+    }
+
+    /// Blessing writes `exit` only where a case has one or the code is not 0; a case without the file and exit 0 stays so.
+    #[test]
+    fn exit_file_is_written_only_when_it_exists_or_the_code_is_not_zero() {
+        assert!(!exit_file_wanted(false, "0"));
+        assert!(!exit_file_wanted(false, "0\n"));
+        assert!(exit_file_wanted(true, "0"));
+        assert!(exit_file_wanted(false, "1"));
+        assert!(exit_file_wanted(false, "70"));
+        assert!(exit_file_wanted(true, "2"));
+    }
 }
 
 /// Whether a case takes part in the interpreter pass: it runs `run`, `test` or `render`, it has no `steps` file, it names no
@@ -232,6 +322,11 @@ fn has_interp_pass(dir: &Path) -> bool {
         && !dir.join("steps").exists()
         && !dir.join("env").exists()
         && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
+}
+
+/// The bytes now in the case directory of each named artifact (`None` for a missing file).
+fn artifact_bytes(case: &Path, names: &[String]) -> Vec<Option<Vec<u8>>> {
+    names.iter().map(|name| fs::read(case.join(name)).ok()).collect()
 }
 
 /// The artifacts (`read_artifacts`) that differ from the files now in the case directory, byte for byte.
@@ -251,7 +346,7 @@ fn without_fallback_warnings(text: &str) -> String {
 /// The differences of a result from the expected stdout, stderr and exit code of a case (artifacts are not compared).
 /// `interp` compares with the expected stderr of the interpreter, which has no fallback warnings.
 fn differences(case: &Path, actual: &Actual, interp: bool) -> Vec<String> {
-    let mut problems = Vec::new();
+    let mut problems = actual.step_problems.clone();
     let mut expected_stderr = read_expected(case, "stderr", "");
     if interp {
         expected_stderr = without_fallback_warnings(&expected_stderr);
@@ -272,10 +367,8 @@ fn golden_cases() {
     assert!(!cases.is_empty(), "no golden cases found under {GOLDEN_ROOT}");
 
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
-    let names: Vec<String> = cases
-        .iter()
-        .map(|case| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string())
-        .collect();
+    let names: Vec<String> =
+        cases.iter().map(|case| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string()).collect();
     let mut failures = Vec::new();
 
     for (case, name) in cases.iter().zip(&names) {
@@ -288,6 +381,15 @@ fn golden_cases() {
         } else {
             let mut problems = artifact_differences(case, &artifacts);
             problems.extend(differences(case, &actual, false));
+            // A case with PNG artifacts runs a second time: both runs must write the same bytes (ADR 0060).
+            let names: Vec<String> = artifacts.iter().map(|(file, _)| file.clone()).collect();
+            if names.iter().any(|file| file.ends_with(".png")) && actual.exit.trim() == "0" {
+                let first = artifact_bytes(case, &names);
+                run_case(case, None);
+                if artifact_bytes(case, &names) != first {
+                    problems.push("  the two runs write different artifacts (determinism, ADR 0060)".to_string());
+                }
+            }
             if !problems.is_empty() {
                 failures.push(format!("case {name}\n{}", problems.join("\n")));
             }
@@ -312,5 +414,28 @@ fn golden_cases() {
         "{} golden case(s) differ (run with UPDATE_GOLDEN=1 to accept):\n\n{}",
         failures.len(),
         failures.join("\n\n")
+    );
+}
+
+/// A case whose command writes files (`--out` in its `cmd`) and whose expected exit code is 0 must list them in an
+/// `artifacts` file: otherwise its PNG and JSON files are never compared (the M4-05 defect).
+#[test]
+fn cases_that_write_files_list_them_as_artifacts() {
+    let mut cases = Vec::new();
+    collect_cases(Path::new(GOLDEN_ROOT), &mut cases);
+    let mut missing = Vec::new();
+    for case in &cases {
+        let cmd = fs::read_to_string(case.join("cmd")).unwrap_or_default();
+        let writes = cmd.split_whitespace().any(|word| word == "--out" || word.starts_with("--out="));
+        let expected_exit = read_expected(case, "exit", "0");
+        if writes && expected_exit.trim() == "0" && !case.join("artifacts").is_file() {
+            missing.push(case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string());
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} case(s) write files with --out but have no `artifacts` file listing them:\n  {}",
+        missing.len(),
+        missing.join("\n  ")
     );
 }

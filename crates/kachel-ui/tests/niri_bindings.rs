@@ -47,28 +47,21 @@ fn a_scripted_event_runs_only_the_bindings_of_the_items_that_changed() {
     fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join("main.kl");
     fs::write(&file, PROGRAM).expect("the program is written");
-    let analysis = analyze(&[Arg {
-        display: "main.kl".into(),
-        path: file,
-    }])
-    .expect("the program is read");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
     let program = kachel_ir::lower(&analysis);
-    let component = program
-        .components
-        .iter()
-        .find(|c| c.name == "Workspaces")
-        .expect("Workspaces");
+    let component = program.components.iter().find(|c| c.name == "Workspaces").expect("Workspaces");
     let fake = parse_fake_niri(FAKE).expect("the fake file parses");
-    let clock = Clock::Fake(Fake {
-        start: 0,
-        until: 1_000,
-        zone: None,
-    });
+    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
     let mut out: Vec<u8> = Vec::new();
     {
-        let mut runtime = Runtime::with_niri(&program, &mut out, clock, Some(FakeNiri { file: fake, log: None, recorded: Vec::new() }))
-            .expect("a runtime");
+        let mut runtime = Runtime::with_niri(
+            &program,
+            &mut out,
+            clock,
+            Some(FakeNiri { file: fake, log: None, recorded: Vec::new() }),
+        )
+        .expect("a runtime");
         let mut tree = Tree::new(&mut runtime, &program);
         // The props are decoded as the CLI does it: `output` is an `Option[string]`, since a workspace's output is one.
         let given = kachel_ir::decode_props(&program, component, r#"{"output":"DP-1"}"#).expect("the props decode");

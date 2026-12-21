@@ -21,10 +21,7 @@ struct Failure {
 }
 
 fn fail(code: &str, message: String) -> Failure {
-    Failure {
-        code: code.to_string(),
-        message,
-    }
+    Failure { code: code.to_string(), message }
 }
 
 pub fn inspect_command(args: &[String]) -> ExitCode {
@@ -64,7 +61,7 @@ pub fn inspect_command(args: &[String]) -> ExitCode {
         return usage();
     };
     if method == "screenshot" && out.is_none() {
-        eprintln!("error: `screenshot` writes its PNG to a file: give it `--out FILE`");
+        eprintln!("error[E0024]: `screenshot` writes its PNG to a file: give it `--out FILE`");
         return ExitCode::from(1);
     }
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": Json::Object(params)});
@@ -82,7 +79,7 @@ pub fn inspect_command(args: &[String]) -> ExitCode {
         } else {
             match error.pointer("/data/code").and_then(Json::as_str) {
                 Some(code) => eprintln!("error[{code}]: {}", error["data"]["message"].as_str().unwrap_or("")),
-                None => eprintln!("error: {}", error["message"].as_str().unwrap_or("")),
+                None => eprintln!("error[E0025]: {}", error["message"].as_str().unwrap_or("")),
             }
         }
         return ExitCode::from(1);
@@ -105,7 +102,7 @@ pub fn inspect_command(args: &[String]) -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprint!("{USAGE}");
+    eprint!("error[E0024]: malformed command line\n{USAGE}");
     ExitCode::from(2)
 }
 
@@ -204,9 +201,8 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
         }
         "screenshot" => {
             let path = out.expect("the caller checked --out");
-            let bytes = kachel_ui::unbase64(result["png"].as_str().unwrap_or("")).ok_or_else(|| {
-                fail("E0013", "the screenshot is not base64".into())
-            })?;
+            let bytes = kachel_ui::unbase64(result["png"].as_str().unwrap_or(""))
+                .ok_or_else(|| fail("E0013", "the screenshot is not base64".into()))?;
             fs::write(path, &bytes).map_err(|e| fail("E0013", format!("cannot write {}: {e}", path.display())))?;
             format!("wrote {} ({}x{})\n", path.display(), result["w"], result["h"])
         }
@@ -216,12 +212,7 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
         },
         "state.set" => "ok\n".to_string(),
         "time.advance" => format!("advanced {}\n", result["advanced"]),
-        "fake.log" => result
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|action| format!("{action}\n"))
-            .collect(),
+        "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
         _ => format!("{result}\n"),
     })
 }

@@ -24,11 +24,7 @@
           "w": 200.0,
           "h": 40.0
         },
-        "props": {
-          "align": "Center",
-          "padding": 0.0,
-          "spacing": 8.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Text",
@@ -40,12 +36,43 @@
               "h": 18.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "left"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#ffffffff",
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "color": "#ffffffff"
+            }
           },
           {
             "type": "Boom",
@@ -71,13 +98,17 @@
                   "component": "Boom",
                   "code": "E0502",
                   "message": "division by zero",
-                  "at": "main.kl:2:19"
+                  "at": "main.kl:4:19"
                 },
                 "children": [],
-                "bindings": {}
+                "bindings": {},
+                "hovered": false,
+                "pressed": false
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "path": "Mixed/Boom",
             "state": {},
             "derived": {}
@@ -92,18 +123,92 @@
               "h": 18.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "right"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#ffffffff",
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "color": "#ffffffff"
+            }
           }
         ],
-        "bindings": {}
+        "bindings": {},
+        "hovered": false,
+        "pressed": false,
+        "style": [
+          {
+            "utility": "gap(2)",
+            "overridden": false
+          }
+        ],
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 8.0,
+          "background": "#00000000",
+          "border": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "border_color": "#ffffffff",
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "inherited": [],
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "row",
+          "justify": "start",
+          "items": "center"
+        }
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Mixed",
     "state": {},
     "derived": {}

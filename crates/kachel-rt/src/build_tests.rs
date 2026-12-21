@@ -93,10 +93,7 @@ fn wide_record_is_one_boxed_pointer() {
         let ty = Ty::Record(fields, None);
         let info = type_info(&ty);
         assert_eq!(info.layout().words(), 1);
-        let words = record(
-            info,
-            vec![("e", vec![5]), ("d", vec![4]), ("c", vec![3]), ("b", vec![2]), ("a", vec![1])],
-        );
+        let words = record(info, vec![("e", vec![5]), ("d", vec![4]), ("c", vec![3]), ("b", vec![2]), ("a", vec![1])]);
         assert_eq!(words.len(), 1);
         let owned = Owned::new(words, info);
         // SAFETY: the boxed object is live until `owned` is dropped.

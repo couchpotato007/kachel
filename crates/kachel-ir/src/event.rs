@@ -25,15 +25,14 @@ use kachel_diag::Span;
 use kachel_std::NiriOp;
 
 use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, SessionState, ROOT_OWNER};
-use crate::shell::{SurfaceEvent, Surfaces};
 use crate::niri::{Answer, Backend, FakeNiri, Niri, Scripted};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
+use crate::shell::{SurfaceEvent, Surfaces};
 use crate::signal::NodeId;
 use crate::watch::FileWatch;
 use crate::{FnId, Program};
 use kachel_rt::{array_new, str_new, time, type_info, Owned};
 use kachel_sema::Ty;
-
 
 /// The first delay before a `lines` source starts its process again, and the largest one (SPEC 9.3, ADR 0026).
 const BACKOFF_MIN: i64 = 1_000;
@@ -71,7 +70,9 @@ pub fn parse_fake_time(text: &str) -> Result<Clock, String> {
     let start = time::parse_rfc3339(&file.start)
         .ok_or_else(|| format!("`start` is not an RFC 3339 time: \"{}\"", file.start))?;
     let until = match &file.until {
-        Some(text) => time::parse_rfc3339(text).ok_or_else(|| format!("`until` is not an RFC 3339 time: \"{text}\""))?,
+        Some(text) => {
+            time::parse_rfc3339(text).ok_or_else(|| format!("`until` is not an RFC 3339 time: \"{text}\""))?
+        }
         None => start.saturating_add(60_000),
     };
     let zone = match &file.tz {
@@ -125,12 +126,7 @@ pub(crate) enum ProcKind {
     /// `proc.spawn`: the callback, as runtime words, is called with the result, at `span` (the call of `proc.spawn`).
     Spawn { callback: Owned, span: Span },
     /// `proc.lines`: the cell holds the last `keep` lines, which are kept in `lines`. `credits` limits the lines waiting in the loop.
-    Lines {
-        cell: NodeId,
-        keep: usize,
-        lines: VecDeque<Rc<str>>,
-        credits: Credits,
-    },
+    Lines { cell: NodeId, keep: usize, lines: VecDeque<Rc<str>>, credits: Credits },
 }
 
 impl ProcKind {
@@ -346,12 +342,7 @@ impl Sched {
 
     /// Cancels the timers whose action `matches`. A cancelled timer is never handled.
     pub(crate) fn cancel_where(&mut self, matches: impl Fn(&Action) -> bool) {
-        let ids: Vec<u64> = self
-            .pending
-            .iter()
-            .filter(|(_, p)| matches(&p.action))
-            .map(|(id, _)| *id)
-            .collect();
+        let ids: Vec<u64> = self.pending.iter().filter(|(_, p)| matches(&p.action)).map(|(id, _)| *id).collect();
         for id in ids {
             if let Some(p) = self.pending.remove(&id) {
                 if let Some(token) = p.token {
@@ -390,16 +381,7 @@ impl Sched {
         let id = self.next_proc;
         self.next_proc += 1;
         let started = self.now_ms();
-        self.procs.insert(
-            id,
-            ProcEntry {
-                kind,
-                spec,
-                child: None,
-                started,
-                backoff: BACKOFF_MIN,
-            },
-        );
+        self.procs.insert(id, ProcEntry { kind, spec, child: None, started, backoff: BACKOFF_MIN });
         self.launch(id);
         id
     }
@@ -419,17 +401,12 @@ impl Sched {
         let reaped = Arc::new(AtomicBool::new(false));
         match process::start(&entry.spec, lines.is_some()) {
             Ok(child) => {
-                entry.child = Some(Running {
-                    pid: child.id(),
-                    reaped: Arc::clone(&reaped),
-                });
+                entry.child = Some(Running { pid: child.id(), reaped: Arc::clone(&reaped) });
                 entry.started = now;
                 process::supervise(child, &entry.spec, lines, reaped, id, tx);
             }
             Err(message) => {
-                queue
-                    .borrow_mut()
-                    .push_back((None, Action::Proc { proc: id, event: ProcEvent::Done(Err(message)) }));
+                queue.borrow_mut().push_back((None, Action::Proc { proc: id, event: ProcEvent::Done(Err(message)) }));
             }
         }
     }
@@ -598,14 +575,7 @@ impl<'a> Runtime<'a> {
         let state = SessionState::new(Rc::clone(&sched));
         state.install_zone();
         let session = Session::with_evaluator(program, make(state))?;
-        Ok(Runtime {
-            program,
-            session,
-            sched,
-            events,
-            changed: Vec::new(),
-            keep_changed: false,
-        })
+        Ok(Runtime { program, session, sched, events, changed: Vec::new(), keep_changed: false })
     }
 
     /// From now on the signals that a flush of the loop changes are kept for `take_changed`. A UI calls it once.
@@ -729,11 +699,7 @@ impl<'a> Runtime<'a> {
         let sched = self.sched.borrow();
         let now = sched.now_ms();
         let clock = match &sched.fake {
-            Some(fake) => Clock::Fake(Fake {
-                start: now,
-                until: fake.until,
-                zone: fake.zone,
-            }),
+            Some(fake) => Clock::Fake(Fake { start: now, until: fake.until, zone: fake.zone }),
             None => Clock::Real,
         };
         let niri = sched.niri_backend.as_ref().and_then(|backend| backend.fake_log_parts()).map(|(log, recorded)| {
@@ -742,17 +708,15 @@ impl<'a> Runtime<'a> {
                 .iter()
                 .filter(|(id, _)| sched.pending.contains_key(id))
                 .filter_map(|(id, due)| match &sched.pending[id].action {
-                    Action::Niri(event) => Some((*due, Scripted { after_ms: (due - now).max(0), event: event.clone() })),
+                    Action::Niri(event) => {
+                        Some((*due, Scripted { after_ms: (due - now).max(0), event: event.clone() }))
+                    }
                     _ => None,
                 })
                 .collect();
             waiting.sort_by_key(|(due, _)| *due);
             let events = waiting.into_iter().map(|(_, scripted)| scripted).collect();
-            FakeNiri {
-                file: sched.niri.as_file(events),
-                log,
-                recorded,
-            }
+            FakeNiri { file: sched.niri.as_file(events), log, recorded }
         });
         (clock, niri)
     }
@@ -958,13 +922,7 @@ impl<'a> Runtime<'a> {
         };
         match event {
             ProcEvent::Line(line) => {
-                let ProcKind::Lines {
-                    cell,
-                    keep,
-                    lines,
-                    credits,
-                } = &mut entry.kind
-                else {
+                let ProcKind::Lines { cell, keep, lines, credits } = &mut entry.kind else {
                     return;
                 };
                 lines.push_back(line.into());
@@ -1021,9 +979,7 @@ impl<'a> Runtime<'a> {
         let start = now - now.rem_euclid(interval);
         self.session.write(cell, Owned::new(vec![start as u64], type_info(&Ty::Time)));
         let delay = start.saturating_add(interval).saturating_sub(now);
-        self.sched
-            .borrow_mut()
-            .schedule(delay, Action::Tick { cell, interval });
+        self.sched.borrow_mut().schedule(delay, Action::Tick { cell, interval });
     }
 }
 
@@ -1073,11 +1029,7 @@ mod tests {
     }
 
     fn fake(start: i64, until: i64) -> Clock {
-        Clock::Fake(Fake {
-            start,
-            until,
-            zone: None,
-        })
+        Clock::Fake(Fake { start, until, zone: None })
     }
 
     #[test]
@@ -1095,10 +1047,7 @@ mod tests {
         let mut out = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, fake(0, 2_500)).expect("a runtime");
         let cell = runtime.session().new_cell(time(-1));
-        runtime
-            .sched
-            .borrow_mut()
-            .schedule(1_000, Action::Tick { cell, interval: 1_000 });
+        runtime.sched.borrow_mut().schedule(1_000, Action::Tick { cell, interval: 1_000 });
         runtime.run_loop();
         // The ticks at 1000 and 2000 ran; the next one, at 3000, is after `until`, so the loop stopped.
         assert_eq!(runtime.session().peek(cell).expect("a value"), time(2_000));
@@ -1200,10 +1149,7 @@ mod tests {
         let mut out = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, fake(0, 60_000)).expect("a runtime");
         let cell = runtime.session().new_cell(time(-1));
-        runtime
-            .sched
-            .borrow_mut()
-            .schedule(1_000, Action::Tick { cell, interval: 1_000 });
+        runtime.sched.borrow_mut().schedule(1_000, Action::Tick { cell, interval: 1_000 });
         runtime.sched.borrow_mut().cancel_where(|a| matches!(a, Action::Tick { .. }));
         runtime.run_loop();
         assert_eq!(runtime.session().peek(cell).expect("a value"), time(-1));
@@ -1211,8 +1157,8 @@ mod tests {
 
     #[test]
     fn a_fake_file_gives_the_clock_and_its_defaults() {
-        let Clock::Fake(fake) = parse_fake_time(r#"{"start": "2026-12-19T12:34:00Z", "tz": "Europe/Berlin"}"#)
-            .expect("a clock")
+        let Clock::Fake(fake) =
+            parse_fake_time(r#"{"start": "2026-12-19T12:34:00Z", "tz": "Europe/Berlin"}"#).expect("a clock")
         else {
             panic!("a fake clock")
         };

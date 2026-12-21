@@ -1,6 +1,8 @@
 -- std/math (SPEC 8, M1 tickets #6 and #13): constants and functions on numbers. Float functions are native (see the
 -- intrinsic table in `kachel-std/src/lib.rs`); `abs` and `clamp` are written here.
 
+--- Constants and functions on numbers: `pi`, `e`, the float functions, `abs`, `clamp` and the wrapping integer arithmetic.
+
 --- The circle constant pi.
 pub let pi: float = 3.141592653589793
 
@@ -23,6 +25,17 @@ pub fn abs(x: int): int
 end
 
 --- `x` limited to the range from `lo` to `hi`: `lo` if `x` is below it, `hi` if above it.
+---
+--- ```kachel run
+--- import "std/math"
+---
+--- pub fn main()
+---   print(math.clamp(15, 0, 10))
+--- end
+--- ```
+--- ```output
+--- 10
+--- ```
 pub fn clamp(x: a, lo: a, hi: a): a where ord a
   if x < lo then
     lo

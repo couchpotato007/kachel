@@ -42,7 +42,12 @@ unsafe extern "C" fn len(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args:
 }
 
 /// `forall a. fn(a) -> string`: the text of the value in `args`, as `show` gives it.
-unsafe extern "C" fn show_native(_ctx: *mut RtCtx, tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn show_native(
+    _ctx: *mut RtCtx,
+    tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     let a: &TypeInfo = *tys;
     let words = words_at(args, 0, a.layout().words());
     *ret = str_new(&show(a.ty(), words));
@@ -134,15 +139,17 @@ unsafe extern "C" fn max(ctx: *mut RtCtx, tys: *const &'static TypeInfo, args: *
 }
 
 /// The smaller (`min`) or the greater (`max`) of the two arguments; on equal values the first is kept.
-unsafe fn choose(_ctx: *mut RtCtx, tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64, smaller: bool) -> u32 {
+unsafe fn choose(
+    _ctx: *mut RtCtx,
+    tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+    smaller: bool,
+) -> u32 {
     let a: &TypeInfo = *tys;
     let (words, mask) = (a.layout().words(), a.layout().ptrs());
     let (first, second) = (words_at(args, 0, words), words_at(args, words, words));
-    let take_second = if smaller {
-        order(a.ty(), second, first).is_lt()
-    } else {
-        order(a.ty(), first, second).is_lt()
-    };
+    let take_second = if smaller { order(a.ty(), second, first).is_lt() } else { order(a.ty(), first, second).is_lt() };
     let chosen = if take_second { second } else { first };
     put_words(ret, &copy_retained(chosen, mask));
     OK

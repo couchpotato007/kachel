@@ -1,144 +1,284 @@
-//! Headless rendering for the shell (SPEC section 10.5, ADR 0018): taffy lays out a box, cosmic-text shapes and
-//! rasterizes its text with the bundled font, tiny-skia composes the pixels. Output is premultiplied RGBA8.
+//! Headless rendering for the shell (SPEC section 10.5, ADR 0018, ADR 0037): cosmic-text shapes and rasterizes text with the
+//! bundled font, and wgpu draws the pixels (ADR 0060). Output is premultiplied RGBA8.
 
+pub mod gpu;
 pub mod paint;
 
-pub use paint::{line_height, text_size, Painter};
+pub use gpu::Gpu;
+pub use paint::{line_height, text_size, Command, DrawList, Measure, Painter};
 
 pub use cosmic_text::FontSystem;
 
-use cosmic_text::{
-    Attrs, Buffer, CacheKeyFlags, Color, Family, Metrics, Shaping, SwashCache, Wrap,
-};
-use taffy::prelude::*;
-pub use tiny_skia::Pixmap;
-use tiny_skia::{Color as SkColor, Paint, Rect, Transform};
+use std::cell::RefCell;
+use std::mem::ManuallyDrop;
+use std::sync::OnceLock;
 
-/// The bundled face (DejaVu Sans, see `fonts/LICENSE`). It is the only font the renderer loads.
-pub const FONT_DATA: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
-/// The family name of the bundled face, as stored in the font.
-pub const FONT_FAMILY: &str = "DejaVu Sans";
-/// Width and height of the spike box in pixels.
-pub const BOX_WIDTH: u32 = 200;
-pub const BOX_HEIGHT: u32 = 40;
-/// The text drawn by the spike.
-pub const SPIKE_TEXT: &str = "Kachel 12:34";
-
-const PADDING: f32 = 4.0;
-const FONT_SIZE: f32 = 18.0;
-const LINE_HEIGHT: f32 = 22.0;
-
-/// The part of `frame` at (`x`, `y`) with the size `w` x `h`, in pixels. None if it is empty or not inside the frame.
-pub fn crop(frame: &Pixmap, x: u32, y: u32, w: u32, h: u32) -> Option<Pixmap> {
-    let rect = tiny_skia::IntRect::from_xywh(i32::try_from(x).ok()?, i32::try_from(y).ok()?, w, h)?;
-    frame.clone_rect(rect)
+/// Why a list could not be drawn: the GPU has no usable adapter or device, the reason is the error of wgpu (E0028); or the
+/// GPU cannot draw this frame (E0029): the surface is empty after scaling, larger than the device allows, or its text does
+/// not fit the glyph atlas. A run-time library that cannot be loaded (the Vulkan loader) is E0030, and its text is the message.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RenderError {
+    NoAdapter(String),
+    /// The message of a run-time library that cannot be loaded (E0030).
+    Library(String),
+    /// The frame is `width` x `height` pixels, and the device allows `max` pixels per side.
+    FrameSize {
+        width: u32,
+        height: u32,
+        max: u32,
+    },
+    /// The text of the frame could not be prepared or drawn: the error of glyphon.
+    Text(String),
+    /// The surface is `width` x `height` logical pixels at `scale`, which rounds to no pixels or to more than the address
+    /// space.
+    EmptyFrame {
+        width: u32,
+        height: u32,
+        scale: f32,
+    },
 }
 
-/// A font system whose database holds exactly the bundled face. System fonts are never read.
-pub fn font_system() -> FontSystem {
-    let mut db = fontdb::Database::new();
-    db.load_font_data(FONT_DATA.to_vec());
-    FontSystem::new_with_locale_and_db("en-US".into(), db)
-}
-
-/// A rendered box and the number of text lines that layout produced for it.
-pub struct TextBox {
-    pub pixmap: Pixmap,
-    pub line_count: usize,
-}
-
-/// Lays out a fixed box with one line of text and rasterizes it: white background, black text, hinting off.
-/// The text node fills the box: a leaf without a size would have zero width and wrap every glyph.
-pub fn render_text_box(fs: &mut FontSystem, text: &str) -> TextBox {
-    let mut tree: TaffyTree<()> = TaffyTree::new();
-    let padding = taffy::Rect {
-        left: length(PADDING),
-        right: length(PADDING),
-        top: length(PADDING),
-        bottom: length(PADDING),
-    };
-    let text_node = tree
-        .new_leaf(Style {
-            padding,
-            size: Size {
-                width: percent(1.0),
-                height: percent(1.0),
-            },
-            ..Default::default()
-        })
-        .expect("taffy leaf");
-    let root = tree
-        .new_with_children(
-            Style {
-                size: Size {
-                    width: length(BOX_WIDTH as f32),
-                    height: length(BOX_HEIGHT as f32),
-                },
-                ..Default::default()
-            },
-            &[text_node],
-        )
-        .expect("taffy root");
-    tree.compute_layout(
-        root,
-        Size {
-            width: AvailableSpace::Definite(BOX_WIDTH as f32),
-            height: AvailableSpace::Definite(BOX_HEIGHT as f32),
-        },
-    )
-    .expect("taffy layout");
-    let text_layout = tree.layout(text_node).expect("taffy text layout");
-    let origin_x = text_layout.location.x + text_layout.padding.left;
-    let origin_y = text_layout.location.y + text_layout.padding.top;
-    let content_width =
-        text_layout.size.width - text_layout.padding.left - text_layout.padding.right;
-    let content_height =
-        text_layout.size.height - text_layout.padding.top - text_layout.padding.bottom;
-
-    let mut cache = SwashCache::new();
-    let mut buffer = Buffer::new(fs, Metrics::new(FONT_SIZE, LINE_HEIGHT));
-    let mut buffer = buffer.borrow_with(fs);
-    buffer.set_size(Some(content_width), Some(content_height));
-    buffer.set_wrap(Wrap::None);
-    let attrs = Attrs::new()
-        .family(Family::Name(FONT_FAMILY))
-        .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
-    buffer.set_text(text, &attrs, Shaping::Advanced, None);
-    buffer.shape_until_scroll(false);
-    let line_count = buffer.layout_runs().count();
-
-    let mut pixmap = Pixmap::new(BOX_WIDTH, BOX_HEIGHT).expect("pixmap size");
-    pixmap.fill(SkColor::WHITE);
-    buffer.draw(&mut cache, Color::rgb(0, 0, 0), |x, y, w, h, color| {
-        let mut paint = Paint::default();
-        paint.set_color_rgba8(color.r(), color.g(), color.b(), color.a());
-        if let Some(rect) =
-            Rect::from_xywh(origin_x + x as f32, origin_y + y as f32, w as f32, h as f32)
-        {
-            pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+impl RenderError {
+    /// The diagnostic code of the error.
+    pub fn code(&self) -> &'static str {
+        match self {
+            RenderError::NoAdapter(_) => "E0028",
+            RenderError::Library(_) => "E0030",
+            RenderError::FrameSize { .. } | RenderError::Text(_) | RenderError::EmptyFrame { .. } => "E0029",
         }
-    });
-    TextBox { pixmap, line_count }
-}
+    }
 
-/// Renders the spike box with `SPIKE_TEXT` and encodes it as PNG.
-pub fn render_spike_png() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let mut fs = font_system();
-    let TextBox { pixmap, .. } = render_text_box(&mut fs, SPIKE_TEXT);
-    Ok(pixmap.encode_png()?)
-}
-
-/// Converts premultiplied RGBA8 pixels to the `wl_shm` ARGB8888 layout in place.
-///
-/// ARGB8888 is one little-endian 32-bit word per pixel, so in memory the bytes are B, G, R, A. Alpha stays
-/// premultiplied, which is what compositors expect. Only the red and blue bytes change.
-pub fn rgba_to_argb8888_in_place(pixels: &mut [u8]) {
-    for px in pixels.as_chunks_mut::<4>().0 {
-        px.swap(0, 2);
+    /// The message after the code, without the `error[CODE]: ` prefix.
+    pub fn message(&self) -> String {
+        match self {
+            RenderError::NoAdapter(reason) => format!("no usable GPU adapter: {reason}"),
+            RenderError::Library(message) => message.clone(),
+            RenderError::FrameSize { width, height, max } => {
+                format!("the GPU cannot draw a frame of {width}x{height} pixels: the device allows {max} per side")
+            }
+            RenderError::Text(reason) => format!("the GPU cannot draw the text of the frame: {reason}"),
+            RenderError::EmptyFrame { width, height, scale } => format!(
+                "the surface is {width}x{height} at scale {scale}, which rounds to no pixels or to more than the address space"
+            ),
+        }
     }
 }
 
-/// A pixel where two renders differ: its position (x, y) and its premultiplied RGBA on each side.
+thread_local! {
+    /// The GPU of this thread, created on first use. A failure is kept too, so that every render reports it.
+    /// `ManuallyDrop`: wgpu panics when its queue is dropped during the destruction of thread-local storage, so the GPU
+    /// is never dropped there; the process end releases it.
+    static GPU: RefCell<ManuallyDrop<Option<Result<Gpu, RenderError>>>> = const { RefCell::new(ManuallyDrop::new(None)) };
+}
+
+/// The software Vulkan drivers the loader finds in the devshell: lavapipe and dzn (ADR 0066). Hidden when the machine's
+/// GPU cannot be told from the render nodes, so that the loader does not load them when a real GPU is there.
+pub const SOFTWARE_DRIVERS: &str = "*lvp_icd*,*dzn_icd*";
+
+/// The variables that name the Vulkan drivers or select among them. A user who sets one of them chose the drivers.
+const DRIVER_VARIABLES: [&str; 5] = [
+    "VK_ICD_FILENAMES",
+    "VK_DRIVER_FILES",
+    "VK_ADD_DRIVER_FILES",
+    "VK_LOADER_DRIVERS_SELECT",
+    "VK_LOADER_DRIVERS_DISABLE",
+];
+
+/// The kernel drivers of the GPUs kachel knows, with the glob of the ICD manifest names of their Vulkan drivers. The globs
+/// match the ICD manifest names of Mesa (`intel_icd`, `intel_hasvk_icd`, `radeon_icd`, ...) and NVIDIA (`nvidia_icd`).
+const KERNEL_DRIVERS: &[(&str, &str)] = &[
+    ("i915", "*intel*"),
+    ("xe", "*intel*"),
+    ("amdgpu", "*radeon*"),
+    ("radeon", "*radeon*"),
+    ("nouveau", "*nouveau*"),
+    ("nvidia", "*nvidia*"),
+    ("msm", "*freedreno*"),
+    ("asahi", "*asahi*"),
+    ("panfrost", "*panfrost*"),
+    ("panthor", "*panfrost*"),
+    ("v3d", "*broadcom*"),
+    ("vc4", "*broadcom*"),
+    ("virtio_gpu", "*virtio*"),
+];
+
+/// What kachel does with the Vulkan loader for this process (ADR 0066).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriverChoice {
+    /// Load only the drivers whose ICD manifest names match these globs (`VK_LOADER_DRIVERS_SELECT`).
+    Select(String),
+    /// Hide the software drivers of the devshell (`VK_LOADER_DRIVERS_DISABLE`), when the GPU is unknown.
+    Disable(&'static str),
+}
+
+/// The driver choice for this process, or `None` when a user variable of `DRIVER_VARIABLES` is set to a non-empty value:
+/// the user chose the drivers, and kachel does not interfere. `var` reads an environment variable; `kernel_drivers` are
+/// the kernel drivers of the render nodes. The globs of the known kernel drivers are selected, each once, in table order;
+/// without any, the software drivers are hidden (ADR 0066).
+pub fn driver_choice(var: impl Fn(&str) -> Option<String>, kernel_drivers: &[String]) -> Option<DriverChoice> {
+    let user_chose = DRIVER_VARIABLES.iter().any(|name| var(name).is_some_and(|value| !value.is_empty()));
+    if user_chose {
+        return None;
+    }
+    let mut globs: Vec<&str> = Vec::new();
+    for (kernel, glob) in KERNEL_DRIVERS {
+        if kernel_drivers.iter().any(|driver| driver == kernel) && !globs.contains(glob) {
+            globs.push(glob);
+        }
+    }
+    if globs.is_empty() {
+        Some(DriverChoice::Disable(SOFTWARE_DRIVERS))
+    } else {
+        Some(DriverChoice::Select(globs.join(",")))
+    }
+}
+
+/// The kernel drivers of the render nodes (`/sys/class/drm/renderD*/device/driver`), sorted. Entries that cannot be read
+/// are skipped.
+fn render_node_drivers() -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
+        return Vec::new();
+    };
+    let mut drivers: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+        .filter_map(|entry| std::fs::read_link(entry.path().join("device/driver")).ok())
+        .filter_map(|link| link.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .collect();
+    drivers.sort();
+    drivers
+}
+
+/// The driver choice made by `choose_vulkan_drivers`, or unset when none was made (no user variable applies, or no call).
+static CHOICE: OnceLock<DriverChoice> = OnceLock::new();
+
+/// Sets the Vulkan loader variables for this process so that it loads only the drivers of the machine's GPU, selected by
+/// the kernel drivers of the render nodes; when none is known, it hides the software drivers (ADR 0066). Nothing is set
+/// when a user variable names the drivers. The environment is process-wide, so this must be called before any other
+/// thread starts. Measured on niri (Intel Iris Xe, kernel driver i915): `VK_LOADER_DRIVERS_SELECT='*intel*'` leaves out
+/// LLVM, which hiding lavapipe and dzn did not.
+pub fn choose_vulkan_drivers() {
+    let Some(choice) = driver_choice(|name| std::env::var(name).ok(), &render_node_drivers()) else {
+        return;
+    };
+    match &choice {
+        DriverChoice::Select(globs) => std::env::set_var("VK_LOADER_DRIVERS_SELECT", globs),
+        DriverChoice::Disable(globs) => std::env::set_var("VK_LOADER_DRIVERS_DISABLE", globs),
+    }
+    let _ = CHOICE.set(choice);
+}
+
+/// The driver choice that `choose_vulkan_drivers` made for this process, if it made one.
+pub(crate) fn chosen_drivers() -> Option<&'static DriverChoice> {
+    CHOICE.get()
+}
+
+/// Draws `list` on the GPU (ADR 0037). Without a usable adapter it is E0028; without the Vulkan loader E0030.
+pub fn render(list: &DrawList, fs: &mut FontSystem) -> Result<Frame, RenderError> {
+    with_gpu(Gpu::new, |gpu| gpu.render(list, fs))
+}
+
+/// Runs `f` on the GPU of this thread, the one process GPU (ADR 0063). `create` makes it on the first use; if that fails,
+/// every use reports the same error (E0028, or E0030 for a library that cannot be loaded).
+pub fn with_gpu<R>(
+    create: impl FnOnce() -> Result<Gpu, RenderError>,
+    f: impl FnOnce(&mut Gpu) -> Result<R, RenderError>,
+) -> Result<R, RenderError> {
+    GPU.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        match (*slot).get_or_insert_with(create) {
+            Ok(gpu) => f(gpu),
+            Err(error) => Err(error.clone()),
+        }
+    })
+}
+
+/// The bundled faces (DejaVu Sans regular and bold, see `fonts/LICENSE`). They are the only fonts the renderer loads.
+pub const FONT_DATA: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
+/// The bold face of the bundled family (weight 700, ADR 0033).
+pub const FONT_DATA_BOLD: &[u8] = include_bytes!("../fonts/DejaVuSans-Bold.ttf");
+/// The family name of the bundled face, as stored in the font.
+pub const FONT_FAMILY: &str = "DejaVu Sans";
+
+/// A rendered surface: `width` x `height` device pixels, premultiplied RGBA8, row-major, without padding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl Frame {
+    /// The frame as PNG bytes: RGBA8, straight alpha (the pixels are demultiplied, see `demultiply`), no interlacing.
+    pub fn encode_png(&self) -> Result<Vec<u8>, String> {
+        let (width, height) = (self.width, self.height);
+        if width == 0 || height == 0 {
+            return Err("an empty frame".to_string());
+        }
+        if self.pixels.len() != width as usize * height as usize * 4 {
+            return Err("a frame of the wrong size".to_string());
+        }
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::default());
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(&demultiply(&self.pixels)).map_err(|e| e.to_string())?;
+        writer.finish().map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+}
+
+/// Premultiplied RGBA8 to straight RGBA8: each colour channel `c` becomes `c * 255 / a`, rounded to the nearest value; a
+/// pixel with alpha 0 becomes all zero.
+fn demultiply(pixels: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pixels.len());
+    for px in pixels.as_chunks::<4>().0 {
+        let a = px[3] as u32;
+        if a == 0 {
+            out.extend_from_slice(&[0, 0, 0, 0]);
+            continue;
+        }
+        for &c in &px[..3] {
+            // Round half up: (2 * c * 255 + a) / (2 * a) is c * 255 / a rounded to the nearest integer.
+            out.push(((2 * c as u32 * 255 + a) / (2 * a)) as u8);
+        }
+        out.push(px[3]);
+    }
+    out
+}
+
+/// The part of `frame` at (`x`, `y`) with the size `w` x `h`, in pixels, cut to the frame. None if it is empty or not
+/// inside the frame.
+pub fn crop(frame: &Frame, x: u32, y: u32, w: u32, h: u32) -> Option<Frame> {
+    i32::try_from(x).ok()?;
+    i32::try_from(y).ok()?;
+    let right = x.checked_add(w)?.min(frame.width);
+    let bottom = y.checked_add(h)?.min(frame.height);
+    if right <= x || bottom <= y {
+        return None;
+    }
+    let (width, height) = (right - x, bottom - y);
+    let row = width as usize * 4;
+    let stride = frame.width as usize * 4;
+    let mut pixels = Vec::with_capacity(row * height as usize);
+    for line in y..bottom {
+        let start = line as usize * stride + x as usize * 4;
+        pixels.extend_from_slice(&frame.pixels[start..start + row]);
+    }
+    Some(Frame { width, height, pixels })
+}
+
+/// A font system whose database holds exactly the two bundled faces. System fonts are never read.
+pub fn font_system() -> FontSystem {
+    let mut db = fontdb::Database::new();
+    db.load_font_data(FONT_DATA.to_vec());
+    db.load_font_data(FONT_DATA_BOLD.to_vec());
+    FontSystem::new_with_locale_and_db("en-US".into(), db)
+}
+
+/// A pixel where two renders differ: its position (x, y) and its straight RGBA on each side.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PixelDifference {
     pub x: u32,
@@ -147,41 +287,129 @@ pub struct PixelDifference {
     pub jit: [u8; 4],
 }
 
+/// Decodes a PNG of RGBA8 pixels: the width, the height and the straight RGBA bytes. None for any other file.
+fn decode_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return None;
+    }
+    buf.truncate(info.buffer_size());
+    Some((info.width, info.height, buf))
+}
+
 /// The first pixel where two PNG files of a render differ (`--backend=both`, ADR 0040). `None` when the pixels are the
 /// same, or when a file does not decode (the caller then compares the bytes).
 pub fn first_pixel_difference(a: &[u8], b: &[u8]) -> Option<PixelDifference> {
-    let (a, b) = (Pixmap::decode_png(a).ok()?, Pixmap::decode_png(b).ok()?);
-    if (a.width(), a.height()) != (b.width(), b.height()) {
+    let ((aw, ah, a), (bw, bh, b)) = (decode_rgba(a)?, decode_rgba(b)?);
+    if (aw, ah) != (bw, bh) {
         return None;
     }
-    let width = a.width() as usize;
-    let index = a.data().chunks(4).zip(b.data().chunks(4)).position(|(x, y)| x != y)?;
+    let width = aw as usize;
+    let index = a.chunks(4).zip(b.chunks(4)).position(|(x, y)| x != y)?;
     let pixel = |data: &[u8]| -> [u8; 4] { data[index * 4..index * 4 + 4].try_into().expect("four bytes of a pixel") };
-    Some(PixelDifference {
-        x: (index % width) as u32,
-        y: (index / width) as u32,
-        interp: pixel(a.data()),
-        jit: pixel(b.data()),
-    })
+    Some(PixelDifference { x: (index % width) as u32, y: (index / width) as u32, interp: pixel(&a), jit: pixel(&b) })
+}
+
+/// Points wgpu at lavapipe for the in-process GPU tests of this crate: once per test process, from `KACHEL_LAVAPIPE_ICD`
+/// (set by the devshell), before the first render. It panics when the variable is missing.
+#[cfg(test)]
+pub(crate) fn use_lavapipe() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let icd = std::env::var("KACHEL_LAVAPIPE_ICD")
+            .expect("KACHEL_LAVAPIPE_ICD is not set: run the tests with `nix develop -c cargo test`");
+        std::env::set_var("VK_ICD_FILENAMES", icd);
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A thread that rendered on the GPU ends without a panic: its GPU is dropped while the thread-local storage is being
+    /// destroyed, which wgpu does not allow (the golden run of M4-10 panicked there). With lavapipe the render must work.
     #[test]
-    fn rgba_to_argb8888_swaps_red_and_blue() {
-        let mut px = [0x10, 0x20, 0x30, 0x40, 0xaa, 0xbb, 0xcc, 0xff];
-        rgba_to_argb8888_in_place(&mut px);
-        assert_eq!(px, [0x30, 0x20, 0x10, 0x40, 0xcc, 0xbb, 0xaa, 0xff]);
+    fn a_thread_that_rendered_on_the_gpu_ends_without_a_panic() {
+        use_lavapipe();
+        let handle = std::thread::spawn(move || {
+            let mut fs = font_system();
+            let mut painter = Painter::new(&mut fs, 8, 8, 1.0, [0, 0, 0, 255]).expect("a surface");
+            painter.rect(0.0, 0.0, 4.0, 4.0, 0.0, [255, 0, 0, 255]);
+            render(&painter.finish(), &mut fs).expect("the GPU renders with lavapipe");
+        });
+        handle.join().expect("the thread ends without a panic");
     }
 
-    /// A 3x2 PNG filled with one colour, and the same with the red of the pixel (2, 1) changed.
+    /// The bundled faces are the only fonts of the database: the regular and the bold face of DejaVu Sans (M4-06).
+    #[test]
+    fn font_database_holds_only_the_bundled_faces() {
+        let mut fs = font_system();
+        let faces: Vec<_> = fs.db_mut().faces().collect();
+        assert_eq!(faces.len(), 2, "expected exactly the two bundled faces, found {}", faces.len());
+        let mut weights: Vec<u16> = faces.iter().map(|face| face.weight.0).collect();
+        weights.sort_unstable();
+        assert_eq!(weights, vec![400, 700], "the regular and the bold face");
+        for face in &faces {
+            assert!(
+                face.families.iter().any(|(name, _)| name == FONT_FAMILY),
+                "bundled face is not {FONT_FAMILY}: {:?}",
+                face.families
+            );
+        }
+    }
+
+    /// A 4x3 frame whose pixel (x, y) has the red channel `x` and the green channel `y`.
+    fn grid() -> Frame {
+        let mut pixels = Vec::new();
+        for y in 0..3u8 {
+            for x in 0..4u8 {
+                pixels.extend_from_slice(&[x, y, 0, 255]);
+            }
+        }
+        Frame { width: 4, height: 3, pixels }
+    }
+
+    #[test]
+    fn crop_takes_the_rectangle_and_cuts_it_to_the_frame() {
+        let inner = crop(&grid(), 1, 1, 2, 1).expect("a crop inside the frame");
+        assert_eq!((inner.width, inner.height), (2, 1));
+        assert_eq!(inner.pixels, [1, 1, 0, 255, 2, 1, 0, 255]);
+        let cut = crop(&grid(), 3, 2, 5, 5).expect("a crop that leaves the frame");
+        assert_eq!((cut.width, cut.height), (1, 1));
+        assert_eq!(cut.pixels, [3, 2, 0, 255]);
+    }
+
+    #[test]
+    fn crop_is_none_outside_the_frame_or_when_empty() {
+        assert_eq!(crop(&grid(), 4, 0, 1, 1), None);
+        assert_eq!(crop(&grid(), 0, 0, 0, 2), None);
+    }
+
+    /// A frame is written as straight RGBA: each channel is demultiplied, rounded to the nearest value, and an alpha of 0
+    /// is all zero. The decoded PNG holds exactly those bytes.
+    #[test]
+    fn a_frame_round_trips_through_png_with_demultiplied_pixels() {
+        let frame = Frame { width: 3, height: 1, pixels: vec![128, 0, 0, 128, 10, 0, 0, 20, 0, 0, 0, 0] };
+        let png = frame.encode_png().expect("a PNG");
+        let (width, height, rgba) = decode_rgba(&png).expect("the PNG decodes as RGBA8");
+        assert_eq!((width, height), (3, 1));
+        // 128 * 255 / 128 = 255; 10 * 255 / 20 = 127.5, rounded up to 128.
+        assert_eq!(rgba, [255, 0, 0, 128, 128, 0, 0, 20, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn an_empty_frame_or_one_of_the_wrong_size_has_no_png() {
+        assert!(Frame { width: 0, height: 1, pixels: vec![] }.encode_png().is_err());
+        assert!(Frame { width: 2, height: 1, pixels: vec![0; 4] }.encode_png().is_err());
+    }
+
+    /// A 3x2 frame filled with one colour, and the same with the red of the pixel (2, 1) changed.
     fn pngs() -> (Vec<u8>, Vec<u8>) {
-        let mut a = Pixmap::new(3, 2).expect("a pixmap");
-        a.fill(tiny_skia::Color::from_rgba8(10, 20, 30, 255));
+        let a = Frame { width: 3, height: 2, pixels: [10, 20, 30, 255].repeat(6) };
         let mut b = a.clone();
-        b.data_mut()[(3 + 2) * 4] = 99;
+        b.pixels[(3 + 2) * 4] = 99;
         (a.encode_png().expect("a PNG"), b.encode_png().expect("a PNG"))
     }
 
@@ -199,5 +427,42 @@ mod tests {
         let (a, _) = pngs();
         assert_eq!(first_pixel_difference(&a, &a), None, "the same pixels");
         assert_eq!(first_pixel_difference(&a, b"not a png"), None, "a file that does not decode");
+    }
+
+    /// The choice for the variables in `set` (name, value) and the kernel drivers `kernel`.
+    fn choice_with(set: &[(&str, &str)], kernel: &[&str]) -> Option<DriverChoice> {
+        let kernel: Vec<String> = kernel.iter().map(|s| s.to_string()).collect();
+        driver_choice(|name| set.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string()), &kernel)
+    }
+
+    fn select(globs: &str) -> Option<DriverChoice> {
+        Some(DriverChoice::Select(globs.to_string()))
+    }
+
+    #[test]
+    fn a_user_driver_variable_leaves_the_drivers_alone() {
+        for name in DRIVER_VARIABLES {
+            assert_eq!(choice_with(&[(name, "/some/value")], &["i915"]), None, "{name} is set by the user");
+        }
+    }
+
+    #[test]
+    fn an_empty_driver_variable_counts_as_unset() {
+        for name in DRIVER_VARIABLES {
+            assert_eq!(choice_with(&[(name, "")], &["i915"]), select("*intel*"), "{name} is empty");
+        }
+    }
+
+    #[test]
+    fn the_drivers_of_the_render_node_are_selected() {
+        assert_eq!(choice_with(&[], &["i915"]), select("*intel*"));
+        assert_eq!(choice_with(&[], &["i915", "amdgpu"]), select("*intel*,*radeon*"));
+        assert_eq!(choice_with(&[], &["xe", "i915"]), select("*intel*"), "one glob per driver name");
+    }
+
+    #[test]
+    fn an_unknown_kernel_driver_falls_back_to_hiding_the_software_drivers() {
+        assert_eq!(choice_with(&[], &[]), Some(DriverChoice::Disable(SOFTWARE_DRIVERS)));
+        assert_eq!(choice_with(&[], &["vkms"]), Some(DriverChoice::Disable(SOFTWARE_DRIVERS)));
     }
 }

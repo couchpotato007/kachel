@@ -1,6 +1,6 @@
 # 0046: Enums, `match` and `try` on the JIT (M3-14)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0036 fixes the layout of enums: a fieldless enum (no variant with a payload) is one tag word; an enum with a payload

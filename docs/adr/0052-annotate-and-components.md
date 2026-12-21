@@ -1,6 +1,6 @@
 # 0052: `kachel annotate` and components (#82)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 `kachel annotate` (SPEC 11.1) inserts the inferred signature of every function that lacks a parameter or return

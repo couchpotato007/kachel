@@ -1,6 +1,6 @@
 # 0047: Arrays, ranges, maps and `for` on the JIT (M3-15)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0036 fixes the layout of arrays (an object with length, capacity and an element buffer) and of maps (an object with

@@ -478,11 +478,8 @@ impl Gen {
                     self.constructs.insert("int_div");
                     let op = *self.rng.pick(&["/", "%"]);
                     // Mostly a nonzero literal divisor; sometimes any expression, which may panic (E0502).
-                    let divisor = if self.rng.chance(80) {
-                        Expr::Int(1 + self.rng.below(7))
-                    } else {
-                        self.expr(ty, depth - 1)
-                    };
+                    let divisor =
+                        if self.rng.chance(80) { Expr::Int(1 + self.rng.below(7)) } else { self.expr(ty, depth - 1) };
                     Expr::Bin(op, Box::new(self.expr(ty, depth - 1)), Box::new(divisor))
                 }
                 _ => {
@@ -946,7 +943,12 @@ impl Gen {
     }
 
     fn sig_of(name: &str, params: &[(String, Ty)], ret: &Ty, bounded: bool) -> Sig {
-        Sig { name: name.to_string(), params: params.iter().map(|(_, t)| t.clone()).collect(), ret: ret.clone(), bounded }
+        Sig {
+            name: name.to_string(),
+            params: params.iter().map(|(_, t)| t.clone()).collect(),
+            ret: ret.clone(),
+            bounded,
+        }
     }
 
     /// One top-level function (or, for mutual recursion, two). Each is generated before the functions that call it, so
@@ -1004,7 +1006,8 @@ impl Gen {
     /// A function that takes the value of an `Option`-returning function with `try` and returns `Some` of it. Without
     /// such a callee, it is an `option_fn`.
     fn try_fn(&mut self) -> FnDef {
-        let callees: Vec<Sig> = self.fns.iter().filter(|s| matches!(s.ret, Ty::Option(_)) && !s.bounded).cloned().collect();
+        let callees: Vec<Sig> =
+            self.fns.iter().filter(|s| matches!(s.ret, Ty::Option(_)) && !s.bounded).cloned().collect();
         if callees.is_empty() {
             return self.option_fn();
         }
@@ -1018,7 +1021,11 @@ impl Gen {
         let args: Vec<Expr> = callee.params.iter().map(|p| self.expr(p, 2)).collect();
         let bound = self.fresh_name();
         let value_ty = (*inner).clone();
-        let body = vec![Stmt::Let(bound.clone(), value_ty.clone(), Expr::Try(Box::new(Expr::FnCall(callee.name.clone(), args))))];
+        let body = vec![Stmt::Let(
+            bound.clone(),
+            value_ty.clone(),
+            Expr::Try(Box::new(Expr::FnCall(callee.name.clone(), args))),
+        )];
         self.scope.push((bound, value_ty.clone()));
         let tail = Expr::Some(Box::new(self.expr(&value_ty, 3)));
         self.scope.truncate(saved);
@@ -1214,7 +1221,8 @@ pub fn generate(seed: u64) -> Program {
     }
     for _ in 0..(3 + gen.rng.below(10)) {
         let roll = gen.rng.below(10);
-        let arrays: Vec<(String, Ty)> = gen.mutable.iter().filter(|(_, ty)| matches!(ty, Ty::Array(_))).cloned().collect();
+        let arrays: Vec<(String, Ty)> =
+            gen.mutable.iter().filter(|(_, ty)| matches!(ty, Ty::Array(_))).cloned().collect();
         if roll < 2 && !arrays.is_empty() {
             gen.constructs.insert("array_assign");
             let (name, ty) = gen.rng.pick(&arrays).clone();

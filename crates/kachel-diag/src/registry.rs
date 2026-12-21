@@ -302,7 +302,8 @@ E0016: no Wayland display for the bars
 
 `kachel run` shows its bars on the Wayland display named by `$WAYLAND_DISPLAY` (ADR 0032). When the variable is not set,
 a `shell.bar` the program asks for is refused with this error: the run goes on without the bar and exits with code 1.
-When the variable names a display that cannot be reached, the run stops with this error. `--headless` renders the bars
+When the variable names a display that cannot be reached, the run stops with this error. A display that exists but whose
+library cannot be loaded is E0030. `--headless` renders the bars
 offscreen instead, and needs no display.
 
 Wrong: a bar in a session without a Wayland display.
@@ -2221,6 +2222,61 @@ Corrected:
 ",
     },
     CodeInfo {
+        code: "E0514",
+        title: "a negative step of the spacing scale",
+        explain: "\
+E0514: the step of the spacing scale must be >= 0, found -1
+
+A spacing utility of `kachel/style` takes a step of the 4px scale: `s.p(2)` is 8px (ADR 0033). A step is a whole number
+of at least 0, so the call with a negative step panics, when it is made. The panic is reported like any other (exit code
+101). Use `_px` for a length that is not on the scale.
+
+Wrong: the step is negative.
+
+    import \"kachel/style\" as s
+
+    pub fn main()
+      print(s.p(-1))
+    end
+
+Corrected: use a step of 0 or more, or a free length.
+
+    import \"kachel/style\" as s
+
+    pub fn main()
+      print(s.p(1))
+      print(s.p_px(1px))
+    end
+",
+    },
+    CodeInfo {
+        code: "E0515",
+        title: "an opacity outside 0 to 100",
+        explain: "\
+E0515: opacity must be between 0 and 100, found 150
+
+The `opacity` utility of `kachel/style` takes a percent: `s.opacity(50)` paints the element and everything in it at half
+strength (ADR 0033). A value below 0 or above 100 has no meaning, so the call panics when it is made. The panic is reported
+like any other (exit code 101). Use a value from 0 to 100.
+
+Wrong: the percent is above 100.
+
+    import \"kachel/style\" as s
+
+    pub fn main()
+      print(s.opacity(150))
+    end
+
+Corrected: use a percent from 0 to 100.
+
+    import \"kachel/style\" as s
+
+    pub fn main()
+      print(s.opacity(50))
+    end
+",
+    },
+    CodeInfo {
         code: "W0002",
         title: "a service has no backend",
         explain: "\
@@ -2362,7 +2418,8 @@ W0010: hot reload cannot watch a directory
 Hot reload watches the `.kl` files of the project directory and its subdirectories (ADR 0034). When inotify cannot watch a
 directory (it cannot be read, or the user's watch limit is reached), the warning names the directory and the cause, once
 for each directory. The run goes on, but a change in that directory is not seen, so it needs a restart. The exit code is
-not changed.
+not changed. The project root of a shell run is watched the same way: when the root cannot be watched, the warning names
+it, and a change to the program is not seen until the shell is restarted.
 
 Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
 
@@ -2388,6 +2445,223 @@ Wrong: the bar has no height.
 Corrected: give the bar a height of at least 1px, such as `height = 30px`.
 ",
     },
+    CodeInfo {
+        code: "E0022",
+        title: "cannot write an output file",
+        explain: "\
+E0022: cannot write an output file
+
+`kachel render` writes the PNG to the file given with `--out`, and the scene as JSON next to it (the same name with the
+extension `.json`). `kachel annotate` writes the files it changes in place. A write fails when the directory of the file
+does not exist, or when the file or its directory cannot be written. The command stops with exit code 1, and the message
+names the cause.
+
+Wrong: the directory `out` does not exist, so the PNG cannot be written there.
+
+    kachel render main.kl --component Bar --size 300x30 --out out/bar.png
+
+Corrected: create the directory first.
+
+    mkdir out
+    kachel render main.kl --component Bar --size 300x30 --out out/bar.png
+",
+    },
+    CodeInfo {
+        code: "E0023",
+        title: "cannot read a project directory",
+        explain: "\
+E0023: cannot read a project directory
+
+The commands that read a program (`kachel check`, `kachel run`, `kachel query` and the others) read the `.kl` files of
+the directory they are given and of its subdirectories. A directory that exists but cannot be read (its permissions do
+not let the user list it) stops the command with exit code 1 and this error. The message names the cause.
+
+Wrong: the subdirectory `src/old` cannot be read by the user who runs the command.
+
+    chmod 000 src/old
+    kachel check src
+
+Corrected: make the directory readable, or move it out of the project.
+",
+    },
+    CodeInfo {
+        code: "E0024",
+        title: "malformed command line",
+        explain: "\
+E0024: malformed command line
+
+`kachel` takes a subcommand, then its flags and arguments. A command line without a known subcommand, with a flag the
+subcommand does not take, or without a required argument prints E0024, then the usage, and exits with code 2. The
+same code is printed by `kachel explain CODE` for a code that is not registered (with exit code 1), and by
+`kachel inspect screenshot` without `--out`.
+
+Wrong: `chek` is not a subcommand.
+
+    kachel chek main.kl
+
+Corrected: the subcommand is `check`.
+
+    kachel check main.kl
+",
+    },
+    CodeInfo {
+        code: "E0025",
+        title: "the inspector rejected the request",
+        explain: "\
+E0025: the inspector rejected the request
+
+`kachel inspect` sends one request to the inspector socket of a running shell (ADR 0031). When the inspector answers
+with an error that carries no kachel code, the command prints E0025 and the message of the error, and exits with code 1.
+An error that carries a kachel code (such as E0013) is printed with that code instead.
+
+Wrong: `no_such_method` is not a method of the inspector.
+
+    kachel inspect --socket SOCK no_such_method
+
+Corrected: give the name of a method the inspector has. The methods are listed in `docs/SPEC.md`, section 11.2.
+",
+    },
+    CodeInfo {
+        code: "E0026",
+        title: "internal error",
+        explain: "\
+E0026: internal error
+
+A state that kachel should never reach: a bug in kachel itself, not in the program. The command stops with exit code 70
+and prints the message. One example is a run with `KACHEL_LEAK_CHECK=1` that ends with a heap object still alive
+(ADR 0054, point 6). Another is the JIT returning a panic where only a refusal is expected (ADR 0059): the run then goes
+on with the interpreter, and the message is printed. Such a run is not caused by a mistake in the program, so no change
+to the program fixes it.
+
+Wrong: the program is correct, and the run still ends with E0026 (`KACHEL_LEAK_CHECK=1 kachel run main.kl`).
+
+Corrected: report the program and the command to the kachel repository. Until it is fixed, run without
+`KACHEL_LEAK_CHECK=1`.
+",
+    },
+    CodeInfo {
+        code: "E0027",
+        title: "no such package or item for kachel doc",
+        explain: "\
+E0027: no such package or item for kachel doc
+
+`kachel doc PKG` and `kachel doc PKG.NAME` take the import path of an embedded package (`std/...` or `kachel/...`, as
+`kachel doc` lists them) and, after the dot, the name of a `pub` item of that package. The command stops with exit code 1
+when the package is not embedded or the package has no `pub` item of that name. Enum variants are not items: they are
+part of their enum.
+
+Wrong: `kachel doc std/strings` (no such package), or `kachel doc std/proc.spawnn` (no such item).
+
+Corrected: `kachel doc` lists the packages; `kachel doc std/proc` lists the items of one package, and then its names can be
+used as `kachel doc std/proc.spawn`.
+",
+    },
+    CodeInfo {
+        code: "E0028",
+        title: "no usable GPU adapter",
+        explain: "\
+E0028: no usable GPU adapter
+
+kachel draws every frame on the GPU through wgpu (ADR 0037, ADR 0060). When the process cannot create a GPU adapter
+or device, the commands that render (`kachel render`, `kachel run --headless --snapshot`, and the inspector's
+`screenshot`) stop with exit code 1 and this error; the message names the reason that wgpu gives. Headless, the GPU is
+lavapipe, the software Vulkan driver of the devshell (ADR 0037), so `VK_ICD_FILENAMES` must name its ICD file. A run on a
+display loads only the Vulkan drivers of the machine's GPU when no `VK_*` driver variable is set (ADR 0066), and the message
+then names them; without a known GPU it hides the software drivers (lavapipe and dzn) instead. Setting
+`VK_LOADER_DRIVERS_SELECT='*'` loads all drivers.
+
+Wrong: this machine has no Vulkan driver, so the GPU finds no adapter (here the driver file is missing).
+
+    VK_ICD_FILENAMES=/nonexistent.json kachel render main.kl --out out.png
+
+Corrected: install the Vulkan driver of the GPU. On a machine without a GPU, point `VK_ICD_FILENAMES` at the lavapipe
+ICD file, as the devshell does with `KACHEL_LAVAPIPE_ICD`.
+
+    VK_ICD_FILENAMES=$KACHEL_LAVAPIPE_ICD kachel render main.kl --out out.png",
+    },
+    CodeInfo {
+        code: "E0029",
+        title: "the GPU cannot draw this frame",
+        explain: "\
+E0029: the GPU cannot draw this frame
+
+kachel draws every frame on the GPU (ADR 0037, ADR 0060). A frame that the GPU cannot draw stops the commands that render
+(`kachel render`, `kachel run --headless --snapshot`) with exit code 1 and this error. There are three causes: the surface
+is empty after scaling, because `--size` times `--scale` rounds to 0 pixels on a side (or to more than the address space);
+a side of the frame in pixels is larger than the GPU allows (`max_texture_dimension_2d`, the message names the limit); or
+the text of the frame does not fit the glyph atlas of the GPU. The message names the frame that failed.
+
+Wrong: a surface of 10x10 logical pixels at scale 0.01 has no pixels, because 10 times 0.01 rounds to 0.
+
+    kachel render main.kl --component Hello --size 10x10 --scale 0.01 --out out.png
+
+Corrected: a scale that gives at least one device pixel on each side.
+
+    kachel render main.kl --component Hello --size 10x10 --scale 1 --out out.png
+
+Wrong: a frame 100000 pixels wide is larger than the GPU allows.
+
+    kachel render main.kl --component Hello --size 100000x10 --out out.png
+
+Corrected: a width within the limit of the GPU, such as 1000 pixels. Less text helps when the atlas is full.
+
+    kachel render main.kl --component Hello --size 1000x10 --out out.png",
+    },
+    CodeInfo {
+        code: "E0030",
+        title: "a run-time library cannot be loaded",
+        explain: "\
+E0030: a run-time library cannot be loaded
+
+kachel loads `libwayland-client.so` (for bars on a display) and `libvulkan.so.1` (for every frame) when it runs, not when it
+is linked. They are found through the run path of the binary (the `kachel` package of the flake, `nix build .#kachel`) or
+through `LD_LIBRARY_PATH` (the devshell sets it). When neither names a copy of the library, the command stops with exit
+code 1 and this error; the message names the library. A display that does not exist is E0016 instead.
+
+Wrong: a binary built with `cargo build`, started outside the devshell, where `LD_LIBRARY_PATH` is not set.
+
+    $CARGO_TARGET_DIR/debug/kachel run shell.kl
+
+Corrected: run it inside the devshell, for example `nix develop -c cargo run -p kachel-cli -- run shell.kl`, or use the
+`kachel` package, whose run path names the libraries:
+
+    nix build .#kachel
+    result/bin/kachel run shell.kl
+
+Installing the libraries system-wide also works.",
+    },
+    CodeInfo {
+        code: "W0012",
+        title: "the aarch64 cross check failed",
+        explain: "\
+W0012: the aarch64 cross check failed
+
+With `KACHEL_JIT_CROSS_CHECK` set, the JIT also generates the machine code of the program for aarch64 and checks that
+it can be generated (a development check, ADR 0059). When that generation fails, the warning names the cause. The run
+goes on, and the exit code is not changed. The check does not change the output of the program.
+
+Wrong: `KACHEL_JIT_CROSS_CHECK=1 kachel run main.kl` on a program whose aarch64 code cannot be generated.
+
+Corrected: the warning is a report for kachel's developers. Run without `KACHEL_JIT_CROSS_CHECK` for the normal run, and
+report the program if the check fails.
+",
+    },
+    CodeInfo {
+        code: "W0013",
+        title: "cannot write the perf map",
+        explain: "\
+W0013: cannot write the perf map
+
+With `KACHEL_PERF_MAP=1`, the JIT writes a perf map (`/tmp/perf-PID.map`) for `perf`, so that the compiled functions get
+their names in profiles. When the map cannot be written (the directory is not writable, or the disk is full), the warning
+names the cause. The run goes on, the output of the program is the same, and the exit code is not changed. Profiles then
+show the compiled functions without names.
+
+Wrong: `/tmp` is not writable for the user who runs `KACHEL_PERF_MAP=1 kachel run main.kl`.
+
+Corrected: make the directory writable, or run without `KACHEL_PERF_MAP`.
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.
@@ -2404,9 +2678,7 @@ pub fn missing_coverage(codes: &[CodeInfo], golden_texts: &[String]) -> Vec<Stri
         .filter(|info| {
             let json = format!("\"code\": \"{}\"", info.code);
             let text = format!("[{}]", info.code);
-            let covered = golden_texts
-                .iter()
-                .any(|t| t.contains(&json) || t.contains(&text));
+            let covered = golden_texts.iter().any(|t| t.contains(&json) || t.contains(&text));
             info.explain.trim().is_empty() || !covered
         })
         .map(|info| info.code.to_string())
@@ -2440,14 +2712,9 @@ mod tests {
 
     #[test]
     fn coverage_counts_json_and_text_golden_mentions() {
-        let codes = [
-            CodeInfo { code: "E1", title: "t", explain: "e" },
-            CodeInfo { code: "E2", title: "t", explain: "e" },
-        ];
-        let golden = vec![
-            r#"{"diagnostics": [{"code": "E1"}]}"#.to_string(),
-            "x.kl:1:1: error[E2]: m\n".to_string(),
-        ];
+        let codes =
+            [CodeInfo { code: "E1", title: "t", explain: "e" }, CodeInfo { code: "E2", title: "t", explain: "e" }];
+        let golden = vec![r#"{"diagnostics": [{"code": "E1"}]}"#.to_string(), "x.kl:1:1: error[E2]: m\n".to_string()];
         assert!(missing_coverage(&codes, &golden).is_empty());
         assert_eq!(missing_coverage(&codes, &[]), vec!["E1", "E2"]);
     }

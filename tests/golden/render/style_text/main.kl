@@ -1,0 +1,14 @@
+import "kachel/style" as s
+
+component Sizes()
+  Column { style = [s.p(2), s.gap(1), s.bg(s.slate_900), s.fg(s.slate_100)],
+    Text { text = "text_xs 12px", style = [s.text_xs] },
+    Text { text = "text_sm 14px", style = [s.text_sm] },
+    Text { text = "text_base 16px", style = [s.text_base] },
+    Text { text = "text_lg 18px", style = [s.text_lg] },
+    Text { text = "text_xl 20px", style = [s.text_xl] },
+    Text { text = "text_2xl 24px", style = [s.text_2xl] },
+    Text { text = "text_3xl 30px", style = [s.text_3xl] },
+    Text { text = "text_px 9px", style = [s.text_px(9px)] },
+  }
+end

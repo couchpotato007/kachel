@@ -1,0 +1,1240 @@
+-- kachel/style (M4-04, ADR 0033): spacing, colors and the Tailwind v3 palette as typed utilities. A utility is a
+-- function that returns a `Style`; an element takes a list of them in its `style` property. `step_raw` is native (see the
+-- intrinsic table in `kachel-std/src/lib.rs`); the fold of the list is in `kachel-ui` (`style.rs`).
+
+--- Spacing and colors as typed utilities for the `style` property of every element (ADR 0033). Import it as `s`.
+--- The spacing scale is 4px per step: `s.p(2)` is 8px. `_px` forms take a free length: `s.p_px(7px)`. Later utilities win.
+--- The palette is Tailwind v3's colors (`s.slate_800`), usable wherever a `Color` is expected.
+
+--- A spacing value: a step of the 4px scale (`Steps`), or a free length (`Pixels`).
+pub enum Size
+  Steps(int)
+  Pixels(Length)
+end
+
+--- One utility: a spacing side or gap with its value, or a background or text color. The order of the variants is fixed:
+--- the UI reads them by tag (ADR 0033).
+pub enum Style
+  P(Size)
+  Px(Size)
+  Py(Size)
+  Pt(Size)
+  Pr(Size)
+  Pb(Size)
+  Pl(Size)
+  M(Size)
+  Mx(Size)
+  My(Size)
+  Mt(Size)
+  Mr(Size)
+  Mb(Size)
+  Ml(Size)
+  Gap(Size)
+  Bg(Color)
+  Fg(Color)
+  JustifyStart
+  JustifyCenter
+  JustifyEnd
+  JustifyBetween
+  ItemsStart
+  ItemsCenter
+  ItemsEnd
+  Grow
+  Grow0
+  Shrink
+  Shrink0
+  W(Size)
+  H(Size)
+  MinW(Size)
+  MinH(Size)
+  MaxW(Size)
+  MaxH(Size)
+  Border(Length)
+  BorderX(Length)
+  BorderY(Length)
+  BorderT(Length)
+  BorderR(Length)
+  BorderB(Length)
+  BorderL(Length)
+  BorderColor(Color)
+  Rounded(Length)
+  TextSize(Length)
+  FontWeight(int)
+  Opacity(int)
+  Hover([Style])
+  Pressed([Style])
+end
+
+-- The step of the scale, checked by the native (E0514 for a negative step).
+fn step(n: int): int
+  step_raw(n)
+end
+
+
+--- Padding of `n` steps on all four sides. A step is 4px; a negative step panics (E0514).
+pub fn p(n: int): Style
+  P(Steps(step(n)))
+end
+
+--- The same as `p`, with a free length instead of steps.
+pub fn p_px(l: Length): Style
+  P(Pixels(l))
+end
+
+--- Padding of `n` steps on the left and right. A step is 4px; a negative step panics (E0514).
+pub fn px(n: int): Style
+  Px(Steps(step(n)))
+end
+
+--- The same as `px`, with a free length instead of steps.
+pub fn px_px(l: Length): Style
+  Px(Pixels(l))
+end
+
+--- Padding of `n` steps on the top and bottom. A step is 4px; a negative step panics (E0514).
+pub fn py(n: int): Style
+  Py(Steps(step(n)))
+end
+
+--- The same as `py`, with a free length instead of steps.
+pub fn py_px(l: Length): Style
+  Py(Pixels(l))
+end
+
+--- Padding of `n` steps on the top. A step is 4px; a negative step panics (E0514).
+pub fn pt(n: int): Style
+  Pt(Steps(step(n)))
+end
+
+--- The same as `pt`, with a free length instead of steps.
+pub fn pt_px(l: Length): Style
+  Pt(Pixels(l))
+end
+
+--- Padding of `n` steps on the right. A step is 4px; a negative step panics (E0514).
+pub fn pr(n: int): Style
+  Pr(Steps(step(n)))
+end
+
+--- The same as `pr`, with a free length instead of steps.
+pub fn pr_px(l: Length): Style
+  Pr(Pixels(l))
+end
+
+--- Padding of `n` steps on the bottom. A step is 4px; a negative step panics (E0514).
+pub fn pb(n: int): Style
+  Pb(Steps(step(n)))
+end
+
+--- The same as `pb`, with a free length instead of steps.
+pub fn pb_px(l: Length): Style
+  Pb(Pixels(l))
+end
+
+--- Padding of `n` steps on the left. A step is 4px; a negative step panics (E0514).
+pub fn pl(n: int): Style
+  Pl(Steps(step(n)))
+end
+
+--- The same as `pl`, with a free length instead of steps.
+pub fn pl_px(l: Length): Style
+  Pl(Pixels(l))
+end
+
+--- Margin of `n` steps on all four sides. A step is 4px; a negative step panics (E0514).
+pub fn m(n: int): Style
+  M(Steps(step(n)))
+end
+
+--- The same as `m`, with a free length instead of steps.
+pub fn m_px(l: Length): Style
+  M(Pixels(l))
+end
+
+--- Margin of `n` steps on the left and right. A step is 4px; a negative step panics (E0514).
+pub fn mx(n: int): Style
+  Mx(Steps(step(n)))
+end
+
+--- The same as `mx`, with a free length instead of steps.
+pub fn mx_px(l: Length): Style
+  Mx(Pixels(l))
+end
+
+--- Margin of `n` steps on the top and bottom. A step is 4px; a negative step panics (E0514).
+pub fn my(n: int): Style
+  My(Steps(step(n)))
+end
+
+--- The same as `my`, with a free length instead of steps.
+pub fn my_px(l: Length): Style
+  My(Pixels(l))
+end
+
+--- Margin of `n` steps on the top. A step is 4px; a negative step panics (E0514).
+pub fn mt(n: int): Style
+  Mt(Steps(step(n)))
+end
+
+--- The same as `mt`, with a free length instead of steps.
+pub fn mt_px(l: Length): Style
+  Mt(Pixels(l))
+end
+
+--- Margin of `n` steps on the right. A step is 4px; a negative step panics (E0514).
+pub fn mr(n: int): Style
+  Mr(Steps(step(n)))
+end
+
+--- The same as `mr`, with a free length instead of steps.
+pub fn mr_px(l: Length): Style
+  Mr(Pixels(l))
+end
+
+--- Margin of `n` steps on the bottom. A step is 4px; a negative step panics (E0514).
+pub fn mb(n: int): Style
+  Mb(Steps(step(n)))
+end
+
+--- The same as `mb`, with a free length instead of steps.
+pub fn mb_px(l: Length): Style
+  Mb(Pixels(l))
+end
+
+--- Margin of `n` steps on the left. A step is 4px; a negative step panics (E0514).
+pub fn ml(n: int): Style
+  Ml(Steps(step(n)))
+end
+
+--- The same as `ml`, with a free length instead of steps.
+pub fn ml_px(l: Length): Style
+  Ml(Pixels(l))
+end
+
+--- Space of `n` steps between the children of a `Row` or `Column`. A step is 4px; a negative step panics (E0514).
+pub fn gap(n: int): Style
+  Gap(Steps(step(n)))
+end
+
+--- The same as `gap`, with a free length instead of steps.
+pub fn gap_px(l: Length): Style
+  Gap(Pixels(l))
+end
+
+--- The background color of the element.
+pub fn bg(c: Color): Style
+  Bg(c)
+end
+
+--- The text color of the element and of its text children.
+pub fn fg(c: Color): Style
+  Fg(c)
+end
+
+--- Children packed at the start of the main axis of a `Row`, `Column` or `Box`.
+pub let justify_start: Style = JustifyStart
+
+--- Children centered on the main axis.
+pub let justify_center: Style = JustifyCenter
+
+--- Children packed at the end of the main axis.
+pub let justify_end: Style = JustifyEnd
+
+--- The first child at the start, the last at the end, the rest spread evenly between them.
+pub let justify_between: Style = JustifyBetween
+
+--- Children at the start of the cross axis (top of a `Row`, left of a `Column`).
+pub let items_start: Style = ItemsStart
+
+--- Children centered on the cross axis.
+pub let items_center: Style = ItemsCenter
+
+--- Children at the end of the cross axis.
+pub let items_end: Style = ItemsEnd
+
+--- The child takes the free space of its container on the main axis (flex-grow 1). A `Box` with `grow` is a spacer.
+pub let grow: Style = Grow
+
+--- The child does not take free space on the main axis (flex-grow 0).
+pub let grow_0: Style = Grow0
+
+--- The child shrinks when its container is too small (flex-shrink 1).
+pub let shrink: Style = Shrink
+
+--- The child keeps its size when its container is too small (flex-shrink 0).
+pub let shrink_0: Style = Shrink0
+
+--- The width of the element: a step of the 4px scale, or a free length with `w_px`.
+pub fn w(n: int): Style
+  W(Steps(step(n)))
+end
+
+--- The same as `w`, with a free length instead of steps.
+pub fn w_px(l: Length): Style
+  W(Pixels(l))
+end
+
+--- The height of the element: a step of the 4px scale, or a free length with `h_px`.
+pub fn h(n: int): Style
+  H(Steps(step(n)))
+end
+
+--- The same as `h`, with a free length instead of steps.
+pub fn h_px(l: Length): Style
+  H(Pixels(l))
+end
+
+--- The minimum width of the element: a step of the 4px scale, or a free length with `min_w_px`.
+pub fn min_w(n: int): Style
+  MinW(Steps(step(n)))
+end
+
+--- The same as `min_w`, with a free length instead of steps.
+pub fn min_w_px(l: Length): Style
+  MinW(Pixels(l))
+end
+
+--- The minimum height of the element: a step of the 4px scale, or a free length with `min_h_px`.
+pub fn min_h(n: int): Style
+  MinH(Steps(step(n)))
+end
+
+--- The same as `min_h`, with a free length instead of steps.
+pub fn min_h_px(l: Length): Style
+  MinH(Pixels(l))
+end
+
+--- The maximum width of the element: a step of the 4px scale, or a free length with `max_w_px`.
+pub fn max_w(n: int): Style
+  MaxW(Steps(step(n)))
+end
+
+--- The same as `max_w`, with a free length instead of steps.
+pub fn max_w_px(l: Length): Style
+  MaxW(Pixels(l))
+end
+
+--- The maximum height of the element: a step of the 4px scale, or a free length with `max_h_px`.
+pub fn max_h(n: int): Style
+  MaxH(Steps(step(n)))
+end
+
+--- The same as `max_h`, with a free length instead of steps.
+pub fn max_h_px(l: Length): Style
+  MaxH(Pixels(l))
+end
+
+--- The border width of all four sides, in pixels (not the 4px scale): `s.border` is 1px.
+pub let border: Style = Border(1px)
+
+--- No border.
+pub let border_0: Style = Border(0px)
+
+--- A 2px border on all four sides.
+pub let border_2: Style = Border(2px)
+
+--- A 4px border on all four sides.
+pub let border_4: Style = Border(4px)
+
+--- An 8px border on all four sides.
+pub let border_8: Style = Border(8px)
+
+--- A 1px border on the left and right.
+pub let border_x: Style = BorderX(1px)
+
+--- A 1px border on the top and bottom.
+pub let border_y: Style = BorderY(1px)
+
+--- A 1px border on the top.
+pub let border_t: Style = BorderT(1px)
+
+--- A 1px border on the right.
+pub let border_r: Style = BorderR(1px)
+
+--- A 1px border on the bottom.
+pub let border_b: Style = BorderB(1px)
+
+--- A 1px border on the left.
+pub let border_l: Style = BorderL(1px)
+
+--- The border width on all four sides, in pixels: `s.border_px(3px)`.
+pub fn border_px(l: Length): Style
+  Border(l)
+end
+
+--- The border width on the left and right, in pixels.
+pub fn border_x_px(l: Length): Style
+  BorderX(l)
+end
+
+--- The border width on the top and bottom, in pixels.
+pub fn border_y_px(l: Length): Style
+  BorderY(l)
+end
+
+--- The border width on the top, in pixels.
+pub fn border_t_px(l: Length): Style
+  BorderT(l)
+end
+
+--- The border width on the right, in pixels.
+pub fn border_r_px(l: Length): Style
+  BorderR(l)
+end
+
+--- The border width on the bottom, in pixels.
+pub fn border_b_px(l: Length): Style
+  BorderB(l)
+end
+
+--- The border width on the left, in pixels.
+pub fn border_l_px(l: Length): Style
+  BorderL(l)
+end
+
+--- The color of the border. Without it the border has the text color of the element (`currentColor`).
+pub fn border_color(c: Color): Style
+  BorderColor(c)
+end
+
+--- The corner radius: none.
+pub let rounded_none: Style = Rounded(0px)
+
+--- A corner radius of 2px.
+pub let rounded_xs: Style = Rounded(2px)
+
+--- A corner radius of 4px.
+pub let rounded_sm: Style = Rounded(4px)
+
+--- A corner radius of 4px (the same as `rounded_sm`).
+pub let rounded: Style = Rounded(4px)
+
+--- A corner radius of 6px.
+pub let rounded_md: Style = Rounded(6px)
+
+--- A corner radius of 8px.
+pub let rounded_lg: Style = Rounded(8px)
+
+--- A corner radius of 12px.
+pub let rounded_xl: Style = Rounded(12px)
+
+--- A corner radius of 16px.
+pub let rounded_2xl: Style = Rounded(16px)
+
+--- A corner radius of 24px.
+pub let rounded_3xl: Style = Rounded(24px)
+
+--- A corner radius of 32px.
+pub let rounded_4xl: Style = Rounded(32px)
+
+--- A corner radius that makes a box round (a pill, a circle when the box is square).
+pub let rounded_full: Style = Rounded(9999px)
+
+--- The corner radius in pixels: `s.rounded_px(5px)`. Corners are clamped to half the shorter side.
+pub fn rounded_px(l: Length): Style
+  Rounded(l)
+end
+
+--- The font size of the text, in pixels: 12px.
+pub let text_xs: Style = TextSize(12px)
+
+--- The font size of the text: 14px.
+pub let text_sm: Style = TextSize(14px)
+
+--- The font size of the text: 16px.
+pub let text_base: Style = TextSize(16px)
+
+--- The font size of the text: 18px.
+pub let text_lg: Style = TextSize(18px)
+
+--- The font size of the text: 20px.
+pub let text_xl: Style = TextSize(20px)
+
+--- The font size of the text: 24px.
+pub let text_2xl: Style = TextSize(24px)
+
+--- The font size of the text: 30px.
+pub let text_3xl: Style = TextSize(30px)
+
+--- The font size of the text in pixels: `s.text_px(15px)`.
+pub fn text_px(l: Length): Style
+  TextSize(l)
+end
+
+--- The font weight 400: the regular face.
+pub let font_normal: Style = FontWeight(400)
+
+--- The font weight 500: the regular face.
+pub let font_medium: Style = FontWeight(500)
+
+--- The font weight 600: the bold face.
+pub let font_semibold: Style = FontWeight(600)
+
+--- The font weight 700: the bold face.
+pub let font_bold: Style = FontWeight(700)
+
+--- The font weight `n`: below 600 the regular face, from 600 the bold face.
+pub fn font_weight(n: int): Style
+  FontWeight(n)
+end
+
+-- The percent of an opacity, checked by the native (E0515 outside 0 to 100).
+fn percent(n: int): int
+  percent_raw(n)
+end
+
+--- The opacity of the element and everything it paints, in percent (0 to 100): `s.opacity(50)` is half. Opacity
+--- multiplies down the tree. A value outside 0 to 100 panics (E0515).
+pub fn opacity(n: int): Style
+  Opacity(percent(n))
+end
+
+--- The utilities of `styles` while the pointer is over the element (ADR 0033, point 5): `s.hover([s.bg(s.slate_500)])`.
+--- They are folded in place, later still wins; nothing is written while the element is not hovered. Program code cannot
+--- read the state.
+pub fn hover(styles: [Style]): Style
+  Hover(styles)
+end
+
+--- The utilities of `styles` while the element is pressed: from a press on it until the release or the pointer leaves.
+pub fn pressed(styles: [Style]): Style
+  Pressed(styles)
+end
+
+-- The palette: Tailwind CSS v3.4.17 colors (hex values from its `colors.js`). Generated, see the M4-04 notes.
+
+
+--- Tailwind v3 palette: slate 50.
+pub let slate_50: Color = #f8fafc
+
+--- Tailwind v3 palette: slate 100.
+pub let slate_100: Color = #f1f5f9
+
+--- Tailwind v3 palette: slate 200.
+pub let slate_200: Color = #e2e8f0
+
+--- Tailwind v3 palette: slate 300.
+pub let slate_300: Color = #cbd5e1
+
+--- Tailwind v3 palette: slate 400.
+pub let slate_400: Color = #94a3b8
+
+--- Tailwind v3 palette: slate 500.
+pub let slate_500: Color = #64748b
+
+--- Tailwind v3 palette: slate 600.
+pub let slate_600: Color = #475569
+
+--- Tailwind v3 palette: slate 700.
+pub let slate_700: Color = #334155
+
+--- Tailwind v3 palette: slate 800.
+pub let slate_800: Color = #1e293b
+
+--- Tailwind v3 palette: slate 900.
+pub let slate_900: Color = #0f172a
+
+--- Tailwind v3 palette: slate 950.
+pub let slate_950: Color = #020617
+
+--- Tailwind v3 palette: gray 50.
+pub let gray_50: Color = #f9fafb
+
+--- Tailwind v3 palette: gray 100.
+pub let gray_100: Color = #f3f4f6
+
+--- Tailwind v3 palette: gray 200.
+pub let gray_200: Color = #e5e7eb
+
+--- Tailwind v3 palette: gray 300.
+pub let gray_300: Color = #d1d5db
+
+--- Tailwind v3 palette: gray 400.
+pub let gray_400: Color = #9ca3af
+
+--- Tailwind v3 palette: gray 500.
+pub let gray_500: Color = #6b7280
+
+--- Tailwind v3 palette: gray 600.
+pub let gray_600: Color = #4b5563
+
+--- Tailwind v3 palette: gray 700.
+pub let gray_700: Color = #374151
+
+--- Tailwind v3 palette: gray 800.
+pub let gray_800: Color = #1f2937
+
+--- Tailwind v3 palette: gray 900.
+pub let gray_900: Color = #111827
+
+--- Tailwind v3 palette: gray 950.
+pub let gray_950: Color = #030712
+
+--- Tailwind v3 palette: zinc 50.
+pub let zinc_50: Color = #fafafa
+
+--- Tailwind v3 palette: zinc 100.
+pub let zinc_100: Color = #f4f4f5
+
+--- Tailwind v3 palette: zinc 200.
+pub let zinc_200: Color = #e4e4e7
+
+--- Tailwind v3 palette: zinc 300.
+pub let zinc_300: Color = #d4d4d8
+
+--- Tailwind v3 palette: zinc 400.
+pub let zinc_400: Color = #a1a1aa
+
+--- Tailwind v3 palette: zinc 500.
+pub let zinc_500: Color = #71717a
+
+--- Tailwind v3 palette: zinc 600.
+pub let zinc_600: Color = #52525b
+
+--- Tailwind v3 palette: zinc 700.
+pub let zinc_700: Color = #3f3f46
+
+--- Tailwind v3 palette: zinc 800.
+pub let zinc_800: Color = #27272a
+
+--- Tailwind v3 palette: zinc 900.
+pub let zinc_900: Color = #18181b
+
+--- Tailwind v3 palette: zinc 950.
+pub let zinc_950: Color = #09090b
+
+--- Tailwind v3 palette: neutral 50.
+pub let neutral_50: Color = #fafafa
+
+--- Tailwind v3 palette: neutral 100.
+pub let neutral_100: Color = #f5f5f5
+
+--- Tailwind v3 palette: neutral 200.
+pub let neutral_200: Color = #e5e5e5
+
+--- Tailwind v3 palette: neutral 300.
+pub let neutral_300: Color = #d4d4d4
+
+--- Tailwind v3 palette: neutral 400.
+pub let neutral_400: Color = #a3a3a3
+
+--- Tailwind v3 palette: neutral 500.
+pub let neutral_500: Color = #737373
+
+--- Tailwind v3 palette: neutral 600.
+pub let neutral_600: Color = #525252
+
+--- Tailwind v3 palette: neutral 700.
+pub let neutral_700: Color = #404040
+
+--- Tailwind v3 palette: neutral 800.
+pub let neutral_800: Color = #262626
+
+--- Tailwind v3 palette: neutral 900.
+pub let neutral_900: Color = #171717
+
+--- Tailwind v3 palette: neutral 950.
+pub let neutral_950: Color = #0a0a0a
+
+--- Tailwind v3 palette: stone 50.
+pub let stone_50: Color = #fafaf9
+
+--- Tailwind v3 palette: stone 100.
+pub let stone_100: Color = #f5f5f4
+
+--- Tailwind v3 palette: stone 200.
+pub let stone_200: Color = #e7e5e4
+
+--- Tailwind v3 palette: stone 300.
+pub let stone_300: Color = #d6d3d1
+
+--- Tailwind v3 palette: stone 400.
+pub let stone_400: Color = #a8a29e
+
+--- Tailwind v3 palette: stone 500.
+pub let stone_500: Color = #78716c
+
+--- Tailwind v3 palette: stone 600.
+pub let stone_600: Color = #57534e
+
+--- Tailwind v3 palette: stone 700.
+pub let stone_700: Color = #44403c
+
+--- Tailwind v3 palette: stone 800.
+pub let stone_800: Color = #292524
+
+--- Tailwind v3 palette: stone 900.
+pub let stone_900: Color = #1c1917
+
+--- Tailwind v3 palette: stone 950.
+pub let stone_950: Color = #0c0a09
+
+--- Tailwind v3 palette: red 50.
+pub let red_50: Color = #fef2f2
+
+--- Tailwind v3 palette: red 100.
+pub let red_100: Color = #fee2e2
+
+--- Tailwind v3 palette: red 200.
+pub let red_200: Color = #fecaca
+
+--- Tailwind v3 palette: red 300.
+pub let red_300: Color = #fca5a5
+
+--- Tailwind v3 palette: red 400.
+pub let red_400: Color = #f87171
+
+--- Tailwind v3 palette: red 500.
+pub let red_500: Color = #ef4444
+
+--- Tailwind v3 palette: red 600.
+pub let red_600: Color = #dc2626
+
+--- Tailwind v3 palette: red 700.
+pub let red_700: Color = #b91c1c
+
+--- Tailwind v3 palette: red 800.
+pub let red_800: Color = #991b1b
+
+--- Tailwind v3 palette: red 900.
+pub let red_900: Color = #7f1d1d
+
+--- Tailwind v3 palette: red 950.
+pub let red_950: Color = #450a0a
+
+--- Tailwind v3 palette: orange 50.
+pub let orange_50: Color = #fff7ed
+
+--- Tailwind v3 palette: orange 100.
+pub let orange_100: Color = #ffedd5
+
+--- Tailwind v3 palette: orange 200.
+pub let orange_200: Color = #fed7aa
+
+--- Tailwind v3 palette: orange 300.
+pub let orange_300: Color = #fdba74
+
+--- Tailwind v3 palette: orange 400.
+pub let orange_400: Color = #fb923c
+
+--- Tailwind v3 palette: orange 500.
+pub let orange_500: Color = #f97316
+
+--- Tailwind v3 palette: orange 600.
+pub let orange_600: Color = #ea580c
+
+--- Tailwind v3 palette: orange 700.
+pub let orange_700: Color = #c2410c
+
+--- Tailwind v3 palette: orange 800.
+pub let orange_800: Color = #9a3412
+
+--- Tailwind v3 palette: orange 900.
+pub let orange_900: Color = #7c2d12
+
+--- Tailwind v3 palette: orange 950.
+pub let orange_950: Color = #431407
+
+--- Tailwind v3 palette: amber 50.
+pub let amber_50: Color = #fffbeb
+
+--- Tailwind v3 palette: amber 100.
+pub let amber_100: Color = #fef3c7
+
+--- Tailwind v3 palette: amber 200.
+pub let amber_200: Color = #fde68a
+
+--- Tailwind v3 palette: amber 300.
+pub let amber_300: Color = #fcd34d
+
+--- Tailwind v3 palette: amber 400.
+pub let amber_400: Color = #fbbf24
+
+--- Tailwind v3 palette: amber 500.
+pub let amber_500: Color = #f59e0b
+
+--- Tailwind v3 palette: amber 600.
+pub let amber_600: Color = #d97706
+
+--- Tailwind v3 palette: amber 700.
+pub let amber_700: Color = #b45309
+
+--- Tailwind v3 palette: amber 800.
+pub let amber_800: Color = #92400e
+
+--- Tailwind v3 palette: amber 900.
+pub let amber_900: Color = #78350f
+
+--- Tailwind v3 palette: amber 950.
+pub let amber_950: Color = #451a03
+
+--- Tailwind v3 palette: yellow 50.
+pub let yellow_50: Color = #fefce8
+
+--- Tailwind v3 palette: yellow 100.
+pub let yellow_100: Color = #fef9c3
+
+--- Tailwind v3 palette: yellow 200.
+pub let yellow_200: Color = #fef08a
+
+--- Tailwind v3 palette: yellow 300.
+pub let yellow_300: Color = #fde047
+
+--- Tailwind v3 palette: yellow 400.
+pub let yellow_400: Color = #facc15
+
+--- Tailwind v3 palette: yellow 500.
+pub let yellow_500: Color = #eab308
+
+--- Tailwind v3 palette: yellow 600.
+pub let yellow_600: Color = #ca8a04
+
+--- Tailwind v3 palette: yellow 700.
+pub let yellow_700: Color = #a16207
+
+--- Tailwind v3 palette: yellow 800.
+pub let yellow_800: Color = #854d0e
+
+--- Tailwind v3 palette: yellow 900.
+pub let yellow_900: Color = #713f12
+
+--- Tailwind v3 palette: yellow 950.
+pub let yellow_950: Color = #422006
+
+--- Tailwind v3 palette: lime 50.
+pub let lime_50: Color = #f7fee7
+
+--- Tailwind v3 palette: lime 100.
+pub let lime_100: Color = #ecfccb
+
+--- Tailwind v3 palette: lime 200.
+pub let lime_200: Color = #d9f99d
+
+--- Tailwind v3 palette: lime 300.
+pub let lime_300: Color = #bef264
+
+--- Tailwind v3 palette: lime 400.
+pub let lime_400: Color = #a3e635
+
+--- Tailwind v3 palette: lime 500.
+pub let lime_500: Color = #84cc16
+
+--- Tailwind v3 palette: lime 600.
+pub let lime_600: Color = #65a30d
+
+--- Tailwind v3 palette: lime 700.
+pub let lime_700: Color = #4d7c0f
+
+--- Tailwind v3 palette: lime 800.
+pub let lime_800: Color = #3f6212
+
+--- Tailwind v3 palette: lime 900.
+pub let lime_900: Color = #365314
+
+--- Tailwind v3 palette: lime 950.
+pub let lime_950: Color = #1a2e05
+
+--- Tailwind v3 palette: green 50.
+pub let green_50: Color = #f0fdf4
+
+--- Tailwind v3 palette: green 100.
+pub let green_100: Color = #dcfce7
+
+--- Tailwind v3 palette: green 200.
+pub let green_200: Color = #bbf7d0
+
+--- Tailwind v3 palette: green 300.
+pub let green_300: Color = #86efac
+
+--- Tailwind v3 palette: green 400.
+pub let green_400: Color = #4ade80
+
+--- Tailwind v3 palette: green 500.
+pub let green_500: Color = #22c55e
+
+--- Tailwind v3 palette: green 600.
+pub let green_600: Color = #16a34a
+
+--- Tailwind v3 palette: green 700.
+pub let green_700: Color = #15803d
+
+--- Tailwind v3 palette: green 800.
+pub let green_800: Color = #166534
+
+--- Tailwind v3 palette: green 900.
+pub let green_900: Color = #14532d
+
+--- Tailwind v3 palette: green 950.
+pub let green_950: Color = #052e16
+
+--- Tailwind v3 palette: emerald 50.
+pub let emerald_50: Color = #ecfdf5
+
+--- Tailwind v3 palette: emerald 100.
+pub let emerald_100: Color = #d1fae5
+
+--- Tailwind v3 palette: emerald 200.
+pub let emerald_200: Color = #a7f3d0
+
+--- Tailwind v3 palette: emerald 300.
+pub let emerald_300: Color = #6ee7b7
+
+--- Tailwind v3 palette: emerald 400.
+pub let emerald_400: Color = #34d399
+
+--- Tailwind v3 palette: emerald 500.
+pub let emerald_500: Color = #10b981
+
+--- Tailwind v3 palette: emerald 600.
+pub let emerald_600: Color = #059669
+
+--- Tailwind v3 palette: emerald 700.
+pub let emerald_700: Color = #047857
+
+--- Tailwind v3 palette: emerald 800.
+pub let emerald_800: Color = #065f46
+
+--- Tailwind v3 palette: emerald 900.
+pub let emerald_900: Color = #064e3b
+
+--- Tailwind v3 palette: emerald 950.
+pub let emerald_950: Color = #022c22
+
+--- Tailwind v3 palette: teal 50.
+pub let teal_50: Color = #f0fdfa
+
+--- Tailwind v3 palette: teal 100.
+pub let teal_100: Color = #ccfbf1
+
+--- Tailwind v3 palette: teal 200.
+pub let teal_200: Color = #99f6e4
+
+--- Tailwind v3 palette: teal 300.
+pub let teal_300: Color = #5eead4
+
+--- Tailwind v3 palette: teal 400.
+pub let teal_400: Color = #2dd4bf
+
+--- Tailwind v3 palette: teal 500.
+pub let teal_500: Color = #14b8a6
+
+--- Tailwind v3 palette: teal 600.
+pub let teal_600: Color = #0d9488
+
+--- Tailwind v3 palette: teal 700.
+pub let teal_700: Color = #0f766e
+
+--- Tailwind v3 palette: teal 800.
+pub let teal_800: Color = #115e59
+
+--- Tailwind v3 palette: teal 900.
+pub let teal_900: Color = #134e4a
+
+--- Tailwind v3 palette: teal 950.
+pub let teal_950: Color = #042f2e
+
+--- Tailwind v3 palette: cyan 50.
+pub let cyan_50: Color = #ecfeff
+
+--- Tailwind v3 palette: cyan 100.
+pub let cyan_100: Color = #cffafe
+
+--- Tailwind v3 palette: cyan 200.
+pub let cyan_200: Color = #a5f3fc
+
+--- Tailwind v3 palette: cyan 300.
+pub let cyan_300: Color = #67e8f9
+
+--- Tailwind v3 palette: cyan 400.
+pub let cyan_400: Color = #22d3ee
+
+--- Tailwind v3 palette: cyan 500.
+pub let cyan_500: Color = #06b6d4
+
+--- Tailwind v3 palette: cyan 600.
+pub let cyan_600: Color = #0891b2
+
+--- Tailwind v3 palette: cyan 700.
+pub let cyan_700: Color = #0e7490
+
+--- Tailwind v3 palette: cyan 800.
+pub let cyan_800: Color = #155e75
+
+--- Tailwind v3 palette: cyan 900.
+pub let cyan_900: Color = #164e63
+
+--- Tailwind v3 palette: cyan 950.
+pub let cyan_950: Color = #083344
+
+--- Tailwind v3 palette: sky 50.
+pub let sky_50: Color = #f0f9ff
+
+--- Tailwind v3 palette: sky 100.
+pub let sky_100: Color = #e0f2fe
+
+--- Tailwind v3 palette: sky 200.
+pub let sky_200: Color = #bae6fd
+
+--- Tailwind v3 palette: sky 300.
+pub let sky_300: Color = #7dd3fc
+
+--- Tailwind v3 palette: sky 400.
+pub let sky_400: Color = #38bdf8
+
+--- Tailwind v3 palette: sky 500.
+pub let sky_500: Color = #0ea5e9
+
+--- Tailwind v3 palette: sky 600.
+pub let sky_600: Color = #0284c7
+
+--- Tailwind v3 palette: sky 700.
+pub let sky_700: Color = #0369a1
+
+--- Tailwind v3 palette: sky 800.
+pub let sky_800: Color = #075985
+
+--- Tailwind v3 palette: sky 900.
+pub let sky_900: Color = #0c4a6e
+
+--- Tailwind v3 palette: sky 950.
+pub let sky_950: Color = #082f49
+
+--- Tailwind v3 palette: blue 50.
+pub let blue_50: Color = #eff6ff
+
+--- Tailwind v3 palette: blue 100.
+pub let blue_100: Color = #dbeafe
+
+--- Tailwind v3 palette: blue 200.
+pub let blue_200: Color = #bfdbfe
+
+--- Tailwind v3 palette: blue 300.
+pub let blue_300: Color = #93c5fd
+
+--- Tailwind v3 palette: blue 400.
+pub let blue_400: Color = #60a5fa
+
+--- Tailwind v3 palette: blue 500.
+pub let blue_500: Color = #3b82f6
+
+--- Tailwind v3 palette: blue 600.
+pub let blue_600: Color = #2563eb
+
+--- Tailwind v3 palette: blue 700.
+pub let blue_700: Color = #1d4ed8
+
+--- Tailwind v3 palette: blue 800.
+pub let blue_800: Color = #1e40af
+
+--- Tailwind v3 palette: blue 900.
+pub let blue_900: Color = #1e3a8a
+
+--- Tailwind v3 palette: blue 950.
+pub let blue_950: Color = #172554
+
+--- Tailwind v3 palette: indigo 50.
+pub let indigo_50: Color = #eef2ff
+
+--- Tailwind v3 palette: indigo 100.
+pub let indigo_100: Color = #e0e7ff
+
+--- Tailwind v3 palette: indigo 200.
+pub let indigo_200: Color = #c7d2fe
+
+--- Tailwind v3 palette: indigo 300.
+pub let indigo_300: Color = #a5b4fc
+
+--- Tailwind v3 palette: indigo 400.
+pub let indigo_400: Color = #818cf8
+
+--- Tailwind v3 palette: indigo 500.
+pub let indigo_500: Color = #6366f1
+
+--- Tailwind v3 palette: indigo 600.
+pub let indigo_600: Color = #4f46e5
+
+--- Tailwind v3 palette: indigo 700.
+pub let indigo_700: Color = #4338ca
+
+--- Tailwind v3 palette: indigo 800.
+pub let indigo_800: Color = #3730a3
+
+--- Tailwind v3 palette: indigo 900.
+pub let indigo_900: Color = #312e81
+
+--- Tailwind v3 palette: indigo 950.
+pub let indigo_950: Color = #1e1b4b
+
+--- Tailwind v3 palette: violet 50.
+pub let violet_50: Color = #f5f3ff
+
+--- Tailwind v3 palette: violet 100.
+pub let violet_100: Color = #ede9fe
+
+--- Tailwind v3 palette: violet 200.
+pub let violet_200: Color = #ddd6fe
+
+--- Tailwind v3 palette: violet 300.
+pub let violet_300: Color = #c4b5fd
+
+--- Tailwind v3 palette: violet 400.
+pub let violet_400: Color = #a78bfa
+
+--- Tailwind v3 palette: violet 500.
+pub let violet_500: Color = #8b5cf6
+
+--- Tailwind v3 palette: violet 600.
+pub let violet_600: Color = #7c3aed
+
+--- Tailwind v3 palette: violet 700.
+pub let violet_700: Color = #6d28d9
+
+--- Tailwind v3 palette: violet 800.
+pub let violet_800: Color = #5b21b6
+
+--- Tailwind v3 palette: violet 900.
+pub let violet_900: Color = #4c1d95
+
+--- Tailwind v3 palette: violet 950.
+pub let violet_950: Color = #2e1065
+
+--- Tailwind v3 palette: purple 50.
+pub let purple_50: Color = #faf5ff
+
+--- Tailwind v3 palette: purple 100.
+pub let purple_100: Color = #f3e8ff
+
+--- Tailwind v3 palette: purple 200.
+pub let purple_200: Color = #e9d5ff
+
+--- Tailwind v3 palette: purple 300.
+pub let purple_300: Color = #d8b4fe
+
+--- Tailwind v3 palette: purple 400.
+pub let purple_400: Color = #c084fc
+
+--- Tailwind v3 palette: purple 500.
+pub let purple_500: Color = #a855f7
+
+--- Tailwind v3 palette: purple 600.
+pub let purple_600: Color = #9333ea
+
+--- Tailwind v3 palette: purple 700.
+pub let purple_700: Color = #7e22ce
+
+--- Tailwind v3 palette: purple 800.
+pub let purple_800: Color = #6b21a8
+
+--- Tailwind v3 palette: purple 900.
+pub let purple_900: Color = #581c87
+
+--- Tailwind v3 palette: purple 950.
+pub let purple_950: Color = #3b0764
+
+--- Tailwind v3 palette: fuchsia 50.
+pub let fuchsia_50: Color = #fdf4ff
+
+--- Tailwind v3 palette: fuchsia 100.
+pub let fuchsia_100: Color = #fae8ff
+
+--- Tailwind v3 palette: fuchsia 200.
+pub let fuchsia_200: Color = #f5d0fe
+
+--- Tailwind v3 palette: fuchsia 300.
+pub let fuchsia_300: Color = #f0abfc
+
+--- Tailwind v3 palette: fuchsia 400.
+pub let fuchsia_400: Color = #e879f9
+
+--- Tailwind v3 palette: fuchsia 500.
+pub let fuchsia_500: Color = #d946ef
+
+--- Tailwind v3 palette: fuchsia 600.
+pub let fuchsia_600: Color = #c026d3
+
+--- Tailwind v3 palette: fuchsia 700.
+pub let fuchsia_700: Color = #a21caf
+
+--- Tailwind v3 palette: fuchsia 800.
+pub let fuchsia_800: Color = #86198f
+
+--- Tailwind v3 palette: fuchsia 900.
+pub let fuchsia_900: Color = #701a75
+
+--- Tailwind v3 palette: fuchsia 950.
+pub let fuchsia_950: Color = #4a044e
+
+--- Tailwind v3 palette: pink 50.
+pub let pink_50: Color = #fdf2f8
+
+--- Tailwind v3 palette: pink 100.
+pub let pink_100: Color = #fce7f3
+
+--- Tailwind v3 palette: pink 200.
+pub let pink_200: Color = #fbcfe8
+
+--- Tailwind v3 palette: pink 300.
+pub let pink_300: Color = #f9a8d4
+
+--- Tailwind v3 palette: pink 400.
+pub let pink_400: Color = #f472b6
+
+--- Tailwind v3 palette: pink 500.
+pub let pink_500: Color = #ec4899
+
+--- Tailwind v3 palette: pink 600.
+pub let pink_600: Color = #db2777
+
+--- Tailwind v3 palette: pink 700.
+pub let pink_700: Color = #be185d
+
+--- Tailwind v3 palette: pink 800.
+pub let pink_800: Color = #9d174d
+
+--- Tailwind v3 palette: pink 900.
+pub let pink_900: Color = #831843
+
+--- Tailwind v3 palette: pink 950.
+pub let pink_950: Color = #500724
+
+--- Tailwind v3 palette: rose 50.
+pub let rose_50: Color = #fff1f2
+
+--- Tailwind v3 palette: rose 100.
+pub let rose_100: Color = #ffe4e6
+
+--- Tailwind v3 palette: rose 200.
+pub let rose_200: Color = #fecdd3
+
+--- Tailwind v3 palette: rose 300.
+pub let rose_300: Color = #fda4af
+
+--- Tailwind v3 palette: rose 400.
+pub let rose_400: Color = #fb7185
+
+--- Tailwind v3 palette: rose 500.
+pub let rose_500: Color = #f43f5e
+
+--- Tailwind v3 palette: rose 600.
+pub let rose_600: Color = #e11d48
+
+--- Tailwind v3 palette: rose 700.
+pub let rose_700: Color = #be123c
+
+--- Tailwind v3 palette: rose 800.
+pub let rose_800: Color = #9f1239
+
+--- Tailwind v3 palette: rose 900.
+pub let rose_900: Color = #881337
+
+--- Tailwind v3 palette: rose 950.
+pub let rose_950: Color = #4c0519
+
+--- The color black.
+pub let black: Color = #000000
+
+--- The color white.
+pub let white: Color = #ffffff
+
+--- The color transparent.
+pub let transparent: Color = #00000000

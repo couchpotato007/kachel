@@ -1,7 +1,20 @@
 -- std/str (SPEC 8, M1 ticket #13): strings. A string is a sequence of Unicode scalar values, and every index counts
 -- scalar values (not bytes). Most functions are native (see the intrinsic table in `kachel-std/src/lib.rs`).
 
+--- Functions on strings. A string is a sequence of Unicode scalar values; every index and length counts scalar values, not bytes.
+
 --- Whether the string has no scalar values.
+---
+--- ```kachel run
+--- import "std/str"
+---
+--- pub fn main()
+---   print(str.is_empty(""))
+--- end
+--- ```
+--- ```output
+--- true
+--- ```
 pub fn is_empty(s: string): bool
   len(s) == 0
 end

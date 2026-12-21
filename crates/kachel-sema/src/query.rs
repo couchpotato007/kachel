@@ -25,11 +25,21 @@ pub struct FileRef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
     Item(usize),
-    Variant { enum_id: usize, tag: usize },
+    Variant {
+        enum_id: usize,
+        tag: usize,
+    },
     /// A parameter or a binding of a package, by its node id.
-    Local { package: usize, id: NodeId },
+    Local {
+        package: usize,
+        id: NodeId,
+    },
     /// A package bound by an import: the package index, the file and the index of the `import` declaration.
-    Import { package: usize, file: usize, decl: usize },
+    Import {
+        package: usize,
+        file: usize,
+        decl: usize,
+    },
 }
 
 /// A place where a name occurs: its definition or a use.
@@ -112,6 +122,10 @@ pub struct Symbol {
     pub file: Option<String>,
     pub span: Option<Span>,
     pub doc: Option<String>,
+    /// The signature line as the source writes it (`fn run(argv: [string]): ...`, `type Options = {...}`). Not part of
+    /// the JSON of `symbols`; `kachel doc` prints it.
+    #[serde(skip)]
+    pub signature: Option<String>,
 }
 
 /// The index of an analysis: every occurrence of a name, every expression and pattern with its type, and the
@@ -125,12 +139,7 @@ pub struct Query<'a> {
 
 impl<'a> Query<'a> {
     pub fn new(analysis: &'a Analysis) -> Query<'a> {
-        let mut q = Query {
-            analysis,
-            occurrences: Vec::new(),
-            candidates: Vec::new(),
-            locals: HashMap::new(),
-        };
+        let mut q = Query { analysis, occurrences: Vec::new(), candidates: Vec::new(), locals: HashMap::new() };
         for (p, pkg) in analysis.packages.iter().enumerate() {
             let mut global = pkg.item_base;
             for (f, file) in pkg.files.iter().enumerate() {
@@ -179,16 +188,10 @@ impl<'a> Query<'a> {
             .filter(|c| c.file == at && c.span.start <= offset && offset < c.span.end)
             .min_by_key(|c| c.span.len());
         match found {
-            Some(c) if c.text.is_some() => TypeAt {
-                ty: c.text.clone(),
-                kind: Some(c.kind),
-                span: Some(span_of(self.text(at), c.span.clone())),
-            },
-            _ => TypeAt {
-                ty: None,
-                kind: None,
-                span: None,
-            },
+            Some(c) if c.text.is_some() => {
+                TypeAt { ty: c.text.clone(), kind: Some(c.kind), span: Some(span_of(self.text(at), c.span.clone())) }
+            }
+            _ => TypeAt { ty: None, kind: None, span: None },
         }
     }
 
@@ -211,28 +214,36 @@ impl<'a> Query<'a> {
             .filter(|o| o.target == target)
             .map(|o| self.reference(o.file, o.span.clone()))
             .collect();
-        if let Some(Def {
-            file: Some(file),
-            span: Some(span),
-            ..
-        }) = &def
-        {
+        if let Some(Def { file: Some(file), span: Some(span), .. }) = &def {
             let reference = self.reference(*file, span.clone());
             if !references.contains(&reference) {
                 references.push(reference);
             }
         }
-        references.sort_by(|a, b| a.file.cmp(&b.file).then(a.span.start.line.cmp(&b.span.start.line)).then(a.span.start.col.cmp(&b.span.start.col)));
+        references.sort_by(|a, b| {
+            a.file
+                .cmp(&b.file)
+                .then(a.span.start.line.cmp(&b.span.start.line))
+                .then(a.span.start.col.cmp(&b.span.start.col))
+        });
         let symbol = match def {
             Some(d) => self.render(d),
-            None => Definition {
-                name: String::new(),
-                kind: "unknown",
-                file: None,
-                span: None,
-            },
+            None => Definition { name: String::new(), kind: "unknown", file: None, span: None },
         };
         Some(References { symbol, references })
+    }
+
+    /// The package doc of the package with the import path `package`: the doc block of its file named after the
+    /// package (`std/proc` has `proc.kl`), or of its first file. `None` if the package is unknown or has no such block.
+    pub fn package_doc(&self, package: &str) -> Option<String> {
+        let pkg = self.analysis.packages.iter().find(|p| p.name == package)?;
+        let stem = package.rsplit('/').next().unwrap_or(package);
+        let file = pkg
+            .files
+            .iter()
+            .find(|f| Path::new(&f.path).file_stem().and_then(|s| s.to_str()) == Some(stem))
+            .or_else(|| pkg.files.first())?;
+        file_package_doc(&file.text)
     }
 
     /// `symbols`: the top-level items and tests of every package whose import path `include` accepts, in package
@@ -249,21 +260,29 @@ impl<'a> Query<'a> {
                 for item in &file.file.items {
                     let local = global - pkg.item_base;
                     let ty_text = texts.items.get(local).and_then(|t| t.ty.clone());
-                    let symbol = |name: &str, kind: &'static str, vis: &Visibility, ty: Option<String>, span: Range<usize>| Symbol {
-                        name: name.to_string(),
-                        package: pkg.name.clone(),
-                        kind,
-                        visibility: visibility_text(vis),
-                        ty,
-                        file: Some(file.path.clone()),
-                        span: Some(span_of(&file.text, span.clone())),
-                        doc: doc_above(&file.text, span.start),
-                    };
+                    let symbol =
+                        |name: &str, kind: &'static str, vis: &Visibility, ty: Option<String>, span: Range<usize>| {
+                            let signature = signature_of(&file.text, span.start, kind, ty.as_deref());
+                            Symbol {
+                                name: name.to_string(),
+                                package: pkg.name.clone(),
+                                kind,
+                                visibility: visibility_text(vis),
+                                ty,
+                                file: Some(file.path.clone()),
+                                span: Some(span_of(&file.text, span.clone())),
+                                doc: doc_above(&file.text, span.start),
+                                signature,
+                            }
+                        };
                     match item {
-                        Item::Fn(f) => entries.push((f.span.start, symbol(&f.name.name, "fn", &f.vis, ty_text, f.span.clone()))),
+                        Item::Fn(f) => {
+                            entries.push((f.span.start, symbol(&f.name.name, "fn", &f.vis, ty_text, f.span.clone())))
+                        }
                         Item::Let(l) => {
                             if let Pattern::Bind { name, .. } = &l.pattern {
-                                entries.push((l.span.start, symbol(&name.name, "let", &l.vis, ty_text, l.span.clone())));
+                                entries
+                                    .push((l.span.start, symbol(&name.name, "let", &l.vis, ty_text, l.span.clone())));
                             }
                         }
                         Item::Enum(en) => {
@@ -272,7 +291,10 @@ impl<'a> Query<'a> {
                                 let params: Vec<&str> = en.params.iter().map(|p| p.name.as_str()).collect();
                                 head.push_str(&format!("[{}]", params.join(", ")));
                             }
-                            entries.push((en.span.start, symbol(&en.name.name, "enum", &en.vis, Some(head), en.span.clone())));
+                            entries.push((
+                                en.span.start,
+                                symbol(&en.name.name, "enum", &en.vis, Some(head), en.span.clone()),
+                            ));
                             let variants = texts.items.get(local).map(|t| t.variants.clone()).unwrap_or_default();
                             for (tag, v) in en.variants.iter().enumerate() {
                                 let ty = variants.get(tag).cloned();
@@ -283,7 +305,8 @@ impl<'a> Query<'a> {
                         }
                         Item::Alias(a) => {
                             let body = file.text[a.body.span.clone()].to_string();
-                            entries.push((a.span.start, symbol(&a.name.name, "type", &a.vis, Some(body), a.span.clone())));
+                            entries
+                                .push((a.span.start, symbol(&a.name.name, "type", &a.vis, Some(body), a.span.clone())));
                         }
                     }
                     global += 1;
@@ -300,6 +323,7 @@ impl<'a> Query<'a> {
                             file: Some(file.path.clone()),
                             span: Some(span_of(&file.text, test.span.clone())),
                             doc: doc_above(&file.text, test.span.start),
+                            signature: None,
                         },
                     ));
                 }
@@ -316,6 +340,7 @@ impl<'a> Query<'a> {
                     file: None,
                     span: None,
                     doc: Some(intrinsic.doc.to_string()),
+                    signature: None,
                 });
             }
         }
@@ -343,18 +368,10 @@ impl<'a> Query<'a> {
             self.occurrences.push(Occurrence {
                 file: at,
                 span,
-                target: Target::Import {
-                    package: at.package,
-                    file: at.file,
-                    decl,
-                },
+                target: Target::Import { package: at.package, file: at.file, decl },
             });
         } else if let Some(global) = self.enum_by_name(pkg, name) {
-            self.occurrences.push(Occurrence {
-                file: at,
-                span,
-                target: Target::Item(global),
-            });
+            self.occurrences.push(Occurrence { file: at, span, target: Target::Item(global) });
         }
     }
 
@@ -362,11 +379,9 @@ impl<'a> Query<'a> {
         let local = global - pkg.item_base;
         let texts = &pkg.model.texts;
         match item {
-            Item::Fn(f) => self.occurrences.push(Occurrence {
-                file: at,
-                span: f.name.span.clone(),
-                target: Target::Item(global),
-            }),
+            Item::Fn(f) => {
+                self.occurrences.push(Occurrence { file: at, span: f.name.span.clone(), target: Target::Item(global) })
+            }
             Item::Let(l) => {
                 if let Pattern::Bind { name, .. } = &l.pattern {
                     self.occurrences.push(Occurrence {
@@ -375,12 +390,7 @@ impl<'a> Query<'a> {
                         target: Target::Item(global),
                     });
                     let ty = texts.items.get(local).and_then(|t| t.ty.clone());
-                    self.candidates.push(Candidate {
-                        file: at,
-                        span: name.span.clone(),
-                        kind: "pattern",
-                        text: ty,
-                    });
+                    self.candidates.push(Candidate { file: at, span: name.span.clone(), kind: "pattern", text: ty });
                 }
             }
             Item::Enum(en) => {
@@ -397,11 +407,9 @@ impl<'a> Query<'a> {
                     });
                 }
             }
-            Item::Alias(a) => self.occurrences.push(Occurrence {
-                file: at,
-                span: a.name.span.clone(),
-                target: Target::Item(global),
-            }),
+            Item::Alias(a) => {
+                self.occurrences.push(Occurrence { file: at, span: a.name.span.clone(), target: Target::Item(global) })
+            }
         }
         visit_item(item, &mut |v| self.visit(at, pkg, v));
     }
@@ -482,11 +490,7 @@ impl<'a> Query<'a> {
 
     fn local_decl(&mut self, at: FileRef, id: NodeId, name: String, kind: &'static str, span: Range<usize>) {
         let package = at.package;
-        self.occurrences.push(Occurrence {
-            file: at,
-            span: span.clone(),
-            target: Target::Local { package, id },
-        });
+        self.occurrences.push(Occurrence { file: at, span: span.clone(), target: Target::Local { package, id } });
         self.locals.insert((package, id), Decl { name, kind, file: at, span });
     }
 
@@ -497,22 +501,14 @@ impl<'a> Query<'a> {
             ExprKind::Name(name) => match res {
                 Some(r) => {
                     if let Some(target) = self.target_of(at.package, &r) {
-                        self.occurrences.push(Occurrence {
-                            file: at,
-                            span: e.span.clone(),
-                            target,
-                        });
+                        self.occurrences.push(Occurrence { file: at, span: e.span.clone(), target });
                     }
                 }
                 None => self.qualifier(at, pkg, name, e.span.clone()),
             },
             ExprKind::Member { name, .. } => {
                 if let Some(target) = res.and_then(|r| self.target_of(at.package, &r)) {
-                    self.occurrences.push(Occurrence {
-                        file: at,
-                        span: name.span.clone(),
-                        target,
-                    });
+                    self.occurrences.push(Occurrence { file: at, span: name.span.clone(), target });
                 }
             }
             _ => {}
@@ -521,15 +517,9 @@ impl<'a> Query<'a> {
 
     fn target_of(&self, package: usize, res: &Res) -> Option<Target> {
         match res {
-            Res::Local(id) => Some(Target::Local {
-                package,
-                id: *id,
-            }),
+            Res::Local(id) => Some(Target::Local { package, id: *id }),
             Res::Item(global) => Some(Target::Item(*global)),
-            Res::Variant { enum_id, tag } => Some(Target::Variant {
-                enum_id: *enum_id,
-                tag: *tag,
-            }),
+            Res::Variant { enum_id, tag } => Some(Target::Variant { enum_id: *enum_id, tag: *tag }),
             Res::Builtin(_) | Res::Element(_) => None,
         }
     }
@@ -577,10 +567,7 @@ impl<'a> Query<'a> {
                 Some(Def {
                     name,
                     kind: "import",
-                    file: Some(FileRef {
-                        package: *package,
-                        file: *file,
-                    }),
+                    file: Some(FileRef { package: *package, file: *file }),
                     span: Some(span),
                 })
             }
@@ -599,25 +586,10 @@ impl<'a> Query<'a> {
                 Item::Enum(en) => (en.name.name.clone(), "enum", en.name.span.clone()),
                 Item::Alias(a) => (a.name.name.clone(), "type", a.name.span.clone()),
             };
-            return Some(Def {
-                name,
-                kind,
-                file: Some(file),
-                span: Some(span),
-            });
+            return Some(Def { name, kind, file: Some(file), span: Some(span) });
         }
-        let intrinsic = self
-            .analysis
-            .packages
-            .iter()
-            .flat_map(|p| p.intrinsics.iter())
-            .find(|i| i.global == global)?;
-        Some(Def {
-            name: intrinsic.name.clone(),
-            kind: "fn",
-            file: None,
-            span: None,
-        })
+        let intrinsic = self.analysis.packages.iter().flat_map(|p| p.intrinsics.iter()).find(|i| i.global == global)?;
+        Some(Def { name: intrinsic.name.clone(), kind: "fn", file: None, span: None })
     }
 
     /// The file and the item with the global id `global`.
@@ -638,10 +610,7 @@ impl<'a> Query<'a> {
     }
 
     fn reference(&self, file: FileRef, span: Range<usize>) -> Reference {
-        Reference {
-            file: self.path(file).to_string(),
-            span: span_of(self.text(file), span),
-        }
+        Reference { file: self.path(file).to_string(), span: span_of(self.text(file), span) }
     }
 
     fn render(&self, d: Def) -> Definition {
@@ -684,8 +653,7 @@ fn doc_above(text: &str, start: usize) -> Option<String> {
         if !line.starts_with("---") {
             break;
         }
-        let body = line.strip_prefix("--- ").or_else(|| line.strip_prefix("---")).unwrap_or("");
-        lines.push(body.to_string());
+        lines.push(doc_text(line).to_string());
         line_start = prev_start;
     }
     if lines.is_empty() {
@@ -694,6 +662,43 @@ fn doc_above(text: &str, start: usize) -> Option<String> {
         lines.reverse();
         Some(lines.join("\n"))
     }
+}
+
+/// The text of a `---` line: the line without its marker and the space after it.
+fn doc_text(line: &str) -> &str {
+    line.strip_prefix("--- ").or_else(|| line.strip_prefix("---")).unwrap_or("")
+}
+
+/// The signature line of an item at byte offset `start`: its source line from the keyword on, without the value of a
+/// `let`. An enum's signature is its head (`enum Option[a]`, the type text). Variants and intrinsics have none.
+fn signature_of(text: &str, start: usize, kind: &str, ty: Option<&str>) -> Option<String> {
+    match kind {
+        "enum" => ty.map(str::to_string),
+        "fn" | "let" | "type" => {
+            let line = text.get(start..)?.lines().next()?.trim_end();
+            let line = if kind == "let" { line.split(" = ").next().unwrap_or(line) } else { line };
+            Some(line.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The package doc of one file (SPEC 11.1, `kachel doc`): the first block of `---` lines that is followed by a blank
+/// line and not by an item, so it is not the doc of the item below it. Its text is the lines joined with `\n`.
+pub fn file_package_doc(text: &str) -> Option<String> {
+    let mut block: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("---") {
+            block.push(doc_text(trimmed));
+        } else {
+            if !block.is_empty() && trimmed.is_empty() {
+                return Some(block.join("\n"));
+            }
+            block.clear();
+        }
+    }
+    None
 }
 
 /// Parses a `FILE:LINE:COL` argument. The line and the column are positive numbers; the file is everything before
@@ -739,20 +744,41 @@ pub fn offset_of(file: &str, text: &str, pos: Pos) -> Result<usize, Diagnostic> 
         return Err(outside(format!("position {}:{} is outside the file", pos.line, pos.col)));
     }
     if pos.line > count {
-        return Err(outside(format!(
-            "line {} is outside the file, which has {count} lines",
-            pos.line
-        )));
+        return Err(outside(format!("line {} is outside the file, which has {count} lines", pos.line)));
     }
     let start: usize = lines[..pos.line - 1].iter().map(|l| l.len() + 1).sum();
     let line = lines[pos.line - 1];
     let len = line.chars().count();
     if pos.col > len + 1 {
-        return Err(outside(format!(
-            "column {} is outside line {}, which has {len} characters",
-            pos.col, pos.line
-        )));
+        return Err(outside(format!("column {} is outside line {}, which has {len} characters", pos.col, pos.line)));
     }
     let within = line.char_indices().nth(pos.col - 1).map_or(line.len(), |(i, _)| i);
     Ok(start + within)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{file_package_doc, signature_of};
+
+    #[test]
+    fn package_doc_is_the_block_followed_by_a_blank_line_and_not_the_doc_of_an_item() {
+        let text = "-- maintainer header\n\n--- The package.\n--- Second line.\n\n--- Item doc.\npub fn f(): int\n";
+        assert_eq!(file_package_doc(text).as_deref(), Some("The package.\nSecond line."));
+    }
+
+    #[test]
+    fn a_doc_block_directly_above_an_item_is_not_a_package_doc() {
+        let text = "--- Item doc.\npub fn f(): int\n  1\nend\n";
+        assert_eq!(file_package_doc(text), None);
+    }
+
+    #[test]
+    fn a_let_signature_leaves_out_its_value_and_a_fn_signature_is_its_line() {
+        let text = "let defaults: Options = {stdin = \"\"}\nfn run(argv: [string]): int\n";
+        assert_eq!(signature_of(text, 0, "let", None).as_deref(), Some("let defaults: Options"));
+        assert_eq!(
+            signature_of(text, text.find("fn run").unwrap(), "fn", None).as_deref(),
+            Some("fn run(argv: [string]): int")
+        );
+    }
 }

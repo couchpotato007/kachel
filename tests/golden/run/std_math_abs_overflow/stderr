@@ -1,3 +1,3 @@
 panic[E0501]: integer overflow
-  at std/math.abs (std/math/math.kl:19:5)
+  at std/math.abs (std/math/math.kl:21:5)
   at main (main.kl:6:9)

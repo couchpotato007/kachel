@@ -1,9 +1,11 @@
+import "kachel/style" as s
+
 component Counter({start = 0})
   state count = start
   derived doubled = count * 2
-  Column { spacing = 4px,
+  Column { style = [s.gap(1)],
     Text { text = "{count}" },
     Text { text = "{doubled}" },
-    Button { text = "up", on_click = fn() count = count + 1 end },
+    Button { text = "up", on_click = fn() count = count + 1 end, style = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff)] },
   }
 end

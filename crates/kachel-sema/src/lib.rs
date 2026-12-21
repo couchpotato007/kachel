@@ -4,6 +4,7 @@
 #![allow(clippy::result_large_err)] // the error of a check is a whole `Diagnostic`, by design
 
 mod check;
+pub mod elements;
 mod exhaust;
 mod load;
 mod nodes;
@@ -30,7 +31,10 @@ pub enum Res {
     Item(usize),
     Builtin(Builtin),
     /// A variant of an enum: the global id of the enum and the tag (the declaration index) of the variant.
-    Variant { enum_id: usize, tag: usize },
+    Variant {
+        enum_id: usize,
+        tag: usize,
+    },
     /// The element an element expression builds (SPEC 10.1).
     Element(ElementRef),
 }
@@ -340,13 +344,30 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     let mut exports = (0..pkgs.len()).map(|_| None).collect::<Vec<_>>();
     // The prelude is loaded with every program; its enums are visible in every other package (SPEC 8).
     let prelude_index = pkgs.iter().position(|p| p.name == kachel_std::PRELUDE_PATH);
+    let style_index = pkgs.iter().position(|p| p.name == kachel_std::STYLE_PATH);
     let mut checked = Vec::new();
     let mut checked_index = vec![None; pkgs.len()];
-    let mut item_base = 0;
+    // The item ids: each package takes the range after the others in package order, and the embedded style package
+    // takes the last range. So the ids of the other packages do not depend on whether it is loaded (its items are
+    // checked first, but numbered last).
+    let package_items = |p: usize| {
+        pkgs[p].asts.iter().map(|a| a.items.len()).sum::<usize>() + kachel_std::intrinsics_of(&pkgs[p].name).count()
+    };
+    let mut bases = vec![0; pkgs.len()];
+    let mut total = 0;
+    for &p in order.iter().filter(|&&p| pkgs[p].syntax.is_empty() && Some(p) != style_index) {
+        bases[p] = total;
+        total += package_items(p);
+    }
+    if let Some(p) = style_index.filter(|&p| pkgs[p].syntax.is_empty()) {
+        bases[p] = total;
+        total += package_items(p);
+    }
     for &p in &order {
         if !pkgs[p].syntax.is_empty() {
             continue;
         }
+        let item_base = bases[p];
         let item_count: usize = pkgs[p].asts.iter().map(|a| a.items.len()).sum();
         let intrinsics: Vec<check::IntrinsicIn> = kachel_std::intrinsics_of(&pkgs[p].name)
             .enumerate()
@@ -397,6 +418,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
             imports,
             exports: &exports,
             prelude: prelude_index,
+            style: style_index,
             base: item_base,
             intrinsics: &intrinsics,
         });
@@ -423,41 +445,24 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
             files: files
                 .into_iter()
                 .zip(asts)
-                .map(|(f, ast)| CheckedFile {
-                    path: f.display,
-                    disk_path: f.path,
-                    text: f.text,
-                    file: ast,
-                })
+                .map(|(f, ast)| CheckedFile { path: f.display, disk_path: f.path, text: f.text, file: ast })
                 .collect(),
             item_base,
             intrinsics: intrinsics
                 .iter()
                 .zip(natives)
                 .zip(intrinsic_tys)
-                .map(|((i, native), ty)| CheckedIntrinsic {
-                    name: i.name.clone(),
-                    global: i.global,
-                    ty,
-                    native,
-                })
+                .map(|((i, native), ty)| CheckedIntrinsic { name: i.name.clone(), global: i.global, ty, native })
                 .collect(),
             model: out.model,
             enums,
             owned,
             annotations: out.annotations,
         });
-        item_base += item_count + intrinsics.len();
     }
 
     let root = loaded.roots.first().and_then(|&r| checked_index[r]);
-    Ok(Analysis {
-        diagnostics,
-        packages: checked,
-        root,
-        files_checked,
-        item_count: item_base,
-    })
+    Ok(Analysis { diagnostics, packages: checked, root, files_checked, item_count: total })
 }
 
 /// Whether a package lies under one of the arguments: a file argument is the package itself, a directory argument

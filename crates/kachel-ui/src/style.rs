@@ -1,0 +1,1174 @@
+//! The `style` property of the built-in elements (ADR 0033, M4 ticket #91). The list of utilities of an element is folded,
+//! in order (later wins), into the computed values that layout and paint use. The start values are the defaults of the
+//! CSS-like model: nothing is padded, margined, colored or sized, and the inherited values come from the parent. The scene
+//! JSON shows the utilities as written, each with `overridden` when a later one wins, and the computed values.
+
+use std::rc::Rc;
+
+use kachel_ir::Owned;
+
+use crate::{Align, Kind, Node};
+
+/// What the payload of a utility is: a spacing `Size` (a step or a free length), a sizing `Size`, a `Color`, a `Length`
+/// (a border width, a radius, a text size, in pixels) or an `int` (a font weight, an opacity in percent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Payload {
+    /// A spacing `Size` or a sizing `Size` (a step or a free length).
+    Size,
+    /// A `Color`.
+    Color,
+    /// A `Length` in logical pixels, not on the 4px scale (`s.border_px(3px)`).
+    Length,
+    /// An `int` (`s.font_weight(500)`, `s.opacity(50)`).
+    Int,
+    /// No payload: the utility is a constant of the package (`s.grow`, `s.justify_between`).
+    None,
+    /// A list of utilities: a modifier (`s.hover([...])`, `s.pressed([...])`), see `Item`.
+    Styles,
+}
+
+/// One utility of `kachel/style`: its variant of `Style`, the name of its function (the written name), its payload, and
+/// its named constants with their values. The table `UTILITIES` is in the order of the variants of `Style`: the UI reads a
+/// value by its tag (ADR 0033).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spec {
+    pub variant: &'static str,
+    pub written: &'static str,
+    pub payload: Payload,
+    /// The named constants of this variant with their value, in the order of the package. The first one with the value
+    /// of a utility is its written name (`rounded_sm` for 4px, not `rounded`).
+    pub named: &'static [(&'static str, f64)],
+}
+
+/// The utilities of `kachel/style` in the order of the variants of `Style`. A unit test checks the table against the
+/// source of the package.
+pub const UTILITIES: &[Spec] = &[
+    Spec { variant: "P", written: "p", payload: Payload::Size, named: &[] },
+    Spec { variant: "Px", written: "px", payload: Payload::Size, named: &[] },
+    Spec { variant: "Py", written: "py", payload: Payload::Size, named: &[] },
+    Spec { variant: "Pt", written: "pt", payload: Payload::Size, named: &[] },
+    Spec { variant: "Pr", written: "pr", payload: Payload::Size, named: &[] },
+    Spec { variant: "Pb", written: "pb", payload: Payload::Size, named: &[] },
+    Spec { variant: "Pl", written: "pl", payload: Payload::Size, named: &[] },
+    Spec { variant: "M", written: "m", payload: Payload::Size, named: &[] },
+    Spec { variant: "Mx", written: "mx", payload: Payload::Size, named: &[] },
+    Spec { variant: "My", written: "my", payload: Payload::Size, named: &[] },
+    Spec { variant: "Mt", written: "mt", payload: Payload::Size, named: &[] },
+    Spec { variant: "Mr", written: "mr", payload: Payload::Size, named: &[] },
+    Spec { variant: "Mb", written: "mb", payload: Payload::Size, named: &[] },
+    Spec { variant: "Ml", written: "ml", payload: Payload::Size, named: &[] },
+    Spec { variant: "Gap", written: "gap", payload: Payload::Size, named: &[] },
+    Spec { variant: "Bg", written: "bg", payload: Payload::Color, named: &[] },
+    Spec { variant: "Fg", written: "fg", payload: Payload::Color, named: &[] },
+    Spec { variant: "JustifyStart", written: "justify_start", payload: Payload::None, named: &[] },
+    Spec { variant: "JustifyCenter", written: "justify_center", payload: Payload::None, named: &[] },
+    Spec { variant: "JustifyEnd", written: "justify_end", payload: Payload::None, named: &[] },
+    Spec { variant: "JustifyBetween", written: "justify_between", payload: Payload::None, named: &[] },
+    Spec { variant: "ItemsStart", written: "items_start", payload: Payload::None, named: &[] },
+    Spec { variant: "ItemsCenter", written: "items_center", payload: Payload::None, named: &[] },
+    Spec { variant: "ItemsEnd", written: "items_end", payload: Payload::None, named: &[] },
+    Spec { variant: "Grow", written: "grow", payload: Payload::None, named: &[] },
+    Spec { variant: "Grow0", written: "grow_0", payload: Payload::None, named: &[] },
+    Spec { variant: "Shrink", written: "shrink", payload: Payload::None, named: &[] },
+    Spec { variant: "Shrink0", written: "shrink_0", payload: Payload::None, named: &[] },
+    Spec { variant: "W", written: "w", payload: Payload::Size, named: &[] },
+    Spec { variant: "H", written: "h", payload: Payload::Size, named: &[] },
+    Spec { variant: "MinW", written: "min_w", payload: Payload::Size, named: &[] },
+    Spec { variant: "MinH", written: "min_h", payload: Payload::Size, named: &[] },
+    Spec { variant: "MaxW", written: "max_w", payload: Payload::Size, named: &[] },
+    Spec { variant: "MaxH", written: "max_h", payload: Payload::Size, named: &[] },
+    Spec {
+        variant: "Border",
+        written: "border",
+        payload: Payload::Length,
+        named: &[("border", 1.0), ("border_0", 0.0), ("border_2", 2.0), ("border_4", 4.0), ("border_8", 8.0)],
+    },
+    Spec { variant: "BorderX", written: "border_x", payload: Payload::Length, named: &[("border_x", 1.0)] },
+    Spec { variant: "BorderY", written: "border_y", payload: Payload::Length, named: &[("border_y", 1.0)] },
+    Spec { variant: "BorderT", written: "border_t", payload: Payload::Length, named: &[("border_t", 1.0)] },
+    Spec { variant: "BorderR", written: "border_r", payload: Payload::Length, named: &[("border_r", 1.0)] },
+    Spec { variant: "BorderB", written: "border_b", payload: Payload::Length, named: &[("border_b", 1.0)] },
+    Spec { variant: "BorderL", written: "border_l", payload: Payload::Length, named: &[("border_l", 1.0)] },
+    Spec { variant: "BorderColor", written: "border_color", payload: Payload::Color, named: &[] },
+    Spec {
+        variant: "Rounded",
+        written: "rounded",
+        payload: Payload::Length,
+        named: &[
+            ("rounded_none", 0.0),
+            ("rounded_xs", 2.0),
+            ("rounded_sm", 4.0),
+            ("rounded", 4.0),
+            ("rounded_md", 6.0),
+            ("rounded_lg", 8.0),
+            ("rounded_xl", 12.0),
+            ("rounded_2xl", 16.0),
+            ("rounded_3xl", 24.0),
+            ("rounded_4xl", 32.0),
+            ("rounded_full", 9999.0),
+        ],
+    },
+    Spec {
+        variant: "TextSize",
+        written: "text",
+        payload: Payload::Length,
+        named: &[
+            ("text_xs", 12.0),
+            ("text_sm", 14.0),
+            ("text_base", 16.0),
+            ("text_lg", 18.0),
+            ("text_xl", 20.0),
+            ("text_2xl", 24.0),
+            ("text_3xl", 30.0),
+        ],
+    },
+    Spec {
+        variant: "FontWeight",
+        written: "font_weight",
+        payload: Payload::Int,
+        named: &[("font_normal", 400.0), ("font_medium", 500.0), ("font_semibold", 600.0), ("font_bold", 700.0)],
+    },
+    Spec { variant: "Opacity", written: "opacity", payload: Payload::Int, named: &[] },
+    Spec { variant: "Hover", written: "hover", payload: Payload::Styles, named: &[] },
+    Spec { variant: "Pressed", written: "pressed", payload: Payload::Styles, named: &[] },
+];
+
+/// The value of a utility: a step of the 4px scale, a free length in logical pixels, a color, an int (a font weight, a
+/// percent), or nothing (a constant utility such as `grow`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Value {
+    Steps(i64),
+    Pixels(f32),
+    Color([u8; 4]),
+    Int(i64),
+    Unit,
+}
+
+/// A utility of an element's list, read from its value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Applied {
+    pub spec: Spec,
+    pub value: Value,
+}
+
+/// An entry of an element's list: a utility, or a modifier that wraps a list (ADR 0033, point 5).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Item {
+    Utility(Applied),
+    Modifier(Modifier),
+}
+
+/// A modifier: its list applies while its state holds for the node (`hover` while hovered, `pressed` while pressed).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Modifier {
+    pub kind: ModifierKind,
+    pub styles: Vec<Item>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModifierKind {
+    Hover,
+    Pressed,
+}
+
+impl ModifierKind {
+    /// The variant of `Style` and the written name of the modifier.
+    fn variant(self) -> &'static str {
+        match self {
+            ModifierKind::Hover => "Hover",
+            ModifierKind::Pressed => "Pressed",
+        }
+    }
+
+    fn written(self) -> &'static str {
+        match self {
+            ModifierKind::Hover => "hover",
+            ModifierKind::Pressed => "pressed",
+        }
+    }
+
+    /// Whether the state of the node makes the modifier apply.
+    fn holds(self, state: State) -> bool {
+        match self {
+            ModifierKind::Hover => state.hovered,
+            ModifierKind::Pressed => state.pressed,
+        }
+    }
+}
+
+/// The interaction state of a node that the modifiers read (the surface session, not program state).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct State {
+    pub hovered: bool,
+    pub pressed: bool,
+}
+
+/// The main-axis alignment of a flex container (`s.justify_*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Justify {
+    Start,
+    Center,
+    End,
+    Between,
+}
+
+/// The computed values of an element with no style: nothing is padded, margined or colored, and it is not sized. The
+/// flex factors are the defaults of taffy (no grow, shrink 1), which is what an element without a style gets.
+pub const NONE: Computed = Computed {
+    padding: [0.0; 4],
+    margin: [0.0; 4],
+    gap: 0.0,
+    background: [0; 4],
+    color: DEFAULT_COLOR,
+    justify: Justify::Start,
+    items: Align::Start,
+    grow: 0.0,
+    shrink: 1.0,
+    width: None,
+    height: None,
+    min_width: None,
+    min_height: None,
+    max_width: None,
+    max_height: None,
+    border: [0.0; 4],
+    border_color: None,
+    radius: 0.0,
+    text_size: DEFAULT_TEXT_SIZE,
+    font_weight: DEFAULT_FONT_WEIGHT,
+    opacity: 1.0,
+};
+
+/// The values an element has when neither it nor an ancestor sets them (the root defaults of the inherited fields): white
+/// text, 14px, weight 400.
+const DEFAULT_COLOR: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+const DEFAULT_TEXT_SIZE: f32 = 14.0;
+const DEFAULT_FONT_WEIGHT: i64 = 400;
+
+/// The computed values of an element: the padding and the margin as `[top, right, bottom, left]`, the gap between the
+/// children, the background and the text color (RGBA), the main-axis `justify` and cross-axis `items` of a flex
+/// container, the `grow` and `shrink` factors of a child, and the sizes. The lengths are logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Computed {
+    pub padding: [f32; 4],
+    pub margin: [f32; 4],
+    pub gap: f32,
+    pub background: [u8; 4],
+    pub color: [u8; 4],
+    pub justify: Justify,
+    pub items: Align,
+    pub grow: f32,
+    pub shrink: f32,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub min_width: Option<f32>,
+    pub min_height: Option<f32>,
+    pub max_width: Option<f32>,
+    pub max_height: Option<f32>,
+    /// The border widths as `[top, right, bottom, left]`, in logical pixels (taffy's border, painted over the background).
+    pub border: [f32; 4],
+    /// The color of the border; `None` is the text color of the element (`currentColor`).
+    pub border_color: Option<[u8; 4]>,
+    /// The corner radius, in logical pixels.
+    pub radius: f32,
+    /// The font size of the text, in logical pixels.
+    pub text_size: f32,
+    /// The font weight of the text: from 600 the bold face.
+    pub font_weight: i64,
+    /// The opacity of the element and everything it paints, from 0 to 1.
+    pub opacity: f32,
+}
+
+impl Computed {
+    /// Whether `self` and `other` lay out the same (ADR 0064): every layout field is equal. The paint fields (`background`,
+    /// `color`, `border_color`, `radius`, `opacity`) do not change the layout, so two values that differ only in them give
+    /// the same boxes. The destructuring names every field, so a new field does not compile until it is classified here.
+    pub fn layout_eq(&self, other: &Computed) -> bool {
+        let Computed {
+            padding,
+            margin,
+            gap,
+            justify,
+            items,
+            grow,
+            shrink,
+            width,
+            height,
+            min_width,
+            min_height,
+            max_width,
+            max_height,
+            border,
+            text_size,
+            font_weight,
+            background: _,
+            color: _,
+            border_color: _,
+            radius: _,
+            opacity: _,
+        } = self;
+        *padding == other.padding
+            && *margin == other.margin
+            && *gap == other.gap
+            && *justify == other.justify
+            && *items == other.items
+            && *grow == other.grow
+            && *shrink == other.shrink
+            && *width == other.width
+            && *height == other.height
+            && *min_width == other.min_width
+            && *min_height == other.min_height
+            && *max_width == other.max_width
+            && *max_height == other.max_height
+            && *border == other.border
+            && *text_size == other.text_size
+            && *font_weight == other.font_weight
+    }
+}
+
+/// One entry of the list as the scene shows it: the utility as written, and whether a later entry overrides all it writes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub variant: &'static str,
+    pub written: String,
+    pub overridden: bool,
+    /// For a modifier: whether it applies, that is its state holds and every modifier around it applies too. `None` for a
+    /// utility.
+    pub active: Option<bool>,
+    /// For a modifier: its entries, as written. Empty for a utility.
+    pub styles: Vec<Entry>,
+}
+
+/// An inherited value and whether it came from a utility (its own or one it inherited). A value that does not come from a
+/// utility is the root default, which is not listed as inherited.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Passed<T> {
+    pub value: T,
+    pub utility: bool,
+}
+
+/// The values a parent passes to its children (ADR 0033, point 8): the text color, text size and font weight. A child
+/// takes each one it does not write itself: the parent's computed value, or the root default when nothing sets it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Inherit {
+    pub color: Passed<[u8; 4]>,
+    pub text_size: Passed<f32>,
+    pub font_weight: Passed<i64>,
+}
+
+impl Default for Inherit {
+    /// The root defaults, which no utility sets.
+    fn default() -> Self {
+        Inherit {
+            color: Passed { value: DEFAULT_COLOR, utility: false },
+            text_size: Passed { value: DEFAULT_TEXT_SIZE, utility: false },
+            font_weight: Passed { value: DEFAULT_FONT_WEIGHT, utility: false },
+        }
+    }
+}
+
+/// The folded style of one element: its entries, its computed values, the names of the values it inherited from its
+/// parent (`inherited`, in the order color, text size, font weight), and the values its children may inherit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Folded {
+    pub entries: Vec<Entry>,
+    pub computed: Computed,
+    pub inherited: Vec<&'static str>,
+    pub inherit: Inherit,
+}
+
+// The fields a utility writes, as bits: the padding sides (top, right, bottom, left), the margin sides in the same order
+// shifted by four, then the gap, the background, the color, the main-axis and cross-axis alignment, the grow and shrink
+// factors, and the width, height and their minimum and maximum. The M4-06 fields follow (the borders, the radius, the
+// text size, the font weight, the opacity).
+const SIDE_TOP: u32 = 1;
+const SIDE_RIGHT: u32 = 2;
+const SIDE_BOTTOM: u32 = 4;
+const SIDE_LEFT: u32 = 8;
+const MARGIN_SHIFT: u32 = 4;
+const GAP: u32 = 1 << 8;
+const BACKGROUND: u32 = 1 << 9;
+const COLOR: u32 = 1 << 10;
+const JUSTIFY: u32 = 1 << 11;
+const ITEMS: u32 = 1 << 12;
+const GROW: u32 = 1 << 13;
+const SHRINK: u32 = 1 << 14;
+const WIDTH: u32 = 1 << 15;
+const HEIGHT: u32 = 1 << 16;
+const MIN_WIDTH: u32 = 1 << 17;
+const MIN_HEIGHT: u32 = 1 << 18;
+const MAX_WIDTH: u32 = 1 << 19;
+const MAX_HEIGHT: u32 = 1 << 20;
+const BORDER_TOP: u32 = 1 << 21;
+const BORDER_RIGHT: u32 = 1 << 22;
+const BORDER_BOTTOM: u32 = 1 << 23;
+const BORDER_LEFT: u32 = 1 << 24;
+const BORDER_COLOR: u32 = 1 << 25;
+const RADIUS: u32 = 1 << 26;
+const TEXT_SIZE: u32 = 1 << 27;
+const FONT_WEIGHT: u32 = 1 << 28;
+const OPACITY: u32 = 1 << 29;
+
+/// The fields a utility writes, by its written name: `p` all sides, `px` left and right, `pt` the top, and likewise for
+/// the margin `m*`; `gap`, `bg` and `fg`; the alignments, grow and shrink; the sizes; the borders (`border` all sides,
+/// `border_x` left and right, `border_t` the top, ...); `border_color`; `rounded`; `text`; `font_weight`; `opacity`.
+fn writes(written: &str) -> u32 {
+    match written {
+        "gap" => GAP,
+        "bg" => BACKGROUND,
+        "fg" => COLOR,
+        "justify_start" | "justify_center" | "justify_end" | "justify_between" => JUSTIFY,
+        "items_start" | "items_center" | "items_end" => ITEMS,
+        "grow" | "grow_0" => GROW,
+        "shrink" | "shrink_0" => SHRINK,
+        "w" => WIDTH,
+        "h" => HEIGHT,
+        "min_w" => MIN_WIDTH,
+        "min_h" => MIN_HEIGHT,
+        "max_w" => MAX_WIDTH,
+        "max_h" => MAX_HEIGHT,
+        "border" => BORDER_TOP | BORDER_RIGHT | BORDER_BOTTOM | BORDER_LEFT,
+        "border_x" => BORDER_LEFT | BORDER_RIGHT,
+        "border_y" => BORDER_TOP | BORDER_BOTTOM,
+        "border_t" => BORDER_TOP,
+        "border_r" => BORDER_RIGHT,
+        "border_b" => BORDER_BOTTOM,
+        "border_l" => BORDER_LEFT,
+        "border_color" => BORDER_COLOR,
+        "rounded" => RADIUS,
+        "text" => TEXT_SIZE,
+        "font_weight" => FONT_WEIGHT,
+        "opacity" => OPACITY,
+        _ => {
+            let (shift, sides) = match written.as_bytes().first() {
+                Some(b'p') => (0, &written[1..]),
+                Some(b'm') => (MARGIN_SHIFT, &written[1..]),
+                _ => unreachable!("`{written}` is not a utility of the table"),
+            };
+            let bits = match sides {
+                "" => SIDE_TOP | SIDE_RIGHT | SIDE_BOTTOM | SIDE_LEFT,
+                "x" => SIDE_LEFT | SIDE_RIGHT,
+                "y" => SIDE_TOP | SIDE_BOTTOM,
+                "t" => SIDE_TOP,
+                "r" => SIDE_RIGHT,
+                "b" => SIDE_BOTTOM,
+                "l" => SIDE_LEFT,
+                _ => unreachable!("`{written}` is not a utility of the table"),
+            };
+            bits << shift
+        }
+    }
+}
+
+/// The named constant of a utility with the value `x`, if the package has one (the first in its order).
+fn named(spec: &Spec, x: f64) -> Option<&'static str> {
+    spec.named.iter().find(|(_, value)| *value == x).map(|(name, _)| *name)
+}
+
+impl Applied {
+    /// The utility as the scene writes it: a named constant if its value has one (`rounded_sm`), else `p(2)` for a step,
+    /// `p_px(7px)` for a free length, `bg(#1e293bff)` for a color, `font_weight(550)` or `opacity(37)` for an int.
+    pub fn written(&self) -> String {
+        let name = self.spec.written;
+        match self.value {
+            Value::Steps(n) => format!("{name}({n})"),
+            Value::Pixels(x) => match named(&self.spec, f64::from(x)) {
+                Some(constant) => constant.to_string(),
+                None => format!("{name}_px({x}px)"),
+            },
+            Value::Color([r, g, b, a]) => format!("{name}(#{r:02x}{g:02x}{b:02x}{a:02x})"),
+            Value::Int(n) => match named(&self.spec, n as f64) {
+                Some(constant) => constant.to_string(),
+                None => format!("{name}({n})"),
+            },
+            Value::Unit => name.to_string(),
+        }
+    }
+
+    /// The amount of a spacing or size utility in logical pixels: a step is 4px.
+    fn amount(&self) -> f32 {
+        match self.value {
+            Value::Steps(n) => n as f32 * 4.0,
+            Value::Pixels(x) => x,
+            Value::Color(_) | Value::Int(_) | Value::Unit => unreachable!("a color or constant utility has no amount"),
+        }
+    }
+}
+
+/// Folds the utilities in order into `start` (later wins), and marks each entry that a later one fully overrides. The text
+/// color, text size and font weight are first taken from `parent` where the list does not write them (ADR 0033, point 8).
+pub fn fold(start: Computed, items: &[Item], parent: Inherit, state: State) -> Folded {
+    let mut leaves = Vec::new();
+    flatten(items, state, true, &mut leaves);
+    let masks: Vec<u32> = leaves.iter().map(|a| writes(a.spec.written)).collect();
+    let overridden: Vec<bool> =
+        (0..masks.len()).map(|i| masks[i] & !masks[i + 1..].iter().fold(0, |acc, m| acc | m) == 0).collect();
+    let written = masks.iter().fold(0, |acc, m| acc | m);
+    let mut computed = start;
+    let mut inherited = Vec::new();
+    if written & COLOR == 0 {
+        computed.color = parent.color.value;
+        if parent.color.utility {
+            inherited.push("color");
+        }
+    }
+    if written & TEXT_SIZE == 0 {
+        computed.text_size = parent.text_size.value;
+        if parent.text_size.utility {
+            inherited.push("text_size");
+        }
+    }
+    if written & FONT_WEIGHT == 0 {
+        computed.font_weight = parent.font_weight.value;
+        if parent.font_weight.utility {
+            inherited.push("font_weight");
+        }
+    }
+    for a in leaves {
+        apply(&mut computed, a);
+    }
+    let mut next = 0;
+    let entries = entries_of(items, state, true, &overridden, &mut next);
+    let passes = |bit: u32, name: &'static str| written & bit != 0 || inherited.contains(&name);
+    let inherit = Inherit {
+        color: Passed { value: computed.color, utility: passes(COLOR, "color") },
+        text_size: Passed { value: computed.text_size, utility: passes(TEXT_SIZE, "text_size") },
+        font_weight: Passed { value: computed.font_weight, utility: passes(FONT_WEIGHT, "font_weight") },
+    };
+    Folded { entries, computed, inherited, inherit }
+}
+
+/// The utilities that apply, in order: the utilities of the list, and inside a modifier its utilities while the modifier
+/// applies (`live` is false inside a modifier that does not).
+fn flatten<'a>(items: &'a [Item], state: State, live: bool, out: &mut Vec<&'a Applied>) {
+    for item in items {
+        match item {
+            Item::Utility(a) => {
+                if live {
+                    out.push(a);
+                }
+            }
+            Item::Modifier(m) => flatten(&m.styles, state, live && m.kind.holds(state), out),
+        }
+    }
+}
+
+/// The entries of a list as the scene shows them. `overridden` holds one flag per applied utility, in `flatten` order,
+/// and `next` counts them: an entry that does not apply is not overridden (it was not folded).
+fn entries_of(items: &[Item], state: State, live: bool, overridden: &[bool], next: &mut usize) -> Vec<Entry> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let entry = match item {
+            Item::Utility(a) => {
+                let over = live && {
+                    *next += 1;
+                    overridden[*next - 1]
+                };
+                Entry {
+                    variant: a.spec.variant,
+                    written: a.written(),
+                    overridden: over,
+                    active: None,
+                    styles: Vec::new(),
+                }
+            }
+            Item::Modifier(m) => {
+                let on = live && m.kind.holds(state);
+                let first = *next;
+                let styles = entries_of(&m.styles, state, on, overridden, next);
+                let folded = &overridden[first..*next];
+                let over = on && !folded.is_empty() && folded.iter().all(|o| *o);
+                Entry {
+                    variant: m.kind.variant(),
+                    written: m.kind.written().to_string(),
+                    overridden: over,
+                    active: Some(on),
+                    styles,
+                }
+            }
+        };
+        out.push(entry);
+    }
+    out
+}
+
+/// Whether a list has a modifier of `kind` (any kind for `None`), also inside another modifier.
+fn has_modifier(items: &[Item], kind: Option<ModifierKind>) -> bool {
+    items.iter().any(|item| match item {
+        Item::Utility(_) => false,
+        Item::Modifier(m) => kind.is_none_or(|k| k == m.kind) || has_modifier(&m.styles, kind),
+    })
+}
+
+/// Whether the style of a node has a modifier of `kind` (any kind for `None`): a node that has one can change its look
+/// when its state changes (ADR 0033, point 5).
+pub fn node_has_modifier(node: &Node, kind: Option<ModifierKind>) -> bool {
+    has_modifier(&node_items(node), kind)
+}
+
+/// Writes one utility into the computed values.
+fn apply(c: &mut Computed, a: &Applied) {
+    let mask = writes(a.spec.written);
+    match a.value {
+        Value::Color(color) => {
+            if mask & BACKGROUND != 0 {
+                c.background = color;
+            }
+            if mask & COLOR != 0 {
+                c.color = color;
+            }
+            if mask & BORDER_COLOR != 0 {
+                c.border_color = Some(color);
+            }
+        }
+        Value::Unit => match a.spec.written {
+            "justify_start" => c.justify = Justify::Start,
+            "justify_center" => c.justify = Justify::Center,
+            "justify_end" => c.justify = Justify::End,
+            "justify_between" => c.justify = Justify::Between,
+            "items_start" => c.items = Align::Start,
+            "items_center" => c.items = Align::Center,
+            "items_end" => c.items = Align::End,
+            "grow" => c.grow = 1.0,
+            "grow_0" => c.grow = 0.0,
+            "shrink" => c.shrink = 1.0,
+            "shrink_0" => c.shrink = 0.0,
+            other => unreachable!("`{other}` is not a constant utility"),
+        },
+        Value::Int(n) => {
+            if mask & OPACITY != 0 {
+                c.opacity = (n as f32 / 100.0).clamp(0.0, 1.0);
+            }
+            if mask & FONT_WEIGHT != 0 {
+                c.font_weight = n;
+            }
+        }
+        Value::Steps(_) | Value::Pixels(_) => {
+            let amount = a.amount();
+            if mask & GAP != 0 {
+                c.gap = amount;
+            }
+            for side in 0..4 {
+                let bit = 1 << side;
+                if mask & bit != 0 {
+                    c.padding[side] = amount;
+                }
+                if mask & (bit << MARGIN_SHIFT) != 0 {
+                    c.margin[side] = amount;
+                }
+            }
+            if mask & WIDTH != 0 {
+                c.width = Some(amount);
+            }
+            if mask & HEIGHT != 0 {
+                c.height = Some(amount);
+            }
+            if mask & MIN_WIDTH != 0 {
+                c.min_width = Some(amount);
+            }
+            if mask & MIN_HEIGHT != 0 {
+                c.min_height = Some(amount);
+            }
+            if mask & MAX_WIDTH != 0 {
+                c.max_width = Some(amount);
+            }
+            if mask & MAX_HEIGHT != 0 {
+                c.max_height = Some(amount);
+            }
+            for (side, width) in c.border.iter_mut().enumerate() {
+                if mask & (BORDER_TOP << side) != 0 {
+                    *width = amount;
+                }
+            }
+            if mask & RADIUS != 0 {
+                c.radius = amount;
+            }
+            if mask & TEXT_SIZE != 0 {
+                c.text_size = amount;
+            }
+        }
+    }
+}
+
+/// The entries of a `style` value (a list of `Style`), in order. A value that is not a known utility is skipped.
+pub fn items_of(list: &Owned) -> Vec<Item> {
+    (0..list.array_len()).filter_map(|i| item_one(&list.element(i))).collect()
+}
+
+/// The entries of the `style` prop of a node, or none.
+pub fn node_items(node: &Node) -> Vec<Item> {
+    match node.props.iter().find(|(label, _)| &**label == "style") {
+        Some((_, list)) => items_of(list),
+        None => Vec::new(),
+    }
+}
+
+fn item_one(value: &Owned) -> Option<Item> {
+    let spec = *UTILITIES.get(value.tag() as usize)?;
+    if spec.payload == Payload::Styles {
+        let kind = match spec.written {
+            "hover" => ModifierKind::Hover,
+            "pressed" => ModifierKind::Pressed,
+            _ => return None,
+        };
+        let list = value.payload().into_iter().next()?;
+        return Some(Item::Modifier(Modifier { kind, styles: items_of(&list) }));
+    }
+    applied_one(value).map(Item::Utility)
+}
+
+fn applied_one(value: &Owned) -> Option<Applied> {
+    let spec = *UTILITIES.get(value.tag() as usize)?;
+    if spec.payload == Payload::None {
+        return Some(Applied { spec, value: Value::Unit });
+    }
+    let arg = value.payload().into_iter().next()?;
+    let value = match spec.payload {
+        Payload::None | Payload::Styles => unreachable!("handled by the callers"),
+        Payload::Size => {
+            let size = arg.payload().into_iter().next()?;
+            match arg.tag() {
+                0 => Value::Steps(size.words()[0] as i64),
+                1 => Value::Pixels(f64::from_bits(size.words()[0]) as f32),
+                _ => return None,
+            }
+        }
+        Payload::Color => Value::Color((arg.words()[0] as u32).to_le_bytes()),
+        Payload::Length => Value::Pixels(f64::from_bits(arg.words()[0]) as f32),
+        Payload::Int => Value::Int(arg.words()[0] as i64),
+    };
+    Some(Applied { spec, value })
+}
+
+/// The start values of an element, before the utilities of its `style` list: nothing is padded, margined, backgrounded or
+/// rounded, the flex factors are the defaults of taffy (grow 0, shrink 1), the sizes are the `width` and `height` props,
+/// and the inherited values are the root defaults (the parent's values are folded in later). A `Row` centers its children
+/// across its cross axis, the other elements start them.
+fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
+    let items = match kind {
+        Kind::Row => Align::Center,
+        Kind::Component { .. } | Kind::Error { .. } => return None,
+        _ => Align::Start,
+    };
+    Some(Computed {
+        padding: [0.0; 4],
+        margin: [0.0; 4],
+        gap: 0.0,
+        background: [0; 4],
+        color: DEFAULT_COLOR,
+        justify: Justify::Start,
+        items,
+        grow: 0.0,
+        shrink: 1.0,
+        width: crate::opt_length(props, "width"),
+        height: crate::opt_length(props, "height"),
+        min_width: None,
+        min_height: None,
+        max_width: None,
+        max_height: None,
+        border: [0.0; 4],
+        border_color: None,
+        radius: 0.0,
+        text_size: DEFAULT_TEXT_SIZE,
+        font_weight: DEFAULT_FONT_WEIGHT,
+        opacity: 1.0,
+    })
+}
+
+/// The folded style of a built-in element under `parent`, or `None` for a component and an error node, which have none.
+pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
+    let start = start(&node.kind, &node.props)?;
+    let state = State { hovered: node.hovered, pressed: node.pressed };
+    Some(fold(start, &node_items(node), parent, state))
+}
+
+/// The `#rrggbbaa` text of a color.
+pub fn hex(color: [u8; 4]) -> String {
+    let [r, g, b, a] = color;
+    format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The source text of `kachel/style` (the file the standard library embeds).
+    fn style_source() -> &'static str {
+        include_str!("../../kachel-std/kachel/style/style.kl")
+    }
+
+    /// The variants of `pub enum Style` in the package source, in order, and the names of its `pub fn`s and `pub let`s.
+    fn source_variants_and_functions() -> (Vec<String>, Vec<String>) {
+        let text = style_source();
+        let body = text
+            .split("pub enum Style")
+            .nth(1)
+            .and_then(|rest| rest.split("\nend").next())
+            .expect("the package declares `pub enum Style`");
+        let variants = body
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(|l| l.split('(').next().unwrap_or(l).to_string())
+            .collect();
+        let functions = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("pub fn ").or_else(|| l.strip_prefix("pub let ")))
+            .filter_map(|rest| rest.split(['(', ':']).next())
+            .map(str::to_string)
+            .collect();
+        (variants, functions)
+    }
+
+    /// The table has the variants of `Style` in order, and every one of its written names is a function of the package, or
+    /// a function with the `_px` suffix (`text` is `text_px(l)`, and its named constants are constants of the package).
+    #[test]
+    fn table_matches_the_style_enum_and_its_functions() {
+        let (variants, functions) = source_variants_and_functions();
+        let table: Vec<&str> = UTILITIES.iter().map(|s| s.variant).collect();
+        assert_eq!(table, variants, "the table must list the variants of `Style` in order");
+        for spec in UTILITIES {
+            assert!(
+                functions.iter().any(|f| f == spec.written || *f == format!("{}_px", spec.written)),
+                "`{}` is not a function of kachel/style",
+                spec.written
+            );
+            for (name, _) in spec.named {
+                assert!(functions.iter().any(|f| f == name), "`{name}` is not a constant of kachel/style");
+            }
+        }
+    }
+
+    /// A fold with no parent.
+    fn fold0(start: Computed, applied: &[Applied]) -> Folded {
+        fold(start, &utilities(applied), Inherit::default(), State::default())
+    }
+
+    fn utilities(applied: &[Applied]) -> Vec<Item> {
+        applied.iter().cloned().map(Item::Utility).collect()
+    }
+
+    fn hover(styles: Vec<Item>) -> Item {
+        Item::Modifier(Modifier { kind: ModifierKind::Hover, styles })
+    }
+
+    fn pressed(styles: Vec<Item>) -> Item {
+        Item::Modifier(Modifier { kind: ModifierKind::Pressed, styles })
+    }
+
+    /// A fold of a list with modifiers, in the given state.
+    fn fold_with(items: &[Item], state: State) -> Folded {
+        fold(NONE, items, Inherit::default(), state)
+    }
+
+    const HOVERED: State = State { hovered: true, pressed: false };
+    const PRESSED: State = State { hovered: true, pressed: true };
+
+    /// `hover` writes its utilities while the node is hovered, and nothing otherwise; the entry is listed either way, with
+    /// `active` telling which.
+    #[test]
+    fn a_hover_applies_only_while_hovered() {
+        let items = [utilities(&[app("p", steps(1))])[0].clone(), hover(utilities(&[app("p", steps(3))]))];
+        let idle = fold_with(&items, State::default());
+        assert_eq!(idle.computed.padding, [4.0; 4], "the hover writes nothing while idle");
+        assert_eq!(idle.entries[1].active, Some(false));
+        assert_eq!(idle.entries[1].written, "hover");
+        assert_eq!(idle.entries[1].styles[0].written, "p(3)");
+        assert!(!idle.entries[1].styles[0].overridden, "nothing folded, nothing overridden");
+        assert!(!idle.entries[1].overridden);
+        assert!(!idle.entries[0].overridden, "a later utility that does not apply does not override");
+        let on = fold_with(&items, HOVERED);
+        assert_eq!(on.computed.padding, [12.0; 4]);
+        assert_eq!(on.entries[1].active, Some(true));
+        assert!(on.entries[0].overridden, "the hovered p(3) overrides the p(1) before it");
+        assert!(!on.entries[1].overridden, "its only utility is overridden by nothing, so the hover is not overridden");
+    }
+
+    /// A modifier is folded at its position: a utility after it, or in the same list, wins over it.
+    #[test]
+    fn a_later_utility_wins_over_a_modifier_before_it() {
+        let items = [hover(utilities(&[app("p", steps(3))])), utilities(&[app("p", steps(1))])[0].clone()];
+        let f = fold_with(&items, HOVERED);
+        assert_eq!(f.computed.padding, [4.0; 4]);
+        assert!(f.entries[0].overridden, "the hover is fully overridden by the later p");
+        assert!(!f.entries[1].overridden);
+    }
+
+    /// `pressed` follows the pressed state, not the hovered one; a nested modifier applies only while both hold.
+    #[test]
+    fn pressed_and_nested_modifiers_need_their_states() {
+        let nested = hover(vec![pressed(utilities(&[app("bg", Value::Color([1, 2, 3, 4]))]))]);
+        let hovered_only = fold_with(std::slice::from_ref(&nested), HOVERED);
+        assert_eq!(hovered_only.computed.background, [0; 4], "the inner pressed does not apply");
+        assert_eq!(hovered_only.entries[0].active, Some(true));
+        assert_eq!(hovered_only.entries[0].styles[0].active, Some(false));
+        let both = fold_with(std::slice::from_ref(&nested), PRESSED);
+        assert_eq!(both.computed.background, [1, 2, 3, 4]);
+        assert_eq!(both.entries[0].styles[0].written, "pressed");
+        assert_eq!(both.entries[0].styles[0].active, Some(true));
+        let only_pressed = fold_with(&[pressed(vec![])], PRESSED);
+        assert!(!only_pressed.entries[0].overridden, "an empty modifier overrides nothing");
+    }
+
+    /// A modifier inside a modifier that does not apply is not folded, though its own state holds.
+    #[test]
+    fn a_modifier_inside_an_inactive_one_does_not_apply() {
+        let items = [hover(vec![pressed(utilities(&[app("gap", steps(2))]))])];
+        let f = fold_with(&items, State { hovered: false, pressed: true });
+        assert_eq!(f.computed.gap, 0.0);
+        assert_eq!(f.entries[0].active, Some(false));
+        assert_eq!(f.entries[0].styles[0].active, Some(false));
+        assert!(!f.entries[0].styles[0].styles[0].overridden);
+    }
+
+    /// The inherited color of a parent counts only the utilities that apply: an idle `hover(fg)` does not stop the child
+    /// from taking the parent's color.
+    #[test]
+    fn an_inactive_modifier_does_not_stop_inheritance() {
+        let parent = fold_with(&[hover(utilities(&[app("fg", Value::Color([9, 9, 9, 9]))]))], State::default());
+        let child = fold(NONE, &[], parent.inherit, State::default());
+        assert_eq!(child.computed.color, DEFAULT_COLOR, "no color flows from an idle hover");
+        let hovered = fold_with(&[hover(utilities(&[app("fg", Value::Color([9, 9, 9, 9]))]))], HOVERED);
+        let child = fold(NONE, &[], hovered.inherit, State::default());
+        assert_eq!(child.computed.color, [9, 9, 9, 9]);
+    }
+
+    fn steps(n: i64) -> Value {
+        Value::Steps(n)
+    }
+
+    fn spec(written: &str) -> Spec {
+        *UTILITIES.iter().find(|s| s.written == written).expect("a utility of the table")
+    }
+
+    fn app(written: &str, value: Value) -> Applied {
+        Applied { spec: spec(written), value }
+    }
+
+    const EMPTY: Computed = NONE;
+
+    /// `s.p(2)` is 8px on every side; the entry is not overridden when nothing follows it.
+    #[test]
+    fn p_is_steps_of_four_on_every_side() {
+        let f = fold0(EMPTY, &[app("p", steps(2))]);
+        assert_eq!(f.computed.padding, [8.0, 8.0, 8.0, 8.0]);
+        assert_eq!(f.entries[0].written, "p(2)");
+        assert!(!f.entries[0].overridden);
+    }
+
+    /// Later wins: `[s.p(1), s.p(3)]` is 12px, and the first entry is overridden.
+    #[test]
+    fn later_wins_and_the_earlier_full_write_is_overridden() {
+        let f = fold0(EMPTY, &[app("p", steps(1)), app("p", steps(3))]);
+        assert_eq!(f.computed.padding, [12.0; 4]);
+        assert_eq!(f.entries.iter().map(|e| e.overridden).collect::<Vec<_>>(), vec![true, false]);
+    }
+
+    /// `[s.px(1), s.p(2)]`: `px` writes left and right, `p` writes them again, so `px` is overridden.
+    #[test]
+    fn a_partial_write_is_overridden_only_when_all_its_sides_are_written_again() {
+        let f = fold0(EMPTY, &[app("px", steps(1)), app("p", steps(2))]);
+        assert_eq!(f.computed.padding, [8.0; 4]);
+        assert_eq!(f.entries.iter().map(|e| e.overridden).collect::<Vec<_>>(), vec![true, false]);
+        // `[s.pt(1), s.px(2)]`: the top is not written again, so `pt` stays.
+        let g = fold0(EMPTY, &[app("pt", steps(1)), app("px", steps(2))]);
+        assert_eq!(g.computed.padding, [4.0, 8.0, 0.0, 8.0]);
+        assert!(!g.entries[0].overridden);
+    }
+
+    /// A free length is in pixels, and the margin is a separate field.
+    #[test]
+    fn free_lengths_and_margins() {
+        let f = fold0(EMPTY, &[app("p", Value::Pixels(7.0)), app("mt", steps(2))]);
+        assert_eq!(f.computed.padding, [7.0; 4]);
+        assert_eq!(f.computed.margin, [8.0, 0.0, 0.0, 0.0]);
+        assert_eq!(f.entries[0].written, "p_px(7px)");
+    }
+
+    /// `gap` sets the gap; `bg` and `fg` set the colors.
+    #[test]
+    fn gap_and_colors() {
+        let red = [0xef, 0x44, 0x44, 0xff];
+        let f =
+            fold0(EMPTY, &[app("gap", steps(1)), app("bg", Value::Color(red)), app("fg", Value::Color([1, 2, 3, 4]))]);
+        assert_eq!(f.computed.gap, 4.0);
+        assert_eq!(f.computed.background, red);
+        assert_eq!(f.computed.color, [1, 2, 3, 4]);
+        assert_eq!(f.entries[1].written, "bg(#ef4444ff)");
+    }
+
+    fn unit(written: &str) -> Applied {
+        app(written, Value::Unit)
+    }
+
+    /// The alignments are the last one written: `[s.justify_start, s.justify_between]` is between, and the first is
+    /// overridden. The cross axis is separate from the main axis.
+    #[test]
+    fn justify_and_items_are_set_by_the_last_one() {
+        let f = fold0(NONE, &[unit("justify_start"), unit("justify_between"), unit("items_end")]);
+        assert_eq!(f.computed.justify, Justify::Between);
+        assert_eq!(f.computed.items, Align::End);
+        assert_eq!(f.entries.iter().map(|e| e.overridden).collect::<Vec<_>>(), vec![true, false, false]);
+        assert_eq!(f.entries[2].written, "items_end");
+    }
+
+    /// `grow` and `shrink` set the factors to 1 and `_0` to 0; the start values are taffy's defaults (no grow, shrink 1).
+    #[test]
+    fn grow_and_shrink_factors() {
+        let start = fold0(NONE, &[]);
+        assert_eq!((start.computed.grow, start.computed.shrink), (0.0, 1.0));
+        let f = fold0(NONE, &[unit("grow"), unit("grow_0"), unit("shrink_0")]);
+        assert_eq!((f.computed.grow, f.computed.shrink), (0.0, 0.0));
+        assert!(f.entries[0].overridden && !f.entries[1].overridden);
+    }
+
+    /// Sizes are logical pixels: `w(4)` is 16px, `min_w_px` a free length. `min_w` writes the minimum width only, and
+    /// not the margin although its name starts with `m`.
+    #[test]
+    fn sizes_are_written_and_do_not_touch_the_margin() {
+        let f = fold0(NONE, &[app("w", steps(4)), app("min_w", Value::Pixels(50.0)), app("max_h", steps(2))]);
+        assert_eq!(f.computed.width, Some(16.0));
+        assert_eq!(f.computed.min_width, Some(50.0));
+        assert_eq!(f.computed.max_height, Some(8.0));
+        assert_eq!((f.computed.height, f.computed.min_height, f.computed.max_width), (None, None, None));
+        assert_eq!(f.computed.margin, [0.0; 4]);
+        assert_eq!(f.entries[1].written, "min_w_px(50px)");
+        let g = fold0(NONE, &[app("min_w", steps(2))]);
+        assert_eq!(g.computed.margin, [0.0; 4]);
+        assert_eq!(g.computed.min_width, Some(8.0));
+    }
+
+    /// A named constant is its written name: `rounded_sm` and `rounded` are both 4px, the first one wins; `border_0` is
+    /// 0px. A value without a name is `_px`, and an int is written in brackets.
+    #[test]
+    fn written_names_prefer_the_named_constants() {
+        let rounded = |x: f32| app("rounded", Value::Pixels(x));
+        assert_eq!(rounded(4.0).written(), "rounded_sm");
+        assert_eq!(rounded(9999.0).written(), "rounded_full");
+        assert_eq!(rounded(5.0).written(), "rounded_px(5px)");
+        assert_eq!(app("border", Value::Pixels(0.0)).written(), "border_0");
+        assert_eq!(app("border_t", Value::Pixels(3.0)).written(), "border_t_px(3px)");
+        assert_eq!(app("font_weight", Value::Int(700)).written(), "font_bold");
+        assert_eq!(app("font_weight", Value::Int(550)).written(), "font_weight(550)");
+        assert_eq!(app("opacity", Value::Int(37)).written(), "opacity(37)");
+        assert_eq!(app("border_color", Value::Color([1, 2, 3, 4])).written(), "border_color(#01020304)");
+        assert_eq!(app("text", Value::Pixels(15.0)).written(), "text_px(15px)");
+    }
+
+    /// `border_x` writes the left and right widths, `border_t` the top; the rest is 0.
+    #[test]
+    fn borders_by_side_and_color_defaults_to_the_text_color() {
+        let f = fold0(NONE, &[app("border_x", Value::Pixels(1.0)), app("border_t", Value::Pixels(3.0))]);
+        assert_eq!(f.computed.border, [3.0, 1.0, 0.0, 1.0]);
+        assert_eq!(f.computed.border_color, None, "the text color is the default");
+        assert_eq!(f.entries[0].written, "border_x");
+        let g = fold0(NONE, &[app("border", Value::Pixels(2.0)), app("border_color", Value::Color([9, 8, 7, 255]))]);
+        assert_eq!(g.computed.border, [2.0; 4]);
+        assert_eq!(g.computed.border_color, Some([9, 8, 7, 255]));
+        assert!(!g.entries[0].overridden && !g.entries[1].overridden);
+        let h = fold0(NONE, &[app("border", Value::Pixels(2.0)), app("border_x", Value::Pixels(0.0))]);
+        assert_eq!(h.computed.border, [2.0, 0.0, 2.0, 0.0]);
+        assert!(!h.entries[0].overridden, "border_x does not write top and bottom");
+    }
+
+    /// The radius, the text size and the font weight are the last one written; the opacity is percent.
+    #[test]
+    fn radius_text_size_weight_and_opacity_are_set_by_the_last_one() {
+        let f = fold0(NONE, &[app("rounded", Value::Pixels(4.0)), app("rounded", Value::Pixels(9999.0))]);
+        assert_eq!(f.computed.radius, 9999.0);
+        assert!(f.entries[0].overridden);
+        let g = fold0(NONE, &[app("text", Value::Pixels(12.0)), app("font_weight", Value::Int(700))]);
+        assert_eq!((g.computed.text_size, g.computed.font_weight), (12.0, 700));
+        let h = fold0(NONE, &[app("opacity", Value::Int(50)), app("opacity", Value::Int(20))]);
+        assert!((h.computed.opacity - 0.2).abs() < 1e-6);
+        assert!(h.entries[0].overridden);
+        assert_eq!(fold0(NONE, &[]).computed.opacity, 1.0);
+    }
+
+    /// A child takes the text color, size and weight of a parent whose values came from utilities, and says so in
+    /// `inherited`; its own utility for the same field wins.
+    #[test]
+    fn children_inherit_color_text_size_and_weight_from_utilities() {
+        let parent = fold0(NONE, &[app("fg", Value::Color([1, 2, 3, 4])), app("text", Value::Pixels(14.0))]);
+        assert_eq!(parent.inherited, Vec::<&str>::new());
+        assert_eq!(parent.inherit.color, Passed { value: [1, 2, 3, 4], utility: true });
+        assert_eq!(parent.inherit.text_size, Passed { value: 14.0, utility: true });
+        assert_eq!(parent.inherit.font_weight, Passed { value: 400, utility: false }, "the parent sets no weight");
+        let child = fold(NONE, &[], parent.inherit, State::default());
+        assert_eq!(child.computed.color, [1, 2, 3, 4]);
+        assert_eq!(child.computed.text_size, 14.0);
+        assert_eq!(child.inherited, vec!["color", "text_size"]);
+        assert_eq!(
+            child.inherit.font_weight,
+            Passed { value: 400, utility: false },
+            "a child without a weight passes none on"
+        );
+        let own = fold(NONE, &utilities(&[app("fg", Value::Color([5, 6, 7, 8]))]), parent.inherit, State::default());
+        assert_eq!(own.computed.color, [5, 6, 7, 8]);
+        assert_eq!(own.inherited, vec!["text_size"]);
+    }
+
+    /// A root default is passed on as the parent's computed value, but it is not listed as inherited: no utility sets it.
+    #[test]
+    fn a_root_default_is_passed_on_but_not_listed_as_inherited() {
+        let parent = fold0(NONE, &[]);
+        assert_eq!(parent.inherit, Inherit::default());
+        let child = fold(NONE, &[], parent.inherit, State::default());
+        assert_eq!(child.computed.color, [0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(child.computed.text_size, 14.0);
+        assert!(child.inherited.is_empty());
+    }
+
+    /// A value inherited from a grandparent is passed on by the parent, and listed as inherited there too.
+    #[test]
+    fn inherited_values_pass_on_down_the_tree() {
+        let top = fold0(NONE, &[app("font_weight", Value::Int(700))]);
+        let middle = fold(NONE, &[], top.inherit, State::default());
+        assert_eq!(middle.inherited, vec!["font_weight"]);
+        let bottom = fold(NONE, &[], middle.inherit, State::default());
+        assert_eq!(bottom.computed.font_weight, 700);
+        assert_eq!(bottom.inherited, vec!["font_weight"]);
+    }
+
+    /// Every computed field, with a change of it from `NONE` (the field alone differs), and whether it is a layout field
+    /// (ADR 0064). The table lists the 21 fields of `Computed`; `layout_eq` names each one, so a new field is classified there.
+    #[test]
+    fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
+        type Change = fn(&mut Computed);
+        let table: [(&str, Change, bool); 21] = [
+            ("padding", |c| c.padding[2] = 3.0, true),
+            ("margin", |c| c.margin[1] = 3.0, true),
+            ("gap", |c| c.gap = 3.0, true),
+            ("background", |c| c.background = [1, 2, 3, 4], false),
+            ("color", |c| c.color = [1, 2, 3, 4], false),
+            ("justify", |c| c.justify = Justify::End, true),
+            ("items", |c| c.items = Align::End, true),
+            ("grow", |c| c.grow = 2.0, true),
+            ("shrink", |c| c.shrink = 0.0, true),
+            ("width", |c| c.width = Some(30.0), true),
+            ("height", |c| c.height = Some(30.0), true),
+            ("min_width", |c| c.min_width = Some(30.0), true),
+            ("min_height", |c| c.min_height = Some(30.0), true),
+            ("max_width", |c| c.max_width = Some(30.0), true),
+            ("max_height", |c| c.max_height = Some(30.0), true),
+            ("border", |c| c.border[0] = 1.0, true),
+            ("border_color", |c| c.border_color = Some([1, 2, 3, 4]), false),
+            ("radius", |c| c.radius = 4.0, false),
+            ("text_size", |c| c.text_size = 20.0, true),
+            ("font_weight", |c| c.font_weight = 700, true),
+            ("opacity", |c| c.opacity = 0.5, false),
+        ];
+        for (name, change, is_layout) in table {
+            let mut changed = NONE;
+            change(&mut changed);
+            assert_ne!(changed, NONE, "`{name}` changes the value");
+            assert_eq!(
+                !NONE.layout_eq(&changed),
+                is_layout,
+                "`{name}`: layout_eq must be {} for a change of it alone",
+                !is_layout
+            );
+            assert!(NONE.layout_eq(&NONE), "`{name}`: a value lays out like itself");
+        }
+    }
+}

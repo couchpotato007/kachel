@@ -88,27 +88,13 @@ enum Entry {
     /// A free slot of the arena.
     Free,
     /// A built-in element: its props (their bindings) and its children.
-    Element {
-        kind: ElementKind,
-        props: Vec<(Rc<str>, NodeId)>,
-        children: Vec<Idx>,
-    },
+    Element { kind: ElementKind, props: Vec<(Rc<str>, NodeId)>, children: Vec<Idx> },
     /// A component instance; its tree is in its scope.
     Instance { scope: usize },
     /// A control-flow region: its groups, and its selector or items binding.
-    Region {
-        scope: usize,
-        region: Rc<Region>,
-        groups: Vec<Group>,
-        ids: Vec<NodeId>,
-    },
+    Region { scope: usize, region: Rc<Region>, groups: Vec<Group>, ids: Vec<NodeId> },
     /// A component that panicked: its error node (ADR 0023).
-    Error {
-        component: String,
-        code: &'static str,
-        message: String,
-        at: String,
-    },
+    Error { component: String, code: &'static str, message: String, at: String },
 }
 
 /// A `--state` value that cannot be set: the code of the driver diagnostic and its message.
@@ -185,11 +171,13 @@ impl<'s, 'a> Tree<'s, 'a> {
 
     /// `build_root` for the component instance `instance` of a monomorphized program (70-D), or for the component's function
     /// when `None` (the interpreter, and a component without type variables).
-    pub fn build_root_as(&mut self, component: &Component, instance: Option<usize>, given: Vec<(Rc<str>, Option<Owned>)>) {
-        let sources = given
-            .into_iter()
-            .filter_map(|(name, value)| value.map(|v| (name, Source::Given(v))))
-            .collect();
+    pub fn build_root_as(
+        &mut self,
+        component: &Component,
+        instance: Option<usize>,
+        given: Vec<(Rc<str>, Option<Owned>)>,
+    ) {
+        let sources = given.into_iter().filter_map(|(name, value)| value.map(|v| (name, Source::Given(v)))).collect();
         self.root = self.instance(component, instance, sources, usize::MAX);
         self.settle();
     }
@@ -296,7 +284,13 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// The instance of `component` with the props of `sources`. Its body runs here, once. A panic while its props or its
     /// body are computed replaces the instance with an error node (ADR 0023). `instance` is the component instance the
     /// session calls (70-D), `None` for the component's function.
-    fn instance(&mut self, component: &Component, instance: Option<usize>, sources: Vec<(Rc<str>, Source)>, surface: usize) -> Idx {
+    fn instance(
+        &mut self,
+        component: &Component,
+        instance: Option<usize>,
+        sources: Vec<(Rc<str>, Source)>,
+        surface: usize,
+    ) -> Idx {
         let scope = self.scopes.len();
         self.scopes.push(ScopeData {
             component: component.name.to_string(),
@@ -319,7 +313,9 @@ impl<'s, 'a> Tree<'s, 'a> {
                 data.declared = made
                     .iter()
                     .filter(|(id, _)| !claimed.contains(id))
-                    .filter_map(|(id, d)| d.as_ref().map(|d| (d.name.clone(), *id, d.derived, d.schema.clone(), d.ty.clone())))
+                    .filter_map(|(id, d)| {
+                        d.as_ref().map(|d| (d.name.clone(), *id, d.derived, d.schema.clone(), d.ty.clone()))
+                    })
                     .collect();
                 data.root = root;
             }
@@ -344,7 +340,13 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// The body of an instance: its props become cells, then the body runs. Returns the root of its tree.
-    fn body(&mut self, component: &Component, instance: Option<usize>, mut sources: Vec<(Rc<str>, Source)>, scope: usize) -> Result<Idx, Panic> {
+    fn body(
+        &mut self,
+        component: &Component,
+        instance: Option<usize>,
+        mut sources: Vec<(Rc<str>, Source)>,
+        scope: usize,
+    ) -> Result<Idx, Panic> {
         let mut record = Vec::with_capacity(component.props.len());
         let mut props = Vec::with_capacity(component.props.len());
         for prop in &component.props {
@@ -364,13 +366,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             };
             let cell = self.session().new_cell(value);
             if let Some((id, owner)) = binding {
-                self.owners.insert(
-                    id,
-                    Owner {
-                        scope: owner,
-                        target: Target::Sink(cell),
-                    },
-                );
+                self.owners.insert(id, Owner { scope: owner, target: Target::Sink(cell) });
             }
             record.push((prop.name.clone(), owned_signal(cell)));
             props.push((prop.name.clone(), cell));
@@ -415,24 +411,14 @@ impl<'s, 'a> Tree<'s, 'a> {
         for (label, value) in &element.props {
             let id = signal_of(value);
             self.session().peek(id)?;
-            self.owners.insert(
-                id,
-                Owner {
-                    scope,
-                    target: Target::Prop,
-                },
-            );
+            self.owners.insert(id, Owner { scope, target: Target::Prop });
             props.push((label.clone(), id));
         }
         let mut children = Vec::with_capacity(element.children.len());
         for child in &element.children {
             children.push(self.child(child, scope)?);
         }
-        Ok(self.alloc(Entry::Element {
-            kind: element.kind,
-            props,
-            children,
-        }))
+        Ok(self.alloc(Entry::Element { kind: element.kind, props, children }))
     }
 
     fn region(&mut self, region: &Region, scope: usize) -> Result<Idx, Panic> {
@@ -440,27 +426,17 @@ impl<'s, 'a> Tree<'s, 'a> {
             Region::Select { select, .. } => (*select, true),
             Region::Each { items, .. } => (*items, false),
         };
-        let idx = self.alloc(Entry::Region {
-            scope,
-            region: Rc::new(region.clone()),
-            groups: Vec::new(),
-            ids: vec![signal],
-        });
+        let idx =
+            self.alloc(Entry::Region { scope, region: Rc::new(region.clone()), groups: Vec::new(), ids: vec![signal] });
         let target = if is_select { Target::Select(idx) } else { Target::Items(idx) };
         self.owners.insert(signal, Owner { scope, target });
         let built = match region {
-            Region::Select {
-                select,
-                branches,
-                span,
-            } => self.select_group(*select, branches, *span, scope).map(|g| vec![g]),
-            Region::Each {
-                items,
-                key,
-                body,
-                key_span,
-                span,
-            } => self.each_groups(*items, key, body, *key_span, *span, scope),
+            Region::Select { select, branches, span } => {
+                self.select_group(*select, branches, *span, scope).map(|g| vec![g])
+            }
+            Region::Each { items, key, body, key_span, span } => {
+                self.each_groups(*items, key, body, *key_span, *span, scope)
+            }
         };
         match built {
             Ok(groups) => {
@@ -509,14 +485,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// One item of a `for`: built with its key as the context of its instances.
-    fn item_group(
-        &mut self,
-        body: &Owned,
-        item: Owned,
-        key: Owned,
-        span: Span,
-        scope: usize,
-    ) -> Result<Group, Panic> {
+    fn item_group(&mut self, body: &Owned, item: Owned, key: Owned, span: Span, scope: usize) -> Result<Group, Panic> {
         let shown = self.session().show(&key);
         let saved = self.key_context.replace(shown);
         let built = self.signal_group(body, item, key, span, scope);
@@ -525,7 +494,14 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// An item whose body reads it as a signal: its cell is made first, and the group owns it. A failure releases it.
-    fn signal_group(&mut self, body: &Owned, item: Owned, key: Owned, span: Span, scope: usize) -> Result<Group, Panic> {
+    fn signal_group(
+        &mut self,
+        body: &Owned,
+        item: Owned,
+        key: Owned,
+        span: Span,
+        scope: usize,
+    ) -> Result<Group, Panic> {
         let mark = self.session().made_mark();
         let cell = self.session().new_cell(item.clone());
         match self.group(body, vec![owned_signal(cell)], span, key, item, scope) {
@@ -585,13 +561,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             .map(|(id, _)| id)
             .filter(|id| !claimed.contains(id))
             .collect();
-        Ok(Group {
-            key,
-            item,
-            cell: None,
-            children,
-            owned,
-        })
+        Ok(Group { key, item, cell: None, children, owned })
     }
 
     // ----- settling ---------------------------------------------------------------------------------------------
@@ -637,12 +607,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// The selector of an `if` or `match` changed: the branch is rebuilt if its index or its value changed.
     fn rebuild_select(&mut self, idx: Idx) -> Result<(), Panic> {
         let (scope, region) = self.region_of(idx);
-        let Region::Select {
-            select,
-            branches,
-            span,
-        } = &*region
-        else {
+        let Region::Select { select, branches, span } = &*region else {
             unreachable!("a selector belongs to a select region")
         };
         let (index, value) = selection(&self.session().peek(*select)?);
@@ -666,14 +631,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// and a key that is gone is destroyed (SPEC 10.2).
     fn reconcile(&mut self, idx: Idx) -> Result<(), Panic> {
         let (scope, region) = self.region_of(idx);
-        let Region::Each {
-            items,
-            key,
-            body,
-            key_span,
-            span,
-        } = &*region
-        else {
+        let Region::Each { items, key, body, key_span, span } = &*region else {
             unreachable!("an items binding belongs to a for region")
         };
         let source = self.session().peek(*items)?;
@@ -689,9 +647,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         let mut old: Vec<Option<Group>> = self.take_groups(idx).into_iter().map(Some).collect();
         let mut groups: Vec<Group> = Vec::with_capacity(keyed.len());
         for (k, item) in keyed {
-            let found = old
-                .iter()
-                .position(|g| g.as_ref().is_some_and(|g| g.key == k));
+            let found = old.iter().position(|g| g.as_ref().is_some_and(|g| g.key == k));
             if let Some(p) = found {
                 let mut kept = old[p].take().expect("the group is there");
                 if kept.item == item {
@@ -829,11 +785,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.child_scopes(self.scopes[scope].root, &mut kids);
         for &kid in &kids {
             let name = &self.scopes[kid].component;
-            let same: Vec<usize> = kids
-                .iter()
-                .copied()
-                .filter(|o| self.scopes[*o].component == *name)
-                .collect();
+            let same: Vec<usize> = kids.iter().copied().filter(|o| self.scopes[*o].component == *name).collect();
             let suffix = match &self.scopes[kid].keyed {
                 Some(key) => format!("[{key}]"),
                 None if same.len() > 1 => format!("[{}]", same.iter().position(|o| *o == kid).unwrap_or(0)),
@@ -898,12 +850,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     _ => "Element".to_string(),
                 };
                 let at = format!("{}:{}:{}", panic.file, panic.span.start.line, panic.span.start.col);
-                self.alloc(Entry::Error {
-                    component,
-                    code: panic.code,
-                    message: panic.message.clone(),
-                    at,
-                })
+                self.alloc(Entry::Error { component, code: panic.code, message: panic.message.clone(), at })
             }
         };
         self.scopes[surface].root = root;
@@ -978,7 +925,10 @@ impl<'s, 'a> Tree<'s, 'a> {
                 let info = current.info();
                 let fingerprint = kachel_ir::fingerprint(&printed, info.ty());
                 let at = self.carried.iter().position(|c| {
-                    c.path == paths[scope] && c.component == component && c.name.as_str() == &*name && c.fingerprint == fingerprint
+                    c.path == paths[scope]
+                        && c.component == component
+                        && c.name.as_str() == &*name
+                        && c.fingerprint == fingerprint
                 });
                 let Some(at) = at else {
                     continue;
@@ -1038,9 +988,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     fn nodes(&self, idx: Idx, paths: &[String], names: &HashMap<NodeId, String>, out: &mut Vec<Node>) {
         match &self.entries[idx] {
             Entry::Free => {}
-            Entry::Element {
-                kind, props, children, ..
-            } => {
+            Entry::Element { kind, props, children, .. } => {
                 let values: Vec<(Rc<str>, Owned)> = props
                     .iter()
                     .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or_else(|_| owned_unit())))
@@ -1055,6 +1003,9 @@ impl<'s, 'a> Tree<'s, 'a> {
                     props: values,
                     children: kids,
                     bounds: Bounds::default(),
+                    hovered: false,
+                    pressed: false,
+                    folded: None,
                 });
             }
             Entry::Instance { scope } => {
@@ -1078,18 +1029,15 @@ impl<'s, 'a> Tree<'s, 'a> {
                 self.nodes(data.root, paths, names, &mut kids);
                 out.push(Node {
                     kind: Kind::Component {
-                        scope: NodeScope {
-                            id: *scope,
-                            component: data.component.clone(),
-                            path,
-                            state,
-                            derived,
-                        },
+                        scope: NodeScope { id: *scope, component: data.component.clone(), path, state, derived },
                     },
                     deps: Vec::new(),
                     props: values,
                     children: kids,
                     bounds: Bounds::default(),
+                    hovered: false,
+                    pressed: false,
+                    folded: None,
                 });
             }
             Entry::Region { groups, .. } => {
@@ -1099,23 +1047,16 @@ impl<'s, 'a> Tree<'s, 'a> {
                     }
                 }
             }
-            Entry::Error {
-                component,
-                code,
-                message,
-                at,
-            } => {
+            Entry::Error { component, code, message, at } => {
                 out.push(Node {
-                    kind: Kind::Error {
-                        component: component.clone(),
-                        code,
-                        message: message.clone(),
-                        at: at.clone(),
-                    },
+                    kind: Kind::Error { component: component.clone(), code, message: message.clone(), at: at.clone() },
                     deps: Vec::new(),
                     props: Vec::new(),
                     children: Vec::new(),
                     bounds: Bounds::default(),
+                    hovered: false,
+                    pressed: false,
+                    folded: None,
                 });
             }
         }
@@ -1126,12 +1067,8 @@ impl<'s, 'a> Tree<'s, 'a> {
         props
             .iter()
             .filter_map(|(label, id)| {
-                let deps: Vec<String> = self
-                    .session_ref()
-                    .deps(*id)
-                    .into_iter()
-                    .filter_map(|d| names.get(&d).cloned())
-                    .collect();
+                let deps: Vec<String> =
+                    self.session_ref().deps(*id).into_iter().filter_map(|d| names.get(&d).cloned()).collect();
                 (!deps.is_empty()).then(|| (label.clone(), deps))
             })
             .collect()
@@ -1153,10 +1090,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         paths
             .iter()
             .position(|p| p == path && !p.is_empty())
-            .ok_or_else(|| StateError {
-                code: "E0007",
-                message: format!("no component at `{path}`"),
-            })
+            .ok_or_else(|| StateError { code: "E0007", message: format!("no component at `{path}`") })
     }
 
     /// The `state` and the `derived` values of the instance at `path`, by name (`state.get`, ADR 0031).
@@ -1177,11 +1111,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// settles the tree.
     pub fn set_state(&mut self, path: &str, name: &str, json: &str) -> Result<(), StateError> {
         let scope = self.scope_at(path)?;
-        let declared = self.scopes[scope]
-            .declared
-            .iter()
-            .find(|(n, _, _, _, _)| &**n == name)
-            .cloned();
+        let declared = self.scopes[scope].declared.iter().find(|(n, _, _, _, _)| &**n == name).cloned();
         let (id, schema) = match declared {
             Some((_, id, false, Some(schema), _)) => (id, schema),
             Some((_, _, false, None, _)) => {
@@ -1190,17 +1120,10 @@ impl<'s, 'a> Tree<'s, 'a> {
                     message: format!("the state `{name}` of `{path}` has no JSON form"),
                 })
             }
-            _ => {
-                return Err(StateError {
-                    code: "E0008",
-                    message: format!("no state `{name}` in `{path}`"),
-                })
-            }
+            _ => return Err(StateError { code: "E0008", message: format!("no state `{name}` in `{path}`") }),
         };
-        let value = kachel_ir::decode_value(self.program, &schema, json).map_err(|message| StateError {
-            code: "E0006",
-            message: format!("`{path}.{name}`: {message}"),
-        })?;
+        let value = kachel_ir::decode_value(self.program, &schema, json)
+            .map_err(|message| StateError { code: "E0006", message: format!("`{path}.{name}`: {message}") })?;
         self.session().write(id, value);
         self.settle();
         Ok(())
@@ -1255,27 +1178,18 @@ end
         std::fs::create_dir_all(&dir).expect("a directory");
         let file = dir.join("main.kl");
         std::fs::write(&file, PROGRAM).expect("the program is written");
-        let analysis = analyze(&[Arg {
-            display: "main.kl".into(),
-            path: file,
-        }])
-        .expect("the program is read");
+        let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
         assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
         let program = kachel_ir::lower(&analysis);
         let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
-        let clock = Clock::Fake(Fake {
-            start: 0,
-            until: 60_000,
-            zone: None,
-        });
+        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
         let mut out: Vec<u8> = Vec::new();
         let (before, after) = {
             let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
             let mut tree = Tree::new(&mut runtime, &program);
             tree.build_root(host, Vec::new());
             let before = item_cells(&tree);
-            tree.set_state("Host", "rows", r#"[{"id":1,"v":10},{"id":2,"v":99}]"#)
-                .expect("the state is set");
+            tree.set_state("Host", "rows", r#"[{"id":1,"v":10},{"id":2,"v":99}]"#).expect("the state is set");
             (before, item_cells(&tree))
         };
         assert_eq!(before.len(), 2);
@@ -1359,11 +1273,7 @@ end
         std::fs::create_dir_all(&dir).expect("a directory");
         let file = dir.join("main.kl");
         std::fs::write(&file, source).expect("the program is written");
-        let analysis = analyze(&[Arg {
-            display: "main.kl".into(),
-            path: file,
-        }])
-        .expect("the program is read");
+        let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
         assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
         kachel_ir::lower(&analysis)
     }
@@ -1372,11 +1282,7 @@ end
     /// output of the program.
     fn with_host<T>(program: &kachel_ir::Program, steps: impl FnOnce(&mut Tree) -> T) -> (T, String) {
         let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
-        let clock = Clock::Fake(Fake {
-            start: 0,
-            until: 60_000,
-            zone: None,
-        });
+        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
         let mut out: Vec<u8> = Vec::new();
         let result = {
             let mut runtime = Runtime::new(program, &mut out, clock).expect("a runtime");
@@ -1405,7 +1311,10 @@ end
         assert_eq!(before.len(), 2);
         assert!(before.iter().all(Option::is_some), "each destructured item is a signal (ADR 0028, amendment)");
         assert_eq!(before, after, "both keys are kept, so both items keep their cells");
-        assert_eq!(out, "label\nlabel\nlabel\n", "two bindings run when the tree is built, and after the change only the changed item's");
+        assert_eq!(
+            out, "label\nlabel\nlabel\n",
+            "two bindings run when the tree is built, and after the change only the changed item's"
+        );
     }
 
     #[test]
@@ -1488,19 +1397,11 @@ end
         std::fs::create_dir_all(&dir).expect("a directory");
         let file = dir.join("main.kl");
         std::fs::write(&file, FAILING_PROGRAM).expect("the program is written");
-        let analysis = analyze(&[Arg {
-            display: "main.kl".into(),
-            path: file,
-        }])
-        .expect("the program is read");
+        let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
         assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
         let program = kachel_ir::lower(&analysis);
         let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
-        let clock = Clock::Fake(Fake {
-            start: 0,
-            until: 60_000,
-            zone: None,
-        });
+        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
         let printed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let mut sink = Shared(std::rc::Rc::clone(&printed));
         let mut runtime = Runtime::new(&program, &mut sink, clock).expect("a runtime");
@@ -1539,19 +1440,11 @@ end
         std::fs::create_dir_all(&dir).expect("a directory");
         let file = dir.join("main.kl");
         std::fs::write(&file, FAILING_GROUP_PROGRAM).expect("the program is written");
-        let analysis = analyze(&[Arg {
-            display: "main.kl".into(),
-            path: file,
-        }])
-        .expect("the program is read");
+        let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
         assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
         let program = kachel_ir::lower(&analysis);
         let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
-        let clock = Clock::Fake(Fake {
-            start: 0,
-            until: 60_000,
-            zone: None,
-        });
+        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
         let mut out: Vec<u8> = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
         let mut tree = Tree::new(&mut runtime, &program);
@@ -1569,25 +1462,16 @@ end
         std::fs::create_dir_all(&dir).expect("a directory");
         let file = dir.join("main.kl");
         std::fs::write(&file, PROGRAM).expect("the program is written");
-        let analysis = analyze(&[Arg {
-            display: "main.kl".into(),
-            path: file,
-        }])
-        .expect("the program is read");
+        let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
         assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
         let program = kachel_ir::lower(&analysis);
         let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
-        let clock = Clock::Fake(Fake {
-            start: 0,
-            until: 60_000,
-            zone: None,
-        });
+        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
         let mut out: Vec<u8> = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
         let mut tree = Tree::new(&mut runtime, &program);
         tree.build_root(host, Vec::new());
-        tree.set_state("Host", "rows", r#"[{"id":1,"v":10},{"id":2,"v":99}]"#)
-            .expect("the state is set");
+        tree.set_state("Host", "rows", r#"[{"id":1,"v":10},{"id":2,"v":99}]"#).expect("the state is set");
         let (state, _) = tree.state_of("Host").expect("the instance is at its path");
         let (_, rows) = state.iter().find(|(name, _)| &**name == "rows").expect("rows is a state");
         assert_eq!(to_json_value(rows), serde_json::json!([{"id": 1, "v": 10}, {"id": 2, "v": 99}]));

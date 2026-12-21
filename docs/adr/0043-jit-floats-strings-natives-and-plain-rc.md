@@ -1,6 +1,6 @@
 # 0043: JIT floats, strings, natives and plain reference counting (M3-11)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 ADR 0039 compiles integers, bools and unit. M3-11 (issue #61) adds the rest of the value types the runtime needs to run

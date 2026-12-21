@@ -7,16 +7,16 @@ mod json;
 mod lower;
 mod memory;
 mod mono;
-pub mod nodes;
 mod niri;
 mod niri_socket;
+pub mod nodes;
 mod proc;
 pub mod services;
-mod signature;
-mod words;
-pub mod signal;
 mod shell;
+pub mod signal;
+mod signature;
 mod watch;
+mod words;
 
 #[cfg(test)]
 mod leak_tests;
@@ -30,22 +30,30 @@ mod verify_tests;
 use std::rc::Rc;
 
 pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, Runtime};
-pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Scripted};
-pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
-pub use interp::{call_from_compiled, run, Declared, ElementValue, Evaluator, Frame, Panic, Region, Session, SessionState, ROOT_OWNER};
-pub use kachel_rt::{fingerprint, reach, Owned, Reach};
-pub use words::{element_or_region, function_of, owned_int, owned_record, owned_signal, owned_unit, signal_of, text_of, ElementOrRegion};
-pub use signal::NodeId;
+pub use interp::{
+    call_from_compiled, run, Declared, ElementValue, Evaluator, Frame, Panic, Region, Session, SessionState, ROOT_OWNER,
+};
 pub use json::{decode_props, decode_value, decode_with, to_json_value, DecodeEnums};
+pub use kachel_rt::{fingerprint, reach, Owned, Reach};
 pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
-pub use signature::{builtin_signature, native_type_args, native_type_tys, runs_on_words};
-pub use words::install_enum_defs;
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
-pub use mono::{body_lines, body_lines_with, monomorphize, referenced_instances, relabel_instances, Instance, MonoProgram, RefusalKind};
-pub use watch::FileWatch;
 pub use memory::release_startup_memory;
+pub use mono::{
+    body_lines, body_lines_with, monomorphize, referenced_instances, relabel_instances, Instance, MonoProgram,
+    RefusalKind,
+};
+pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Scripted};
+pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
+pub use signal::NodeId;
+pub use signature::{builtin_signature, native_type_args, native_type_tys, runs_on_words};
+pub use watch::FileWatch;
+pub use words::install_enum_defs;
+pub use words::{
+    element_or_region, function_of, owned_int, owned_record, owned_signal, owned_unit, signal_of, text_of,
+    ElementOrRegion,
+};
 
 use kachel_diag::Span;
 
@@ -113,7 +121,10 @@ pub enum ElementKind {
     Component(FnId),
     /// A component element of a monomorphized program (70-D): the instance (`MonoProgram::instances`) that the use site's
     /// props select, with the component's function. The interpreter's IR never has one; the session calls the instance.
-    ComponentInstance { function: FnId, instance: usize },
+    ComponentInstance {
+        function: FnId,
+        instance: usize,
+    },
 }
 
 /// One child of an element, in order (SPEC 10.1). Control flow is a reactive region (SPEC 10.2): the interpreter gives a
@@ -131,14 +142,8 @@ pub enum Child {
     /// The body gets the item as a signal (its cell), so an item whose key is kept keeps its instance when its
     /// value changes (ADR 0028). Every pattern is lowered so: a name is the cell, and each name of a destructuring pattern
     /// is a derived value of it (ADR 0028, amendment).
-    Each {
-        items: Box<Expr>,
-        key: Box<Expr>,
-        body: Box<Expr>,
-        key_span: Span,
-    },
+    Each { items: Box<Expr>, key: Box<Expr>, body: Box<Expr>, key_span: Span },
 }
-
 
 /// One `test` block: its name, its location, and the function that runs its body (no parameters).
 #[derive(Debug, Clone)]
@@ -350,7 +355,10 @@ pub enum ExprKind {
         ty: Option<String>,
     },
     /// `derived x = value`: a memo of the closure `thunk` (no parameters), with the value's equality as the cut-off.
-    NewDerived { thunk: Box<Expr>, name: Rc<str> },
+    NewDerived {
+        thunk: Box<Expr>,
+        name: Rc<str>,
+    },
 }
 
 /// One arm of a `match`. Its pattern binds slots of the frame the match is in.
@@ -402,9 +410,15 @@ pub enum PathStep {
 
 #[derive(Debug, Clone)]
 pub enum Stmt {
-    Let { slot: usize, value: Expr },
+    Let {
+        slot: usize,
+        value: Expr,
+    },
     /// Replaces the value of a `var` slot.
-    Assign { slot: usize, value: Expr },
+    Assign {
+        slot: usize,
+        value: Expr,
+    },
     /// Writes the value of the `state` whose cell is in `slot` (SPEC 10.2). E0510 inside a binding or `derived` value.
     WriteState {
         slot: usize,

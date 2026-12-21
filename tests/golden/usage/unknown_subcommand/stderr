@@ -1,0 +1,13 @@
+error[E0024]: malformed command line
+usage: kachel check [--json] PATH...
+       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH
+       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]
+       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]
+       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]
+       kachel annotate [--pub] [--dry-run] [--json] PATH
+       kachel dump --stage=clif [--function NAME] [--json] PATH
+       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH
+       kachel explain CODE
+       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]
+       kachel query symbols PATH [--json] [--root DIR]
+       kachel doc [PKG[.NAME]] [--json]

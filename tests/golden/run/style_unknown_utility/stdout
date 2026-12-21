@@ -1,0 +1,2 @@
+main.kl:4:11: error[E0210]: package `s` has no item `pp`
+  label at 4:11: not defined in this package

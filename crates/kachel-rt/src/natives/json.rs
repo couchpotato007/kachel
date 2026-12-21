@@ -6,7 +6,9 @@ use kachel_sema::Ty;
 use kachel_std::JsonOp;
 use serde_json::{Map, Number, Value as Json};
 
-use crate::heap::{array_len, array_words, boxed_words, descriptor_of, map_entries, str_get, str_new, variant_payload, variant_tag};
+use crate::heap::{
+    array_len, array_words, boxed_words, descriptor_of, map_entries, str_get, str_new, variant_payload, variant_tag,
+};
 use crate::layout::Layout;
 use crate::natives::put_words;
 use crate::typeinfo::{enum_variants, is_option, type_info, Installed, TypeInfo};
@@ -26,7 +28,12 @@ pub fn encode(ty: &Ty, words: &[u64]) -> String {
 }
 
 /// `forall a. fn(a) -> string`: the JSON text of the argument, whose type is the first type argument.
-unsafe extern "C" fn encode_native(_ctx: *mut RtCtx, tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn encode_native(
+    _ctx: *mut RtCtx,
+    tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     let value: &TypeInfo = *tys;
     let text = encode(value.ty(), std::slice::from_raw_parts(args, value.layout().words()));
     put_words(ret, &[str_new(&text)]);
@@ -88,7 +95,8 @@ fn enum_json(ty: &Ty, words: &[u64]) -> Json {
     let variants = enum_variants(*id).expect("the enum of a value is installed");
     let (tag, parts): (usize, Vec<(&Ty, &[u64])>) = if type_info(ty).layout().ptrs() == [true] {
         // SAFETY: a pointer word of an enum with payloads is a live variant object.
-        let (tag, payload, desc) = unsafe { (variant_tag(words[0]), variant_payload(words[0]), descriptor_of(words[0])) };
+        let (tag, payload, desc) =
+            unsafe { (variant_tag(words[0]), variant_payload(words[0]), descriptor_of(words[0])) };
         (tag as usize, split_by(desc.parts().iter().collect(), desc.masks(), payload))
     } else {
         (words[0] as usize, Vec::new())

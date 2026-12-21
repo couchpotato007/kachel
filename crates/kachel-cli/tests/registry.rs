@@ -33,6 +33,14 @@ fn every_registered_code_has_explain_text_and_a_golden_test() {
 const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     // inotify cannot watch a directory (watch limit, permissions); git cannot store a mode-000 directory.
     ("W0010", "crates/kachel-ir/src/watch.rs"),
+    // A directory that exists but cannot be listed; git cannot store its permissions.
+    ("E0023", "crates/kachel-cli/src/main.rs"),
+    // A leak of a heap object: no program that is correct shows it (the leak check unit test in leak.rs).
+    ("E0026", "crates/kachel-cli/src/leak.rs"),
+    // The cross check runs only with `KACHEL_JIT_CROSS_CHECK` and fails only when aarch64 code generation breaks.
+    ("W0012", "crates/kachel-jit/src/lower.rs"),
+    // The perf map cannot be written when `/tmp` is not writable or the disk is full.
+    ("W0013", "crates/kachel-jit/src/lower.rs"),
 ];
 
 #[test]
@@ -49,11 +57,7 @@ fn environment_only_codes_are_explained_and_emitted_where_named() {
 #[test]
 fn registry_check_reports_codes_without_explain_or_golden_test() {
     let fake = [
-        CodeInfo {
-            code: "E9001",
-            title: "fake without explain",
-            explain: "",
-        },
+        CodeInfo { code: "E9001", title: "fake without explain", explain: "" },
         CodeInfo {
             code: "E9002",
             title: "fake without golden test",
@@ -63,4 +67,61 @@ fn registry_check_reports_codes_without_explain_or_golden_test() {
     let mut golden = Vec::new();
     golden_outputs(Path::new(GOLDEN_ROOT), &mut golden);
     assert_eq!(missing_coverage(&fake, &golden), vec!["E9001", "E9002"]);
+}
+
+/// `eprint!`/`eprintln!` calls that print a text which already carries its code, by file (relative to the workspace root)
+/// and a snippet of the line. Keep it short: a new message gets its code at the call instead.
+const CODED_ELSEWHERE: &[(&str, &str)] = &[
+    // The reports print `"code": ...` (JSON) or `[EXXXX]` (text) themselves.
+    ("crates/kachel-cli/src/main.rs", "report_to_json(&report)"),
+    ("crates/kachel-cli/src/main.rs", "report_to_text(&report)"),
+    ("crates/kachel-ui/src/reload.rs", "report_to_json(&report)"),
+    ("crates/kachel-ui/src/reload.rs", "report_to_text(&report)"),
+    // A panic prints `panic[CODE]` in its text and JSON form.
+    ("crates/kachel-cli/src/main.rs", "panic_text(panic, json)"),
+    // The leak check's message already starts with E0026 (`leak_message`).
+    ("crates/kachel-cli/src/main.rs", "eprintln!(\"{message}\")"),
+    // The inspector prints the code the server or the client gave (`failure.code`, or the code in `error.data.code`).
+    ("crates/kachel-cli/src/inspect.rs", "failure.code"),
+    ("crates/kachel-cli/src/inspect.rs", "error[{code}]"),
+];
+
+fn rust_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries {
+        let path = entry.expect("readable directory entry").path();
+        if path.is_dir() {
+            rust_sources(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn every_stderr_message_carries_a_code() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut sources = Vec::new();
+    for krate in fs::read_dir(root.join("crates")).expect("the crates directory") {
+        rust_sources(&krate.expect("readable directory entry").path().join("src"), &mut sources);
+    }
+    let mut uncoded = Vec::new();
+    for file in sources {
+        let rel = file.strip_prefix(&root).expect("inside the workspace").to_string_lossy().replace('\\', "/");
+        let source = fs::read_to_string(&file).expect("readable source file");
+        let lines: Vec<&str> = source.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains("eprintln!(") && !line.contains("eprint!(") {
+                continue;
+            }
+            // The code may sit on the line of the call or on one of the two lines after it (a wrapped call).
+            let window = lines[i..(i + 3).min(lines.len())].join("\n");
+            let coded = ["[E0", "[W0", "[E1", "[E2"].iter().any(|code| window.contains(code));
+            let allowed = CODED_ELSEWHERE.iter().any(|(f, snippet)| *f == rel && line.contains(snippet));
+            if !coded && !allowed {
+                uncoded.push(format!("{rel}:{}: {}", i + 1, line.trim()));
+            }
+        }
+    }
+    assert!(uncoded.is_empty(), "stderr messages without a code:\n{}", uncoded.join("\n"));
 }

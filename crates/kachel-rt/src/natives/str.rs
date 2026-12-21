@@ -72,19 +72,34 @@ unsafe extern "C" fn len(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args:
 }
 
 /// `fn(string, string) -> bool`: whether the first contains the second.
-unsafe extern "C" fn contains(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn contains(
+    _ctx: *mut RtCtx,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     *ret = u64::from(text(*args).contains(text(*args.add(1))));
     OK
 }
 
 /// `fn(string, string) -> bool`: whether the first starts with the second.
-unsafe extern "C" fn starts_with(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn starts_with(
+    _ctx: *mut RtCtx,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     *ret = u64::from(text(*args).starts_with(text(*args.add(1))));
     OK
 }
 
 /// `fn(string, string) -> bool`: whether the first ends with the second.
-unsafe extern "C" fn ends_with(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn ends_with(
+    _ctx: *mut RtCtx,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     *ret = u64::from(text(*args).ends_with(text(*args.add(1))));
     OK
 }
@@ -145,13 +160,23 @@ unsafe extern "C" fn trim(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args
 }
 
 /// `fn(string) -> string`: without white space at the start.
-unsafe extern "C" fn trim_start(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn trim_start(
+    _ctx: *mut RtCtx,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     put_str(ret, text(*args).trim_start());
     OK
 }
 
 /// `fn(string) -> string`: without white space at the end.
-unsafe extern "C" fn trim_end(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn trim_end(
+    _ctx: *mut RtCtx,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     put_str(ret, text(*args).trim_end());
     OK
 }
@@ -195,14 +220,24 @@ unsafe extern "C" fn chars(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, arg
 }
 
 /// `fn(string) -> (bool, int)`: whether the text is an int, and the int (0 if not).
-unsafe extern "C" fn parse_int(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn parse_int(
+    _ctx: *mut RtCtx,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     let parsed = text(*args).parse::<i64>().ok();
     put_words(ret, &[u64::from(parsed.is_some()), parsed.unwrap_or(0) as u64]);
     OK
 }
 
 /// `fn(string) -> (bool, float)`: whether the text is a float, and the float (0.0 if not).
-unsafe extern "C" fn parse_float(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+unsafe extern "C" fn parse_float(
+    _ctx: *mut RtCtx,
+    _tys: *const &'static TypeInfo,
+    args: *const u64,
+    ret: *mut u64,
+) -> u32 {
     let parsed = text(*args).parse::<f64>().ok();
     put_words(ret, &[u64::from(parsed.is_some()), parsed.unwrap_or(0.0).to_bits()]);
     OK

@@ -1,7 +1,8 @@
 import "ui"
+import "kachel/style" as s
 
 component Shelf()
-  Row { spacing = 6px,
+  Row { style = [s.gap_px(6px)],
     ui.Badge { label = "ok" },
     ui.Badge { label = "new", color = #a3be8c },
   }

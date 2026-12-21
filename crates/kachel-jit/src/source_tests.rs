@@ -16,7 +16,11 @@ fn run_source(name: &str, source: &str) -> Result<String, Panic> {
     let path = dir.join("main.kl");
     std::fs::write(&path, source).expect("the program can be written");
     let analysis = analyze(&[Arg { display: "main.kl".into(), path }]).expect("the program can be read");
-    assert!(analysis.diagnostics.is_empty(), "the program has diagnostics: {:?}", analysis.diagnostics.first().map(|d| d.message.clone()));
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "the program has diagnostics: {:?}",
+        analysis.diagnostics.first().map(|d| d.message.clone())
+    );
     let program = lower(&analysis);
     let main = program.main.expect("the program has a main");
     let mono = monomorphize(&program, &[main]);
@@ -57,10 +61,7 @@ pub fn main()
   print(rows[4][1])
 end
 ";
-    assert_eq!(
-        run_source("arrays", source).expect("no panic"),
-        "20\nchanged\nrow 3\n{n = 8, s = \"edited\"}\n"
-    );
+    assert_eq!(run_source("arrays", source).expect("no panic"), "20\nchanged\nrow 3\n{n = 8, s = \"edited\"}\n");
 }
 
 #[test]
@@ -309,7 +310,9 @@ fn an_instance_with_an_open_type_variable_is_refused_and_never_compiled_as_unit(
     let instance = mono.entry(main).expect("main has an instance");
     mono.instances[instance].func.body.ty = Ty::Var(9);
     match Compiled::compile(&mono) {
-        Err(JitError::Unsupported { what, .. }) => assert_eq!(what, "an unresolved type in main", "the refusal names the function"),
+        Err(JitError::Unsupported { what, .. }) => {
+            assert_eq!(what, "an unresolved type in main", "the refusal names the function")
+        }
         Ok(_) => panic!("the JIT compiled an open type variable"),
         Err(other) => panic!("the JIT must refuse an open type variable, got {other:?}"),
     }
@@ -395,7 +398,10 @@ pub fn main()
   print(kept)
 end
 "#;
-    assert_eq!(run_source("shared_string_writes", source).expect("no panic"), "[\"changed!\", \"changed\"]\n[\"a\", \"b\"]\n");
+    assert_eq!(
+        run_source("shared_string_writes", source).expect("no panic"),
+        "[\"changed!\", \"changed\"]\n[\"a\", \"b\"]\n"
+    );
 }
 
 #[test]
@@ -415,7 +421,10 @@ pub fn main()
   print(alias)
 end
 "#;
-    assert_eq!(run_source("shared_array_then_writes", source).expect("no panic"), "[\"z\", \"yx\", \"yx\"]\n[\"a\", \"b\", \"c\"]\n");
+    assert_eq!(
+        run_source("shared_array_then_writes", source).expect("no panic"),
+        "[\"z\", \"yx\", \"yx\"]\n[\"a\", \"b\", \"c\"]\n"
+    );
 }
 
 #[test]

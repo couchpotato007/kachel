@@ -9,7 +9,12 @@ use crate::{NativeFn, RtCtx, OK};
 /// Defines a native of one float argument: `$f` maps it to a float.
 macro_rules! unary {
     ($name:ident, $f:expr) => {
-        unsafe extern "C" fn $name(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+        unsafe extern "C" fn $name(
+            _ctx: *mut RtCtx,
+            _tys: *const &'static TypeInfo,
+            args: *const u64,
+            ret: *mut u64,
+        ) -> u32 {
             let f: fn(f64) -> f64 = $f;
             *ret = f(f64::from_bits(*args)).to_bits();
             OK
@@ -20,7 +25,12 @@ macro_rules! unary {
 /// Defines a native of two float arguments (`args[0]` first): `$f` maps them to a float.
 macro_rules! binary {
     ($name:ident, $f:expr) => {
-        unsafe extern "C" fn $name(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+        unsafe extern "C" fn $name(
+            _ctx: *mut RtCtx,
+            _tys: *const &'static TypeInfo,
+            args: *const u64,
+            ret: *mut u64,
+        ) -> u32 {
             let f: fn(f64, f64) -> f64 = $f;
             *ret = f(f64::from_bits(*args), f64::from_bits(*args.add(1))).to_bits();
             OK
@@ -31,7 +41,12 @@ macro_rules! binary {
 /// Defines a native of one float argument that gives a bool.
 macro_rules! predicate {
     ($name:ident, $f:expr) => {
-        unsafe extern "C" fn $name(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+        unsafe extern "C" fn $name(
+            _ctx: *mut RtCtx,
+            _tys: *const &'static TypeInfo,
+            args: *const u64,
+            ret: *mut u64,
+        ) -> u32 {
             let f: fn(f64) -> bool = $f;
             *ret = u64::from(f(f64::from_bits(*args)));
             OK
@@ -42,7 +57,12 @@ macro_rules! predicate {
 /// Defines a native of two int arguments that gives an int (two's complement, never panics).
 macro_rules! wrapping {
     ($name:ident, $f:expr) => {
-        unsafe extern "C" fn $name(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
+        unsafe extern "C" fn $name(
+            _ctx: *mut RtCtx,
+            _tys: *const &'static TypeInfo,
+            args: *const u64,
+            ret: *mut u64,
+        ) -> u32 {
             let f: fn(i64, i64) -> i64 = $f;
             *ret = f(*args as i64, *args.add(1) as i64) as u64;
             OK

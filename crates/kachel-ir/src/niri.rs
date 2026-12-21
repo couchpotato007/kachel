@@ -115,9 +115,9 @@ impl Backend for FakeBackend {
     fn act(&mut self, sched: &mut Sched, action: Action) -> Vec<Event> {
         self.record(&action);
         match action {
-            Action::FocusWorkspace {
-                reference: WorkspaceReferenceArg::Id(id),
-            } if sched.niri.has_workspace(id) => vec![Event::WorkspaceActivated { id, focused: true }],
+            Action::FocusWorkspace { reference: WorkspaceReferenceArg::Id(id) } if sched.niri.has_workspace(id) => {
+                vec![Event::WorkspaceActivated { id, focused: true }]
+            }
             Action::FocusWindow { id } if sched.niri.has_window(id) => {
                 vec![Event::WindowFocusChanged { id: Some(id) }]
             }
@@ -161,28 +161,17 @@ impl Niri {
     /// The service of a run. With `fake`, the state is the file's and the backend is the fake; without it the backend is
     /// the socket (ADR 0029). Returns the scripted events, which the caller schedules on the loop, and the backend.
     pub(crate) fn new(fake: Option<FakeNiri>) -> (Niri, Vec<Scripted>, Box<dyn Backend>) {
-        let Some(FakeNiri {
-            mut file,
-            log,
-            recorded,
-        }) = fake
-        else {
+        let Some(FakeNiri { mut file, log, recorded }) = fake else {
             return (Niri::empty(), Vec::new(), Box::new(SocketBackend::from_env()));
         };
         let mut state = EventStreamState::default();
         state.workspaces.workspaces = file.workspaces.drain(..).map(|w| (w.id, w)).collect();
         state.windows.windows = file.windows.drain(..).map(|w| (w.id, w)).collect();
-        let niri = Niri {
-            outputs: file.outputs,
-            state,
-        };
+        let niri = Niri { outputs: file.outputs, state };
         (
             niri,
             std::mem::take(&mut file.events),
-            Box::new(FakeBackend {
-                log,
-                recorded: std::cell::RefCell::new(recorded),
-            }),
+            Box::new(FakeBackend { log, recorded: std::cell::RefCell::new(recorded) }),
         )
     }
 
@@ -199,10 +188,7 @@ impl Niri {
 
     /// A service with no state: the state of a run before its backend is set.
     pub(crate) fn empty() -> Niri {
-        Niri {
-            outputs: BTreeMap::new(),
-            state: EventStreamState::default(),
-        }
+        Niri { outputs: BTreeMap::new(), state: EventStreamState::default() }
     }
 
     /// Whether the workspace `id` is known.
@@ -222,11 +208,7 @@ impl Niri {
 
     /// The names of the outputs that are listed (those with a logical size), in order.
     pub(crate) fn output_names(&self) -> Vec<String> {
-        self.outputs
-            .iter()
-            .filter(|(_, o)| o.logical.is_some())
-            .map(|(name, _)| name.clone())
-            .collect()
+        self.outputs.iter().filter(|(_, o)| o.logical.is_some()).map(|(name, _)| name.clone()).collect()
     }
 
     /// The logical width and height (pixels) and the scale of the output `name`, if it is listed (ADR 0030).

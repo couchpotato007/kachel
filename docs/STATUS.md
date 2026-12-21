@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-20
+Last update: 2026-12-21
 
 ## Where we are
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
@@ -48,6 +48,100 @@ effect system; agent tools in every milestone.
 ## Details fixed by Claude while writing the spec
 Reviewed and accepted by the user (2026-12-19). They are recorded in `docs/SPEC.md` and the ADRs. Arithmetic with
 units and single-line strings are on the list of the validation shell (SPEC 14).
+
+## M4 specified
+M4 "Styles and GPU" was settled with the user in a grilling session (2026-12-20): spec issue #87, tickets #88–#100
+(M4-01 to M4-13, milestone M4, native "blocked by" dependencies), integration branch `m4-styles-gpu` from `main`.
+Decisions: ADR 0033 accepted (`kachel/style` imported as `s`, Tailwind v4 names, v3 palette, 4px scale, modifiers
+`hover`/`pressed`, `Row`/`Column` stay the flex containers, old style props removed), ADR 0037 amendment (renderer spike,
+tiny-skia only as a cross-check during the switch, 1 LSB fallback, idle budget under 40 MB), SPEC 11.4 (inspector
+`pointer`) and 11.5 (`find` and revisions with MCP in M5). ADRs 0039–0059 and the Claude details of 0035, 0036 and 0050
+were accepted by the user in the same session. Research on the rune UI framework: `.scratch/recherche.md`.
+Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `/home/dev/.cache/kachel-m4-notes/`):
+- #89 (M4-02) done: `rustfmt.toml` (width 120) enforced by `tests/fmt.rs`; codes E0022-E0026, W0012, W0013 for the bare
+  stderr messages, with a guard test in `tests/registry.rs`; the two CLI `unreachable!` became E0026; runnable
+  LANGUAGE.md examples for `time.after`, `proc.spawn`, `kachel/niri` (harness attribute `fake=NAME`); LANGUAGE.md budget
+  1200 lines, enforced (ADR 0059 amendment).
+- #101 (M4-02b, added at the user's suggestion) done, ADR 0061 (proposed): `kachel doc [PKG[.NAME]] [--json]`, E0027;
+  every pub item of the embedded packages has a doc comment, examples in them run on both backends
+  (`tests/doc_examples.rs`); LANGUAGE.md points to `kachel doc` and is back under 1000 lines (996).
+- #88 (M4-01) done: ADR 0060 (proposed): own wgpu SDF pipeline with glyphon; lavapipe byte-identical across runs, so
+  PNG goldens stay exact; vello needed ~256 MB VmRSS against ~57 MB. Lavapipe pinned in the flake
+  (`KACHEL_LAVAPIPE_ICD`, `LD_LIBRARY_PATH`; devshell +2.8 GB). Open: idle VmRSS on real niri (M4-11).
+- #90 (M4-03) done: `kachel_sema::elements` is the one prop table (names, types, defaults) for sema and lowering; the UI
+  still reads props by name, pinned against the table by a unit test (M4-04 rewrites that part for `style`).
+- #91 (M4-04) done, ADR 0062 (proposed): `kachel/style` (`Style` is a Kachel enum read by tag, pinned by a test against
+  `kachel-ui/src/style.rs`), spacing utilities on the 4px scale and `_px`, `bg`/`fg`, Tailwind v3.4.17 palette (generated),
+  E0514; `style` on every element; scene JSON `style` (with `overridden`) and `computed`. Lets of embedded packages are
+  initialized only when reached (mono), so programs without styles compile as before. LANGUAGE.md budget 1100 (ADR 0061).
+- #92 (M4-05) done: `justify_*`, `items_*`, `grow`/`shrink` and `_0` forms, sizes `w h min_* max_*`; containers show
+  `direction`, `gap`, `justify`, `items` in the scene JSON; old PNGs unchanged. Found: `bg` is painted only on Box and
+  Button (fixed in #93).
+- #93 (M4-06) done: borders (px widths, sides, `border_color`, default = text color), `rounded_*` (v4 values), `text_*`,
+  `font_*` (DejaVu Sans Bold 2.37 bundled; >= 600 is bold), `opacity(n)` with E0515; inheritance of `fg`, text size and
+  font weight with `computed.inherited`. Also fixed: `bg` on every element, bless writes `exit` only when needed, a
+  clippy lint. Found: render cases without an `artifacts` file never compare their PNG (fixed in #94).
+- #94 (M4-07) done: the old style props are gone (only `text`, `active`, `on_click`, `style`, `width`, `height`
+  remain; an old prop is E0306); Button has no built-in look; root defaults white/14px/400. Every example, golden,
+  LANGUAGE.md block and SPEC example uses `style`; all 47 PNG goldens stayed byte-identical except the sample bar,
+  whose root is now a Row with `s.justify_between` (clock on the right). A golden check requires an `artifacts` file
+  for every render case that writes files.
+- #95 (M4-08) done: `s.hover([...])`, `s.pressed([...])`; hover/pressed state per surface session; inspector
+  `pointer {surface, x, y | node, action}` (ADR 0031 amendment); scene nodes carry `hovered`/`pressed`; sample bar
+  hover on workspace buttons. Found: the sample bar golden had recorded a failed click since #94 (fixed; guarded in #96).
+- User check on real niri (2026-12-20, at 56e8fa6, CPU renderer): sample bar idle VmRSS 19.5 MB, 0.0 % CPU idle, clicks
+  and hot reload work.
+- #96 (M4-09) implemented: `wl_pointer` enter/motion/leave/left button feed the same session path as `pointer`
+  (ADR 0032 amendment), tested on headless sway; golden `steps` lines that must fail start with `! `. User check on
+  niri (0b20c2c): hover, leave and click work; VmRSS 18.8 MB, CPU at most 0.6 % while moving the pointer, 0.0 % idle.
+- #102 (M4-11b, added at the user's request): paint-only frames and a text measurement cache, after #98; incremental
+  layout and damage rectangles are noted for M5 (SPEC 13).
+- #97 (M4-10) done: `Painter` records a `DrawList`; `cpu::render` (tiny-skia) and `gpu::Gpu` (wgpu SDF quads + glyphon,
+  `ColorMode::Web`) draw it; `KACHEL_RENDERER=cpu|gpu` (default cpu until M4-12), E0024 for unknown values, E0028 "no
+  usable GPU adapter" (golden `render/gpu_no_adapter`). Every PNG case is cross-checked on lavapipe (48 per channel,
+  1.0 % of pixels) and is byte-identical across two GPU runs. Five cases are in `tests/golden/gpu_known_differences.txt`
+  (CPU corners are quadratic, not circular; a text rasterization difference whose cause is still open); the list is
+  deleted in #99. Suite 3m45s. Fixed along the way: GPU text baseline (truncate vs round), the thread-local GPU aborting
+  at thread exit.
+- #98 (M4-11) implemented, ADR 0063 (proposed): backends get the `DrawList`, frames for `screenshot`/`--snapshot` are
+  rendered on demand (the headless backend no longer renders); with `KACHEL_RENDERER=gpu` each bar presents through a
+  `wgpu::Surface` (libwayland via `client_system`, Fifo, Bgra8Unorm/Rgba8Unorm, premultiplied alpha), the shm path stays
+  for cpu. `KACHEL_RENDERER` is checked before compiling (`render`, `run`). Headless sway passes on both renderers and
+  both backends; idle shells draw no frame (`an_idle_shell_draws_no_frame_as_ten_seconds_pass`). Idle on headless sway
+  (release, `scripts/idle-memory.sh BIN 2 wayland`): cpu 17.7 MB, gpu on lavapipe 72-75 MB, 0.0-0.1 % CPU. Open: the
+  user's measurement on niri with a real GPU (budget 40 MB).
+- #102 (M4-11b) implemented, ADR 0064 (proposed): `Computed::layout_eq` (exhaustive; paint fields are background,
+  color, border_color, radius, opacity) lets a frame with the same tree shape and layout values copy the previous bounds
+  instead of running taffy; `--json tree` shows `layout: full|reused` per surface (golden `inspect/paint_only_frames`);
+  text measurements are cached per Shell (`kachel_render::Measure`, 4096 entries). Hover frame of the sample bar
+  (release, median of 50): 29.3 µs reused, 37.7 µs full. Open: the user's CPU check on niri (at most 0.6 % moving).
+- #99 (M4-12) done: tiny-skia, the CPU paint path, `KACHEL_RENDERER`, the shm path on Wayland, the cross-check and the
+  renderer spike test are gone (no tiny-skia or taffy in `kachel-render`'s tree); PNG encoding uses `png` directly. All
+  45 PNG goldens were re-blessed once from wgpu on lavapipe (commit 321a468; corners now circular, glyph edges slightly
+  lighter); scene goldens unchanged. Tests that start `kachel` set `VK_ICD_FILENAMES` from `KACHEL_LAVAPIPE_ICD`.
+  Suite 4m47s -> 3m06s; stripped release binary 26.2 MB -> 25.9 MB; headless idle VmRSS of the sample bar 13.1 MB (JIT),
+  13.9 MB (interpreter).
+- #100 (M4-13) done: a read-only review of the branch (Haiku, `/home/dev/.cache/kachel-m4-notes/review-m4.md`) found
+  that a frame the GPU cannot draw panicked (`--size 10x10 --scale 0.01`, a side over the device limit, text over the
+  glyph atlas): now E0029 with goldens `render/frame_too_small`, `render/frame_too_large`; stale CPU-path comments
+  reworded; golden `render/style_margins` covers `m mx my mr mb shrink border_r`, the last utilities no golden used.
+  LANGUAGE.md: themes are packages of constants, the margin list, E0029 (1047 lines). Release numbers (lavapipe,
+  headless): sample bar compile JIT 30.5 ms, interpreter 16.8 ms (median of 5); reload of `bar.kl` JIT 28 ms,
+  interpreter 18 ms; idle VmRSS JIT 13.9 MB, interpreter 14.9 MB. Known gaps are in the comment on #87.
+- Follow-ups after the user's first run on niri with a real GPU (Intel Iris Xe, 2026-12-21): outside the devshell
+  libwayland could not be loaded and was reported as E0016; now E0030 (ADR 0065), and `nix build .#kachel` gives a
+  binary whose run path finds libvulkan, libwayland and libxkbcommon. The bar idled at 61.8 MB VmRSS / 59.7 MB PSS,
+  because the Vulkan loader loads lavapipe (with libLLVM, 22 MB) and dzn beside the Intel driver; with only the Intel
+  driver 34.1 MB. Now a run on a display hides the software drivers unless a `VK_*` driver variable is set (ADR 0066,
+  hint on E0028). The startup memory release runs again after the first presented frame (ADR 0058 amendment; on
+  lavapipe the resident executable text drops 10.2 -> 6.4 MB). Found along the way: a bar whose frames the GPU cannot
+  draw stayed open without a frame or a message; the first such error now ends the run (ADR 0063 amendment).
+- The hidden software drivers still left libLLVM mapped (another Mesa driver pulled it in and cannot unload it), so
+  kachel now selects the Vulkan driver by the render node's kernel driver (`i915` -> `*intel*`, ADR 0066 amendment).
+  User's measurement on niri at d9e15e0: **32.2 MB VmRSS / 27.4 MB PSS idle, 0.0 % CPU**, 0.4-0.8 % while moving the
+  pointer (accepted). #98 and #102 are closed.
+- **M4 is implemented**; PR #103 is ready for review. Open, not M4: #104, the executable text stays resident on the
+  user's machine (12.6 MB, against 6.4 MB on headless sway).
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
@@ -107,8 +201,8 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
      `Child::Each.in_place` removed, CLIF text built only for `dump`.
    - `tests/golden/jit_unsupported.txt` and the LANGUAGE.md `JIT_SKIPPED` list are empty: every golden case runs on
      both backends.
-   - **M3 is done** (#34 closed, 2026-12-20). Known gaps are in the closing comment of #34. Next: merge `m3-speed` into
-     `main` (PR, user decision), then the M4 spec ("Styles and GPU", ADR 0033 draft, ADR 0037).
+   - **M3 is done** (#34 closed, 2026-12-20). Known gaps are in the closing comment of #34. `m3-speed` is merged into `main`
+     (PR #86).
    - Tests started from a niri or Wayland session: every CLI test removes `NIRI_SOCKET` and `WAYLAND_DISPLAY`
      (`tests/common::kachel()`), as the golden harness does.
    - Work orders and measurements outside the repo: `/home/dev/.cache/kachel-m3-notes/`.

@@ -2,6 +2,9 @@
 -- read is a tracked read of the source (SPEC 9.2). The `*_raw` functions are native (see the intrinsic table in
 -- `kachel-std/src/lib.rs`); the fields of the types follow niri's IPC types, mapped in ADR 0027.
 
+--- The niri compositor: outputs, workspaces, windows and the focus actions. Types follow niri's IPC (ADR 0027).
+--- The sources (`outputs`, `workspaces`, `windows`, `focused_window`) are read without parentheses and tracked like a `state`.
+
 --- An output (monitor) in logical coordinates. Outputs that are disabled are not listed; the list is by name.
 pub type Output = {name: string, make: string, model: string, x: int, y: int, width: int, height: int, scale: float}
 

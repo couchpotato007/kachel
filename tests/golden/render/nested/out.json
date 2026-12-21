@@ -24,11 +24,7 @@
           "w": 200.0,
           "h": 40.0
         },
-        "props": {
-          "align": "Center",
-          "padding": 2.0,
-          "spacing": 0.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Pair",
@@ -53,11 +49,7 @@
                   "w": 24.0,
                   "h": 25.0
                 },
-                "props": {
-                  "align": "Center",
-                  "padding": 0.0,
-                  "spacing": 4.0
-                },
+                "props": {},
                 "children": [
                   {
                     "type": "Label",
@@ -84,25 +76,65 @@
                           "h": 25.0
                         },
                         "props": {
-                          "color": "#00ff00ff",
-                          "size": 20.0,
                           "text": "a"
                         },
                         "children": [],
                         "bindings": {
-                          "color": [
-                            "prop Main/Pair/Label[0].color"
-                          ],
-                          "size": [
+                          "style": [
+                            "prop Main/Pair/Label[0].color",
                             "prop Main/Pair/Label[0].size"
                           ],
                           "text": [
                             "prop Main/Pair/Label[0].text"
                           ]
+                        },
+                        "hovered": false,
+                        "pressed": false,
+                        "style": [
+                          {
+                            "utility": "fg(#00ff00ff)",
+                            "overridden": false
+                          },
+                          {
+                            "utility": "text_xl",
+                            "overridden": false
+                          }
+                        ],
+                        "computed": {
+                          "padding": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "margin": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "background": "#00000000",
+                          "border": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "border_color": "#00ff00ff",
+                          "radius": 0.0,
+                          "text_size": 20.0,
+                          "font_weight": 400,
+                          "opacity": 1.0,
+                          "inherited": [],
+                          "grow": 0.0,
+                          "shrink": 1.0,
+                          "color": "#00ff00ff"
                         }
                       }
                     ],
                     "bindings": {},
+                    "hovered": false,
+                    "pressed": false,
                     "path": "Main/Pair/Label[0]",
                     "state": {},
                     "derived": {}
@@ -132,43 +164,169 @@
                           "h": 25.0
                         },
                         "props": {
-                          "color": "#ff8800ff",
-                          "size": 20.0,
                           "text": "r"
                         },
                         "children": [],
                         "bindings": {
-                          "color": [
-                            "prop Main/Pair/Label[1].color"
-                          ],
-                          "size": [
+                          "style": [
+                            "prop Main/Pair/Label[1].color",
                             "prop Main/Pair/Label[1].size"
                           ],
                           "text": [
                             "prop Main/Pair/Label[1].text"
                           ]
+                        },
+                        "hovered": false,
+                        "pressed": false,
+                        "style": [
+                          {
+                            "utility": "fg(#ff8800ff)",
+                            "overridden": false
+                          },
+                          {
+                            "utility": "text_xl",
+                            "overridden": false
+                          }
+                        ],
+                        "computed": {
+                          "padding": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "margin": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "background": "#00000000",
+                          "border": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          "border_color": "#ff8800ff",
+                          "radius": 0.0,
+                          "text_size": 20.0,
+                          "font_weight": 400,
+                          "opacity": 1.0,
+                          "inherited": [],
+                          "grow": 0.0,
+                          "shrink": 1.0,
+                          "color": "#ff8800ff"
                         }
                       }
                     ],
                     "bindings": {},
+                    "hovered": false,
+                    "pressed": false,
                     "path": "Main/Pair/Label[1]",
                     "state": {},
                     "derived": {}
                   }
                 ],
-                "bindings": {}
+                "bindings": {},
+                "hovered": false,
+                "pressed": false,
+                "style": [
+                  {
+                    "utility": "gap(1)",
+                    "overridden": false
+                  }
+                ],
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "gap": 4.0,
+                  "background": "#00000000",
+                  "border": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "border_color": "#ffffffff",
+                  "radius": 0.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "row",
+                  "justify": "start",
+                  "items": "center"
+                }
               }
             ],
             "bindings": {},
+            "hovered": false,
+            "pressed": false,
             "path": "Main/Pair",
             "state": {},
             "derived": {}
           }
         ],
-        "bindings": {}
+        "bindings": {},
+        "hovered": false,
+        "pressed": false,
+        "style": [
+          {
+            "utility": "p_px(2px)",
+            "overridden": false
+          }
+        ],
+        "computed": {
+          "padding": [
+            2.0,
+            2.0,
+            2.0,
+            2.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 0.0,
+          "background": "#00000000",
+          "border": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "border_color": "#ffffffff",
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "inherited": [],
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "row",
+          "justify": "start",
+          "items": "center"
+        }
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Main",
     "state": {},
     "derived": {}

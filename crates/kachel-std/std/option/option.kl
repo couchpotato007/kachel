@@ -1,5 +1,7 @@
 -- std/option (SPEC 8, M1 ticket #13): functions on the prelude's `Option`. Subject first, so they fit pipes.
 
+--- Functions on the prelude's `Option`. The subject comes first, so they fit pipes.
+
 --- Whether the option holds a value.
 pub fn is_some(o: Option[a]): bool
   match o
@@ -33,6 +35,17 @@ pub fn unwrap_or(o: Option[a], default: a): a
 end
 
 --- The option of `f` applied to the value; None stays None.
+---
+--- ```kachel run
+--- import "std/option"
+---
+--- pub fn main()
+---   print(option.map(Some(2), fn(x) x * 10 end))
+--- end
+--- ```
+--- ```output
+--- Some(20)
+--- ```
 pub fn map(o: Option[a], f: fn(a) -> b): Option[b]
   match o
     Some(x) => Some(f(x))

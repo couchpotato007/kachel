@@ -57,19 +57,11 @@ fn an_unbound_variable_closes_to_unit() {
 
 #[test]
 fn an_enum_matches_by_id_and_arguments() {
-    let option = |arg: Ty| Ty::Enum {
-        id: 3,
-        name: "Option".into(),
-        args: vec![arg],
-    };
+    let option = |arg: Ty| Ty::Enum { id: 3, name: "Option".into(), args: vec![arg] };
     let mut s = Subst::new();
     assert!(matches(&option(Ty::Var(1)), &option(Ty::Float), &mut s));
     assert_eq!(s.get(&1), Some(&Ty::Float));
-    let other = Ty::Enum {
-        id: 4,
-        name: "Option".into(),
-        args: vec![Ty::Float],
-    };
+    let other = Ty::Enum { id: 4, name: "Option".into(), args: vec![Ty::Float] };
     assert!(!matches(&option(Ty::Var(1)), &other, &mut Subst::new()));
 }
 

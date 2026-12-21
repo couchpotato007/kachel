@@ -107,21 +107,13 @@ fn compile(name: &str, src: &str) -> Program {
     std::fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join("main.kl");
     std::fs::write(&file, src).expect("the program is written");
-    let analysis = analyze(&[Arg {
-        display: "main.kl".into(),
-        path: file,
-    }])
-    .expect("the program is read");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file }]).expect("the program is read");
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
     lower(&analysis)
 }
 
 fn clock() -> Clock {
-    Clock::Fake(Fake {
-        start: 0,
-        until: 60_000,
-        zone: None,
-    })
+    Clock::Fake(Fake { start: 0, until: 60_000, zone: None })
 }
 
 #[test]

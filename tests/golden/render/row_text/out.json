@@ -26,11 +26,7 @@
           "w": 200.0,
           "h": 40.0
         },
-        "props": {
-          "align": "Center",
-          "padding": 0.0,
-          "spacing": 6.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Text",
@@ -42,12 +38,43 @@
               "h": 18.0
             },
             "props": {
-              "color": "#ffffffff",
-              "size": 14.0,
               "text": "Hello"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "style": [],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#ffffffff",
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "color": "#ffffffff"
+            }
           },
           {
             "type": "Text",
@@ -59,8 +86,6 @@
               "h": 18.0
             },
             "props": {
-              "color": "#ff0000ff",
-              "size": 14.0,
               "text": "world"
             },
             "children": [],
@@ -68,13 +93,94 @@
               "text": [
                 "prop Greeting.name"
               ]
+            },
+            "hovered": false,
+            "pressed": false,
+            "style": [
+              {
+                "utility": "fg(#ff0000ff)",
+                "overridden": false
+              }
+            ],
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#00000000",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#ff0000ff",
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "color": "#ff0000ff"
             }
           }
         ],
-        "bindings": {}
+        "bindings": {},
+        "hovered": false,
+        "pressed": false,
+        "style": [
+          {
+            "utility": "gap_px(6px)",
+            "overridden": false
+          }
+        ],
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 6.0,
+          "background": "#00000000",
+          "border": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "border_color": "#ffffffff",
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "inherited": [],
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "row",
+          "justify": "start",
+          "items": "center"
+        }
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Greeting",
     "state": {},
     "derived": {}

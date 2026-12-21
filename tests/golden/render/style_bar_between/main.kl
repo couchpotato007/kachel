@@ -1,0 +1,12 @@
+import "kachel/style" as s
+
+component Bar()
+  Row { style = [s.justify_between, s.items_center, s.px(2), s.bg(s.slate_900)],
+    Row { style = [s.gap(1)],
+      Button { text = "1", active = true, on_click = fn() () end, style = [s.p(1), s.rounded_sm, s.bg(#38bdf8ff), s.fg(#ffffff)] },
+      Button { text = "2", style = [s.p(1), s.rounded_sm, s.bg(#334155ff), s.fg(#ffffff)] },
+      Button { text = "3", style = [s.p(1), s.rounded_sm, s.bg(#334155ff), s.fg(#ffffff)] },
+    },
+    Text { text = "12:34", style = [s.fg(s.slate_100)] },
+  }
+end

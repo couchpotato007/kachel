@@ -2,7 +2,7 @@
 //! the pointer (ADR 0032). The handlers only record what happened; the shell applies it between two iterations of the loop
 //! (`BackendEvent`, `SurfaceBackend::take_events`).
 
-use kachel_ui::{BackendEvent, SurfaceId};
+use kachel_ui::{BackendEvent, PointerAction, SurfaceId};
 use niri_ipc::{LogicalOutput, Output};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputInfo, OutputState};
@@ -11,8 +11,6 @@ use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, Poin
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
 use smithay_client_toolkit::shell::WaylandSurface;
-use smithay_client_toolkit::shm::slot::SlotPool;
-use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 use std::collections::BTreeMap;
 use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_surface};
@@ -21,11 +19,18 @@ use wayland_client::{Connection, QueueHandle};
 /// `BTN_LEFT` of linux/input-event-codes.h: the button that clicks (ADR 0032).
 const BTN_LEFT: u32 = 0x110;
 
+/// The GPU surface of a bar in the GPU renderer (ADR 0063): the surface, and the size and format it is configured for.
+pub(crate) struct GpuSurface {
+    pub(crate) surface: wgpu::Surface<'static>,
+    pub(crate) size: Option<(u32, u32)>,
+    pub(crate) format: wgpu::TextureFormat,
+}
+
 /// A bar: a layer surface on an output, with the state of its frames.
 pub(crate) struct Bar {
+    /// The GPU surface, if the bar is drawn by the GPU. It is the first field: it is dropped before the layer surface.
+    pub(crate) gpu: Option<GpuSurface>,
     pub(crate) id: SurfaceId,
-    /// The name of the output, as niri names it (the xdg-output name).
-    pub(crate) output: String,
     pub(crate) layer: LayerSurface,
     /// The logical size: the size the bar was asked for, until the compositor configures it.
     pub(crate) size: (f32, f32),
@@ -44,8 +49,6 @@ pub(crate) struct App {
     pub(crate) seat_state: SeatState,
     pub(crate) compositor: CompositorState,
     pub(crate) layer_shell: LayerShell,
-    pub(crate) shm: Shm,
-    pub(crate) pool: SlotPool,
     pub(crate) pointer: Option<wl_pointer::WlPointer>,
     pub(crate) bars: Vec<Bar>,
     /// What the handlers saw since the last `take_events`, in order.
@@ -135,7 +138,14 @@ impl CompositorHandler for App {
         // The scale of a bar is the one it was opened with; following a change is not done yet (ADR 0032).
     }
 
-    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
 
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
         if let Some(bar) = self.bars.iter_mut().find(|bar| bar.layer.wl_surface() == surface) {
@@ -143,9 +153,23 @@ impl CompositorHandler for App {
         }
     }
 
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
 
-    fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
 }
 
 impl OutputHandler for App {
@@ -174,7 +198,14 @@ impl LayerShellHandler for App {
         }
     }
 
-    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        layer: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _: u32,
+    ) {
         // A zero size means the bar may pick it; the size it was asked for is kept then (the width of its output, the height).
         let Some(bar) = self.bars.iter_mut().find(|bar| bar.layer.wl_surface() == layer.wl_surface()) else {
             return;
@@ -197,7 +228,13 @@ impl SeatHandler for App {
 
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
 
-    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
         }
@@ -215,28 +252,31 @@ impl SeatHandler for App {
 }
 
 impl PointerHandler for App {
-    fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        // In order: the shell applies them in this order (ADR 0032). Other buttons and axis events are ignored.
         for event in events {
-            let PointerEventKind::Press { button, .. } = &event.kind else {
-                continue;
+            let action = match &event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => PointerAction::Move,
+                PointerEventKind::Press { button, .. } if *button == BTN_LEFT => PointerAction::Down,
+                PointerEventKind::Release { button, .. } if *button == BTN_LEFT => PointerAction::Up,
+                PointerEventKind::Leave { .. } => PointerAction::Leave,
+                _ => continue,
             };
-            if *button != BTN_LEFT {
-                continue;
-            }
             if let Some(bar) = self.bars.iter().find(|bar| bar.layer.wl_surface() == &event.surface) {
-                self.events.push(BackendEvent::Click {
+                self.events.push(BackendEvent::Pointer {
                     surface: bar.id,
+                    action,
                     x: event.position.0 as f32,
                     y: event.position.1 as f32,
                 });
             }
         }
-    }
-}
-
-impl ShmHandler for App {
-    fn shm_state(&mut self) -> &mut Shm {
-        &mut self.shm
     }
 }
 

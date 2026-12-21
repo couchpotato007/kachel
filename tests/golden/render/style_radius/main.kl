@@ -1,0 +1,18 @@
+import "kachel/style" as s
+
+component Radius()
+  Row { style = [s.gap(2), s.p(2), s.bg(s.slate_900), s.items_center],
+    Box { style = [s.w(10), s.h(10), s.bg(s.sky_400), s.rounded_xs] },
+    Box { style = [s.w(10), s.h(10), s.bg(s.sky_400), s.rounded_sm] },
+    Box { style = [s.w(10), s.h(10), s.bg(s.sky_400), s.rounded] },
+    Box { style = [s.w(10), s.h(10), s.bg(s.sky_400), s.rounded_md] },
+    Box { style = [s.w(10), s.h(10), s.bg(s.sky_400), s.rounded_lg] },
+    Box { style = [s.w(10), s.h(10), s.bg(s.sky_400), s.rounded_xl] },
+    Box { style = [s.w(10), s.h(10), s.bg(s.sky_400), s.rounded_2xl] },
+    Box { style = [s.w(10), s.h(10), s.bg(s.sky_400), s.rounded_3xl] },
+    Box { style = [s.w(10), s.h(10), s.bg(s.sky_400), s.rounded_4xl] },
+    Box { style = [s.w(20), s.h(10), s.bg(s.red_500), s.rounded_full] },
+    Box { style = [s.w(10), s.h(10), s.bg(s.green_500), s.rounded_full] },
+    Box { style = [s.w(10), s.h(10), s.bg(s.amber_500), s.rounded_px(5px)] },
+  }
+end

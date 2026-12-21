@@ -116,9 +116,7 @@ unsafe extern "C" fn has(_ctx: *mut RtCtx, tys: *const &'static TypeInfo, args: 
 unsafe extern "C" fn fetch(_ctx: *mut RtCtx, tys: *const &'static TypeInfo, args: *const u64, ret: *mut u64) -> u32 {
     let (k, v) = (*tys, *tys.add(1));
     let key = words_at(args, 1, k.layout().words());
-    let Some(at) = position(*args, k.ty(), key) else {
-        panic!("kachel-rt: fetch is called for a key that is present")
-    };
+    let Some(at) = position(*args, k.ty(), key) else { panic!("kachel-rt: fetch is called for a key that is present") };
     let value = map_entries(*args)[at].1.as_slice();
     put_words(ret, &copy_retained(value, v.layout().ptrs()));
     OK

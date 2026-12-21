@@ -1,6 +1,9 @@
 -- std/map (SPEC 8, M1 tickets #11 and #13): the operations of `Map[k, v]`. Most are native (see the intrinsic table
 -- in `kachel-std/src/lib.rs`); the ones written here use only those and the prelude's `Option`.
 
+--- The operations of `Map[k, v]`: lookups, updates, and the keys and values in insertion order.
+--- Every operation on a map needs `hash k`, and the map is the first argument; `new` and `from` make one.
+
 --- The value of `id` (the key), or None if the map has no such key.
 pub fn get(m: Map[k, v], id: k): Option[v] where hash k
   if has(m, id) then

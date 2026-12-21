@@ -2,6 +2,7 @@
 //! recursion of depth 1 000 000 run on both backends without E0506. They are ignored in the debug test build, because the
 //! interpreter needs about 100 s for the countdown there. Run them with `cargo test --release -p kachel-cli --test
 //! tail_calls_large -- --ignored`. The depth-100 000 versions of the same programs are golden cases in `tests/golden/run`.
+mod common;
 
 use std::fs;
 use std::process::Command;
@@ -11,17 +12,14 @@ fn run_on(backend: &str, name: &str, program: &str) -> String {
     fs::create_dir_all(&dir).expect("the test directory can be created");
     fs::write(dir.join(format!("{name}.kl")), program).expect("the program can be written");
     let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+        .env("VK_ICD_FILENAMES", common::lavapipe_icd())
         .args(["run", &format!("--backend={backend}"), &format!("{name}.kl")])
         .env_remove("NIRI_SOCKET")
         .env_remove("WAYLAND_DISPLAY")
         .current_dir(&dir)
         .output()
         .expect("kachel runs");
-    assert!(
-        output.status.success(),
-        "{name} on {backend} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{name} on {backend} failed: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 

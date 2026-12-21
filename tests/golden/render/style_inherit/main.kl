@@ -1,0 +1,11 @@
+import "kachel/style" as s
+
+component Inherit()
+  Column { style = [s.fg(s.sky_400), s.text_sm, s.font_bold, s.p(2), s.gap(1), s.bg(s.slate_900)],
+    Text { text = "inherits all" },
+    Text { text = "overrides fg", style = [s.fg(s.amber_500)] },
+    Box { style = [s.p(1)],
+      Text { text = "grandchild inherits" },
+    },
+  }
+end

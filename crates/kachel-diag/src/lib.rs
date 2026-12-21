@@ -30,10 +30,7 @@ pub fn pos_at(source: &str, byte_offset: usize) -> Pos {
 
 /// The span of a byte range in `source`.
 pub fn span_of(source: &str, byte_range: Range<usize>) -> Span {
-    Span {
-        start: pos_at(source, byte_range.start),
-        end: pos_at(source, byte_range.end),
-    }
+    Span { start: pos_at(source, byte_range.start), end: pos_at(source, byte_range.end) }
 }
 
 /// Whether a diagnostic stops the build.
@@ -105,9 +102,7 @@ pub fn report_to_json(report: &Report) -> String {
 pub fn to_json_line<T: Serialize>(value: &T) -> String {
     let mut buf = Vec::new();
     let mut serializer = serde_json::Serializer::with_formatter(&mut buf, SpacedFormatter);
-    value
-        .serialize(&mut serializer)
-        .expect("serializing to a Vec cannot fail");
+    value.serialize(&mut serializer).expect("serializing to a Vec cannot fail");
     String::from_utf8(buf).expect("serde_json output is UTF-8")
 }
 
@@ -115,11 +110,7 @@ pub fn to_json_line<T: Serialize>(value: &T) -> String {
 struct SpacedFormatter;
 
 impl serde_json::ser::Formatter for SpacedFormatter {
-    fn begin_array_value<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-        first: bool,
-    ) -> std::io::Result<()> {
+    fn begin_array_value<W: ?Sized + std::io::Write>(&mut self, writer: &mut W, first: bool) -> std::io::Result<()> {
         if first {
             Ok(())
         } else {
@@ -127,11 +118,7 @@ impl serde_json::ser::Formatter for SpacedFormatter {
         }
     }
 
-    fn begin_object_key<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-        first: bool,
-    ) -> std::io::Result<()> {
+    fn begin_object_key<W: ?Sized + std::io::Write>(&mut self, writer: &mut W, first: bool) -> std::io::Result<()> {
         if first {
             Ok(())
         } else {
@@ -186,16 +173,10 @@ mod text_tests {
                 severity: Severity::Error,
                 message: "file not found".into(),
                 file: "nope.kl".into(),
-                span: Span {
-                    start: Pos { line: 1, col: 1 },
-                    end: Pos { line: 1, col: 1 },
-                },
+                span: Span { start: Pos { line: 1, col: 1 }, end: Pos { line: 1, col: 1 } },
                 labels: vec![Label {
                     file: None,
-                    span: Span {
-                        start: Pos { line: 2, col: 5 },
-                        end: Pos { line: 2, col: 9 },
-                    },
+                    span: Span { start: Pos { line: 2, col: 5 }, end: Pos { line: 2, col: 9 } },
                     message: "looked here".into(),
                 }],
                 notes: vec!["check the spelling".into()],
@@ -211,10 +192,7 @@ mod text_tests {
 
     #[test]
     fn empty_report_renders_nothing() {
-        let report = Report {
-            diagnostics: vec![],
-            files_checked: 1,
-        };
+        let report = Report { diagnostics: vec![], files_checked: 1 };
         assert_eq!(report_to_text(&report), "");
     }
 }
@@ -224,22 +202,13 @@ mod json_tests {
     use super::*;
 
     fn span(sl: usize, sc: usize, el: usize, ec: usize) -> Span {
-        Span {
-            start: Pos { line: sl, col: sc },
-            end: Pos { line: el, col: ec },
-        }
+        Span { start: Pos { line: sl, col: sc }, end: Pos { line: el, col: ec } }
     }
 
     #[test]
     fn empty_report_is_one_spaced_line() {
-        let report = Report {
-            diagnostics: vec![],
-            files_checked: 1,
-        };
-        assert_eq!(
-            report_to_json(&report),
-            r#"{"diagnostics": [], "files_checked": 1}"#
-        );
+        let report = Report { diagnostics: vec![], files_checked: 1 };
+        assert_eq!(report_to_json(&report), r#"{"diagnostics": [], "files_checked": 1}"#);
     }
 
     #[test]
@@ -259,11 +228,7 @@ mod json_tests {
                 notes: vec!["int and float are never converted implicitly".into()],
                 fixes: vec![Fix {
                     message: "write 1.0".into(),
-                    edits: vec![Edit {
-                        file: "bar.kl".into(),
-                        span: span(3, 14, 3, 15),
-                        text: "1.0".into(),
-                    }],
+                    edits: vec![Edit { file: "bar.kl".into(), span: span(3, 14, 3, 15), text: "1.0".into() }],
                 }],
             }],
             files_checked: 1,
@@ -311,36 +276,18 @@ mod span_tests {
         // "ä" is 2 bytes and "😀" is 4 bytes, but each is one column.
         let source = "ä😀x";
         // "ä" takes bytes 0..2 and "😀" bytes 2..6, so 'x' is at bytes 6..7.
-        assert_eq!(
-            span_of(source, 6..7),
-            Span {
-                start: Pos { line: 1, col: 3 },
-                end: Pos { line: 1, col: 4 },
-            }
-        );
+        assert_eq!(span_of(source, 6..7), Span { start: Pos { line: 1, col: 3 }, end: Pos { line: 1, col: 4 } });
     }
 
     #[test]
     fn lines_and_columns_after_a_non_ascii_line() {
         // Line 1 is "ä😀x" plus a newline (8 bytes). On line 2, "é" starts at byte 9 (after "y").
         let source = "ä😀x\nyé";
-        assert_eq!(
-            span_of(source, 9..11),
-            Span {
-                start: Pos { line: 2, col: 2 },
-                end: Pos { line: 2, col: 3 },
-            }
-        );
+        assert_eq!(span_of(source, 9..11), Span { start: Pos { line: 2, col: 2 }, end: Pos { line: 2, col: 3 } });
     }
 
     #[test]
     fn empty_source_has_span_one_one_to_one_one() {
-        assert_eq!(
-            span_of("", 0..0),
-            Span {
-                start: Pos { line: 1, col: 1 },
-                end: Pos { line: 1, col: 1 },
-            }
-        );
+        assert_eq!(span_of("", 0..0), Span { start: Pos { line: 1, col: 1 }, end: Pos { line: 1, col: 1 } });
     }
 }

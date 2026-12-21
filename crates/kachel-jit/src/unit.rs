@@ -36,13 +36,7 @@ impl CodeUnit {
         interp: bool,
         deps: Vec<Arc<CodeUnit>>,
     ) -> CodeUnit {
-        CodeUnit {
-            module: Some(module),
-            closures: closures.into_iter().collect(),
-            globals,
-            interp,
-            _deps: deps,
-        }
+        CodeUnit { module: Some(module), closures: closures.into_iter().collect(), globals, interp, _deps: deps }
     }
 
     /// Whether the code at `address` is a closure entry or adapter of this unit.

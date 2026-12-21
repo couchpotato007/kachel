@@ -1,6 +1,6 @@
 # 0036: One runtime value layout for all backends
 
-Date: 2026-12-19 · Status: accepted (decided by the user; layout details proposed by Claude for review)
+Date: 2026-12-19 · Status: accepted (decided by the user; layout details proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 Today the interpreter's `Value` enum (Rust `Rc`) is the currency of everything that is not the interpreter: the native
@@ -184,7 +184,7 @@ stay for M3-07. Binding decisions from `0056-service-decisions.md`, with the dev
 - **Not in scope.** `Shell` ops (`shell.bar`, `each_output` registration), signals and the UI tree (M3-07).
 
 ## Signals and UI (M3-07)
-Status: proposed (decided by Claude, for review). Binding decisions from `0057-signal-ui-decisions.md`, with the
+Status: accepted (proposed by Claude, accepted by the user 2026-12-20). Binding decisions from `0057-signal-ui-decisions.md`, with the
 deviations below where they did not fit the code.
 
 - **Signal handles.** `Ty::Signal` is a runtime-only type (no arguments); the checker never produces it. Its layout is
@@ -225,7 +225,7 @@ deviations below where they did not fit the code.
 evaluation, so it goes with M3-08); and the re-export in `lib.rs`.
 
 ## Interpreter (M3-08)
-Status: proposed (decided by Claude, for review). Binding decisions from `0058-interpreter-decisions.md`. Steps 1 to 3 are in (G0 to G6 step 3), and G6 step 5 is
+Status: accepted (proposed by Claude, accepted by the user 2026-12-20). Binding decisions from `0058-interpreter-decisions.md`. Steps 1 to 3 are in (G0 to G6 step 3), and G6 step 5 is
 described at the end of this section.
 
 - **Function types in the IR.** `Function.ty` is the function's type in the variables its body uses. `EnumDef` keeps
@@ -355,7 +355,7 @@ described at the end of this section.
 **Open:** nothing in M3-08 itself; the deletions listed in G6 step 5 are M3-09 (#59).
 
 ## Contract (M3-09)
-Status: proposed (decided by Claude, for review). Ticket #59 (spec #34).
+Status: accepted (proposed by Claude, accepted by the user 2026-12-20). Ticket #59 (spec #34).
 
 Removed:
 - The interpreter's `Value` enum, `Key`, `Closure`, `Machine::legacy` and `legacy_in`, the value-based conversions of

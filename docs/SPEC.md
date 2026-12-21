@@ -369,11 +369,12 @@ ADR 0009.
 ### 10.1 Elements and components
 ```lua
 import "kachel/niri"
+import "kachel/style" as s
 import "std/array"
 import "std/time"
 
 component Workspaces({output})
-  Row { spacing = 6px,
+  Row { style = [s.gap_px(6px)],
     for ws in niri.workspaces |> array.filter(fn(w) w.output == output end) key ws.id do
       Button {
         text = "{ws.idx}",
@@ -385,7 +386,7 @@ component Workspaces({output})
 end
 
 component Clock({format = "%H:%M", color = #ffffff})
-  Text { text = time.format(time.now(1s), format), color }
+  Text { text = time.format(time.now(1s), format), style = [s.fg(color)] }
 end
 ```
 - `Name { ... }` is an element: named entries are properties, unnamed entries are children; `if`, `for ... key` and
@@ -494,10 +495,19 @@ and a golden test.
   (`runs: 0`, `run_ms: null`), also for a program with a shell. A PATH without a benchmark program is E0021 (ADR 0056).
 - `KACHEL_PERF_MAP=1` (ADR 0057, 83-A): the JIT appends a perf JIT map of the compiled functions to `/tmp/perf-<pid>.map`, for profiling a `kachel bench` or `kachel run --backend=jit` with `perf record`. Diagnostic only; it changes no output.
 
-### 11.4 Later (provisional)
+### 11.4 M4 (provisional until the M4 spec is done)
+- Inspector `pointer {surface, x, y | node, action}` with `action` one of `move`, `down`, `up`, `leave`: sets the
+  hover and pressed state that the modifiers of ADR 0033 read, headless and on Wayland; `click` stays as a shorthand.
+  `tree` and `screenshot` show the result; every scene node carries `hovered` and `pressed`.
+- The scene JSON shows each node's utilities as written (overridden ones marked `overridden`) and the computed values
+  (inherited ones marked `inherited`), as ADR 0033 point 9 says.
+
+### 11.5 Later (provisional)
 `kachel serve` (JSON-RPC over stdio with cached results) and an LSP adapter over it; an MCP server over the inspector
 socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and replaying source event streams;
-`kachel snapshot` for image comparisons.
+`kachel snapshot` for image comparisons. With the MCP server (M5): `find` (nodes by text, key or a stable element id
+instead of index paths) and a revision in `tree` results that `click` and `pointer` may send, so that an action on a
+stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`).
 
 ## 12. Shell domain after M2 (provisional)
 
@@ -514,7 +524,8 @@ socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and rep
   terminals and editors.
 - Plugins: Kachel packages loaded at runtime, registering entries of kinds `widget`, `panel`, `launcher_provider`,
   `service`, `shortcut`, `desktop_widget`.
-- Styling: typed utilities with Tailwind's vocabulary, tokens and variants (draft ADR 0033).
+- Styling: typed utilities in `kachel/style` with Tailwind v4's vocabulary, tokens and modifiers (ADR 0033, M4);
+  shadows, gradients, grid, wrapping and transitions in M5.
 - Animation: `spring`, `tween`, transitions on `if` and `for`; GPU rendering with wgpu (ADR 0037).
 
 ## 13. Milestones
@@ -524,8 +535,8 @@ socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and rep
 | M1 | Language | The language of sections 3–8 (without M2 parts) runs: `check`, `query`, `annotate`, `explain`, `run` and `test` via the interpreter; every diagnostic code has a golden test and an explain text; `docs/LANGUAGE.md` exists and its examples are tested |
 | M2 | First bar | A layer-shell bar per output on niri with workspaces and a clock, CPU rendering, hot reload, `std/proc`, `std/json`, `std/re`, `kachel render`, the inspector socket, fake niri |
 | M3 | Speed | Cranelift JIT for the whole language with RC, borrowing and reuse, guaranteed tail calls, one runtime value layout for both backends (ADR 0035, 0036); the interpreter is the differential-test oracle; fib, n-body and array loops within 2× of C `-O2`; the sample bar compiles in under 150 ms, a hot reload of one file in under 100 ms |
-| M4 | Styles and GPU | typed style utilities (ADR 0033), main-axis alignment and spacers, the wgpu renderer with headless lavapipe replacing tiny-skia (ADR 0037), all goldens migrated once |
-| M5 | Motion and panels | animations, popups and panels, theming from the wallpaper, `serve` and LSP, MCP |
+| M4 | Styles and GPU | typed style utilities in `kachel/style` with hover and pressed modifiers (ADR 0033), main-axis alignment, pointer input in the inspector and on Wayland, the wgpu renderer with headless lavapipe replacing tiny-skia (ADR 0037), all goldens migrated once, idle VmRSS of the sample bar under 40 MB |
+| M5 | Motion and panels | animations, popups and panels, theming from the wallpaper, `serve` and LSP, MCP; frames that redo only what changed: incremental layout (a taffy tree kept between frames, changed nodes marked dirty) and damage rectangles (repaint and `damage_buffer` only the changed nodes' bounds), decided by measurements on animations (user, 2026-12-20; paint-only frames and a text measurement cache come first, in M4) |
 | M6 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
 | M7 | Daily shell | notifications, launcher, OSD, audio and media, tray, clipboard, D-Bus generation |
 | M8 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
@@ -543,5 +554,4 @@ The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan
   help texts, templates and commands); and single-threaded program code.
 - Rasterizer, text and layout libraries (spike at the start of M2).
 - The exact niri mechanism for output changes (before M6).
-- Styling model for M4: typed utilities with Tailwind's vocabulary, tokens and variants (draft ADR 0033).
 - Exact APIs of built-in services and elements (M2 tickets).

@@ -12,3 +12,6 @@ niri-ipc = "26.4.0"
 # Without the default features: keyboard support (xkbcommon) needs a system library, and the backend uses the pointer only.
 smithay-client-toolkit = { version = "0.21.1", default-features = false }
 wayland-client = "0.31"
+# client_system: the connection's wl_display is shared with wgpu (ADR 0063). libwayland comes from the devshell.
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wgpu = "30"

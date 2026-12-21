@@ -10,7 +10,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use crate::heap::{array_words, closure_env, descriptor_of, kind_of, map_entries, boxed_words, variant_payload, ObjKind};
+use crate::heap::{
+    array_words, boxed_words, closure_env, descriptor_of, kind_of, map_entries, variant_payload, ObjKind,
+};
 use crate::typeinfo::TypeInfo;
 
 /// What a pin holds: any value that must live as long as the closure object (the JIT holds its code unit).

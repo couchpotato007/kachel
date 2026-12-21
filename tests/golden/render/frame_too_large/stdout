@@ -1,0 +1,1 @@
+main.kl:1:1: error[E0029]: the GPU cannot draw a frame of 100000x10 pixels: the device allows 8192 per side

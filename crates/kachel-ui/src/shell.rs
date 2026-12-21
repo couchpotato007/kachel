@@ -8,12 +8,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use kachel_ir::{Anchor, FnId, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
-use kachel_render::{font_system, FontSystem, Painter, Pixmap};
+use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, RenderError};
 use serde_json::{json, Value as Json};
 
-use crate::inspect::Inspector;
-use crate::reload::{Carry, CarriedSurface, Check, Reload, QUIET_MS};
-use crate::{layout, paint, scene, Node, Tree};
+use crate::inspect::{mark, Inspector, Pointer};
+use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
+use crate::{layout, paint, scene, LayoutPass, Node, Tree};
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
 const BACKGROUND: [u8; 4] = [0, 0, 0, 0xff];
@@ -33,13 +33,27 @@ pub struct SurfaceDesc {
     pub scale: f32,
 }
 
+/// A pointer action on a surface (SPEC 11.4): the `action` of a `pointer` request and of `BackendEvent::Pointer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerAction {
+    /// The pointer moved onto the surface or over it: the hover follows it.
+    Move,
+    /// The left button was pressed: the node under the pointer becomes pressed.
+    Down,
+    /// The left button was released: over the pressed node, its `on_click` runs.
+    Up,
+    /// The pointer left the surface: nothing is hovered or pressed.
+    Leave,
+}
+
 /// What a backend reports between two iterations of the loop, in order (ADR 0032). The shell applies it.
 #[derive(Debug)]
 pub enum BackendEvent {
     /// The outputs are now these, by name, as niri describes them.
     Outputs(BTreeMap<String, niri_ipc::Output>),
-    /// The left button was pressed at (x, y), in logical pixels of the surface: the `on_click` there runs (ADR 0031).
-    Click { surface: SurfaceId, x: f32, y: f32 },
+    /// The pointer did `action` at (x, y), in logical pixels of the surface (SPEC 11.4). `x` and `y` are not used by
+    /// `Leave`. The shell feeds it into the same session entry points as a `pointer` request.
+    Pointer { surface: SurfaceId, action: PointerAction, x: f32, y: f32 },
 }
 
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
@@ -60,8 +74,11 @@ pub trait SurfaceBackend {
     /// The logical size of the next frame of the surface, if the backend can take one now. A surface that is not ready
     /// keeps its damage until it is (a Wayland surface is ready once it is configured and its last frame was shown).
     fn ready(&self, id: SurfaceId) -> Option<(f32, f32)>;
-    /// Presents a rendered frame of the surface, at the surface's size in pixels (its logical size times the scale).
-    fn present(&mut self, id: SurfaceId, frame: &Pixmap);
+    /// Presents what the surface paints: its draw list, at the surface's size in pixels (its logical size times the
+    /// scale). A backend draws it on the GPU, or counts it (`Headless`). Ok(false) when
+    /// the surface could not take the frame now (the damage stays, the frame is not counted); an error is the first one
+    /// of the shell, and the surface then gets no frame.
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError>;
     /// What happened in the backend since the last call.
     fn take_events(&mut self) -> Vec<BackendEvent> {
         Vec::new()
@@ -85,7 +102,9 @@ impl SurfaceBackend for NoDisplay {
         None
     }
 
-    fn present(&mut self, _id: SurfaceId, _frame: &Pixmap) {}
+    fn present(&mut self, _id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        Ok(true)
+    }
 }
 
 /// The headless backend: the surfaces are rendered and kept offscreen. It counts the frames it is given per surface.
@@ -120,8 +139,9 @@ impl SurfaceBackend for Headless {
         self.sizes.get(&id).copied()
     }
 
-    fn present(&mut self, id: SurfaceId, _frame: &Pixmap) {
+    fn present(&mut self, id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<bool, RenderError> {
         *self.presented.entry(id).or_insert(0) += 1;
+        Ok(true)
     }
 }
 
@@ -133,8 +153,16 @@ pub(crate) struct Open {
     pub(crate) id: SurfaceId,
     pub(crate) desc: SurfaceDesc,
     pub(crate) frames: u64,
-    /// The laid-out tree and the frame of the last render (set by `frame`).
-    pub(crate) last: Option<(Node, Pixmap)>,
+    /// The laid-out tree and the draw list of the last render (set by `frame`).
+    pub(crate) last: Option<(Node, DrawList)>,
+    /// The frame of `last`, drawn on demand (a screenshot, a snapshot) and cleared when a new list arrives.
+    pub(crate) frame: Option<Frame>,
+    /// The pointer over the surface: the hovered and the pressed nodes (SPEC 11.4), applied to each render.
+    pub(crate) pointer: Pointer,
+    /// The width, height and scale that `last` was laid out and drawn at (ADR 0064): a layout is reused only at these.
+    pub(crate) laid_out_at: Option<(f32, f32, f32)>,
+    /// How `last` was laid out: taffy ran (`Full`) or the previous bounds were reused (`Reused`, ADR 0064).
+    pub(crate) pass: LayoutPass,
 }
 
 /// One open surface as the snapshot of a run shows it (ADR 0030): its output, the number of frames rendered for it, its scene
@@ -143,14 +171,16 @@ pub struct SurfaceView<'v> {
     pub output: &'v str,
     pub frames: u64,
     pub scene: Json,
-    pub frame: &'v Pixmap,
+    pub frame: &'v Frame,
 }
 
 /// The shell of a run: the tree of its surfaces, the surfaces that are open, and the backend they are presented on.
 pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) tree: Tree<'s, 'a>,
     backend: B,
-    fonts: FontSystem,
+    pub(crate) fonts: FontSystem,
+    /// The text measurements of the layouts (ADR 0064). One per shell: a hot reload builds a new shell, so it starts empty.
+    pub(crate) measure: Measure,
     pub(crate) open: Vec<Open>,
     /// The socket the inspector opens at the first surface, until it is open, and whether it holds the fake clock (ADR 0031).
     pub(crate) inspect_path: Option<(PathBuf, bool)>,
@@ -165,8 +195,15 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     /// The surfaces of the last generation that this one may reuse; the ones it does not reopen are closed after its first
     /// pass over the loop (ADR 0034).
     carried: Vec<CarriedSurface>,
-    /// Called once, when `run` has started `main` (ADR 0058, point 1). Set by `after_main_starts`.
-    after_main: Option<Box<dyn FnOnce()>>,
+    /// The memory release (ADR 0058): called when `run` has started `main`, and after the first frame that is presented.
+    /// Set by `after_main_starts`.
+    release_memory: Option<Box<dyn FnMut()>>,
+    /// A frame was presented on the backend.
+    frame_presented: bool,
+    /// The release after the first presented frame has run (it runs once).
+    released_after_frame: bool,
+    /// The first render that the GPU could not draw (E0028). Its surfaces get no frame.
+    render_error: Option<kachel_render::RenderError>,
 }
 
 /// A function that is given the panics of the inspector's requests.
@@ -180,6 +217,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             tree: Tree::new(runtime, program),
             backend,
             fonts: font_system(),
+            measure: Measure::default(),
             open: Vec::new(),
             inspect_path: None,
             inspector: None,
@@ -187,8 +225,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             refused: 0,
             reload: Reload::new(),
             carried: Vec::new(),
-            after_main: None,
+            release_memory: None,
+            frame_presented: false,
+            released_after_frame: false,
+            render_error: None,
         }
+    }
+
+    /// The first error of the renderer, if a frame could not be drawn: the surfaces then show no frame.
+    pub fn render_error(&self) -> Option<&kachel_render::RenderError> {
+        self.render_error.as_ref()
     }
 
     /// Makes the shell hot-reloadable (ADR 0034): its project directory is watched from the first surface on, and `check`
@@ -250,19 +296,21 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.reporter = Some(Box::new(report));
     }
 
-    /// Calls `f` once, when `run` has started `main` and before its loop (ADR 0058, point 1).
-    pub fn after_main_starts(&mut self, f: impl FnOnce() + 'static) {
-        self.after_main = Some(Box::new(f));
+    /// Installs the memory release (ADR 0058): `f` runs once when `run` has started `main`, before its loop, and once more
+    /// after the first frame that is presented. Never more often.
+    pub fn after_main_starts(&mut self, f: impl FnMut() + 'static) {
+        self.release_memory = Some(Box::new(f));
     }
 
     /// Runs `main` and then the loop until nothing is pending (SPEC 7): the events are handled, the trees of the surfaces are
     /// settled, and the surfaces with damage are rendered, in each iteration (SPEC 10.4). Returns the panics of the callbacks
-    /// and of the components, in order. A panic of `main` ends the run.
+    /// and of the components, in order. A panic of `main` ends the run, and so does the first frame the GPU cannot draw
+    /// (`render_error`).
     pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
         self.backend.start(self.tree.runtime());
         self.tree.runtime().start_main(main)?;
-        if let Some(hook) = self.after_main.take() {
-            hook();
+        if let Some(release) = self.release_memory.as_mut() {
+            release();
         }
         if let Some(started) = self.reload.started.take() {
             self.reload.ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
@@ -273,7 +321,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.close_carried();
             self.tree.settle();
             self.frame();
-            if !self.tree.runtime().step() {
+            self.release_after_first_frame();
+            // A frame the GPU cannot draw ends the run with its error: the GPU is one per process, so no surface could
+            // draw either, and a bar that stays open would show nothing (ADR 0063 amendment).
+            if self.render_error.is_some() || !self.tree.runtime().step() {
                 break;
             }
             self.serve_inspector();
@@ -286,24 +337,28 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Ok(panics)
     }
 
-    /// The open surfaces, in the order they were opened, for a snapshot.
-    pub fn surfaces(&self) -> Vec<SurfaceView<'_>> {
-        self.open
+    /// The open surfaces, in the order they were opened, for a snapshot. Each frame is drawn now, from the last list
+    /// of the surface, if it was not drawn yet (ADR 0063). A surface without a list is left out.
+    pub fn surfaces(&mut self) -> Result<Vec<SurfaceView<'_>>, RenderError> {
+        for open in self.open.iter_mut() {
+            if open.last.is_some() {
+                frame_of(open, &mut self.fonts)?;
+            }
+        }
+        Ok(self
+            .open
             .iter()
             .filter_map(|open| {
-                let (node, frame) = open.last.as_ref()?;
+                let (node, _) = open.last.as_ref()?;
+                let frame = open.frame.as_ref()?;
                 let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
                 if let Json::Object(map) = &mut scene {
                     map.insert("frames".into(), json!(open.frames));
+                    map.insert("layout".into(), json!(open.pass.name()));
                 }
-                Some(SurfaceView {
-                    output: &open.desc.output,
-                    frames: open.frames,
-                    scene,
-                    frame,
-                })
+                Some(SurfaceView { output: &open.desc.output, frames: open.frames, scene, frame })
             })
-            .collect()
+            .collect())
     }
 
     /// The backend the surfaces were presented on.
@@ -321,9 +376,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         for event in events {
             match event {
                 BackendEvent::Outputs(outputs) => self.tree.runtime().set_outputs(outputs),
-                BackendEvent::Click { surface, x, y } => {
-                    self.click_surface(surface, x, y);
-                }
+                BackendEvent::Pointer { surface, action, x, y } => self.pointer_event(surface, action, x, y),
             }
         }
         self.tree.settle();
@@ -350,10 +403,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         };
         // A surface of the last generation on the same output and anchor is reused (ADR 0034): it is shown on the same
         // backend surface, and its frames go on counting.
-        let reused = self
-            .carried
-            .iter()
-            .position(|c| c.desc.output == desc.output && c.desc.anchor == desc.anchor);
+        let reused = self.carried.iter().position(|c| c.desc.output == desc.output && c.desc.anchor == desc.anchor);
         let (id, frames) = match reused {
             Some(at) => {
                 let kept = self.carried.remove(at);
@@ -377,6 +427,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             desc,
             frames,
             last: None,
+            frame: None,
+            pointer: Pointer::default(),
+            laid_out_at: None,
+            pass: LayoutPass::Full,
         });
         if let Some((path, hold_clock)) = self.inspect_path.take() {
             match Inspector::open(path.clone(), self.tree.runtime(), hold_clock) {
@@ -389,7 +443,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let on_change: Rc<dyn Fn()> = Rc::new(move || pending.set(true));
             let on_quiet: Rc<dyn Fn()> = Rc::new(move || due.set(true));
             if let Err(e) = self.tree.runtime().watch_files(&root, QUIET_MS, on_change, on_quiet) {
-                eprintln!("kachel: cannot watch the project {}: {e}", root.display());
+                eprintln!("warning[W0010]: hot reload cannot watch the project root {}: {e}", root.display());
             }
         }
     }
@@ -412,6 +466,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Lays out and renders each surface with damage, and presents its frame (SPEC 10.4). A surface without damage is not
     /// touched.
+    /// Runs the memory release after the first presented frame, once (ADR 0058).
+    fn release_after_first_frame(&mut self) {
+        if self.frame_presented && !self.released_after_frame {
+            self.released_after_frame = true;
+            if let Some(release) = self.release_memory.as_mut() {
+                release();
+            }
+        }
+    }
+
     pub(crate) fn frame(&mut self) {
         for scope in self.tree.take_damage() {
             let Some(at) = self.open.iter().position(|open| open.scope == scope) else {
@@ -426,15 +490,288 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.desc.width = width;
             open.desc.height = height;
             let scale = open.desc.scale;
+            let pointer = open.pointer.clone();
+            // The last layout is reused only at the same size and scale (ADR 0064); a hot reload has no last layout.
+            let same_size = open.laid_out_at == Some((width, height, scale));
+            let previous = open.last.as_ref().filter(|_| same_size).map(|(node, _)| node);
             let mut node = self.tree.surface_snapshot(scope);
-            layout(&mut node, width, height, &mut self.fonts);
-            let mut painter = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
-                .expect("a non-empty surface");
+            mark(&mut node, "0", &pointer);
+            let pass = layout(&mut node, width, height, &mut self.fonts, &mut self.measure, previous);
+            let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
+            else {
+                // The surface is empty after scaling: the GPU cannot draw it (E0029), and the run ends (ADR 0063).
+                let (width, height) = (width as u32, height as u32);
+                self.render_error.get_or_insert(RenderError::EmptyFrame { width, height, scale });
+                continue;
+            };
             paint(&node, &mut painter);
-            let frame = painter.into_pixmap();
-            self.backend.present(open.id, &frame);
+            let list = painter.finish();
+            match self.backend.present(open.id, &list, &mut self.fonts) {
+                Ok(true) => self.frame_presented = true,
+                Ok(false) => {
+                    self.tree.damage(scope);
+                    continue;
+                }
+                Err(e) => {
+                    self.render_error.get_or_insert(e);
+                    continue;
+                }
+            }
             open.frames += 1;
-            open.last = Some((node, frame));
+            open.last = Some((node, list));
+            open.frame = None;
+            open.laid_out_at = Some((width, height, scale));
+            open.pass = pass;
         }
+    }
+}
+
+/// The frame of the last list of an open surface, drawn now if it was not drawn yet. None if the surface has no list.
+pub(crate) fn frame_of<'o>(open: &'o mut Open, fonts: &mut FontSystem) -> Result<Option<&'o Frame>, RenderError> {
+    if open.frame.is_none() {
+        let Some((_, list)) = &open.last else {
+            return Ok(None);
+        };
+        open.frame = Some(kachel_render::render(list, fonts)?);
+    }
+    Ok(open.frame.as_ref())
+}
+
+#[cfg(test)]
+mod layout_reuse_tests {
+    use std::fs;
+    use std::time::Instant;
+
+    use kachel_ir::{lower, parse_fake_niri, Clock, Fake, FakeNiri};
+    use kachel_sema::{analyze, Arg};
+
+    use super::*;
+    use crate::{Bounds, Kind};
+
+    /// A bar with two buttons: the first changes only its colour when hovered, the second its padding (ADR 0064).
+    const PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  Row { style = [s.p(1)],
+    Button { text = "colour", style = [s.p(2), s.bg(s.slate_700), s.hover([s.bg(s.slate_500)])] },
+    Button { text = "padding", style = [s.p(2), s.hover([s.p(4)])] },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// One output, HEADLESS-1, with three workspaces (the first focused), for the fake niri service.
+    const FAKE: &str = r#"{"outputs": {"HEADLESS-1": {"name": "HEADLESS-1", "make": "Acme", "model": "One", "modes": [],
+  "current_mode": null, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
+  "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}},
+  "workspaces": [
+    {"id": 1, "idx": 1, "name": null, "output": "HEADLESS-1", "is_urgent": false, "is_active": true, "is_focused": true, "active_window_id": null},
+    {"id": 2, "idx": 2, "name": null, "output": "HEADLESS-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null},
+    {"id": 3, "idx": 3, "name": null, "output": "HEADLESS-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null}
+  ],
+  "windows": [], "events": []}"#;
+
+    /// Runs the program of `files` on a headless shell, with the fake niri `fake`, until the fake clock's 1000 ms, then calls
+    /// `check` with the shell.
+    fn with_program(files: &[PathBuf], fake: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+        let args: Vec<Arg> = files
+            .iter()
+            .map(|path| Arg { display: path.file_name().unwrap().to_string_lossy().into_owned(), path: path.clone() })
+            .collect();
+        let analysis = analyze(&args).expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = lower(&analysis);
+        let main = program.main.expect("a main");
+        let niri = parse_fake_niri(fake).expect("the fake file parses");
+        let mut out: Vec<u8> = Vec::new();
+        let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+        let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+        let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+        let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+        assert_eq!(shell.measure.misses(), 0, "a new shell starts with an empty measurement cache");
+        let panics = shell.run(main).expect("main runs");
+        assert!(panics.is_empty(), "no panic: {panics:?}");
+        check(&mut shell);
+    }
+
+    /// `with_program` for `PROGRAM`, one bar on HEADLESS-1.
+    fn with_bar(check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+        let dir = std::env::temp_dir().join(format!("kachel-layout-reuse-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, PROGRAM).expect("the program is written");
+        with_program(std::slice::from_ref(&file), FAKE, check);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The memory release (ADR 0058) runs once after `main` starts and once after the first presented frame, and not again
+    /// however many frames follow.
+    #[test]
+    fn the_memory_release_runs_after_main_and_after_the_first_frame() {
+        let dir = std::env::temp_dir().join(format!("kachel-release-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, PROGRAM).expect("the program is written");
+        let analysis = analyze(&[Arg { display: "main.kl".into(), path: file.clone() }]).expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        let program = lower(&analysis);
+        let main = program.main.expect("a main");
+        let niri = parse_fake_niri(FAKE).expect("the fake file parses");
+        let mut out: Vec<u8> = Vec::new();
+        let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+        let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+        let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+        let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counter = std::rc::Rc::clone(&calls);
+        shell.after_main_starts(move || counter.set(counter.get() + 1));
+        let panics = shell.run(main).expect("main runs");
+        assert!(panics.is_empty(), "no panic: {panics:?}");
+        assert!(shell.open[0].frames >= 1, "the bar is presented at least once");
+        assert_eq!(calls.get(), 2, "the release runs after main and after the first frame, and not again");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The centre of the button `index` (0 or 1) of the last frame: the bar's root is its `Row`, whose children are the buttons.
+    fn button_centre(shell: &Shell<'_, '_, Headless>, index: usize) -> (f32, f32) {
+        let (root, _) = shell.open[0].last.as_ref().expect("a frame");
+        let b = root.children[0].children[index].bounds;
+        (b.x + b.w / 2.0, b.y + b.h / 2.0)
+    }
+
+    fn bounds_of(node: &Node) -> Vec<Bounds> {
+        let mut out = vec![node.bounds];
+        for child in &node.children {
+            out.extend(bounds_of(child));
+        }
+        out
+    }
+
+    /// The bounds of the last frame are those of a layout that runs taffy from scratch on the same tree.
+    fn assert_same_as_full_layout(shell: &Shell<'_, '_, Headless>) {
+        let open = &shell.open[0];
+        let (last, _) = open.last.as_ref().expect("a frame");
+        let mut full = shell.tree.surface_snapshot(open.scope);
+        mark(&mut full, "0", &open.pointer);
+        let (width, height) = (open.desc.width, open.desc.height);
+        let pass = layout(&mut full, width, height, &mut font_system(), &mut Measure::default(), None);
+        assert_eq!(pass, LayoutPass::Full);
+        assert_eq!(bounds_of(last), bounds_of(&full), "the reused bounds are the bounds of a full layout");
+    }
+
+    fn pointer_to(shell: &mut Shell<'_, '_, Headless>, x: f32, y: f32) {
+        let id = shell.open[0].id;
+        shell.pointer_event(id, PointerAction::Move, x, y);
+        shell.frame();
+    }
+
+    #[test]
+    fn a_hover_that_changes_only_the_colour_reuses_the_layout() {
+        with_bar(|shell| {
+            assert_eq!(shell.open[0].pass, LayoutPass::Full, "the first frame runs taffy");
+            let (x, y) = button_centre(shell, 0);
+            let frames = shell.open[0].frames;
+            pointer_to(shell, x, y);
+            assert_eq!(shell.open[0].frames, frames + 1, "the hover is drawn");
+            assert_eq!(shell.open[0].pass, LayoutPass::Reused);
+            assert_same_as_full_layout(shell);
+        });
+    }
+
+    #[test]
+    fn a_hover_that_changes_the_padding_relayouts_and_the_cache_answers_its_texts() {
+        with_bar(|shell| {
+            let (x, y) = button_centre(shell, 1);
+            let hits = shell.measure.hits();
+            pointer_to(shell, x, y);
+            assert_eq!(shell.open[0].pass, LayoutPass::Full);
+            assert!(shell.measure.hits() > hits, "the full layout measures the texts from the cache");
+            assert_same_as_full_layout(shell);
+        });
+    }
+
+    #[test]
+    fn leaving_the_padding_button_relayouts_back_to_the_base() {
+        with_bar(|shell| {
+            let (x, y) = button_centre(shell, 1);
+            pointer_to(shell, x, y);
+            let id = shell.open[0].id;
+            shell.pointer_event(id, PointerAction::Leave, 0.0, 0.0);
+            shell.frame();
+            assert_eq!(shell.open[0].pass, LayoutPass::Full);
+            assert_same_as_full_layout(shell);
+        });
+    }
+
+    /// The bounds of the first button of the tree, in pre-order.
+    fn first_button(node: &Node) -> Option<Bounds> {
+        if matches!(node.kind, Kind::Button { .. }) {
+            return Some(node.bounds);
+        }
+        node.children.iter().find_map(first_button)
+    }
+
+    /// One frame's work after a change: a snapshot of the tree, the pointer marked, the layout with `previous`, and the paint.
+    /// Returns the pass and the time in microseconds (the backend is not timed).
+    fn timed_frame(
+        shell: &Shell<'_, '_, Headless>,
+        pointer: &Pointer,
+        previous: Option<&Node>,
+        fs: &mut FontSystem,
+        measure: &mut Measure,
+    ) -> (LayoutPass, f64) {
+        let open = &shell.open[0];
+        let (width, height, scale) = (open.desc.width, open.desc.height, open.desc.scale);
+        let start = Instant::now();
+        let mut node = shell.tree.surface_snapshot(open.scope);
+        mark(&mut node, "0", pointer);
+        let pass = layout(&mut node, width, height, fs, measure, previous);
+        let mut painter =
+            Painter::new(fs, width as u32, height as u32, scale, BACKGROUND).expect("a non-empty surface");
+        paint(&node, &mut painter);
+        let _ = painter.finish();
+        (pass, start.elapsed().as_secs_f64() * 1e6)
+    }
+
+    fn median(mut times: Vec<f64>) -> f64 {
+        times.sort_by(f64::total_cmp);
+        times[times.len() / 2]
+    }
+
+    /// The time of one hover frame of the sample bar (`examples/bar`, three workspaces): the layout reused from the idle
+    /// frame, and a full layout, each the median of 50 frames, in microseconds (ADR 0064). Run it on a release build:
+    /// `cargo test --release -p kachel-ui hover_frame_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing: cargo test --release -p kachel-ui hover_frame_timing -- --ignored --nocapture"]
+    fn hover_frame_timing() {
+        let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
+        with_program(std::slice::from_ref(&project), FAKE, |shell| {
+            let idle = shell.open[0].last.as_ref().expect("a frame").0.clone();
+            let button = first_button(&idle).expect("a button");
+            let (x, y) = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+            let id = shell.open[0].id;
+            shell.pointer_event(id, PointerAction::Move, x, y);
+            let hovered = shell.open[0].pointer.clone();
+            let mut fs = font_system();
+            let mut measure = Measure::default();
+            let (mut reused, mut full) = (Vec::new(), Vec::new());
+            for _ in 0..50 {
+                let (pass, us) = timed_frame(shell, &hovered, Some(&idle), &mut fs, &mut measure);
+                assert_eq!(pass, LayoutPass::Reused, "the hover changes only paint values");
+                reused.push(us);
+                let (pass, us) = timed_frame(shell, &hovered, None, &mut fs, &mut measure);
+                assert_eq!(pass, LayoutPass::Full);
+                full.push(us);
+            }
+            println!(
+                "hover frame of examples/bar, median of 50: layout reused {:.1} us, full layout {:.1} us",
+                median(reused),
+                median(full)
+            );
+        });
     }
 }

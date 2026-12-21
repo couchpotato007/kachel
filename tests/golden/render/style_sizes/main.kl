@@ -1,0 +1,14 @@
+import "kachel/style" as s
+
+component Sizes()
+  Column { style = [s.gap(2), s.p(2)],
+    Box { style = [s.w(12), s.h(4), s.bg(s.red_500)] },
+    Box { style = [s.w_px(30px), s.h_px(10px), s.bg(s.blue_500)] },
+    Box { style = [s.min_w(20), s.h(4), s.bg(s.green_500)] },
+    Box { style = [s.min_w_px(50px), s.h_px(6px), s.bg(s.amber_400)] },
+    Box { style = [s.w(40), s.max_w(8), s.h(4), s.bg(s.slate_500)] },
+    Box { style = [s.w(40), s.max_w_px(20px), s.h(4), s.bg(s.zinc_500)] },
+    Box { style = [s.h(12), s.min_h(4), s.w(8), s.bg(s.sky_300)] },
+    Box { style = [s.h(40), s.max_h(6), s.w(8), s.bg(s.pink_300)] },
+  }
+end

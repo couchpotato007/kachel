@@ -296,10 +296,9 @@ pub fn order(ty: &Ty, a: &[u64], b: &[u64]) -> Ordering {
             let ys: Vec<Child> = elements(elem, b[0]).into_iter().map(|w| ((**elem).clone(), w)).collect();
             lexicographic(&xs, &ys)
         }
-        Ty::Tuple(items) => lexicographic(
-            &aggregate(resolve(ty), items.clone(), a),
-            &aggregate(resolve(ty), items.clone(), b),
-        ),
+        Ty::Tuple(items) => {
+            lexicographic(&aggregate(resolve(ty), items.clone(), a), &aggregate(resolve(ty), items.clone(), b))
+        }
         Ty::Enum { id, .. } if has_payload(*id) => {
             // SAFETY: both are variant words of the enum, live while the borrowed values are.
             let (ta, tb) = unsafe { (variant_tag(a[0]), variant_tag(b[0])) };

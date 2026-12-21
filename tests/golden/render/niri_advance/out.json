@@ -26,11 +26,7 @@
           "w": 200.0,
           "h": 40.0
         },
-        "props": {
-          "align": "Center",
-          "padding": 0.0,
-          "spacing": 6.0
-        },
+        "props": {},
         "children": [
           {
             "type": "Button",
@@ -43,17 +39,61 @@
             },
             "props": {
               "active": false,
-              "active_background": "#5e81acff",
-              "background": "#333333ff",
-              "color": "#ffffffff",
               "on_click": true,
-              "padding": 4.0,
-              "radius": 4.0,
-              "size": 14.0,
               "text": "1"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "style": [
+              {
+                "utility": "p(1)",
+                "overridden": false
+              },
+              {
+                "utility": "rounded_sm",
+                "overridden": false
+              },
+              {
+                "utility": "bg(#333333ff)",
+                "overridden": false
+              },
+              {
+                "utility": "fg(#ffffffff)",
+                "overridden": false
+              }
+            ],
+            "computed": {
+              "padding": [
+                4.0,
+                4.0,
+                4.0,
+                4.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#333333ff",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#ffffffff",
+              "radius": 4.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "color": "#ffffffff"
+            }
           },
           {
             "type": "Button",
@@ -66,23 +106,110 @@
             },
             "props": {
               "active": true,
-              "active_background": "#5e81acff",
-              "background": "#333333ff",
-              "color": "#ffffffff",
               "on_click": true,
-              "padding": 4.0,
-              "radius": 4.0,
-              "size": 14.0,
               "text": "2"
             },
             "children": [],
-            "bindings": {}
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "style": [
+              {
+                "utility": "p(1)",
+                "overridden": false
+              },
+              {
+                "utility": "rounded_sm",
+                "overridden": false
+              },
+              {
+                "utility": "bg(#5e81acff)",
+                "overridden": false
+              },
+              {
+                "utility": "fg(#ffffffff)",
+                "overridden": false
+              }
+            ],
+            "computed": {
+              "padding": [
+                4.0,
+                4.0,
+                4.0,
+                4.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "background": "#5e81acff",
+              "border": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "border_color": "#ffffffff",
+              "radius": 4.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "color": "#ffffffff"
+            }
           }
         ],
-        "bindings": {}
+        "bindings": {},
+        "hovered": false,
+        "pressed": false,
+        "style": [
+          {
+            "utility": "gap_px(6px)",
+            "overridden": false
+          }
+        ],
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 6.0,
+          "background": "#00000000",
+          "border": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "border_color": "#ffffffff",
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "inherited": [],
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "row",
+          "justify": "start",
+          "items": "center"
+        }
       }
     ],
     "bindings": {},
+    "hovered": false,
+    "pressed": false,
     "path": "Workspaces",
     "state": {},
     "derived": {}

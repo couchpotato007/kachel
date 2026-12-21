@@ -53,24 +53,15 @@ pub struct Spec {
 
 /// The types of the leading four arguments of a `*_raw` call: argv, stdin, environment and working directory.
 pub fn arg_types() -> [Ty; 4] {
-    [
-        Ty::Array(Box::new(Ty::Str)),
-        Ty::Str,
-        Ty::Array(Box::new(Ty::Tuple(vec![Ty::Str, Ty::Str]))),
-        Ty::Str,
-    ]
+    [Ty::Array(Box::new(Ty::Str)), Ty::Str, Ty::Array(Box::new(Ty::Tuple(vec![Ty::Str, Ty::Str]))), Ty::Str]
 }
 
 /// The spec of the leading four arguments of a `*_raw` call, read from their words (`arg_types`).
 pub fn spec(args: &[Owned]) -> Spec {
-    let [argv, stdin, env, cwd] = args else {
-        unreachable!("a `*_raw` call has four leading arguments")
-    };
+    let [argv, stdin, env, cwd] = args else { unreachable!("a `*_raw` call has four leading arguments") };
     // SAFETY: each word is the one of its argument type (`arg_types`), a live object while `args` lives.
     unsafe {
-        let strings = |p: u64| -> Vec<String> {
-            array_words(p).iter().map(|&s| str_get(s).to_string()).collect()
-        };
+        let strings = |p: u64| -> Vec<String> { array_words(p).iter().map(|&s| str_get(s).to_string()).collect() };
         let pairs = array_words(env.words()[0]);
         Spec {
             argv: strings(argv.words()[0]),
@@ -143,11 +134,7 @@ pub fn supervise(
         // From here on the pid may be reused, so `Running::terminate` must not signal it (ADR 0026).
         reaped.store(true, Ordering::SeqCst);
         let event = if is_lines {
-            Ok(Output {
-                stdout: String::new(),
-                stderr: String::new(),
-                status,
-            })
+            Ok(Output { stdout: String::new(), stderr: String::new(), status })
         } else {
             match (String::from_utf8(stdout), String::from_utf8(stderr)) {
                 (Ok(stdout), Ok(stderr)) => Ok(Output { stdout, stderr, status }),
@@ -221,13 +208,7 @@ struct CreditState {
 
 impl Credits {
     pub fn new(capacity: usize) -> Self {
-        Credits(Arc::new((
-            Mutex::new(CreditState {
-                available: capacity,
-                closed: false,
-            }),
-            Condvar::new(),
-        )))
+        Credits(Arc::new((Mutex::new(CreditState { available: capacity, closed: false }), Condvar::new())))
     }
 
     /// Takes a credit, waiting while none is left. A closed source never waits.
@@ -295,12 +276,20 @@ pub fn output_ty() -> Ty {
 
 /// The type `Result[Output, string]` of a finished process, with the global id of the prelude's `Result`.
 pub fn result_ty(program: &Program) -> Ty {
-    Ty::Enum { id: crate::json::prelude_id(program, "Result"), name: "Result".to_string(), args: vec![output_ty(), Ty::Str] }
+    Ty::Enum {
+        id: crate::json::prelude_id(program, "Result"),
+        name: "Result".to_string(),
+        args: vec![output_ty(), Ty::Str],
+    }
 }
 
 /// The type `Async[Result[Output, string]]` of a one-shot run, with the global id of the prelude's `Async`.
 pub fn async_ty(program: &Program) -> Ty {
-    Ty::Enum { id: crate::json::prelude_id(program, "Async"), name: "Async".to_string(), args: vec![result_ty(program)] }
+    Ty::Enum {
+        id: crate::json::prelude_id(program, "Async"),
+        name: "Async".to_string(),
+        args: vec![result_ty(program)],
+    }
 }
 
 /// The words of `Pending` of the `Async` type: the value of a `proc.run` source before its process ends.
@@ -357,12 +346,7 @@ mod tests {
     use super::*;
 
     fn sleep_spec(seconds: &str) -> Spec {
-        Spec {
-            argv: vec!["sleep".into(), seconds.into()],
-            stdin: String::new(),
-            env: Vec::new(),
-            cwd: None,
-        }
+        Spec { argv: vec!["sleep".into(), seconds.into()], stdin: String::new(), env: Vec::new(), cwd: None }
     }
 
     /// The lines a `lines` source would post for the bytes `input`.
@@ -381,10 +365,7 @@ mod tests {
     fn a_reaped_child_is_not_signalled() {
         let mut child = start(&sleep_spec("30"), false).expect("sleep starts");
         let reaped = Arc::new(AtomicBool::new(true));
-        let running = Running {
-            pid: child.id(),
-            reaped: Arc::clone(&reaped),
-        };
+        let running = Running { pid: child.id(), reaped: Arc::clone(&reaped) };
         running.terminate();
         std::thread::sleep(Duration::from_millis(100));
         assert!(child.try_wait().expect("the status is read").is_none(), "a reaped child is left alone");

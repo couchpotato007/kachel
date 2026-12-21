@@ -10,6 +10,7 @@ path = "src/main.rs"
 [dependencies]
 kachel-diag = { path = "../kachel-diag" }
 kachel-sema = { path = "../kachel-sema" }
+kachel-std = { path = "../kachel-std" }
 kachel-ir = { path = "../kachel-ir" }
 kachel-jit = { path = "../kachel-jit" }
 kachel-rt = { path = "../kachel-rt" }

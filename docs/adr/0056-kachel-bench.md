@@ -1,6 +1,6 @@
 # 0056: `kachel bench` and the C references (M3-22, #72)
 
-Date: 2026-12-20 · Status: proposed (decided by Claude, for review)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
 
 ## Context
 SPEC 11.3 defines `kachel bench PATH [--runs n] [--backend b]` with the JSON
