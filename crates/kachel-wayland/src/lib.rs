@@ -221,6 +221,10 @@ impl SurfaceBackend for WaylandBackend {
     fn take_events(&mut self) -> Vec<BackendEvent> {
         std::mem::take(&mut self.client.borrow_mut().app.events)
     }
+
+    fn paces_frames(&self) -> bool {
+        true
+    }
 }
 
 impl WaylandBackend {

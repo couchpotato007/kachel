@@ -56,6 +56,9 @@ pub enum BackendEvent {
     /// The pointer did `action` at (x, y), in logical pixels of the surface (SPEC 11.4). `x` and `y` are not used by
     /// `Leave`. The shell feeds it into the same session entry points as a `pointer` request.
     Pointer { surface: SurfaceId, action: PointerAction, x: f32, y: f32 },
+    /// A frame callback of the surface arrived: the compositor is ready for its next frame (ADR 0032). Only a backend that
+    /// `paces_frames` reports these.
+    Frame(SurfaceId),
 }
 
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
@@ -84,6 +87,11 @@ pub trait SurfaceBackend {
     /// What happened in the backend since the last call.
     fn take_events(&mut self) -> Vec<BackendEvent> {
         Vec::new()
+    }
+    /// Whether the backend paces the frames of an animation with its own callbacks (`BackendEvent::Frame`, ADR 0032). Such
+    /// a backend gets no timer for the next frame: a callback damages the animating surface instead.
+    fn paces_frames(&self) -> bool {
+        false
     }
 }
 
@@ -385,10 +393,21 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             match event {
                 BackendEvent::Outputs(outputs) => self.tree.runtime().set_outputs(outputs),
                 BackendEvent::Pointer { surface, action, x, y } => self.pointer_event(surface, action, x, y),
+                BackendEvent::Frame(surface) => self.frame_callback(surface),
             }
         }
         self.tree.settle();
         self.frame();
+    }
+
+    /// A frame callback of `surface` arrived (ADR 0032): its running transition is drawn again. A surface without a running
+    /// transition is not damaged, so a settled one draws nothing.
+    fn frame_callback(&mut self, surface: SurfaceId) {
+        if let Some(open) = self.open.iter().find(|open| open.id == surface) {
+            if open.motion.is_running() {
+                self.tree.damage(open.scope);
+            }
+        }
     }
 
     /// Opens and closes the surfaces that the program asked for, in order (SPEC 10.6).
@@ -550,7 +569,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.laid_out_at = Some((width, height, scale));
             open.pass = pass;
         }
-        if animating {
+        // A paced backend answers each frame with a callback (`frame_callback`): no timer is needed (ADR 0032).
+        if animating && !self.backend.paces_frames() {
             let due = Rc::clone(&self.frame_due);
             self.tree.runtime().request_frame(FRAME_MS, Rc::new(move || due.set(true)));
         }
@@ -609,6 +629,16 @@ end
     /// Runs the program of `files` on a headless shell, with the fake niri `fake`, until the fake clock's 1000 ms, then calls
     /// `check` with the shell.
     fn with_program(files: &[PathBuf], fake: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+        with_program_on(files, fake, Headless::default(), check);
+    }
+
+    /// `with_program` on the backend `backend`.
+    fn with_program_on<B: SurfaceBackend>(
+        files: &[PathBuf],
+        fake: &str,
+        backend: B,
+        check: impl FnOnce(&mut Shell<'_, '_, B>),
+    ) {
         let args: Vec<Arg> = files
             .iter()
             .map(|path| Arg { display: path.file_name().unwrap().to_string_lossy().into_owned(), path: path.clone() })
@@ -622,7 +652,7 @@ end
         let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
         let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
         let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
-        let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+        let mut shell = Shell::new(&mut runtime, &program, backend);
         assert_eq!(shell.measure.misses(), 0, "a new shell starts with an empty measurement cache");
         let panics = shell.run(main).expect("main runs");
         assert!(panics.is_empty(), "no panic: {panics:?}");
@@ -787,6 +817,80 @@ end
             assert_eq!(shell.open[0].frames, at_256, "no frame after the transition has settled");
             assert!(!shell.open[0].motion.is_running());
         });
+    }
+
+    /// A backend that paces its frames as the Wayland one does (ADR 0032): it asks for no timer, and its `Frame` events are
+    /// the ones the test queues.
+    struct Paced {
+        inner: Headless,
+        queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    }
+
+    impl SurfaceBackend for Paced {
+        fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+            self.inner.open(desc)
+        }
+
+        fn close(&mut self, id: SurfaceId) {
+            self.inner.close(id);
+        }
+
+        fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+            self.inner.ready(id)
+        }
+
+        fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+            self.inner.present(id, list, fonts)
+        }
+
+        fn paces_frames(&self) -> bool {
+            true
+        }
+
+        fn take_events(&mut self) -> Vec<BackendEvent> {
+            std::mem::take(&mut self.queued.borrow_mut())
+        }
+    }
+
+    /// On a paced backend a running transition is drawn only when a frame callback arrives, and a settled one draws nothing
+    /// on a callback (ADR 0032). The fake time passes without a callback in between, and nothing is drawn.
+    #[test]
+    fn a_transition_on_a_paced_backend_is_drawn_on_frame_callbacks_only() {
+        let dir = std::env::temp_dir().join(format!("kachel-paced-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, FADE_PROGRAM).expect("the program is written");
+        let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let backend = Paced { inner: Headless::default(), queued: Rc::clone(&queued) };
+        with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+            let b = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+            let id = shell.open[0].id;
+            shell.pointer_event(id, PointerAction::Move, x, y);
+            shell.frame();
+            assert!(shell.open[0].motion.is_running(), "the hover starts the transition");
+            let start = shell.open[0].frames;
+            // Three frames' time (48 ms of the 200 ms transition) without a callback.
+            for _ in 0..3 {
+                shell.tree.runtime().advance(16).expect("a fake clock");
+                shell.frame();
+            }
+            assert_eq!(shell.open[0].frames, start, "no frame without a callback");
+            let mut callbacks = 0;
+            while shell.open[0].motion.is_running() {
+                assert!(callbacks < 1_000, "the transition settles");
+                shell.tree.runtime().advance(16).expect("a fake clock");
+                queued.borrow_mut().push(BackendEvent::Frame(id));
+                shell.apply_backend_events();
+                callbacks += 1;
+            }
+            let settled = shell.open[0].frames;
+            assert!(settled >= start + 8, "a frame per callback while it runs: {start} -> {settled}");
+            queued.borrow_mut().push(BackendEvent::Frame(id));
+            shell.apply_backend_events();
+            assert_eq!(shell.open[0].frames, settled, "a callback after the transition settled draws nothing");
+        });
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn first_button(node: &Node) -> Option<Bounds> {
