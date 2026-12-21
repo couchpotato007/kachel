@@ -1,5 +1,5 @@
 //! The GPU path (ADR 0060): wgpu draws the rectangles and borders as instanced signed-distance quads into an offscreen
-//! texture, glyphon draws the text with the same `FontSystem` as the CPU path. Commands are drawn in paint order: the
+//! texture, glyphon draws the text with the `FontSystem` the caller laid it out with. Commands are drawn in paint order: the
 //! rectangles between two lines of text form one draw call, each run of text its own text renderer.
 
 use glyphon::cosmic_text::{Buffer, Metrics, Shaping, Wrap};
@@ -46,8 +46,8 @@ pub(crate) enum Step {
     Text(Vec<TextRun>),
 }
 
-/// The geometry of a list: the steps in paint order, in device pixels (the same rounding as the CPU path: a radius is
-/// clamped to half the smaller side first, a border's hole has the radius less the widest side).
+/// The geometry of a list: the steps in paint order, in device pixels (a radius is clamped to half the smaller side
+/// first, a border's hole has the radius less the widest side).
 pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
     let s = list.scale;
     let mut steps: Vec<Step> = Vec::new();
@@ -545,14 +545,14 @@ fn quad_bytes_of_vector(v: [f32; 4]) -> Vec<u8> {
     v.iter().flat_map(|f| f.to_ne_bytes()).collect()
 }
 
-/// The shift that makes glyphon place a shaped run where the CPU path does. cosmic-text draws the CPU glyphs at the
-/// truncated line position (`truncf`), glyphon adds the rounded one; they differ by one device pixel when the line
-/// position has a fraction of 0.5 or more (found by the golden cross-check, M4-10). The run is one line (no wrapping).
+/// The shift that places a shaped run at the line position cosmic-text uses. cosmic-text truncates the line position
+/// (`truncf`), glyphon rounds it; they differ by one device pixel when the line position has a fraction of 0.5 or more.
+/// The run is one line (no wrapping).
 fn baseline_shift(buffer: &Buffer) -> f32 {
     buffer.layout_runs().next().map_or(0.0, |line| line.line_y.round() - line.line_y.trunc())
 }
 
-/// Shapes one run of text with the bundled font, at its device size, as the CPU path does (no hinting, no wrapping).
+/// Shapes one run of text with the bundled font, at its device size (no hinting, no wrapping).
 fn shape(fs: &mut FontSystem, run: &TextRun) -> Buffer {
     let mut buffer = Buffer::new(fs, Metrics::new(run.size, run.line));
     {
