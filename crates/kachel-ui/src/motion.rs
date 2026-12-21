@@ -50,11 +50,16 @@ pub enum Field {
     Scale,
     /// The box shadow: its layers, on the shadow group (ADR 0070). A transition only: a driver cannot name it.
     Shadow,
+    /// The stops of a linear gradient (ADR 0070): colours, so they run on the colour group. The middle stop is
+    /// set only when the gradient has one.
+    GradientFrom,
+    GradientVia,
+    GradientTo,
 }
 
 impl Field {
     /// Every field, the colours first (the order of the animations of a node).
-    pub const ALL: [Field; 29] = [
+    pub const ALL: [Field; 32] = [
         Field::Background,
         Field::Color,
         Field::BorderColor,
@@ -84,6 +89,9 @@ impl Field {
         Field::TranslateY,
         Field::Scale,
         Field::Shadow,
+        Field::GradientFrom,
+        Field::GradientVia,
+        Field::GradientTo,
     ];
 
     /// The name of the field in the scene.
@@ -118,12 +126,23 @@ impl Field {
             Field::TranslateY => "translate_y",
             Field::Scale => "scale",
             Field::Shadow => "shadow",
+            Field::GradientFrom => "gradient_from",
+            Field::GradientVia => "gradient_via",
+            Field::GradientTo => "gradient_to",
         }
     }
 
     /// Whether the field is a colour (its values are RGBA, and transitions run on it).
     pub fn is_color(self) -> bool {
-        matches!(self, Field::Background | Field::Color | Field::BorderColor)
+        matches!(
+            self,
+            Field::Background
+                | Field::Color
+                | Field::BorderColor
+                | Field::GradientFrom
+                | Field::GradientVia
+                | Field::GradientTo
+        )
     }
 
     /// The value the field has in `c`. `None` for an optional length that is not set: such a field is never animated.
@@ -159,6 +178,9 @@ impl Field {
             Field::TranslateY => Value::Length(c.translate[1]),
             Field::Scale => Value::Length(c.scale),
             Field::Shadow => Value::Shadow(c.shadow),
+            Field::GradientFrom => return c.gradient.map(|g| Value::Color(g.from)),
+            Field::GradientVia => return c.gradient.and_then(|g| g.via).map(Value::Color),
+            Field::GradientTo => return c.gradient.map(|g| Value::Color(g.to)),
         })
     }
 
@@ -194,6 +216,21 @@ impl Field {
             (Field::TranslateY, Value::Length(x)) => c.translate[1] = x,
             (Field::Scale, Value::Length(x)) => c.scale = x,
             (Field::Shadow, Value::Shadow(x)) => c.shadow = x,
+            (Field::GradientFrom, Value::Color(x)) => {
+                if let Some(g) = c.gradient.as_mut() {
+                    g.from = x;
+                }
+            }
+            (Field::GradientVia, Value::Color(x)) => {
+                if let Some(g) = c.gradient.as_mut() {
+                    g.via = Some(x);
+                }
+            }
+            (Field::GradientTo, Value::Color(x)) => {
+                if let Some(g) = c.gradient.as_mut() {
+                    g.to = x;
+                }
+            }
             _ => unreachable!("`{}` is set with a value of its own kind", self.name()),
         }
     }
@@ -260,7 +297,12 @@ const GROUP_SHADOW: u32 = 4;
 /// transition.
 fn group_of(field: Field) -> u32 {
     match field {
-        Field::Background | Field::Color | Field::BorderColor => GROUP_COLORS,
+        Field::Background
+        | Field::Color
+        | Field::BorderColor
+        | Field::GradientFrom
+        | Field::GradientVia
+        | Field::GradientTo => GROUP_COLORS,
         Field::Opacity => GROUP_OPACITY,
         Field::TranslateX | Field::TranslateY | Field::Scale => GROUP_TRANSFORM,
         Field::Shadow => GROUP_SHADOW,
@@ -1327,6 +1369,7 @@ mod tests {
         c.min_height = Some(1.0);
         c.max_width = Some(1.0);
         c.max_height = Some(1.0);
+        c.gradient = Some(style::Gradient { direction: 2, from: [0; 4], via: Some([0; 4]), to: [0; 4] });
         for (i, field) in Field::ALL.into_iter().enumerate() {
             let layer = style::ShadowLayer { x: 1.0, y: 2.0, blur: 3.0, spread: 0.0, color: [1, 2, 3, 255] };
             let value = match field {
@@ -1337,7 +1380,7 @@ mod tests {
             field.set(&mut c, value);
             assert_eq!(field.get(&c), Some(value), "{}", field.name());
         }
-        assert_eq!(Field::ALL.len(), 29);
+        assert_eq!(Field::ALL.len(), 32);
         let names: std::collections::HashSet<&str> = Field::ALL.iter().map(|f| f.name()).collect();
         assert_eq!(names.len(), Field::ALL.len(), "the names are unique");
     }
