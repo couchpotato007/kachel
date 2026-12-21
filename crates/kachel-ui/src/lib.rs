@@ -19,6 +19,8 @@ pub use shell::{
 pub use tree::{StateError, Tree};
 
 mod inspect;
+// The animation drivers are read by the UI animation of M5 part B (#110); nothing calls them yet.
+#[allow(dead_code)]
 mod motion;
 mod reload;
 mod shell;

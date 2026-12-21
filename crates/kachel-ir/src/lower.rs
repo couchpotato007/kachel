@@ -1110,7 +1110,7 @@ impl<'a> Lowerer<'a> {
                     if let Some(src) = src {
                         // The animations of the prop are props of their own, named by the prop (ADR 0068).
                         let animations = match &src {
-                            Src::Ast(e) => self.animated_props(name, *e),
+                            Src::Ast(e) => self.animated_props(name, e),
                             Src::Lit(..) => Vec::new(),
                         };
                         let value = self.prop_binding(src, span);
