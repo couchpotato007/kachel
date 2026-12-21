@@ -269,7 +269,7 @@ impl Gpu {
                     TextArea {
                         buffer,
                         left: run.left,
-                        top: run.top,
+                        top: run.top - baseline_shift(buffer),
                         scale: 1.0,
                         bounds,
                         default_color: Color::rgba(r, g, b, a),
@@ -390,6 +390,13 @@ fn quad_bytes_of_vector(v: [f32; 4]) -> Vec<u8> {
     v.iter().flat_map(|f| f.to_ne_bytes()).collect()
 }
 
+/// The shift that makes glyphon place a shaped run where the CPU path does. cosmic-text draws the CPU glyphs at the
+/// truncated line position (`truncf`), glyphon adds the rounded one; they differ by one device pixel when the line
+/// position has a fraction of 0.5 or more (found by the golden cross-check, M4-10). The run is one line (no wrapping).
+fn baseline_shift(buffer: &Buffer) -> f32 {
+    buffer.layout_runs().next().map_or(0.0, |line| line.line_y.round() - line.line_y.trunc())
+}
+
 /// Shapes one run of text with the bundled font, at its device size, as the CPU path does (no hinting, no wrapping).
 fn shape(fs: &mut FontSystem, run: &TextRun) -> Buffer {
     let mut buffer = Buffer::new(fs, Metrics::new(run.size, run.line));
@@ -479,5 +486,35 @@ mod tests {
                 color: [1, 2, 3, 4],
             }])]
         );
+    }
+
+    /// The first row with a pixel that is not the background (`None` for an empty frame).
+    fn first_ink_row(frame: &Frame, background: [u8; 4]) -> Option<u32> {
+        (0..frame.height).find(|&y| {
+            let row = &frame.pixels[(y * frame.width * 4) as usize..((y + 1) * frame.width * 4) as usize];
+            row.chunks_exact(4).any(|px| px != background)
+        })
+    }
+
+    /// Text on the GPU sits on the rows where the CPU path puts it: glyphon rounds the line position, cosmic-text
+    /// truncates it (see `baseline_shift`). Needs lavapipe; without `KACHEL_LAVAPIPE_ICD` the test has nothing to compare.
+    #[test]
+    fn text_on_the_gpu_starts_on_the_row_of_the_cpu_text() {
+        let Ok(icd) = std::env::var("KACHEL_LAVAPIPE_ICD") else {
+            return;
+        };
+        std::env::set_var("VK_ICD_FILENAMES", icd);
+        let background = [15, 23, 42, 255];
+        let mut fs = crate::font_system();
+        for size in [9.0, 12.0, 14.0, 18.0, 24.0, 30.0] {
+            let mut painter = crate::paint::Painter::new(&mut fs, 160, 60, 1.0, background).expect("a surface");
+            painter.text("Kachel 12:34", 4.0, 4.0, size, 400, [255, 255, 255, 255]);
+            let list = painter.finish();
+            let cpu = crate::cpu::render(&list, &mut fs);
+            let gpu = Gpu::new().expect("lavapipe renders").render(&list, &mut fs);
+            let rows = (first_ink_row(&cpu, background), first_ink_row(&gpu, background));
+            assert!(rows.0.is_some(), "the CPU text at size {size} has ink");
+            assert_eq!(rows.0, rows.1, "the first ink row at size {size}");
+        }
     }
 }
