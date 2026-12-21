@@ -128,6 +128,14 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   LANGUAGE.md: themes are packages of constants, the margin list, E0029 (1047 lines). Release numbers (lavapipe,
   headless): sample bar compile JIT 30.5 ms, interpreter 16.8 ms (median of 5); reload of `bar.kl` JIT 28 ms,
   interpreter 18 ms; idle VmRSS JIT 13.9 MB, interpreter 14.9 MB. Known gaps are in the comment on #87.
+- Follow-ups after the user's first run on niri with a real GPU (Intel Iris Xe, 2026-12-21): outside the devshell
+  libwayland could not be loaded and was reported as E0016; now E0030 (ADR 0065), and `nix build .#kachel` gives a
+  binary whose run path finds libvulkan, libwayland and libxkbcommon. The bar idled at 61.8 MB VmRSS / 59.7 MB PSS,
+  because the Vulkan loader loads lavapipe (with libLLVM, 22 MB) and dzn beside the Intel driver; with only the Intel
+  driver 34.1 MB. Now a run on a display hides the software drivers unless a `VK_*` driver variable is set (ADR 0066,
+  hint on E0028). The startup memory release runs again after the first presented frame (ADR 0058 amendment; on
+  lavapipe the resident executable text drops 10.2 -> 6.4 MB). Found along the way: a bar whose frames the GPU cannot
+  draw stayed open without a frame or a message; the first such error now ends the run (ADR 0063 amendment).
 - **M4 is implemented**; PR #103 is ready for review. Open before the merge: the user's measurement on niri with a real
   GPU (`KACHEL_RENDERER` is gone, so the bar always renders on the GPU now; budget 40 MB VmRSS, 0.0 % CPU idle, at most
   0.6 % while moving the pointer), which closes #98 and #102.
