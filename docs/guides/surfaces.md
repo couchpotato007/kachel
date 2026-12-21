@@ -75,8 +75,9 @@ end
 - There is no text field, no Tab traversal and no IME. `kachel inspect key` sends a key headless (see the inspector guide).
 - Keys on Wayland need keyboard focus, which the compositor gives (#116, ADR 0032 amendment). A bar never has it, so its
   `on_key` gets no keys there. A panel has it by its `keyboard` mode: `Exclusive` at once while open, `OnDemand` after a
-  click into it, `Never` not at all. A popup has it with a grab (M5-12). The focused surface gets the keys as the
-  keyboard sends them: the layout of the user's keymap, no key repeat (M5).
+  click into it, `Never` not at all. A popup has no keyboard focus of its own: a key of its parent goes to the popup that
+  grabs (see Popups), so a menu that takes keys sits in a panel with `keyboard` `OnDemand` or `Exclusive`, not in a bar. The
+  focused surface gets the keys as the keyboard sends them: the layout of the user's keymap, no key repeat (M5).
 
 ## Popups
 
@@ -135,8 +136,20 @@ end
 - In the inspector each popup is a surface named `popup-N`, with `kind` `popup`, the name of its `parent`, its `position`
   in the parent's coordinates and `grab` (`true` only with `on_dismiss`). The `click`, `pointer` and `key` replies carry
   `dismissed` (the names, in call order) when a popup was dismissed. The inspector guide has the methods.
-- Until M5-12 a popup on Wayland is refused with W0014, and the run goes on without it. The headless backend shows popups
-  in full.
+- On Wayland (#119) a popup is an `xdg_popup` of the bar or panel it is in, placed by an `xdg_positioner`: below its
+  anchor, flipped above (or to the side) when it would leave the output, and slid along the edge. The gap is kept on both
+  sides of the flip. The position the compositor chose is the one the inspector reports; the headless backend computes the
+  same rules itself.
+- A grab needs an input serial. A popup with `on_dismiss` takes the grab with the serial of the last click or key press of
+  its surface, so the popup must be opened by an input that was there. A popup opened from a timer, before any press, has no
+  grab: it is shown, and no outside click dismisses it.
+- An outside click on another client's surface dismisses a grabbing popup, as the compositor reports it: its `on_dismiss`
+  runs as a press outside does. A press on the bar outside the popup dismisses it too, and that press is consumed.
+- The keys of a grabbing popup: sway gives no keyboard focus to a popup of a layer surface, so the backend's keys of a
+  surface go to its most recently opened grabbing popup (its `on_key` first, then Escape dismisses it). The inspector's
+  `key` names its surface and is not routed.
+- A popup on a compositor without `xdg_wm_base` is refused with W0014, and the run goes on without it. The headless backend
+  shows popups in full.
 
 ## Panels
 
