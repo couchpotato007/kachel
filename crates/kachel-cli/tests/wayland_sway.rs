@@ -687,3 +687,174 @@ fn panel_on(backend: &str) {
     drop(sway);
     let _ = fs::remove_dir_all(&base);
 }
+
+/// A bar with one toggle button per keyboard mode (#116). Each button opens a panel with that `keyboard` mode, whose
+/// `on_key` records the last key (`seen_*`) and the text it produced (`typed_*`) in the state of the bar. The panel's button
+/// is the click target that gives an on-demand panel the focus.
+const KEYS_SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
+
+component Bar({output})
+  state open_exclusive = false
+  state open_on_demand = false
+  state open_never = false
+  state seen_exclusive = \"none\"
+  state typed_exclusive = \"\"
+  state seen_on_demand = \"none\"
+  state typed_on_demand = \"\"
+  state seen_never = \"none\"
+  state typed_never = \"\"
+  Row { style = [s.gap_px(6px)],
+    Button { text = \"exclusive\", on_click = fn() open_exclusive = not open_exclusive end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+    Button { text = \"on demand\", on_click = fn() open_on_demand = not open_on_demand end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+    Button { text = \"never\", on_click = fn() open_never = not open_never end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+    if open_exclusive then
+      Panel { position = TopRight, margin = 8px, keyboard = Exclusive,
+        on_key = fn(k)
+          seen_exclusive = k.name
+          typed_exclusive = k.text
+          true
+        end,
+        Button { text = seen_exclusive, on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+      },
+    end,
+    if open_on_demand then
+      Panel { position = TopRight, margin = 8px, keyboard = OnDemand,
+        on_key = fn(k)
+          seen_on_demand = k.name
+          typed_on_demand = k.text
+          true
+        end,
+        Button { text = seen_on_demand, on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+      },
+    end,
+    if open_never then
+      Panel { position = TopRight, margin = 8px, keyboard = Never,
+        on_key = fn(k)
+          seen_never = k.name
+          typed_never = k.text
+          true
+        end,
+        Button { text = seen_never, on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+#[test]
+fn keyboard_focus_follows_the_keyboard_mode_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        keys_on(backend);
+    }
+}
+
+/// The buttons of a scene, depth first.
+fn buttons<'j>(node: &'j Json, out: &mut Vec<&'j Json>) {
+    if node["type"] == "Button" {
+        out.push(node);
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        buttons(child, out);
+    }
+}
+
+/// The centre of the `index`-th button of `bar-HEADLESS-1`, in output coordinates (the bar is at the top).
+fn bar_button_centre(socket: &Path, index: usize) -> (u32, u32) {
+    let tree = surfaces(socket);
+    let mut found = Vec::new();
+    buttons(&tree["bar-HEADLESS-1"]["root"], &mut found);
+    let button = found[index];
+    let x = button["bounds"]["x"].as_f64().expect("x") + button["bounds"]["w"].as_f64().expect("w") / 2.0;
+    let y = button["bounds"]["y"].as_f64().expect("y") + button["bounds"]["h"].as_f64().expect("h") / 2.0;
+    (x as u32, y as u32)
+}
+
+/// A click at `at` on the output: a move, a pause for the enter, then press and release.
+fn click_at(pointer: &mut VirtualPointer, at: (u32, u32)) {
+    pointer.move_to(at.0, at.1, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.release();
+}
+
+/// The centre of the panel of `KEYS_SHELL` at the top right: 160 by 50 px, 8 px in from the right edge and 8 px below the
+/// bar (30 px), on the output of 800 px.
+const KEYS_PANEL_CENTRE: (u32, u32) = (800 - 8 - 80, 30 + 8 + 25);
+
+/// The state `key` of the bar of `KEYS_SHELL`, as text; None while the inspector cannot answer.
+fn bar_state(socket: &Path, key: &str) -> Option<String> {
+    try_inspect(socket, &["state.get", "path=Bar"])?["state"][key].as_str().map(str::to_string)
+}
+
+/// `wtype` with `args` on the display of `sway`, within ten seconds. `-s 500` makes wtype wait 500 ms (its virtual keyboard
+/// stays on the seat); without it the client got no keys in the test, as the keyboard was gone before the client saw it.
+fn type_keys(sway: &Sway, args: &[&str]) {
+    let status = Command::new("timeout")
+        .arg("10")
+        .arg("wtype")
+        .args(["-s", "500"])
+        .args(args)
+        .env("XDG_RUNTIME_DIR", &sway.dir)
+        .env("WAYLAND_DISPLAY", &sway.display)
+        .status()
+        .expect("wtype runs");
+    assert!(status.success(), "wtype {args:?} failed");
+}
+
+/// The keyboard focus per keyboard mode of a panel (#116, ADR 0071) on `backend`: an exclusive panel takes the keys
+/// without a click; an on-demand one takes them after a click into it; a never one takes none, even after a click.
+fn keys_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-k{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, KEYS_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+
+    // Exclusive: the panel takes the keys without a click; the layout gives `a` as name and text.
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the exclusive panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_some()));
+    type_keys(&sway, &["-k", "Down"]);
+    wait_for("the exclusive panel to get Down", || bar_state(&socket, "seen_exclusive").as_deref() == Some("Down"));
+    type_keys(&sway, &["a"]);
+    wait_for("the exclusive panel to get a", || bar_state(&socket, "seen_exclusive").as_deref() == Some("a"));
+    assert_eq!(bar_state(&socket, "typed_exclusive").as_deref(), Some("a"), "the text of a is a");
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the exclusive panel to unmap", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_none()));
+
+    // On demand: after a click into the panel, Down reaches it.
+    click_at(&mut pointer, bar_button_centre(&socket, 1));
+    wait_for("the on-demand panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-2").is_some()));
+    click_at(&mut pointer, KEYS_PANEL_CENTRE);
+    type_keys(&sway, &["-k", "Down"]);
+    wait_for("the on-demand panel to get Down after a click", || {
+        bar_state(&socket, "seen_on_demand").as_deref() == Some("Down")
+    });
+    click_at(&mut pointer, bar_button_centre(&socket, 1));
+    wait_for("the on-demand panel to unmap", || try_surfaces(&socket).is_some_and(|s| s.get("panel-2").is_none()));
+
+    // Never: a click into the panel gives it no keys; Down does not reach it.
+    click_at(&mut pointer, bar_button_centre(&socket, 2));
+    wait_for("the never panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-3").is_some()));
+    click_at(&mut pointer, KEYS_PANEL_CENTRE);
+    type_keys(&sway, &["-k", "Down"]);
+    sleep(Duration::from_millis(500));
+    assert_eq!(bar_state(&socket, "seen_never").as_deref(), Some("none"), "a never panel gets no keys");
+    click_at(&mut pointer, bar_button_centre(&socket, 2));
+    wait_for("the never panel to unmap", || try_surfaces(&socket).is_some_and(|s| s.get("panel-3").is_none()));
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
