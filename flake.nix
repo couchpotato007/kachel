@@ -1,5 +1,5 @@
 {
-  description = "Kachel development shell";
+  description = "Kachel development shell and the kachel package";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -17,12 +17,43 @@
           inherit system;
           overlays = [ rust-overlay.overlays.default ];
         }));
+      # The run-time libraries: wgpu dlopens libvulkan, and wayland-sys dlopens libwayland-client at run time. The devshell
+      # sets LD_LIBRARY_PATH to this list, and the `kachel` package puts it on the binary's run path (ADR 0065).
+      runtimeLibraries = pkgs: pkgs.lib.makeLibraryPath [ pkgs.vulkan-loader pkgs.wayland pkgs.libxkbcommon ];
+      # The pinned toolchain, for the devshell and the package.
+      toolchain = pkgs: pkgs.rust-bin.stable.latest.default;
+      # The `kachel` binary (`nix build .#kachel`). A run path lets it find the run-time libraries outside the devshell,
+      # without `LD_LIBRARY_PATH`, which would leak into the processes the shell spawns. The tests run in the devshell
+      # (they need lavapipe and sway), so `doCheck` is off.
+      kachel = pkgs:
+        let
+          rustPlatform = pkgs.makeRustPlatform {
+            cargo = toolchain pkgs;
+            rustc = toolchain pkgs;
+          };
+        in
+        rustPlatform.buildRustPackage {
+          pname = "kachel";
+          version = "0.1.0";
+          # Only what the build reads: the workspace manifests and the crates (the bundled fonts and shaders are in crates/).
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ];
+          };
+          cargoLock.lockFile = ./Cargo.lock;
+          cargoBuildFlags = [ "-p" "kachel-cli" ];
+          doCheck = false;
+          nativeBuildInputs = [ pkgs.patchelf ];
+          postFixup = ''
+            patchelf --add-rpath ${runtimeLibraries pkgs} $out/bin/kachel
+          '';
+        };
     in
     {
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = [
-            (pkgs.rust-bin.stable.latest.default.override {
+            ((toolchain pkgs).override {
               extensions = [ "rustfmt" "clippy" ];
             })
             # Headless Wayland compositor and screenshot tool for the integration test of the Wayland backend (ADR 0032).
@@ -35,7 +66,7 @@
             pkgs.vulkan-tools
           ];
           # wgpu dlopens libvulkan and libwayland at run time.
-          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.vulkan-loader pkgs.wayland pkgs.libxkbcommon ];
+          LD_LIBRARY_PATH = runtimeLibraries pkgs;
           # Mesa's lavapipe, pinned by flake.lock, for headless wgpu (ADR 0037). Do NOT set VK_ICD_FILENAMES
           # globally: the real GPU driver must stay the default; headless callers set it to this value.
           KACHEL_LAVAPIPE_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
@@ -45,6 +76,11 @@
             export CARGO_TARGET_DIR="$HOME/.cache/kachel-target"
           '';
         };
+      });
+
+      packages = forAllSystems (pkgs: {
+        default = kachel pkgs;
+        kachel = kachel pkgs;
       });
     };
 }
