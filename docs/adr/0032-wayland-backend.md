@@ -76,3 +76,8 @@ The backend handles `wl_pointer` enter, motion, leave and the left button and fe
 surface-session entry points as the inspector's `pointer` (SPEC 11.4): enter and motion move, press is down, release is
 up (which runs the handler of the pressed node when the pointer is still over it), leave clears hover and pressed. The
 cursor shape is the compositor's default. Other buttons and axis events are ignored.
+
+## Amendment (2026-12-21, M4-11, decided by Claude, for review)
+The backend presents the draw list, not a rendered frame, and with `KACHEL_RENDERER=gpu` it draws each bar onto a wgpu
+surface on the connection's `wl_display`. libwayland is needed for that path (`wayland-backend` with `client_system`). The
+decisions are in ADR 0063. The CPU path still uses the `wl_shm` buffer described above.
