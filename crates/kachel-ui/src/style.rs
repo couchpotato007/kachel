@@ -278,6 +278,53 @@ pub struct Computed {
     pub opacity: f32,
 }
 
+impl Computed {
+    /// Whether `self` and `other` lay out the same (ADR 0064): every layout field is equal. The paint fields (`background`,
+    /// `color`, `border_color`, `radius`, `opacity`) do not change the layout, so two values that differ only in them give
+    /// the same boxes. The destructuring names every field, so a new field does not compile until it is classified here.
+    pub fn layout_eq(&self, other: &Computed) -> bool {
+        let Computed {
+            padding,
+            margin,
+            gap,
+            justify,
+            items,
+            grow,
+            shrink,
+            width,
+            height,
+            min_width,
+            min_height,
+            max_width,
+            max_height,
+            border,
+            text_size,
+            font_weight,
+            background: _,
+            color: _,
+            border_color: _,
+            radius: _,
+            opacity: _,
+        } = self;
+        *padding == other.padding
+            && *margin == other.margin
+            && *gap == other.gap
+            && *justify == other.justify
+            && *items == other.items
+            && *grow == other.grow
+            && *shrink == other.shrink
+            && *width == other.width
+            && *height == other.height
+            && *min_width == other.min_width
+            && *min_height == other.min_height
+            && *max_width == other.max_width
+            && *max_height == other.max_height
+            && *border == other.border
+            && *text_size == other.text_size
+            && *font_weight == other.font_weight
+    }
+}
+
 /// One entry of the list as the scene shows it: the utility as written, and whether a later entry overrides all it writes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -1081,5 +1128,47 @@ mod tests {
         let bottom = fold(NONE, &[], middle.inherit, State::default());
         assert_eq!(bottom.computed.font_weight, 700);
         assert_eq!(bottom.inherited, vec!["font_weight"]);
+    }
+
+    /// Every computed field, with a change of it from `NONE` (the field alone differs), and whether it is a layout field
+    /// (ADR 0064). The table lists the 21 fields of `Computed`; `layout_eq` names each one, so a new field is classified there.
+    #[test]
+    fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
+        type Change = fn(&mut Computed);
+        let table: [(&str, Change, bool); 21] = [
+            ("padding", |c| c.padding[2] = 3.0, true),
+            ("margin", |c| c.margin[1] = 3.0, true),
+            ("gap", |c| c.gap = 3.0, true),
+            ("background", |c| c.background = [1, 2, 3, 4], false),
+            ("color", |c| c.color = [1, 2, 3, 4], false),
+            ("justify", |c| c.justify = Justify::End, true),
+            ("items", |c| c.items = Align::End, true),
+            ("grow", |c| c.grow = 2.0, true),
+            ("shrink", |c| c.shrink = 0.0, true),
+            ("width", |c| c.width = Some(30.0), true),
+            ("height", |c| c.height = Some(30.0), true),
+            ("min_width", |c| c.min_width = Some(30.0), true),
+            ("min_height", |c| c.min_height = Some(30.0), true),
+            ("max_width", |c| c.max_width = Some(30.0), true),
+            ("max_height", |c| c.max_height = Some(30.0), true),
+            ("border", |c| c.border[0] = 1.0, true),
+            ("border_color", |c| c.border_color = Some([1, 2, 3, 4]), false),
+            ("radius", |c| c.radius = 4.0, false),
+            ("text_size", |c| c.text_size = 20.0, true),
+            ("font_weight", |c| c.font_weight = 700, true),
+            ("opacity", |c| c.opacity = 0.5, false),
+        ];
+        for (name, change, is_layout) in table {
+            let mut changed = NONE;
+            change(&mut changed);
+            assert_ne!(changed, NONE, "`{name}` changes the value");
+            assert_eq!(
+                !NONE.layout_eq(&changed),
+                is_layout,
+                "`{name}`: layout_eq must be {} for a change of it alone",
+                !is_layout
+            );
+            assert!(NONE.layout_eq(&NONE), "`{name}`: a value lays out like itself");
+        }
     }
 }

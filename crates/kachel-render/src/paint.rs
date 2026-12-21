@@ -2,6 +2,8 @@
 //! into a `DrawList`; a backend draws the list (`cpu::render`) into premultiplied RGBA8 pixels. Text is drawn in the
 //! bundled font. Positions and sizes are logical pixels; the list's scale multiplies them when a backend draws.
 
+use std::collections::HashMap;
+
 use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap};
 use tiny_skia::IntSize;
 
@@ -44,6 +46,47 @@ pub fn text_size(fs: &mut FontSystem, text: &str, size: f32, weight: i64) -> (f3
     buffer.shape_until_scroll(false);
     let width = buffer.layout_runs().map(|run| run.line_w).fold(0.0_f32, f32::max);
     (width, line_height(size))
+}
+
+/// The most entries a `Measure` keeps; when it is full, the cache is cleared (ADR 0064).
+pub const MEASURE_LIMIT: usize = 4096;
+
+/// The text measurement cache of a surface session (ADR 0064): the size of one line of text, by text, font size (its bits)
+/// and weight. A layout asks for the sizes of its texts through it, so a frame that lays out the same texts again measures
+/// nothing. It is owned by one shell generation: a hot reload starts an empty one.
+#[derive(Debug, Default)]
+pub struct Measure {
+    sizes: HashMap<(String, u32, i64), (f32, f32)>,
+    hits: u64,
+    misses: u64,
+}
+
+impl Measure {
+    /// `text_size` of the text, from the cache when it has the same text, size and weight, else measured and kept.
+    pub fn text_size(&mut self, fs: &mut FontSystem, text: &str, size: f32, weight: i64) -> (f32, f32) {
+        let key = (text.to_owned(), size.to_bits(), weight);
+        if let Some(&measured) = self.sizes.get(&key) {
+            self.hits += 1;
+            return measured;
+        }
+        self.misses += 1;
+        let measured = text_size(fs, text, size, weight);
+        if self.sizes.len() >= MEASURE_LIMIT {
+            self.sizes.clear();
+        }
+        self.sizes.insert(key, measured);
+        measured
+    }
+
+    /// The number of measurements answered from the cache.
+    pub fn hits(&self) -> u64 {
+        self.hits
+    }
+
+    /// The number of measurements that ran the shaper.
+    pub fn misses(&self) -> u64 {
+        self.misses
+    }
 }
 
 /// One recorded drawing command, in logical pixels.
@@ -220,5 +263,45 @@ pub mod cpu {
         path.line_to(l, t + r);
         path.quad_to(l, t, l + r, t);
         path.close();
+    }
+}
+
+#[cfg(test)]
+mod measure_tests {
+    use super::*;
+    use crate::font_system;
+
+    #[test]
+    fn a_second_measurement_of_the_same_text_size_and_weight_is_a_hit() {
+        let mut fs = font_system();
+        let mut measure = Measure::default();
+        let first = measure.text_size(&mut fs, "presses 0", 14.0, 400);
+        assert_eq!((measure.hits(), measure.misses()), (0, 1));
+        let second = measure.text_size(&mut fs, "presses 0", 14.0, 400);
+        assert_eq!((measure.hits(), measure.misses()), (1, 1));
+        assert_eq!(first, second);
+        assert_eq!(first, text_size(&mut fs, "presses 0", 14.0, 400), "the cache answers what the shaper measures");
+    }
+
+    #[test]
+    fn a_different_weight_or_size_or_text_is_a_miss() {
+        let mut fs = font_system();
+        let mut measure = Measure::default();
+        measure.text_size(&mut fs, "bar", 14.0, 400);
+        measure.text_size(&mut fs, "bar", 14.0, 700);
+        measure.text_size(&mut fs, "bar", 15.0, 400);
+        measure.text_size(&mut fs, "baz", 14.0, 400);
+        assert_eq!((measure.hits(), measure.misses()), (0, 4));
+    }
+
+    #[test]
+    fn a_full_cache_is_cleared_and_stays_bounded() {
+        let mut fs = font_system();
+        let mut measure = Measure::default();
+        for i in 0..=MEASURE_LIMIT {
+            measure.text_size(&mut fs, "x", 1.0 + i as f32, 400);
+        }
+        assert!(measure.sizes.len() < MEASURE_LIMIT, "the cache holds at most the limit: {}", measure.sizes.len());
+        assert_eq!(measure.misses(), MEASURE_LIMIT as u64 + 1);
     }
 }

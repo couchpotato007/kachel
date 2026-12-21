@@ -5,7 +5,7 @@ pub mod gpu;
 pub mod paint;
 
 pub use gpu::Gpu;
-pub use paint::{cpu, line_height, text_size, Command, DrawList, Painter};
+pub use paint::{cpu, line_height, text_size, Command, DrawList, Measure, Painter};
 
 pub use cosmic_text::FontSystem;
 
