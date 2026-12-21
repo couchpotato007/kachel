@@ -2565,7 +2565,9 @@ E0028: no usable GPU adapter
 kachel draws every frame on the GPU through wgpu (ADR 0037, ADR 0060). When the process cannot create a GPU adapter
 or device, the commands that render (`kachel render`, `kachel run --headless --snapshot`, and the inspector's
 `screenshot`) stop with exit code 1 and this error; the message names the reason that wgpu gives. Headless, the GPU is
-lavapipe, the software Vulkan driver of the devshell (ADR 0037), so `VK_ICD_FILENAMES` must name its ICD file.
+lavapipe, the software Vulkan driver of the devshell (ADR 0037), so `VK_ICD_FILENAMES` must name its ICD file. A run on a
+display hides the software drivers (lavapipe and dzn) from the loader when no `VK_*` driver variable is set (ADR 0066), and
+the message then says so; setting `VK_LOADER_DRIVERS_SELECT='*'` stops kachel from hiding them.
 
 Wrong: this machine has no Vulkan driver, so the GPU finds no adapter (here the driver file is missing).
 

@@ -68,7 +68,8 @@
           # wgpu dlopens libvulkan and libwayland at run time.
           LD_LIBRARY_PATH = runtimeLibraries pkgs;
           # Mesa's lavapipe, pinned by flake.lock, for headless wgpu (ADR 0037). Do NOT set VK_ICD_FILENAMES
-          # globally: the real GPU driver must stay the default; headless callers set it to this value.
+          # globally: the real GPU driver must stay the default; headless callers set it to this value. kachel itself never
+          # sets VK_ICD_FILENAMES; for a run on a display it sets VK_LOADER_DRIVERS_DISABLE to hide lavapipe and dzn (ADR 0066).
           KACHEL_LAVAPIPE_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
           # Build output goes to disk, not the RAM-backed /tmp; 2 cores, so 2 jobs.
           CARGO_BUILD_JOBS = "2";
