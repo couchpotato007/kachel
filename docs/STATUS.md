@@ -110,7 +110,12 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   both backends; idle shells draw no frame (`an_idle_shell_draws_no_frame_as_ten_seconds_pass`). Idle on headless sway
   (release, `scripts/idle-memory.sh BIN 2 wayland`): cpu 17.7 MB, gpu on lavapipe 72-75 MB, 0.0-0.1 % CPU. Open: the
   user's measurement on niri with a real GPU (budget 40 MB).
-- Next: #102 (work order `wo-102.md`), then #99, #100.
+- #102 (M4-11b) implemented, ADR 0064 (proposed): `Computed::layout_eq` (exhaustive; paint fields are background,
+  color, border_color, radius, opacity) lets a frame with the same tree shape and layout values copy the previous bounds
+  instead of running taffy; `--json tree` shows `layout: full|reused` per surface (golden `inspect/paint_only_frames`);
+  text measurements are cached per Shell (`kachel_render::Measure`, 4096 entries). Hover frame of the sample bar
+  (release, median of 50): 29.3 µs reused, 37.7 µs full. Open: the user's CPU check on niri (at most 0.6 % moving).
+- Next: #99, then #100.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
