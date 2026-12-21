@@ -844,6 +844,8 @@ mod tests {
             deps: Vec::new(),
             children: Vec::new(),
             bounds: Bounds::default(),
+            painted: Bounds::default(),
+            paint_scale: 1.0,
             hovered: false,
             pressed: false,
             folded: Some(folded),

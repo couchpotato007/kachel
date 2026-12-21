@@ -250,7 +250,7 @@ fn handler(node: &Node) -> Option<Owned> {
 /// The topmost node at (x, y) that has a handler, as its index path. Paint order is the tree's pre-order, so the last match
 /// is the topmost one (ADR 0031).
 fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Owned)>) {
-    let b = node.bounds;
+    let b = node.painted;
     if let Some(value) = handler(node) {
         if x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h {
             *found = Some((path.to_string(), value));
@@ -277,7 +277,7 @@ fn contains(b: Bounds, x: f32, y: f32) -> bool {
 
 /// The topmost node at (x, y), of any kind, as its index path: the last one in paint order (pre-order), as `hit` walks.
 fn topmost(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<String>) {
-    if contains(node.bounds, x, y) {
+    if contains(node.painted, x, y) {
         *found = Some(path.to_string());
     }
     for (i, child) in node.children.iter().enumerate() {
@@ -346,7 +346,7 @@ fn restyles(node: &Node, path: &str, before: &Pointer, after: &Pointer) -> bool 
 fn pointer_position(params: &Json, root: &Node, action: PointerAction) -> Result<Option<(f32, f32)>, RpcError> {
     if let Some(path) = params.get("node") {
         let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
-        let b = node_at(root, path)?.bounds;
+        let b = node_at(root, path)?.painted;
         return Ok(Some((b.x + b.w / 2.0, b.y + b.h / 2.0)));
     }
     if params.get("x").is_some() || params.get("y").is_some() || action == PointerAction::Move {
@@ -501,7 +501,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             None => frame.clone(),
             Some(path) => {
                 let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
-                let b = node_at(root, path)?.bounds;
+                let b = node_at(root, path)?.painted;
                 let pixel = |v: f32| (v * scale).round().max(0.0) as u32;
                 crop(frame, pixel(b.x), pixel(b.y), pixel(b.w), pixel(b.h))
                     .ok_or_else(|| invalid(format!("the node `{path}` has no area on the surface")))?
@@ -549,7 +549,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     PointerAction::Up => {
                         if let Some(path) = pointer.pressed.take() {
                             if let (Ok(node), Some((x, y))) = (node_at(&root, &path), pointer.at) {
-                                if contains(node.bounds, x, y) {
+                                if contains(node.painted, x, y) {
                                     if let Some(value) = handler(node) {
                                         handler_to_run = Some(value);
                                         clicked = Some(path);
