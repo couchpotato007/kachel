@@ -16,3 +16,11 @@ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-spring.png
 inspect --socket {socket} fake.log service=niri
 inspect --socket {socket} time.advance ms=60000
 inspect --socket {socket} tree surface=bar-DP-1
+# The clock shows the date beside it on a click: the date glides in (100 ms in), settles, and glides out on the next click.
+inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0
+advance 100ms
+inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-date-in.png
+settle
+inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/1
+advance 100ms
+inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-date-out.png
