@@ -61,6 +61,11 @@ end
 /// Runs the program with the fake niri `fake` on a headless shell, and returns each open surface's output, frames and width
 /// and height in pixels.
 fn run_headless(name: &str, fake: &str) -> Vec<(String, u64, u32, u32)> {
+    run_headless_until(name, fake, 1_000)
+}
+
+/// `run_headless` with the fake clock running until `until` milliseconds.
+fn run_headless_until(name: &str, fake: &str, until: i64) -> Vec<(String, u64, u32, u32)> {
     let dir = std::env::temp_dir().join(format!("kachel-shell-surfaces-{}-{name}", std::process::id()));
     fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join("main.kl");
@@ -70,7 +75,7 @@ fn run_headless(name: &str, fake: &str) -> Vec<(String, u64, u32, u32)> {
     let program = lower(&analysis);
     let main = program.main.expect("a main");
     let niri = parse_fake_niri(fake).expect("the fake file parses");
-    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let clock = Clock::Fake(Fake { start: 0, until, zone: None });
     let mut out: Vec<u8> = Vec::new();
     let result = {
         let mut runtime = Runtime::with_niri(
@@ -112,6 +117,15 @@ fn two_fake_outputs_open_two_bars_of_their_output_width_and_the_bar_height() {
 #[test]
 fn with_no_source_changes_each_surface_is_rendered_once() {
     let surfaces = run_headless("counter", &still());
+    assert_eq!(frames_of(&surfaces, "DP-1"), 1, "{surfaces:?}");
+    assert_eq!(frames_of(&surfaces, "HDMI-A-1"), 1, "{surfaces:?}");
+}
+
+/// The idle shell draws nothing as time passes (ADR 0037 amendment, ADR 0063): ten seconds of fake time with no change keep
+/// the frame count of each bar at its value after the first frame.
+#[test]
+fn an_idle_shell_draws_no_frame_as_ten_seconds_pass() {
+    let surfaces = run_headless_until("idle_ten_seconds", &still(), 10_000);
     assert_eq!(frames_of(&surfaces, "DP-1"), 1, "{surfaces:?}");
     assert_eq!(frames_of(&surfaces, "HDMI-A-1"), 1, "{surfaces:?}");
 }
