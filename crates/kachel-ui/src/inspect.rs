@@ -259,7 +259,8 @@ fn hover_handler(node: &Node) -> Option<Owned> {
 /// The topmost node at (x, y) that has a handler, as its index path. Paint order is the tree's pre-order, so the last match
 /// is the topmost one (ADR 0031).
 fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Owned)>) {
-    if node.exiting {
+    // A popup is out of its parent's flow and gets no input there (#118).
+    if node.exiting || matches!(node.kind, Kind::Popup { .. }) {
         return;
     }
     let b = node.painted;
@@ -289,7 +290,7 @@ fn contains(b: Bounds, x: f32, y: f32) -> bool {
 
 /// The topmost node at (x, y), of any kind, as its index path: the last one in paint order (pre-order), as `hit` walks.
 fn topmost(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<String>) {
-    if node.exiting {
+    if node.exiting || matches!(node.kind, Kind::Popup { .. }) {
         return;
     }
     if contains(node.painted, x, y) {
@@ -388,7 +389,7 @@ fn root_element(root: &Node) -> String {
 
 /// The index path of the node with the identity `ident`, if it is in the tree and not leaving (#115).
 fn path_of_ident(node: &Node, path: &str, ident: &str) -> Option<String> {
-    if node.exiting {
+    if node.exiting || matches!(node.kind, Kind::Popup { .. }) {
         return None;
     }
     if &*node.ident == ident {

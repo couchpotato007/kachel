@@ -459,10 +459,15 @@ fn add(
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
-        Kind::Box | Kind::Popup { .. } => {
+        Kind::Box => {
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
+        // A popup takes no room in its parent (#118): its node is out of the flow and it has no taffy children. Its
+        // content is laid out on its own surface (Step 3).
+        Kind::Popup { .. } => tree
+            .new_leaf(Style { display: Display::None, ..Default::default() })
+            .expect("taffy leaf"),
     }
 }
 
@@ -544,6 +549,8 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32)) 
             place(&mut node.children[0], tree, id, parent);
             node.bounds = node.children[0].bounds;
         }
+        // A popup is out of the flow (#118): no bounds in its parent, and its children are not placed here.
+        Kind::Popup { .. } => node.bounds = Bounds::default(),
         _ => {
             node.bounds = Bounds { x, y, w: layout.size.width, h: layout.size.height };
             let child_ids = tree.children(id).expect("taffy children");
@@ -564,6 +571,10 @@ pub fn paint(node: &Node, painter: &mut Painter) {
 
 /// `paint` with the product of the opacities of the ancestors (`opacity`), the node's own included once it is applied.
 fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
+    // A popup is painted on its own surface, not in its parent (#118).
+    if matches!(node.kind, Kind::Popup { .. }) {
+        return;
+    }
     let c = computed(node);
     let opacity = opacity * c.opacity;
     let b = node.painted;
@@ -573,7 +584,7 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
             paint_box(node, painter, &c, opacity);
             painter.text(text, b.x, b.y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
         }
-        Kind::Box | Kind::Row | Kind::Column | Kind::Popup { .. } => paint_box(node, painter, &c, opacity),
+        Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity),
         Kind::Button { text, .. } => {
             paint_box(node, painter, &c, opacity);
             centred_text(painter, b, text, c.text_size * s, c.font_weight, scaled(c.color, opacity));
@@ -582,7 +593,8 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
             painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
             centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE * s, 400, scaled(WHITE, opacity));
         }
-        Kind::Component { .. } => {}
+        // A popup returned above: it is painted on its own surface.
+        Kind::Component { .. } | Kind::Popup { .. } => {}
     }
     for child in &node.children {
         paint_at(child, painter, opacity);
@@ -1048,6 +1060,31 @@ mod tests {
     /// A node scales about the centre of its layout box, then translates; its children paint under its transform (#111).
     /// A box of 100 x 40 scaled 50% has its centre at (50, 20) and is 50 x 20 there, and a translate of 8px moves it to x 33.
     /// A child at (10, 10, 20, 10) paints at (38, 15), 10 x 5. An untransformed node paints its layout box exactly.
+    /// A popup takes no room in its parent (#118): a row with a text and a popup lays out as the row with the text alone.
+    #[test]
+    fn a_popup_takes_no_room_in_its_parent() {
+        fn text(label: &str) -> Node {
+            let mut node = boxed(Bounds::default(), style::NONE);
+            node.kind = Kind::Text { text: label.to_string() };
+            node
+        }
+        fn laid_out(children: Vec<Node>) -> Node {
+            let mut row = boxed(Bounds::default(), style::NONE);
+            row.kind = Kind::Row;
+            row.children = children;
+            layout(&mut row, 200.0, 100.0, &mut font_system(), &mut Measure::default(), None, None);
+            row
+        }
+        let mut popup = boxed(Bounds::default(), style::NONE);
+        popup.kind = Kind::Popup { placement: Placement::Below, align: Align::Center, offset: 0.0 };
+        popup.children.push(text("menu"));
+        let without = laid_out(vec![text("label")]);
+        let with = laid_out(vec![text("label"), popup]);
+        assert_eq!(with.bounds, without.bounds, "the row is as big as without the popup");
+        assert_eq!(with.children[0].bounds, without.children[0].bounds, "the text is where it is without the popup");
+        assert_eq!(with.children[1].bounds, Bounds::default(), "the popup has no bounds in its parent");
+    }
+
     #[test]
     fn painted_box_scales_about_the_centre_then_translates() {
         let mut c = style::NONE;
