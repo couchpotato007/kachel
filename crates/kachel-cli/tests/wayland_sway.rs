@@ -365,16 +365,9 @@ fn lavapipe_icd() -> String {
     std::env::var("KACHEL_LAVAPIPE_ICD").expect("the devshell sets KACHEL_LAVAPIPE_ICD for the sway scenario")
 }
 
-/// The scenario of the test on `backend` (ADR 0049): its own sway, and its own shell on that sway's display. The bars are
-/// drawn on the GPU presenting on the Wayland surface (ADR 0063), on lavapipe (`KACHEL_LAVAPIPE_ICD`, the devshell).
-fn bars_on_each_output(backend: &str) {
-    let base = std::env::temp_dir().join(format!("kachel-sway-{}-{backend}", std::process::id()));
-    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wayland-sway");
-    fs::create_dir_all(&out).expect("the output directory is created");
-    let sway = Sway::start(&base.join("run"));
-    let shell = base.join("main.kl");
-    fs::write(&shell, SHELL).expect("the shell is written");
-
+/// Runs `shell` with `kachel run` on the display of `sway`, its inspector socket in `base`, and waits until its first bar
+/// (HEADLESS-1) is drawn. The process is killed when the returned guard is dropped; the socket is returned with it.
+fn run_shell(sway: &Sway, base: &Path, backend: &str, shell: &Path) -> (PathBuf, Process) {
     // The shell runs on the display; the inspector socket opens with its first bar.
     let socket = base.join("inspect.sock");
     let mut command = Command::new(KACHEL);
@@ -383,7 +376,7 @@ fn bars_on_each_output(backend: &str) {
         .arg(flag(backend))
         .arg("--inspect-socket")
         .arg(&socket)
-        .arg(&shell)
+        .arg(shell)
         .env("XDG_RUNTIME_DIR", &sway.dir)
         .env("WAYLAND_DISPLAY", &sway.display)
         .env_remove("NIRI_SOCKET")
@@ -398,6 +391,89 @@ fn bars_on_each_output(backend: &str) {
     wait_for("the bar of HEADLESS-1 to be drawn", || {
         try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
     });
+    (socket, kachel)
+}
+
+/// A bar whose button fades to its hover colour in 300 ms (`transition_colors`, ADR 0067).
+const FADE_SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
+
+component Bar({output})
+  Row { style = [s.gap_px(6px)],
+    Text { text = \"{output}\", style = [s.text_px(16px)] },
+    Button {
+      text = \"+\",
+      style = [s.p(1), s.rounded_sm, s.transition_colors, s.duration_300, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)])],
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+#[test]
+fn a_hover_transition_draws_frames_until_it_settles_on_sway() {
+    for tool in ["sway", "grim", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        hover_transition_on(backend);
+    }
+}
+
+/// A hover that starts a 300 ms fade draws frames while it runs, one per frame callback of the surface (ADR 0032), and none
+/// once it has settled: the frame count rises by more than 3 within 2 s, and does not move over the second after that.
+fn hover_transition_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-fade-{}-{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, FADE_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+
+    let tree = surfaces(&socket);
+    let button = find_node(&tree["bar-HEADLESS-1"]["root"], "Button").expect("the bar has a button");
+    let (x, y) = (
+        button["bounds"]["x"].as_f64().expect("x") + button["bounds"]["w"].as_f64().expect("w") / 2.0,
+        button["bounds"]["y"].as_f64().expect("y") + button["bounds"]["h"].as_f64().expect("h") / 2.0,
+    );
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    pointer.move_to(x as u32, y as u32, OUTPUT_SIZE);
+    wait_for("the button to be hovered", || button_state(&socket) == Some((true, false)));
+    let before = bar_frames(&surfaces(&socket), "bar-HEADLESS-1").expect("the bar has a frame count");
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while bar_frames(&surfaces(&socket), "bar-HEADLESS-1").expect("the frame count") <= before + 3 {
+        assert!(Instant::now() < deadline, "the fade draws more than 3 frames within 2 s of the hover (from {before})");
+        sleep(Duration::from_millis(50));
+    }
+    // Settled: one second for the 300 ms fade to end, then one more second with no frame.
+    sleep(Duration::from_secs(1));
+    let settled = bar_frames(&surfaces(&socket), "bar-HEADLESS-1");
+    sleep(Duration::from_secs(1));
+    let after = bar_frames(&surfaces(&socket), "bar-HEADLESS-1");
+    eprintln!("{backend}: the fade drew frames {before} -> {settled:?}, then {after:?} one second later");
+    assert_eq!(after, settled, "no frame once the fade has settled");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// The scenario of the test on `backend` (ADR 0049): its own sway, and its own shell on that sway's display. The bars are
+/// drawn on the GPU presenting on the Wayland surface (ADR 0063), on lavapipe (`KACHEL_LAVAPIPE_ICD`, the devshell).
+fn bars_on_each_output(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-{backend}", std::process::id()));
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wayland-sway");
+    fs::create_dir_all(&out).expect("the output directory is created");
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
 
     // The bar is at the top of the output, and the desktop shows below it (grim, ADR 0032).
     let shot = base.join("shot.ppm");

@@ -81,3 +81,14 @@ cursor shape is the compositor's default. Other buttons and axis events are igno
 The backend presents the draw list, not a rendered frame, and with `KACHEL_RENDERER=gpu` it draws each bar onto a wgpu
 surface on the connection's `wl_display`. libwayland is needed for that path (`wayland-backend` with `client_system`). The
 decisions are in ADR 0063. The CPU path still uses the `wl_shm` buffer described above.
+
+## Amendment (2026-12-21, M5-02, decided by Claude, for review)
+Status: proposed (decided by Claude, for review).
+On Wayland the frame clock of an animation is the frame callback of its surface, not a timer. `BackendEvent::Frame(id)`
+reports a callback of a surface, and `SurfaceBackend::paces_frames` is true there, so the shell asks for no timer for the
+next frame (`request_frame`, ADR 0067). A callback draws the surface again only while its transition runs. The callback
+is requested before every present, so one callback arrives after the last frame of an animation; then the shell damages
+nothing and no further frame or callback follows. Each surface follows its own callbacks, so outputs with different
+refresh rates each draw at their own rate, all sampled on the one `Runtime::frame_time_ms`: the milliseconds of a
+monotonic clock from the runtime's start, which a wall-clock jump does not move. Without pacing (headless) the 16 ms timer
+of ADR 0067 and the fake clock are unchanged.

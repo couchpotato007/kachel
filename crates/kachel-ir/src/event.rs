@@ -14,7 +14,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use calloop::channel::{self, Sender};
 use calloop::timer::{TimeoutAction, Timer};
@@ -153,6 +153,8 @@ pub(crate) struct Sched {
     fake: Option<Fake>,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
     now: i64,
+    /// When the scheduler was made: the origin of `frame_time_ms` on a real clock (ADR 0032).
+    started: Instant,
     pub(crate) handle: LoopHandle<'static, ()>,
     /// The events that are due, in order: the id of a timer (None for a process event), and the action. Filled by the
     /// calloop callbacks (real time), by the fake clock, and by the channel of the processes.
@@ -245,6 +247,7 @@ impl Sched {
             surfaces: Surfaces::default(),
             panics: Vec::new(),
             scripted_due: BTreeMap::new(),
+            started: Instant::now(),
         }
     }
 
@@ -296,6 +299,15 @@ impl Sched {
             None => SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
+        }
+    }
+
+    /// The frame time in ms (ADR 0032): the virtual time of a fake clock, else the milliseconds of a monotonic clock since
+    /// the scheduler was made. Unlike `now_ms` it never jumps with the wall clock.
+    fn frame_time_ms(&self) -> i64 {
+        match self.fake {
+            Some(_) => self.now,
+            None => i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX),
         }
     }
 
@@ -669,6 +681,11 @@ impl<'a> Runtime<'a> {
     /// The current time in ms: the virtual time of a fake clock, else the real time (ADR 0067).
     pub fn now_ms(&self) -> i64 {
         self.sched.borrow().now_ms()
+    }
+
+    /// The frame time in ms, the clock of motion (ADR 0032): the fake time, or a monotonic time from the runtime's start.
+    pub fn frame_time_ms(&self) -> i64 {
+        self.sched.borrow().frame_time_ms()
     }
 
     /// Calls `callback` once, `after_ms` from now, for the next frame of an animation (ADR 0067). A request that is still
@@ -1057,6 +1074,17 @@ mod tests {
         let mut runtime = Runtime::new(&program, &mut out, fake(0, 60_000)).expect("a runtime");
         runtime.run_loop();
         assert_eq!(runtime.sched.borrow().pending.len(), 0);
+    }
+
+    #[test]
+    fn the_frame_time_of_a_real_clock_is_monotonic_and_starts_near_zero() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+        let first = runtime.frame_time_ms();
+        let second = runtime.frame_time_ms();
+        assert!((0..1_000).contains(&first), "the first frame time is near 0, got {first}");
+        assert!(second >= first, "the frame time never goes back: {first} then {second}");
     }
 
     #[test]

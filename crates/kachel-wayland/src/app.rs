@@ -150,6 +150,9 @@ impl CompositorHandler for App {
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
         if let Some(bar) = self.bars.iter_mut().find(|bar| bar.layer.wl_surface() == surface) {
             bar.frame_pending = false;
+            // The compositor is ready for the next frame of the bar: the frame clock of its animations (ADR 0032).
+            let id = bar.id;
+            self.events.push(BackendEvent::Frame(id));
         }
     }
 
