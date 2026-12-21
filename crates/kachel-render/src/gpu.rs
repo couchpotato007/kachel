@@ -15,7 +15,20 @@ use wgpu::rwh;
 use wgpu::util::DeviceExt;
 
 use crate::paint::{attrs, line_height, Command, DrawList, MIN_TEXT_SIZE};
-use crate::{Frame, RenderError};
+use crate::{software_drivers_hidden, Frame, RenderError};
+
+/// The end of an E0028 message when `hide_software_drivers` hid the software drivers (ADR 0066).
+const HIDDEN_DRIVERS_HINT: &str = "; kachel hid the software Vulkan drivers (lavapipe, dzn) because no VK_* driver variable is set: set VK_LOADER_DRIVERS_SELECT='*' to use them";
+
+/// The E0028 error of a failed adapter or device request, with the hint when the software drivers are hidden.
+fn no_adapter(error: impl std::fmt::Display) -> RenderError {
+    let reason = error.to_string();
+    if software_drivers_hidden() {
+        RenderError::NoAdapter(format!("{reason}{HIDDEN_DRIVERS_HINT}"))
+    } else {
+        RenderError::NoAdapter(reason)
+    }
+}
 
 /// One rectangle or border in device pixels, as the vertex data of the quad pipeline. `params` is the outer radius, the
 /// radius of the hole, whether there is a hole (1.0 for a border with an inner area) and an unused value.
@@ -266,9 +279,9 @@ impl Gpu {
             apply_limit_buckets: false,
             compatible_surface: None,
         }))
-        .map_err(|e| RenderError::NoAdapter(e.to_string()))?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .map_err(|e| RenderError::NoAdapter(e.to_string()))?;
+        .map_err(no_adapter)?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).map_err(no_adapter)?;
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("quad"),

@@ -11,6 +11,7 @@ pub use cosmic_text::FontSystem;
 
 use std::cell::RefCell;
 use std::mem::ManuallyDrop;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Why a list could not be drawn: the GPU has no usable adapter or device, the reason is the error of wgpu (E0028); or the
 /// GPU cannot draw this frame (E0029): the surface is empty after scaling, larger than the device allows, or its text does
@@ -68,6 +69,44 @@ thread_local! {
     /// `ManuallyDrop`: wgpu panics when its queue is dropped during the destruction of thread-local storage, so the GPU
     /// is never dropped there; the process end releases it.
     static GPU: RefCell<ManuallyDrop<Option<Result<Gpu, RenderError>>>> = const { RefCell::new(ManuallyDrop::new(None)) };
+}
+
+/// The software Vulkan drivers the loader finds in the devshell: lavapipe and dzn (ADR 0066). Hidden by
+/// `hide_software_drivers`, so that the loader does not load them when a real GPU is there.
+pub const SOFTWARE_DRIVERS: &str = "*lvp_icd*,*dzn_icd*";
+
+/// The variables that name the Vulkan drivers or select among them. A user who sets one of them chose the drivers.
+const DRIVER_VARIABLES: [&str; 5] = [
+    "VK_ICD_FILENAMES",
+    "VK_DRIVER_FILES",
+    "VK_ADD_DRIVER_FILES",
+    "VK_LOADER_DRIVERS_SELECT",
+    "VK_LOADER_DRIVERS_DISABLE",
+];
+
+/// Set when `hide_software_drivers` hid the software drivers of this process.
+static HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// The value of `VK_LOADER_DRIVERS_DISABLE` that hides the software drivers, or `None` when a user variable from
+/// `DRIVER_VARIABLES` is set to a non-empty value: the user chose the drivers, and kachel does not interfere (ADR 0066).
+/// `var` reads an environment variable.
+pub fn software_drivers_filter(var: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+    let user_chose = DRIVER_VARIABLES.iter().any(|name| var(name).is_some_and(|value| !value.is_empty()));
+    (!user_chose).then_some(SOFTWARE_DRIVERS)
+}
+
+/// Hides the software Vulkan drivers from the loader for this process, when no user variable names the drivers (ADR
+/// 0066). The environment is process-wide, so this must be called before any other thread starts.
+pub fn hide_software_drivers() {
+    if let Some(filter) = software_drivers_filter(|name| std::env::var(name).ok()) {
+        std::env::set_var("VK_LOADER_DRIVERS_DISABLE", filter);
+        HIDDEN.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Whether `hide_software_drivers` hid the software drivers of this process.
+pub(crate) fn software_drivers_hidden() -> bool {
+    HIDDEN.load(Ordering::SeqCst)
 }
 
 /// Draws `list` on the GPU (ADR 0037). Without a usable adapter it is E0028; without the Vulkan loader E0030.
@@ -324,5 +363,30 @@ mod tests {
         let (a, _) = pngs();
         assert_eq!(first_pixel_difference(&a, &a), None, "the same pixels");
         assert_eq!(first_pixel_difference(&a, b"not a png"), None, "a file that does not decode");
+    }
+
+    /// The filter of the software drivers when the variables in `set` (name, value) are set and no others are.
+    fn filter_with(set: &[(&str, &str)]) -> Option<&'static str> {
+        software_drivers_filter(|name| set.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string()))
+    }
+
+    #[test]
+    fn the_software_drivers_are_hidden_when_no_vulkan_driver_variable_is_set() {
+        assert_eq!(filter_with(&[]), Some(SOFTWARE_DRIVERS));
+        assert_eq!(filter_with(&[("WAYLAND_DISPLAY", "wayland-1")]), Some(SOFTWARE_DRIVERS));
+    }
+
+    #[test]
+    fn a_user_driver_variable_keeps_every_driver_visible() {
+        for name in DRIVER_VARIABLES {
+            assert_eq!(filter_with(&[(name, "/some/value")]), None, "{name} is set by the user");
+        }
+    }
+
+    #[test]
+    fn an_empty_driver_variable_counts_as_unset() {
+        for name in DRIVER_VARIABLES {
+            assert_eq!(filter_with(&[(name, "")]), Some(SOFTWARE_DRIVERS), "{name} is empty");
+        }
     }
 }
