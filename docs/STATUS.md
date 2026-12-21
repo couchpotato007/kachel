@@ -176,9 +176,12 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
 - #115 (M5-08) done, ADR 0071 (proposed): `on_key` with focus by click and bubbling; inspector `key`, E0033.
 - #117 (M5-10) done: `on_hover` (ADR 0033 amendment). #116 (keyboard on Wayland) moves after #120: bars take no keyboard
   focus, so its sway test needs a panel.
+- #118 (M5-11) done, ADR 0072 (proposed): `Popup` headless (positioner with flip and slide, `popup-N` surfaces, grabs
+  only with `on_dismiss`, outside click and Escape). Wayland popups follow in #119 (W0014 until then).
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
-  Escape hides the date (needs keyboard focus: #116/#120); hovering the clock shows the seconds.
+  Escape hides the date (needs keyboard focus: #116/#120); hovering the clock shows the seconds
+  and a tooltip with the long date (on niri from #119).
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
