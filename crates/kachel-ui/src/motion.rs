@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use crate::style::node_has_modifier;
 use crate::style::{self, Computed, Easing, ModifierKind, State, Transition, UTILITIES};
-use crate::{Node, Owned};
+use crate::{Kind, Node, Owned};
 
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
 pub const FRAME_MS: i64 = 16;
@@ -676,9 +676,10 @@ fn identities(node: &Node, out: &mut HashSet<String>) {
 /// glide has no ghost (it is gone at once).
 fn ghost_of(last: LastNode, now: i64) -> Option<Ghost> {
     let state = State { hovered: false, pressed: false, starting: false, exiting: true };
-    let exiting = style::of_state(&last.node, last.inherit, state)?;
+    // A component has no style: the element its body builds is the one that glides out (a component's `if` branch).
+    let exiting = style::of_state(element_root(&last.node), last.inherit, state)?;
     let mut node = last.node;
-    let folded = node.folded.as_mut()?;
+    let folded = element_root_mut(&mut node).folded.as_mut()?;
     let t = folded.computed.transition;
     let mut props: NodeProps = Vec::new();
     for field in Field::ALL {
@@ -706,9 +707,25 @@ fn ghost_of(last: LastNode, now: i64) -> Option<Ghost> {
     Some(Ghost { node, parent: last.parent, previous: last.previous, props })
 }
 
+/// The element a node paints as: the node itself, or for a component (which has no style) the element its body builds.
+fn element_root(node: &Node) -> &Node {
+    match (&node.kind, node.children.first()) {
+        (Kind::Component { .. }, Some(child)) => element_root(child),
+        _ => node,
+    }
+}
+
+/// `element_root`, mutable.
+fn element_root_mut(node: &mut Node) -> &mut Node {
+    if matches!(node.kind, Kind::Component { .. }) && !node.children.is_empty() {
+        return element_root_mut(&mut node.children[0]);
+    }
+    node
+}
+
 /// Moves the runs of a ghost to `now` and writes the values they show into its root (#112). Returns whether a run is left.
 fn advance(ghost: &mut Ghost, now: i64) -> bool {
-    let Some(folded) = ghost.node.folded.as_mut() else {
+    let Some(folded) = element_root_mut(&mut ghost.node).folded.as_mut() else {
         return false;
     };
     for (field, prop) in ghost.props.iter_mut() {
@@ -717,7 +734,7 @@ fn advance(ghost: &mut Ghost, now: i64) -> bool {
         }
         field.set(&mut folded.computed, prop.shown(now));
     }
-    ghost.node.animations = ghost
+    element_root_mut(&mut ghost.node).animations = ghost
         .props
         .iter()
         .filter_map(|(field, prop)| {
@@ -846,7 +863,7 @@ fn visit(pass: &mut Pass<'_>, node: &mut Node, parent_color: Option<[u8; 4]>, pa
     let mut previous_child: Option<Rc<str>> = None;
     for child in node.children.iter_mut() {
         visit(pass, child, child_color, child_inherit);
-        if node_has_modifier(child, Some(ModifierKind::Exiting)) {
+        if node_has_modifier(element_root(child), Some(ModifierKind::Exiting)) {
             let last = LastNode {
                 node: child.clone(),
                 parent: Rc::clone(&ident),
