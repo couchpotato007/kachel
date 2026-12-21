@@ -666,7 +666,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 Some(self.open.len() - 1)
             }
             Err(message) => {
-                eprintln!("warning: popup `{ident}` skipped: {message}");
+                eprintln!("warning[W0014]: popup `{ident}` is skipped: {message}");
                 self.skipped_popups.push((parent, ident.clone()));
                 None
             }
