@@ -249,7 +249,7 @@ pub enum Easing {
 
 impl Easing {
     /// The easing of the `ease` utility's number (`ease_linear` is 0, `ease_in_out` is 3); other numbers are `Default`.
-    fn from_int(n: i64) -> Easing {
+    pub(crate) fn from_int(n: i64) -> Easing {
         match n {
             0 => Easing::Linear,
             1 => Easing::In,

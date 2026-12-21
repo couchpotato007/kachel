@@ -1107,6 +1107,36 @@ Corrected: the write is in a closure, which runs when it is called.
 ",
     },
     CodeInfo {
+        code: "E0327",
+        title: "spring or tween outside an animated site",
+        explain: "\
+E0327: `spring` and `tween` animate an element prop or a style utility argument only
+
+`motion.spring(target, m)` and `motion.tween(target, t)` are the identity in program code: the UI animates the value
+at the site where the call stands, and only there (ADR 0068). A site is either the whole value of a `Length` prop
+(`width`, `height`) of a built-in element (Text, Row, Column, Box, Button), or a direct argument of a `kachel/style`
+utility in the `style` list of a built-in element. The animated value is a `Length`, a `float` or a `Color`: a
+`string` or a record cannot animate, and the message names the type. The label shows the call.
+
+Wrong: the call is the value of a `derived` binding, not of a prop.
+
+    import \"kachel/motion\"
+    component Bar()
+      let x = 10px
+      derived w = motion.spring(x, motion.smooth)
+      Box { width = w }
+    end
+
+Corrected: the call is the value of the `width` prop.
+
+    import \"kachel/motion\"
+    component Bar()
+      let x = 10px
+      Box { width = motion.spring(x, motion.smooth) }
+    end
+",
+    },
+    CodeInfo {
         code: "E0310",
         title: "type does not support operator",
         explain: "\

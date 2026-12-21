@@ -209,6 +209,8 @@ pub(crate) struct PackageIn<'a> {
     pub prelude: Option<usize>,
     /// The index in `exports` of `kachel/style`, whose `Style` is the type of the `style` property (ADR 0033).
     pub style: Option<usize>,
+    /// The index in `exports` of `kachel/motion` (ADR 0068): its `spring` and `tween` are restricted to their sites (E0327).
+    pub motion: Option<usize>,
     /// The global id of the package's first item.
     pub base: usize,
     pub intrinsics: &'a [IntrinsicIn],
@@ -763,6 +765,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
             c.check_test(f, test);
         }
     }
+    c.check_motion_sites(input.asts, input.motion);
     let json = c.json_schemas();
     let components = c.component_schemas();
     let states = c.state_schemas();
@@ -5616,6 +5619,29 @@ impl<'a> Checker<'a> {
     fn show(&self, t: &Ty) -> String {
         let (mut texts, wh) = self.render(&[t]);
         format!("{}{wh}", texts.remove(0))
+    }
+
+    /// The site rule of `spring` and `tween` (E0327, ADR 0068), on the zonked types of the package. Nothing is checked
+    /// unless the package imports `kachel/motion`: the calls exist only then.
+    fn check_motion_sites(&mut self, asts: &[File], motion: Option<usize>) {
+        let exports = self.exports;
+        let Some(motion) = motion.and_then(|m| exports[m].as_ref()) else { return };
+        let (Some(spring), Some(tween)) = (motion.names.get("spring"), motion.names.get("tween")) else { return };
+        let style = self
+            .style
+            .and_then(|s| exports[s].as_ref())
+            .map(|e| e.names.values().map(|n| n.global).collect())
+            .unwrap_or_default();
+        let globals = crate::motion::Globals { spring: spring.global, tween: tween.global, style };
+        let types: Vec<Option<Ty>> = self.types.iter().map(|t| t.as_ref().map(|t| self.zonk(t))).collect();
+        let findings = crate::motion::check(asts, &self.res, &types, &globals);
+        let saved = self.cur_file;
+        for f in findings {
+            self.cur_file = f.file;
+            let labels = vec![(f.span.clone(), f.label)];
+            self.push("E0327", f.message, f.span, labels, f.notes, vec![]);
+        }
+        self.cur_file = saved;
     }
 
     fn error(&mut self, code: &'static str, message: String, span: Range<usize>, labels: Vec<(Range<usize>, String)>) {

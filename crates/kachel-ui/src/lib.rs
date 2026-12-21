@@ -19,6 +19,8 @@ pub use shell::{
 pub use tree::{StateError, Tree};
 
 mod inspect;
+// The animation drivers are read by the UI animation of M5 part B (#110); nothing calls them yet.
+#[allow(dead_code)]
 mod motion;
 mod reload;
 mod shell;
@@ -533,8 +535,10 @@ fn node_json(node: &Node) -> Json {
             props.insert("at".into(), json!(at));
         }
         _ => {
-            // `style` is shown as the node's `style` and `computed` (ADR 0033), not as a prop.
-            for (label, value) in node.props.iter().filter(|(label, _)| &**label != "style") {
+            // `style` is shown as the node's `style` and `computed` (ADR 0033), not as a prop. A `$` prop is an animation
+            // binding of the site (`$spring:`, `$tween:`, ADR 0068), read by the UI, not a prop of the element.
+            for (label, value) in node.props.iter().filter(|(label, _)| &**label != "style" && !label.starts_with('$'))
+            {
                 props.insert(label.to_string(), scene_value(value));
             }
         }

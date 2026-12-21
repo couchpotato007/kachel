@@ -6,9 +6,10 @@
 //! Colours are interpolated in OKLab, premultiplied by alpha (Björn Ottosson's matrices, sRGB transfer functions).
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use crate::style::{Computed, Easing, Transition};
-use crate::Node;
+use crate::style::{Computed, Easing, Transition, UTILITIES};
+use crate::{Node, Owned};
 
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
 pub const FRAME_MS: i64 = 16;
@@ -293,6 +294,76 @@ fn animate(
     prop
 }
 
+/// Where an animation runs: a prop of the element, or the utility at an index of its `style` list (ADR 0068).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Site {
+    Prop(Rc<str>),
+    StyleItem(usize),
+}
+
+/// What drives an animation: a spring, or a tween along an easing curve, with the parameters of its record (SPEC 13).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Driver {
+    Spring { duration_ms: i64, bounce: f64 },
+    Tween { duration_ms: i64, easing: Easing },
+}
+
+/// The animations of an element: each `$spring:` or `$tween:` prop that the lowering made (ADR 0068), with its site and
+/// the parameters of its record. A prop of another name is not an animation, and neither is a prop whose index is not a
+/// number.
+pub fn drivers(props: &[(Rc<str>, Owned)]) -> Vec<(Site, Driver)> {
+    props
+        .iter()
+        .filter_map(|(label, value)| {
+            if let Some(rest) = label.strip_prefix("$spring:") {
+                Some((site(rest)?, spring(value)))
+            } else {
+                let rest = label.strip_prefix("$tween:")?;
+                Some((site(rest)?, tween(value)))
+            }
+        })
+        .collect()
+}
+
+/// The site of an animation prop: `style:K` is the utility at index `K`, anything else is the prop of that name.
+fn site(rest: &str) -> Option<Site> {
+    match rest.strip_prefix("style:") {
+        Some(index) => index.parse().ok().map(Site::StyleItem),
+        None => Some(Site::Prop(Rc::from(rest))),
+    }
+}
+
+/// The driver of a `Spring` record. A bounce outside `0.0..=0.99` is clamped.
+fn spring(record: &Owned) -> Driver {
+    Driver::Spring { duration_ms: duration_ms(record), bounce: float(&record.field("bounce")).clamp(0.0, 0.99) }
+}
+
+/// The driver of a `Tween` record.
+fn tween(record: &Owned) -> Driver {
+    Driver::Tween { duration_ms: duration_ms(record), easing: easing(&record.field("easing")) }
+}
+
+/// The `duration` field of a `Spring` or `Tween` record, in ms; a negative one is 0.
+fn duration_ms(record: &Owned) -> i64 {
+    (record.field("duration").words()[0] as i64).max(0)
+}
+
+/// A `float` (or `Length`) value: its bits.
+fn float(value: &Owned) -> f64 {
+    f64::from_bits(value.words()[0])
+}
+
+/// The easing of a `Style` value: the number of the `ease` utility (`ease_out` is 2). Any other value is the default curve.
+fn easing(style: &Owned) -> Easing {
+    match UTILITIES.get(style.tag() as usize) {
+        Some(spec) if spec.variant == "Ease" => match style.payload().into_iter().next() {
+            Some(n) => Easing::from_int(n.words()[0] as i64),
+            None => Easing::Default,
+        },
+        _ => Easing::Default,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,5 +485,71 @@ mod tests {
         let mut n = node(BLUE, none);
         assert!(!motion.step(&mut n, 0));
         assert_eq!(background(&n), BLUE);
+    }
+}
+
+#[cfg(test)]
+mod driver_tests {
+    use super::*;
+    use kachel_ir::Ty;
+    use kachel_rt::typeinfo::type_info;
+
+    /// A `Spring` value: the record `{bounce: float, duration: Duration}`, its fields in label order.
+    fn spring_record(duration_ms: i64, bounce: f64) -> Owned {
+        let ty = Ty::Record(vec![("bounce".into(), Ty::Float), ("duration".into(), Ty::Duration)], None);
+        Owned::new(vec![bounce.to_bits(), duration_ms as u64], type_info(&ty))
+    }
+
+    /// A `Tween`-shaped record whose `easing` holds a word that is no `Style` tag: the default curve.
+    fn tween_record(duration_ms: i64) -> Owned {
+        let ty = Ty::Record(vec![("duration".into(), Ty::Duration), ("easing".into(), Ty::Int)], None);
+        Owned::new(vec![duration_ms as u64, u64::MAX], type_info(&ty))
+    }
+
+    fn label(name: &str) -> Rc<str> {
+        Rc::from(name)
+    }
+
+    #[test]
+    fn a_spring_prop_is_a_driver_of_its_prop() {
+        let props = vec![(label("$spring:width"), spring_record(500, 0.15))];
+        assert_eq!(
+            drivers(&props),
+            vec![(Site::Prop(label("width")), Driver::Spring { duration_ms: 500, bounce: 0.15 })]
+        );
+    }
+
+    #[test]
+    fn a_style_index_is_the_site_of_a_tween() {
+        let props = vec![(label("$tween:style:2"), tween_record(200))];
+        assert_eq!(
+            drivers(&props),
+            vec![(Site::StyleItem(2), Driver::Tween { duration_ms: 200, easing: Easing::Default })]
+        );
+    }
+
+    #[test]
+    fn a_negative_duration_is_zero_and_the_bounce_is_clamped() {
+        let props = vec![
+            (label("$spring:width"), spring_record(-40, 2.0)),
+            (label("$spring:height"), spring_record(300, -1.0)),
+        ];
+        assert_eq!(
+            drivers(&props),
+            vec![
+                (Site::Prop(label("width")), Driver::Spring { duration_ms: 0, bounce: 0.99 }),
+                (Site::Prop(label("height")), Driver::Spring { duration_ms: 300, bounce: 0.0 }),
+            ]
+        );
+    }
+
+    #[test]
+    fn other_props_and_bad_indexes_are_no_animation() {
+        let props = vec![
+            (label("width"), spring_record(500, 0.0)),
+            (label("$spring:style:x"), spring_record(500, 0.0)),
+            (label("$unknown:width"), spring_record(500, 0.0)),
+        ];
+        assert_eq!(drivers(&props), Vec::new());
     }
 }
