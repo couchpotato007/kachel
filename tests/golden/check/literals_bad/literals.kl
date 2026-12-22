@@ -1,0 +1,55 @@
+-- Section E0107: an escape sequence in a string that is not valid.
+fn escapes()
+  -- E0107: `\q` is not an escape sequence
+  print("bad \q escape")
+  -- E0107: `\u{110000}` is beyond the unicode range
+  print("bad \u{110000}")
+end
+
+-- Section E0102: a number literal that is malformed or out of range.
+fn numbers()
+  -- E0102: a float needs a digit after the `.`
+  let a = 1.
+  -- E0102: the integer is out of range
+  let b = 99999999999999999999
+  -- E0102: `0x` has no hex digits
+  let c = 0x
+  let d = 1_000
+  print(d)
+end
+
+-- Section E0110: a duration that is not a whole number of milliseconds, or out of range.
+fn durations()
+  -- E0110: `1.5ms` is not a whole number of milliseconds
+  let a = 1.5ms
+  -- E0110: `0.0005s` is not a whole number of milliseconds
+  let b = 0.0005s
+  -- E0110: `99999999999999999s` is out of range
+  let c = 99999999999999999s
+  print(a)
+  print(b)
+  print(c)
+end
+
+-- Section E0109: a number with a unit that is not one of the units.
+fn units()
+  -- E0109: `pt` is no unit (px, ms and s are)
+  let a = 8pt
+  -- E0109: `em` is no unit
+  let b = 3em
+  print(a)
+  print(b)
+end
+
+-- Section E0111: a color literal that is malformed.
+fn colors()
+  -- E0111: `#fff` has 3 digits, and a color needs 6 or 8
+  let short = #fff
+  -- E0111: `#ggggggg` has no hex digits
+  let long = #ggggggg
+  -- E0111: `#12345` has 5 digits
+  let odd = #12345
+  print(short)
+  print(long)
+  print(odd)
+end
