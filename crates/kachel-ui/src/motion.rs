@@ -717,7 +717,6 @@ fn block_paint(look: &Look, state: State) -> Vec<PaintItem> {
 fn lifecycle_paint_driver(node: &Node, kind: ModifierKind) -> Driver {
     node.look
         .motions
-        .clone()
         .iter()
         .find_map(|(site, driver)| match site {
             Site::Modifier(k, name) if *k == kind && *name == "paint" => Some(*driver),
@@ -1528,7 +1527,6 @@ pub const LIFECYCLE_DEFAULT: Driver = Driver::Tween { duration_ms: 150, easing: 
 fn lifecycle_driver(node: &Node, kind: ModifierKind, field: Field, base: &[(Field, Driver)]) -> Driver {
     node.look
         .motions
-        .clone()
         .iter()
         .find_map(|(site, driver)| match site {
             Site::Modifier(k, name) if *k == kind && prop_fields(name).contains(&field) => Some(*driver),
