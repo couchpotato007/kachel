@@ -1,4 +1,0 @@
-main.kl:4:17: error[E0301]: expected Length, found string
-  label at 4:31: string because of this argument
-main.kl:4:17: error[E0327]: `spring` and `tween` animate a Length, a float or a Color, not string
-  label at 4:17: this value is string

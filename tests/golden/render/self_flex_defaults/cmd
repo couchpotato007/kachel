@@ -1,1 +1,0 @@
-render main.kl --component SelfFlexDefaults --size 240x220 --out out.png

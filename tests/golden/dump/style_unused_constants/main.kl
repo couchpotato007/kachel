@@ -1,6 +1,0 @@
-import "kachel/style" as s
-
-pub fn main()
-  let style = s.bg(s.slate_800)
-  print(1)
-end

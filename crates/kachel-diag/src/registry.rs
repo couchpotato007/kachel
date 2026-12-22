@@ -8,6 +8,9 @@ pub struct CodeInfo {
     pub explain: &'static str,
 }
 
+/// Codes that were released and are gone: never used again (SPEC 11.1).
+pub const RETIRED: &[&str] = &["E0328", "E0514", "E0515", "W0008"];
+
 /// All codes defined so far. Codes are stable once released; a ticket adds the codes it introduces.
 pub const CODES: &[CodeInfo] = &[
     CodeInfo {
@@ -1108,37 +1111,13 @@ Corrected: the write is in a closure, which runs when it is called.
     },
     CodeInfo {
         code: "E0327",
-        title: "spring or tween outside an animated site",
+        title: "a motion outside an animated value",
         explain: "\
-E0327: `spring` and `tween` animate an element prop or a style utility argument only
+E0327: `~` animates a property of an element or an argument of a paint
 
-`motion.spring(target, m)` and `motion.tween(target, t)` are the identity in program code: the UI animates the value
-at the site where the call stands, and only there (ADR 0068). A site is either the whole value of a `Length` prop
-(`width`, `height`) of a built-in element (Text, Row, Column, Box, Popup, Panel), or a direct argument of a
-`kachel/style` utility in the `style` list of a built-in element. The animated value is a `Length`, a `float` or a `Color`:
-a `string` or a record cannot animate, and the message names the type. The label shows the call. The shadow is not
-animated by a call: a `spring` or `tween` in `s.shadow_color` is refused, and `s.transition_shadow` fades it instead.
-
-Wrong: the call is the value of a `derived` binding, not of a prop.
-
-    import \"kachel/motion\"
-    component Bar()
-      let x = 10px
-      derived w = motion.spring(x, motion.smooth)
-      Box { width = w }
-    end
-
-Corrected: the call is the value of the `width` prop.
-
-    import \"kachel/motion\"
-    component Bar()
-      let x = 10px
-      Box { width = motion.spring(x, motion.smooth) }
-    end
-
-`value ~ motion` (ADR 0077) is refused with this code, too, unless it is the whole value of a property of a built-in
-element: the property glides to each new value. A `~` on a gliding argument of a paint (`Fill`'s color, a border's width
-and color) is refused with this code, too. Anywhere else (a function, a `let`, a `derived`, a component's prop, another
+`value ~ motion` (ADR 0077) is refused unless it is the whole value of a property of a built-in element: the property glides
+to each new value. A `~` on a gliding argument of a paint (`Fill`'s color, a border's width and color) is accepted; a `~` on
+any other argument of a paint is refused. Anywhere else (a function, a `let`, a `derived`, a component's prop, another
 argument of a paint) the message is \"`~` animates a property of an element or an argument of a paint\", and `~` does not
 chain: write one motion.
 
@@ -1152,30 +1131,6 @@ Corrected: the `~` stands at the property.
 
     component Bar()
       Box { width = 200px ~ Bouncy }
-    end
-",
-    },
-    CodeInfo {
-        code: "E0328",
-        title: "element mixes style with named properties",
-        explain: "\
-E0328: an element mixes `style` with named properties
-
-Until M6 is done, an element uses either the `style` list or the named look properties `padding`, `radius` and `paint`
-(ADR 0076). An element that writes both is refused, and the label shows the named property and the `style` entry. The
-properties `on_click`, `width`, `height` and `id` may stand beside `style`. Once M6 is done, `style` is gone and the
-rule with it.
-
-Wrong: `padding` is written beside `style`.
-
-    component Chip()
-      Box { style = [s.bg(s.slate_700)], padding = 4px }
-    end
-
-Corrected: the look is written in the named properties only.
-
-    component Chip()
-      Box { paint = [Fill(#334155)], padding = 4px }
     end
 ",
     },
@@ -1301,7 +1256,7 @@ Corrected: the block written in place.
 E0334: an entry cannot change in a modifier
 
 A modifier block holds look and layout properties. The handlers (`on_click`, `on_key`, `on_hover`, `on_dismiss`), `id`,
-`text`, `place`, `style` and the modifiers themselves (`hover`, `pressed`) are not allowed in a block, and the label shows
+`text`, `place` and the modifiers themselves (`hover`, `pressed`) are not allowed in a block, and the label shows
 the name. A handler belongs on the element itself.
 
 Wrong: a handler in a block.
@@ -2453,61 +2408,6 @@ Wrong: the field is called `workspace`, not `workspaces`.
 Corrected:
 
     {\"workspaces\": []}
-",
-    },
-    CodeInfo {
-        code: "E0514",
-        title: "a negative step of the spacing scale",
-        explain: "\
-E0514: the step of the spacing scale must be >= 0, found -1
-
-A spacing utility of `kachel/style` takes a step of the 4px scale: `s.p(2)` is 8px (ADR 0033). A step is a whole number
-of at least 0, so the call with a negative step panics, when it is made. The panic is reported like any other (exit code
-101). Use `_px` for a length that is not on the scale.
-
-Wrong: the step is negative.
-
-    import \"kachel/style\" as s
-
-    pub fn main()
-      print(s.p(-1))
-    end
-
-Corrected: use a step of 0 or more, or a free length.
-
-    import \"kachel/style\" as s
-
-    pub fn main()
-      print(s.p(1))
-      print(s.p_px(1px))
-    end
-",
-    },
-    CodeInfo {
-        code: "E0515",
-        title: "an opacity outside 0 to 100",
-        explain: "\
-E0515: opacity must be between 0 and 100, found 150
-
-The `opacity` utility of `kachel/style` takes a percent: `s.opacity(50)` paints the element and everything in it at half
-strength (ADR 0033). A value below 0 or above 100 has no meaning, so the call panics when it is made. The panic is reported
-like any other (exit code 101). Use a value from 0 to 100.
-
-Wrong: the percent is above 100.
-
-    import \"kachel/style\" as s
-
-    pub fn main()
-      print(s.opacity(150))
-    end
-
-Corrected: use a percent from 0 to 100.
-
-    import \"kachel/style\" as s
-
-    pub fn main()
-      print(s.opacity(50))
-    end
 ",
     },
     CodeInfo {

@@ -1,5 +1,4 @@
--- kachel/palette (M6-09, ADR 0076): the Tailwind CSS v3.4.17 colors as `Color` constants. Generated from the palette
--- section of `kachel/style`, which M6-10 removes.
+-- kachel/palette (M6-09, ADR 0076): the Tailwind CSS v3.4.17 colors as `Color` constants.
 
 --- The Tailwind v3 palette as `Color` constants (ADR 0076). Import it as `p`: `paint = [Fill(p.slate_800)]`, `color = p.sky_400`.
 --- Every color is a `#rrggbb` value; `transparent` is `#00000000`.

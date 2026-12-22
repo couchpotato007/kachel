@@ -1,6 +1,0 @@
-import "kachel/style" as s
-
-pub fn main()
-  print("start")
-  print(s.opacity(150))
-end

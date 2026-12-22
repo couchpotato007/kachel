@@ -1,5 +1,0 @@
-import "kachel/motion"
-
-component Bar()
-  Box { width = motion.spring(10px, motion.smooth) + 1px }
-end

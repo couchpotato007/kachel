@@ -1,6 +1,6 @@
 //! Registry coverage: every code needs an explain text and a golden test that mentions it.
 
-use kachel_diag::registry::{missing_coverage, CodeInfo, CODES};
+use kachel_diag::registry::{missing_coverage, CodeInfo, CODES, RETIRED};
 use std::fs;
 use std::path::Path;
 
@@ -128,4 +128,30 @@ fn every_stderr_message_carries_a_code() {
         }
     }
     assert!(uncoded.is_empty(), "stderr messages without a code:\n{}", uncoded.join("\n"));
+}
+
+#[test]
+fn retired_codes_are_not_registered_again() {
+    for code in RETIRED {
+        assert!(CODES.iter().all(|info| info.code != *code), "{code} is retired and must not be registered");
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut sources = Vec::new();
+    for krate in fs::read_dir(root.join("crates")).expect("the crates directory") {
+        rust_sources(&krate.expect("readable directory entry").path().join("src"), &mut sources);
+    }
+    let mut reused = Vec::new();
+    for file in sources {
+        let rel = file.strip_prefix(&root).expect("inside the workspace").to_string_lossy().replace('\\', "/");
+        if rel == "crates/kachel-diag/src/registry.rs" {
+            continue;
+        }
+        let source = fs::read_to_string(&file).expect("readable source file");
+        for code in RETIRED {
+            if source.contains(&format!("\"{code}\"")) {
+                reused.push(format!("{rel}: {code}"));
+            }
+        }
+    }
+    assert!(reused.is_empty(), "retired codes used again:\n{}", reused.join("\n"));
 }

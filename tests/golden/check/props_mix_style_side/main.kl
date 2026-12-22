@@ -1,5 +1,0 @@
-import "kachel/style" as s
-
-component Chip()
-  Box { style = [s.p(1)], padding_x = 4px, radius = 2px }
-end

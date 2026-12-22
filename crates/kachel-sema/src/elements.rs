@@ -1,5 +1,5 @@
 //! The props of the built-in elements (SPEC 10.1): the one table that sema, lowering and the UI read. The look of an element
-//! (padding, spacing, background, radius, colors, text size, alignment) is not a prop: it is the `style` list (ADR 0033).
+//! (padding, spacing, radius, paint, colors, text size, alignment) is written as properties of the element.
 
 use crate::types::Ty;
 use crate::ElementRef;
@@ -15,8 +15,6 @@ pub enum PropTy {
     KeyHandler,
     /// `fn(bool) -> ()`: a hover handler, called with `true` when the pointer enters the node and `false` when it leaves (#117).
     HoverHandler,
-    /// `[Style]`: the utilities of the `style` property, a list of the type `Style` of `kachel/style` (ADR 0033).
-    Styles,
     /// A prelude enum by name (`Placement`, `Align`), a value of it (#118).
     Enum(&'static str),
     /// `[Paint]`: the paint stack of an element's box, a list of the prelude enum `Paint` (M6, ADR 0076).
@@ -40,7 +38,7 @@ pub enum PropFill {
     /// Left out of the element.
     Optional,
     Bool(bool),
-    /// The empty list (`style`).
+    /// The empty list (`paint`).
     EmptyArray,
     /// A variant of a prelude enum without payload, by name (`Below`, `Center`) (#118).
     Variant(&'static str),
@@ -60,9 +58,8 @@ pub struct PropSpec {
 /// and `Box` (`on_click`, the spacing and size props, the flex child props, `radius`, `paint`; M6, SPEC 10.7), but not `gap`,
 /// `justify`, `align` or `wrap`, since it has no children. Every built-in element takes `id` last: an optional string that names
 /// the node for the inspector (#121); it changes neither layout nor paint.
-static TEXT_PROPS: [PropSpec; 45] = [
+static TEXT_PROPS: [PropSpec; 44] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
-    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
@@ -108,7 +105,6 @@ static TEXT_PROPS: [PropSpec; 45] = [
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
-/// The named properties of M6 that may not stand beside `style` on this branch (E0328).
 /// The arguments of the variants of `Paint` that glide (M6-07c, ADR 0077): by position, the name of each argument; every
 /// listed argument takes a `~`. A `~` on any other argument is E0327.
 pub static PAINT_ARGS: &[(&str, &[&str])] = &[
@@ -120,74 +116,17 @@ pub static PAINT_ARGS: &[(&str, &[&str])] = &[
     ("BorderLeft", &["width", "color"]),
 ];
 
-pub const NAMED_LOOK_PROPS: &[&str] = &[
-    "padding",
-    "padding_x",
-    "padding_y",
-    "padding_top",
-    "padding_right",
-    "padding_bottom",
-    "padding_left",
-    "margin",
-    "margin_x",
-    "margin_y",
-    "margin_top",
-    "margin_right",
-    "margin_bottom",
-    "margin_left",
-    "gap",
-    "min_width",
-    "min_height",
-    "max_width",
-    "max_height",
-    "justify",
-    "align",
-    "align_self",
-    "grow",
-    "shrink",
-    "wrap",
-    "radius",
-    "paint",
-    "place",
-    "x",
-    "y",
-    "color",
-    "size",
-    "weight",
-    "opacity",
-    "translate_x",
-    "translate_y",
-    "scale",
-    "hover",
-    "pressed",
-    "starting",
-    "exiting",
-];
-
 /// The properties a modifier block may not hold (E0334, ADR 0076).
-pub const NOT_IN_BLOCK: &[&str] = &[
-    "on_click",
-    "on_key",
-    "on_hover",
-    "on_dismiss",
-    "id",
-    "text",
-    "place",
-    "style",
-    "hover",
-    "pressed",
-    "starting",
-    "exiting",
-];
+pub const NOT_IN_BLOCK: &[&str] =
+    &["on_click", "on_key", "on_hover", "on_dismiss", "id", "text", "place", "hover", "pressed", "starting", "exiting"];
 
 /// The props of `Row`, `Column` and `Box`, in declaration order. The named properties of M6 (ADR 0076) are `on_click`, the
 /// spacing props (`padding` and its sides and axes, `margin` and its family, `gap`), the size limits, the flex props,
-/// `radius`, `paint`, and the placement `place`, `x`, `y`. They stand beside `style` only where `style` is not written (E0328).
-static CONTAINER_PROPS: [PropSpec; 48] = [
+/// `radius`, `paint`, and the placement `place`, `x`, `y`.
+static CONTAINER_PROPS: [PropSpec; 47] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
-    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
@@ -237,7 +176,7 @@ static CONTAINER_PROPS: [PropSpec; 48] = [
 /// The props of `Popup`, in declaration order (#118). The named properties of M6 (ADR 0076) it takes are the spacing props
 /// (`padding` and its sides and axes, `gap`), the size limits (`min_width` and the rest), `radius` and `paint`; a popup has no
 /// margin or flex props (its `align` is the placement align), and is no flex child. Its children are its content.
-static POPUP_PROPS: [PropSpec; 35] = [
+static POPUP_PROPS: [PropSpec; 34] = [
     PropSpec { name: "placement", ty: PropTy::Enum("Placement"), fill: PropFill::Variant("Below") },
     PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Variant("Center") },
     PropSpec { name: "offset", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
@@ -258,7 +197,6 @@ static POPUP_PROPS: [PropSpec; 35] = [
     PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
-    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Optional },
@@ -279,7 +217,7 @@ static POPUP_PROPS: [PropSpec; 35] = [
 /// the spacing props (`padding` and its sides and axes, `gap`), the size limits, `radius` and `paint`; its `margin` is the
 /// distance to the output edge, not the spacing family. Its children are its content. A panel is open while it is rendered,
 /// on the output of the surface that holds it.
-static PANEL_PROPS: [PropSpec; 36] = [
+static PANEL_PROPS: [PropSpec; 35] = [
     PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
     PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
@@ -301,7 +239,6 @@ static PANEL_PROPS: [PropSpec; 36] = [
     PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
-    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Optional },
@@ -411,7 +348,7 @@ mod tests {
 
     #[test]
     fn a_typo_finds_the_closest_prop_within_two_edits() {
-        let props = ["on_key", "padding", "radius", "paint", "style", "id"];
+        let props = ["on_key", "padding", "radius", "paint", "id"];
         assert_eq!(closest_name("padin", props), Some("padding"));
         assert_eq!(closest_name("paddnig", props), Some("padding"));
         assert_eq!(closest_name("raidus", props), Some("radius"));
@@ -420,7 +357,7 @@ mod tests {
 
     #[test]
     fn a_name_far_from_every_prop_has_no_hint() {
-        let props = ["on_key", "padding", "radius", "paint", "style", "id"];
+        let props = ["on_key", "padding", "radius", "paint", "id"];
         assert_eq!(closest_name("bogus", props), None);
         assert_eq!(closest_name("margin", props), None);
         assert_eq!(closest_name("x", props), None, "one letter is not a hint for any prop");

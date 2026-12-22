@@ -2312,18 +2312,9 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
             .map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"))
             .unwrap_or_default();
         let is_dir = target.is_dir();
-        // `kachel/style` is loaded with the elements even when no file imports it (ADR 0062); like any other embedded
-        // package, it is listed only when a package of the project imports it.
-        let style_imported = analysis
-            .packages
-            .iter()
-            .flat_map(|p| &p.files)
-            .any(|f| f.file.imports.iter().any(|i| i.path == "kachel/style"));
         let include: Box<dyn Fn(&str) -> bool> = Box::new(move |name: &str| {
             if is_dir {
-                (rel.is_empty() && (name != "kachel/style" || style_imported))
-                    || name == rel
-                    || name.starts_with(&format!("{rel}/"))
+                rel.is_empty() || name == rel || name.starts_with(&format!("{rel}/"))
             } else {
                 name == rel
             }

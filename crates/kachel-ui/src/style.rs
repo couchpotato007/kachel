@@ -1399,60 +1399,6 @@ pub fn hex(color: [u8; 4]) -> String {
 mod tests {
     use super::*;
 
-    /// The source text of `kachel/style` (the file the standard library embeds).
-    fn style_source() -> &'static str {
-        include_str!("../../kachel-std/kachel/style/style.kl")
-    }
-
-    /// The variants of `pub enum Style` in the package source, in order, and the names of its `pub fn`s and `pub let`s.
-    fn source_variants_and_functions() -> (Vec<String>, Vec<String>) {
-        let text = style_source();
-        let body = text
-            .split("pub enum Style")
-            .nth(1)
-            .and_then(|rest| rest.split("\nend").next())
-            .expect("the package declares `pub enum Style`");
-        let variants = body
-            .lines()
-            .skip(1)
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(|l| l.split('(').next().unwrap_or(l).to_string())
-            .collect();
-        let functions = text
-            .lines()
-            .filter_map(|l| l.strip_prefix("pub fn ").or_else(|| l.strip_prefix("pub let ")))
-            .filter_map(|rest| rest.split(['(', ':']).next())
-            .map(str::to_string)
-            .collect();
-        (variants, functions)
-    }
-
-    /// The table has the variants of `Style` in order, and every one of its written names is a function of the package, or
-    /// a function with the `_px` suffix (`text` is `text_px(l)`, and its named constants are constants of the package).
-    /// A variant whose values are all named constants (`Transition`, `Ease`) has no function: its written name is never
-    /// shown, and no number reaches the public API.
-    /// The variants that are built only from their named constants.
-    const NAMED_ONLY: &[&str] = &["Transition", "Ease", "BgLinear"];
-
-    #[test]
-    fn table_matches_the_style_enum_and_its_functions() {
-        let (variants, functions) = source_variants_and_functions();
-        let table: Vec<&str> = UTILITIES.iter().map(|s| s.variant).collect();
-        assert_eq!(table, variants, "the table must list the variants of `Style` in order");
-        for spec in UTILITIES {
-            assert!(
-                functions.iter().any(|f| f == spec.written || *f == format!("{}_px", spec.written))
-                    || NAMED_ONLY.contains(&spec.variant),
-                "`{}` is not a function of kachel/style",
-                spec.written
-            );
-            for (name, _) in spec.named {
-                assert!(functions.iter().any(|f| f == name), "`{name}` is not a constant of kachel/style");
-            }
-        }
-    }
-
     /// A fold with no parent.
     fn fold0(start: Computed, applied: &[Applied]) -> Folded {
         fold(start, &utilities(applied), Inherit::default(), State::default(), 0)

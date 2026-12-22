@@ -1,9 +1,0 @@
-import "kachel/motion"
-
-component Label({w})
-  Box { width = w }
-end
-
-component Bar()
-  Label { w = motion.spring(10px, motion.smooth) }
-end

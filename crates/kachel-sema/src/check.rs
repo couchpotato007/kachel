@@ -207,10 +207,6 @@ pub(crate) struct PackageIn<'a> {
     pub exports: &'a [Option<Export>],
     /// The index in `exports` of the prelude, whose enums and variants every package sees (SPEC 8).
     pub prelude: Option<usize>,
-    /// The index in `exports` of `kachel/style`, whose `Style` is the type of the `style` property (ADR 0033).
-    pub style: Option<usize>,
-    /// The index in `exports` of `kachel/motion` (ADR 0068): its `spring` and `tween` are restricted to their sites (E0327).
-    pub motion: Option<usize>,
     /// The global id of the package's first item.
     pub base: usize,
     pub intrinsics: &'a [IntrinsicIn],
@@ -425,6 +421,10 @@ fn row_name(index: usize) -> String {
 
 /// The depth at which the check of nested enum types stops (see `Checker::constrain`).
 const MAX_CHECK_DEPTH: usize = 64;
+
+/// The note of E0306 for the removed prop `style` (M6-141): the look is written as properties of the element.
+const STYLE_REMOVED_NOTE: &str =
+    "the look is written as properties (`padding`, `radius`, `paint`, ...): see `kachel doc guide styles`";
 
 /// The type of an annotation, without checks. Records and tuples are checked by `Checker::ann`; the
 /// intrinsic signatures, which have no duplicate fields, use this function directly.
@@ -732,7 +732,6 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         own_enums: Vec::new(),
         prelude: input.prelude,
         filled: HashMap::new(),
-        style: input.style,
         sigs: HashMap::from([(BOOL, vec![("false".to_string(), 0), ("true".to_string(), 0)])]),
         type_env: Vec::new(),
         aliases: Vec::new(),
@@ -769,7 +768,6 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
             c.check_test(f, test);
         }
     }
-    c.check_motion_sites(input.asts, input.motion);
     let json = c.json_schemas();
     let components = c.component_schemas();
     let states = c.state_schemas();
@@ -1179,8 +1177,6 @@ struct Checker<'a> {
     prelude: Option<usize>,
     /// Per options record literal (its node id): the defaults it leaves out (M6, ADR 0076).
     filled: HashMap<NodeId, Vec<(String, elements::OptionDefault)>>,
-    /// The index in `exports` of `kachel/style`.
-    style: Option<usize>,
     /// The constructors of every enum a pattern has named, by global id (for exhaustiveness).
     sigs: HashMap<usize, Sig>,
     /// The type parameters in scope while the payload of an enum is annotated: name and type variable.
@@ -1588,11 +1584,6 @@ impl<'a> Checker<'a> {
 
     fn prelude_export(&self) -> Option<&Export> {
         self.prelude.and_then(|p| self.exports[p].as_ref())
-    }
-
-    /// The export of `kachel/style`, which every package has the type `Style` of (ADR 0033).
-    fn style_export(&self) -> Option<&Export> {
-        self.style.and_then(|p| self.exports[p].as_ref())
     }
 
     /// The enum a name refers to in a type or a qualified variant: a package enum, else a prelude enum.
@@ -2455,9 +2446,6 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let mut set = vec![false; expected.len()];
-        // E0328 (ADR 0076, until M6 is done): an element writes `style` or the named look properties, not both.
-        let mut style_span: Option<Range<usize>> = None;
-        let mut named_span: Option<Range<usize>> = None;
         for entry in entries {
             // A property: `name = value`, or a bare name that is a prop of the element (SPEC 10.1).
             let prop = match entry {
@@ -2499,15 +2487,6 @@ impl<'a> Checker<'a> {
                                 &Reason { span: value.span.clone(), origin: None, desc: value_desc(value) },
                             );
                         }
-                        if prop_name == "style" {
-                            style_span.get_or_insert(prop_span.clone());
-                        } else if elements::NAMED_LOOK_PROPS.contains(&prop_name.as_str())
-                            && !matches!(target, Some(ElementRef::Component(_)))
-                            // A panel's `margin` is its own prop, the distance to the edges (ADR 0076, "Surfaces").
-                            && !(matches!(target, Some(ElementRef::Panel)) && prop_name == "margin")
-                        {
-                            named_span.get_or_insert(prop_span.clone());
-                        }
                         if !matches!(target, Some(ElementRef::Component(_))) {
                             self.literal_checks(&prop_name, value);
                         }
@@ -2535,16 +2514,6 @@ impl<'a> Checker<'a> {
             }
             // A child, or control flow that yields children.
             self.child_entry(entry, rule, &elem_name);
-        }
-        if let (Some(style), Some(named)) = (style_span, named_span) {
-            self.push(
-                "E0328",
-                "an element mixes `style` with named properties".into(),
-                named.clone(),
-                vec![(named, "a named property of this element".into()), (style, "`style` is set here".into())],
-                vec!["until M6 is done an element uses either the `style` list or named properties".into()],
-                vec![],
-            );
         }
         if target.is_some() {
             for (k, (prop, _, fill)) in expected.iter().enumerate() {
@@ -2697,6 +2666,18 @@ impl<'a> Checker<'a> {
         prop_span: Range<usize>,
         expected: &[(String, Ty, PropFill)],
     ) {
+        // `style` was removed (M6-141): the look is written as properties, so no name is suggested for it.
+        if prop_name == "style" {
+            self.push(
+                "E0306",
+                format!("`{elem_name}` has no prop `{prop_name}`"),
+                prop_span.clone(),
+                vec![(prop_span, "not a prop of this element".into())],
+                vec![STYLE_REMOVED_NOTE.to_string()],
+                vec![],
+            );
+            return;
+        }
         let names = expected.iter().map(|(n, _, _)| n.as_str());
         let hint = elements::closest_name(prop_name, names).map(str::to_string);
         let notes = hint.iter().map(|h| format!("did you mean `{h}`?")).collect();
@@ -2865,7 +2846,6 @@ impl<'a> Checker<'a> {
                     // A placeholder: a block's type is its literal's, checked by `modifier_block` (sema) and taken from the
                     // model (lowering).
                     PropTy::Modifier => Ty::Unit,
-                    PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
@@ -2910,13 +2890,6 @@ impl<'a> Checker<'a> {
         } else {
             self.body_ids.push((id, value.span.clone()));
         }
-    }
-
-    /// The type `Style` of `kachel/style`: one utility, the item of the `style` property (ADR 0033).
-    fn style_ty(&self) -> Ty {
-        let en = self.style_export().and_then(|s| s.enums.iter().find(|e| e.name == "Style")).cloned();
-        let en = en.expect("kachel/style declares Style");
-        Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
     }
 
     /// E0330 (M6-02, ADR 0076): `place`, `x` and `y` work on a child of a `Box` only. A built-in element written as a child of
@@ -6097,31 +6070,6 @@ impl<'a> Checker<'a> {
     fn show(&self, t: &Ty) -> String {
         let (mut texts, wh) = self.render(&[t]);
         format!("{}{wh}", texts.remove(0))
-    }
-
-    /// The site rule of `spring` and `tween` (E0327, ADR 0068), on the zonked types of the package. Nothing is checked
-    /// unless the package imports `kachel/motion`: the calls exist only then.
-    fn check_motion_sites(&mut self, asts: &[File], motion: Option<usize>) {
-        let exports = self.exports;
-        let Some(motion) = motion.and_then(|m| exports[m].as_ref()) else { return };
-        let (Some(spring), Some(tween)) = (motion.names.get("spring"), motion.names.get("tween")) else { return };
-        let style = self
-            .style
-            .and_then(|s| exports[s].as_ref())
-            .map(|e| e.names.values().map(|n| n.global).collect())
-            .unwrap_or_default();
-        let shadow_color =
-            self.style.and_then(|s| exports[s].as_ref()).and_then(|e| e.names.get("shadow_color")).map(|n| n.global);
-        let globals = crate::motion::Globals { spring: spring.global, tween: tween.global, style, shadow_color };
-        let types: Vec<Option<Ty>> = self.types.iter().map(|t| t.as_ref().map(|t| self.zonk(t))).collect();
-        let findings = crate::motion::check(asts, &self.res, &types, &globals);
-        let saved = self.cur_file;
-        for f in findings {
-            self.cur_file = f.file;
-            let labels = vec![(f.span.clone(), f.label)];
-            self.push("E0327", f.message, f.span, labels, f.notes, vec![]);
-        }
-        self.cur_file = saved;
     }
 
     fn error(&mut self, code: &'static str, message: String, span: Range<usize>, labels: Vec<(Range<usize>, String)>) {

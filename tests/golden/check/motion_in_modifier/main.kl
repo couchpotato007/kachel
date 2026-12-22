@@ -1,6 +1,0 @@
-import "kachel/motion"
-import "kachel/style" as s
-
-component Bar()
-  Box { style = [s.hover([s.w_px(motion.spring(10px, motion.smooth))])] }
-end

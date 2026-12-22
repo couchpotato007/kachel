@@ -1,2 +1,0 @@
-main.kl:5:22: error[E0327]: `spring` and `tween` animate a Length, a float or a Color, not int
-  label at 5:22: this value is int
