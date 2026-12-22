@@ -61,6 +61,7 @@ end
   properties. A record that is not a literal has every field.
 - **Modifier blocks** are checked against the prop table. Handlers, `id`, `text`, `place` and nested modifiers are not allowed
   in them. `pressed` wins over `hover`.
+- `justify = Stretch` acts as `Start` and `align = Between` as `Start`, as in CSS; on a `Popup` both place it at the `Center` (M6-02).
 
 ## Alternatives
 - Keep the utilities and add properties for the common cases: two ways to say everything.

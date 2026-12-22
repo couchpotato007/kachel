@@ -15,11 +15,14 @@ pub enum Result[a, e]
   Err(e)
 end
 
---- Where an element sits along an axis: at the `Start`, at the `Center` or at the `End`.
+--- Where elements sit along an axis: at the `Start`, at the `Center`, at the `End`, stretched across it (`Stretch`, for
+--- `align`), or spread with the space between them (`Between`, for `justify`).
 pub enum Align
   Start
   Center
   End
+  Stretch
+  Between
 end
 
 --- Where a popup sits next to its parent element: `Below`, `Above`, `Left` or `Right` of it (#118).

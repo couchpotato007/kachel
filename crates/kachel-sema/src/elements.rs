@@ -21,6 +21,8 @@ pub enum PropTy {
     Enum(&'static str),
     /// `[Paint]`: the paint stack of an element's box, a list of the prelude enum `Paint` (M6, ADR 0076).
     Paints,
+    /// `int`: a count or factor (`grow`, M6).
+    Int,
 }
 
 /// How a prop is filled in when it is left out (SPEC 10.1). A value is the default of the prop.
@@ -89,6 +91,16 @@ pub const NAMED_LOOK_PROPS: &[&str] = &[
     "margin_bottom",
     "margin_left",
     "gap",
+    "min_width",
+    "min_height",
+    "max_width",
+    "max_height",
+    "justify",
+    "align",
+    "align_self",
+    "grow",
+    "shrink",
+    "wrap",
     "radius",
     "paint",
 ];
@@ -96,7 +108,7 @@ pub const NAMED_LOOK_PROPS: &[&str] = &[
 /// The props of `Row`, `Column` and `Box`, in declaration order. `on_click`, `padding`, `radius` and `paint` are the named
 /// properties of M6 (ADR 0076); they stand beside `style` only where `style` is not written (E0328). The spacing props
 /// (`padding_x` and the sides, `margin` and its family, `gap`) are named properties too.
-static CONTAINER_PROPS: [PropSpec; 24] = [
+static CONTAINER_PROPS: [PropSpec; 34] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
@@ -118,6 +130,16 @@ static CONTAINER_PROPS: [PropSpec; 24] = [
     PropSpec { name: "margin_bottom", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "margin_left", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "gap", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "justify", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "align_self", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "grow", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "shrink", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "wrap", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },

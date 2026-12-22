@@ -203,7 +203,7 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
     }
 }
 
-fn prop<'v>(props: &'v [(Rc<str>, Owned)], label: &str) -> Option<&'v Owned> {
+pub(crate) fn prop<'v>(props: &'v [(Rc<str>, Owned)], label: &str) -> Option<&'v Owned> {
     props.iter().find(|(l, _)| &**l == label).map(|(_, v)| v)
 }
 
@@ -230,6 +230,7 @@ fn placement_prop(props: &[(Rc<str>, Owned)]) -> Placement {
 }
 
 /// The `align` prop of a `Popup`: the tag of the prelude's `Align` (`Start` is 0, `Center` 1, `End` 2).
+/// `Stretch` and `Between` place a popup at the `Center`, as the default.
 fn align_prop(props: &[(Rc<str>, Owned)]) -> Align {
     match prop(props, "align").map(Owned::tag) {
         Some(0) => Align::Start,
@@ -262,7 +263,7 @@ fn keyboard_prop(props: &[(Rc<str>, Owned)]) -> Keyboard {
     }
 }
 
-fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
+pub(crate) fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
     matches!(prop(props, label), Some(value) if matches!(value.info().ty(), Ty::Bool) && value.words()[0] != 0)
 }
 

@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use kachel_ir::Owned;
+use kachel_ir::{Owned, Ty};
 
 use crate::{Align, Kind, Node};
 
@@ -1176,6 +1176,38 @@ fn sides(props: &[(Rc<str>, Owned)], base: &str) -> [f32; 4] {
     [side("top", axis_y), side("right", axis_x), side("bottom", axis_y), side("left", axis_x)]
 }
 
+/// The tag of an enum prop of the prelude (`Align`, the order of its variants), if the element has it.
+fn enum_tag(props: &[(Rc<str>, Owned)], label: &str) -> Option<u64> {
+    crate::prop(props, label).map(Owned::tag)
+}
+
+/// An `int` prop, if the element has it.
+fn opt_int(props: &[(Rc<str>, Owned)], label: &str) -> Option<i64> {
+    crate::prop(props, label).and_then(|value| matches!(value.info().ty(), Ty::Int).then(|| value.words()[0] as i64))
+}
+
+/// The cross axis of an `align` or `align_self` tag of the prelude's `Align`: `Stretch` stretches, and `Between`, which
+/// spreads items along the main axis only, acts as `Start`, as in CSS.
+fn cross_align(tag: u64) -> Align {
+    match tag {
+        1 => Align::Center,
+        2 => Align::End,
+        3 => Align::Stretch,
+        _ => Align::Start,
+    }
+}
+
+/// The main axis of a `justify` tag of the prelude's `Align`: `Between` spreads the items, and `Stretch` acts as `Start`,
+/// as in CSS (`justify-content: stretch` packs the items at the start).
+fn justify_of(tag: u64) -> Justify {
+    match tag {
+        1 => Justify::Center,
+        2 => Justify::End,
+        4 => Justify::Between,
+        _ => Justify::Start,
+    }
+}
+
 /// The start values of an element, before the utilities of its `style` list: nothing is padded, margined, backgrounded or
 /// rounded, the flex factors are the defaults of taffy (grow 0, shrink 1), the sizes are the `width` and `height` props,
 /// and the inherited values are the root defaults (the parent's values are folded in later). A `Row` centers its children
@@ -1187,6 +1219,11 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         Kind::Component { .. } | Kind::Error { .. } => return None,
         _ => Align::Start,
     };
+    // A popup's `align` is its placement next to its parent, not its items (ADR 0076, "Surfaces"): its items keep the default.
+    let items = match enum_tag(props, "align") {
+        Some(tag) if !matches!(kind, Kind::Popup { .. }) => cross_align(tag),
+        _ => items,
+    };
     Some(Computed {
         padding: sides(props, "padding").map(|v| v.max(0.0)),
         // A panel's `margin` is its distance to the edges of its output, not a spacing around it (ADR 0076, "Surfaces").
@@ -1194,18 +1231,18 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         gap: crate::opt_length(props, "gap").unwrap_or(0.0).max(0.0),
         background: [0; 4],
         color: DEFAULT_COLOR,
-        justify: Justify::Start,
+        justify: enum_tag(props, "justify").map_or(Justify::Start, justify_of),
         items,
-        align_self: None,
-        wrap: false,
-        grow: 0.0,
-        shrink: 1.0,
+        align_self: enum_tag(props, "align_self").map(cross_align),
+        wrap: crate::bool_prop(props, "wrap"),
+        grow: opt_int(props, "grow").map_or(0.0, |grow| grow.max(0) as f32),
+        shrink: opt_int(props, "shrink").map_or(1.0, |shrink| shrink.max(0) as f32),
         width: crate::opt_length(props, "width"),
         height: crate::opt_length(props, "height"),
-        min_width: None,
-        min_height: None,
-        max_width: None,
-        max_height: None,
+        min_width: crate::opt_length(props, "min_width"),
+        min_height: crate::opt_length(props, "min_height"),
+        max_width: crate::opt_length(props, "max_width"),
+        max_height: crate::opt_length(props, "max_height"),
         border: [0.0; 4],
         border_color: None,
         radius: crate::opt_length(props, "radius").unwrap_or(0.0),
