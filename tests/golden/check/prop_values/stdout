@@ -4,16 +4,16 @@ prop_values.kl:5:24: error[E0329]: `padding_left` cannot be negative
 prop_values.kl:5:36: error[E0329]: `gap` cannot be negative
   label at 5:36: a negative length
   note: padding and gap are 0px or more
-prop_values.kl:11:11: error[E0330]: `place` only works on a child of a `Box`
-  label at 11:11: the parent is a `Row`
+prop_values.kl:12:11: error[E0330]: `place` only works on a child of a `Box`
+  label at 12:11: the parent is a `Row`
   note: a `Row` or `Column` lays its children out in a line; put the child in a `Box` to place it
-prop_values.kl:14:26: error[E0330]: `x` only works on a child of a `Box`
-  label at 14:26: the parent is a `Row`
+prop_values.kl:15:26: error[E0330]: `x` only works on a child of a `Box`
+  label at 15:26: the parent is a `Row`
   note: a `Row` or `Column` lays its children out in a line; put the child in a `Box` to place it
-prop_values.kl:22:19: error[E0331]: `opacity` must be between 0.0 and 1.0
-  label at 22:19: outside 0.0 to 1.0
+prop_values.kl:23:19: error[E0331]: `opacity` must be between 0.0 and 1.0
+  label at 23:19: outside 0.0 to 1.0
   note: 0.0 is invisible, 1.0 is opaque; a computed value is clamped
-prop_values.kl:28:26: error[E0332]: `Shadow` has no option `blurr`
-  label at 28:26: not an option
+prop_values.kl:29:26: error[E0332]: `Shadow` has no option `blurr`
+  label at 29:26: not an option
   note: the options are x, y, blur, spread, color
   note: did you mean `blur`?

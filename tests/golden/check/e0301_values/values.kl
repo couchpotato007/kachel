@@ -81,13 +81,13 @@ fn let_non_value()
   print(f("a"))
 end
 
--- Section E0301, a function with a `where` clause used as an int.
+-- Section E0301, inferred signature: the message shows the constraint of `max2` as a where clause.
 fn max2(a, b)
   if a > b then a else b end
 end
 
 fn max2_as_int()
-  -- E0301: `max2` is a function, and the annotation says int
+  -- E0301: `max2` is no int; its type is shown with `where ord a`
   let f: int = max2
   print(f)
 end
@@ -113,13 +113,13 @@ fn pipe_stage()
   print(xs)
 end
 
--- Section E0301, rows: a function with an open record parameter, used as an int.
+-- Section E0301, rows: the message shows the open record of a parameter. Each function below is used as an int.
 fn same_x(r)
   r == r and r.x == 1
 end
 
 fn row_equal()
-  -- E0301: `same_x` is a function, and the annotation says int
+  -- E0301: `same_x` is no int; its row carries a constraint from `==`
   let f: int = same_x
   print(f)
 end
@@ -131,7 +131,7 @@ fn length_xy(p)
 end
 
 fn row_type_in_message()
-  -- E0301: `length_xy` is a function, and the annotation says int
+  -- E0301: `length_xy` is no int; its record type has two fields and a row variable
   let f: int = length_xy
   print(f)
 end
@@ -141,7 +141,7 @@ fn sum2(a, b)
 end
 
 fn row_vars_two()
-  -- E0301: `sum2` is a function, and the annotation says int
+  -- E0301: `sum2` is no int; its two parameters have a row variable each
   let f: int = sum2
   print(f)
 end
@@ -183,16 +183,16 @@ fn unit_add_int()
 end
 
 fn unit_annotation()
-  let d: Duration = 3px
   -- E0301: `3px` is a Length, and `d` is annotated Duration
+  let d: Duration = 3px
   print(d)
 end
 
--- Section E0301, where clauses: the error shows the constraints of the function.
+-- Section E0301, where clauses: the message shows the constraints. Each function below is used as an int.
 fn add(a, b) a + b end
 
 fn where_clause_fn()
-  -- E0301: `add` is a function, and the annotation says int
+  -- E0301: `add` is no int; its type is shown with one constraint
   let f: int = add
   print(f)
 end
@@ -200,7 +200,7 @@ end
 fn ordered(a, b) a + a > a and b == b end
 
 fn where_order_fn()
-  -- E0301: `ordered` is a function, and the annotation says int
+  -- E0301: `ordered` is no int; its type is shown with several constraints, in a fixed order
   let g: int = ordered
   print(g)
 end

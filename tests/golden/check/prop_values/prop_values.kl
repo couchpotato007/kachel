@@ -8,6 +8,7 @@ end
 -- Section E0330: a placement prop on a child that is not in a Box.
 component PlaceInRow({open})
   Row {
+    -- E0330: `place` works only on a child of a Box, and the parent is a Row
     Box { place = TopRight, Text { text = "a" } },
     if open then
       -- E0330: `x` is a placement prop, and the parent of this Text is a Row, not a Box

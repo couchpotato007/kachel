@@ -49,8 +49,8 @@ values.kl:177:15: error[E0301]: expected Length, found Duration
   label at 177:9: Length expected because of this operand
 values.kl:182:15: error[E0301]: expected Length, found int
   label at 182:9: Length expected because of this operand
-values.kl:186:21: error[E0301]: expected Duration, found Length
-  label at 186:10: Duration expected because of this annotation
+values.kl:187:21: error[E0301]: expected Duration, found Length
+  label at 187:10: Duration expected because of this annotation
 values.kl:196:16: error[E0301]: expected int, found fn(a, a) -> a where num a
   label at 196:10: int expected because of this annotation
 values.kl:204:16: error[E0301]: expected int, found fn(a, b) -> bool where num a, ord a, eq b

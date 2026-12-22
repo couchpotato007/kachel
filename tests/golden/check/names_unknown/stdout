@@ -3,12 +3,12 @@ names.kl:41:15: error[E0215]: unknown type name `Missing`
 names.kl:50:33: error[E0216]: recursive type alias `Chain`
   label at 50:6: `Chain` refers to `Chain`
   note: use an enum for recursive data
-names.kl:54:13: error[E0216]: recursive type alias `Ping`
+names.kl:55:13: error[E0216]: recursive type alias `Ping`
   label at 53:6: `Ping` refers to `Pong`
-  label at 54:6: `Pong` refers to `Ping`
+  label at 55:6: `Pong` refers to `Ping`
   note: use an enum for recursive data
-names.kl:43:12: error[E0215]: unknown type name `Solid`
-  label at 43:12: no enum of this name
+names.kl:44:12: error[E0215]: unknown type name `Solid`
+  label at 44:12: no enum of this name
 names.kl:11:5: error[E0201]: undefined name `Circl`
   label at 11:5: not a variant of any enum in scope
 names.kl:30:9: error[E0213]: ambiguous variant `Leaf`

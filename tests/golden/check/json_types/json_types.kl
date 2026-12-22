@@ -7,8 +7,8 @@ fn parse(s: string)
 end
 
 fn decode_value()
-  let f = json.decode
   -- E0324: `json.decode` is used as a value; it must be called
+  let f = json.decode
   print(f)
 end
 
