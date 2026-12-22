@@ -1,0 +1,39 @@
+int literal forms: 1307
+float product: 3.0
+float sum: 0.30000000000000004
+small float: 1e-7
+float division: 3.5
+negated float: -1.5
+float remainder: 1.5
+division by zero gives inf: inf
+negative division by zero: -inf
+zero divided by zero: NaN
+nan == nan: false
+nan != nan: true
+tuple with nan == itself: false
+Some(nan) == Some(nan): false
+record with nan == itself: false
+0.0 == -0.0: true
+1.5 == 1.5: true
+-0.0 < 0.0: true
+NaN < 1.0: false
+1.0 < NaN: true
+-NaN < 1.0: false
+NaN >= NaN: true
+float of int: 3.0
+int truncates toward zero: 2
+int of a negative float: -2
+float division after conversion: -3.5
+show of a float plus text: 1.0!
+show of a bool: true
+show of unit: ()
+show of a builtin function: <fn>
+function value: <fn>
+call through a local: 5
+before the minus line: 5
+after the minus line: 3
+tuple statement after a let: 3
+compound assignments on int: 14
+compound assignments on float: 1.25
+concatenated var: ab
+assignment in a nested block: 5
