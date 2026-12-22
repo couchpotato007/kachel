@@ -22,9 +22,12 @@ the effort goes into services, i.e. the connections to niri, D-Bus, PipeWire, CL
 
 ## Development
 - Toolchain only via the flake: `nix develop -c cargo test` (the flake is created in the first M1 ticket).
-- **Resources:** the container has 2 cores and 4 GB RAM, and `/tmp` is RAM. Only **one** cargo process at a time:
-  never parallel builds, never several implementer agents that each build, never `cargo` outside the devshell (it sets
-  `CARGO_TARGET_DIR` on disk and limits jobs). Prefer `cargo test -p <crate>`.
+- **Resources:** the user's machine has 8 cores and 15 GB RAM. Only **one** cargo process at a time: never parallel builds,
+  never several implementer agents that each build, never `cargo` outside the devshell (it links with mold). The golden
+  cases run in parallel, one thread per core; the whole suite takes about 100 s. Prefer `cargo test -p <crate>`.
+- **Stay inside the working directory:** run cargo through `.agent-notes/dev.sh [-C WORKTREE] cargo ...` (untracked; it puts
+  `CARGO_HOME`, `CARGO_TARGET_DIR`, `TMPDIR` and `XDG_CACHE_HOME` under the checkout and holds a lock, so only one cargo runs).
+  Worktrees go to `.worktrees/`, work orders and notes to `.agent-notes/` (both untracked, listed in `.git/info/exclude`).
 - Commit only when the user asks.
 
 ## Agent skills

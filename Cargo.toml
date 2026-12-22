@@ -19,3 +19,11 @@ indexmap = "2"
 regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 chrono-tz = "0.10"
+
+# Tests run the debug binary hundreds of times: the dependencies (Cranelift, wgpu, taffy, cosmic-text) are optimized, the
+# workspace crates stay quick to rebuild. Line tables only keep the binaries small and the links fast.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
