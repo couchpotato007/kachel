@@ -1,3 +1,0 @@
-pub fn main()
-  print(Option.Foo)
-end

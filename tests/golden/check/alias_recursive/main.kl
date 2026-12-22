@@ -1,8 +1,0 @@
-type Chain = {value: int, next: Chain}
-
-type Ping = Pong
-type Pong = Ping
-
-pub fn main()
-  print(1)
-end

@@ -1,2 +1,0 @@
-unknown_variant.kl:2:16: error[E0214]: enum `Option` has no variant `Foo`
-  label at 2:16: not a variant of this enum
