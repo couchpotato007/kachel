@@ -1,96 +1,189 @@
 # Styles
 
-Spacing and colors as typed utilities for the `style` property of every element.
+The look of an element: named properties for layout and text, and a stack of paints for its box.
 
-## Styles (`kachel/style`)
+Every property is written at most once, in any order (ADR 0076). A property is a binding like any other: it is evaluated
+again when what it reads changes. An element with no properties has no padding and no paint. How a value glides to a new one
+(`~`) is in `kachel doc guide motion`.
 
-`import "kachel/style" as s` gives typed utilities for the `style: [Style]` prop of every element (ADR 0033, ADR 0062;
-reference: `kachel doc kachel/style`). Spacing (`p px py pt pr pb pl`, margins `m mx my mt mr mb ml`, `gap`) takes steps of a 4px
-scale, so `s.p(2)` is 8px; `_px` forms take a `Length` (`s.p_px(7px)`); a negative step panics (`E0514`). `s.bg(c)` and
-`s.fg(c)` set background and text color. The palette is Tailwind v3's (`s.slate_800`, `s.white`, `s.transparent`):
-ordinary `Color` values. A theme is an ordinary package of `Color` and `[Style]` constants; there is no theme mechanism. Layout: `s.justify_start|center|end|between` set the main axis of a `Row`, `Column` or `Box`,
-`s.items_start|center|end` the cross axis (a `Row` starts with `items_center`, the others with `items_start`). `s.grow`, `s.grow_0`, `s.shrink`, `s.shrink_0`
-set the flex factors of a child; a `Box` with `s.grow` is a spacer. Sizes `s.w`, `s.h`, `s.min_w`, `s.min_h`, `s.max_w`,
-`s.max_h` take steps or `_px` lengths (`s.max_w_px(20px)`). Containers in the scene JSON show `direction`, `gap`,
-`justify`, `items`. Later utilities win; the scene JSON lists each node's `style` with `overridden` marks and its
-`computed` values. Styles are values: bundle them in `let`s and combine them with `array.concat`.
+## Spacing and size
 
-Borders take pixels, not steps: `s.border` is 1px, `s.border_0`, `s.border_2`, `s.border_4` and `s.border_8` the widths,
-`s.border_x` (`border_y`, `border_t`, `border_r`, `border_b`, `border_l`) one or two sides, `s.border_px(3px)` a free width.
-`s.border_color(c)` sets the color; without it the border has the text color of the element. `s.rounded_xs` to
-`s.rounded_full` are Tailwind v4's radii (`s.rounded_px(5px)` is free). `s.text_xs` to `s.text_3xl` set the font size;
-`s.font_normal`, `s.font_medium`, `s.font_semibold` and `s.font_bold` the weight (from 600 the bold face). `s.opacity(50)`
-paints the element and its children at half strength; outside 0 to 100 it panics (`E0515`). The text color (`fg`), the text
-size and the font weight pass from a parent to its children when the child does not set them; without a utility above,
-the root defaults (white, 14px, 400) apply. `inherited` in the scene JSON lists the values that came from a utility.
-`s.hover([...])` and `s.pressed([...])` take a list of utilities that apply while the pointer is over the element, or
-presses it; they fold in place (a later utility still wins) and may nest. Program code cannot read this state: the
-inspector drives it (`pointer`), and the scene JSON shows each node's `hovered` and `pressed`.
-
-Transforms are paint only (#111): `s.translate_x(n)` and `s.translate_y(n)` move the element by steps of the 4px scale
-(`s.translate_y(-1)` lifts it 4px), `s.translate_x_px(8px)` and `s.translate_y_px(-2px)` by a free length. `s.scale(percent)`
-and `s.scale_50`, `_75`, `_90`, `_95`, `_100`, `_105`, `_110`, `_125`, `_150` scale it about its centre (Tailwind v4's values;
-a negative percent is 0). The layout does not move: the element is painted and hit-tested where it is drawn, so a click on a
-translated button needs its painted place, and the `painted` box of the scene JSON shows it when it differs from `bounds`.
-`computed` shows `translate` and `scale` when they are not the default. Children paint under the transform of their parent.
-A transition of a transform is in the `transform` group (see `docs/guides/motion.md`).
-
-Shadows and gradients are paint only too (#113, ADR 0070). `s.shadow_none`, `s.shadow_2xs`, `s.shadow_xs`, `s.shadow_sm`
-(also `s.shadow`), `s.shadow_md`, `s.shadow_lg`, `s.shadow_xl` and `s.shadow_2xl` are Tailwind v4's box shadows, one or two
-layers of black at 5 to 25 %. A shadow is drawn outside the element's box and under its background: nothing of it shows
-under the element. `s.shadow_color(c)` sets the colour of every layer, wherever it is written in the list
-(`s.shadow_lg, s.shadow_color(#2563eb80)` for a soft blue one). `s.bg_linear_to_t`, `_tr`, `_r`, `_br`, `_b`, `_bl`, `_l` and
-`_tl` make the background a linear gradient towards that side or corner. Its stops follow the direction: `s.from(c)` at
-0 %, `s.via(c)` at 50 % (only when written) and `s.to(c)` at 100 %. A missing `from` or `to` is transparent, so `s.from(c)`
-alone fades to nothing. The stops are mixed in OKLab, premultiplied by alpha, as the colour transitions are. A gradient
-replaces the background colour. `computed` shows `shadow` (its layers) and `gradient` (its direction and stops) when set.
+- `padding` and `margin` are lengths, each also as `_x`, `_y`, `_top`, `_right`, `_bottom` and `_left`. The more specific one
+  wins, whatever the order: a side over an axis, an axis over all. `gap` is the space between the children of a `Row`,
+  `Column` or `Box`.
+- A negative padding or gap is `E0329`; a margin may be negative.
+- `width` and `height` set the size, else the content does (a root fills its surface). `min_width`, `min_height`, `max_width`
+  and `max_height` limit it.
 
 ```kachel check
-import "kachel/style" as s
-
-component Panel()
-  Box { style = [s.p(4), s.rounded_lg, s.bg_linear_to_r, s.from(s.sky_500), s.via(s.white), s.to(s.violet_600), s.shadow_md, s.shadow_color(#00000040)] }
-end
-```
-
-```kachel check
-import "kachel/style" as s
-
-component Lift()
-  Button { text = "lift", style = [s.p(2), s.translate_y(-1), s.scale_95, s.bg(s.slate_700)] }
-end
-```
-
-`s.self_start`, `s.self_center`, `s.self_end` and `s.self_stretch` align one child on the cross axis of its container, whatever
-the container's `items` say (CSS `align-self`; `items_*` is the default for every child). `s.self_stretch` fills the cross
-axis (the height in a `Row`, the width in a `Column`) unless the child has its own size there. `s.self_auto` gives the choice
-back to `items`, the default. `s.flex_wrap` lets a `Row`, `Column` or `Box` continue on the next line when its children do
-not fit, and `s.flex_nowrap` (the default) keeps them on one line. With `flex_wrap` the `gap` applies between the lines too.
-The scene JSON shows `align_self` on a child that has one, and `wrap` on a container that wraps.
-
-```kachel check
-import "kachel/style" as s
-
-component Tags()
-  Row { style = [s.flex_wrap, s.gap(1), s.w_px(120px), s.items_start],
-    Box { style = [s.w(10), s.h(10), s.self_end, s.bg(s.red_500)] },
-    Box { style = [s.w(10), s.h(20), s.self_center, s.bg(s.blue_500)] },
-    Box { style = [s.w(10), s.self_stretch, s.bg(s.green_500)] },
+component Card()
+  Column {
+    padding = 12px, padding_top = 8px, gap = 4px, min_width = 160px, max_width = 320px,
+    Text { text = "title", margin_bottom = 4px },
+    Text { text = "body", padding_x = 2px },
   }
 end
 ```
 
-```kachel run
-import "kachel/style" as s
-import "std/array"
+```kachel check
+component Sides()
+  Row {
+    justify = Between, min_height = 24px, max_height = 48px, padding_right = 8px, padding_bottom = 2px, padding_left = 12px,
+    Box { width = 20px, height = 20px, margin_top = 2px, margin_right = 6px },
+    Box { width = 20px, height = 20px, margin_x = 4px, margin_y = 1px },
+    Box { width = 20px, height = 20px, margin_left = -4px },
+  }
+end
+```
 
-let card = [s.p(2), s.bg(s.slate_800)]
+## Rows, columns and boxes
+
+- `justify` places the children on the main axis (`Start`, the default, `Center`, `End`, `Between`), `align` on the cross
+  axis (`Start`, `Center`, `End`, `Stretch`). A `Row` starts with `align = Center`, a `Column` and a `Box` with `Start`.
+- `align_self` on one child replaces its container's `align` for it.
+- `grow` and `shrink` (`int`) are the flex factors of a child: a `Box { grow = 1 }` is a spacer.
+- `wrap = true` continues on the next line when the children do not fit; `gap` applies between the lines too.
+
+```kachel check
+component Tags()
+  Row {
+    wrap = true, gap = 4px, width = 120px, align = Start,
+    Box { width = 40px, height = 40px, align_self = End, paint = [Fill(#ef4444)] },
+    Box { width = 40px, align_self = Stretch, paint = [Fill(#3b82f6)] },
+    Box { grow = 1, shrink = 0 },
+    Text { text = "last" },
+  }
+end
+```
+
+A child of a `Box` can leave the flow: `place` puts it at one of the nine places of the box (`TopLeft`, `TopCenter`,
+`TopRight`, `MiddleLeft`, `Middle`, `MiddleRight`, `BottomLeft`, `BottomCenter`, `BottomRight`), and `x` and `y` move it right
+and down from there. `x` or `y` alone mean `TopLeft`. In a `Row` or `Column` they are `E0330`.
+
+```kachel check
+component Badge({count = 3})
+  Box {
+    width = 32px, height = 32px, radius = 6px, paint = [Fill(#334155)],
+    Text { text = "{count}", place = TopRight, x = 4px, y = -4px, size = 10px, padding_x = 3px, radius = 6px, paint = [Fill(#ef4444)] },
+  }
+end
+```
+
+## Text values
+
+`color`, `size` (a length) and `weight` (1 to 1000, bold from 600) are allowed on every element and pass on to its children
+until one sets its own. Nothing else is inherited. Without any the text is white, 14px and 400. `inherited` in the `computed`
+values of the scene JSON names the ones that came from an ancestor.
+
+```kachel check
+component Entry({title, detail})
+  Column {
+    color = #e2e8f0, size = 12px,
+    Text { text = title, weight = 700, size = 14px },
+    Text { text = detail },
+  }
+end
+```
+
+## Paint
+
+`paint: [Paint]` is painted from the first entry to the last, in the element's box with its `radius`. Paints take no room in
+the layout, a border neither: `padding` makes the room.
+
+| Paint | What it paints |
+| --- | --- |
+| `Fill(color)` | the box in one color |
+| `Gradient(direction, colors)` | a linear gradient through evenly spaced colors, mixed in OKLab |
+| `Border(width, color)` | a border inside the box, on all sides |
+| `BorderTop`, `BorderRight`, `BorderBottom`, `BorderLeft` `(width, color)` | a border on one side |
+| `Shadow({x, y, blur, spread, color})` | a shadow outside the box; nothing of it shows under the box |
+
+- The `Direction` of a gradient is `Up`, `Down`, `ToLeft`, `ToRight`, `ToTopLeft`, `ToTopRight`, `ToBottomLeft` or
+  `ToBottomRight`.
+- A record written directly in `Shadow` may leave fields out: `x`, `y`, `blur` and `spread` are then 0px and `color` is
+  `#00000040`. A field it does not have is `E0332`.
+- A stack may hold the same paint more than once: two shadows, a gradient over a fill, two borders.
+- Paints are ordinary values, so a function can return a stack. Write what several elements share as a function or as a
+  component.
+
+```kachel check
+fn face(top: Color, bottom: Color): [Paint]
+  [
+    Shadow({y = 1px, blur = 3px}),
+    Gradient(Down, [top, bottom]),
+    Border(1px, #00000040),
+    BorderTop(1px, #ffffff40),
+  ]
+end
+
+component Panes()
+  Row {
+    gap = 8px,
+    Box { width = 60px, height = 24px, radius = 4px, paint = face(#5a9bf5, #2f6be0) },
+    Box { width = 60px, height = 24px, paint = [Fill(#1e293b), BorderLeft(2px, #38bdf8), BorderRight(1px, #334155), BorderBottom(1px, #334155)] },
+  }
+end
+```
+
+## Opacity and transforms
+
+`opacity` (0.0 to 1.0; a literal outside is `E0331`) applies to the element and its children. `translate_x` and `translate_y`
+move the element by a length, `scale` scales it about its centre (`1.0` is its size). They change paint only: the layout does
+not move, and the children go along. The element is hit where it is drawn; the scene JSON shows that box as `painted` when it
+differs from `bounds`.
+
+```kachel check
+component Lifted()
+  Box { padding = 8px, opacity = 0.9, translate_x = 2px, translate_y = -2px, scale = 1.05, paint = [Fill(#334155)], Text { text = "up" } }
+end
+```
+
+## Hover and pressed: a button
+
+There is no button element: every element takes `on_click`, and `hover` and `pressed` are blocks of properties that replace
+the base values while the pointer is over the element or presses it. `pressed` wins over `hover`.
+
+```kachel check
+import "kachel/palette" as p
+
+component TextButton({text, active = false, on_click})
+  Box {
+    on_click = on_click, padding_x = 8px, padding_y = 4px, radius = 4px, color = p.white,
+    paint = [Fill(if active then p.sky_600 else p.slate_700 end)],
+    hover = { paint = [Fill(p.slate_600)], color = p.sky_200 },
+    pressed = { scale = 0.95 },
+    Text { text },
+  }
+end
+
+component Demo()
+  state count = 0
+  TextButton { text = "clicked {count}", on_click = fn() count = count + 1 end }
+end
+```
+
+- A block is written directly as the value (`E0333` otherwise). It may not hold handlers, `id`, `text`, `place` or another
+  block (`E0334`).
+- A block reaches the children only through the inherited text values, as `color` does here.
+- Program code cannot read this state; `on_hover` is for program logic (`kachel doc guide surfaces`). The inspector drives it
+  (`pointer`), and the scene JSON lists a node's `modifiers`, each with `active`.
+- `starting` and `exiting` are blocks too: see the `motion` guide.
+
+## Colors and themes
+
+`kachel/palette` has the Tailwind v3 palette as `Color` constants (`p.slate_800`, `p.white`, `p.transparent`). A theme is an
+ordinary package of constants, functions and components; there is no theme mechanism.
+
+```kachel run
+import "kachel/palette" as p
+
+let surface = [Fill(p.slate_800), Border(1px, p.slate_600)]
 
 pub fn main()
-  print(array.concat(card, [s.gap(1)]))
+  print(surface)
 end
 ```
 
 ```output
-[P(Steps(2)), Bg(#1e293b), Gap(Steps(1))]
+[Fill(#1e293b), Border(1px, #475569)]
 ```

@@ -58,7 +58,7 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
 An agent's loop: act, then wait, then look.
 
 ```sh
-inspect --socket S pointer surface=bar-DP-1 x=20 y=20 action=move   # starts a 200 ms transition
+inspect --socket S pointer surface=bar-DP-1 x=20 y=20 action=move   # starts a 200 ms glide
 inspect --socket S --json wait                                       # {"waited": 304} on a fake clock: nothing moves any more
 inspect --socket S screenshot surface=bar-DP-1 --out after.png
 ```
@@ -68,11 +68,11 @@ On a fake clock, `wait` moves the clock itself, so the same three lines show the
 ## Finding nodes and revisions (#121)
 
 - `find [surface=NAME] [type=T] [text=S] [id=ID]`: the nodes that match every criterion given (at least one is needed).
-  `type` is the node type as `tree` writes it (`Button`), `text` a part of the node's `text` prop (case sensitive), `id`
+  `type` is the node type as `tree` writes it (`Text`), `text` a part of the node's `text` prop (case sensitive), `id`
   the node's id. Each match gives its surface, its path (the form `click` takes), its type, and its id and text when it has
   them. A node that is leaving (`exiting`, a ghost of an `if`) is still found, with `"exiting": true`. `find` and `tree`
   also report the `revision`.
-- `id` is a prop of every built-in element: `Button { text = "go", id = "go" }`. It names the element for `find` and for
+- `id` is a prop of every built-in element: `Text { text = "go", id = "go" }`. It names the element for `find` and for
   agents; it changes neither layout nor paint. Two elements of one surface with the same id give W0015 (`kachel explain
   W0015`): once on stderr at runtime, and in the `warnings` of the surface in `tree`. An element that is leaving does not
   count, so an id can move from one element to the next.

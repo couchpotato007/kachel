@@ -238,6 +238,9 @@ Progress on `m6-look-and-motion` (strictly one ticket after another; draft PR #1
   (`style` beside a named look property, until M6-10), E0306 names the closest prop.
 - Tests are faster (9666f32): golden cases in parallel, dependencies at opt-level 2, mold; whole suite about 100 s on 8 cores.
 - #149 (inserted before #134, at the user's request) done: golden cases check named values with `expect` files (ADR 0080); `render/scene_format` is the one full scene snapshot.
+- #140 (M6-09a) done: `kachel/palette`; `Text` takes the box properties (padding, paint, `on_click`, ...); the sample bar, the
+  guides, LANGUAGE.md (800 of 800 lines) and SPEC use the new form. A `Text` starts at its rounded box where `Button` centred
+  its label exactly, so digits in the bar's PNGs moved by less than a pixel.
 - #139 (M6-08) done: `starting`/`exiting` blocks (E0334 nested), their motion (block `~`, else the property's, else `Ease(150ms)`), returning from a ghost, paint stacks in them; Reduce Motion cross-fades stacks.
 - #138 (M6-07) done: `~` in `hover`/`pressed` blocks, stacks glide or cross-fade (`paint_shown`, `paint_run`), `~` on a paint's argument (`PAINT_ARGS`, `animations` paths `paint[0].color`).
 - #137 (M6-06) done: the operator `~` (prelude `Motion`, E0327 elsewhere, E0335), driven by the M5 runs with delays.

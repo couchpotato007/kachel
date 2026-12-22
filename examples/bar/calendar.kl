@@ -1,4 +1,3 @@
-import "kachel/style" as s
 import "std/array"
 import "std/option"
 import "std/str"
@@ -57,25 +56,41 @@ component Calendar({close})
   derived rows = weeks(lead(day, weekday), days_in(year, month))
   -- The surface of a panel is as large as the panel and cuts off what is painted outside: the panel is a clear margin around
   -- the card, wide enough for the card's shadow and for its slide.
-  Panel { position = TopRight, keyboard = OnDemand, on_dismiss = close,
-    style = [s.pt(2), s.pr(2), s.pb(10), s.pl(6), s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
-    Column { style = [s.gap_px(2px), s.bg_linear_to_b, s.from(#3b4252), s.to(#2e3440), s.rounded_lg, s.shadow_xl, s.p(3)],
-      Text { text = time.format(now, "%B %Y"), id = "calendar-title", style = [s.font_bold, s.text_sm, s.fg(#eceff4), s.self_center] },
-      Row { style = [s.gap_px(2px)],
+  Panel {
+    position = TopRight, keyboard = OnDemand, on_dismiss = close,
+    padding_top = 8px, padding_right = 8px, padding_bottom = 40px, padding_left = 24px,
+    opacity = 1.0 ~ Ease(200ms), translate_y = 0px ~ Ease(200ms),
+    starting = { opacity = 0.0, translate_y = -8px },
+    exiting = { opacity = 0.0, translate_y = -8px },
+    Column {
+      gap = 2px, padding = 12px, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
+        Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
+        Gradient(Down, [#3b4252ff, #2e3440ff]),
+      ],
+      Text { text = time.format(now, "%B %Y"), id = "calendar-title", weight = 700, size = 14px, color = #eceff4ff, align_self = Center },
+      Row {
+        gap = 2px,
         for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] key name do
-          Box { style = [s.w_px(24px), s.h_px(18px), s.justify_center, s.items_center],
-            Text { text = name, style = [s.text_xs, s.fg(#81a1c1)] },
+          Box {
+            width = 24px, height = 18px, justify = Center, align = Center,
+            Text { text = name, size = 12px, color = #81a1c1ff },
           },
         end,
       },
       for row in rows key row do
-        Row { style = [s.gap_px(2px)],
+        Row {
+          gap = 2px,
           for at in range(0, 7) key at do
             if row[at] == 0 then
-              Box { style = [s.w_px(24px), s.h_px(18px)] }
+              Box { width = 24px, height = 18px }
             else
-              Box { id = "day-{row[at]}", style = [s.w_px(24px), s.h_px(18px), s.justify_center, s.items_center, s.rounded_md, s.transition_colors, s.duration_150, if row[at] == day then s.bg(#5e81ac) else s.bg(#00000000) end, s.hover([s.bg(#4c566a)])],
-                Text { text = "{row[at]}", style = [s.text_xs, s.fg(#eceff4)] },
+              Box {
+                id = "day-{row[at]}", width = 24px, height = 18px, justify = Center, align = Center, radius = 6px,
+                paint = [Fill(if row[at] == day then #5e81acff else #00000000 end)] ~ Ease(150ms),
+                hover = { paint = [Fill(#4c566aff)] },
+                Text { text = "{row[at]}", size = 12px, color = #eceff4ff },
               }
             end
           end,

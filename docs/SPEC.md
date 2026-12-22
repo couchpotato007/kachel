@@ -369,24 +369,25 @@ ADR 0009.
 ### 10.1 Elements and components
 ```lua
 import "kachel/niri"
-import "kachel/style" as s
 import "std/array"
 import "std/time"
 
 component Workspaces({output})
-  Row { style = [s.gap_px(6px)],
-    for ws in niri.workspaces |> array.filter(fn(w) w.output == output end) key ws.id do
-      Button {
-        text = "{ws.idx}",
-        active = ws.is_focused,
+  Row {
+    gap = 6px,
+    for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
+      Box {
+        padding = 4px, radius = 4px, paint = [Fill(if ws.is_focused then #5e81ac else #333333 end)] ~ Ease(300ms),
+        hover = { paint = [Fill(#4c566a)] },
         on_click = fn() niri.focus_workspace(ws.id) end,
-      }
+        Text { text = "{ws.idx}" },
+      },
     end,
   }
 end
 
 component Clock({format = "%H:%M", color = #ffffff})
-  Text { text = time.format(time.now(1s), format), style = [s.fg(color)] }
+  Text { text = time.format(time.now(1s), format), color = color }
 end
 ```
 - `Name { ... }` is an element: named entries are properties, unnamed entries are children; `if`, `for ... key` and
@@ -396,8 +397,7 @@ end
   element: `Clock { format = "%H:%M:%S" }`.
 - A component call creates a **scope** that owns its `state`, `derived` values, opened sources and child scopes.
   Destroying the scope releases all of them. `state` and `derived` are only allowed in component bodies.
-- The built-in elements of M2 (at least `Row`, `Column`, `Text`, `Button`, `Box`) and their properties are fixed in
-  the M2 tickets.
+- The built-in elements are `Text`, `Row`, `Column`, `Box`, `Popup` and `Panel`; their properties are in section 10.7.
 
 ### 10.2 State, derived values and bindings
 - `state x = e` declares a reactive cell; `x = e`, `x += e` write it, but only in event handlers and in `main`.
@@ -409,7 +409,7 @@ end
   the same semantics.
 - **No effect system.** A binding or `derived` value that writes `state` or calls an action panics with `E0510`, with
   the location of the write and of the binding.
-- Animated bindings (`spring`, `tween`) come later.
+- A value glides to each new value with `~` (section 10.7).
 
 ### 10.3 Units and colors
 `px` (`Length`), `ms` and `s` (`Duration`) and `#rrggbb[aa]` (`Color`) are literals of distinct types; `8px + 200ms`
@@ -436,8 +436,8 @@ tree, its name and the state's name and type are unchanged. From M3 on the value
 included), and fake clocks and fakes keep running across a reload (ADR 0034, amended).
 
 ### 10.7 Look and motion (normative for M6)
-ADR 0076, 0077 and 0078. This section replaces the `style` list, `kachel/style`, `kachel/motion` and `Button` of the sections
-above and of section 11.2; until M6 is done, the code and `docs/LANGUAGE.md` follow those.
+ADR 0076, 0077 and 0078. It replaces the style utilities, the motion package and the button element of M4 and M5, which M6-10
+(#141) removes from the code.
 
 - **Properties.** Layout, text and behaviour are named properties, in any order. Every element takes `on_click`, `on_hover`,
   `on_key`, `id`, the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
@@ -499,8 +499,8 @@ and a golden test.
   client.
 - M5 (ADR 0067): `clock.advance` takes `by=N` (renamed from `time.advance` and `ms` in #122; the clock moves by frames, the transitions show their state at each frame
   and at the target) or `settle=true` (frames until no transition runs, E0032 after 60 s); it replies `{"advanced": ms}`.
-  A scene node whose transitions run carries `animations`: `[{property, from, to, progress, kind}]`, and its `computed`
-  carries `transition` (`{groups, duration, easing}`) when a transition is written.
+  A scene node whose transitions run carries `animations`: `[{property, from, to, progress, kind}]`, with the property
+  paths of section 10.7.
 - M5 (ADR 0033 amendment, #117): the prop `on_hover` (`fn(bool) -> ()`) on every built-in element, beside `on_key`. The
   pointer calls it with `false` for each node it leaves (deepest first), then with `true` for each node it enters (root
   down). The same order on the headless inspector and on Wayland. The handlers are not told whether the pointer is over
@@ -509,7 +509,7 @@ and a golden test.
   the focus set by clicks, and the bubbling of a key from the focused node to the root (ADR 0071). The inspector method
   `key {surface, key, text?, mods?}` replies `{"handled_by", "focused"}`; an unknown modifier is E0033. The scene marks the
   focused node with `"focused": true`.
-- M5 (ADR 0072, #118): the element `Popup {placement, align, offset, on_dismiss, on_hover, on_key, style, width, height}`:
+- M5 (ADR 0072, #118): the element `Popup {placement, align, offset, on_dismiss, on_hover, on_key, width, height}` with the look of 10.7:
   its children are its content, it takes no room in its parent, and it is a surface anchored to its nearest non-component
   ancestor. The prelude enums `Placement` (`Below` default, `Above`, `Left`, `Right`) and `Align` (`Start`, `Center`
   default, `End`); `offset` is a length (default `0px`). A popup with `on_dismiss` grabs: an outside `click` or `pointer`
@@ -517,7 +517,7 @@ and a golden test.
   `popup`, `parent`, `position` and `grab`; a bar carries `kind` `bar`. The replies of `click`, `pointer` and `key` carry
   `dismissed` (names, in call order) only when a popup was dismissed. On Wayland a popup is an `xdg_popup` (M5-12, #119);
   W0014 there only for a compositor without `xdg_wm_base`.
-- M5 (ADR 0073, #120): the element `Panel {position, margin, keyboard, exclusive_zone, width, height, style, on_dismiss, on_hover, on_key}` (`on_dismiss`: #125):
+- M5 (ADR 0073, #120): the element `Panel {position, margin, keyboard, exclusive_zone, width, height, on_dismiss, on_hover, on_key}` with the look of 10.7 (`on_dismiss`: #125):
   a surface of its own, open while it is rendered (`if open then Panel { ... } end`), on the output of the surface that holds
   it. `position` is the prelude enum `Position` (nine places, `TopCenter` default), `keyboard` the prelude enum `Keyboard`
   (`Never`, `OnDemand` default, `Exclusive`), `margin` and `exclusive_zone` lengths (`0px` default: no space reserved). On
@@ -528,35 +528,21 @@ and a golden test.
   the panel is dismissed: a press or `click` on another surface of the shell (the press is consumed), an `Escape` that no
   `on_key` handled, or the keyboard focus leaving the panel for a surface that is not the panel or its descendants. A
   leaving panel is never dismissed. The inspector's `dismissed` reply covers the press and the Escape.
-- M5 (ADR 0070, #113): the box shadows `s.shadow_none` to `s.shadow_2xl` (Tailwind v4 layers, `s.shadow_color`), the linear
-  gradients `s.bg_linear_to_*` with the stops `s.from`, `s.via` and `s.to` (mixed in premultiplied OKLab), and the transition
-  group `shadow` (`s.transition_shadow`; `transition` and `transition_all` cover it). Paint only. `computed` carries `shadow`
-  (`[{x, y, blur, spread, color}]`, the first layer on top) and `gradient` (`{direction, from, via, to}`, `via` only when
-  written) when set; the direction names are `to_t`, `to_tr`, `to_r`, `to_br`, `to_b`, `to_bl`, `to_l`, `to_tl`.
-- M5 (ADR 0068): the package `kachel/motion` has `spring(target, m)` and `tween(target, t)` (identity functions in program
-  code) and the presets `smooth`, `snappy` and `bouncy`. A call is allowed only as the whole value of a `Length` prop of a
-  built-in element or as a direct argument of a `kachel/style` utility in its `style` list; anywhere else it is E0327.
-  The UI animates such a value with a spring or a tween; `animations` entries of `kind` `spring` or `tween` carry the same
-  fields as the transitions.
+- M5 (ADR 0070, #113): shadows and linear gradients, mixed in premultiplied OKLab, are paint only. They are written as paints
+  (section 10.7).
 - M5 (ADR 0068 amendment, #124): `KACHEL_REDUCED_MOTION=1` (read once when a shell or a render starts; any other value is off)
   turns Reduce Motion on: the colours and the opacity animate as before, every other animated field jumps to its target, and
   an `if`/`for` element with a `starting` or `exiting` change of geometry fades its opacity over 150 ms instead. The scene of a
   surface has `"reduced_motion": true` at its top level when it is on.
-- M5 (ADR 0069, #112): the modifiers `starting(...)` and `exiting(...)` of `kachel/style`: `starting` lists the values an
-  element glides from when it appears (its first frame, or the `if` or `for` that builds it), `exiting` the values it glides
-  to while it leaves. An exiting node stays in the layout with `"exiting": true` in the scene and takes no pointer input;
-  `animations` entries of `kind` `starting` or `exiting` carry the same fields. It is removed when its glide is done. A
-  node's identity in the scene is stable across frames (ADR 0069).
-- M5 (ADR 0033 amendment, #111): the utilities `translate_x`, `translate_y` (steps or `_px`), `scale` (percent, Tailwind
-  v4 constants) and `delay` (ms, Tailwind constants), and the transition groups `transition_colors`, `transition_opacity`,
-  `transition`, `transition_transform`, `transition_all` and `transition_none`. Transforms are paint only: the scene node
-  adds `painted` `{x, y, w, h}` when it differs from `bounds`, `computed` shows `translate` (`["8px", "0px"]`) and `scale`
-  when not default, and `transition.delay` when not 0. `click`, `pointer node=`, `screenshot node=` and hit testing use the
-  painted box.
-- M5 (ADR 0033 amendment, #114): the utilities `self_auto`, `self_start`, `self_center`, `self_end` and `self_stretch` (the
-  cross-axis alignment of one child, over its container's `items`) and `flex_wrap` and `flex_nowrap` (a `Row`, `Column` or `Box`
-  breaks its children onto new lines; `gap` applies between the lines too). The scene node's `computed` shows `align_self`
-  when set and a container shows `"wrap": true` when it wraps.
+- M5 (ADR 0069, #112): the modifiers `starting` and `exiting` (blocks since M6): `starting` holds the values an element glides
+  from when it appears (its first frame, or the `if` or `for` that builds it), `exiting` the values it glides to while it
+  leaves. An exiting node stays in the layout with `"exiting": true` in the scene and takes no pointer input; `animations`
+  entries of `kind` `starting` or `exiting` carry the same fields. It is removed when its glide is done. A node's identity in
+  the scene is stable across frames (ADR 0069).
+- M5 (#111): transforms are paint only: the scene node adds `painted` `{x, y, w, h}` when it differs from `bounds`, `computed`
+  shows `translate` (`["8px", "0px"]`) and `scale` when not default. `click`, `pointer node=`, `screenshot node=` and hit
+  testing use the painted box.
+- M5 (#114): the scene node's `computed` shows `align_self` when set, and a container shows `"wrap": true` when it wraps.
 - M5 (#127): `fake.log {service}` replies with the actions the fake of that service recorded so far (E0010 for a service
   without a fake); `reload.status` replies `{generation, pending, ok, diagnostics, ms, compiled}` for the last reload.
 
@@ -580,10 +566,9 @@ and a golden test.
 
 ### 11.4 M4 (provisional until the M4 spec is done)
 - Inspector `pointer {surface, x, y | node, action}` with `action` one of `move`, `down`, `up`, `leave`: sets the
-  hover and pressed state that the modifiers of ADR 0033 read, headless and on Wayland; `click` stays as a shorthand.
+  hover and pressed state that the modifiers of section 10.7 read, headless and on Wayland; `click` stays as a shorthand.
   `tree` and `screenshot` show the result; every scene node carries `hovered` and `pressed`.
-- The scene JSON shows each node's utilities as written (overridden ones marked `overridden`) and the computed values
-  (inherited ones marked `inherited`), as ADR 0033 point 9 says.
+- The scene JSON shows each node's properties and its computed values (inherited ones marked `inherited`), see 10.7.
 - `kachel doc` (ADR 0061): the embedded packages, `kachel doc PKG[.NAME]` (E0027 for an unknown one); `kachel doc guides`
   and `kachel doc guide NAME` print the feature guides of `docs/guides/` (E0031 for an unknown name, ADR 0061 amendment).
 
@@ -621,10 +606,8 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   terminals and editors.
 - Plugins: Kachel packages loaded at runtime, registering entries of kinds `widget`, `panel`, `launcher_provider`,
   `service`, `shortcut`, `desktop_widget`.
-- Styling: typed utilities in `kachel/style` with Tailwind v4's vocabulary, tokens and modifiers (ADR 0033, M4);
-  shadows, gradients, grid, wrapping and transitions in M5.
-- Animation: `spring`, `tween` (package `kachel/motion`, ADR 0068), transitions on `if` and `for`; GPU rendering with wgpu
-  (ADR 0037).
+- Look and motion: section 10.7 (ADR 0076, 0077); GPU rendering with wgpu (ADR 0037); custom shaders, images and fonts in M7
+  (ADR 0079).
 
 ## 13. Milestones
 
