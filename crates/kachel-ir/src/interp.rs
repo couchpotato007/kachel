@@ -301,8 +301,8 @@ pub struct SessionState {
     /// The signals of the program: cells, memos and bindings. They hold the words of the runtime layout (ADR 0036,
     /// "Signals and UI"), which the interpreter reads and writes as they are.
     pub(crate) signals: Signals<Owned, Panic>,
-    /// Every signal made so far, in order, with its declaration if it is a `state` or `derived` value. The UI takes the
-    /// ones made by a closure from the position before the call.
+    /// The signals made since the tree was settled, in order, with their declaration if they are a `state` or `derived`
+    /// value. The UI takes the ones made by a closure from the position before the call.
     pub(crate) made: Vec<(NodeId, Option<Declared>)>,
     /// The event loop's state: the clock, the timers and the due queue (ADR 0025).
     pub(crate) sched: Rc<RefCell<Sched>>,
@@ -607,7 +607,7 @@ impl<'a> Session<'a> {
         self.evaluator.state().signals.deps(id)
     }
 
-    /// How many signals have been made so far: a mark for `made_since`.
+    /// The length of the log of made signals: a mark for `made_since`.
     pub fn made_mark(&self) -> usize {
         self.evaluator.state().made.len()
     }
@@ -615,6 +615,11 @@ impl<'a> Session<'a> {
     /// The signals made since `mark`, in order, with their declaration if they are a `state` or `derived` value.
     pub fn made_since(&self, mark: usize) -> Vec<(NodeId, Option<Declared>)> {
         self.evaluator.state().made[mark..].to_vec()
+    }
+
+    /// Forgets the signals made since `mark`: they were released, or everything that was built has its owner.
+    pub fn forget_made(&mut self, mark: usize) {
+        self.evaluator.state_mut().made.truncate(mark);
     }
 
     /// The items of an array, a range or a map (its pairs), in order: what a `for` region iterates over.

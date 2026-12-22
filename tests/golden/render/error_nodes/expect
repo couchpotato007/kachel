@@ -12,3 +12,13 @@ out.json #dup children[0].children[0].props.at = "main.kl:15:29"
 # time.after in a binding: the Error of Timed, with its code.
 out.json #timed children[0].children[0].props.code = "E0510"
 out.json #timed children[0].children[0].props.component = "Timed"
+# A state written in a `derived` value: the Error of Writes, and the Texts on both sides are drawn.
+# Regression: the renderer crashed when such a component was not the root (#163). The signals of the failed component counted
+# as those of Main, so Main also listed the state `n`.
+out.json #writes children[0].props.text = "before"
+out.json #writes children[1].children[0].props.code = "E0510"
+out.json #writes children[1].children[0].props.message = "state `n` is written in a binding or derived value, computed at 35:3"
+out.json #writes children[1].children[0].props.at = "main.kl:34:19"
+out.json #writes children[2].props.text = "after"
+out.json . root.state = {}
+out.json . root.derived = {}
