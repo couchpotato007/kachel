@@ -1,6 +1,4 @@
 import "std/time"
-import "kachel/style" as s
-
 component Clock({size = 32px})
-  Text { text = time.format(time.now(1s), "%H:%M:%S"), style = [s.text_px(size), s.fg(#ebcb8b)] }
+  Text { text = time.format(time.now(1s), "%H:%M:%S"), size = size, color = #ebcb8b }
 end

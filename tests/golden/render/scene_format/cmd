@@ -1,0 +1,1 @@
+render main.kl --component Card --size 160x80 --out out.png

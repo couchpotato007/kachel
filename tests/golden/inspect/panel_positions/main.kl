@@ -1,11 +1,10 @@
 import "kachel/shell"
-import "kachel/style" as s
 
 -- Nine panels, one per `Position`, opened at once on the output of the bar (#120). The corners and the edges keep `margin`
 -- from their edges; the middles are centred on their axis and ignore it.
 component Bar({output})
-  Column { style = [s.p(1)],
-    Button { text = "bar" },
+  Column { padding = 4px,
+    Text { text = "bar" },
     Panel { position = TopLeft, margin = 8px, Text { text = "tl" } },
     Panel { position = TopCenter, Text { text = "tc" } },
     Panel { position = TopRight, margin = 8px, Text { text = "tr" } },

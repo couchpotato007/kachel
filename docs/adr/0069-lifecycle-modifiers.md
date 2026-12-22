@@ -4,6 +4,9 @@ Date: 2026-12-21 · Status: proposed (decided by Claude, for review). Implements
 motion work of M5 (#106). Builds on the transitions of ADR 0067, the animated bindings of ADR 0068, the modifiers of
 ADR 0033 and the regions (`if`, `match`, `for`) of ADR 0022 to ADR 0024.
 
+The syntax is amended by ADR 0076 and ADR 0077 (M6).
+With blocks (M6-08) a returning node's runs have kind `starting`.
+
 ## Context
 A transition animates a value that changes on a node that stays. An `if` that shows a panel, or a `for` that removes an
 item, builds or drops a node at once, so the node appears or vanishes without a glide. The motion state (ADR 0067, 0068)

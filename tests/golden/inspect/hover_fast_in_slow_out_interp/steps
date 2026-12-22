@@ -1,0 +1,10 @@
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=60 y=30 action=move
+advance 50ms
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 50ms
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+advance 200ms
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1

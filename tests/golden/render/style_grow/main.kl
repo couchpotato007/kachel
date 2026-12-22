@@ -1,15 +1,15 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Grow()
-  Column { style = [s.gap(2), s.p(2)],
-    Row { style = [s.w(60), s.bg(s.slate_200)],
+  Column { padding = 8px, gap = 8px,
+    Row { width = 240px, paint = [Fill(p.slate_200)],
       Text { text = "left" },
-      Box { style = [s.grow, s.h(4), s.bg(s.red_500)] },
+      Box { grow = 1, height = 16px, paint = [Fill(p.red_500)] },
       Text { text = "right" },
     },
-    Row { style = [s.w(60), s.bg(s.slate_200)],
+    Row { width = 240px, paint = [Fill(p.slate_200)],
       Text { text = "left" },
-      Box { style = [s.grow_0, s.w(8), s.h(4), s.bg(s.red_500)] },
+      Box { grow = 0, width = 32px, height = 16px, paint = [Fill(p.red_500)] },
       Text { text = "right" },
     },
   }

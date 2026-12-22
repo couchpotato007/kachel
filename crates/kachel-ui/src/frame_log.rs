@@ -19,7 +19,7 @@ static WARNED: AtomicBool = AtomicBool::new(false);
 pub(crate) struct FrameLog {
     file: File,
     path: PathBuf,
-    surfaces: Vec<(String, LayoutPass, bool)>,
+    surfaces: Vec<(String, LayoutPass, bool, usize)>,
     present_us: f64,
 }
 
@@ -43,9 +43,9 @@ impl FrameLog {
     }
 
     /// Notes that the surface `name` was drawn with `pass` in the frame being drawn; `presented` tells whether it was
-    /// presented (#128: an unchanged surface is not).
-    pub(crate) fn drawn(&mut self, name: &str, pass: LayoutPass, presented: bool) {
-        self.surfaces.push((name.to_string(), pass, presented));
+    /// presented (#128: an unchanged surface is not), and `nodes` is the number of nodes the program changed in it.
+    pub(crate) fn drawn(&mut self, name: &str, pass: LayoutPass, presented: bool, nodes: usize) {
+        self.surfaces.push((name.to_string(), pass, presented, nodes));
     }
 
     /// Adds `us` microseconds of CPU time of a present to the frame being drawn (#128).
@@ -63,7 +63,9 @@ impl FrameLog {
         let surfaces: Vec<_> = self
             .surfaces
             .drain(..)
-            .map(|(name, pass, presented)| json!({"name": name, "layout": pass.name(), "presented": presented}))
+            .map(|(name, pass, presented, nodes)| {
+                json!({"name": name, "layout": pass.name(), "presented": presented, "nodes": nodes})
+            })
             .collect();
         let line = json!({
             "t": t,

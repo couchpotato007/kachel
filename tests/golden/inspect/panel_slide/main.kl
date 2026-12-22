@@ -1,18 +1,17 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- A panel that slides and fades in when its `if` opens it, and slides and fades out when the `if` closes it (#120, ADR 0069).
 -- The panel's surface stays while its exit runs.
 component Bar({output})
   state open = false
-  Row { style = [s.p(1)],
+  Row { padding = 4px,
     Box {
-      Button { text = "panel", on_click = fn() open = not open end },
+      Text { text = "panel", on_click = fn() open = not open end },
     },
     if open then
       Panel { position = TopRight, margin = 4px,
-        style = [s.bg(s.slate_700), s.p(4), s.transition_all, s.duration_200,
-          s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)], starting = { opacity = 0.0, translate_y = -8px }, exiting = { opacity = 0.0, translate_y = -8px },
         Text { text = "sliding" } },
     end,
   }

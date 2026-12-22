@@ -75,6 +75,8 @@
             pkgs.libxkbcommon
             pkgs.pkg-config
             pkgs.wtype
+            # A fast linker for the debug and test binaries (about 30 MB each).
+            pkgs.mold
           ];
           # wgpu dlopens libvulkan and libwayland at run time.
           LD_LIBRARY_PATH = runtimeLibraries pkgs;
@@ -82,8 +84,9 @@
           # globally: the real GPU driver must stay the default; headless callers set it to this value. kachel itself never
           # sets VK_ICD_FILENAMES; for a run on a display it sets VK_LOADER_DRIVERS_DISABLE to hide lavapipe and dzn (ADR 0066).
           KACHEL_LAVAPIPE_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
-          # Build output goes to disk, not the RAM-backed /tmp; 2 cores, so 2 jobs.
-          CARGO_BUILD_JOBS = "2";
+          # Link with mold (gcc passes -fuse-ld on). Jobs: cargo's default, one per core.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+          # Build output goes to disk, not a RAM-backed /tmp.
           shellHook = ''
             export CARGO_TARGET_DIR="$HOME/.cache/kachel-target"
           '';

@@ -1,0 +1,6 @@
+main.kl:2:22: error[E0334]: `hover` cannot change in a modifier
+  label at 2:22: not allowed in `starting`
+  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed
+main.kl:2:63: error[E0334]: `on_click` cannot change in a modifier
+  label at 2:63: not allowed in `exiting`
+  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed

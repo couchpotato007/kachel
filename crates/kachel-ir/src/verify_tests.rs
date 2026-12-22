@@ -44,7 +44,12 @@ end
 "#;
 
 fn compile(src: &str) -> Program {
-    let dir = std::env::temp_dir().join(format!("kachel-verify-{}", std::process::id()));
+    let dir = std::env::temp_dir().join({
+        // One directory per call: the tests run in parallel.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("kachel-verify-{}-{n}", std::process::id())
+    });
     std::fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join("main.kl");
     std::fs::write(&file, src).expect("the program is written");
@@ -153,7 +158,7 @@ fn a_call_of_a_polymorphic_function_gets_the_matched_substitution() {
 #[test]
 fn a_props_record_has_the_signal_of_each_prop_in_its_fields() {
     let program = compile(
-        "import \"kachel/style\" as s\n\ncomponent Label({text, size = 14px})\n  Text { text = text, style = [s.text_px(size)] }\nend\n\npub fn main()\n  print(1)\nend\n",
+        "component Label({text, size = 14px})\n  Text { text = text, size = size }\nend\n\npub fn main()\n  print(1)\nend\n",
     );
     let label = function_named(&program, "Label");
     let Ty::Fn(params, _) = &label.ty else { panic!("a component is a function of its props record") };

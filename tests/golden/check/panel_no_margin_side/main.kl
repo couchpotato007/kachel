@@ -1,0 +1,5 @@
+component Bar({output})
+  Row {
+    Panel { position = TopRight, margin_x = 4px, Text { text = "x" } },
+  }
+end

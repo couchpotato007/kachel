@@ -1,0 +1,6 @@
+# A click at x 130 (the layout box) misses, one at x 230 (the painted box) hits; the pointer hovers the painted box and
+# its text, which ends just right of x 230.
+step:4 #moved bounds.x = 104
+step:4 #moved painted.x = 164
+step:3 . hovered = ["0", "0/0", "0/0/1", "0/0/1/0"]
+step:4 #label props.text = "moved 1"

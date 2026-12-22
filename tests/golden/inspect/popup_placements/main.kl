@@ -1,25 +1,25 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
--- Four buttons on a bar at the bottom edge, each in a Box with a Popup anchored to the Box (a Button takes no children).
+-- Four texts on a bar at the bottom edge, each in a Box with a Popup anchored to the Box (a Text takes no children).
 -- The Below popup flips above, because the bar is at the bottom of the output: the other three fit as they are.
 component Bar({output})
-  Row { style = [s.p(1)],
+  Row { padding = 4px,
     Box {
-      Button { text = "below" },
-      Popup { placement = Below, Text { text = "below", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+      Text { text = "below" },
+      Popup { placement = Below, Text { text = "below", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
     },
     Box {
-      Button { text = "above" },
-      Popup { placement = Above, Text { text = "above", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+      Text { text = "above" },
+      Popup { placement = Above, Text { text = "above", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
     },
     Box {
-      Button { text = "left" },
-      Popup { placement = Left, Text { text = "left", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+      Text { text = "left" },
+      Popup { placement = Left, Text { text = "left", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
     },
     Box {
-      Button { text = "right" },
-      Popup { placement = Right, Text { text = "right", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+      Text { text = "right" },
+      Popup { placement = Right, Text { text = "right", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
     },
   }
 end

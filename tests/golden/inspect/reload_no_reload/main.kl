@@ -2,7 +2,7 @@ import "kachel/shell"
 
 -- A button with no transition: nothing animates and no timer is due, so the shell is idle at once (#122).
 component Bar({output})
-  Button { text = "still" }
+  Text { text = "still" }
 end
 
 pub fn main()

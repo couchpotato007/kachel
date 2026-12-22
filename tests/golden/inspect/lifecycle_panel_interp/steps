@@ -1,0 +1,8 @@
+inspect --socket {socket} click surface=bar-HEADLESS-1 x=24 y=20
+advance 100ms
+inspect --socket {socket} --json tree surface=panel-1
+settle
+inspect --socket {socket} click surface=bar-HEADLESS-1 x=24 y=20
+advance 100ms
+inspect --socket {socket} --json tree surface=panel-1
+settle

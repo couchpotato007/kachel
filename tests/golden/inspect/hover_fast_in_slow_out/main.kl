@@ -1,0 +1,18 @@
+import "kachel/shell"
+
+-- A row that turns white fast when the pointer enters and fades back slowly when it leaves (M6, ADR 0077).
+component Bar({output})
+  Row {
+    padding = 4px,
+    Row {
+      id = "entry", width = 120px, padding = 8px, paint = [Fill(#1e293bff)],
+      color = #000000ff ~ Linear(400ms),
+      hover = { color = #ffffffff ~ Linear(100ms) },
+      Text { id = "label", text = "entry" },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

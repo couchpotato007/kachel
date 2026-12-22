@@ -9,7 +9,7 @@ use kachel_ir::{
 };
 use kachel_rt::{live_objects, value_ops};
 use kachel_sema::{analyze, Arg};
-use kachel_ui::{Kind, Node, Tree};
+use kachel_ui::{Facts, Kind, Node, Tree};
 
 const SOURCE: &str = "\
 let greeting = announce()
@@ -452,9 +452,7 @@ fn a_session_of_signals_gives_back_every_object_it_made_on_the_thread_that_ran_i
 // of a component that panics while it is built. A session builds the tree of a component through the UI tree
 // (`kachel_ui::Tree`), on the JIT and on the interpreter, and the two element trees must be the same.
 
-const COMPONENT_SOURCE: &str = r#"import "kachel/style" as s
-
-component Badge({label = "", n = 0})
+const COMPONENT_SOURCE: &str = r#"component Badge({label = "", n = 0})
   Text { text = "{label}: {n}" }
 end
 
@@ -467,7 +465,7 @@ component Panel({start = 1})
   state count = start
   derived even = count % 2 == 0
   derived shown = [count, count + 1]
-  Column { style = [s.gap(1)],
+  Column { gap = 4px,
     Badge { label = "count", n = count },
     Badge { n = 9 },
     if even then
@@ -487,7 +485,7 @@ component Panel({start = 1})
       Text { text = "{k}{s}" },
     end,
     Boom { n = count - 1 },
-    Button { text = "+", on_click = fn() count = count + 1 end },
+    Text { text = "+", on_click = fn() count = count + 1 end },
   }
 end
 "#;
@@ -522,26 +520,34 @@ fn named_text(named: &[(std::rc::Rc<str>, Owned)]) -> String {
     items.join(", ")
 }
 
-/// The text of a scene node and its children: its kind, its props as values, and the signals its bindings read.
-fn node_text(node: &Node, depth: usize, out: &mut String) {
-    let kind = match &node.kind {
-        Kind::Component { scope } => format!(
+/// The text of the tree of `tree` (its snapshot), as `node_text` writes it.
+fn snapshot_text(tree: &Tree<'_, '_>, out: &mut String) {
+    let (node, facts) = tree.snapshot();
+    node_text(&node, &facts, 0, out);
+}
+
+/// The text of a scene node and its children: its kind, its props as values, and the signals its bindings read. The
+/// props, the bindings and the scope of a node are its facts.
+fn node_text(node: &Node, facts: &Facts, depth: usize, out: &mut String) {
+    let fact = facts.get(&node.ident).expect("a node has its facts");
+    let kind = match (&node.data.kind, &fact.scope) {
+        (Kind::Component { .. }, Some(scope)) => format!(
             "Component {} at {} state[{}] derived[{}]",
             scope.component,
             scope.path,
             named_text(&scope.state),
             named_text(&scope.derived)
         ),
-        other => format!("{other:?}"),
+        (other, _) => format!("{other:?}"),
     };
-    let props: Vec<String> = node
+    let props: Vec<String> = fact
         .props
         .iter()
         .map(|(name, value)| format!("{name}={}", value_ops::show(value.info().ty(), value.words())))
         .collect();
-    out.push_str(&format!("{:indent$}{kind} [{}] {:?}\n", "", props.join(", "), node.deps, indent = depth * 2));
+    out.push_str(&format!("{:indent$}{kind} [{}] {:?}\n", "", props.join(", "), fact.deps, indent = depth * 2));
     for child in &node.children {
-        node_text(child, depth + 1, out);
+        node_text(child, facts, depth + 1, out);
     }
 }
 
@@ -551,11 +557,11 @@ fn panel_steps<'a>(program: &'a Program, runtime: &mut Runtime<'a>) -> Vec<Strin
     tree.build_root(component_named(program, "Panel"), Vec::new());
     let mut steps = Vec::new();
     let mut text = String::new();
-    node_text(&tree.snapshot(), 0, &mut text);
+    snapshot_text(&tree, &mut text);
     steps.push(text);
     tree.set_state("Panel", "count", "4").expect("the state is set");
     let mut text = String::new();
-    node_text(&tree.snapshot(), 0, &mut text);
+    snapshot_text(&tree, &mut text);
     steps.push(text);
     steps
 }
@@ -621,13 +627,11 @@ fn a_component_tree_on_the_jit_gives_back_every_object_it_made() {
 
 /// A component whose button writes its state and then panics: the writes of a handler that panics are discarded
 /// (ADR 0009, ADR 0031), as the interpreter discards them.
-const CLICKER_SOURCE: &str = r#"import "kachel/style" as s
-
-component Clicker()
+const CLICKER_SOURCE: &str = r#"component Clicker()
   state n = 0
-  Row { style = [s.gap_px(6px)],
-    Button { text = "ok", on_click = fn() n = n + 1 end },
-    Button { text = "boom", on_click = fn()
+  Row { gap = 6px,
+    Text { text = "ok", on_click = fn() n = n + 1 end },
+    Text { text = "boom", on_click = fn()
       n = n + 100
       panic("boom")
     end },
@@ -636,14 +640,12 @@ end
 "#;
 
 /// The `on_click` handlers of a scene, in order.
-fn handlers_of(node: &Node, out: &mut Vec<Owned>) {
-    for (label, value) in &node.props {
-        if &**label == "on_click" {
-            out.push(value.clone());
-        }
+fn handlers_of(node: &Node, facts: &Facts, out: &mut Vec<Owned>) {
+    if let Some(value) = facts.prop(&node.ident, "on_click") {
+        out.push(value.clone());
     }
     for child in &node.children {
-        handlers_of(child, out);
+        handlers_of(child, facts, out);
     }
 }
 
@@ -653,7 +655,8 @@ fn click_steps<'a>(program: &'a Program, runtime: &mut Runtime<'a>) -> Vec<Strin
     let mut tree = Tree::new(runtime, program);
     tree.build_root(component_named(program, "Clicker"), Vec::new());
     let mut handlers = Vec::new();
-    handlers_of(&tree.snapshot(), &mut handlers);
+    let (node, facts) = tree.snapshot();
+    handlers_of(&node, &facts, &mut handlers);
     let mut steps = Vec::new();
     for handler in [handlers[1].clone(), handlers[0].clone()] {
         let session = tree.runtime().session();
@@ -668,7 +671,7 @@ fn click_steps<'a>(program: &'a Program, runtime: &mut Runtime<'a>) -> Vec<Strin
             Err(panic) => panic.code.to_string(),
         });
         let mut text = String::new();
-        node_text(&tree.snapshot(), 0, &mut text);
+        snapshot_text(&tree, &mut text);
         steps.push(text);
     }
     steps
@@ -758,7 +761,7 @@ const TUPLE_TALLY: &str = r#"component Tally({label = ""})
   state n = 0
   Column {
     Text { text = label },
-    Button { text = "up", on_click = fn() n = n + 1 end },
+    Text { text = "up", on_click = fn() n = n + 1 end },
   }
 end
 
@@ -776,7 +779,7 @@ const RECORD_TALLY: &str = r#"component Tally({label = ""})
   state n = 0
   Column {
     Text { text = label },
-    Button { text = "up", on_click = fn() n = n + 1 end },
+    Text { text = "up", on_click = fn() n = n + 1 end },
   }
 end
 
@@ -823,10 +826,10 @@ fn a_changed_destructured_item_on_the_jit_runs_only_its_bindings() {
         let program = compile(name, source);
         let ((before, after), out) = with_host_on_jit(&program, |tree| {
             let mut before = String::new();
-            node_text(&tree.snapshot(), 0, &mut before);
+            snapshot_text(&tree, &mut before);
             tree.set_state("Host", "rows", rows).expect("the state is set");
             let mut after = String::new();
-            node_text(&tree.snapshot(), 0, &mut after);
+            snapshot_text(&tree, &mut after);
             (before, after)
         });
         assert_eq!(before.matches("Text").count(), 2, "{name}: two items: {before}");

@@ -1,5 +1,5 @@
 //! The props of the built-in elements (SPEC 10.1): the one table that sema, lowering and the UI read. The look of an element
-//! (padding, spacing, background, radius, colors, text size, alignment) is not a prop: it is the `style` list (ADR 0033).
+//! (padding, spacing, radius, paint, colors, text size, alignment) is written as properties of the element.
 
 use crate::types::Ty;
 use crate::ElementRef;
@@ -15,10 +15,19 @@ pub enum PropTy {
     KeyHandler,
     /// `fn(bool) -> ()`: a hover handler, called with `true` when the pointer enters the node and `false` when it leaves (#117).
     HoverHandler,
-    /// `[Style]`: the utilities of the `style` property, a list of the type `Style` of `kachel/style` (ADR 0033).
-    Styles,
     /// A prelude enum by name (`Placement`, `Align`), a value of it (#118).
     Enum(&'static str),
+    /// `[Paint]`: the paint stack of an element's box, a list of the prelude enum `Paint` (M6, ADR 0076).
+    Paints,
+    /// `int`: a count or factor (`grow`, M6).
+    Int,
+    /// `Color`: a text color (`color`, M6).
+    Color,
+    /// `float`: a factor (`opacity`, `scale`, M6).
+    Float,
+    /// `{...}`: a modifier block, a record literal of the element's own properties (`hover`, `pressed`, M6, ADR 0076). Its type
+    /// is the literal's own record type; the checker checks each entry.
+    Modifier,
 }
 
 /// How a prop is filled in when it is left out (SPEC 10.1). A value is the default of the prop.
@@ -29,7 +38,7 @@ pub enum PropFill {
     /// Left out of the element.
     Optional,
     Bool(bool),
-    /// The empty list (`style`).
+    /// The empty list (`paint`).
     EmptyArray,
     /// A variant of a prelude enum without payload, by name (`Below`, `Center`) (#118).
     Variant(&'static str),
@@ -45,58 +54,170 @@ pub struct PropSpec {
     pub fill: PropFill,
 }
 
-/// The props of `Text`, in declaration order. Every built-in element takes `id` last: an optional string that names the node for
-/// the inspector (#121); it changes neither layout nor paint.
-static TEXT_PROPS: [PropSpec; 7] = [
+/// The props of `Text`, in declaration order. A `Text` is a box around its line: it takes the box properties of `Row`, `Column`
+/// and `Box` (`on_click`, the spacing and size props, the flex child props, `radius`, `paint`; M6, SPEC 10.7), but not `gap`,
+/// `justify`, `align` or `wrap`, since it has no children. Every built-in element takes `id` last: an optional string that names
+/// the node for the inspector (#121); it changes neither layout nor paint.
+static TEXT_PROPS: [PropSpec; 44] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
-    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
-    PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
-];
-
-/// The props of `Button`, in declaration order.
-static BUTTON_PROPS: [PropSpec; 9] = [
-    PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
-    PropSpec { name: "active", ty: PropTy::Bool, fill: PropFill::Bool(false) },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
-    PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
-    PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
-    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
-    PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
-    PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "place", ty: PropTy::Enum("Position"), fill: PropFill::Optional },
+    PropSpec { name: "x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "align_self", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "grow", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "shrink", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
+    PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Optional },
+    PropSpec { name: "size", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "weight", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "opacity", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "translate_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "translate_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
-/// The props of `Row`, `Column` and `Box`, in declaration order.
-static CONTAINER_PROPS: [PropSpec; 6] = [
+/// The arguments of the variants of `Paint` that glide (M6-07c, ADR 0077): by position, the name of each argument; every
+/// listed argument takes a `~`. A `~` on any other argument is E0327.
+pub static PAINT_ARGS: &[(&str, &[&str])] = &[
+    ("Fill", &["color"]),
+    ("Border", &["width", "color"]),
+    ("BorderTop", &["width", "color"]),
+    ("BorderRight", &["width", "color"]),
+    ("BorderBottom", &["width", "color"]),
+    ("BorderLeft", &["width", "color"]),
+];
+
+/// The properties a modifier block may not hold (E0334, ADR 0076).
+pub const NOT_IN_BLOCK: &[&str] =
+    &["on_click", "on_key", "on_hover", "on_dismiss", "id", "text", "place", "hover", "pressed", "starting", "exiting"];
+
+/// The props of `Row`, `Column` and `Box`, in declaration order. The named properties of M6 (ADR 0076) are `on_click`, the
+/// spacing props (`padding` and its sides and axes, `margin` and its family, `gap`), the size limits, the flex props,
+/// `radius`, `paint`, and the placement `place`, `x`, `y`.
+static CONTAINER_PROPS: [PropSpec; 47] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
-    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
+    PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "gap", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "justify", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "align_self", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "grow", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "shrink", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "wrap", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
+    PropSpec { name: "place", ty: PropTy::Enum("Position"), fill: PropFill::Optional },
+    PropSpec { name: "x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Optional },
+    PropSpec { name: "size", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "weight", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "opacity", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "translate_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "translate_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
-/// The props of `Popup`, in declaration order (#118). Its children are its content, not a prop.
-static POPUP_PROPS: [PropSpec; 10] = [
+/// The props of `Popup`, in declaration order (#118). The named properties of M6 (ADR 0076) it takes are the spacing props
+/// (`padding` and its sides and axes, `gap`), the size limits (`min_width` and the rest), `radius` and `paint`; a popup has no
+/// margin or flex props (its `align` is the placement align), and is no flex child. Its children are its content.
+static POPUP_PROPS: [PropSpec; 34] = [
     PropSpec { name: "placement", ty: PropTy::Enum("Placement"), fill: PropFill::Variant("Below") },
     PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Variant("Center") },
     PropSpec { name: "offset", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "on_dismiss", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
-    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
+    PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "gap", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Optional },
+    PropSpec { name: "size", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "weight", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "opacity", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "translate_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "translate_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
-/// The props of `Panel`, in declaration order (#120, `on_dismiss` in #125). Its children are its content, not a prop. A
-/// panel is open while it is rendered, on the output of the surface that holds it.
-static PANEL_PROPS: [PropSpec; 11] = [
+/// The props of `Panel`, in declaration order (#120, `on_dismiss` in #125). The named properties of M6 (ADR 0076) it takes are
+/// the spacing props (`padding` and its sides and axes, `gap`), the size limits, `radius` and `paint`; its `margin` is the
+/// distance to the output edge, not the spacing family. Its children are its content. A panel is open while it is rendered,
+/// on the output of the surface that holds it.
+static PANEL_PROPS: [PropSpec; 35] = [
     PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
     PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
@@ -104,9 +225,33 @@ static PANEL_PROPS: [PropSpec; 11] = [
     PropSpec { name: "on_dismiss", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
-    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
+    PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "gap", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Optional },
+    PropSpec { name: "size", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "weight", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "opacity", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "translate_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "translate_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
@@ -115,12 +260,37 @@ static PANEL_PROPS: [PropSpec; 11] = [
 pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
     match element {
         ElementRef::Text => &TEXT_PROPS,
-        ElementRef::Button => &BUTTON_PROPS,
         ElementRef::Row | ElementRef::Column | ElementRef::Box => &CONTAINER_PROPS,
         ElementRef::Popup => &POPUP_PROPS,
         ElementRef::Panel => &PANEL_PROPS,
         ElementRef::Component(_) => &[],
     }
+}
+
+/// The default of a field of an options record (M6, ADR 0076).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OptionDefault {
+    Length(f64),
+    Color([u8; 4]),
+}
+
+/// The options records of the prelude: a record literal written directly as the argument of one of these variants may
+/// leave fields out, which get these defaults (M6, ADR 0076). Unknown fields are E0332.
+pub static OPTIONS: &[(&str, &str, &[(&str, OptionDefault)])] = &[(
+    "Paint",
+    "Shadow",
+    &[
+        ("x", OptionDefault::Length(0.0)),
+        ("y", OptionDefault::Length(0.0)),
+        ("blur", OptionDefault::Length(0.0)),
+        ("spread", OptionDefault::Length(0.0)),
+        ("color", OptionDefault::Color([0, 0, 0, 0x40])),
+    ],
+)];
+
+/// The options of the variant `variant` of the prelude enum `enum_name`, in table order, if it takes options (M6, ADR 0076).
+pub fn options_of(enum_name: &str, variant: &str) -> Option<&'static [(&'static str, OptionDefault)]> {
+    OPTIONS.iter().find(|(e, v, _)| *e == enum_name && *v == variant).map(|(_, _, fields)| *fields)
 }
 
 /// The record a key handler takes (#115): the xkb key name, the text it produces and the modifier flags. The labels are
@@ -134,4 +304,67 @@ pub fn key_record_ty() -> Ty {
         })
         .collect();
     Ty::Record(fields, None)
+}
+
+/// The candidate closest to `name` by the optimal-string-alignment distance (Damerau-Levenshtein with adjacent swaps), if
+/// it is within two edits and fewer than the length of `name`: a typo's hint (E0306). Ties go to the first candidate.
+pub fn closest_name<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let mut best: Option<(usize, &'a str)> = None;
+    for candidate in candidates {
+        let distance = osa_distance(name, candidate);
+        if distance <= 2 && distance < name.chars().count() && best.is_none_or(|(d, _)| distance < d) {
+            best = Some((distance, candidate));
+        }
+    }
+    best.map(|(_, candidate)| candidate)
+}
+
+/// The optimal-string-alignment distance between two strings, in characters.
+fn osa_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for j in 0..=b.len() {
+        d[0][j] = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typo_finds_the_closest_prop_within_two_edits() {
+        let props = ["on_key", "padding", "radius", "paint", "id"];
+        assert_eq!(closest_name("padin", props), Some("padding"));
+        assert_eq!(closest_name("paddnig", props), Some("padding"));
+        assert_eq!(closest_name("raidus", props), Some("radius"));
+        assert_eq!(closest_name("pain", props), Some("paint"));
+    }
+
+    #[test]
+    fn a_name_far_from_every_prop_has_no_hint() {
+        let props = ["on_key", "padding", "radius", "paint", "id"];
+        assert_eq!(closest_name("bogus", props), None);
+        assert_eq!(closest_name("margin", props), None);
+        assert_eq!(closest_name("x", props), None, "one letter is not a hint for any prop");
+    }
+
+    #[test]
+    fn the_closest_of_several_candidates_wins() {
+        assert_eq!(closest_name("widht", ["width", "height", "with"]), Some("width"));
+    }
 }

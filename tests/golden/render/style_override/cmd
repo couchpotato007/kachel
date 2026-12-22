@@ -1,1 +1,0 @@
-render main.kl --component Override --size 200x120 --out out.png

@@ -1,8 +1,10 @@
-import "kachel/style" as s
 import "std/time"
 
 -- A box that moves down 2 units and changes colour at each second: the change at 1000 ms starts a 500 ms transition of both.
 -- With KACHEL_REDUCED_MOTION=1 the move jumps and the colour still runs (#124); the scene says `reduced_motion: true`.
 component Move()
-  Box { style = [s.p(4), s.transition_all, s.duration_500, s.ease_linear, s.translate_y(if time.format(time.now(1s), "%S") == "00" then 0 else 2 end), s.bg(if time.format(time.now(1s), "%S") == "00" then #333333 else #5e81ac end)] }
+  Box {
+    padding = 16px, translate_y = if time.format(time.now(1s), "%S") == "00" then 0px else 8px end ~ Linear(500ms),
+    paint = [Fill(if time.format(time.now(1s), "%S") == "00" then #333333 else #5e81ac end)] ~ Linear(500ms),
+  }
 end

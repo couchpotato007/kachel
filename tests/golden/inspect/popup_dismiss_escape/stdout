@@ -7,9 +7,9 @@ surface bar-HEADLESS-1
   Bar [0.0,0.0 1920.0x60.0]
     Row [0.0,0.0 1920.0x60.0]
       Box [4.0,21.0 40.0x18.0]
-        Button [4.0,21.0 40.0x18.0] text="menu"
+        Text [4.0,21.0 40.0x18.0] text="menu"
       Box [44.0,21.0 34.0x18.0]
-        Button [44.0,21.0 34.0x18.0] text="keep"
+        Text [44.0,21.0 34.0x18.0] text="keep"
 $ inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/1/0
 {"clicked":"0/0/1/0"}
 $ inspect --socket {socket} --json click surface=popup-2 node=0/0
@@ -21,9 +21,9 @@ surface bar-HEADLESS-1
   Bar [0.0,0.0 1920.0x60.0]
     Row [0.0,0.0 1920.0x60.0]
       Box [4.0,21.0 40.0x18.0]
-        Button [4.0,21.0 40.0x18.0] text="menu"
+        Text [4.0,21.0 40.0x18.0] text="menu"
       Box [44.0,21.0 34.0x18.0]
-        Button [44.0,21.0 34.0x18.0] text="keep"
+        Text [44.0,21.0 34.0x18.0] text="keep"
         Popup [0.0,0.0 0.0x0.0]
           Box [0.0,0.0 0.0x0.0]
             Text [0.0,0.0 0.0x0.0] text="keep"

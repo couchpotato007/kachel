@@ -4,23 +4,25 @@
 //! out or rendered, so an idle shell renders nothing.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
-use kachel_ir::{Anchor, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest, Ty};
-use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, RenderError};
+use kachel_ir::{Anchor, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
+use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, RenderError};
 use serde_json::{json, Value as Json};
 
+use crate::facts::Facts;
 use crate::frame_log::{thread_cpu_us, FrameLog};
-use crate::inspect::{can_dismiss, follow, grabs, mark, CarriedWait, Inspector, KeyPress, Pointer};
-use crate::motion::{Motion, FRAME_MS};
+use crate::inspect::{can_dismiss, grabs, CarriedWait, Inspector, KeyPress};
+use crate::motion::FRAME_MS;
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
+use crate::render_tree::{Drawn, Exit, Reason, RenderTree};
 use crate::{
-    lay_out, layout, opt_length, paint, popup_size, same_popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass,
-    Node, Placement, Position, Tree,
+    popup_size, same_popup_size, scene, Align, Bounds, Keyboard, Kind, Node, NodeData, Placement, Position, Tree,
 };
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
@@ -77,13 +79,13 @@ pub struct PanelDesc {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SurfaceKind {
     Bar,
-    Popup { parent: SurfaceId, ident: Rc<str>, position: (f32, f32) },
-    Panel { parent: SurfaceId, ident: Rc<str>, position: (f32, f32) },
+    Popup { parent: SurfaceId, ident: Arc<str>, position: (f32, f32) },
+    Panel { parent: SurfaceId, ident: Arc<str>, position: (f32, f32) },
 }
 
 impl SurfaceKind {
     /// The parent and the ident of a popup or a panel; None for a bar.
-    pub(crate) fn child(&self) -> Option<(SurfaceId, &Rc<str>)> {
+    pub(crate) fn child(&self) -> Option<(SurfaceId, &Arc<str>)> {
         match self {
             SurfaceKind::Bar => None,
             SurfaceKind::Popup { parent, ident, .. } | SurfaceKind::Panel { parent, ident, .. } => {
@@ -356,44 +358,13 @@ pub(crate) struct Open {
     /// position.
     pub(crate) origin: (f32, f32),
     pub(crate) frames: u64,
-    /// The laid-out tree and the draw list of the last render (set by `frame`).
-    pub(crate) last: Option<(Node, DrawList)>,
-    /// The frame of `last`, drawn on demand (a screenshot, a snapshot) and cleared when a new list arrives.
+    /// The frame of the last render, drawn on demand (a screenshot, a snapshot) and cleared when a new list arrives.
     pub(crate) frame: Option<Frame>,
-    /// The pointer over the surface: the hovered and the pressed nodes (SPEC 11.4), applied to each render.
-    pub(crate) pointer: Pointer,
-    /// The focused node of the surface (#115): the identity (ADR 0069) of the last node that a click reached with `on_key`
-    /// set, or None for the surface root. A key starts there. A focus that is no longer in the tree counts as None.
-    pub(crate) focus: Option<Rc<str>>,
-    /// The width, height and scale that `last` was laid out and drawn at (ADR 0064): a layout is reused only at these.
-    pub(crate) laid_out_at: Option<(f32, f32, f32)>,
-    /// How `last` was laid out: taffy ran (`Full`) or the previous bounds were reused (`Reused`, ADR 0064).
-    pub(crate) pass: LayoutPass,
-    /// The transitions of the surface (ADR 0067): their colours, and whether one still runs after the last frame.
-    pub(crate) motion: Motion,
+    /// The render tree of the surface: its last nodes and draw list, its layout, pointer, focus and motion (ADR 0078).
+    pub(crate) view: RenderTree,
     /// The surface is presented on its next draw even when its draw list did not change (#128): it was moved or resized in
     /// place, and the compositor then waits for a commit. A present that the backend took clears it.
     pub(crate) must_present: bool,
-}
-
-impl Open {
-    /// Marks the nodes of the snapshot `node` with the pointer and the focus of this surface. The pointer's paths are those
-    /// of the tree that was drawn last, which may have other siblings (#125).
-    fn mark(&self, node: &mut Node) {
-        let pointer = match &self.last {
-            Some((last, _)) => follow(&self.pointer, last, node),
-            None => self.pointer.clone(),
-        };
-        mark(node, "0", &pointer, self.focus.as_deref());
-    }
-
-    /// Records the tree that was drawn, and moves the paths of the pointer to it (#125).
-    fn show(&mut self, node: Node, list: DrawList) {
-        if let Some((last, _)) = &self.last {
-            self.pointer = follow(&self.pointer, last, &node);
-        }
-        self.last = Some((node, list));
-    }
 }
 
 /// One open surface as the snapshot of a run shows it (ADR 0030): its output, the number of frames rendered for it, its scene
@@ -449,10 +420,13 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     panels_opened: u64,
     /// The popups a backend refused, by parent and ident: they are not tried again while their node is there (#118). The
     /// entries of a parent are dropped when it closes (`forget_surface`, #127).
-    skipped_popups: Vec<(SurfaceId, Rc<str>)>,
+    skipped_popups: Vec<(SurfaceId, Arc<str>)>,
     /// The W0015 duplicate ids printed so far, by surface name and id (#121). The entries of a surface are dropped when it
     /// closes, so a surface opened again is warned about again (`forget_surface`, #127).
     warned_ids: Vec<(String, String)>,
+    /// The facts of the nodes of each scope (ADR 0078, #142), by scope: a bar and its popups and panels share one. A frame
+    /// merges the facts of its tree before it is shown; `retain_facts` drops those of the nodes that are gone.
+    facts: HashMap<usize, Facts>,
     /// The revision of the tree (#121): it starts at 1 and counts the changes the inspector can see (see `sync_revision`).
     pub(crate) revision: u64,
     /// The hash of the tree structure the revision was last synced with (`shape_hash`). `None` before the first request.
@@ -467,6 +441,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     reduced_motion: bool,
     /// The frame log of the run (#126), set by `log_frames`. None: no frame is timed.
     frame_log: Option<FrameLog>,
+    /// The scopes whose surfaces run a motion, and are drawn from their own nodes when no program frame is due (#143).
+    moving: BTreeSet<usize>,
 }
 
 /// A function that is given the panics of the inspector's requests.
@@ -507,11 +483,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             render_error: None,
             reduced_motion: false,
             frame_log: None,
+            moving: BTreeSet::new(),
             frame_due: Rc::new(Cell::new(false)),
             popups_opened: 0,
             panels_opened: 0,
             skipped_popups: Vec::new(),
             warned_ids: Vec::new(),
+            facts: HashMap::new(),
             revision: 1,
             revision_seen: None,
             compositor_dismissed: Vec::new(),
@@ -640,7 +618,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             // The first frames of a resumed generation are there: what waited for them is answered before the loop sleeps,
             // and the next iteration applies what the answers changed (#122).
-            if self.awaits_first_frame && self.open.iter().all(|open| open.last.is_some()) {
+            if self.awaits_first_frame && self.open.iter().all(|open| open.view.root().is_some()) {
                 self.awaits_first_frame = false;
                 self.serve_inspector();
                 if self.reload.reloaded.is_some() {
@@ -666,7 +644,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// of the surface, if it was not drawn yet (ADR 0063). A surface without a list is left out.
     pub fn surfaces(&mut self) -> Result<Vec<SurfaceView<'_>>, RenderError> {
         for open in self.open.iter_mut() {
-            if open.last.is_some() {
+            if open.view.root().is_some() {
                 frame_of(open, &mut self.fonts)?;
             }
         }
@@ -674,13 +652,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .open
             .iter()
             .filter_map(|open| {
-                let (node, _) = open.last.as_ref()?;
+                let node = open.view.root()?;
                 let frame = open.frame.as_ref()?;
-                let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
-                crate::mark_reduced_motion(&mut scene, open.motion.reduced());
+                let facts = self.facts_at_scope(open.scope);
+                let mut scene = scene(node, facts, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
+                crate::mark_reduced_motion(&mut scene, open.view.motion().reduced());
                 if let Json::Object(map) = &mut scene {
                     map.insert("frames".into(), json!(open.frames));
-                    map.insert("layout".into(), json!(open.pass.name()));
+                    map.insert("layout".into(), json!(open.view.pass().name()));
                 }
                 Some(SurfaceView { output: &open.desc.output, frames: open.frames, scene, frame })
             })
@@ -769,9 +748,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// A frame callback of `surface` arrived (ADR 0032): its running transition is drawn again. A surface without a running
     /// transition is not damaged, so a settled one draws nothing.
     fn frame_callback(&mut self, surface: SurfaceId) {
-        if let Some(open) = self.open.iter().find(|open| open.id == surface) {
-            if open.motion.is_running() {
-                self.tree.damage(open.scope);
+        // The run of a panel that leaves is in the motion of its bar, so the whole scope is asked.
+        if let Some(scope) = self.open.iter().find(|open| open.id == surface).map(|open| open.scope) {
+            if self.scope_running(scope) {
+                self.moving.insert(scope);
             }
         }
     }
@@ -830,13 +810,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             name,
             origin,
             frames,
-            last: None,
             frame: None,
-            pointer: Pointer::default(),
-            focus: None,
-            laid_out_at: None,
-            pass: LayoutPass::Full,
-            motion: Motion::new(self.reduced_motion),
+            view: RenderTree::new(self.reduced_motion),
             must_present: false,
         });
         // A generation that resumed the inspector of the last one has its socket already (#122): it opens no second one.
@@ -875,6 +850,36 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.backend.close(open.id);
         self.forget_surface(open.id, &open.name);
         self.tree.remove_surface(open.scope);
+        // Its facts go with it, unless another surface of its scope (a bar, for its popup) still shows nodes of the scope.
+        if self.open.iter().any(|other| other.scope == open.scope) {
+            self.retain_facts(open.scope);
+        } else {
+            self.facts.remove(&open.scope);
+        }
+    }
+
+    /// The facts of the nodes of the scope `scope`: its frames merge them before they are shown, so a shown surface has them.
+    pub(crate) fn facts_at_scope(&self, scope: usize) -> &Facts {
+        self.facts.get(&scope).expect("a surface with a frame has its facts")
+    }
+
+    /// The facts of the surface at `index` of `self.open`.
+    pub(crate) fn facts_at(&self, index: usize) -> &Facts {
+        self.facts_at_scope(self.open[index].scope)
+    }
+
+    /// Keeps the facts of `scope` only for the nodes of its open surfaces' last trees (#142): the nodes that are gone lose
+    /// theirs. A popup's nodes are in the tree of its parent, so they are kept with it.
+    fn retain_facts(&mut self, scope: usize) {
+        let mut idents = HashSet::new();
+        for open in self.open.iter().filter(|open| open.scope == scope) {
+            if let Some(node) = open.view.root() {
+                crate::identities(node, &mut idents);
+            }
+        }
+        if let Some(facts) = self.facts.get_mut(&scope) {
+            facts.retain(|ident| idents.contains(ident));
+        }
     }
 
     /// Forgets what a closed surface left in the shell (#127): the popups its backend refused as its children, and the
@@ -894,15 +899,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// Damages the surfaces whose transitions run, when the frame they asked for is due (ADR 0067). A surface without a
-    /// running transition is not drawn again: an idle shell requests no frame.
+    /// Marks the surfaces whose transitions run as moving, when the frame they asked for is due (ADR 0067). A surface
+    /// without a running transition is not drawn again: an idle shell requests no frame.
     fn damage_animating(&mut self) {
         if !self.frame_due.replace(false) {
             return;
         }
         for open in &self.open {
-            if open.motion.is_running() {
-                self.tree.damage(open.scope);
+            if open.view.motion().is_animating() {
+                self.moving.insert(open.scope);
             }
         }
     }
@@ -926,60 +931,51 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             ),
         };
         let now = self.tree.runtime().frame_time_ms();
-        let mut seen: Vec<Rc<str>> = Vec::new();
+        let areas = (popup_area, panel_area);
+        let mut seen: Vec<Arc<str>> = Vec::new();
         for mut request in requests {
             seen.push(request.ident.clone());
             if self.skipped_popups.iter().any(|(p, i)| *p == parent && *i == request.ident) {
                 continue;
             }
             let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
-            let motion = self.animate_child(existing, &mut request.node, now);
-            // A frame that changes only paint values keeps the size of the last one (ADR 0064, #126).
-            let kept = existing.map(|at| &self.open[at]).and_then(|open| {
-                let (last, _) = open.last.as_ref()?;
-                same_popup_size(&request.node, last).then_some((open.desc.width, open.desc.height))
-            });
-            let (width, height) = kept.unwrap_or_else(|| popup_size(&request.node, &mut self.fonts, &mut self.measure));
-            let (position, shown) = match request.node.kind {
-                Kind::Popup { placement, align, offset } => {
-                    let at = positioner::place(request.anchor, (width, height), placement, align, offset, popup_area);
-                    let grab = dismiss_handler(&request.node).is_some();
-                    let shown = Shown::Popup { grab, anchor: request.anchor, placement, align, offset };
-                    (at, shown)
+            // A child that is still is not drawn: nothing it shows changed (#143).
+            if let (Some(at), None) = (existing, &request.node) {
+                if self.keep_still(at, parent, &request, areas, now) {
+                    continue;
                 }
-                Kind::Panel { position, margin, keyboard, exclusive_zone } => {
-                    let at = positioner::place_panel(position, margin, (width, height), panel_area);
-                    let panel = PanelDesc {
-                        position,
-                        margin,
-                        keyboard,
-                        exclusive_zone,
-                        width: opt_length(&request.node.props, "width"),
-                        height: opt_length(&request.node.props, "height"),
-                    };
-                    (at, Shown::Panel(panel))
-                }
-                _ => unreachable!("a popup request is a popup or a panel node"),
+            }
+            // The child is animated where it is, or as a new one, whose view is given to its surface when it is opened (#125).
+            let mut fresh = RenderTree::new(self.reduced_motion);
+            let begun = match existing {
+                Some(at) => self.open[at].view.begin_child(request.node.take(), request.exit.take(), now),
+                None => fresh.begin_child(request.node.take(), request.exit.take(), now),
             };
+            let Some(node) = begun else {
+                // The child has no nodes to draw from: the parent is drawn again, and the program hands them over
+                // (#143).
+                if let Some(scope) = self.open.iter().find(|open| open.id == parent).map(|open| open.scope) {
+                    self.tree.damage(scope);
+                }
+                continue;
+            };
+            // A frame that changes only paint values keeps the size of the last one (ADR 0064, #126).
+            let kept = existing.and_then(|at| {
+                let open = &self.open[at];
+                let laid = open.view.laid();
+                let fits = laid.is_at((open.desc.width, open.desc.height, open.desc.scale))
+                    && same_popup_size(&node, open.view.root(), laid);
+                fits.then_some((open.desc.width, open.desc.height))
+            });
+            let (width, height) = kept.unwrap_or_else(|| popup_size(&node, &mut self.fonts, &mut self.measure));
+            let (position, shown) = place_child(&request.data, request.anchor, (width, height), areas);
+            // The view of a child that is opened again: it keeps its motion and has no last tree (#125).
+            let mut reopened: Option<RenderTree> = None;
             let index = match existing {
                 Some(at) => {
                     let open = &self.open[at];
-                    // A popup's position is the compositor's on Wayland (`PopupPlaced`), so the requested desc is compared,
-                    // not the reported position (#119). The anchor is left out: a move of it changes x and y if it moves the
-                    // popup, and changes nothing otherwise. A panel's position is the one it was opened at.
-                    let placed = match shown {
-                        Shown::Popup { .. } => true,
-                        Shown::Panel(_) => open.kind.position() == Some(position),
-                    };
                     let marked = self.compositor_dismissed.contains(&open.id);
-                    let unchanged = !marked
-                        && placed
-                        && open.desc.width == width
-                        && open.desc.height == height
-                        && open.desc.popup.as_ref().map(popup_key)
-                            == shown.popup(parent, position).as_ref().map(popup_key)
-                        && open.desc.panel == shown.panel();
-                    if unchanged {
+                    if self.child_unchanged(at, parent, position, &shown, (width, height)) {
                         Some(at)
                     } else {
                         let id = open.id;
@@ -995,16 +991,25 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                         if resizable && !marked && self.resize_child(at, child, position, origin, &request.ident) {
                             Some(at)
                         } else {
+                            reopened = Some(
+                                std::mem::replace(&mut self.open[at].view, RenderTree::new(self.reduced_motion))
+                                    .reopened(),
+                            );
                             self.close_popup(id);
                             self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown)
                         }
                     }
                 }
-                None => self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown),
+                None => {
+                    reopened = Some(fresh);
+                    self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown)
+                }
             };
             if let Some(index) = index {
-                self.open[index].motion = motion;
-                self.draw_popup(index, request.node, (width, height));
+                if let Some(view) = reopened {
+                    self.open[index].view = view;
+                }
+                self.draw_popup(index, node, (width, height));
             }
         }
         let stale: Vec<SurfaceId> = self
@@ -1019,30 +1024,70 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.skipped_popups.retain(|(p, i)| *p != parent || seen.contains(i));
     }
 
-    /// Folds the styles of a popup or a panel and runs its own motion at `now` (#125), before its size is taken: `node` then
-    /// has the values it shows. The motion is the one of the open surface at `existing`, or a new one, and is given back to
-    /// be stored in the surface, which may be closed and opened again. A child that is leaving is a ghost of its parent's
-    /// motion: it keeps the content it showed last, and its root takes the values of the ghost.
-    fn animate_child(&mut self, existing: Option<usize>, node: &mut Node, now: i64) -> Motion {
-        let Some(open) = existing.map(|at| &mut self.open[at]) else {
-            let mut motion = Motion::new(self.reduced_motion);
-            crate::resolve(node, crate::style::Inherit::default());
-            motion.step(node, now);
-            return motion;
-        };
-        let mut motion = std::mem::take(&mut open.motion);
-        if let (true, Some((last, _))) = (node.exiting, &open.last) {
-            let mut shown = last.clone();
-            shown.folded = node.folded.take();
-            shown.animations = std::mem::take(&mut node.animations);
-            shown.exiting = true;
-            *node = shown;
-        } else {
-            open.mark(node);
-            crate::resolve(node, crate::style::Inherit::default());
-            motion.step(node, now);
+    /// Keeps the child at `at` as it is, when it is still (#143): it has no leaving node, is not stale, runs no motion,
+    /// is not due a present, and its place is the one it has. Its surface is not drawn: its children's runs advance, or
+    /// it rests, and its own popups are synced. False when the child is not still, or its place changed: the caller
+    /// draws it.
+    fn keep_still(
+        &mut self,
+        at: usize,
+        parent: SurfaceId,
+        request: &PopupRequest,
+        areas: (Bounds, Bounds),
+        now: i64,
+    ) -> bool {
+        let open = &self.open[at];
+        let still = request.exit.is_none()
+            && !open.view.is_stale()
+            && !open.view.is_running()
+            && !open.must_present
+            && open.view.root().is_some();
+        if !still {
+            return false;
         }
-        motion
+        let (width, height) = (open.desc.width, open.desc.height);
+        let (position, shown) = place_child(&request.data, request.anchor, (width, height), areas);
+        if !self.child_unchanged(at, parent, position, &shown, (width, height)) {
+            return false;
+        }
+        let open = &mut self.open[at];
+        let size = (width, height, open.desc.scale);
+        if open.view.motion().has_child_runs() {
+            open.view.advance_unseen(size, now, &mut self.fonts, &mut self.measure);
+        } else {
+            open.view.rest();
+        }
+        let open = &self.open[at];
+        let (id, desc, origin) = (open.id, open.desc.clone(), open.origin);
+        let requests = open.view.root().map_or_else(Vec::new, |root| popups_of(root, width, height, false));
+        self.sync_popups(id, desc, origin, requests);
+        true
+    }
+
+    /// Whether the open child at `at` of `parent` keeps its desc and place: the position (`position`, `shown`) and the
+    /// size are those it was opened with, and the compositor did not dismiss it (#119, #120).
+    fn child_unchanged(
+        &self,
+        at: usize,
+        parent: SurfaceId,
+        position: (f32, f32),
+        shown: &Shown,
+        (width, height): (f32, f32),
+    ) -> bool {
+        let open = &self.open[at];
+        // A popup's position is the compositor's on Wayland (`PopupPlaced`), so the requested desc is compared, not the
+        // reported position (#119). The anchor is left out: a move of it changes x and y if it moves the popup, and
+        // changes nothing otherwise. A panel's position is the one it was opened at.
+        let placed = match shown {
+            Shown::Popup { .. } => true,
+            Shown::Panel(_) => open.kind.position() == Some(position),
+        };
+        !self.compositor_dismissed.contains(&open.id)
+            && placed
+            && open.desc.width == width
+            && open.desc.height == height
+            && open.desc.popup.as_ref().map(popup_key) == shown.popup(parent, position).as_ref().map(popup_key)
+            && open.desc.panel == shown.panel()
     }
 
     /// Opens the surface of a popup or a panel of `parent` at `position` with `size` (#118, #120): a popup at the parent's
@@ -1053,7 +1098,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         &mut self,
         parent: SurfaceId,
         desc: &SurfaceDesc,
-        ident: &Rc<str>,
+        ident: &Arc<str>,
         (x, y): (f32, f32),
         (width, height): (f32, f32),
         origin: (f32, f32),
@@ -1084,13 +1129,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     name,
                     origin,
                     frames: 0,
-                    last: None,
                     frame: None,
-                    pointer: Pointer::default(),
-                    focus: None,
-                    laid_out_at: None,
-                    pass: LayoutPass::Full,
-                    motion: Motion::new(self.reduced_motion),
+                    view: RenderTree::new(self.reduced_motion),
                     must_present: false,
                 });
                 Some(self.open.len() - 1)
@@ -1111,7 +1151,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         child: SurfaceDesc,
         position: (f32, f32),
         origin: (f32, f32),
-        ident: &Rc<str>,
+        ident: &Arc<str>,
     ) -> bool {
         let id = self.open[index].id;
         let (parent, popup) = match &self.open[index].kind {
@@ -1195,26 +1235,19 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// no move or resize asks for a commit (`must_present`): then the frame is logged as not presented, and the frame count, the
     /// cached frame and the damage are kept. Returns Some(true) when it was presented, Some(false) when it was skipped, and None
     /// when the backend did not take it: its scope is damaged, or its error is kept, and the caller stops.
-    fn present_drawn(
-        &mut self,
-        index: usize,
-        list: &DrawList,
-        size: (f32, f32, f32),
-        pass: LayoutPass,
-    ) -> Option<bool> {
+    fn present_drawn(&mut self, index: usize, drawn: &Drawn) -> Option<bool> {
         let open = &self.open[index];
-        let unchanged = !open.must_present
-            && !open.motion.is_running()
-            && open.laid_out_at == Some(size)
-            && open.last.as_ref().is_some_and(|(_, last)| last == list);
+        let pass = drawn.pass;
+        let unchanged = !open.must_present && open.view.unchanged(drawn);
+        let touched = open.view.touched();
         if unchanged {
             if let Some(log) = self.frame_log.as_mut() {
-                log.drawn(&open.name, pass, false);
+                log.drawn(&open.name, pass, false, touched);
             }
             return Some(false);
         }
         let id = open.id;
-        match present_timed(&mut self.backend, &mut self.frame_log, id, list, &mut self.fonts) {
+        match present_timed(&mut self.backend, &mut self.frame_log, id, &drawn.list, &mut self.fonts) {
             Ok(true) => {
                 self.frame_presented = true;
                 let open = &mut self.open[index];
@@ -1222,7 +1255,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 open.frame = None;
                 open.must_present = false;
                 if let Some(log) = self.frame_log.as_mut() {
-                    log.drawn(&open.name, pass, true);
+                    log.drawn(&open.name, pass, true, touched);
                 }
                 Some(true)
             }
@@ -1240,11 +1273,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Lays out, paints and presents the popup at `index` from `node`, its surface's root, at `size` (#118). The popups
     /// below it are synced after it.
-    fn draw_popup(&mut self, index: usize, mut node: Node, (width, height): (f32, f32)) {
+    fn draw_popup(&mut self, index: usize, node: Node, (width, height): (f32, f32)) {
         // A surface the backend is not ready to draw (a layer surface before its configure) is drawn on a later wake: its
         // scope is damaged, which keeps the frame loop going (ADR 0073). Popups of a bar share its scope.
         if self.backend.ready(self.open[index].id).is_none() {
             let scope = self.open[index].scope;
+            // The node was stepped by `begin_child`: it is given back, and drawn on the later wake.
+            self.open[index].view.not_shown(node);
             self.tree.damage(scope);
             return;
         }
@@ -1252,12 +1287,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         open.desc.width = width;
         open.desc.height = height;
         let scale = open.desc.scale;
-        // The last layout is reused at the same size and scale, as a bar's is (ADR 0064, #126).
-        let same_size = open.laid_out_at == Some((width, height, scale));
-        let previous = open.last.as_ref().filter(|_| same_size).map(|(node, _)| node);
-        let pass = lay_out(&mut node, width, height, &mut self.fonts, &mut self.measure, previous);
-        let requests = popups_of(&node, width, height);
-        let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, [0, 0, 0, 0]) else {
+        let Some(drawn) = open.view.finish_child(node, (width, height, scale), &mut self.fonts, &mut self.measure)
+        else {
             self.render_error.get_or_insert(RenderError::EmptyFrame {
                 width: width as u32,
                 height: height as u32,
@@ -1265,18 +1296,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             });
             return;
         };
-        paint(&node, &mut painter);
-        let list = painter.finish();
+        let requests = popups_of(&drawn.node, width, height, true);
         let id = self.open[index].id;
-        if self.present_drawn(index, &list, (width, height, scale), pass).is_none() {
+        if self.present_drawn(index, &drawn).is_none() {
+            self.open[index].view.not_shown(drawn.node);
             return;
         }
-        note_duplicate_ids(&mut self.warned_ids, &self.open[index].name, &node);
+        note_duplicate_ids(&mut self.warned_ids, &self.open[index].name, &drawn.node);
         let open = &mut self.open[index];
-        open.show(node, list);
-        open.laid_out_at = Some((width, height, scale));
-        open.pass = pass;
         let (desc, origin) = (open.desc.clone(), open.origin);
+        open.view.show(drawn);
         self.sync_popups(id, desc, origin, requests);
     }
 
@@ -1314,13 +1343,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// Lays out and renders each surface with damage, and presents its frame (SPEC 10.4). A surface without damage is not
-    /// touched.
+    /// Lays out and renders each surface with damage, and presents its frame (SPEC 10.4). A surface without damage is
+    /// not touched. A surface that is stale or runs a motion, and has no damage, is drawn from its own nodes
+    /// (`own_frames`, #143).
     fn frame_body(&mut self) {
         self.damage_animating();
         let now = self.tree.runtime().frame_time_ms();
         let mut animating = false;
-        for scope in self.tree.take_damage() {
+        let damaged: BTreeSet<usize> = self.tree.take_damage().into_iter().collect();
+        for &scope in &damaged {
+            self.moving.remove(&scope);
             let Some(at) = self.open.iter().position(|open| open.scope == scope) else {
                 continue;
             };
@@ -1334,42 +1366,39 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.desc.height = height;
             let scale = open.desc.scale;
             // The last layout is reused only at the same size and scale (ADR 0064); a hot reload has no last layout.
-            let same_size = open.laid_out_at == Some((width, height, scale));
-            let mut node = self.tree.surface_snapshot(scope);
-            open.mark(&mut node);
-            let previous = open.last.as_ref().filter(|_| same_size).map(|(node, _)| node);
-            let pass = layout(
-                &mut node,
-                width,
-                height,
-                &mut self.fonts,
-                &mut self.measure,
-                previous,
-                Some((&mut open.motion, now)),
-            );
-            let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, BACKGROUND)
+            let (handed, snapshot_facts) = self.tree.surface_changes(scope);
+            let Some(drawn) =
+                open.view.frame(handed, (width, height, scale), now, &mut self.fonts, &mut self.measure, BACKGROUND)
             else {
                 // The surface is empty after scaling: the GPU cannot draw it (E0029), and the run ends (ADR 0063).
                 let (width, height) = (width as u32, height as u32);
                 self.render_error.get_or_insert(RenderError::EmptyFrame { width, height, scale });
                 continue;
             };
-            paint(&node, &mut painter);
-            let list = painter.finish();
-            if self.present_drawn(at, &list, (width, height, scale), pass).is_none() {
+            if self.present_drawn(at, &drawn).is_none() {
+                // The backend did not take the frame: its nodes are kept, since the program does not hand them over again.
+                self.open[at].view.not_shown(drawn.node);
                 continue;
             }
+            self.facts.entry(scope).or_default().merge(snapshot_facts);
             let open = &mut self.open[at];
-            note_duplicate_ids(&mut self.warned_ids, &open.name, &node);
-            let requests = popups_of(&node, width, height);
+            note_duplicate_ids(&mut self.warned_ids, &open.name, &drawn.node);
+            let requests = popups_of(&drawn.node, width, height, true);
             let (id, origin, desc) = (open.id, open.origin, open.desc.clone());
-            open.show(node, list);
-            open.laid_out_at = Some((width, height, scale));
-            open.pass = pass;
+            open.view.show(drawn);
             // The popups of the surface are drawn after it, whenever it is drawn (#118).
             self.sync_popups(id, desc, origin, requests);
+            self.retain_facts(scope);
             // Its popups and panels share its scope, and have their own motion (#125).
-            animating |= self.open.iter().any(|open| open.scope == scope && open.motion.is_running());
+            animating |= self.scope_running(scope);
+        }
+        // The scopes that moved or were restyled without a program frame (#143), unless the damage above drew them.
+        let mut own = std::mem::take(&mut self.moving);
+        own.extend(self.open.iter().filter(|open| open.view.is_stale()).map(|open| open.scope));
+        for scope in own {
+            if !damaged.contains(&scope) {
+                animating |= self.own_frames(scope, now);
+            }
         }
         // A paced backend answers each frame with a callback (`frame_callback`): no timer is needed (ADR 0032).
         if animating && !self.backend.paces_frames() {
@@ -1377,14 +1406,139 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.tree.runtime().request_frame(FRAME_MS, Rc::new(move || due.set(true)));
         }
     }
+
+    /// Draws the surface of `scope` from its own nodes, without the program (#143): its bar when it is stale, resized,
+    /// must present or runs a motion, and its popups and panels, which are synced from its tree. A bar that is not
+    /// drawn lets the runs of its children advance, or rests. A surface the backend is not ready for is drawn on a
+    /// later wake. Returns whether a run of the scope goes on.
+    fn own_frames(&mut self, scope: usize, now: i64) -> bool {
+        let Some(at) = self.open.iter().position(|open| open.scope == scope) else {
+            return false;
+        };
+        let Some((width, height)) = self.backend.ready(self.open[at].id) else {
+            self.moving.insert(scope);
+            return false;
+        };
+        if !self.open[at].view.has_nodes() {
+            // There are no nodes to draw from: the program hands them over on the next frame of the scope.
+            self.tree.damage(scope);
+            return false;
+        }
+        let counts = self.scope_counts(scope);
+        let open = &self.open[at];
+        let resized = (width, height) != (open.desc.width, open.desc.height);
+        let reason = if open.view.is_stale() || open.must_present || resized {
+            Some(Reason::Restyle)
+        } else if open.view.is_running() {
+            Some(Reason::Motion)
+        } else {
+            None
+        };
+        match reason {
+            Some(reason) => {
+                let open = &mut self.open[at];
+                open.desc.width = width;
+                open.desc.height = height;
+                let scale = open.desc.scale;
+                let drawn = open.view.own_frame(
+                    reason,
+                    (width, height, scale),
+                    now,
+                    &mut self.fonts,
+                    &mut self.measure,
+                    BACKGROUND,
+                );
+                let Some(drawn) = drawn else {
+                    // The surface is empty after scaling (E0029), or it is kept (`not_shown`) when only that failed.
+                    if !self.open[at].view.has_nodes() {
+                        return false;
+                    }
+                    self.render_error.get_or_insert(RenderError::EmptyFrame {
+                        width: width as u32,
+                        height: height as u32,
+                        scale,
+                    });
+                    return self.scope_running(scope);
+                };
+                if self.present_drawn(at, &drawn).is_none() {
+                    self.open[at].view.not_shown(drawn.node);
+                    return self.scope_running(scope);
+                }
+                self.open[at].view.show(drawn);
+            }
+            None if self.open[at].view.motion().has_child_runs() => {
+                let open = &mut self.open[at];
+                let size = (width, height, open.desc.scale);
+                open.view.advance_unseen(size, now, &mut self.fonts, &mut self.measure);
+            }
+            None => self.open[at].view.rest(),
+        }
+        let open = &self.open[at];
+        let (id, desc, origin) = (open.id, open.desc.clone(), open.origin);
+        let requests = open.view.root().map_or_else(Vec::new, |root| popups_of(root, desc.width, desc.height, false));
+        self.sync_popups(id, desc, origin, requests);
+        // The facts of the nodes that left are dropped when a ghost went or a popup closed (#142).
+        if self.scope_counts(scope) != counts {
+            self.retain_facts(scope);
+        }
+        self.scope_running(scope)
+    }
+
+    /// Whether a surface of `scope` runs a motion after the last frame of it.
+    fn scope_running(&self, scope: usize) -> bool {
+        self.open.iter().any(|open| open.scope == scope && open.view.motion().is_animating())
+    }
+
+    /// The ghosts of the surfaces of `scope`, and the number of them: a change of either means the facts may be stale
+    /// (#143).
+    fn scope_counts(&self, scope: usize) -> (usize, usize) {
+        self.open
+            .iter()
+            .filter(|open| open.scope == scope)
+            .fold((0, 0), |(ghosts, surfaces), open| (ghosts + open.view.motion().ghosts(), surfaces + 1))
+    }
 }
 
-/// A popup of a laid-out surface (#118): its ident, its anchor (the painted bounds of its nearest ancestor that is not a
-/// component), and a copy of its node, which is the root of its own surface.
-pub(crate) struct PopupRequest {
-    ident: Rc<str>,
+/// The place of a popup or a panel with `data` at `anchor`, laid out at `size`, in the coordinates of its parent or of
+/// its output (`areas`, #118, #120), and what the surface shows as (`Shown`).
+fn place_child(
+    data: &NodeData,
     anchor: Bounds,
-    node: Node,
+    (width, height): (f32, f32),
+    areas: (Bounds, Bounds),
+) -> ((f32, f32), Shown) {
+    match data.kind {
+        Kind::Popup { placement, align, offset } => {
+            let at = positioner::place(anchor, (width, height), placement, align, offset, areas.0);
+            let grab = data.handlers.dismiss;
+            (at, Shown::Popup { grab, anchor, placement, align, offset })
+        }
+        Kind::Panel { position, margin, keyboard, exclusive_zone } => {
+            let at = positioner::place_panel(position, margin, (width, height), areas.1);
+            let panel = PanelDesc {
+                position,
+                margin,
+                keyboard,
+                exclusive_zone,
+                width: data.look.length("width"),
+                height: data.look.length("height"),
+            };
+            (at, Shown::Panel(panel))
+        }
+        _ => unreachable!("a popup request is a popup or a panel node"),
+    }
+}
+
+/// A popup of a laid-out surface (#118): its ident, its anchor (the painted bounds of its nearest ancestor that is not
+/// a component), and its data. Its node, the root of its own surface, is there when the program handed the tree over; a
+/// surface drawn without the program asks for its popups without nodes (#143). `exit` is set when the popup or a node
+/// above it leaves.
+pub(crate) struct PopupRequest {
+    ident: Arc<str>,
+    anchor: Bounds,
+    data: Arc<NodeData>,
+    node: Option<Node>,
+    exit: Option<Exit>,
 }
 
 /// The part of a popup desc that decides whether an open popup is kept (#119): everything but the anchor (see `sync_popups`).
@@ -1393,18 +1547,19 @@ fn popup_key(popup: &PopupDesc) -> (SurfaceId, f32, f32, bool, Placement, Align,
 }
 
 /// The `on_dismiss` handler of a popup node (#118), if it has one: a popup with one grabs (see `PopupDesc::grab`).
-pub(crate) fn dismiss_handler(node: &Node) -> Option<Owned> {
-    node.props
-        .iter()
-        .find(|(label, _)| &**label == "on_dismiss")
-        .map(|(_, value)| value.clone())
-        .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
+pub(crate) fn dismiss_handler(node: &Node, facts: &Facts) -> Option<Owned> {
+    if !node.data.handlers.dismiss {
+        return None;
+    }
+    facts.handler(&node.ident, "on_dismiss")
 }
 
-/// The popups of a laid-out surface of `width` x `height`, in tree order.
-fn popups_of(node: &Node, width: f32, height: f32) -> Vec<PopupRequest> {
+/// The popups of a laid-out surface of `width` x `height`, in tree order. `with_nodes` asks for their nodes too: the
+/// program path sends them, a surface drawn without the program does not (#143).
+fn popups_of(node: &Node, width: f32, height: f32, with_nodes: bool) -> Vec<PopupRequest> {
     let mut out = Vec::new();
-    popups_in(node, None, Bounds { x: 0.0, y: 0.0, w: width, h: height }, true, node.exiting, &mut out);
+    let surface = Bounds { x: 0.0, y: 0.0, w: width, h: height };
+    popups_in(node, None, surface, true, node.exiting, with_nodes, &mut out);
     out
 }
 
@@ -1418,28 +1573,34 @@ fn popups_in(
     surface: Bounds,
     root: bool,
     exiting: bool,
+    with_nodes: bool,
     out: &mut Vec<PopupRequest>,
 ) {
     let exiting = exiting || node.exiting;
-    if node.kind.is_own_surface() && !root {
-        let mut child = node.clone();
-        child.exiting = exiting;
-        out.push(PopupRequest { ident: node.ident.clone(), anchor: anchor.unwrap_or(surface), node: child });
+    if node.data.kind.is_own_surface() && !root {
+        let exit = exiting.then(|| Exit::of(node));
+        let child = with_nodes.then(|| {
+            let mut child = node.clone();
+            child.exiting = exiting;
+            child
+        });
+        let anchor = anchor.unwrap_or(surface);
+        out.push(PopupRequest { ident: node.ident.clone(), anchor, data: Arc::clone(&node.data), node: child, exit });
         return;
     }
-    let below = match node.kind {
+    let below = match node.data.kind {
         Kind::Component { .. } => anchor,
         _ => Some(node.painted),
     };
     for child in &node.children {
-        popups_in(child, below, surface, false, exiting, out);
+        popups_in(child, below, surface, false, exiting, with_nodes, out);
     }
 }
 
 /// The frame of the last list of an open surface, drawn now if it was not drawn yet. None if the surface has no list.
 pub(crate) fn frame_of<'o>(open: &'o mut Open, fonts: &mut FontSystem) -> Result<Option<&'o Frame>, RenderError> {
     if open.frame.is_none() {
-        let Some((_, list)) = &open.last else {
+        let Some(list) = open.view.list() else {
             return Ok(None);
         };
         open.frame = Some(kachel_render::render(list, fonts)?);
@@ -1456,16 +1617,19 @@ mod layout_reuse_tests {
     use kachel_sema::{analyze, Arg};
 
     use super::*;
-    use crate::{Bounds, Kind};
+    use crate::layout::{layout, Laid};
+    use crate::render_tree::{mark, Pointer};
+    use crate::{paint, Bounds, Kind, LayoutPass};
+    use kachel_render::Painter;
 
     /// A bar with two buttons: the first changes only its colour when hovered, the second its padding (ADR 0064).
     const PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Bar({output})
-  Row { style = [s.p(1)],
-    Button { text = "colour", style = [s.p(2), s.bg(s.slate_700), s.hover([s.bg(s.slate_500)])] },
-    Button { text = "padding", style = [s.p(2), s.hover([s.p(4)])] },
+  Row { padding = 4px,
+    Text { text = "colour", padding = 8px, paint = [Fill(p.slate_700)], hover = { paint = [Fill(p.slate_500)] } },
+    Text { text = "padding", padding = 8px, hover = { padding = 16px } },
   }
 end
 
@@ -1520,7 +1684,10 @@ end
 
     /// `with_program` for `PROGRAM`, one bar on HEADLESS-1.
     fn with_bar(check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
-        let dir = std::env::temp_dir().join(format!("kachel-layout-reuse-{}", std::process::id()));
+        // One directory per call: the tests of this module run in parallel and each removes its directory at the end.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("kachel-layout-reuse-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir).expect("a directory");
         let file = dir.join("main.kl");
         fs::write(&file, PROGRAM).expect("the program is written");
@@ -1558,7 +1725,7 @@ end
 
     /// The centre of the button `index` (0 or 1) of the last frame: the bar's root is its `Row`, whose children are the buttons.
     fn button_centre(shell: &Shell<'_, '_, Headless>, index: usize) -> (f32, f32) {
-        let (root, _) = shell.open[0].last.as_ref().expect("a frame");
+        let root = shell.open[0].view.root().expect("a frame");
         let b = root.children[0].children[index].bounds;
         (b.x + b.w / 2.0, b.y + b.h / 2.0)
     }
@@ -1574,11 +1741,18 @@ end
     /// The bounds of the last frame are those of a layout that runs taffy from scratch on the same tree.
     fn assert_same_as_full_layout(shell: &Shell<'_, '_, Headless>) {
         let open = &shell.open[0];
-        let (last, _) = open.last.as_ref().expect("a frame");
-        let mut full = shell.tree.surface_snapshot(open.scope);
-        mark(&mut full, "0", &open.pointer, open.focus.as_deref());
+        let last = open.view.root().expect("a frame");
+        let (mut full, _) = shell.tree.surface_snapshot(open.scope);
+        mark(&mut full, "0", &open.view.pointer(), open.view.focus().map(|focus| &**focus));
         let (width, height) = (open.desc.width, open.desc.height);
-        let pass = layout(&mut full, width, height, &mut font_system(), &mut Measure::default(), None, None);
+        let (pass, _) = layout(
+            &mut full,
+            (width, height, open.desc.scale),
+            &mut font_system(),
+            &mut Measure::default(),
+            &Laid::default(),
+            None,
+        );
         assert_eq!(pass, LayoutPass::Full);
         assert_eq!(bounds_of(last), bounds_of(&full), "the reused bounds are the bounds of a full layout");
     }
@@ -1592,12 +1766,12 @@ end
     #[test]
     fn a_hover_that_changes_only_the_colour_reuses_the_layout() {
         with_bar(|shell| {
-            assert_eq!(shell.open[0].pass, LayoutPass::Full, "the first frame runs taffy");
+            assert_eq!(shell.open[0].view.pass(), LayoutPass::Full, "the first frame runs taffy");
             let (x, y) = button_centre(shell, 0);
             let frames = shell.open[0].frames;
             pointer_to(shell, x, y);
             assert_eq!(shell.open[0].frames, frames + 1, "the hover is drawn");
-            assert_eq!(shell.open[0].pass, LayoutPass::Reused);
+            assert_eq!(shell.open[0].view.pass(), LayoutPass::Reused);
             assert_same_as_full_layout(shell);
         });
     }
@@ -1608,7 +1782,7 @@ end
             let (x, y) = button_centre(shell, 1);
             let hits = shell.measure.hits();
             pointer_to(shell, x, y);
-            assert_eq!(shell.open[0].pass, LayoutPass::Full);
+            assert_eq!(shell.open[0].view.pass(), LayoutPass::Full);
             assert!(shell.measure.hits() > hits, "the full layout measures the texts from the cache");
             assert_same_as_full_layout(shell);
         });
@@ -1622,7 +1796,7 @@ end
             let id = shell.open[0].id;
             shell.pointer_event(id, PointerAction::Leave, 0.0, 0.0);
             shell.frame();
-            assert_eq!(shell.open[0].pass, LayoutPass::Full);
+            assert_eq!(shell.open[0].view.pass(), LayoutPass::Full);
             assert_same_as_full_layout(shell);
         });
     }
@@ -1630,12 +1804,11 @@ end
     /// The bounds of the first button of the tree, in pre-order.
     /// A bar with one button that changes to its hover colour over 200 ms (ADR 0067).
     const FADE_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
-  Button {
+  Text {
     text = "fade",
-    style = [s.p(2), s.transition_colors, s.duration_200, s.ease_linear, s.bg(#333333), s.hover([s.bg(#5e81ac)])],
+    padding = 8px, paint = [Fill(#333333)] ~ Linear(200ms), hover = { paint = [Fill(#5e81ac)] },
   }
 end
 
@@ -1659,11 +1832,11 @@ end
     #[test]
     fn a_hover_transition_draws_frames_until_it_settles() {
         with_fade(|shell| {
-            let b = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            let b = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
             let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
             let before = shell.open[0].frames;
             pointer_to(shell, x, y);
-            assert!(shell.open[0].motion.is_running(), "the hover starts the transition");
+            assert!(shell.open[0].view.is_running(), "the hover starts the transition");
             let mut at_256 = 0;
             for elapsed in (16..=10_000).step_by(16) {
                 shell.tree.runtime().advance(16).expect("a fake clock");
@@ -1674,21 +1847,21 @@ end
             }
             assert!(at_256 >= before + 8, "frames while the transition runs: {before} -> {at_256}");
             assert_eq!(shell.open[0].frames, at_256, "no frame after the transition has settled");
-            assert!(!shell.open[0].motion.is_running());
+            assert!(!shell.open[0].view.is_running());
         });
     }
 
-    /// A bar with a button that toggles an `if` item: a box with no transition and no opacity, whose `starting` and `exiting`
+    /// A bar with a button that toggles an `if` item: a box with no `~` and no opacity, whose `starting` and `exiting`
     /// move it (#124). Under Reduce Motion the item does not move: it fades in and out.
     const REDUCED_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Bar({output})
   state open = false
-  Row { style = [s.p(1)],
-    Button { text = "toggle", on_click = fn() open = not open end },
+  Row { padding = 4px,
+    Text { text = "toggle", on_click = fn() open = not open end },
     if open then
-      Box { style = [s.bg(s.slate_700), s.starting([s.translate_y(8)]), s.exiting([s.translate_y(8)])],
+      Box { paint = [Fill(p.slate_700)], starting = { translate_y = 32px }, exiting = { translate_y = 32px },
         Text { text = "item" } },
     end,
   }
@@ -1722,10 +1895,9 @@ end
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The `if` item of REDUCED_PROGRAM in the tree of the bar: the box with its background.
+    /// The `if` item of REDUCED_PROGRAM in the tree of the bar: its only box.
     fn toggled_item(node: &Node) -> Option<&Node> {
-        let slate = [0x33, 0x41, 0x55, 0xff];
-        if matches!(node.kind, Kind::Box) && node.folded.as_ref().is_some_and(|f| f.computed.background == slate) {
+        if matches!(node.data.kind, Kind::Box) {
             return Some(node);
         }
         node.children.iter().find_map(toggled_item)
@@ -1733,7 +1905,7 @@ end
 
     /// One click on the button of the bar (a move, a press and a release over it), then a frame.
     fn click_toggle(shell: &mut Shell<'_, '_, Headless>) {
-        let (root, _) = shell.open[0].last.as_ref().expect("a frame");
+        let root = shell.open[0].view.root().expect("a frame");
         let b = first_button(root).expect("a button");
         let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
         let id = shell.open[0].id;
@@ -1754,14 +1926,14 @@ end
 
     /// The opacity of the `if` item of REDUCED_PROGRAM, and whether it is a ghost (#124).
     fn item_opacity(shell: &Shell<'_, '_, Headless>) -> Option<(f32, bool, [f32; 2])> {
-        let root = &shell.open[0].last.as_ref().expect("a frame").0;
+        let root = shell.open[0].view.root().expect("a frame");
         toggled_item(root).map(|item| {
             let folded = item.folded.as_ref().expect("a built-in node");
             (folded.computed.opacity, item.exiting, folded.computed.translate)
         })
     }
 
-    /// Reduce Motion (#124), with no transition and no opacity in the style: an item that enters does not move, and fades in
+    /// Reduce Motion (#124), with no `~` and no opacity of its own: an item that enters does not move, and fades in
     /// from opacity 0 over 150 ms. When it leaves it fades out over 150 ms, as a ghost, and is gone at 150 ms, with no
     /// ghost left behind.
     #[test]
@@ -1784,7 +1956,7 @@ end
                 last = opacity;
             }
             advance_and_draw(shell, 6);
-            let item = toggled_item(&shell.open[0].last.as_ref().expect("a frame").0).expect("the item at 150 ms");
+            let item = toggled_item(shell.open[0].view.root().expect("a frame")).expect("the item at 150 ms");
             assert_eq!(item.folded.as_ref().expect("a built-in node").computed.opacity, 1.0, "faded in at 150 ms");
             assert!(item.animations.is_empty(), "no run left at 150 ms");
             click_toggle(shell);
@@ -1848,12 +2020,12 @@ end
         let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
         let backend = Paced { inner: Headless::default(), queued: Rc::clone(&queued) };
         with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
-            let b = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            let b = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
             let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
             let id = shell.open[0].id;
             shell.pointer_event(id, PointerAction::Move, x, y);
             shell.frame();
-            assert!(shell.open[0].motion.is_running(), "the hover starts the transition");
+            assert!(shell.open[0].view.is_running(), "the hover starts the transition");
             let start = shell.open[0].frames;
             // Three frames' time (48 ms of the 200 ms transition) without a callback.
             for _ in 0..3 {
@@ -1862,7 +2034,7 @@ end
             }
             assert_eq!(shell.open[0].frames, start, "no frame without a callback");
             let mut callbacks = 0;
-            while shell.open[0].motion.is_running() {
+            while shell.open[0].view.is_running() {
                 assert!(callbacks < 1_000, "the transition settles");
                 shell.tree.runtime().advance(16).expect("a fake clock");
                 queued.borrow_mut().push(BackendEvent::Frame(id));
@@ -1919,7 +2091,7 @@ end
                 super_: false,
             });
             shell.apply_backend_events();
-            let root = &shell.open[0].last.as_ref().expect("a frame").0;
+            let root = shell.open[0].view.root().expect("a frame");
             assert!(texts(root).iter().any(|t| t == "Down"), "the key ran on_key: {:?}", texts(root));
         });
         let _ = fs::remove_dir_all(&dir);
@@ -1927,7 +2099,6 @@ end
 
     /// A bar whose popup is open from the start. Its text shows how often the `on_dismiss` of the popup ran (#119).
     const POPUP_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
   state open = true
@@ -1940,7 +2111,7 @@ component Bar({output})
           open = false
           dismissed = dismissed + 1
         end,
-        style = [s.w_px(80px), s.h_px(40px)] },
+        width = 80px, height = 40px },
     end,
   }
 end
@@ -1973,7 +2144,7 @@ end
                 super_: false,
             });
             shell.apply_backend_events();
-            let root = &shell.open[0].last.as_ref().expect("a frame").0;
+            let root = shell.open[0].view.root().expect("a frame");
             assert_eq!(texts(root), vec!["1".to_string()], "the Escape reached the popup and dismissed it");
             assert_eq!(shell.open.len(), 1, "the popup is closed");
         });
@@ -2050,12 +2221,12 @@ end
             let popup = shell.open[1].id;
             queued.borrow_mut().push(BackendEvent::PopupDone(popup));
             shell.apply_backend_events();
-            let root = &shell.open[0].last.as_ref().expect("a frame").0;
+            let root = shell.open[0].view.root().expect("a frame");
             assert_eq!(texts(root), vec!["1".to_string()], "on_dismiss ran once");
             assert_eq!(shell.open.len(), 1, "the popup is closed: its node is gone");
             queued.borrow_mut().push(BackendEvent::PopupDone(popup));
             shell.apply_backend_events();
-            let root = &shell.open[0].last.as_ref().expect("a frame").0;
+            let root = shell.open[0].view.root().expect("a frame");
             assert_eq!(texts(root), vec!["1".to_string()], "a closed popup runs nothing");
         });
         let _ = fs::remove_dir_all(&dir);
@@ -2064,7 +2235,6 @@ end
     /// A bar with a clock button, and a panel open from the start with an `on_dismiss` that counts its runs and closes it. The
     /// panel holds a popup of its own (#125). The first text of the bar is the count of dismissals, the second the clicks.
     const PANEL_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
   state open = true
@@ -2072,7 +2242,7 @@ component Bar({output})
   state clicks = 0
   Row {
     Text { text = "{dismissed}" },
-    Button { id = "clock", text = "clock", on_click = fn() clicks = clicks + 1 end },
+    Text { id = "clock", text = "clock", on_click = fn() clicks = clicks + 1 end },
     Text { text = "{clicks}" },
     if open then
       Panel { position = TopRight, keyboard = OnDemand,
@@ -2080,7 +2250,7 @@ component Bar({output})
           open = false
           dismissed = dismissed + 1
         end,
-        style = [s.w_px(80px), s.h_px(40px)],
+        width = 80px, height = 40px,
         Popup { placement = Below, Text { text = "p" } },
       },
     end,
@@ -2108,11 +2278,11 @@ end
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The first two texts of the bar: the dismissals and the clicks of the program (#125).
+    /// The dismissals and the clicks of the program (#125): the first and the third text of the bar, the button is between them.
     fn counts(shell: &Shell<'_, '_, Scripted>) -> (String, String) {
-        let root = &shell.open[0].last.as_ref().expect("a frame").0;
+        let root = shell.open[0].view.root().expect("a frame");
         let texts = texts(root);
-        (texts[0].clone(), texts[1].clone())
+        (texts[0].clone(), texts[2].clone())
     }
 
     /// A focus that leaves a panel with an `on_dismiss` dismisses it once (#125). A focus that moves to the panel's own popup
@@ -2164,16 +2334,17 @@ end
 
     /// A bar with a button that opens a panel which slides in (ADR 0067), beside the bar (#128).
     const SLIDE_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Bar({output})
   state open = false
-  Row { style = [s.p(1)],
-    Button { id = "toggle", text = "panel", on_click = fn() open = not open end },
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
     if open then
       Panel { position = TopRight, margin = 4px,
-        style = [s.bg(s.slate_700), s.p(4), s.transition_all, s.duration_200,
-          s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
         Text { text = "sliding" } },
     end,
   }
@@ -2186,12 +2357,11 @@ end
 
     /// A bar with a button whose hover transition waits 150 ms before it starts (#128).
     const DELAY_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
-  Button {
+  Text {
     text = "delay",
-    style = [s.p(2), s.transition_colors, s.duration_200, s.delay(150ms), s.ease_linear, s.bg(#333333), s.hover([s.bg(#5e81ac)])],
+    padding = 8px, paint = [Fill(#333333)] ~ Delay(150ms, Linear(200ms)), hover = { paint = [Fill(#5e81ac)] },
   }
 end
 
@@ -2203,14 +2373,13 @@ end
     /// A bar with a button that moves a panel from the left to the right, and a button that sets a state to the value it has
     /// (#128). The panel's content does not change when it moves.
     const MOVE_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
   state right = false
-  Row { style = [s.p(1)],
-    Button { text = "move", on_click = fn() right = not right end },
-    Button { text = "same", on_click = fn() right = true end },
-    Panel { position = if right then TopRight else TopLeft end, style = [s.w_px(80px), s.h_px(40px)],
+  Row { padding = 4px,
+    Text { text = "move", on_click = fn() right = not right end },
+    Text { text = "same", on_click = fn() right = true end },
+    Panel { position = if right then TopRight else TopLeft end, width = 80px, height = 40px,
       Text { text = "p" } },
   }
 end
@@ -2326,19 +2495,18 @@ end
     /// A button opens a panel that holds a popup the backend refuses, and two texts of a `for` with the same id (#127).
     /// No literal is duplicated, so `check` is silent (as in `duplicate_id_runtime`).
     const REFUSED_POPUP_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
   state open = false
   state items = [1, 2]
-  Row { style = [s.p(1)],
-    Button { text = "toggle", on_click = fn() open = not open end },
+  Row { padding = 4px,
+    Text { text = "toggle", on_click = fn() open = not open end },
     if open then
-      Panel { position = TopRight, margin = 4px, style = [s.w_px(120px), s.h_px(40px)],
+      Panel { position = TopRight, margin = 4px, width = 120px, height = 40px,
         for n in items key n do
           Text { id = "same", text = "item {n}" },
         end,
-        Popup { style = [s.w_px(80px), s.h_px(40px)], Text { text = "p" } },
+        Popup { width = 80px, height = 40px, Text { text = "p" } },
       },
     end,
   }
@@ -2362,7 +2530,7 @@ end
         let backend = RefusingPopups { inner: Headless::default(), queued: Rc::clone(&queued) };
         with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
             let bar = shell.open[0].id;
-            let at = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            let at = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
             for cycle in 1..=3 {
                 click_centre(shell, &queued, bar, at);
                 assert_eq!(shell.open.len(), 2, "cycle {cycle}: the panel is open");
@@ -2393,13 +2561,13 @@ end
     fn a_panel_sliding_beside_a_still_bar_presents_the_bar_once_and_the_panel_every_frame() {
         with_movable("slide-beside", SLIDE_PROGRAM, |shell, queued| {
             let bar = shell.open[0].id;
-            let at = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            let at = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
             click_centre(shell, queued, bar, at);
             assert_eq!(shell.open.len(), 2, "the panel opened");
             let panel = shell.open[1].id;
             let bar_start = presented(shell, bar);
             let mut steps = 0;
-            while shell.open[1].motion.is_running() {
+            while shell.open[1].view.is_running() {
                 assert!(steps < 100, "the slide settles");
                 shell.tree.runtime().advance(16).expect("a fake clock");
                 let before = presented(shell, panel);
@@ -2417,16 +2585,16 @@ end
     #[test]
     fn a_transition_with_a_delay_is_presented_during_the_delay_and_finishes() {
         with_movable("delay-presents", DELAY_PROGRAM, |shell, _| {
-            let b = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            let b = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
             let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
             let id = shell.open[0].id;
             shell.pointer_event(id, PointerAction::Move, x, y);
             shell.frame();
-            assert!(shell.open[0].motion.is_running(), "the hover starts the transition");
+            assert!(shell.open[0].view.is_running(), "the hover starts the transition");
             let mut elapsed = 0;
             let mut during_delay = 0;
             let mut steps = 0;
-            while shell.open[0].motion.is_running() {
+            while shell.open[0].view.is_running() {
                 assert!(steps < 1_000, "the transition settles");
                 shell.tree.runtime().advance(16).expect("a fake clock");
                 elapsed += 16;
@@ -2448,7 +2616,7 @@ end
     fn a_panel_moved_in_place_with_an_unchanged_list_is_presented() {
         with_movable("moved-panel", MOVE_PROGRAM, |shell, queued| {
             let bar = shell.open[0].id;
-            let at = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            let at = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
             let panel = shell.open[1].id;
             let before = presented(shell, panel);
             click_centre(shell, queued, bar, at);
@@ -2463,7 +2631,7 @@ end
     fn a_state_change_that_paints_the_same_presents_nothing() {
         with_movable("same-paint", MOVE_PROGRAM, |shell, queued| {
             let bar = shell.open[0].id;
-            let at = buttons(&shell.open[0].last.as_ref().expect("a frame").0)[1];
+            let at = buttons(shell.open[0].view.root().expect("a frame"))[1];
             let before = (presented(shell, bar), shell.open[0].frames);
             click_centre(shell, queued, bar, at);
             assert_eq!(
@@ -2477,14 +2645,13 @@ end
     /// A bar whose button removes a panel that has an `exiting` modifier, with a popup inside the panel. The panel leaves with
     /// its content and its popup (#128).
     const LEAVING_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
   state open = true
   Row {
-    Button { id = "toggle", text = "toggle", on_click = fn() open = not open end },
+    Text { id = "toggle", text = "toggle", on_click = fn() open = not open end },
     if open then
-      Panel { position = TopRight, style = [s.w_px(80px), s.h_px(40px), s.transition_all, s.duration_200, s.exiting([s.opacity(0)])],
+      Panel { position = TopRight, width = 80px, height = 40px, opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 },
         Text { text = "content" },
         Popup { placement = Below, Text { text = "inner" } },
       },
@@ -2504,13 +2671,13 @@ end
         with_movable("leaving-panel", LEAVING_PROGRAM, |shell, queued| {
             let bar = shell.open[0].id;
             assert_eq!(shell.open.len(), 3, "the bar, the panel and its popup are open");
-            let at = buttons(&shell.open[0].last.as_ref().expect("a frame").0)[0];
+            let at = buttons(shell.open[0].view.root().expect("a frame"))[0];
             click_centre(shell, queued, bar, at);
             assert!(shell.open.len() >= 2, "the panel is still open while it leaves");
             let panel =
                 shell.open.iter().find(|open| matches!(open.kind, SurfaceKind::Panel { .. })).expect("the panel");
             assert!(
-                texts(&panel.last.as_ref().expect("a frame").0).contains(&"content".to_string()),
+                texts(panel.view.root().expect("a frame")).contains(&"content".to_string()),
                 "the panel shows its content"
             );
             let mut steps = 0;
@@ -2526,7 +2693,7 @@ end
 
     fn texts(node: &Node) -> Vec<String> {
         let mut out = Vec::new();
-        if let Kind::Text { text } = &node.kind {
+        if let Kind::Text { text } = &node.data.kind {
             out.push(text.clone());
         }
         for child in &node.children {
@@ -2535,10 +2702,16 @@ end
         out
     }
 
+    /// Whether `node` is a button of the test programs: an element with a click handler or a `hover` block.
+    fn is_button(node: &Node) -> bool {
+        node.data.handlers.click
+            || node.data.look.blocks.iter().any(|(kind, _)| matches!(kind, crate::style::ModifierKind::Hover))
+    }
+
     /// The bounds of the buttons of `node`, in tree order (#128).
     fn buttons(node: &Node) -> Vec<Bounds> {
         let mut out = Vec::new();
-        if matches!(node.kind, Kind::Button { .. }) {
+        if is_button(node) {
             out.push(node.bounds);
         }
         for child in &node.children {
@@ -2548,7 +2721,7 @@ end
     }
 
     fn first_button(node: &Node) -> Option<Bounds> {
-        if matches!(node.kind, Kind::Button { .. }) {
+        if is_button(node) {
             return Some(node.bounds);
         }
         node.children.iter().find_map(first_button)
@@ -2559,16 +2732,16 @@ end
     fn timed_frame(
         shell: &Shell<'_, '_, Headless>,
         pointer: &Pointer,
-        previous: Option<&Node>,
+        laid: &Laid,
         fs: &mut FontSystem,
         measure: &mut Measure,
     ) -> (LayoutPass, f64) {
         let open = &shell.open[0];
         let (width, height, scale) = (open.desc.width, open.desc.height, open.desc.scale);
         let start = Instant::now();
-        let mut node = shell.tree.surface_snapshot(open.scope);
+        let (mut node, _) = shell.tree.surface_snapshot(open.scope);
         mark(&mut node, "0", pointer, None);
-        let pass = layout(&mut node, width, height, fs, measure, previous, None);
+        let (pass, _) = layout(&mut node, (width, height, scale), fs, measure, laid, None);
         let mut painter =
             Painter::new(fs, width as u32, height as u32, scale, BACKGROUND).expect("a non-empty surface");
         paint(&node, &mut painter);
@@ -2581,6 +2754,172 @@ end
         times[times.len() / 2]
     }
 
+    /// A bar whose first text takes the hover colour, and whose `on_hover` writes a state that the second text shows
+    /// (#143).
+    const HOVER_STATE_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state entered = false
+  Row { padding = 4px,
+    Text { text = "hover", padding = 8px, paint = [Fill(p.slate_700)], hover = { paint = [Fill(p.slate_500)] },
+      on_hover = fn(inside) entered = inside end },
+    Text { text = if entered then "in" else "out" end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// A bar with a button that opens a panel, whose text has a hover colour (#143).
+    const PANEL_HOVER_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px, width = 120px, height = 40px,
+        Text { text = "inside", padding = 8px, hover = { paint = [Fill(p.slate_500)] } } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// Runs the one-bar program `source` on a headless shell with the fake niri `FAKE`, then calls `check` (#143).
+    fn with_source(source: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("kachel-source-{}-{n}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, source).expect("the program is written");
+        with_program(std::slice::from_ref(&file), FAKE, check);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Steps the fake clock by 16 ms and draws the frame, until no surface runs a motion (#143).
+    fn run_motion<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
+        let mut steps = 0;
+        while shell.open.iter().any(|open| open.view.motion().is_animating()) {
+            assert!(steps < 200, "the motion settles");
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+            steps += 1;
+        }
+    }
+
+    /// The vertical translation of the root of the surface `open`, as its last frame shows it (#143).
+    fn translate_y(open: &Open) -> f32 {
+        let root = open.view.root().expect("a frame");
+        root.folded.as_ref().expect("a built-in node").computed.translate[1]
+    }
+
+    /// A hover without a handler is drawn without the program: the walks of the tree do not change (#143).
+    #[test]
+    fn a_hover_without_a_handler_does_not_reach_the_program() {
+        with_bar(|shell| {
+            let walks = shell.tree.walks.get();
+            let frames = shell.open[0].frames;
+            let (x, y) = button_centre(shell, 0);
+            pointer_to(shell, x, y);
+            assert_eq!(shell.tree.walks.get(), walks, "the hover runs no program code");
+            assert_eq!(shell.open[0].frames, frames + 1, "the hover is drawn");
+            let button = &shell.open[0].view.root().expect("a frame").children[0].children[0];
+            assert!(button.hovered, "the button shows its hover");
+        });
+    }
+
+    /// A hover whose `on_hover` writes a state reaches the program, and its tree is walked (#143).
+    #[test]
+    fn a_hover_whose_handler_writes_state_reaches_the_program() {
+        with_source(HOVER_STATE_PROGRAM, |shell| {
+            let walks = shell.tree.walks.get();
+            let (x, y) = button_centre(shell, 0);
+            pointer_to(shell, x, y);
+            assert!(shell.tree.walks.get() > walks, "the handler runs in the program, which walks the tree");
+        });
+    }
+
+    /// A panel that slides in and out runs no program code while it moves, and the bar is not presented again (#143).
+    #[test]
+    fn a_slide_runs_no_program_code() {
+        with_movable("slide-walks", SLIDE_PROGRAM, |shell, queued| {
+            let bar = shell.open[0].id;
+            let at = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
+            click_centre(shell, queued, bar, at);
+            assert_eq!(shell.open.len(), 2, "the panel opened");
+            let panel = shell.open[1].id;
+            let (bar_start, panel_start) = (presented(shell, bar), presented(shell, panel));
+            let walks = shell.tree.walks.get();
+            run_motion(shell);
+            assert_eq!(shell.tree.walks.get(), walks, "the slide runs no program code");
+            assert!(presented(shell, panel) > panel_start, "the panel was presented during its slide");
+            assert_eq!(presented(shell, bar), bar_start, "the bar was not presented again");
+            // Closing the panel runs the program once; the slide out runs none.
+            let walks = shell.tree.walks.get();
+            click_centre(shell, queued, bar, at);
+            assert_eq!(shell.tree.walks.get(), walks + 1, "the click that closes the panel walks the tree once");
+            run_motion(shell);
+            assert_eq!(shell.tree.walks.get(), walks + 1, "the slide out runs no program code");
+        });
+    }
+
+    /// A panel closed in the middle of its slide leaves from the values it shows, and does not jump back (#143).
+    #[test]
+    fn a_panel_closed_in_the_middle_of_its_slide_leaves_from_what_it_shows() {
+        with_movable("slide-close", SLIDE_PROGRAM, |shell, queued| {
+            let bar = shell.open[0].id;
+            let at = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
+            click_centre(shell, queued, bar, at);
+            for _ in 0..6 {
+                shell.tree.runtime().advance(16).expect("a fake clock");
+                shell.frame();
+            }
+            assert!(shell.open[1].view.is_running(), "the slide is still going");
+            let before = translate_y(&shell.open[1]);
+            click_centre(shell, queued, bar, at);
+            let after = translate_y(&shell.open[1]);
+            assert!(
+                (after - before).abs() < 2.0,
+                "the panel leaves from {before} px, and it shows {after} px after the close"
+            );
+        });
+    }
+
+    /// A hover in a panel draws the panel, and not the bar that holds it: the bar's frames and list are the same
+    /// (#143).
+    #[test]
+    fn a_hover_in_a_panel_does_not_draw_the_bar() {
+        with_movable("hover-in-panel", PANEL_HOVER_PROGRAM, |shell, queued| {
+            let bar = shell.open[0].id;
+            let at = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
+            click_centre(shell, queued, bar, at);
+            assert_eq!(shell.open.len(), 2, "the panel opened");
+            run_motion(shell);
+            let (bar_frames, bar_list) = (shell.open[0].frames, shell.open[0].view.list().cloned());
+            let (panel, panel_frames) = (shell.open[1].id, shell.open[1].frames);
+            let text = shell.open[1].view.root().expect("a frame").children[0].bounds;
+            let (x, y) = (text.x + text.w / 2.0, text.y + text.h / 2.0);
+            shell.pointer_event(panel, PointerAction::Move, x, y);
+            shell.frame();
+            assert_eq!(shell.open[0].frames, bar_frames, "the bar is not drawn again");
+            assert_eq!(shell.open[0].view.list().cloned(), bar_list, "the bar's list is the same");
+            assert!(shell.open[1].frames > panel_frames, "the panel is drawn");
+            assert!(
+                shell.open[1].view.root().expect("a frame").children[0].hovered,
+                "the text of the panel is hovered"
+            );
+        });
+    }
+
     /// The time of one hover frame of the sample bar (`examples/bar`, three workspaces): the layout reused from the idle
     /// frame, and a full layout, each the median of 50 frames, in microseconds (ADR 0064). Run it on a release build:
     /// `cargo test --release -p kachel-ui hover_frame_timing -- --ignored --nocapture`.
@@ -2589,20 +2928,22 @@ end
     fn hover_frame_timing() {
         let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
         with_program(std::slice::from_ref(&project), FAKE, |shell| {
-            let idle = shell.open[0].last.as_ref().expect("a frame").0.clone();
+            let idle = shell.open[0].view.root().expect("a frame").clone();
             let button = first_button(&idle).expect("a button");
             let (x, y) = (button.x + button.w / 2.0, button.y + button.h / 2.0);
             let id = shell.open[0].id;
             shell.pointer_event(id, PointerAction::Move, x, y);
-            let hovered = shell.open[0].pointer.clone();
+            let hovered = shell.open[0].view.pointer().clone();
             let mut fs = font_system();
             let mut measure = Measure::default();
             let (mut reused, mut full) = (Vec::new(), Vec::new());
+            let open = &shell.open[0];
+            let idle_laid = Laid::of(&idle, (open.desc.width, open.desc.height, open.desc.scale));
             for _ in 0..50 {
-                let (pass, us) = timed_frame(shell, &hovered, Some(&idle), &mut fs, &mut measure);
+                let (pass, us) = timed_frame(shell, &hovered, &idle_laid, &mut fs, &mut measure);
                 assert_eq!(pass, LayoutPass::Reused, "the hover changes only paint values");
                 reused.push(us);
-                let (pass, us) = timed_frame(shell, &hovered, None, &mut fs, &mut measure);
+                let (pass, us) = timed_frame(shell, &hovered, &Laid::default(), &mut fs, &mut measure);
                 assert_eq!(pass, LayoutPass::Full);
                 full.push(us);
             }

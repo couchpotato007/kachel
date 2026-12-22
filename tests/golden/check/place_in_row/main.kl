@@ -1,0 +1,8 @@
+component Bad({open})
+  Row {
+    Box { place = TopRight, Text { text = "a" } },
+    if open then
+      Text { text = "b", x = 4px }
+    end,
+  }
+end

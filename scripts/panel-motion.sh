@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Frame time and CPU of the calendar panel's slide (#126, ADR 0067). Runs examples/bar, opens and closes the calendar
+# Frame time and CPU of the calendar panel's slide (#126, ADR 0075). Runs examples/bar, opens and closes the calendar
 # again and again with the pointer on it, and reads the frame log of the run (KACHEL_FRAME_LOG, #126).
 # usage: scripts/panel-motion.sh KACHEL_BINARY [headless|wayland] [CYCLES] [-- RUN_ARGS...]
 #   headless (default): the bar runs with the fakes of tests/golden/inspect/sample_bar and lavapipe when KACHEL_LAVAPIPE_ICD
@@ -14,7 +14,7 @@
 # (cpu_us - present_us, the rest of the frame), and the panel layouts that were full and reused. The slide line also counts
 # the bar entries that were presented and skipped (#128). Wayland adds the loop's frames per second and cpu_percent of the
 # shell process; when the script chose lavapipe, that is an upper bound, as lavapipe draws on the CPU. Then the thresholds of
-# #126 (2000 us per frame, 5 % CPU) with `over` or `under`.
+# ADR 0075 (2000 us per frame) and ADR 0078 (7 % CPU) with `over` or `under`.
 set -euo pipefail
 
 usage() {
@@ -276,8 +276,8 @@ if [ "$mode" = wayland ]; then
 fi
 
 verdict() { awk -v v="$1" -v limit="$2" 'BEGIN { print (v + 0 > limit) ? "over" : "under" }'; }
-line="thresholds (#126: 2000 us per frame, 5 % CPU): slide median cpu_us=$slide_cpu_med $(verdict "$slide_cpu_med" 2000)"
+line="thresholds (ADR 0075: 2000 us per frame, ADR 0078: 7 % CPU): slide median cpu_us=$slide_cpu_med $(verdict "$slide_cpu_med" 2000)"
 if [ "$mode" = wayland ]; then
-  line="$line; cpu_percent=$cpu_percent $(verdict "$cpu_percent" 5)"
+  line="$line; cpu_percent=$cpu_percent $(verdict "$cpu_percent" 7)"
 fi
 echo "$line"

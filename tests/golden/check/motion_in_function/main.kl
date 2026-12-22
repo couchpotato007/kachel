@@ -1,5 +1,0 @@
-import "kachel/motion"
-
-fn grow(x: Length): Length
-  motion.spring(x, motion.smooth)
-end

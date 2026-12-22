@@ -1,7 +1,7 @@
 -- The prelude: visible in every package without an import (SPEC 8, ADR 0014).
 
 --- The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async`, `Anchor`, `Placement`,
---- `Position` and `Keyboard`.
+--- `Position`, `Keyboard`, `Direction`, `Paint` and `Motion`.
 
 --- An optional value: `Some(a)` holds one, `None` holds none.
 pub enum Option[a]
@@ -15,11 +15,14 @@ pub enum Result[a, e]
   Err(e)
 end
 
---- Where an element sits along an axis: at the `Start`, at the `Center` or at the `End`.
+--- Where elements sit along an axis: at the `Start`, at the `Center`, at the `End`, stretched across it (`Stretch`, for
+--- `align`), or spread with the space between them (`Between`, for `justify`).
 pub enum Align
   Start
   Center
   End
+  Stretch
+  Between
 end
 
 --- Where a popup sits next to its parent element: `Below`, `Above`, `Left` or `Right` of it (#118).
@@ -60,4 +63,47 @@ pub enum Keyboard
   Never
   OnDemand
   Exclusive
+end
+
+--- The direction of a gradient: towards a side or a corner of the box (M6, ADR 0076). `Left` and `Right` are `Placement`s, so
+--- the sides are `ToLeft` and `ToRight`.
+pub enum Direction
+  Up
+  Down
+  ToLeft
+  ToRight
+  ToTopLeft
+  ToTopRight
+  ToBottomLeft
+  ToBottomRight
+end
+
+--- What is painted in an element's box, from the first entry to the last (M6, ADR 0076): a fill, a linear gradient through
+--- evenly spaced colors, a border on all sides or one side, a shadow outside the box. Paints take no room in the layout.
+--- The order of the variants is fixed: the UI reads them by tag.
+pub enum Paint
+  Fill(Color)
+  Gradient(Direction, [Color])
+  Border(Length, Color)
+  BorderTop(Length, Color)
+  BorderRight(Length, Color)
+  BorderBottom(Length, Color)
+  BorderLeft(Length, Color)
+  Shadow({x: Length, y: Length, blur: Length, spread: Length, color: Color})
+end
+
+--- How a property glides to a new value (M6, ADR 0077): the springs `Smooth`, `Snappy` and `Bouncy` (500 ms, bounce 0.0,
+--- 0.15, 0.3) or a spring of its own, a curve over a duration, or a motion after a delay. The order of the variants is
+--- fixed: the UI reads them by tag.
+pub enum Motion
+  Smooth
+  Snappy
+  Bouncy
+  Spring({duration: Duration, bounce: float})
+  Ease(Duration)
+  EaseIn(Duration)
+  EaseOut(Duration)
+  EaseInOut(Duration)
+  Linear(Duration)
+  Delay(Duration, Motion)
 end

@@ -1,4 +1,0 @@
-main.kl:8:15: error[E0327]: `spring` and `tween` animate an element prop or a style utility argument only
-  label at 8:15: not an allowed site
-  note: allowed: the whole value of a `Length` prop (`width`, `height`) of a built-in element (Text, Row, Column, Box, Button, Popup, Panel)
-  note: allowed: a direct argument of a `kachel/style` utility in the `style` list of a built-in element

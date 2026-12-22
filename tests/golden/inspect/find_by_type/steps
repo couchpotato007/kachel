@@ -1,2 +1,2 @@
-# `find` by type: every Button of the surfaces, in tree order (#121).
-inspect --socket {socket} find type=Button
+# `find` by type: every Text of the surfaces, not the Row or the component, in tree order (#121).
+inspect --socket {socket} find type=Text

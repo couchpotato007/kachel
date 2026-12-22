@@ -1,0 +1,4 @@
+main.kl:3:34: error[E0306]: `Panel` has no prop `margin_x`
+  label at 3:34: not a prop of this element
+  note: did you mean `margin`?
+  fix: rename the prop to `margin`

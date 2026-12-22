@@ -1,9 +1,9 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- A surface whose root child glides in: its first frame already shows the `starting` run (#112).
 component Bar({output})
-  Box { style = [s.p(2), s.bg(s.slate_700), s.transition_all, s.duration_200, s.starting([s.opacity(0)])],
+  Box { padding = 8px, opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)], starting = { opacity = 0.0 },
     Text { text = "hello" },
   }
 end

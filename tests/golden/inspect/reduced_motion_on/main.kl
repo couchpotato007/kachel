@@ -1,17 +1,19 @@
 import "kachel/shell"
-import "kachel/style" as s
-import "kachel/motion"
+import "kachel/palette" as p
 
 -- The shell of Reduce Motion (#124), run with and without KACHEL_REDUCED_MOTION=1. The button moves up and tints over 300 ms on
 -- hover (translate and colour). A click opens the box, whose width springs from 40px to 200px, and the `if` item below it, which
 -- moves in from 2px above and fades out when it leaves.
 component Bar({output})
   state open = false
-  Row { style = [s.p(1)],
-    Button { text = "hover", on_click = fn() open = not open end, style = [s.transition_all, s.duration_300, s.hover([s.translate_y(-2), s.bg(s.sky_500)])] },
-    Box { width = motion.spring((if open then 200px else 40px end), motion.bouncy), height = 20px, style = [s.bg(s.slate_700)] },
+  Row { padding = 4px,
+    Text {
+      text = "hover", on_click = fn() open = not open end, translate_y = 0px ~ Ease(300ms),
+      paint = [Fill(#00000000)] ~ Ease(300ms), hover = { translate_y = -8px, paint = [Fill(p.sky_500)] },
+    },
+    Box { width = (if open then 200px else 40px end) ~ Bouncy, height = 20px, paint = [Fill(p.slate_700)] },
     if open then
-      Box { style = [s.bg(s.slate_700), s.transition_all, s.duration_300, s.starting([s.translate_y(-2)]), s.exiting([s.translate_y(-2)])],
+      Box { translate_y = 0px ~ Ease(300ms), paint = [Fill(p.slate_700)], starting = { translate_y = -8px }, exiting = { translate_y = -8px },
         Text { text = "item" } },
     end,
   }

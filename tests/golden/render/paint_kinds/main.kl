@@ -1,0 +1,21 @@
+-- Each kind of paint of M6 in its own box (ADR 0076). A border takes no room: the text in the bordered box sits at its
+-- corner.
+component Kinds()
+  Row {
+    gap = 10px, padding = 10px, align = Start,
+    Box { id = "fill", width = 40px, height = 40px, radius = 6px, paint = [Fill(#3b82f6ff)] },
+    Box { id = "gradient", width = 40px, height = 40px, radius = 6px, paint = [Gradient(Down, [#f97316ff, #a855f7ff])] },
+    Box {
+      id = "border", width = 40px, height = 40px, radius = 6px, paint = [Border(4px, #e2e8f0ff)],
+      Text { id = "in_border", text = "b", size = 10px },
+    },
+    Box {
+      id = "sides", width = 40px, height = 40px,
+      paint = [Fill(#334155ff), BorderTop(2px, #ef4444ff), BorderLeft(6px, #22c55eff)],
+    },
+    Box {
+      id = "shadow", width = 40px, height = 40px, radius = 6px,
+      paint = [Shadow({x = 0px, y = 4px, blur = 8px, spread = 0px, color = #000000aa}), Fill(#f8fafcff)],
+    },
+  }
+end

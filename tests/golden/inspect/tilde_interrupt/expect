@@ -1,0 +1,4 @@
+# Clicked back at 150px: the new run starts from the shown value, 150 -> 100 over 200 ms, so 100 ms later it is at 125.
+step:6 #curve bounds.w = 125
+# The delayed box had not left 100px, and its new run waits again.
+step:6 #late bounds.w = 100

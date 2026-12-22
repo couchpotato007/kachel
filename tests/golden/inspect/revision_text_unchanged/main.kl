@@ -6,7 +6,7 @@ import "std/time"
 component Bar({output})
   state label = "a"
   Row {
-    Button { text = label, id = "go", on_click = fn() label = "b" end },
+    Text { text = label, id = "go", on_click = fn() label = "b" end },
     Text { text = time.format(time.now(1s), "%S") },
   }
 end

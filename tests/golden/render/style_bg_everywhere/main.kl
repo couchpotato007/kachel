@@ -1,12 +1,12 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Bg()
-  Column { style = [s.p(1), s.bg(s.red_500)],
-    Row { style = [s.p(1), s.bg(s.blue_500)],
-      Text { text = "row", style = [s.bg(s.green_500), s.fg(s.white)] },
+  Column { padding = 4px, paint = [Fill(p.red_500)],
+    Row { padding = 4px, paint = [Fill(p.blue_500)],
+      Text { text = "row", color = p.white, paint = [Fill(p.green_500)] },
     },
-    Column { style = [s.p(1), s.bg(s.amber_500)],
-      Text { text = "column", style = [s.bg(s.slate_900), s.fg(s.white)] },
+    Column { padding = 4px, paint = [Fill(p.amber_500)],
+      Text { text = "column", color = p.white, paint = [Fill(p.slate_900)] },
     },
   }
 end

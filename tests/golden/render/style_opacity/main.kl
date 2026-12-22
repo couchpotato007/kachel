@@ -1,17 +1,17 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Fade()
-  Column { style = [s.p(2), s.gap(2), s.bg(s.white)],
-    Box { style = [s.opacity(50), s.bg(s.red_500), s.p(2), s.gap(1)],
-      Text { text = "half", style = [s.fg(s.black)] },
-      Box { style = [s.bg(s.blue_500), s.w(10), s.h(4)] },
+  Column { padding = 8px, gap = 8px, paint = [Fill(p.white)],
+    Box { padding = 8px, opacity = 0.5, gap = 4px, paint = [Fill(p.red_500)],
+      Text { text = "half", color = p.black },
+      Box { width = 40px, height = 16px, paint = [Fill(p.blue_500)] },
     },
-    Row { style = [s.gap(2)],
-      Box { style = [s.opacity(25), s.bg(s.green_500), s.w(10), s.h(10)] },
-      Box { style = [s.opacity(50), s.p(1), s.bg(s.amber_500)],
-        Box { style = [s.opacity(50), s.bg(s.black), s.w(10), s.h(10)] },
+    Row { gap = 8px,
+      Box { opacity = 0.25, width = 40px, height = 40px, paint = [Fill(p.green_500)] },
+      Box { padding = 4px, opacity = 0.5, paint = [Fill(p.amber_500)],
+        Box { opacity = 0.5, width = 40px, height = 40px, paint = [Fill(p.black)] },
       },
-      Box { style = [s.opacity(0), s.bg(s.black), s.w(10), s.h(10)] },
+      Box { opacity = 0.0, width = 40px, height = 40px, paint = [Fill(p.black)] },
     },
   }
 end

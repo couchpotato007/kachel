@@ -24,7 +24,9 @@
           "w": 200.0,
           "h": 40.0
         },
-        "props": {},
+        "props": {
+          "padding": 2.0
+        },
         "children": [
           {
             "type": "Pair",
@@ -49,7 +51,9 @@
                   "w": 24.0,
                   "h": 25.0
                 },
-                "props": {},
+                "props": {
+                  "gap": 4.0
+                },
                 "children": [
                   {
                     "type": "Label",
@@ -76,12 +80,16 @@
                           "h": 25.0
                         },
                         "props": {
+                          "color": "#00ff00ff",
+                          "size": 20.0,
                           "text": "a"
                         },
                         "children": [],
                         "bindings": {
-                          "style": [
-                            "prop Main/Pair/Label[0].color",
+                          "color": [
+                            "prop Main/Pair/Label[0].color"
+                          ],
+                          "size": [
                             "prop Main/Pair/Label[0].size"
                           ],
                           "text": [
@@ -90,16 +98,6 @@
                         },
                         "hovered": false,
                         "pressed": false,
-                        "style": [
-                          {
-                            "utility": "fg(#00ff00ff)",
-                            "overridden": false
-                          },
-                          {
-                            "utility": "text_xl",
-                            "overridden": false
-                          }
-                        ],
                         "computed": {
                           "padding": [
                             0.0,
@@ -113,14 +111,6 @@
                             0.0,
                             0.0
                           ],
-                          "background": "#00000000",
-                          "border": [
-                            0.0,
-                            0.0,
-                            0.0,
-                            0.0
-                          ],
-                          "border_color": "#00ff00ff",
                           "radius": 0.0,
                           "text_size": 20.0,
                           "font_weight": 400,
@@ -164,12 +154,16 @@
                           "h": 25.0
                         },
                         "props": {
+                          "color": "#ff8800ff",
+                          "size": 20.0,
                           "text": "r"
                         },
                         "children": [],
                         "bindings": {
-                          "style": [
-                            "prop Main/Pair/Label[1].color",
+                          "color": [
+                            "prop Main/Pair/Label[1].color"
+                          ],
+                          "size": [
                             "prop Main/Pair/Label[1].size"
                           ],
                           "text": [
@@ -178,16 +172,6 @@
                         },
                         "hovered": false,
                         "pressed": false,
-                        "style": [
-                          {
-                            "utility": "fg(#ff8800ff)",
-                            "overridden": false
-                          },
-                          {
-                            "utility": "text_xl",
-                            "overridden": false
-                          }
-                        ],
                         "computed": {
                           "padding": [
                             0.0,
@@ -201,14 +185,6 @@
                             0.0,
                             0.0
                           ],
-                          "background": "#00000000",
-                          "border": [
-                            0.0,
-                            0.0,
-                            0.0,
-                            0.0
-                          ],
-                          "border_color": "#ff8800ff",
                           "radius": 0.0,
                           "text_size": 20.0,
                           "font_weight": 400,
@@ -231,12 +207,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [
-                  {
-                    "utility": "gap(1)",
-                    "overridden": false
-                  }
-                ],
                 "computed": {
                   "padding": [
                     0.0,
@@ -251,14 +221,6 @@
                     0.0
                   ],
                   "gap": 4.0,
-                  "background": "#00000000",
-                  "border": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "border_color": "#ffffffff",
                   "radius": 0.0,
                   "text_size": 14.0,
                   "font_weight": 400,
@@ -283,12 +245,6 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [
-          {
-            "utility": "p_px(2px)",
-            "overridden": false
-          }
-        ],
         "computed": {
           "padding": [
             2.0,
@@ -303,14 +259,6 @@
             0.0
           ],
           "gap": 0.0,
-          "background": "#00000000",
-          "border": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,

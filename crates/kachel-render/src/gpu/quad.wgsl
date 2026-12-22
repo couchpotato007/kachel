@@ -119,6 +119,23 @@ fn gradient_fs(in: VsOut, p: vec2<f32>) -> vec4<f32> {
     if (len > 0.0) {
         t = clamp(dot(p - c, dir) / len + 0.5, 0.0, 1.0);
     }
+    if (in.extra2.z > 0.5) {
+        // A segment of a gradient with more than three stops (M6-04): its two stops over [t0, t1], nothing outside it.
+        // The last segment includes t = 1, since t is clamped to [0, 1].
+        let t0 = in.extra2.x;
+        let t1 = in.extra2.y;
+        let last = t1 >= 1.0;
+        if (t < t0 || (t >= t1 && !last) || t > t1) {
+            return vec4<f32>(0.0);
+        }
+        let seg = mix(in.extra1, in.extra3, (t - t0) / max(t1 - t0, 1e-6));
+        if (seg.w <= 0.0) {
+            return vec4<f32>(0.0);
+        }
+        let seg_rgb = oklab_to_srgb(seg.xyz / seg.w);
+        let seg_alpha = seg.w * cov;
+        return vec4<f32>(clamp(seg_rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * seg_alpha, seg_alpha);
+    }
     var m: vec4<f32>;
     if (in.extra0.w > 0.5) {
         if (t < 0.5) {

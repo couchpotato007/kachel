@@ -105,7 +105,7 @@ const PANICKING: &str = r#"import "kachel/shell"
 
 component Counter()
   state count = 0
-  Button {
+  Text {
     text = "boom",
     on_click = fn()
       count = count + 1
@@ -124,7 +124,7 @@ const COUNTING: &str = r#"import "kachel/shell"
 
 component Counter()
   state count = 0
-  Button { text = "go", on_click = fn() count = count + 1 end }
+  Text { text = "go", on_click = fn() count = count + 1 end }
 end
 
 pub fn main()
@@ -182,7 +182,7 @@ import "std/time"
 
 component Counter()
   state n = 0
-  Button {
+  Text {
     text = "go",
     on_click = fn() time.after(500ms, fn() n = n + 1 end) end,
   }
@@ -250,10 +250,10 @@ fn a_component_below_an_element_root_of_a_bar_has_a_path() {
 
 /// A button that fades to its hover colour over 200 ms (ADR 0067), for a `wait` on a real clock (#122).
 const HOVER_FADE: &str = r#"import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Bar({output})
-  Button { text = "fade", style = [s.p(2), s.transition_colors, s.duration_200, s.bg(s.slate_700), s.hover([s.bg(s.sky_500)])] }
+  Text { text = "fade", padding = 8px, paint = [Fill(p.slate_700)] ~ Ease(200ms), hover = { paint = [Fill(p.sky_500)] } }
 end
 
 pub fn main()
@@ -332,18 +332,19 @@ const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10
 
 /// A button that opens a panel which slides in and out (#120): the program of the frame log test (#126).
 const SLIDING_PANEL: &str = r#"import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Bar({output})
   state open = false
-  Row { style = [s.p(1)],
+  Row { padding = 4px,
     Box {
-      Button { text = "panel", on_click = fn() open = not open end },
+      Text { text = "panel", on_click = fn() open = not open end },
     },
     if open then
       Panel { position = TopRight, margin = 4px,
-        style = [s.bg(s.slate_700), s.p(4), s.transition_all, s.duration_200,
-          s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
         Text { text = "sliding" } },
     end,
   }
@@ -418,6 +419,75 @@ fn the_frame_log_names_the_sliding_panel_and_adds_no_line_while_nothing_moves() 
             settled,
             "{backend}: an advance with nothing animating adds no line"
         );
+    }
+}
+
+/// A bar whose clock ticks, and whose `open` text opens a panel of two texts: the program of the node count test (#142).
+const TICKING: &str = r#"import "kachel/shell"
+import "std/time"
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { text = time.format(time.now(1s), "%H:%M:%S") },
+    Text { text = "open", on_click = fn() open = not open end },
+    Text { text = "two" },
+    Text { text = "three" },
+    if open then
+      Panel { position = TopRight, padding = 8px, Text { text = "a" }, Text { text = "b" } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// The `nodes` that the frame line gives the surface `name`, None when the line does not name it (#142).
+fn nodes_of(line: &serde_json::Value, name: &str) -> Option<u64> {
+    line["surfaces"].as_array()?.iter().find(|surface| surface["name"] == name)?["nodes"].as_u64()
+}
+
+#[test]
+fn the_frame_log_counts_the_nodes_that_changed() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("flog-nodes-{backend}"));
+        fs::write(dir.join("clock.json"), CLOCK).expect("the clock file is written");
+        let log = dir.join("frames.jsonl");
+        let log_path = log.to_str().expect("a UTF-8 path");
+        let shell =
+            Shell::start_env(&dir, TICKING, backend, &["--fake", "time=clock.json"], &[("KACHEL_FRAME_LOG", log_path)]);
+
+        // The socket opens before the first frame is drawn. A request is answered after it, so its line is in the log then.
+        assert!(shell.inspect(&["tree"]).status.success(), "{backend}: the first frame is drawn");
+
+        // The clock ticks: the text of the time is the one node that changed.
+        let before = frame_lines(&log, backend).len();
+        assert!(shell.inspect(&["clock.advance", "by=1000"]).status.success(), "{backend}: the clock advances");
+        let lines = frame_lines(&log, backend);
+        let first = lines.get(before).unwrap_or_else(|| panic!("{backend}: the tick writes a frame"));
+        assert_eq!(nodes_of(first, "bar-HEADLESS-1"), Some(1), "{backend}: the time text changed: {first}");
+
+        // The click opens the panel: the bar changed no node, and the panel has its three nodes.
+        let before = lines.len();
+        let clicked = shell.inspect(&["click", "surface=bar-HEADLESS-1", "node=0/0/1"]);
+        assert!(clicked.status.success(), "{backend}: {}", stderr_of(&clicked));
+        let lines = frame_lines(&log, backend);
+        let opened = lines[before..]
+            .iter()
+            .find(|line| presents(line, "panel-1"))
+            .unwrap_or_else(|| panic!("{backend}: the click opens panel-1 in a frame"));
+        assert_eq!(nodes_of(opened, "bar-HEADLESS-1"), Some(0), "{backend}: the bar changed no node: {opened}");
+        assert_eq!(nodes_of(opened, "panel-1"), Some(3), "{backend}: the panel has three nodes: {opened}");
+
+        // The next tick changes the bar's time again, and the panel changes nothing.
+        let before = lines.len();
+        assert!(shell.inspect(&["clock.advance", "by=1000"]).status.success(), "{backend}: the clock advances");
+        let lines = frame_lines(&log, backend);
+        let ticked = lines.get(before).unwrap_or_else(|| panic!("{backend}: the tick writes a frame"));
+        assert_eq!(nodes_of(ticked, "bar-HEADLESS-1"), Some(1), "{backend}: the time text changed: {ticked}");
+        assert_eq!(nodes_of(ticked, "panel-1"), Some(0), "{backend}: the panel changed no node: {ticked}");
     }
 }
 

@@ -1,0 +1,6 @@
+# The text's box is its padding around the line; it sits at the bottom of the row (80px high, padding 10px).
+out.json #tag props.paint = [{"Fill": "#3b4252ff"}]
+out.json #tag computed.padding = [8, 8, 8, 8]
+out.json #tag bounds = {"x": 10, "y": 39, "w": 36, "h": 31}
+out.json #plain bounds.y = 10
+out.json #plain bounds.x = 52

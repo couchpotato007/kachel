@@ -1,4 +1,4 @@
-{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"matches\":[{\"surface\":\"bar-HEADLESS-1\",\"path\":\"0/0/0\",\"type\":\"Button\",\"id\":\"go\",\"text\":\"go\"}],\"revision\":1}"}],"isError":false}}
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"matches\":[{\"surface\":\"bar-HEADLESS-1\",\"path\":\"0/0/0\",\"type\":\"Text\",\"id\":\"go\",\"text\":\"go\"}],\"revision\":1}"}],"isError":false}}
 {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"clicked\":\"0/0/0\"}"}],"isError":false}}
 {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"code\":\"E0034\",\"message\":\"the tree changed since revision 1\",\"revision\":2}"}],"isError":true}}
 {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"{\"state\":{\"open\":true,\"clicks\":1},\"derived\":{}}"}],"isError":false}}

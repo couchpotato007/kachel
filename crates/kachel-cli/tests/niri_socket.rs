@@ -308,17 +308,15 @@ fn events_that_cannot_be_applied_are_skipped_with_a_warning() {
 
 /// The Workspaces component of the render golden (`tests/golden/render/niri_unknown_event`).
 const COMPONENT: &str = r#"import "kachel/niri"
-import "kachel/style" as s
 import "std/array"
 
 component Workspaces({output})
-  Row { style = [s.gap_px(6px)],
+  Row { gap = 6px,
     for ws in niri.workspaces |> array.filter(fn(w) w.output == output end) key ws.id do
-      Button {
+      Text {
         text = "{ws.idx}",
-        active = ws.is_focused,
         on_click = fn() niri.focus_workspace(ws.id) end,
-        style = if ws.is_focused then [s.p(1), s.rounded_sm, s.bg(#5e81ac), s.fg(#ffffff)] else [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff)] end,
+        padding = 4px, radius = 4px, color = #ffffff, paint = [Fill(if ws.is_focused then #5e81ac else #333333 end)],
       }
     end,
   }
@@ -358,6 +356,6 @@ fn the_workspaces_component_renders_the_same_from_the_socket_as_from_the_fake() 
         assert!(real.status.success(), "{backend}: the socket render succeeds: {}", real.stderr);
         assert!(fake.status.success(), "{backend}: the fake render succeeds: {}", fake.stderr);
         assert_eq!(real_scene, fake_scene, "{backend}: the scenes are the same");
-        assert!(real_scene.contains("\"active\""), "{backend}: the buttons are in the scene: {real_scene}");
+        assert!(real_scene.contains("\"on_click\""), "{backend}: the buttons are in the scene: {real_scene}");
     }
 }

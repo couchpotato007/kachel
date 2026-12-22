@@ -91,7 +91,12 @@ fn compile(tag: &str) -> Program {
 }
 
 fn compile_src(tag: &str, src: &str) -> Program {
-    let dir = std::env::temp_dir().join(format!("kachel-lower-tail-{}", std::process::id()));
+    let dir = std::env::temp_dir().join({
+        // One directory per call: the tests run in parallel.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("kachel-lower-tail-{}-{n}", std::process::id())
+    });
     std::fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join(format!("{tag}.kl"));
     std::fs::write(&file, src).expect("the program is written");
@@ -169,33 +174,4 @@ fn calls_in_loops_operands_arguments_conditions_and_try_are_not_tail_positions()
     assert_eq!(calls(&program, "operand"), expect(&[("helper", false)]));
     assert_eq!(calls(&program, "argument"), expect(&[("helper", true), ("helper", false)]));
     assert_eq!(calls(&program, "tries"), expect(&[("opt", false)]));
-}
-
-const MOTION_SRC: &str = r#"import "kachel/motion"
-import "kachel/style" as s
-
-component Bar()
-  Box { width = motion.spring(10px, motion.smooth), style = [s.w_px(1px), s.bg(motion.tween(#ff0000, {duration = 200ms, easing = s.ease_out}))] }
-end
-"#;
-
-/// The labels of the props of every element in `e`, in source order.
-fn element_prop_labels(e: &Expr, out: &mut Vec<String>) {
-    if let ExprKind::Element { props, .. } = &e.kind {
-        out.extend(props.iter().map(|(label, _)| label.to_string()));
-    }
-    for child in children(e) {
-        element_prop_labels(child, out);
-    }
-}
-
-#[test]
-fn an_animated_prop_and_an_animated_utility_lower_to_animation_props() {
-    let program = compile_src("motion-props", MOTION_SRC);
-    let function = program.functions.iter().find(|f| f.name == "Bar").expect("the component Bar");
-    let mut labels = Vec::new();
-    element_prop_labels(&function.body, &mut labels);
-    assert!(labels.contains(&"$spring:width".to_string()), "labels: {labels:?}");
-    assert!(labels.contains(&"$tween:style:1".to_string()), "labels: {labels:?}");
-    assert!(!labels.iter().any(|l| l == "$spring:style:0" || l == "$tween:style:0"), "labels: {labels:?}");
 }

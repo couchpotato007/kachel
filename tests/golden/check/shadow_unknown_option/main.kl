@@ -1,0 +1,3 @@
+component C()
+  Box { paint = [Shadow({blurr = 8px})] }
+end

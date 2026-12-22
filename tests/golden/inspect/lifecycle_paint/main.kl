@@ -1,0 +1,31 @@
+import "kachel/shell"
+
+-- A box whose border grows in from nothing and that cross-fades to red when it leaves, and one that fades in its fill
+-- with the default Ease(150ms) (M6, ADR 0077).
+component Bar({output})
+  state open = false
+  Row {
+    padding = 4px, gap = 4px,
+    Box {
+      id = "toggle", width = 40px, height = 30px, paint = [Fill(#334155ff)],
+      on_click = fn()
+        open = not open
+      end,
+    },
+    if open then
+      Box {
+        id = "item", width = 40px, height = 30px,
+        paint = [Fill(#0000ffff), Border(4px, #ffffffff)] ~ Linear(200ms),
+        starting = { paint = [Fill(#0000ffff), Border(0px, #ffffffff)] },
+        exiting = { paint = [Fill(#ff0000ff)] },
+      },
+    end,
+    if open then
+      Box { id = "plain", width = 40px, height = 30px, paint = [Fill(#ffffffff)], starting = { paint = [Fill(#ffffff00)] } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {output = "HEADLESS-1"})
+end

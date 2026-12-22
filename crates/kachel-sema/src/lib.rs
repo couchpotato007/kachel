@@ -7,7 +7,6 @@ mod check;
 pub mod elements;
 mod exhaust;
 mod load;
-mod motion;
 mod nodes;
 pub mod query;
 mod types;
@@ -51,8 +50,6 @@ pub enum ElementRef {
     Column,
     /// `Box` (SPEC 10.1, built-in).
     Box,
-    /// `Button` (SPEC 10.1, built-in).
-    Button,
     /// `Popup` (#118, built-in): anchored to its parent element, its children are its content.
     Popup,
     /// `Panel` (#120, built-in): a surface of its own on the output of the surface that holds it, with its children as its
@@ -137,7 +134,7 @@ impl Builtin {
 /// The result of inference for one package. `types` and `res` are indexed by the package-wide node
 /// ids (expressions and blocks have a type; `res` is set for names). Entries for nodes that have no
 /// type are `Ty::Unit`. `init_order` holds the global ids of the top-level lets in initialisation order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Model {
     pub types: Vec<Ty>,
     pub res: Vec<Option<Res>>,
@@ -154,6 +151,9 @@ pub struct Model {
     /// Per `state` declaration: its type as the checker prints it. A hot reload keeps a state only if this is unchanged
     /// (ADR 0034).
     pub state_types: HashMap<NodeId, String>,
+    /// Per options record literal (its node id): the fields it leaves out and their defaults, in the order of
+    /// `elements::OPTIONS` (M6, ADR 0076). Lowering adds them.
+    pub filled: HashMap<NodeId, Vec<(String, elements::OptionDefault)>>,
 }
 
 /// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry
@@ -305,6 +305,17 @@ pub fn analyze_std(path: &str) -> io::Result<Analysis> {
     analyze_roots(&[], &[path])
 }
 
+/// The note of E0207 for an import of a package that was removed (M6-141): what to write instead.
+fn removed_package_note(path: &str) -> Option<String> {
+    match path {
+        "kachel/style" => Some(
+            "`kachel/style` was removed: the look is written as properties of the elements, see `kachel doc guide styles`".into(),
+        ),
+        "kachel/motion" => Some("`kachel/motion` was removed: a value glides with `~`, see `kachel doc guide motion`".into()),
+        _ => None,
+    }
+}
+
 fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     let loaded = load::load(args, std_roots)?;
     let mut pkgs = loaded.packages;
@@ -325,7 +336,8 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
                 file: file.display.clone(),
                 span: span_of(&file.text, imp.path_span.clone()),
                 labels: vec![],
-                notes: vec![format!("looked for the package in `{}`", edge.dir_display)],
+                notes: vec![removed_package_note(&imp.path)
+                    .unwrap_or_else(|| format!("looked for the package in `{}`", edge.dir_display))],
                 fixes: vec![],
             });
         }
@@ -350,23 +362,15 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     let mut exports = (0..pkgs.len()).map(|_| None).collect::<Vec<_>>();
     // The prelude is loaded with every program; its enums are visible in every other package (SPEC 8).
     let prelude_index = pkgs.iter().position(|p| p.name == kachel_std::PRELUDE_PATH);
-    let style_index = pkgs.iter().position(|p| p.name == kachel_std::STYLE_PATH);
-    let motion_index = pkgs.iter().position(|p| p.name == kachel_std::MOTION_PATH);
     let mut checked = Vec::new();
     let mut checked_index = vec![None; pkgs.len()];
-    // The item ids: each package takes the range after the others in package order, and the embedded style package
-    // takes the last range. So the ids of the other packages do not depend on whether it is loaded (its items are
-    // checked first, but numbered last).
+    // The item ids: each package takes the range after the others in package order.
     let package_items = |p: usize| {
         pkgs[p].asts.iter().map(|a| a.items.len()).sum::<usize>() + kachel_std::intrinsics_of(&pkgs[p].name).count()
     };
     let mut bases = vec![0; pkgs.len()];
     let mut total = 0;
-    for &p in order.iter().filter(|&&p| pkgs[p].syntax.is_empty() && Some(p) != style_index) {
-        bases[p] = total;
-        total += package_items(p);
-    }
-    if let Some(p) = style_index.filter(|&p| pkgs[p].syntax.is_empty()) {
+    for &p in order.iter().filter(|&&p| pkgs[p].syntax.is_empty()) {
         bases[p] = total;
         total += package_items(p);
     }
@@ -425,8 +429,6 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
             imports,
             exports: &exports,
             prelude: prelude_index,
-            style: style_index,
-            motion: motion_index,
             base: item_base,
             intrinsics: &intrinsics,
         });

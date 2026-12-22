@@ -1,0 +1,1 @@
+render main.kl --component Place --size 220x120 --out out.png

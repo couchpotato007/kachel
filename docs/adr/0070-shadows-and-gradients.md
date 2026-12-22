@@ -4,6 +4,8 @@ Date: 2026-12-21 · Status: proposed (decided by Claude, for review). Implements
 (#106). Builds on the wgpu SDF pipeline of ADR 0060, the style values of ADR 0062, the transitions of ADR 0067 and the
 paint-only fields of ADR 0068.
 
+The utilities are superseded by the paints of ADR 0076 (M6); how they are drawn stays.
+
 ## Context
 A panel needs two paint features that the shell's bars and popups use everywhere: a box shadow that lifts an element off
 its background, and a linear gradient of the background. Both must be drawn by the GPU quad pipeline (ADR 0060), must be

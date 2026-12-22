@@ -2,6 +2,8 @@
 
 Date: 2026-12-20 · Status: proposed (decided by Claude, for review). Details of ADR 0033 for ticket #91 (M4-04).
 
+The surface syntax is superseded by ADR 0076 (M6).
+
 ## Context
 ADR 0033 fixes the vocabulary and the semantics of styles: `kachel/style` imported as `s`, a 4px scale, Tailwind v3's
 palette, later wins, and inspectable utilities. It leaves open how a `Style` value is represented, how the UI reads it,

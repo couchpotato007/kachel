@@ -10,6 +10,7 @@ use glyphon::{
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 use wgpu::rwh;
 use wgpu::util::DeviceExt;
@@ -41,7 +42,9 @@ fn no_adapter(error: impl std::fmt::Display) -> RenderError {
 ///   under; `color` is the shadow colour.
 /// - A gradient: `rect` is the rectangle, `params` the radius and the kind; `extra[0]` is the unit direction, the length
 ///   of the gradient line and whether there is a middle stop; `extra[1..4]` are the stops (from, middle, to) in
-///   premultiplied OKLab with the alpha in the fourth component.
+///   premultiplied OKLab with the alpha in the fourth component. `extra[2]` is the middle stop, or, when `extra[2][2]` is
+///   1, the range `[t0, t1]` of a segment of a gradient with more than three stops (M6-04): then `extra[1]` and `extra[3]`
+///   are the two stops of the segment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Quad {
     pub(crate) rect: [f32; 4],
@@ -132,6 +135,27 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                 let length = (w * dx).abs() + (h * dy).abs();
                 let from = stops.first().map_or([0; 4], |stop| stop.1);
                 let to = stops.last().map_or([0; 4], |stop| stop.1);
+                if stops.len() > 3 {
+                    // More than three stops (M6-04): one quad per segment, each over the whole rectangle and mixing its two
+                    // stops over its own range of the gradient line.
+                    for pair in stops.windows(2) {
+                        let (t0, t1) = (pair[0].0, pair[1].0);
+                        let quad = Quad {
+                            rect: [x * s, y * s, w * s, h * s],
+                            inner: [0.0; 4],
+                            params: [r * s, 0.0, 0.0, 2.0],
+                            color: [0.0; 4],
+                            extra: [
+                                [dx, dy, length * s, 0.0],
+                                premultiplied_oklab(pair[0].1),
+                                [t0, t1, 1.0, 0.0],
+                                premultiplied_oklab(pair[1].1),
+                            ],
+                        };
+                        quads(&mut steps).push(quad);
+                    }
+                    continue;
+                }
                 let via = (stops.len() == 3).then(|| stops[1].1);
                 let quad = Quad {
                     rect: [x * s, y * s, w * s, h * s],
@@ -288,6 +312,7 @@ pub struct Gpu {
     /// What draws into each texture format, created on first use.
     targets: HashMap<wgpu::TextureFormat, Target>,
     swash: SwashCache,
+    shaped: ShapedTexts,
 }
 
 /// What draws into one texture format: its quad pipeline, its glyphon atlas, and one text renderer per run of text in a
@@ -430,6 +455,7 @@ impl Gpu {
             viewport,
             targets: HashMap::new(),
             swash: SwashCache::new(),
+            shaped: ShapedTexts::default(),
         })
     }
 
@@ -569,13 +595,14 @@ impl Gpu {
             Target::new(&self.device, &self.queue, &self.shader, &self.pipeline_layout, &self.cache, format)
         });
 
-        // Shape the text of every run, then prepare each run with its own text renderer.
-        let mut shaped: Vec<Vec<Buffer>> = Vec::new();
+        // The shaped text of every run (kept between frames), then prepare each run with its own text renderer.
+        self.shaped.begin_frame();
+        let mut shaped: Vec<Vec<Arc<Buffer>>> = Vec::new();
         for step in &steps {
             if let Step::Text(runs) = step {
                 let mut buffers = Vec::with_capacity(runs.len());
                 for run in runs {
-                    buffers.push(shape(fs, run));
+                    buffers.push(self.shaped.get(fs, run));
                 }
                 shaped.push(buffers);
             }
@@ -626,10 +653,27 @@ impl Gpu {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }],
         });
 
+        // The quads of all steps are in one buffer, in paint order: a step draws its range.
+        let quads: Vec<Quad> = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Quads(quads) => Some(quads.as_slice()),
+                Step::Text(_) => None,
+            })
+            .flatten()
+            .copied()
+            .collect();
+        let instances = (!quads.is_empty()).then(|| {
+            self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("quads"),
+                contents: &quad_bytes(&quads),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        });
+
         let [r, g, b, a] = list.background.map(|v| f64::from(v) / 255.0);
         let clear = wgpu::Color { r: r * a, g: g * a, b: b * a, a };
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
-        let mut buffers = Vec::new();
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("frame"),
@@ -645,19 +689,20 @@ impl Gpu {
                 multiview_mask: None,
             });
             let mut run_index = 0;
+            let mut first_quad = 0;
             for step in &steps {
                 match step {
                     Step::Quads(quads) => {
-                        let instances = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("quads"),
-                            contents: &quad_bytes(quads),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
+                        let Some(instances) = &instances else {
+                            continue;
+                        };
+                        let end = first_quad + quads.len() as u32;
                         pass.set_pipeline(&target.pipeline);
                         pass.set_bind_group(0, &bind, &[]);
+                        // glyphon sets its own vertex buffer in the same slot.
                         pass.set_vertex_buffer(0, instances.slice(..));
-                        pass.draw(0..6, 0..quads.len() as u32);
-                        buffers.push(instances);
+                        pass.draw(0..6, first_quad..end);
+                        first_quad = end;
                     }
                     Step::Text(_) => {
                         target.text[run_index]
@@ -686,6 +731,39 @@ fn baseline_shift(buffer: &Buffer) -> f32 {
     buffer.layout_runs().next().map_or(0.0, |line| line.line_y.round() - line.line_y.trunc())
 }
 
+/// What the shape of a text depends on: the text, its font size and line height (their bits) and its weight. Not its
+/// position and not its colour, so a text that moves or fades keeps its shape.
+type ShapeKey = (String, u32, u32, i64);
+
+/// The shaped texts of the last frames, of all surfaces (ADR 0078): a slide or a fade draws the same texts in every frame.
+/// Like the glyph atlas it relies on every `FontSystem` having the same bundled fonts.
+#[derive(Default)]
+struct ShapedTexts {
+    texts: HashMap<ShapeKey, (Arc<Buffer>, u64)>,
+    /// The number of the current frame: a text has the number of the frame that used it last.
+    frame: u64,
+}
+
+impl ShapedTexts {
+    /// Up to this many texts stay for later frames. Above it only the texts of the last frame stay.
+    const KEPT: usize = 256;
+
+    fn begin_frame(&mut self) {
+        if self.texts.len() > Self::KEPT {
+            let last = self.frame;
+            self.texts.retain(|_, (_, used)| *used == last);
+        }
+        self.frame += 1;
+    }
+
+    fn get(&mut self, fs: &mut FontSystem, run: &TextRun) -> Arc<Buffer> {
+        let key = (run.text.clone(), run.size.to_bits(), run.line.to_bits(), run.weight);
+        let (buffer, used) = self.texts.entry(key).or_insert_with(|| (Arc::new(shape(fs, run)), 0));
+        *used = self.frame;
+        buffer.clone()
+    }
+}
+
 /// Shapes one run of text with the bundled font, at its device size (no hinting, no wrapping).
 fn shape(fs: &mut FontSystem, run: &TextRun) -> Buffer {
     let mut buffer = Buffer::new(fs, Metrics::new(run.size, run.line));
@@ -702,6 +780,45 @@ fn shape(fs: &mut FontSystem, run: &TextRun) -> Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(text: &str) -> TextRun {
+        TextRun { text: text.into(), left: 0.0, top: 0.0, size: 12.0, line: 15.0, weight: 400, color: [255; 4] }
+    }
+
+    #[test]
+    fn a_text_that_moves_or_changes_its_colour_is_not_shaped_again() {
+        let mut fs = crate::font_system();
+        let mut texts = ShapedTexts::default();
+        texts.begin_frame();
+        let first = texts.get(&mut fs, &run("Mo"));
+        texts.begin_frame();
+        let moved = TextRun { left: 7.5, top: 3.0, color: [1, 2, 3, 4], ..run("Mo") };
+        assert!(Arc::ptr_eq(&first, &texts.get(&mut fs, &moved)));
+        for other in [
+            run("Tu"),
+            TextRun { size: 13.0, ..run("Mo") },
+            TextRun { line: 16.0, ..run("Mo") },
+            TextRun { weight: 700, ..run("Mo") },
+        ] {
+            assert!(!Arc::ptr_eq(&first, &texts.get(&mut fs, &other)), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn above_the_limit_only_the_texts_of_the_last_frame_stay() {
+        let mut fs = crate::font_system();
+        let mut texts = ShapedTexts::default();
+        texts.begin_frame();
+        for n in 0..=ShapedTexts::KEPT {
+            texts.get(&mut fs, &run(&n.to_string()));
+        }
+        texts.begin_frame();
+        let kept = texts.get(&mut fs, &run("0"));
+        assert_eq!(texts.texts.len(), ShapedTexts::KEPT + 1, "the texts of the last frame stay");
+        texts.begin_frame();
+        assert_eq!(texts.texts.len(), 1);
+        assert!(Arc::ptr_eq(&kept, &texts.get(&mut fs, &run("0"))));
+    }
 
     fn list(scale: f32, commands: Vec<Command>) -> DrawList {
         DrawList { width: 20, height: 20, scale, background: [0, 0, 0, 0], commands }
@@ -900,6 +1017,44 @@ mod tests {
             assert!(got.abs_diff(want) <= 2, "the midpoint {middle:?} is the OKLab mix of red and blue");
         }
         assert_eq!(middle[3], 255, "opaque stops give an opaque middle");
+    }
+
+    /// A gradient through five stops is one quad per segment, each over the whole rectangle, the first segment over
+    /// `[0, 0.25]` and the last over `[0.75, 1]` (M6-04).
+    #[test]
+    fn a_gradient_with_more_than_three_stops_is_one_quad_per_segment_over_the_whole_rectangle() {
+        let stops = [
+            (0.0, [255, 0, 0, 255]),
+            (0.25, [0, 255, 0, 255]),
+            (0.5, [0, 0, 255, 255]),
+            (0.75, [255, 255, 0, 255]),
+            (1.0, [0, 255, 255, 255]),
+        ];
+        let command =
+            Command::Gradient { rect: [0.0, 0.0, 20.0, 10.0], radius: 0.0, direction: 2, stops: stops.to_vec() };
+        let steps =
+            plan(&DrawList { width: 20, height: 10, scale: 1.0, background: [0, 0, 0, 0], commands: vec![command] });
+        let [Step::Quads(quads)] = steps.as_slice() else { panic!("one step of quads, got {steps:?}") };
+        assert_eq!(quads.len(), 4, "four segments for five stops");
+        for quad in quads {
+            assert_eq!(quad.rect, [0.0, 0.0, 20.0, 10.0], "each segment covers the whole rectangle");
+            assert_eq!(quad.extra[0][3], 0.0, "no middle stop");
+        }
+        assert_eq!(quads[0].extra[2], [0.0, 0.25, 1.0, 0.0]);
+        assert_eq!(quads[3].extra[2], [0.75, 1.0, 1.0, 0.0]);
+    }
+
+    /// A gradient through three stops is still one quad, with its middle stop.
+    #[test]
+    fn a_gradient_with_three_stops_is_still_one_quad_with_a_middle_stop() {
+        let stops = [(0.0, [255, 0, 0, 255]), (0.5, [0, 255, 0, 255]), (1.0, [0, 0, 255, 255])];
+        let command =
+            Command::Gradient { rect: [0.0, 0.0, 20.0, 10.0], radius: 0.0, direction: 2, stops: stops.to_vec() };
+        let steps =
+            plan(&DrawList { width: 20, height: 10, scale: 1.0, background: [0, 0, 0, 0], commands: vec![command] });
+        let [Step::Quads(quads)] = steps.as_slice() else { panic!("one step of quads, got {steps:?}") };
+        assert_eq!(quads.len(), 1, "one quad for three stops");
+        assert_eq!(quads[0].extra[0][3], 1.0, "the middle stop is set");
     }
 
     /// A shadow with no blur is a solid rectangle where the offset puts it, and nothing under its element: the same frame

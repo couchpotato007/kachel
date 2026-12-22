@@ -26,7 +26,9 @@
           "w": 200.0,
           "h": 40.0
         },
-        "props": {},
+        "props": {
+          "gap": 6.0
+        },
         "children": [
           {
             "type": "Text",
@@ -44,7 +46,6 @@
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [],
             "computed": {
               "padding": [
                 0.0,
@@ -58,14 +59,6 @@
                 0.0,
                 0.0
               ],
-              "background": "#00000000",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -86,6 +79,7 @@
               "h": 18.0
             },
             "props": {
+              "color": "#ff0000ff",
               "text": "world"
             },
             "children": [],
@@ -96,12 +90,6 @@
             },
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "fg(#ff0000ff)",
-                "overridden": false
-              }
-            ],
             "computed": {
               "padding": [
                 0.0,
@@ -115,14 +103,6 @@
                 0.0,
                 0.0
               ],
-              "background": "#00000000",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#ff0000ff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -137,12 +117,6 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [
-          {
-            "utility": "gap_px(6px)",
-            "overridden": false
-          }
-        ],
         "computed": {
           "padding": [
             0.0,
@@ -157,14 +131,6 @@
             0.0
           ],
           "gap": 6.0,
-          "background": "#00000000",
-          "border": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,

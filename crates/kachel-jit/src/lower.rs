@@ -4424,7 +4424,6 @@ fn native_compiled(native: Native, session: bool) -> bool {
             | Native::Re(_)
             | Native::Json(_)
             | Native::Time(_)
-            | Native::Style(_)
     )
 }
 

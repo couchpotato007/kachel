@@ -1,0 +1,5 @@
+component Plain()
+  Row {
+    Text { id = "plain", text = "plain" },
+  }
+end

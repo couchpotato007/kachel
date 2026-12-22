@@ -42,7 +42,7 @@ pub fn lower(analysis: &Analysis) -> Program {
 
     // Globals: one per top-level let, numbered in package order.
     let mut global_of: Vec<Option<usize>> = vec![None; analysis.item_count];
-    for pkg in numbering_order(analysis) {
+    for pkg in analysis.packages.iter() {
         let mut g = pkg.item_base;
         for file in &pkg.files {
             for item in &file.file.items {
@@ -58,7 +58,7 @@ pub fn lower(analysis: &Analysis) -> Program {
     // Components (SPEC 10.1): each default is a function of its own. The functions are reserved here, so that an
     // element can call the default whatever the order in which the packages are lowered.
     let mut props: PropTable = HashMap::new();
-    for pkg in numbering_order(analysis) {
+    for pkg in analysis.packages.iter() {
         let mut g = pkg.item_base;
         for file in &pkg.files {
             for item in &file.file.items {
@@ -99,9 +99,8 @@ pub fn lower(analysis: &Analysis) -> Program {
         }
     }
 
-    let motion = motion_ids(analysis);
     for (index, pkg) in analysis.packages.iter().enumerate() {
-        lower_package(pkg, &global_of, &enums, &props, motion, &mut program);
+        lower_package(pkg, &global_of, &enums, &props, &mut program);
         if Some(index) == analysis.root {
             program.main = find_main(pkg);
         }
@@ -134,14 +133,6 @@ fn source_initializer(functions: &[Function], init: FnId) -> Option<Native> {
         ExprKind::Native { native, args, .. } if args.is_empty() && native.is_source() => Some(*native),
         _ => None,
     }
-}
-
-/// The packages in the order their enums and globals are numbered: the embedded style package last, so that the ids of the
-/// other packages are the same whether or not it is loaded (its items are numbered last in `kachel_sema::analyze`).
-fn numbering_order(analysis: &Analysis) -> impl Iterator<Item = &CheckedPackage> {
-    let others = analysis.packages.iter().filter(|p| p.name != kachel_std::STYLE_PATH);
-    let style = analysis.packages.iter().filter(|p| p.name == kachel_std::STYLE_PATH);
-    others.chain(style)
 }
 
 /// The global id of the `pub fn main()` of a package, if it has one.
@@ -189,8 +180,7 @@ struct EnumTable {
     /// The function of each variant with a payload, by (index of its enum, tag). A variant without a payload is
     /// a value; it has no function.
     constructors: HashMap<(usize, usize), FnId>,
-    /// The enums that the built-ins name, by name: the prelude's and those of `kachel/style` (SPEC 8, ADR 0033). The index
-    /// in `Program::enums` and the global item id.
+    /// The enums that the built-ins name, by name: the prelude's (SPEC 8). The index in `Program::enums` and the global item id.
     prelude: HashMap<String, (usize, usize)>,
 }
 
@@ -216,9 +206,9 @@ enum Fill {
 fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
     let mut table =
         EnumTable { index: HashMap::new(), names: Vec::new(), constructors: HashMap::new(), prelude: HashMap::new() };
-    for pkg in numbering_order(analysis) {
+    for pkg in analysis.packages.iter() {
         for e in &pkg.enums {
-            if pkg.name == kachel_std::PRELUDE_PATH || pkg.name == kachel_std::STYLE_PATH {
+            if pkg.name == kachel_std::PRELUDE_PATH {
                 table.prelude.insert(e.name.clone(), (program.enums.len(), e.global));
             }
             table.index.insert(e.global, program.enums.len());
@@ -267,33 +257,11 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
     table
 }
 
-/// The global ids of `spring` and `tween` of `kachel/motion` (ADR 0068), if the package is loaded. They are found by the
-/// item names of that package, and a call is recognised by the resolution of its callee.
-fn motion_ids(analysis: &Analysis) -> Option<(usize, usize)> {
-    let pkg = analysis.packages.iter().find(|p| p.name == kachel_std::MOTION_PATH)?;
-    let (mut spring, mut tween) = (None, None);
-    let mut g = pkg.item_base;
-    for file in &pkg.files {
-        for item in &file.file.items {
-            if let Item::Fn(f) = item {
-                match f.name.name.as_str() {
-                    "spring" => spring = Some(g),
-                    "tween" => tween = Some(g),
-                    _ => {}
-                }
-            }
-            g += 1;
-        }
-    }
-    Some((spring?, tween?))
-}
-
 fn lower_package(
     pkg: &CheckedPackage,
     global_of: &[Option<usize>],
     enums: &EnumTable,
     props: &PropTable,
-    motion: Option<(usize, usize)>,
     program: &mut Program,
 ) {
     let mut g = pkg.item_base;
@@ -315,7 +283,6 @@ fn lower_package(
                 functions: &mut program.functions,
                 signal_ids: HashSet::new(),
                 props_param: None,
-                motion,
             };
             let mut function = match item {
                 Item::Fn(f) => lowerer.function_item(f),
@@ -341,7 +308,6 @@ fn lower_package(
                             functions: &mut program.functions,
                             signal_ids: HashSet::new(),
                             props_param: None,
-                            motion,
                         };
                         let mut default_fn = lowerer.default_item(value);
                         default_fn.name = qualified(&pkg.name, &format!("{}.{}", f.name.name, prop.name.name));
@@ -370,7 +336,6 @@ fn lower_package(
                 functions: &mut program.functions,
                 signal_ids: HashSet::new(),
                 props_param: None,
-                motion,
             };
             let mut body = lowerer.test_body(test);
             body.name = qualified(&pkg.name, &body.name);
@@ -484,8 +449,6 @@ struct Lowerer<'a> {
     /// The binding of the props record of the component being lowered (ADR 0036, "Interpreter (M3-08)", G6): its fields
     /// hold the signal of each prop, so reads of it have those types (see `expr_ty`).
     props_param: Option<NodeId>,
-    /// The global ids of `spring` and `tween` of `kachel/motion`, if the package is loaded (see `motion_ids`).
-    motion: Option<(usize, usize)>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -1095,7 +1058,6 @@ impl<'a> Lowerer<'a> {
                     ElementRef::Row => ElementKind::Row,
                     ElementRef::Column => ElementKind::Column,
                     ElementRef::Box => ElementKind::Box,
-                    ElementRef::Button => ElementKind::Button,
                     ElementRef::Popup => ElementKind::Popup,
                     ElementRef::Panel => ElementKind::Panel,
                     ElementRef::Component(_) => unreachable!("a component is handled above"),
@@ -1131,48 +1093,75 @@ impl<'a> Lowerer<'a> {
         ExprKind::Element { kind, props, children }
     }
 
-    /// The record of an animation, if `e` is a call of `spring` or `tween` of `kachel/motion` (ADR 0068): the prefix of its
-    /// prop name (`$spring:` or `$tween:`) and the second argument, the `Spring` or `Tween` record.
-    fn motion_record<'e>(&self, e: &'e AExpr) -> Option<(&'static str, &'e AExpr)> {
-        let (spring, tween) = self.motion?;
-        let AKind::Call { callee, args } = &e.kind else { return None };
-        let id = match &self.model.res[callee.id.0 as usize] {
-            Some(Res::Item(id)) => *id,
-            _ => return None,
+    /// The motions of the gliding arguments of the paints of a `paint` value (M6-07c, ADR 0077): for item K of the list
+    /// literal (or of its inner value under a `~`), an argument ARG that is a `~` of a call of a `Paint` variant gives
+    /// `$motion:{prefix}paint[K].ARG` with its motion. `prefix` is `hover:` or `pressed:` inside a modifier block.
+    fn paint_arg_props<'e>(&self, prefix: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+        let list = match &e.kind {
+            AKind::Motion { value, .. } => &**value,
+            _ => e,
         };
-        let prefix = if id == spring {
-            "$spring:"
-        } else if id == tween {
-            "$tween:"
-        } else {
-            return None;
-        };
-        Some((prefix, args.get(1)?))
-    }
-
-    /// The animation props of a built-in prop given by `e`: `$spring:NAME` or `$tween:NAME` for a call as the whole value,
-    /// and `$spring:style:K` or `$tween:style:K` for the utility at index `K` of a `style` list whose argument is a call.
-    /// Each has the record of its call as its value.
-    fn animated_props<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
-        if name != "style" {
-            return self
-                .motion_record(e)
-                .map(|(prefix, record)| (label(&format!("{prefix}{name}")), record))
-                .into_iter()
-                .collect();
-        }
-        let AKind::Array(items) = &e.kind else { return Vec::new() };
+        let AKind::Array(items) = &list.kind else { return Vec::new() };
         let mut out = Vec::new();
         for (k, item) in items.iter().enumerate() {
-            if let AKind::Call { args, .. } = &item.kind {
-                for arg in args {
-                    if let Some((prefix, record)) = self.motion_record(arg) {
-                        out.push((label(&format!("{prefix}style:{k}")), record));
-                    }
+            let AKind::Call { callee, args } = &item.kind else { continue };
+            let Some(names) = self.paint_args_of(callee) else { continue };
+            for (arg, arg_name) in args.iter().zip(names) {
+                if let AKind::Motion { motion, .. } = &arg.kind {
+                    out.push((label(&format!("$motion:{prefix}paint[{k}].{arg_name}")), &**motion));
                 }
             }
         }
         out
+    }
+
+    /// The gliding arguments of a variant of the prelude's `Paint`, by position (`elements::PAINT_ARGS`), if `callee` is one.
+    fn paint_args_of(&self, callee: &AExpr) -> Option<&'static [&'static str]> {
+        let Some(Res::Variant { enum_id, tag }) = self.model.res[callee.id.0 as usize].clone() else { return None };
+        let (paint, _) = self.enums.prelude_enum("Paint");
+        let idx = *self.enums.index.get(&enum_id)?;
+        if idx != paint {
+            return None;
+        }
+        let variant = self.enums.names[idx].get(tag)?;
+        elements::PAINT_ARGS.iter().find(|(n, _)| *n == variant.as_str()).map(|(_, args)| *args)
+    }
+
+    /// The animation props of a built-in prop given by `e` (a `~` on the value, on a modifier block's field or on a paint's
+    /// argument).
+    fn animated_props<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+        let mut out = self.animated_prop_of(name, e);
+        // A `~` on a gliding argument of a paint (M6-07c, ADR 0077): `$motion:paint[K].ARG`.
+        if name == "paint" {
+            out.extend(self.paint_arg_props("", e));
+        }
+        out
+    }
+
+    /// The motion props of `e` as the value of the prop `name`, without the paint arguments (`animated_props`).
+    fn animated_prop_of<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+        // `value ~ motion` (M6, ADR 0077): the motion is the prop `$motion:NAME`; the value is the prop itself.
+        if let AKind::Motion { motion, .. } = &e.kind {
+            return vec![(label(&format!("$motion:{name}")), &**motion)];
+        }
+        // A `~` inside a modifier block (M6-07, ADR 0077; #139): `$motion:hover:NAME`, `$motion:pressed:NAME`,
+        // `$motion:starting:NAME` or `$motion:exiting:NAME` for its field, and the `~` arguments of its `paint` field (M6-07c).
+        if let (true, AKind::Record(fields)) = (matches!(name, "hover" | "pressed" | "starting" | "exiting"), &e.kind) {
+            return fields
+                .iter()
+                .flat_map(|f| {
+                    let mut found = Vec::new();
+                    if let AKind::Motion { motion, .. } = &f.value.kind {
+                        found.push((label(&format!("$motion:{name}:{}", f.name.name)), &**motion));
+                    }
+                    if f.name.name == "paint" {
+                        found.extend(self.paint_arg_props(&format!("{name}:"), &f.value));
+                    }
+                    found
+                })
+                .collect();
+        }
+        Vec::new()
     }
 
     /// A child of an element: an element expression, or control flow, which is a region (SPEC 10.2). Not a property.
@@ -1287,13 +1276,22 @@ impl<'a> Lowerer<'a> {
                     PropTy::Str => Ty::Str,
                     PropTy::Bool => Ty::Bool,
                     PropTy::Length => Ty::Length,
-                    PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
+                    PropTy::Int => Ty::Int,
+                    PropTy::Color => Ty::Color,
+                    PropTy::Float => Ty::Float,
+                    // A placeholder: a block's type is its literal's, checked by `modifier_block` (sema) and taken from the
+                    // model (lowering).
+                    PropTy::Modifier => Ty::Unit,
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
                     PropTy::Enum(name) => {
                         let (_, global) = self.enums.prelude_enum(name);
                         Ty::Enum { id: global, name: name.into(), args: Vec::new() }
+                    }
+                    PropTy::Paints => {
+                        let (_, global) = self.enums.prelude_enum("Paint");
+                        Ty::Array(Box::new(Ty::Enum { id: global, name: "Paint".into(), args: Vec::new() }))
                     }
                 };
                 let fill = match spec.fill {
@@ -1320,12 +1318,6 @@ impl<'a> Lowerer<'a> {
             .collect()
     }
 
-    /// The type `Style` of `kachel/style` (ADR 0033), which the `style` property of every element has.
-    fn style_ty(&self) -> Ty {
-        let (_, global) = self.enums.prelude_enum("Style");
-        Ty::Enum { id: global, name: "Style".into(), args: Vec::new() }
-    }
-
     fn expr(&mut self, e: &AExpr) -> Expr {
         self.expr_in(e, false)
     }
@@ -1334,6 +1326,10 @@ impl<'a> Lowerer<'a> {
     /// `true`: a function body, the tail of a block, the branches of an `if`, the arms of a `match`, the operand of
     /// `return`. Every other sub-expression is lowered by `expr`, which is never a tail position.
     fn expr_in(&mut self, e: &AExpr, tail: bool) -> Expr {
+        // `value ~ motion` lowers to its value; the motion is a `$motion:NAME` prop (see `animated_props`).
+        if let AKind::Motion { value, .. } = &e.kind {
+            return self.expr_in(value, tail);
+        }
         let ty = self.expr_ty(e);
         let span = self.span(&e.span);
         let kind = match &e.kind {
@@ -1366,7 +1362,19 @@ impl<'a> Lowerer<'a> {
             }
             AKind::Element { entries, .. } => self.element(e, entries),
             AKind::Record(fields) => {
-                ExprKind::Record(fields.iter().map(|f| (label(&f.name.name), self.expr(&f.value))).collect())
+                let mut written: Vec<(Rc<str>, Expr)> =
+                    fields.iter().map(|f| (label(&f.name.name), self.expr(&f.value))).collect();
+                // The options a literal leaves out take their defaults (M6, ADR 0076); the record's type has them all.
+                if let Some(filled) = self.model.filled.get(&e.id) {
+                    for (name, default) in filled {
+                        let (ty, kind) = match default {
+                            elements::OptionDefault::Length(v) => (Ty::Length, ExprKind::Length(*v)),
+                            elements::OptionDefault::Color(c) => (Ty::Color, ExprKind::Color(*c)),
+                        };
+                        written.push((label(name), Expr { ty, span: self.span(&e.span), kind }));
+                    }
+                }
+                ExprKind::Record(written)
             }
             AKind::RecordUpdate { base, fields } => ExprKind::RecordUpdate {
                 base: Box::new(self.expr(base)),
@@ -1451,6 +1459,7 @@ impl<'a> Lowerer<'a> {
                     UnOp::Not => ExprKind::Not(operand),
                 }
             }
+            AKind::Motion { .. } => unreachable!("`~` is lowered to its value above"),
             AKind::Binary { op, lhs, rhs, .. } => {
                 ExprKind::Binary { op: *op, lhs: Box::new(self.expr(lhs)), rhs: Box::new(self.expr(rhs)) }
             }

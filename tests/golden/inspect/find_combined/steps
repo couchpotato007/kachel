@@ -1,2 +1,2 @@
-# `find` with two criteria: both must match, so the Button named `clock` is found, not the Text or the id `go`.
-inspect --socket {socket} find type=Button text=clock
+# `find` with two criteria: both must match, so the Text with the id `clock` is found, not the other one that says `clock`.
+inspect --socket {socket} find id=clock text=clock

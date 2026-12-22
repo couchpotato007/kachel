@@ -3,21 +3,22 @@
 # later the clock shows 10:01.
 inspect --socket {socket} tree
 inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1.png
-inspect --socket {socket} screenshot surface=bar-HDMI-A-1 --out bar-HDMI-A-1.png
-inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1 action=move
+inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=move
 advance 100ms
 inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-hover-mid.png
 advance 200ms
 inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-hover.png
-inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1 action=down
+inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=down
 advance 300ms
 inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-pressed.png
 inspect --socket {socket} pointer surface=bar-DP-1 action=leave
-inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/1
+inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/1/0
 advance 100ms
 inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-spring.png
 inspect --socket {socket} fake.log service=niri
 inspect --socket {socket} clock.advance by=60000
+# Workspace 1 of HDMI-A-1 has an urgent window: a red dot in the corner of its button.
+inspect --socket {socket} screenshot surface=bar-HDMI-A-1 --out bar-HDMI-A-1.png
 inspect --socket {socket} tree surface=bar-DP-1
 # A click on the clock shows the date beside it and opens the calendar under it (#125): the calendar slides in (100 ms in it is
 # mid-way), then settles. Its surface is screenshotted and its tree shows the title and the grid.
@@ -28,18 +29,16 @@ inspect --socket {socket} screenshot surface=panel-1 --out bar-DP-1-panel-mid.pn
 settle
 inspect --socket {socket} screenshot surface=panel-1 --out bar-DP-1-panel.png
 inspect --socket {socket} tree surface=panel-1
-# Escape on the calendar closes it through its on_dismiss, and the date beside the clock hides with it.
+# Escape on the calendar closes it through its on_dismiss, and the date beside the clock goes with it, without a motion of its own (ADR 0078).
 inspect --socket {socket} --json key surface=panel-1 key=Escape
-advance 100ms
-inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-date-out.png
 settle
 inspect --socket {socket} tree
 # The clock opens the calendar again. A press on workspace 2 is another surface's press: it closes the calendar and is consumed,
 # so the workspace is not focused: fake.log keeps one focus request, the click on the workspace above, and no second one.
 inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0
 settle
-inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1 action=down
-inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1 action=up
+inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=down
+inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=up
 inspect --socket {socket} fake.log service=niri
 settle
 inspect --socket {socket} tree

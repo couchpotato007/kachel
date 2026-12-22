@@ -16,8 +16,8 @@ The compact reference for Kachel: what the compiler accepts today.
 **Finding things.** `kachel doc` lists the embedded packages, `kachel doc PKG` one package's functions, types and enums,
 and `kachel doc PKG.NAME` one item; `kachel doc guides` lists the feature guides, `kachel doc guide NAME` prints one.
 Each takes `--json`. The guides explain concepts across packages:
-- `styles`: typed utilities for the `style` property (`kachel/style`).
-- `motion`: transitions, the frame clock and stepping through animations.
+- `styles`: the properties, paints and modifiers of the elements, `kachel/palette`.
+- `motion`: values that glide (`~`), the frame clock and stepping through animations.
 - `surfaces`: bars on the outputs of a shell, and `--headless`.
 - `services`: `std/json`, `std/re`, `std/time`, `std/proc` and `kachel/niri`.
 - `inspector`: `kachel inspect`, the requests of a running shell.
@@ -689,19 +689,17 @@ Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option
 ## Components, elements and kachel render
 
 A `component` is a function from a closed props record to an `Element` (ADR 0022). `Name { ... }` builds one: `Text`,
-`Row`, `Column`, `Box` and `Button` are built in, as is any component of the package. A named entry sets a prop
+`Row`, `Column` and `Box` are built in, as is any component of the package. A named entry sets a prop
 (`name = value`, or `name` alone); other entries are children, which `Row`, `Column` and `Box` take. `Element` has no
 `==` and no ordering. A component of an imported package is `pkg.Name { ... }` if it is `pub`.
 
 ```kachel check
-import "kachel/style" as s
-
 component Label({text = "default", color = #00ff00, size = 20px})
-  Text { text, style = [s.fg(color), s.text_px(size)] }
+  Text { text, color, size }
 end
 
 component Greeting({name = "world"})
-  Row { style = [s.gap_px(6px)], Text { text = "Hello" }, Label { text = name } }
+  Row { gap = 6px, Text { text = "Hello" }, Label { text = name } }
 end
 ```
 
@@ -714,17 +712,16 @@ A `for` pattern that destructures the item binds each name as a derived value, a
 its value changes; only readers of changed names rerun. Unbound names are not made (ADR 0028, amendment).
 
 ```kachel check
-import "kachel/style" as s
-
 component Tabs({names = ["a", "b"], on = 1})
-  Row { style = [s.gap(1)],
+  Row {
+    gap = 4px,
     if on == 1 then
       Text { text = "first" },
     else
       Text { text = "other" },
     end,
     for n in names key n do
-      Button { text = n },
+      Text { text = n },
     end,
     match on
       1 => Text { text = "one" }
@@ -734,18 +731,31 @@ component Tabs({names = ["a", "b"], on = 1})
 end
 ```
 
-| Element | Props (default) | Children |
+| Element | Props besides the common ones | Children |
 |---|---|---|
 | `Text` | `text: string` (required) | none |
-| `Row` | none | any |
-| `Column` | none | any |
-| `Box` | none | any, stacked, no spacing |
-| `Button` | `text: string` (required), `active = false` (semantic only, no look), `on_click: fn() -> ()` (optional) | none |
+| `Row`, `Column` | `gap`, `justify`, `align`, `wrap` | any, in a line |
+| `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
+| `Popup`, `Panel` | the `surfaces` guide | any, a surface of its own |
 
-Every element also takes `style: [Style]` (the `styles` guide), `width` and `height: Length` (else the content sets the size; a
-root fills the surface). Every element also takes `id: string` (optional, #121): the name `find` and agents use; no two elements of a surface share one (W0015). The look of an element (padding, gap, background, radius, colors, text size, alignment) is its
-`style`, not a prop: an element with no style has no padding, no background and the default text (white, 14px). A prop
-the element does not have is `E0306`.
+Every element takes the same optional props (the `styles` guide): `on_click`, `on_hover`, `on_key`, `id`; spacing, sizes and flex
+factors as lengths and ints; the inherited text values `color`, `size` and `weight`; `paint: [Paint]`, `radius`, `opacity` and
+transforms; and the blocks `hover`, `pressed`, `starting` and `exiting`. A button is a component on `Box`. No two elements of a
+surface share an `id` (W0015). A prop the element does not have is `E0306`.
+
+`value ~ motion` makes the shown value glide to each new value: `width = if open then 200px else 40px end ~ Bouncy` (the
+`motion` guide). It stands only at a property, an entry of a block or an argument of a paint (`E0327`).
+
+```kachel check
+component Chip({text, active = false, on_click})
+  Box {
+    on_click, padding = 6px, radius = 4px, paint = [Fill(if active then #5e81ac else #333333 end)] ~ Ease(150ms),
+    hover = { paint = [Fill(#4c566a)] },
+    Text { text, color = #ffffff },
+  }
+end
+```
+
 A component that panics while built shows an `Error` node (ADR 0023). `kachel render` draws a component to a PNG; its flags
 are in the `tools` guide (`kachel doc guide tools`).
 
@@ -762,7 +772,7 @@ component Counter({start = 0})
   derived doubled = count * 2
   Column {
     Text { text = "{count} x 2 = {doubled}" },
-    Button { text = "up", on_click = fn() count = count + 1 end },
+    Text { text = "up", on_click = fn() count = count + 1 end },
   }
 end
 ```

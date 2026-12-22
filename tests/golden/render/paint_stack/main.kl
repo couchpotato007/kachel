@@ -1,0 +1,12 @@
+-- Paints are drawn from the first to the last: the top fill is half transparent, so the blue under it shows through. The
+-- second box takes its stack from a function that returns `[Paint]`.
+fn face(c: Color): [Paint]
+  [Fill(c)]
+end
+
+component Stack()
+  Column {
+    Box { width = 120px, height = 30px, paint = [Fill(#0000ffff), Fill(#ff000080)] },
+    Box { width = 120px, height = 30px, paint = face(#00aa00ff) },
+  }
+end

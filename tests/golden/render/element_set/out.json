@@ -24,7 +24,11 @@
           "w": 260.0,
           "h": 200.0
         },
-        "props": {},
+        "props": {
+          "align": "Center",
+          "gap": 8.0,
+          "padding": 10.0
+        },
         "children": [
           {
             "type": "Text",
@@ -36,22 +40,14 @@
               "h": 25.0
             },
             "props": {
+              "color": "#ebcb8bff",
+              "size": 20.0,
               "text": "Text"
             },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "fg(#ebcb8bff)",
-                "overridden": false
-              },
-              {
-                "utility": "text_xl",
-                "overridden": false
-              }
-            ],
             "computed": {
               "padding": [
                 0.0,
@@ -65,14 +61,6 @@
                 0.0,
                 0.0
               ],
-              "background": "#00000000",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#ebcb8bff",
               "radius": 0.0,
               "text_size": 20.0,
               "font_weight": 400,
@@ -92,10 +80,14 @@
               "w": 108.0,
               "h": 40.0
             },
-            "props": {},
+            "props": {
+              "align": "End",
+              "gap": 6.0,
+              "padding": 4.0
+            },
             "children": [
               {
-                "type": "Button",
+                "type": "Text",
                 "component": false,
                 "bounds": {
                   "x": 80.0,
@@ -104,36 +96,22 @@
                   "h": 32.0
                 },
                 "props": {
-                  "active": true,
+                  "color": "#ffffffff",
                   "on_click": true,
+                  "padding": 6.0,
+                  "paint": [
+                    {
+                      "Fill": "#88c0d0ff"
+                    }
+                  ],
+                  "radius": 6.0,
+                  "size": 16.0,
                   "text": "active"
                 },
                 "children": [],
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [
-                  {
-                    "utility": "p_px(6px)",
-                    "overridden": false
-                  },
-                  {
-                    "utility": "rounded_md",
-                    "overridden": false
-                  },
-                  {
-                    "utility": "bg(#88c0d0ff)",
-                    "overridden": false
-                  },
-                  {
-                    "utility": "fg(#ffffffff)",
-                    "overridden": false
-                  },
-                  {
-                    "utility": "text_base",
-                    "overridden": false
-                  }
-                ],
                 "computed": {
                   "padding": [
                     6.0,
@@ -147,14 +125,6 @@
                     0.0,
                     0.0
                   ],
-                  "background": "#88c0d0ff",
-                  "border": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "border_color": "#ffffffff",
                   "radius": 6.0,
                   "text_size": 16.0,
                   "font_weight": 400,
@@ -166,7 +136,7 @@
                 }
               },
               {
-                "type": "Button",
+                "type": "Text",
                 "component": false,
                 "bounds": {
                   "x": 147.0,
@@ -175,31 +145,20 @@
                   "h": 25.0
                 },
                 "props": {
-                  "active": false,
+                  "color": "#ffffffff",
+                  "padding": 4.0,
+                  "paint": [
+                    {
+                      "Fill": "#333333ff"
+                    }
+                  ],
+                  "radius": 0.0,
                   "text": "idle"
                 },
                 "children": [],
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [
-                  {
-                    "utility": "p(1)",
-                    "overridden": false
-                  },
-                  {
-                    "utility": "rounded_none",
-                    "overridden": false
-                  },
-                  {
-                    "utility": "bg(#333333ff)",
-                    "overridden": false
-                  },
-                  {
-                    "utility": "fg(#ffffffff)",
-                    "overridden": false
-                  }
-                ],
                 "computed": {
                   "padding": [
                     4.0,
@@ -213,14 +172,6 @@
                     0.0,
                     0.0
                   ],
-                  "background": "#333333ff",
-                  "border": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "border_color": "#ffffffff",
                   "radius": 0.0,
                   "text_size": 14.0,
                   "font_weight": 400,
@@ -235,20 +186,6 @@
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "gap_px(6px)",
-                "overridden": false
-              },
-              {
-                "utility": "p(1)",
-                "overridden": false
-              },
-              {
-                "utility": "items_end",
-                "overridden": false
-              }
-            ],
             "computed": {
               "padding": [
                 4.0,
@@ -263,14 +200,6 @@
                 0.0
               ],
               "gap": 6.0,
-              "background": "#00000000",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -293,6 +222,14 @@
               "h": 47.0
             },
             "props": {
+              "align": "End",
+              "padding": 6.0,
+              "paint": [
+                {
+                  "Fill": "#434c5eff"
+                }
+              ],
+              "radius": 10.0,
               "width": 160.0
             },
             "children": [
@@ -312,7 +249,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     0.0,
@@ -326,14 +262,6 @@
                     0.0,
                     0.0
                   ],
-                  "background": "#00000000",
-                  "border": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "border_color": "#ffffffff",
                   "radius": 0.0,
                   "text_size": 14.0,
                   "font_weight": 400,
@@ -360,7 +288,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     0.0,
@@ -374,14 +301,6 @@
                     0.0,
                     0.0
                   ],
-                  "background": "#00000000",
-                  "border": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "border_color": "#ffffffff",
                   "radius": 0.0,
                   "text_size": 14.0,
                   "font_weight": 400,
@@ -396,24 +315,6 @@
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "p_px(6px)",
-                "overridden": false
-              },
-              {
-                "utility": "bg(#434c5eff)",
-                "overridden": false
-              },
-              {
-                "utility": "rounded_px(10px)",
-                "overridden": false
-              },
-              {
-                "utility": "items_end",
-                "overridden": false
-              }
-            ],
             "computed": {
               "padding": [
                 6.0,
@@ -428,14 +329,6 @@
                 0.0
               ],
               "gap": 0.0,
-              "background": "#434c5eff",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#ffffffff",
               "radius": 10.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -453,20 +346,6 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [
-          {
-            "utility": "gap(2)",
-            "overridden": false
-          },
-          {
-            "utility": "p_px(10px)",
-            "overridden": false
-          },
-          {
-            "utility": "items_center",
-            "overridden": false
-          }
-        ],
         "computed": {
           "padding": [
             10.0,
@@ -481,14 +360,6 @@
             0.0
           ],
           "gap": 8.0,
-          "background": "#00000000",
-          "border": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,

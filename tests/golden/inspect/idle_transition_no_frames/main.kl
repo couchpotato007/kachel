@@ -1,9 +1,9 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- A button with a colour transition that nothing changes: an idle shell draws no frame as time passes (ADR 0067).
 component Bar({output})
-  Button { text = "idle", style = [s.p(2), s.transition_colors, s.duration_200, s.bg(s.slate_700)] }
+  Text { text = "idle", padding = 8px, paint = [Fill(p.slate_700)] }
 end
 
 pub fn main()

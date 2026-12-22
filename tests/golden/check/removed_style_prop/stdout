@@ -1,0 +1,3 @@
+main.kl:2:9: error[E0306]: `Box` has no prop `style`
+  label at 2:9: not a prop of this element
+  note: the look is written as properties (`padding`, `radius`, `paint`, ...): see `kachel doc guide styles`

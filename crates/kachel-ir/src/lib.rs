@@ -118,7 +118,6 @@ pub enum ElementKind {
     Row,
     Column,
     Box,
-    Button,
     /// `Popup` (#118): its props `placement`, `align` and `offset` are read by the UI.
     Popup,
     /// `Panel` (#120): its props `position`, `margin`, `keyboard` and `exclusive_zone` are read by the UI.

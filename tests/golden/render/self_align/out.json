@@ -24,7 +24,15 @@
           "w": 240.0,
           "h": 60.0
         },
-        "props": {},
+        "props": {
+          "align": "Start",
+          "height": 60.0,
+          "paint": [
+            {
+              "Fill": "#e2e8f0ff"
+            }
+          ]
+        },
         "children": [
           {
             "type": "Box",
@@ -35,29 +43,20 @@
               "w": 32.0,
               "h": 24.0
             },
-            "props": {},
+            "props": {
+              "align_self": "Start",
+              "height": 24.0,
+              "paint": [
+                {
+                  "Fill": "#ef4444ff"
+                }
+              ],
+              "width": 32.0
+            },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "w(8)",
-                "overridden": false
-              },
-              {
-                "utility": "h(6)",
-                "overridden": false
-              },
-              {
-                "utility": "self_start",
-                "overridden": false
-              },
-              {
-                "utility": "bg(#ef4444ff)",
-                "overridden": false
-              }
-            ],
             "computed": {
               "padding": [
                 0.0,
@@ -72,14 +71,6 @@
                 0.0
               ],
               "gap": 0.0,
-              "background": "#ef4444ff",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -104,29 +95,20 @@
               "w": 32.0,
               "h": 40.0
             },
-            "props": {},
+            "props": {
+              "align_self": "Center",
+              "height": 40.0,
+              "paint": [
+                {
+                  "Fill": "#3b82f6ff"
+                }
+              ],
+              "width": 32.0
+            },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "w(8)",
-                "overridden": false
-              },
-              {
-                "utility": "h(10)",
-                "overridden": false
-              },
-              {
-                "utility": "self_center",
-                "overridden": false
-              },
-              {
-                "utility": "bg(#3b82f6ff)",
-                "overridden": false
-              }
-            ],
             "computed": {
               "padding": [
                 0.0,
@@ -141,14 +123,6 @@
                 0.0
               ],
               "gap": 0.0,
-              "background": "#3b82f6ff",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -173,29 +147,20 @@
               "w": 32.0,
               "h": 16.0
             },
-            "props": {},
+            "props": {
+              "align_self": "End",
+              "height": 16.0,
+              "paint": [
+                {
+                  "Fill": "#22c55eff"
+                }
+              ],
+              "width": 32.0
+            },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "w(8)",
-                "overridden": false
-              },
-              {
-                "utility": "h(4)",
-                "overridden": false
-              },
-              {
-                "utility": "self_end",
-                "overridden": false
-              },
-              {
-                "utility": "bg(#22c55eff)",
-                "overridden": false
-              }
-            ],
             "computed": {
               "padding": [
                 0.0,
@@ -210,14 +175,6 @@
                 0.0
               ],
               "gap": 0.0,
-              "background": "#22c55eff",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -242,25 +199,19 @@
               "w": 32.0,
               "h": 60.0
             },
-            "props": {},
+            "props": {
+              "align_self": "Stretch",
+              "paint": [
+                {
+                  "Fill": "#f59e0bff"
+                }
+              ],
+              "width": 32.0
+            },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "w(8)",
-                "overridden": false
-              },
-              {
-                "utility": "self_stretch",
-                "overridden": false
-              },
-              {
-                "utility": "bg(#f59e0bff)",
-                "overridden": false
-              }
-            ],
             "computed": {
               "padding": [
                 0.0,
@@ -275,14 +226,6 @@
                 0.0
               ],
               "gap": 0.0,
-              "background": "#f59e0bff",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -306,25 +249,19 @@
               "w": 32.0,
               "h": 32.0
             },
-            "props": {},
+            "props": {
+              "height": 32.0,
+              "paint": [
+                {
+                  "Fill": "#64748bff"
+                }
+              ],
+              "width": 32.0
+            },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "w(8)",
-                "overridden": false
-              },
-              {
-                "utility": "h(8)",
-                "overridden": false
-              },
-              {
-                "utility": "bg(#64748bff)",
-                "overridden": false
-              }
-            ],
             "computed": {
               "padding": [
                 0.0,
@@ -339,14 +276,6 @@
                 0.0
               ],
               "gap": 0.0,
-              "background": "#64748bff",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#ffffffff",
               "radius": 0.0,
               "text_size": 14.0,
               "font_weight": 400,
@@ -365,20 +294,6 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [
-          {
-            "utility": "items_start",
-            "overridden": false
-          },
-          {
-            "utility": "h_px(60px)",
-            "overridden": false
-          },
-          {
-            "utility": "bg(#e2e8f0ff)",
-            "overridden": false
-          }
-        ],
         "computed": {
           "padding": [
             0.0,
@@ -393,14 +308,6 @@
             0.0
           ],
           "gap": 0.0,
-          "background": "#e2e8f0ff",
-          "border": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,

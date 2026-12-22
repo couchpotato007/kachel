@@ -1,0 +1,15 @@
+# 50 ms after the click: `plain` fades in with the default Ease(150ms); `own` has its opacity halfway with its block's
+# Linear(100ms) and its translate a quarter of the way from -10px with its base Linear(200ms).
+step:4 #plain animations[0].kind = "starting"
+step:4 #plain animations[0].property = "opacity"
+step:4 #plain animations[0].progress = 0.333
+step:4 #own computed.opacity = 0.5
+step:4 #own painted.y = -2.5
+# 100 ms: the opacity of `own` has arrived, its translate is halfway.
+step:6 #own painted.y = 0
+step:6 #plain animations[0].progress = 0.667
+# Settled.
+step:8 #own bounds.y = 5
+step:8 #own bounds.x = 92
+step:4 #own animations[1].property = "translate_y"
+step:4 #own animations[1].kind = "starting"

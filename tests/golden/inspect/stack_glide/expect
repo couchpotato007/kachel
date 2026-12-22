@@ -1,0 +1,14 @@
+# 100 ms into 200: the glide is halfway (the border 2px -> 6px is 4px), the fade shows both stacks at half alpha.
+step:3 #glide paint_shown[1].layer.Border.widths = [4, 4, 4, 4]
+step:3 #glide paint_shown[1].alpha = 1
+step:3 #fade paint_shown[0].alpha = 0.5
+step:3 #fade paint_shown[0].layer.Gradient.stops = ["#0000ffff", "#00ff00ff"]
+step:3 #fade paint_shown[1].layer = {"Fill": "#ff0000ff"}
+step:3 #fade paint_shown[1].alpha = 0.5
+# Clicked back mid-run: the glide goes from the shown 4px back to 2px; the fade fades the shown layers out.
+step:6 #glide paint_shown[1].layer.Border.widths = [3, 3, 3, 3]
+step:6 #fade paint_shown[0].alpha = 0.25
+step:6 #fade paint_shown[1].alpha = 0.25
+step:6 #fade paint_shown[2].alpha = 0.5
+# Settled: the stacks are the plain ones again, and nothing is shown over them.
+step:8 #glide props.paint[1] = {"Border": [2, "#000000ff"]}

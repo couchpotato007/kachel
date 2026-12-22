@@ -1,34 +1,73 @@
-import "kachel/motion"
 import "kachel/niri"
-import "kachel/style" as s
 import "std/array"
 import "std/time"
 
--- The workspaces of one output as buttons; a click focuses the workspace. The focused one is painted in the accent color,
--- and it springs wider (`motion.spring`, ADR 0068): 32px against 20px, so a click shows the spring.
-component Workspaces({output})
-  Row { style = [s.gap_px(6px)],
-    for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
-      Button {
-        text = "{ws.idx}", id = "ws-{ws.idx}",
-        active = ws.is_focused,
-        on_click = fn() niri.focus_workspace(ws.id) end,
-        style = [s.p(1), s.rounded_sm, s.bg(if ws.is_focused then #5e81ac else #333333 end), s.fg(#ffffff), s.transition_all, s.duration_300, s.hover([s.bg(if ws.is_focused then #5e81ac else #4c566a end)]), s.pressed([s.scale_95]), if ws.is_focused then s.shadow_sm else s.shadow_none end, s.min_w_px(motion.spring(if ws.is_focused then 32px else 20px end, motion.bouncy))],
-      },
+-- The button of one workspace: a click focuses it. The focused one is painted in the accent color with a small shadow, and it
+-- springs wider (`~ Bouncy`, ADR 0077): 32px against 20px, so a click shows the spring. The unfocused one has the same shadow
+-- in transparent black, so the paint glides layer by layer when the focus moves (ADR 0077). A red dot in its corner (`place`,
+-- ADR 0076) marks a workspace with an urgent window.
+component WorkspaceButton({ws})
+  Box {
+    id = "ws-{ws.idx}", padding = 4px, radius = 4px, color = #ffffffff, justify = Center, align = Center,
+    min_width = if ws.is_focused then 32px else 20px end ~ Bouncy,
+    paint = [
+      Shadow({x = 0px, y = 1px, blur = 2px, spread = -1px, color = if ws.is_focused then #0000001a else #00000000 end}),
+      Shadow({x = 0px, y = 1px, blur = 3px, spread = 0px, color = if ws.is_focused then #0000001a else #00000000 end}),
+      Fill(if ws.is_focused then #5e81acff else #333333ff end),
+    ] ~ Ease(300ms),
+    scale = 1.0 ~ Ease(300ms),
+    hover = {
+      paint = [
+        Shadow({x = 0px, y = 1px, blur = 2px, spread = -1px, color = if ws.is_focused then #0000001a else #00000000 end}),
+        Shadow({x = 0px, y = 1px, blur = 3px, spread = 0px, color = if ws.is_focused then #0000001a else #00000000 end}),
+        Fill(if ws.is_focused then #5e81acff else #4c566aff end),
+      ],
+    },
+    pressed = { scale = 0.95 },
+    on_click = fn()
+      niri.focus_workspace(ws.id)
+    end,
+    Text { text = "{ws.idx}" },
+    if ws.is_urgent then
+      Box {
+        id = "urgent-{ws.idx}", place = TopRight, x = 2px, y = -2px, width = 6px, height = 6px, radius = 3px,
+        paint = [Fill(#bf616aff)], scale = 1.0 ~ Bouncy,
+        starting = { scale = 0.0 },
+        exiting = { scale = 0.0 },
+      }
     end,
   }
 end
 
--- The date beside the clock: it glides in from the left and out to it (`starting` and `exiting`, #112).
+-- The workspaces of one output as buttons.
+component Workspaces({output})
+  Row {
+    gap = 6px,
+    for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
+      WorkspaceButton { ws = ws },
+    end,
+  }
+end
+
+-- The date beside the clock. It does not glide with the calendar: a motion in the bar would present the bar in every frame of
+-- the calendar's slide, which is the frame's largest cost (ADR 0078).
 component Date({color})
-  Text { text = time.format(time.now(1s), "%a %d %b"), style = [s.fg(color), s.self_end, s.text_xs, s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_x(2)]), s.exiting([s.opacity(0), s.translate_x(2)])] }
+  Text { text = time.format(time.now(1s), "%a %d %b"), color = color, size = 12px, align_self = End }
 end
 
 -- The long date in a tooltip below the clock while the pointer is over it (#118): a popup without on_dismiss, so it does
 -- not grab. It anchors to the clock's Row, the nearest element around it.
 component LongDate()
-  Popup { placement = Below,
-    Text { text = time.format(time.now(1s), "%A, %d %B %Y"), style = [s.bg(#3b4252), s.p(2), s.rounded_md, s.shadow_md, s.text_xs] },
+  Popup {
+    placement = Below,
+    Text {
+      text = time.format(time.now(1s), "%A, %d %B %Y"), size = 12px, padding = 8px, radius = 6px,
+      paint = [
+        Shadow({x = 0px, y = 2px, blur = 4px, spread = -2px, color = #0000001a}),
+        Shadow({x = 0px, y = 4px, blur = 6px, spread = -1px, color = #0000001a}),
+        Fill(#3b4252ff),
+      ],
+    },
   }
 end
 
@@ -38,7 +77,8 @@ end
 component Clock({format = "%H:%M", color = #ffffff})
   state show_date = false
   state hovering = false
-  Row { style = [s.gap_px(6px), s.items_center],
+  Row {
+    gap = 6px, align = Center,
     on_key = fn(k)
       if k.name == "Escape" then
         show_date = false
@@ -49,7 +89,10 @@ component Clock({format = "%H:%M", color = #ffffff})
     end,
     on_hover = fn(h) hovering = h end,
     if show_date then Date { color = color } end,
-    Button { id = "clock", text = time.format(time.now(1s), if hovering then "%H:%M:%S" else format end), on_click = fn() show_date = not show_date end, style = [s.fg(color)] },
+    Text {
+      id = "clock", text = time.format(time.now(1s), if hovering then "%H:%M:%S" else format end), color = color,
+      on_click = fn() show_date = not show_date end,
+    },
     if hovering then LongDate {} end,
     if show_date then Calendar { close = fn() show_date = false end } end,
   }
@@ -57,7 +100,8 @@ end
 
 -- The bar of one output: workspaces on the left, the clock on the right.
 component Bar({output})
-  Row { style = [s.p(1), s.bg_linear_to_r, s.from(#2e3440), s.to(#3b4252), s.justify_between, s.items_center],
+  Row {
+    padding = 4px, justify = Between, align = Center, paint = [Gradient(ToRight, [#2e3440ff, #3b4252ff])],
     Workspaces { output = output },
     Clock {},
   }

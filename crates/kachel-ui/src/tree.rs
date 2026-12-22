@@ -4,8 +4,10 @@
 //! cell), or a region (`if`, `match` or `for`) that is rebuilt, reconciled by key. A component that panics is replaced by
 //! an error node (ADR 0023); that is the owner of the binding that panicked.
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kachel_diag::Span;
 use kachel_ir::{
@@ -13,7 +15,9 @@ use kachel_ir::{
     ElementOrRegion, ElementValue, JsonSchema, NodeId, Owned, Panic, Program, Region, Runtime, Session,
 };
 
-use crate::{builtin_kind, Bounds, Kind, Node, Scope as NodeScope};
+use crate::facts::{Fact, Facts};
+use crate::look::Look;
+use crate::{builtin_kind, handlers_of, id_of, Handlers, Kind, Node, NodeData, Scope as NodeScope};
 
 /// An index of the arena of entries.
 type Idx = usize;
@@ -26,10 +30,11 @@ pub(crate) type NamedValues = Vec<(Rc<str>, Owned)>;
 /// Where the value of a binding goes when it changes (see `Tree::settle`).
 #[derive(Debug, Clone, Copy)]
 enum Target {
-    /// An element prop: read when the tree is shown; a failure replaces the scope that owns the element.
-    Prop,
-    /// The prop of a child instance: its cell is written with the value of the binding.
-    Sink(NodeId),
+    /// An element prop: read when the tree is shown; a failure replaces the scope that owns the element. The element is
+    /// the entry at the index.
+    Prop(Idx),
+    /// The prop of the child instance `scope`: its cell is written with the value of the binding.
+    Sink { cell: NodeId, scope: usize },
     /// The selector of a region (`if` or `match`).
     Select(Idx),
     /// The items of a `for` region.
@@ -71,6 +76,8 @@ struct ScopeData {
     owned: Vec<NodeId>,
     /// The surface this scope belongs to: the index of the surface's own scope, or `usize::MAX` outside shells (ADR 0030).
     surface: usize,
+    /// The data of the instance's node changed (a prop was written) and was not handed over since (see `Handed`).
+    fresh: Cell<bool>,
 }
 
 /// One item of a `for` region, or the branch of an `if` or `match` (its key is then the index): its children, and the
@@ -87,14 +94,31 @@ struct Group {
 enum Entry {
     /// A free slot of the arena.
     Free,
-    /// A built-in element: its props (their bindings) and its children.
-    Element { kind: ElementKind, props: Vec<(Rc<str>, NodeId)>, children: Vec<Idx> },
+    /// A built-in element: its props (their bindings) and its children. `fresh` is set when its data changed and was not
+    /// handed over since (see `Handed`).
+    Element { kind: ElementKind, props: Vec<(Rc<str>, NodeId)>, children: Vec<Idx>, fresh: Cell<bool> },
     /// A component instance; its tree is in its scope.
     Instance { scope: usize },
     /// A control-flow region: its groups, and its selector or items binding.
     Region { scope: usize, region: Rc<Region>, groups: Vec<Group>, ids: Vec<NodeId> },
-    /// A component that panicked: its error node (ADR 0023).
-    Error { component: String, code: &'static str, message: String, at: String },
+    /// A component that panicked: its error node (ADR 0023). `fresh` as for an element.
+    Error { component: String, code: &'static str, message: String, at: String, fresh: Cell<bool> },
+}
+
+/// What the program hands to the render tree (ADR 0078): the shape of the tree, and the data of the nodes that changed. A
+/// node without data has the data of the frame before.
+pub struct Handed {
+    pub(crate) ident: Arc<str>,
+    pub(crate) data: Option<Arc<NodeData>>,
+    pub(crate) children: Vec<Handed>,
+}
+
+impl Handed {
+    /// The node of this tree, with its data. Every node must have data here, as a snapshot hands over all of them.
+    pub(crate) fn into_node(self) -> Node {
+        let data = self.data.unwrap_or_else(|| unreachable!("a snapshot has the data of every node"));
+        Node::new(self.ident, data, self.children.into_iter().map(Handed::into_node).collect())
+    }
 }
 
 /// A `--state` value that cannot be set: the code of the driver diagnostic and its message.
@@ -121,6 +145,10 @@ pub struct Tree<'s, 'a> {
     dirty: BTreeSet<usize>,
     /// The states that the previous generation kept (ADR 0034), until an instance of the same place takes them.
     carried: Vec<CarriedState>,
+    /// The hand-overs of the surfaces so far (`surface_changes`): the tests count them, to check that a frame drawn
+    /// without the program does not make one (#143).
+    #[cfg(test)]
+    pub(crate) walks: Cell<usize>,
 }
 
 impl<'s, 'a> Tree<'s, 'a> {
@@ -138,6 +166,8 @@ impl<'s, 'a> Tree<'s, 'a> {
             panics: Vec::new(),
             dirty: BTreeSet::new(),
             carried: Vec::new(),
+            #[cfg(test)]
+            walks: Cell::new(0),
         }
     }
 
@@ -301,6 +331,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             declared: Vec::new(),
             owned: Vec::new(),
             surface,
+            fresh: Cell::new(true),
         });
         let mark = self.session().made_mark();
         match self.body(component, instance, sources, scope) {
@@ -328,6 +359,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     code: panic.code,
                     message: panic.message.clone(),
                     at,
+                    fresh: Cell::new(true),
                 });
                 let data = &mut self.scopes[scope];
                 data.props.clear();
@@ -366,7 +398,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             };
             let cell = self.session().new_cell(value);
             if let Some((id, owner)) = binding {
-                self.owners.insert(id, Owner { scope: owner, target: Target::Sink(cell) });
+                self.owners.insert(id, Owner { scope: owner, target: Target::Sink { cell, scope } });
             }
             record.push((prop.name.clone(), owned_signal(cell)));
             props.push((prop.name.clone(), cell));
@@ -411,14 +443,19 @@ impl<'s, 'a> Tree<'s, 'a> {
         for (label, value) in &element.props {
             let id = signal_of(value);
             self.session().peek(id)?;
-            self.owners.insert(id, Owner { scope, target: Target::Prop });
             props.push((label.clone(), id));
         }
         let mut children = Vec::with_capacity(element.children.len());
         for child in &element.children {
             children.push(self.child(child, scope)?);
         }
-        Ok(self.alloc(Entry::Element { kind: element.kind, props, children }))
+        // The props point at the element, which is allocated first (`Target::Prop`).
+        let ids: Vec<NodeId> = props.iter().map(|(_, id)| *id).collect();
+        let idx = self.alloc(Entry::Element { kind: element.kind, props, children, fresh: Cell::new(true) });
+        for id in ids {
+            self.owners.insert(id, Owner { scope, target: Target::Prop(idx) });
+        }
+        Ok(idx)
     }
 
     fn region(&mut self, region: &Region, scope: usize) -> Result<Idx, Panic> {
@@ -592,8 +629,11 @@ impl<'s, 'a> Tree<'s, 'a> {
                     self.dirty.insert(surface);
                 }
                 let outcome = match owner.target {
-                    Target::Prop => self.session().peek(id).map(|_| ()),
-                    Target::Sink(cell) => self.session().peek(id).map(|v| self.session().write(cell, v)),
+                    Target::Prop(idx) => self.session().peek(id).map(|_| self.mark_element_fresh(idx)),
+                    Target::Sink { cell, scope } => self.session().peek(id).map(|v| {
+                        self.session().write(cell, v);
+                        self.scopes[scope].fresh.set(true);
+                    }),
                     Target::Select(region) => self.rebuild_select(region),
                     Target::Items(region) => self.reconcile(region),
                 };
@@ -601,6 +641,13 @@ impl<'s, 'a> Tree<'s, 'a> {
                     self.fail(owner.scope, panic);
                 }
             }
+        }
+    }
+
+    /// The data of the element at `idx` changed: it is handed over again at the next frame.
+    fn mark_element_fresh(&self, idx: Idx) {
+        if let Entry::Element { fresh, .. } = &self.entries[idx] {
+            fresh.set(true);
         }
     }
 
@@ -725,6 +772,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             code: panic.code,
             message: panic.message.clone(),
             at,
+            fresh: Cell::new(true),
         });
         self.scopes[scope].root = root;
     }
@@ -835,6 +883,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             declared: Vec::new(),
             owned: Vec::new(),
             surface,
+            fresh: Cell::new(true),
         });
         let root = match self.element(element, surface) {
             Ok(root) => root,
@@ -850,7 +899,13 @@ impl<'s, 'a> Tree<'s, 'a> {
                     _ => "Element".to_string(),
                 };
                 let at = format!("{}:{}:{}", panic.file, panic.span.start.line, panic.span.start.col);
-                self.alloc(Entry::Error { component, code: panic.code, message: panic.message.clone(), at })
+                self.alloc(Entry::Error {
+                    component,
+                    code: panic.code,
+                    message: panic.message.clone(),
+                    at,
+                    fresh: Cell::new(true),
+                })
             }
         };
         self.scopes[surface].root = root;
@@ -967,55 +1022,80 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.dirty.insert(surface);
     }
 
-    /// The tree of a surface as the layout and the painter see it (see `snapshot`).
-    pub fn surface_snapshot(&self, surface: usize) -> Node {
+    /// The tree of a surface with all its data, as a test reads it (see `snapshot`), with the facts of its nodes.
+    #[cfg(test)]
+    pub(crate) fn surface_snapshot(&self, surface: usize) -> (Node, Facts) {
+        let (handed, facts) = self.walk(self.scopes[surface].root, true);
+        (handed.into_node(), facts)
+    }
+
+    /// The tree as the layout and the painter see it: values read now, regions expanded. The facts of its nodes (the props,
+    /// the bindings and the scope of a component) come with it, by identity.
+    pub fn snapshot(&self) -> (Node, Facts) {
+        let (handed, facts) = self.walk(self.root, true);
+        (handed.into_node(), facts)
+    }
+
+    /// What the program hands over for the surface `surface` in a frame (ADR 0078): the shape of its tree, and the data of
+    /// the nodes that changed since the last hand-over. The facts of its nodes come with it.
+    pub fn surface_changes(&self, surface: usize) -> (Handed, Facts) {
+        #[cfg(test)]
+        self.walks.set(self.walks.get() + 1);
+        self.walk(self.scopes[surface].root, false)
+    }
+
+    /// The tree below `idx` as `nodes` hands it over, with the facts of its nodes.
+    fn walk(&self, idx: Idx, all: bool) -> (Handed, Facts) {
         let paths = self.paths();
         let names = self.signal_names(&paths);
         let mut out = Vec::new();
-        self.nodes(self.scopes[surface].root, &paths, &names, "0", &mut out);
-        out.pop().expect("a surface has one root node")
+        let mut facts = Facts::default();
+        self.nodes(idx, &paths, &names, "0", all, &mut out, &mut facts);
+        (out.pop().expect("a surface has one root node"), facts)
     }
 
-    /// The tree as the layout and the painter see it: values read now, regions expanded.
-    pub fn snapshot(&self) -> Node {
-        let paths = self.paths();
-        let names = self.signal_names(&paths);
-        let mut out = Vec::new();
-        self.nodes(self.root, &paths, &names, "0", &mut out);
-        out.pop().expect("the root is one node")
-    }
-
-    /// The nodes of the entry at `idx` into `out`. `ident` is the identity of the entry (#112): the identity of its parent,
-    /// `/` and its index among the entries of the parent. A region has no node of its own: its groups' children are its
-    /// nodes, with the identities `ident[key]j` (the key of the group shown, `j` the index of the child in the group).
-    fn nodes(&self, idx: Idx, paths: &[String], names: &HashMap<NodeId, String>, ident: &str, out: &mut Vec<Node>) {
+    /// The nodes of the entry at `idx` into `out`, and the facts of each into `facts`. `ident` is the identity of the entry
+    /// (#112): the identity of its parent, `/` and its index among the entries of the parent. A region has no node of its
+    /// own: its groups' children are its nodes, with the identities `ident[key]j` (the key of the group shown, `j` the index
+    /// of the child in the group). The data of a node is handed over when `all` is set or when it changed since the last
+    /// hand-over (`fresh`); a hand-over without `all` clears `fresh`. The facts are read for every node.
+    #[allow(clippy::too_many_arguments)]
+    fn nodes(
+        &self,
+        idx: Idx,
+        paths: &[String],
+        names: &HashMap<NodeId, String>,
+        ident: &str,
+        all: bool,
+        out: &mut Vec<Handed>,
+        facts: &mut Facts,
+    ) {
         match &self.entries[idx] {
             Entry::Free => {}
-            Entry::Element { kind, props, children, .. } => {
+            Entry::Element { kind, props, children, fresh } => {
                 let values: Vec<(Rc<str>, Owned)> = props
                     .iter()
                     .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or_else(|_| owned_unit())))
                     .collect();
                 let mut kids = Vec::new();
                 for (i, child) in children.iter().enumerate() {
-                    self.nodes(*child, paths, names, &format!("{ident}/{i}"), &mut kids);
+                    self.nodes(*child, paths, names, &format!("{ident}/{i}"), all, &mut kids, facts);
                 }
-                out.push(Node {
-                    kind: builtin_kind(*kind, &values),
-                    deps: self.deps_of(props, names),
-                    props: values,
-                    children: kids,
-                    bounds: Bounds::default(),
-                    painted: Bounds::default(),
-                    paint_scale: 1.0,
-                    hovered: false,
-                    pressed: false,
-                    focused: false,
-                    folded: None,
-                    animations: Vec::new(),
-                    ident: Rc::from(ident),
-                    exiting: false,
+                let deps = self.deps_of(props, names);
+                let changed = fresh.get();
+                if !all {
+                    fresh.set(false);
+                }
+                let data = (all || changed).then(|| {
+                    Arc::new(NodeData {
+                        kind: builtin_kind(*kind, &values),
+                        look: Look::of(&values),
+                        id: id_of(&values),
+                        handlers: handlers_of(&values),
+                    })
                 });
+                out.push(Handed { ident: Arc::from(ident), data, children: kids });
+                facts.insert(Arc::from(ident), Fact { props: values, deps, scope: None });
             }
             Entry::Instance { scope } => {
                 let data = &self.scopes[*scope];
@@ -1035,51 +1115,51 @@ impl<'s, 'a> Tree<'s, 'a> {
                 let state = signals(false);
                 let derived = signals(true);
                 let mut kids = Vec::new();
-                self.nodes(data.root, paths, names, &format!("{ident}/0"), &mut kids);
-                out.push(Node {
-                    kind: Kind::Component {
-                        scope: NodeScope { id: *scope, component: data.component.clone(), path, state, derived },
-                    },
-                    deps: Vec::new(),
-                    props: values,
-                    children: kids,
-                    bounds: Bounds::default(),
-                    painted: Bounds::default(),
-                    paint_scale: 1.0,
-                    hovered: false,
-                    pressed: false,
-                    focused: false,
-                    folded: None,
-                    animations: Vec::new(),
-                    ident: Rc::from(ident),
-                    exiting: false,
+                self.nodes(data.root, paths, names, &format!("{ident}/0"), all, &mut kids, facts);
+                let component = NodeScope { id: *scope, component: data.component.clone(), path, state, derived };
+                let changed = data.fresh.get();
+                if !all {
+                    data.fresh.set(false);
+                }
+                let node_data = (all || changed).then(|| {
+                    Arc::new(NodeData {
+                        kind: Kind::Component { component: component.component.clone() },
+                        look: Look::default(),
+                        id: None,
+                        handlers: handlers_of(&values),
+                    })
                 });
+                out.push(Handed { ident: Arc::from(ident), data: node_data, children: kids });
+                facts.insert(Arc::from(ident), Fact { props: values, deps: Vec::new(), scope: Some(component) });
             }
             Entry::Region { groups, .. } => {
                 for group in groups {
                     let shown = self.session_ref().show(&group.key);
                     for (j, child) in group.children.iter().enumerate() {
-                        self.nodes(*child, paths, names, &format!("{ident}[{shown}]{j}"), out);
+                        self.nodes(*child, paths, names, &format!("{ident}[{shown}]{j}"), all, out, facts);
                     }
                 }
             }
-            Entry::Error { component, code, message, at } => {
-                out.push(Node {
-                    kind: Kind::Error { component: component.clone(), code, message: message.clone(), at: at.clone() },
-                    deps: Vec::new(),
-                    props: Vec::new(),
-                    children: Vec::new(),
-                    bounds: Bounds::default(),
-                    painted: Bounds::default(),
-                    paint_scale: 1.0,
-                    hovered: false,
-                    pressed: false,
-                    focused: false,
-                    folded: None,
-                    animations: Vec::new(),
-                    ident: Rc::from(ident),
-                    exiting: false,
+            Entry::Error { component, code, message, at, fresh } => {
+                facts.insert(Arc::from(ident), Fact { props: Vec::new(), deps: Vec::new(), scope: None });
+                let changed = fresh.get();
+                if !all {
+                    fresh.set(false);
+                }
+                let data = (all || changed).then(|| {
+                    Arc::new(NodeData {
+                        kind: Kind::Error {
+                            component: component.clone(),
+                            code,
+                            message: message.clone(),
+                            at: at.clone(),
+                        },
+                        look: Look::default(),
+                        id: None,
+                        handlers: Handlers::default(),
+                    })
                 });
+                out.push(Handed { ident: Arc::from(ident), data, children: Vec::new() });
             }
         }
     }
@@ -1257,7 +1337,7 @@ end
   state n = 0
   Column {
     Text { text = label },
-    Button { text = "up", on_click = fn() n = n + 1 end },
+    Text { text = "up", on_click = fn() n = n + 1 end },
   }
 end
 
@@ -1275,7 +1355,7 @@ end
   state n = 0
   Column {
     Text { text = label },
-    Button { text = "up", on_click = fn() n = n + 1 end },
+    Text { text = "up", on_click = fn() n = n + 1 end },
   }
 end
 
@@ -1501,7 +1581,7 @@ end
 
     /// The texts of a snapshot with the identity of their node, in paint order.
     fn texts(node: &Node, out: &mut Vec<(String, String)>) {
-        if let Kind::Text { text } = &node.kind {
+        if let Kind::Text { text } = &node.data.kind {
             out.push((text.clone(), node.ident.to_string()));
         }
         for child in &node.children {
@@ -1512,7 +1592,7 @@ end
     /// The identities of the `Text` nodes of the tree (#112).
     fn text_idents(tree: &Tree) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        texts(&tree.snapshot(), &mut out);
+        texts(&tree.snapshot().0, &mut out);
         out
     }
 

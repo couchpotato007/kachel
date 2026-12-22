@@ -1,10 +1,13 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- A button that fades to its hover colour: a 200 ms colour transition that waits 100 ms first (`delay_100`, ADR 0067, #111).
 component Bar({output})
-  Row { style = [s.p(1)],
-    Button { text = "delay", style = [s.p(2), s.transition_colors, s.duration_200, s.delay_100, s.bg(s.slate_700), s.hover([s.bg(s.sky_500)])] },
+  Row { padding = 4px,
+    Text {
+      text = "delay", padding = 8px, paint = [Fill(p.slate_700)] ~ Delay(100ms, Ease(200ms)),
+      hover = { paint = [Fill(p.sky_500)] },
+    },
   }
 end
 

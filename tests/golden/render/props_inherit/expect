@@ -1,0 +1,8 @@
+# The root sets color and size, the row the weight; the box sets a new color that its text inherits; "small" sits outside
+# the row and sets its own size.
+out.json #top computed.color = "#fde68aff"
+out.json #top computed.inherited = ["color", "text_size"]
+out.json #bold computed.inherited = ["color", "text_size", "font_weight"]
+out.json #blue computed.color = "#93c5fdff"
+out.json #blue computed.inherited = ["color", "text_size", "font_weight"]
+out.json #small computed.inherited = ["color"]

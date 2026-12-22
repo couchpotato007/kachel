@@ -1,5 +1,5 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- An outer menu with an inner menu, both grabbing. A click inside the outer one dismisses only the inner; a click on the
 -- bar dismisses both, the inner first. The log is the order of the dismissals: "i" for the inner, "o" for the outer.
@@ -7,16 +7,16 @@ component Bar({output})
   state outer = false
   state inner = false
   state log = ""
-  Row { style = [s.p(1)],
+  Row { padding = 4px,
     Box {
-      Button { text = "outer", on_click = fn() outer = true end },
+      Text { text = "outer", on_click = fn() outer = true end },
       if outer then
         Popup { placement = Below, on_dismiss = fn() outer = false log = log .. "o" end,
-          Box { style = [s.p(1), s.bg(s.slate_700)],
-            Button { text = "inner", on_click = fn() inner = true end },
+          Box { padding = 4px, paint = [Fill(p.slate_700)],
+            Text { text = "inner", on_click = fn() inner = true end },
             if inner then
               Popup { placement = Right, on_dismiss = fn() inner = false log = log .. "i" end,
-                Text { text = "inner menu", style = [s.bg(s.slate_700), s.p(2), s.rounded] },
+                Text { text = "inner menu", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] },
               },
             end,
           },

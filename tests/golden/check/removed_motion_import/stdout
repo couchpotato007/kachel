@@ -1,0 +1,2 @@
+main.kl:1:8: error[E0207]: unknown package `kachel/motion`
+  note: `kachel/motion` was removed: a value glides with `~`, see `kachel doc guide motion`

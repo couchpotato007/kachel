@@ -1,11 +1,9 @@
-import "kachel/style" as s
-
 component Boom({n = 0})
   Text { text = "{10 / n}" }
 end
 
 component Mixed()
-  Row { style = [s.gap(2)],
+  Row { gap = 8px,
     Text { text = "left" },
     Boom { n = 0 },
     Text { text = "right" },

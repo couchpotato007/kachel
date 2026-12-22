@@ -1,0 +1,7 @@
+component Label({w})
+  Box { width = w }
+end
+
+component Bar()
+  Label { w = 10px ~ Smooth }
+end

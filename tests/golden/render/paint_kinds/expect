@@ -1,0 +1,11 @@
+# Paints take no room: every box is 40x40 at its place in the row, and the text sits at the corner of the bordered box.
+out.json #fill bounds = {"x": 10, "y": 10, "w": 40, "h": 40}
+out.json #border bounds = {"x": 110, "y": 10, "w": 40, "h": 40}
+out.json #in_border bounds.x = 110
+out.json #in_border bounds.y = 10
+out.json #shadow bounds = {"x": 210, "y": 10, "w": 40, "h": 40}
+# The paints of each box, as the scene holds them: a gradient, a border, two sides over a fill, a shadow under a fill.
+out.json #gradient props.paint = [{"Gradient": ["Down", ["#f97316ff", "#a855f7ff"]]}]
+out.json #border props.paint = [{"Border": [4, "#e2e8f0ff"]}]
+out.json #sides props.paint = [{"Fill": "#334155ff"}, {"BorderTop": [2, "#ef4444ff"]}, {"BorderLeft": [6, "#22c55eff"]}]
+out.json #shadow props.paint = [{"Shadow": {"x": 0, "y": 4, "blur": 8, "spread": 0, "color": "#000000aa"}}, {"Fill": "#f8fafcff"}]

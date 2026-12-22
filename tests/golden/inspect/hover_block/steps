@@ -1,0 +1,10 @@
+# The entry is at x 4..124, the button at x 132..212, both around y 30.
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=60 y=30 action=move
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=170 y=30 action=move
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=170 y=30 action=down
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=170 y=30 action=up
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave

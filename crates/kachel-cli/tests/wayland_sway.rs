@@ -35,21 +35,21 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A bar with a text and a button; the text shows the clicks of the button (its state, ADR 0024).
 const SHELL: &str = "import \"kachel/shell\"
-import \"kachel/style\" as s
 
 -- One bar per output: its name and the clicks of its button.
 component Bar({output})
   state clicks = 0
   state hot = false
-  Row { style = [s.gap_px(6px)],
-    Text { text = \"{output} {clicks}\", style = [s.text_px(16px)] },
-    Button {
+  Row { gap = 6px,
+    Text { text = \"{output} {clicks}\", size = 16px },
+    Text {
       text = \"+\",
       on_click = fn()
         clicks = clicks + 1
       end,
       on_hover = fn(h) hot = h end,
-      style = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)]), s.pressed([s.bg(#64748b)])],
+      padding = 4px, radius = 4px, color = #ffffff, paint = [Fill(#333333)],
+      hover = { paint = [Fill(#4c566a)] }, pressed = { paint = [Fill(#64748b)] },
     },
   }
 end
@@ -305,6 +305,18 @@ fn find_node<'j>(node: &'j Json, kind: &str) -> Option<&'j Json> {
     node["children"].as_array()?.iter().find_map(|child| find_node(child, kind))
 }
 
+/// Whether `node` is a button of the test shells: an element with a click handler or a `hover` block.
+fn is_button(node: &Json) -> bool {
+    !node["props"]["on_click"].is_null() || !node["modifiers"].is_null()
+}
+
+/// The first button in the scene `node`, depth first.
+fn find_button(node: &Json) -> Option<&Json> {
+    let mut found = Vec::new();
+    buttons(node, &mut found);
+    found.first().copied()
+}
+
 /// The text of the bar `bar-OUTPUT`, if it is open and drawn.
 fn bar_text(surfaces: &Json, bar: &str) -> Option<String> {
     let root = &surfaces[bar]["root"];
@@ -312,7 +324,7 @@ fn bar_text(surfaces: &Json, bar: &str) -> Option<String> {
     text["props"]["text"].as_str().map(str::to_string)
 }
 
-/// The `hovered` and `pressed` flags of the Button of `bar-HEADLESS-1`, as the inspector shows them; None while not drawn.
+/// The `hovered` and `pressed` flags of the button of `bar-HEADLESS-1`, as the inspector shows them; None while not drawn.
 /// The `hot` state of the test bar, which its button's `on_hover` sets (#117), or None while the inspector cannot answer.
 fn hot_state(socket: &Path) -> Option<bool> {
     try_inspect(socket, &["state.get", "path=Bar"])?["state"]["hot"].as_bool()
@@ -320,7 +332,7 @@ fn hot_state(socket: &Path) -> Option<bool> {
 
 fn button_state(socket: &Path) -> Option<(bool, bool)> {
     let surfaces = try_surfaces(socket)?;
-    let button = find_node(&surfaces["bar-HEADLESS-1"]["root"], "Button")?;
+    let button = find_button(&surfaces["bar-HEADLESS-1"]["root"])?;
     Some((button["hovered"].as_bool()?, button["pressed"].as_bool()?))
 }
 
@@ -403,14 +415,14 @@ fn run_shell(sway: &Sway, base: &Path, backend: &str, shell: &Path) -> (PathBuf,
 
 /// A bar whose button fades to its hover colour in 300 ms (`transition_colors`, ADR 0067).
 const FADE_SHELL: &str = "import \"kachel/shell\"
-import \"kachel/style\" as s
 
 component Bar({output})
-  Row { style = [s.gap_px(6px)],
-    Text { text = \"{output}\", style = [s.text_px(16px)] },
-    Button {
+  Row { gap = 6px,
+    Text { text = \"{output}\", size = 16px },
+    Text {
       text = \"+\",
-      style = [s.p(1), s.rounded_sm, s.transition_colors, s.duration_300, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)])],
+      padding = 4px, radius = 4px, color = #ffffff, paint = [Fill(#333333)] ~ Ease(300ms),
+      hover = { paint = [Fill(#4c566a)] },
     },
   }
 end
@@ -443,7 +455,7 @@ fn hover_transition_on(backend: &str) {
     let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
 
     let tree = surfaces(&socket);
-    let button = find_node(&tree["bar-HEADLESS-1"]["root"], "Button").expect("the bar has a button");
+    let button = find_button(&tree["bar-HEADLESS-1"]["root"]).expect("the bar has a button");
     let (x, y) = (
         button["bounds"]["x"].as_f64().expect("x") + button["bounds"]["w"].as_f64().expect("w") / 2.0,
         button["bounds"]["y"].as_f64().expect("y") + button["bounds"]["h"].as_f64().expect("h") / 2.0,
@@ -505,7 +517,7 @@ fn bars_on_each_output(backend: &str) {
 
     // A pointer click on the button reaches the bar's `on_click` (ADR 0032).
     let tree = surfaces(&socket);
-    let button = find_node(&tree["bar-HEADLESS-1"]["root"], "Button").expect("the bar has a button");
+    let button = find_button(&tree["bar-HEADLESS-1"]["root"]).expect("the bar has a button");
     let (x, y) = (
         button["bounds"]["x"].as_f64().expect("x") + button["bounds"]["w"].as_f64().expect("w") / 2.0,
         button["bounds"]["y"].as_f64().expect("y") + button["bounds"]["h"].as_f64().expect("h") / 2.0,
@@ -554,22 +566,22 @@ fn bars_on_each_output(backend: &str) {
 
 /// A bar with a button that toggles a panel (ADR 0073): the panel is a solid magenta box at the top right, 8 px in.
 const PANEL_SHELL: &str = "import \"kachel/shell\"
-import \"kachel/style\" as s
 
 -- One bar per output: its name, and a button that toggles the panel (ADR 0073).
 component Bar({output})
   state open = false
   state hot = false
-  Row { style = [s.gap_px(6px)],
-    Text { text = \"{output}\", style = [s.text_px(16px)] },
-    Button {
+  Row { gap = 6px,
+    Text { text = \"{output}\", size = 16px },
+    Text {
       text = \"panel\",
       on_click = fn() open = not open end,
       on_hover = fn(h) hot = h end,
-      style = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)]), s.pressed([s.bg(#64748b)])],
+      padding = 4px, radius = 4px, color = #ffffff, paint = [Fill(#333333)],
+      hover = { paint = [Fill(#4c566a)] }, pressed = { paint = [Fill(#64748b)] },
     },
     if open then
-      Panel { position = TopRight, margin = 8px, style = [s.bg(#ff00ff), s.w_px(100px), s.h_px(50px)] },
+      Panel { position = TopRight, margin = 8px, width = 100px, height = 50px, paint = [Fill(#ff00ff)] },
     end,
   }
 end
@@ -651,7 +663,7 @@ fn panel_on(backend: &str) {
 
     // The click on the button (hover, press, release, as in the bar test) opens the panel.
     let tree = surfaces(&socket);
-    let button = find_node(&tree["bar-HEADLESS-1"]["root"], "Button").expect("the bar has a button");
+    let button = find_button(&tree["bar-HEADLESS-1"]["root"]).expect("the bar has a button");
     let (x, y) = (
         button["bounds"]["x"].as_f64().expect("x") + button["bounds"]["w"].as_f64().expect("w") / 2.0,
         button["bounds"]["y"].as_f64().expect("y") + button["bounds"]["h"].as_f64().expect("h") / 2.0,
@@ -692,7 +704,6 @@ fn panel_on(backend: &str) {
 /// `on_key` records the last key (`seen_*`) and the text it produced (`typed_*`) in the state of the bar. The panel's button
 /// is the click target that gives an on-demand panel the focus.
 const KEYS_SHELL: &str = "import \"kachel/shell\"
-import \"kachel/style\" as s
 
 component Bar({output})
   state open_exclusive = false
@@ -704,10 +715,10 @@ component Bar({output})
   state typed_on_demand = \"\"
   state seen_never = \"none\"
   state typed_never = \"\"
-  Row { style = [s.gap_px(6px)],
-    Button { text = \"exclusive\", on_click = fn() open_exclusive = not open_exclusive end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
-    Button { text = \"on demand\", on_click = fn() open_on_demand = not open_on_demand end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
-    Button { text = \"never\", on_click = fn() open_never = not open_never end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+  Row { gap = 6px,
+    Text { text = \"exclusive\", on_click = fn() open_exclusive = not open_exclusive end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
+    Text { text = \"on demand\", on_click = fn() open_on_demand = not open_on_demand end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
+    Text { text = \"never\", on_click = fn() open_never = not open_never end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
     if open_exclusive then
       Panel { position = TopRight, margin = 8px, keyboard = Exclusive,
         on_key = fn(k)
@@ -715,7 +726,7 @@ component Bar({output})
           typed_exclusive = k.text
           true
         end,
-        Button { text = seen_exclusive, on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+        Text { text = seen_exclusive, on_click = fn() end, width = 160px, height = 50px, color = #ffffff, paint = [Fill(#333333)] },
       },
     end,
     if open_on_demand then
@@ -725,7 +736,7 @@ component Bar({output})
           typed_on_demand = k.text
           true
         end,
-        Button { text = seen_on_demand, on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+        Text { text = seen_on_demand, on_click = fn() end, width = 160px, height = 50px, color = #ffffff, paint = [Fill(#333333)] },
       },
     end,
     if open_never then
@@ -735,7 +746,7 @@ component Bar({output})
           typed_never = k.text
           true
         end,
-        Button { text = seen_never, on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+        Text { text = seen_never, on_click = fn() end, width = 160px, height = 50px, color = #ffffff, paint = [Fill(#333333)] },
       },
     end,
   }
@@ -761,7 +772,7 @@ fn keyboard_focus_follows_the_keyboard_mode_on_sway() {
 
 /// The buttons of a scene, depth first.
 fn buttons<'j>(node: &'j Json, out: &mut Vec<&'j Json>) {
-    if node["type"] == "Button" {
+    if is_button(node) {
         out.push(node);
     }
     for child in node["children"].as_array().into_iter().flatten() {
@@ -864,16 +875,15 @@ fn keys_on(backend: &str) {
 /// the last key, which the bar's text shows. A second button opens a panel with an exclusive keyboard, whose button opens a
 /// popup with the same `on_key`: a popup of a layer surface gets no keyboard focus from sway, so its keys go through the panel.
 const POPUP_SHELL: &str = "import \"kachel/shell\"
-import \"kachel/style\" as s
 
 component Bar({output})
   state open = false
   state keys_open = false
   state keys_menu = false
   state last = \"none\"
-  Row { style = [s.gap_px(6px)],
+  Row { gap = 6px,
     Box {
-      Button { text = \"menu\", on_click = fn() open = true end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+      Text { text = \"menu\", on_click = fn() open = true end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
       if open then
         Popup { placement = Below, offset = 4px,
           on_dismiss = fn()
@@ -883,15 +893,20 @@ component Bar({output})
             last = k.name
             true
           end,
-          style = [s.bg(#ff00ff), s.w_px(80px), s.h_px(40px)] },
+          width = 80px, height = 40px, paint = [Fill(#ff00ff)] },
       end,
     },
-    Button { text = \"keys\", on_click = fn() keys_open = not keys_open end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
-    Text { text = last, style = [s.text_px(16px)] },
+    Text {
+      text = \"keys\", on_click = fn() keys_open = not keys_open end, padding = 4px, color = #ffffff,
+      paint = [Fill(#333333)],
+    },
+    Text { text = last, size = 16px },
     if keys_open then
       Panel { position = TopRight, margin = 8px, keyboard = Exclusive,
         Box {
-          Button { text = \"menu\", on_click = fn() keys_menu = true end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+          Text {
+            text = \"menu\", on_click = fn() keys_menu = true end, padding = 4px, color = #ffffff, paint = [Fill(#333333)],
+          },
           if keys_menu then
             Popup { placement = Below, offset = 4px,
               on_dismiss = fn()
@@ -901,7 +916,7 @@ component Bar({output})
                 last = k.name
                 true
               end,
-              style = [s.bg(#ff00ff), s.w_px(80px), s.h_px(40px)] },
+              width = 80px, height = 40px, paint = [Fill(#ff00ff)] },
           end,
         },
       },
@@ -1000,7 +1015,7 @@ fn popup_on(backend: &str) {
     click_at(&mut pointer, (keys_x, keys_y + BAR_TOP as u32));
     wait_for("the panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_some()));
     let panel = surfaces(&socket)["panel-1"].clone();
-    let button = find_node(&panel["root"], "Button").expect("the panel has its button").clone();
+    let button = find_button(&panel["root"]).expect("the panel has its button").clone();
     let px = panel["position"]["x"].as_f64().expect("x")
         + button["bounds"]["x"].as_f64().expect("x")
         + button["bounds"]["w"].as_f64().expect("w") / 2.0;
@@ -1019,14 +1034,13 @@ fn popup_on(backend: &str) {
 
 /// A bar whose button opens an on-demand panel with an `on_dismiss`, which counts its runs (#125).
 const DISMISS_SHELL: &str = "import \"kachel/shell\"
-import \"kachel/style\" as s
 
 component Bar({output})
   state open = false
   state dismissed = \"0\"
   state runs = 0
   Row {
-    Button { text = \"panel\", on_click = fn() open = not open end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+    Text { text = \"panel\", on_click = fn() open = not open end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
     if open then
       Panel { position = TopRight, margin = 8px, keyboard = OnDemand,
         on_dismiss = fn()
@@ -1034,7 +1048,7 @@ component Bar({output})
           runs = runs + 1
           dismissed = \"{runs}\"
         end,
-        Button { text = \"x\", on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+        Text { text = \"x\", on_click = fn() end, width = 160px, height = 50px, color = #ffffff, paint = [Fill(#333333)] },
       },
     end,
   }

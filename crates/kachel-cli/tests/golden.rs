@@ -12,11 +12,19 @@
 //!
 //! A case may have a `stdin` file (ADR 0074): it is piped to the command, which then sees its end. The MCP server cases
 //! (`mcp`) use it for their requests; an `mcp --headless` case with a `stdin` file takes part in the interpreter pass too.
+//!
+//! A case may have an `expect` file (ADR 0080): targeted expectations on a JSON file the command writes, on its stdout or on
+//! one step's stdout. A targeted JSON file is deleted after the check and is not an artifact (nor the PNG `render` writes
+//! beside it); a case with a stdout or step target keeps no `stdout` file. Blessing never writes `expect`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+#[path = "golden/expect.rs"]
+mod expect;
+use expect::{Expectation, Target};
 
 const GOLDEN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
 
@@ -48,6 +56,8 @@ struct Actual {
     exit: String,
     /// The steps of a `steps` file that did not match their expectation (see `step_mismatch`).
     step_problems: Vec<String>,
+    /// The stdout of each step that runs, in order (for `step:N` targets).
+    step_outputs: Vec<String>,
 }
 
 /// One line of a `steps` file without its `! ` prefix, and whether the step is expected to fail. The prefix marks a step
@@ -159,8 +169,11 @@ impl Drop for Shell {
 }
 
 /// The socket of the shell of an `inspect` case: a short path in the temporary directory (Unix socket paths are short).
+/// Every call gets its own directory, as the cases run in parallel.
 fn case_socket() -> PathBuf {
-    std::env::temp_dir().join(format!("kachel-golden-{}", std::process::id())).join("s.sock")
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("kachel-golden-{}-{n}", std::process::id())).join("s.sock")
 }
 
 /// An `inspect` case (`steps` file, ADR 0031). `cmd` starts a shell with `{socket}` for its socket, in the background. The
@@ -187,6 +200,7 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     }
     let mut transcript = String::new();
     let mut step_problems = Vec::new();
+    let mut step_outputs = Vec::new();
     for line in steps.lines().filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#')) {
         let (expect_failure, command) = parse_step(line);
         let run = step_command(command);
@@ -194,6 +208,7 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
         let output = case_command(dir, &args).output().expect("kachel runs");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
+        step_outputs.push(stdout.to_string());
         transcript.push_str(&format!("$ {command}\n"));
         transcript.push_str(&stdout);
         transcript.push_str(&stderr);
@@ -211,7 +226,13 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let stderr = fs::read_to_string(scratch.join("shell.err")).unwrap_or_default();
     let _ = fs::remove_dir_all(&scratch);
     drop(shell);
-    Actual { stdout: normalize(&transcript), stderr: normalize(&stderr), exit: "0".to_string(), step_problems }
+    Actual {
+        stdout: normalize(&transcript),
+        stderr: normalize(&stderr),
+        exit: "0".to_string(),
+        step_problems,
+        step_outputs,
+    }
 }
 
 /// Runs a case. `backend` is a flag inserted right after the subcommand (the interpreter pass passes `--backend=interp`).
@@ -235,7 +256,67 @@ fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
         stderr: normalize(&String::from_utf8_lossy(&output.stderr)),
         exit: output.status.code().unwrap_or(-1).to_string(),
         step_problems: Vec::new(),
+        step_outputs: Vec::new(),
     }
+}
+
+/// The expectations of a case (its `expect` file, ADR 0080); no file means none. A broken file is a bug of the case.
+fn read_expectations(case: &Path) -> Vec<Expectation> {
+    let Ok(text) = fs::read_to_string(case.join("expect")) else {
+        return Vec::new();
+    };
+    expect::parse(&text).unwrap_or_else(|message| panic!("{}: {message}", case.display()))
+}
+
+/// The problems of a result against the expectations of a case. A JSON target is read from the case directory, the stdout of
+/// the command, or the stdout of one step; each expectation is checked against its document.
+fn expect_problems(case: &Path, actual: &Actual, expectations: &[Expectation]) -> Vec<String> {
+    expectations
+        .iter()
+        .filter_map(|e| {
+            let document: Result<serde_json::Value, String> = match &e.target {
+                Target::File(name) => match fs::read_to_string(case.join(name)) {
+                    Ok(text) => serde_json::from_str(&text).map_err(|err| format!("{name} is not JSON: {err}")),
+                    Err(err) => Err(format!("{name} cannot be read: {err}")),
+                },
+                Target::Stdout => {
+                    serde_json::from_str(&actual.stdout).map_err(|err| format!("stdout is not JSON: {err}"))
+                }
+                Target::Step(n) => match actual.step_outputs.get(n - 1) {
+                    Some(text) => serde_json::from_str(text).map_err(|err| format!("step:{n} is not JSON: {err}")),
+                    None => Err(format!("step:{n} does not exist: the case ran {} step(s)", actual.step_outputs.len())),
+                },
+            };
+            match document {
+                Ok(doc) => expect::check(e, &doc).err().map(|message| vec![message]),
+                Err(reason) => Some(vec![format!("  expect line {}: `{}`: {reason}", e.line, e.text)]),
+            }
+        })
+        .flatten()
+        .collect()
+}
+
+/// Deletes the JSON files that the expectations name (ADR 0080): the command writes them, the harness reads and deletes
+/// them, so they never show up in `git status`. For a target `X.json`, `X.png` goes too when it is not an artifact (`render`
+/// always writes both). Errors are ignored.
+fn remove_targets(case: &Path, expectations: &[Expectation], artifacts: &[(String, Option<Vec<u8>>)]) {
+    for e in expectations {
+        let Target::File(name) = &e.target else {
+            continue;
+        };
+        let _ = fs::remove_file(case.join(name));
+        if let Some(stem) = name.strip_suffix(".json") {
+            let png = format!("{stem}.png");
+            if !artifacts.iter().any(|(file, _)| *file == png) {
+                let _ = fs::remove_file(case.join(png));
+            }
+        }
+    }
+}
+
+/// Whether the expectations check the stdout of the command or of a step: then the stdout is not compared whole.
+fn stdout_is_targeted(expectations: &[Expectation]) -> bool {
+    expectations.iter().any(|e| matches!(e.target, Target::Stdout | Target::Step(_)))
 }
 
 fn read_expected(dir: &Path, name: &str, default: &str) -> String {
@@ -288,8 +369,9 @@ fn exit_file_wanted(has_file: bool, exit: &str) -> bool {
     has_file || exit.trim() != "0"
 }
 
-fn write_expected(dir: &Path, actual: &Actual) {
-    if !actual.stdout.is_empty() || dir.join("stdout").exists() {
+/// Blessing writes the expected files. `stdout_targeted`: no `stdout` file is written (the expectations check it).
+fn write_expected(dir: &Path, actual: &Actual, stdout_targeted: bool) {
+    if !stdout_targeted && (!actual.stdout.is_empty() || dir.join("stdout").exists()) {
         fs::write(dir.join("stdout"), &actual.stdout).expect("write stdout");
     }
     if !actual.stderr.is_empty() || dir.join("stderr").exists() {
@@ -380,14 +462,17 @@ fn without_fallback_warnings(text: &str) -> String {
 }
 
 /// The differences of a result from the expected stdout, stderr and exit code of a case (artifacts are not compared).
-/// `interp` compares with the expected stderr of the interpreter, which has no fallback warnings.
-fn differences(case: &Path, actual: &Actual, interp: bool) -> Vec<String> {
+/// `interp` compares with the expected stderr of the interpreter, which has no fallback warnings. `stdout_targeted`: the
+/// stdout is checked by the expectations (`stdout_is_targeted`), not compared whole.
+fn differences(case: &Path, actual: &Actual, interp: bool, stdout_targeted: bool) -> Vec<String> {
     let mut problems = actual.step_problems.clone();
     let mut expected_stderr = read_expected(case, "stderr", "");
     if interp {
         expected_stderr = without_fallback_warnings(&expected_stderr);
     }
-    compare(&mut problems, "stdout", &read_expected(case, "stdout", ""), &normalize(&actual.stdout));
+    if !stdout_targeted {
+        compare(&mut problems, "stdout", &read_expected(case, "stdout", ""), &normalize(&actual.stdout));
+    }
     compare(&mut problems, "stderr", &expected_stderr, &normalize(&actual.stderr));
     let expected_exit = read_expected(case, "exit", "0");
     if expected_exit.trim() != actual.exit {
@@ -405,52 +490,82 @@ fn golden_cases() {
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
     let names: Vec<String> =
         cases.iter().map(|case| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string()).collect();
-    let mut failures = Vec::new();
-
-    for (case, name) in cases.iter().zip(&names) {
-        // The expected artifacts are read before the command, which overwrites them.
-        let artifacts = read_artifacts(case);
-        let actual = run_case(case, None);
-        if update {
-            // Blessing takes the output of the default backend; the interpreter pass below never writes.
-            write_expected(case, &actual);
-        } else {
-            let mut problems = artifact_differences(case, &artifacts);
-            problems.extend(differences(case, &actual, false));
-            // A case with PNG artifacts runs a second time: both runs must write the same bytes (ADR 0060).
-            let names: Vec<String> = artifacts.iter().map(|(file, _)| file.clone()).collect();
-            if names.iter().any(|file| file.ends_with(".png")) && actual.exit.trim() == "0" {
-                let first = artifact_bytes(case, &names);
-                run_case(case, None);
-                if artifact_bytes(case, &names) != first {
-                    problems.push("  the two runs write different artifacts (determinism, ADR 0060)".to_string());
-                }
-            }
-            if !problems.is_empty() {
-                failures.push(format!("case {name}\n{}", problems.join("\n")));
-            }
-        }
-
-        // Blessing does not run the interpreter pass: its command would overwrite the artifacts that were just blessed.
-        if !update && has_interp_pass(case) {
-            let interp = run_case(case, Some("--backend=interp"));
-            // The artifacts the default run read are the expected ones: the interpreter must write the same bytes.
-            let mut problems = artifact_differences(case, &artifacts);
-            problems.extend(differences(case, &interp, true));
-            if !problems.is_empty() {
-                failures.push(format!(
-                    "case {name} differs on the interpreter (the oracle; the JIT output is the expected one):\n{}",
-                    problems.join("\n")
-                ));
-            }
-        }
-    }
+    // The cases are independent (each writes only in its own directory and has its own socket): they run on one thread per
+    // core, and the failures are reported in the order of the cases.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut results: Vec<(usize, Vec<String>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(case) = cases.get(at) else { break };
+                        done.push((at, check_case(case, &names[at], update)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|worker| worker.join().expect("a golden worker")).collect()
+    });
+    results.sort_by_key(|(at, _)| *at);
+    let failures: Vec<String> = results.into_iter().flat_map(|(_, failures)| failures).collect();
     assert!(
         failures.is_empty(),
         "{} golden case(s) differ (run with UPDATE_GOLDEN=1 to accept):\n\n{}",
         failures.len(),
         failures.join("\n\n")
     );
+}
+
+/// Runs one case (and its interpreter pass and determinism run) and returns its failures; with `update` it blesses instead.
+fn check_case(case: &Path, name: &str, update: bool) -> Vec<String> {
+    let mut failures = Vec::new();
+    // The expected artifacts are read before the command, which overwrites them.
+    let artifacts = read_artifacts(case);
+    let expectations = read_expectations(case);
+    let targeted = stdout_is_targeted(&expectations);
+    let actual = run_case(case, None);
+    if update {
+        // Blessing takes the output of the default backend; the interpreter pass below never writes.
+        write_expected(case, &actual, targeted);
+    } else {
+        let mut problems = artifact_differences(case, &artifacts);
+        problems.extend(differences(case, &actual, false, targeted));
+        problems.extend(expect_problems(case, &actual, &expectations));
+        // A case with PNG artifacts runs a second time: both runs must write the same bytes (ADR 0060).
+        let names: Vec<String> = artifacts.iter().map(|(file, _)| file.clone()).collect();
+        if names.iter().any(|file| file.ends_with(".png")) && actual.exit.trim() == "0" {
+            let first = artifact_bytes(case, &names);
+            run_case(case, None);
+            if artifact_bytes(case, &names) != first {
+                problems.push("  the two runs write different artifacts (determinism, ADR 0060)".to_string());
+            }
+        }
+        if !problems.is_empty() {
+            failures.push(format!("case {name}\n{}", problems.join("\n")));
+        }
+    }
+
+    // Blessing does not run the interpreter pass: its command would overwrite the artifacts that were just blessed.
+    if !update && has_interp_pass(case) {
+        let interp = run_case(case, Some("--backend=interp"));
+        // The artifacts the default run read are the expected ones: the interpreter must write the same bytes.
+        let mut problems = artifact_differences(case, &artifacts);
+        problems.extend(differences(case, &interp, true, targeted));
+        problems.extend(expect_problems(case, &interp, &expectations));
+        if !problems.is_empty() {
+            failures.push(format!(
+                "case {name} differs on the interpreter (the oracle; the JIT output is the expected one):\n{}",
+                problems.join("\n")
+            ));
+        }
+    }
+    // The targeted JSON files are the command's output, read above and not kept in the case (ADR 0080).
+    remove_targets(case, &expectations, &artifacts);
+    failures
 }
 
 /// The files a case writes with `--out`, in its `cmd` or in a step (#125): `--out NAME` or `--out=NAME`.
@@ -483,9 +598,27 @@ fn cases_that_write_files_list_them_as_artifacts() {
         }
         let listed = fs::read_to_string(case.join("artifacts")).unwrap_or_default();
         let listed: Vec<&str> = listed.split_whitespace().collect();
+        // A JSON file that an expectation names is checked by it, not listed (ADR 0080); so is the PNG beside it.
+        let targets: Vec<String> = match fs::read_to_string(case.join("expect")) {
+            Ok(text) => expect::parse(&text)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|e| match e.target {
+                    Target::File(name) => Some(name),
+                    _ => None,
+                })
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        let is_listed = |file: &str| {
+            listed.contains(&file)
+                || targets.iter().any(|target| {
+                    target == file || file.strip_suffix(".png").is_some_and(|stem| *target == format!("{stem}.json"))
+                })
+        };
         let name = case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string();
         let writes = written_files(&cmd).into_iter().chain(written_files(&steps));
-        let unlisted: Vec<String> = writes.filter(|file| !listed.contains(&file.as_str())).collect();
+        let unlisted: Vec<String> = writes.filter(|file| !is_listed(file)).collect();
         if !unlisted.is_empty() {
             missing.push(format!("{name}: {}", unlisted.join(", ")));
         }

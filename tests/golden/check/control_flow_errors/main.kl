@@ -9,7 +9,7 @@ component Bad({on = 1, mode = 2})
     match mode
       1 => Text { text = "one" }
     end,
-    Button { text = "c", on_click = fn() () end },
-    Button { text = "d", Text { text = "x" } },
+    Text { text = "c", on_click = fn() () end },
+    Text { text = "d", Text { text = "x" } },
   }
 end

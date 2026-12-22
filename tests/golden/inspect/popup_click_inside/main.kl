@@ -1,15 +1,15 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- A button inside a popup: its on_click changes the state of the bar, which shows it in its Text.
 component Bar({output})
   state taps = ""
-  Row { style = [s.p(1)],
+  Row { padding = 4px,
     Box {
-      Button { text = "bar" },
+      Text { text = "bar" },
       Popup { placement = Below,
-        Box { style = [s.p(1), s.bg(s.slate_700)],
-          Button { text = "tap", on_click = fn() taps = taps .. "x" end },
+        Box { padding = 4px, paint = [Fill(p.slate_700)],
+          Text { text = "tap", on_click = fn() taps = taps .. "x" end },
         },
       },
     },

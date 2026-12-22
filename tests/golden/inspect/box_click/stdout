@@ -1,0 +1,18 @@
+$ inspect --socket {socket} tree
+surface bar-HEADLESS-1
+  Card [0.0,0.0 1920.0x60.0]
+    Column [0.0,0.0 1920.0x60.0]
+      Box [0.0,0.0 120.0x40.0]
+        Text [8.0,8.0 52.0x18.0] text="clicks 0"
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=20 action=move
+{"hovered":["0","0/0","0/0/0","0/0/0/0"],"pressed":null,"clicked":null}
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+{"hovered":["0","0/0","0/0/0","0/0/0/0"],"pressed":"0/0/0","clicked":null}
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+{"hovered":["0","0/0","0/0/0","0/0/0/0"],"pressed":null,"clicked":"0/0/0"}
+$ inspect --socket {socket} state.get path=Card
+state clicks = 1
+$ inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+{"generation":1,"revision":1,"surfaces":{"bar-HEADLESS-1":{"size":{"w":1920,"h":60},"scale":1.0,"root":{"type":"Card","component":true,"bounds":{"x":0.0,"y":0.0,"w":1920.0,"h":60.0},"props":{"output":"HEADLESS-1"},"children":[{"type":"Column","component":false,"bounds":{"x":0.0,"y":0.0,"w":1920.0,"h":60.0},"props":{},"children":[{"type":"Box","component":false,"bounds":{"x":0.0,"y":0.0,"w":120.0,"h":40.0},"props":{"height":40.0,"on_click":true,"padding":8.0,"paint":[{"Fill":"#334155ff"}],"width":120.0},"children":[{"type":"Text","component":false,"bounds":{"x":8.0,"y":8.0,"w":52.0,"h":18.0},"props":{"text":"clicks 1"},"children":[],"bindings":{"text":["state Card.clicks"]},"hovered":true,"pressed":false,"computed":{"padding":[0.0,0.0,0.0,0.0],"margin":[0.0,0.0,0.0,0.0],"radius":0.0,"text_size":14.0,"font_weight":400,"opacity":1.0,"inherited":[],"grow":0.0,"shrink":1.0,"color":"#ffffffff"}}],"bindings":{},"hovered":true,"pressed":false,"computed":{"padding":[8.0,8.0,8.0,8.0],"margin":[0.0,0.0,0.0,0.0],"gap":0.0,"radius":0.0,"text_size":14.0,"font_weight":400,"opacity":1.0,"inherited":[],"grow":0.0,"shrink":1.0,"direction":"column","justify":"start","items":"start","width":120.0,"height":40.0}}],"bindings":{},"hovered":true,"pressed":false,"computed":{"padding":[0.0,0.0,0.0,0.0],"margin":[0.0,0.0,0.0,0.0],"gap":0.0,"radius":0.0,"text_size":14.0,"font_weight":400,"opacity":1.0,"inherited":[],"grow":0.0,"shrink":1.0,"direction":"column","justify":"start","items":"start"}}],"bindings":{},"hovered":true,"pressed":false,"path":"Card","state":{"clicks":1},"derived":{}},"frames":2,"layout":"full","kind":"bar"}}}
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+{"hovered":[],"pressed":null,"clicked":null}

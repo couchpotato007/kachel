@@ -180,7 +180,7 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
 }
 
 /// Whether the initializer `function` is the top-level let of an embedded standard package. The name of such a let starts
-/// with the path of its package (`kachel/style.slate_800`, `std/str.…`); see `load.rs`, which embeds these paths.
+/// with the path of its package (`kachel/palette.slate_800`, `std/str.…`); see `load.rs`, which embeds these paths.
 fn is_embedded_let(program: &Program, function: FnId) -> bool {
     let name = &program.functions[function].name;
     name.starts_with("std/") || name.starts_with("kachel/")

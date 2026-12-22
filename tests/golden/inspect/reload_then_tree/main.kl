@@ -3,7 +3,7 @@ import "kachel/shell"
 -- A button that counts its clicks: its state must survive each reload, and its id is what `find` names (#122).
 component Bar({output})
   state count = 0
-  Button { text = "count", id = "go", on_click = fn() count = count + 1 end }
+  Text { text = "count", id = "go", on_click = fn() count = count + 1 end }
 end
 
 pub fn main()

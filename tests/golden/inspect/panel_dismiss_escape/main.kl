@@ -1,13 +1,12 @@
 import "kachel/shell"
-import "kachel/style" as s
 
 -- Two panels with an on_dismiss (#125). Escape that no on_key handled closes the first. The second has an on_key that
 -- handles Escape (returns true), so it stays.
 component Bar({output})
   state plain = true
   state held = true
-  Column { style = [s.p(1)],
-    Button { text = "bar" },
+  Column { padding = 4px,
+    Text { text = "bar" },
     if plain then
       Panel { position = TopLeft, keyboard = OnDemand,
         on_dismiss = fn() plain = false end,

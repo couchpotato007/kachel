@@ -207,10 +207,6 @@ pub(crate) struct PackageIn<'a> {
     pub exports: &'a [Option<Export>],
     /// The index in `exports` of the prelude, whose enums and variants every package sees (SPEC 8).
     pub prelude: Option<usize>,
-    /// The index in `exports` of `kachel/style`, whose `Style` is the type of the `style` property (ADR 0033).
-    pub style: Option<usize>,
-    /// The index in `exports` of `kachel/motion` (ADR 0068): its `spring` and `tween` are restricted to their sites (E0327).
-    pub motion: Option<usize>,
     /// The global id of the package's first item.
     pub base: usize,
     pub intrinsics: &'a [IntrinsicIn],
@@ -425,6 +421,10 @@ fn row_name(index: usize) -> String {
 
 /// The depth at which the check of nested enum types stops (see `Checker::constrain`).
 const MAX_CHECK_DEPTH: usize = 64;
+
+/// The note of E0306 for the removed prop `style` (M6-141): the look is written as properties of the element.
+const STYLE_REMOVED_NOTE: &str =
+    "the look is written as properties (`padding`, `radius`, `paint`, ...): see `kachel doc guide styles`";
 
 /// The type of an annotation, without checks. Records and tuples are checked by `Checker::ann`; the
 /// intrinsic signatures, which have no duplicate fields, use this function directly.
@@ -708,6 +708,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         ambiguous: Vec::new(),
         body_ids: Vec::new(),
         unresolved_pattern: false,
+        motion_args: std::collections::HashSet::new(),
+        paint_items: std::collections::HashSet::new(),
         top: HashMap::new(),
         local: HashMap::new(),
         imports: input.imports.clone(),
@@ -729,7 +731,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         int_lits: Vec::new(),
         own_enums: Vec::new(),
         prelude: input.prelude,
-        style: input.style,
+        filled: HashMap::new(),
         sigs: HashMap::from([(BOOL, vec![("false".to_string(), 0), ("true".to_string(), 0)])]),
         type_env: Vec::new(),
         aliases: Vec::new(),
@@ -766,7 +768,6 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
             c.check_test(f, test);
         }
     }
-    c.check_motion_sites(input.asts, input.motion);
     let json = c.json_schemas();
     let components = c.component_schemas();
     let states = c.state_schemas();
@@ -782,7 +783,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     let intrinsic_tys = c.intrinsic_schemes.iter().map(|s| c.zonk(&s.ty)).collect();
     let export = c.export();
     let texts = c.texts(input.asts, &export.enums);
-    let model = Model { types, res: c.res.clone(), init_order, texts, json, components, states, state_types };
+    let filled = std::mem::take(&mut c.filled);
+    let model = Model { types, res: c.res.clone(), init_order, texts, json, components, states, state_types, filled };
     PackageOut {
         diags: c.diags,
         model,
@@ -989,7 +991,7 @@ impl RefFinder<'_> {
                 }
             }
             ExprKind::Unary { operand, .. } => self.expr(operand),
-            ExprKind::Binary { lhs, rhs, .. } => {
+            ExprKind::Binary { lhs, rhs, .. } | ExprKind::Motion { value: lhs, motion: rhs } => {
                 self.expr(lhs);
                 self.expr(rhs);
             }
@@ -1123,6 +1125,11 @@ struct Checker<'a> {
     body_ids: Vec<(String, Range<usize>)>,
     /// Set when a variant pattern did not resolve, until the match that owns it reads it.
     unresolved_pattern: bool,
+    /// The `~` nodes that stand on a gliding argument of a paint (M6-07c, ADR 0077), by node id: the one place a `~` is
+    /// allowed inside a call. Filled when the call of a paint item is typed (`mark_paint_call_args`).
+    motion_args: std::collections::HashSet<u32>,
+    /// The calls that are items of the list of a `paint` prop (M6-07c), by node id, marked before the list is typed.
+    paint_items: std::collections::HashSet<u32>,
     /// Top-level names of the package: the non-local items and the intrinsics, and the first `local` item of each
     /// name. The `local` items of each file are in `local`.
     top: HashMap<String, Top>,
@@ -1168,8 +1175,8 @@ struct Checker<'a> {
     own_enums: Vec<EnumExport>,
     /// The index in `exports` of the prelude.
     prelude: Option<usize>,
-    /// The index in `exports` of `kachel/style`.
-    style: Option<usize>,
+    /// Per options record literal (its node id): the defaults it leaves out (M6, ADR 0076).
+    filled: HashMap<NodeId, Vec<(String, elements::OptionDefault)>>,
     /// The constructors of every enum a pattern has named, by global id (for exhaustiveness).
     sigs: HashMap<usize, Sig>,
     /// The type parameters in scope while the payload of an enum is annotated: name and type variable.
@@ -1577,11 +1584,6 @@ impl<'a> Checker<'a> {
 
     fn prelude_export(&self) -> Option<&Export> {
         self.prelude.and_then(|p| self.exports[p].as_ref())
-    }
-
-    /// The export of `kachel/style`, which every package has the type `Style` of (ADR 0033).
-    fn style_export(&self) -> Option<&Export> {
-        self.style.and_then(|p| self.exports[p].as_ref())
     }
 
     /// The enum a name refers to in a type or a qualified variant: a package enum, else a prelude enum.
@@ -2306,6 +2308,26 @@ impl<'a> Checker<'a> {
             ExprKind::Try { op_span, operand } => self.try_expr(op_span, operand),
             ExprKind::Lambda { params, ret, body } => self.lambda(params, ret.as_ref(), body),
             ExprKind::Element { qual, name, entries } => self.element(e, qual.as_ref(), name, entries),
+            // `~` is only the value of an element's property (M6, ADR 0077), handled in `element`. Anywhere else it is
+            // E0327; both sides are typed, and the node has the type of `value`, so no second error follows.
+            ExprKind::Motion { value, motion } if self.motion_args.contains(&e.id.0) => {
+                self.paint_arg_motion(value, motion)
+            }
+            ExprKind::Motion { value, motion } => {
+                self.push(
+                    "E0327",
+                    "`~` animates a property of an element or an argument of a paint".into(),
+                    e.span.clone(),
+                    vec![(e.span.clone(), "not the value of an element's property".into())],
+                    vec!["write it at the property: `Box { width = w ~ Bouncy }`".into()],
+                    vec![],
+                );
+                let vt = self.expr(value);
+                let mt = self.expr(motion);
+                let motion_ty = self.motion_ty();
+                self.unify(&motion_ty, &mt, &Reason { span: motion.span.clone(), origin: None, desc: "a motion" });
+                vt
+            }
             ExprKind::While { cond, body } => {
                 let ct = self.expr(cond);
                 self.unify(&Ty::Bool, &ct, &Reason { span: cond.span.clone(), origin: None, desc: "this condition" });
@@ -2341,7 +2363,6 @@ impl<'a> Checker<'a> {
                     "Row" => Some(ElementRef::Row),
                     "Column" => Some(ElementRef::Column),
                     "Box" => Some(ElementRef::Box),
-                    "Button" => Some(ElementRef::Button),
                     "Popup" => Some(ElementRef::Popup),
                     "Panel" => Some(ElementRef::Panel),
                     _ => None,
@@ -2400,17 +2421,30 @@ impl<'a> Checker<'a> {
             None => {
                 // A qualified name that did not resolve was reported by `imported_component`.
                 if qual.is_none() {
-                    self.error(
+                    // `Button` was a built-in element until M6; the note points to its replacement.
+                    let notes = if name.name == "Button" {
+                        vec!["a button is a component on `Box` with `on_click` and the blocks `hover` and `pressed`: see `kachel doc guide styles`".to_string()]
+                    } else {
+                        vec![]
+                    };
+                    self.push(
                         "E0217",
                         format!("`{}` is not an element", name.name),
                         name.span.clone(),
                         vec![(name.span.clone(), "no built-in element or component of this name".into())],
+                        notes,
+                        vec![],
                     );
                 }
                 (Vec::new(), ChildRule::Unknown)
             }
         };
         let elem_name = name.name.clone();
+        // The built-in element of this element expression, if any: only its props glide (M6, ADR 0077).
+        let builtin_target = match target {
+            Some(t) if !matches!(t, ElementRef::Component(_)) => Some(t),
+            _ => None,
+        };
         let mut set = vec![false; expected.len()];
         for entry in entries {
             // A property: `name = value`, or a bare name that is a prop of the element (SPEC 10.1).
@@ -2425,17 +2459,37 @@ impl<'a> Checker<'a> {
                 _ => None,
             };
             if let Some((prop_name, prop_span, value)) = prop {
+                if prop_name == "paint" && builtin_target.is_some() {
+                    self.mark_paint_args(value);
+                }
                 let found = expected.iter().position(|(n, _, _)| *n == prop_name);
                 match found {
                     Some(k) if !set[k] && target.is_some() => {
                         set[k] = true;
-                        let t = self.expr(value);
-                        let ty = expected[k].1.clone();
-                        self.unify(
-                            &ty,
-                            &t,
-                            &Reason { span: value.span.clone(), origin: None, desc: value_desc(value) },
-                        );
+                        if matches!(prop_name.as_str(), "hover" | "pressed" | "starting" | "exiting")
+                            && !matches!(target, Some(ElementRef::Component(_)))
+                        {
+                            // A modifier block is checked entry by entry, not as one value of the prop's type (ADR 0076).
+                            self.modifier_block(&prop_name, &elem_name, value, &expected, builtin_target);
+                        } else if let (ExprKind::Motion { value: inner, motion }, Some(builtin)) =
+                            (&value.kind, builtin_target)
+                        {
+                            // `prop = value ~ motion` on a built-in element (M6, ADR 0077).
+                            let glides = prop_glides(builtin, &prop_name);
+                            let ty = expected[k].1.clone();
+                            self.motion_prop(&prop_name, &ty, value, inner, motion, glides);
+                        } else {
+                            let t = self.expr(value);
+                            let ty = expected[k].1.clone();
+                            self.unify(
+                                &ty,
+                                &t,
+                                &Reason { span: value.span.clone(), origin: None, desc: value_desc(value) },
+                            );
+                        }
+                        if !matches!(target, Some(ElementRef::Component(_))) {
+                            self.literal_checks(&prop_name, value);
+                        }
                         if prop_name == "id" && matches!(target, Some(t) if !matches!(t, ElementRef::Component(_))) {
                             self.element_id(value);
                         }
@@ -2443,17 +2497,16 @@ impl<'a> Checker<'a> {
                     _ => {
                         self.expr(value);
                         if target.is_some() {
-                            let message = if found.is_some() {
-                                format!("prop `{prop_name}` is set twice")
+                            if found.is_some() {
+                                self.error(
+                                    "E0306",
+                                    format!("prop `{prop_name}` is set twice"),
+                                    prop_span.clone(),
+                                    vec![(prop_span, "set again here".into())],
+                                );
                             } else {
-                                format!("`{elem_name}` has no prop `{prop_name}`")
-                            };
-                            self.error(
-                                "E0306",
-                                message,
-                                prop_span.clone(),
-                                vec![(prop_span, "not a prop of this element".into())],
-                            );
+                                self.unknown_prop(&elem_name, &prop_name, prop_span.clone(), &expected);
+                            }
                         }
                     }
                 }
@@ -2530,6 +2583,251 @@ impl<'a> Checker<'a> {
 
     /// The props of a built-in element, in declaration order (SPEC 10.1), each with its type and how it is filled in
     /// when it is left out. Every element also takes `width` and `height`, which are optional.
+    /// A modifier block, `hover = {...}`, `pressed = {...}`, `starting = {...}` or `exiting = {...}` (M6, ADR 0076; #139): a
+    /// record literal of the element's own properties.
+    /// Each entry is checked like the element's own property of that name: E0334 if the block may not hold it, E0306 if the
+    /// element has no such prop, and E0333 if the value is not a literal block at all.
+    fn modifier_block(
+        &mut self,
+        prop_name: &str,
+        elem_name: &str,
+        value: &Expr,
+        expected: &[(String, Ty, PropFill)],
+        builtin: Option<ElementRef>,
+    ) {
+        let ExprKind::Record(fields) = &value.kind else {
+            self.push(
+                "E0333",
+                format!("`{prop_name}` takes a block of properties"),
+                value.span.clone(),
+                vec![(value.span.clone(), "not a block".into())],
+                vec![format!("write the properties it changes: `{prop_name} = {{ color = #ffffff }}`")],
+                vec![],
+            );
+            self.expr(value);
+            return;
+        };
+        let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
+        self.check_duplicates(&names, "a modifier block");
+        let mut pairs = Vec::new();
+        for f in fields {
+            let name = f.name.name.as_str();
+            if elements::NOT_IN_BLOCK.contains(&name) {
+                self.push(
+                    "E0334",
+                    format!("`{name}` cannot change in a modifier"),
+                    f.name.span.clone(),
+                    vec![(f.name.span.clone(), format!("not allowed in `{prop_name}`"))],
+                    vec![
+                        "a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other \
+                         modifiers are not allowed"
+                            .into(),
+                    ],
+                    vec![],
+                );
+                self.expr(&f.value);
+                continue;
+            }
+            match expected.iter().find(|(n, _, _)| n.as_str() == name) {
+                Some((_, ty, _)) => {
+                    if name == "paint" && builtin.is_some() {
+                        self.mark_paint_args(&f.value);
+                    }
+                    if let (ExprKind::Motion { value: inner, motion }, Some(builtin)) = (&f.value.kind, builtin) {
+                        // `name = value ~ motion` in a block (M6-07, ADR 0077): checked as the element's own `~` is.
+                        let glides = prop_glides(builtin, name);
+                        self.motion_prop(name, ty, &f.value, inner, motion, glides);
+                    } else {
+                        let t = self.expr(&f.value);
+                        let reason = Reason { span: f.value.span.clone(), origin: None, desc: value_desc(&f.value) };
+                        self.unify(ty, &t, &reason);
+                        self.literal_checks(name, &f.value);
+                    }
+                    pairs.push((name.to_string(), ty.clone()));
+                }
+                None => {
+                    self.expr(&f.value);
+                    self.unknown_prop(elem_name, name, f.name.span.clone(), expected);
+                }
+            }
+        }
+        // The block's type is the record of the entries it holds, as a record literal's is (`record_literal`).
+        let record = record_of(pairs);
+        let t = self.fresh();
+        self.unify(&t, &record, &Reason { span: value.span.clone(), origin: None, desc: "this modifier block" });
+        self.types[value.id.0 as usize] = Some(t);
+    }
+
+    /// E0306 for a prop the element does not have: the prop of the element with the closest name, as a note and a fix.
+    fn unknown_prop(
+        &mut self,
+        elem_name: &str,
+        prop_name: &str,
+        prop_span: Range<usize>,
+        expected: &[(String, Ty, PropFill)],
+    ) {
+        // `style` was removed (M6-141): the look is written as properties, so no name is suggested for it.
+        if prop_name == "style" {
+            self.push(
+                "E0306",
+                format!("`{elem_name}` has no prop `{prop_name}`"),
+                prop_span.clone(),
+                vec![(prop_span, "not a prop of this element".into())],
+                vec![STYLE_REMOVED_NOTE.to_string()],
+                vec![],
+            );
+            return;
+        }
+        let names = expected.iter().map(|(n, _, _)| n.as_str());
+        let hint = elements::closest_name(prop_name, names).map(str::to_string);
+        let notes = hint.iter().map(|h| format!("did you mean `{h}`?")).collect();
+        let fixes = hint.iter().map(|h| (format!("rename the prop to `{h}`"), prop_span.clone(), h.clone())).collect();
+        self.push(
+            "E0306",
+            format!("`{elem_name}` has no prop `{prop_name}`"),
+            prop_span.clone(),
+            vec![(prop_span, "not a prop of this element".into())],
+            notes,
+            fixes,
+        );
+    }
+
+    /// The type of a motion: the prelude enum `Motion` (M6, ADR 0077).
+    fn motion_ty(&self) -> Ty {
+        let en = self.prelude_enum("Motion").expect("the prelude declares `Motion`");
+        Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
+    }
+
+    /// Marks the `~` nodes on the gliding arguments of the paints of a `paint` value (M6-07c, ADR 0077): the value itself, or
+    /// its inner value under a `~`, is a list literal, and each item that is a call of a variant of `Paint` marks its
+    /// `~` arguments at the positions `elements::PAINT_ARGS` lists. Other `~` stay E0327.
+    fn mark_paint_args(&mut self, value: &Expr) {
+        let list = match &value.kind {
+            ExprKind::Motion { value: inner, .. } => &**inner,
+            _ => value,
+        };
+        let ExprKind::Array(items) = &list.kind else { return };
+        for item in items {
+            if matches!(item.kind, ExprKind::Call { .. }) {
+                self.paint_items.insert(item.id.0);
+            }
+        }
+    }
+
+    /// Marks the `~` arguments of a paint item at the gliding positions (`mark_paint_args`). Called once the callee is typed,
+    /// since its resolution is what says which variant it is.
+    fn mark_paint_call_args(&mut self, callee: &Expr, args: &[Expr]) {
+        let Some(gliding) = self.paint_glides(callee) else { return };
+        for (k, arg) in args.iter().enumerate() {
+            if k < gliding.len() && matches!(arg.kind, ExprKind::Motion { .. }) {
+                self.motion_args.insert(arg.id.0);
+            }
+        }
+    }
+
+    /// The gliding argument names of a variant of the prelude's `Paint`, by position, if `callee` is one (`PAINT_ARGS`).
+    fn paint_glides(&self, callee: &Expr) -> Option<&'static [&'static str]> {
+        let Some(Res::Variant { enum_id, tag }) = self.res[callee.id.0 as usize].clone() else { return None };
+        let en = self.prelude_export()?.enums.iter().find(|e| e.global == enum_id)?;
+        if en.name != "Paint" {
+            return None;
+        }
+        let variant = en.variants.get(tag)?;
+        elements::PAINT_ARGS.iter().find(|(n, _)| *n == variant.name).map(|(_, args)| *args)
+    }
+
+    /// A `~` on a gliding argument of a paint (M6-07c, ADR 0077): the value has the argument's type, the motion is a
+    /// `Motion`, and the whole expression has the type of the value, so the variant's own check still applies. A chained
+    /// `a ~ b ~ c` is E0327 (`~` does not chain), as for a prop.
+    fn paint_arg_motion(&mut self, value: &Expr, motion: &Expr) -> Ty {
+        let mut animated = value;
+        if let ExprKind::Motion { value: inner, motion: m2 } = &value.kind {
+            self.push(
+                "E0327",
+                "`~` does not chain".into(),
+                value.span.clone(),
+                vec![(value.span.clone(), "a second `~`".into())],
+                vec!["write one motion: `Fill(c ~ Smooth)`".into()],
+                vec![],
+            );
+            let mt = self.expr(m2);
+            let motion_ty = self.motion_ty();
+            self.unify(&motion_ty, &mt, &Reason { span: m2.span.clone(), origin: None, desc: "a motion" });
+            animated = inner;
+        }
+        let vt = self.expr(animated);
+        let mt = self.expr(motion);
+        let motion_ty = self.motion_ty();
+        self.unify(&motion_ty, &mt, &Reason { span: motion.span.clone(), origin: None, desc: "a motion" });
+        vt
+    }
+
+    /// `prop = value ~ motion` on a built-in element (M6, ADR 0077): the value has the prop's type and the motion is a
+    /// `Motion`. A prop that does not glide is E0335. `value` is the whole `~` expression, which gets the prop's type.
+    /// A chained `a ~ b ~ c` is E0327 (`~` does not chain); its inner motion is typed, and the outer one is the motion.
+    fn motion_prop(&mut self, prop_name: &str, prop_ty: &Ty, value: &Expr, inner: &Expr, motion: &Expr, glides: bool) {
+        let mut animated = inner;
+        if let ExprKind::Motion { value: v2, motion: m2 } = &inner.kind {
+            self.push(
+                "E0327",
+                "`~` does not chain".into(),
+                inner.span.clone(),
+                vec![(inner.span.clone(), "a second `~`".into())],
+                vec!["write one motion: `width = w ~ Bouncy`".into()],
+                vec![],
+            );
+            let mt = self.expr(m2);
+            let motion_ty = self.motion_ty();
+            self.unify(&motion_ty, &mt, &Reason { span: m2.span.clone(), origin: None, desc: "a motion" });
+            animated = v2;
+        }
+        let t = self.expr(animated);
+        self.unify(prop_ty, &t, &Reason { span: animated.span.clone(), origin: None, desc: value_desc(animated) });
+        self.literal_checks(prop_name, animated);
+        let mt = self.expr(motion);
+        let motion_ty = self.motion_ty();
+        self.unify(&motion_ty, &mt, &Reason { span: motion.span.clone(), origin: None, desc: "a motion" });
+        if !glides {
+            let shown = self.show(prop_ty);
+            self.push(
+                "E0335",
+                format!("`{prop_name}` does not glide"),
+                value.span.clone(),
+                vec![(value.span.clone(), format!("this property is `{shown}`"))],
+                vec!["lengths, floats, colors and paint stacks glide; other properties change at once".into()],
+                vec![],
+            );
+        }
+        self.types[value.id.0 as usize] = Some(prop_ty.clone());
+    }
+
+    /// The literal checks of a prop's value: the spacing props are 0px or more (E0329) and a literal opacity is 0.0 to 1.0
+    /// (E0331, ADR 0076). The caller leaves out a component's props.
+    fn literal_checks(&mut self, prop_name: &str, value: &Expr) {
+        // E0329 (M6, ADR 0076): padding and gap are 0px or more; a margin may be negative.
+        if (prop_name.starts_with("padding") || prop_name == "gap") && is_negative_length(value) {
+            self.push(
+                "E0329",
+                format!("`{prop_name}` cannot be negative"),
+                value.span.clone(),
+                vec![(value.span.clone(), "a negative length".into())],
+                vec!["padding and gap are 0px or more".into()],
+                vec![],
+            );
+        }
+        // E0331 (M6, ADR 0076): a literal opacity is 0.0 to 1.0; a computed one is clamped.
+        if prop_name == "opacity" && is_float_outside_unit(value) {
+            self.push(
+                "E0331",
+                "`opacity` must be between 0.0 and 1.0".into(),
+                value.span.clone(),
+                vec![(value.span.clone(), "outside 0.0 to 1.0".into())],
+                vec!["0.0 is invisible, 1.0 is opaque; a computed value is clamped".into()],
+                vec![],
+            );
+        }
+    }
+
     fn builtin_props(&self, target: ElementRef) -> Vec<(String, Ty, PropFill)> {
         use elements::{PropFill as Fill, PropTy};
         if let ElementRef::Component(_) = target {
@@ -2542,13 +2840,22 @@ impl<'a> Checker<'a> {
                     PropTy::Str => Ty::Str,
                     PropTy::Bool => Ty::Bool,
                     PropTy::Length => Ty::Length,
-                    PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
+                    PropTy::Int => Ty::Int,
+                    PropTy::Color => Ty::Color,
+                    PropTy::Float => Ty::Float,
+                    // A placeholder: a block's type is its literal's, checked by `modifier_block` (sema) and taken from the
+                    // model (lowering).
+                    PropTy::Modifier => Ty::Unit,
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
                     PropTy::Enum(name) => {
                         let en = self.prelude_enum(name).expect("the prelude declares the enum of a built-in prop");
                         Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
+                    }
+                    PropTy::Paints => {
+                        let en = self.prelude_enum("Paint").expect("the prelude declares `Paint`");
+                        Ty::Array(Box::new(Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }))
                     }
                 };
                 let fill = match spec.fill {
@@ -2585,11 +2892,37 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The type `Style` of `kachel/style`: one utility, the item of the `style` property (ADR 0033).
-    fn style_ty(&self) -> Ty {
-        let en = self.style_export().and_then(|s| s.enums.iter().find(|e| e.name == "Style")).cloned();
-        let en = en.expect("kachel/style declares Style");
-        Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
+    /// E0330 (M6-02, ADR 0076): `place`, `x` and `y` work on a child of a `Box` only. A built-in element written as a child of
+    /// a `Row` or `Column` that sets one of them is an error on the prop.
+    fn placed_in_line(&mut self, child: &Expr, parent: &str) {
+        if !matches!(parent, "Row" | "Column") {
+            return;
+        }
+        let ExprKind::Element { qual: None, name, entries } = &child.kind else {
+            return;
+        };
+        let builtin = matches!(name.name.as_str(), "Text" | "Row" | "Column" | "Box" | "Popup" | "Panel");
+        if !builtin || self.top_in(self.cur_file, &name.name).is_some() {
+            return;
+        }
+        for entry in entries {
+            let ElementEntry::Prop(field) = entry else {
+                continue;
+            };
+            let label = field.name.name.as_str();
+            if !matches!(label, "place" | "x" | "y") {
+                continue;
+            }
+            let span = field.name.span.clone();
+            self.push(
+                "E0330",
+                format!("`{label}` only works on a child of a `Box`"),
+                span.clone(),
+                vec![(span, format!("the parent is a `{parent}`"))],
+                vec!["a `Row` or `Column` lays its children out in a line; put the child in a `Box` to place it".into()],
+                vec![],
+            );
+        }
     }
 
     /// An entry that is a child, or control flow that yields children (SPEC 10.1). `rule` says what the element allows;
@@ -2598,6 +2931,7 @@ impl<'a> Checker<'a> {
         match entry {
             ElementEntry::Prop(_) => unreachable!("an element's own properties are handled by the element"),
             ElementEntry::Bare(child) | ElementEntry::Child(child) => {
+                self.placed_in_line(child, elem);
                 let t = self.expr(child);
                 match rule {
                     ChildRule::Unknown => {}
@@ -4043,6 +4377,70 @@ impl<'a> Checker<'a> {
         t
     }
 
+    /// The options of a call's callee when it is a variant of a prelude enum that takes options (M6, ADR 0076): the variant's
+    /// name and its options.
+    fn options_callee(&self, callee: &Expr) -> Option<(String, &'static [(&'static str, elements::OptionDefault)])> {
+        let Some(Res::Variant { enum_id, tag }) = self.res[callee.id.0 as usize].clone() else { return None };
+        let en = self.prelude_export()?.enums.iter().find(|e| e.global == enum_id)?;
+        let variant = en.variants.get(tag)?;
+        let options = elements::options_of(&en.name, &variant.name)?;
+        Some((variant.name.clone(), options))
+    }
+
+    /// A record literal written directly as the argument of an options variant (M6, ADR 0076). The fields it leaves out get
+    /// their defaults, recorded in `filled`; a field the options do not have is E0332 and is not part of the type.
+    fn options_literal(
+        &mut self,
+        e: &Expr,
+        variant: &str,
+        fields: &[FieldInit],
+        options: &[(&str, elements::OptionDefault)],
+    ) -> Ty {
+        let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
+        self.check_duplicates(&names, "a record literal");
+        let option_names: Vec<&str> = options.iter().map(|(n, _)| *n).collect();
+        let mut pairs = Vec::new();
+        for f in fields {
+            let vt = self.expr(&f.value);
+            if !option_names.contains(&f.name.name.as_str()) {
+                let list = option_names.join(", ");
+                let notes = vec![format!("the options are {list}")];
+                let close = elements::closest_name(&f.name.name, option_names.iter().copied());
+                let notes = notes.into_iter().chain(close.map(|c| format!("did you mean `{c}`?"))).collect();
+                self.push(
+                    "E0332",
+                    format!("`{variant}` has no option `{}`", f.name.name),
+                    f.name.span.clone(),
+                    vec![(f.name.span.clone(), "not an option".into())],
+                    notes,
+                    vec![],
+                );
+                continue;
+            }
+            let v = self.fresh();
+            let reason = Reason { span: f.name.span.start..f.value.span.end, origin: None, desc: "this field" };
+            self.unify(&v, &vt, &reason);
+            pairs.push((f.name.name.clone(), v));
+        }
+        let mut filled = Vec::new();
+        for (name, default) in options {
+            if fields.iter().any(|f| f.name.name == *name) {
+                continue;
+            }
+            let ty = match default {
+                elements::OptionDefault::Length(_) => Ty::Length,
+                elements::OptionDefault::Color(_) => Ty::Color,
+            };
+            pairs.push((name.to_string(), ty));
+            filled.push((name.to_string(), *default));
+        }
+        self.filled.insert(e.id, filled);
+        let record = record_of(pairs);
+        let t = self.fresh();
+        self.unify(&t, &record, &Reason { span: e.span.clone(), origin: None, desc: "this record" });
+        t
+    }
+
     /// `{base with x = v}`: the fields must exist in `base` and keep their types (E0312, E0314). The result
     /// has the type of `base`.
     fn record_update(&mut self, base: &Expr, fields: &[FieldInit]) -> Ty {
@@ -4357,7 +4755,19 @@ impl<'a> Checker<'a> {
         let saved = self.calling.replace((e.id, callee.id));
         let callee_ty = self.expr(callee);
         self.calling = saved;
-        let arg_tys: Vec<Ty> = args.iter().map(|a| self.expr(a)).collect();
+        if self.paint_items.contains(&e.id.0) {
+            self.mark_paint_call_args(callee, args);
+        }
+        let options = self.options_callee(callee);
+        let arg_tys: Vec<Ty> = match (options, args) {
+            (Some((variant, options)), [arg]) if matches!(arg.kind, ExprKind::Record(_)) => {
+                let ExprKind::Record(fields) = &arg.kind else { unreachable!("matched above") };
+                let ty = self.options_literal(arg, &variant, fields, options);
+                self.types[arg.id.0 as usize] = Some(ty.clone());
+                vec![ty]
+            }
+            _ => args.iter().map(|a| self.expr(a)).collect(),
+        };
         let origins: Option<Vec<(Range<usize>, &'static str)>> = match &self.res[callee.id.0 as usize] {
             Some(Res::Item(g)) if *g >= self.base && *g - self.base < self.items.len() => {
                 match self.items[*g - self.base] {
@@ -5662,31 +6072,6 @@ impl<'a> Checker<'a> {
         format!("{}{wh}", texts.remove(0))
     }
 
-    /// The site rule of `spring` and `tween` (E0327, ADR 0068), on the zonked types of the package. Nothing is checked
-    /// unless the package imports `kachel/motion`: the calls exist only then.
-    fn check_motion_sites(&mut self, asts: &[File], motion: Option<usize>) {
-        let exports = self.exports;
-        let Some(motion) = motion.and_then(|m| exports[m].as_ref()) else { return };
-        let (Some(spring), Some(tween)) = (motion.names.get("spring"), motion.names.get("tween")) else { return };
-        let style = self
-            .style
-            .and_then(|s| exports[s].as_ref())
-            .map(|e| e.names.values().map(|n| n.global).collect())
-            .unwrap_or_default();
-        let shadow_color =
-            self.style.and_then(|s| exports[s].as_ref()).and_then(|e| e.names.get("shadow_color")).map(|n| n.global);
-        let globals = crate::motion::Globals { spring: spring.global, tween: tween.global, style, shadow_color };
-        let types: Vec<Option<Ty>> = self.types.iter().map(|t| t.as_ref().map(|t| self.zonk(t))).collect();
-        let findings = crate::motion::check(asts, &self.res, &types, &globals);
-        let saved = self.cur_file;
-        for f in findings {
-            self.cur_file = f.file;
-            let labels = vec![(f.span.clone(), f.label)];
-            self.push("E0327", f.message, f.span, labels, f.notes, vec![]);
-        }
-        self.cur_file = saved;
-    }
-
     fn error(&mut self, code: &'static str, message: String, span: Range<usize>, labels: Vec<(Range<usize>, String)>) {
         self.push(code, message, span, labels, vec![], vec![]);
     }
@@ -5834,5 +6219,34 @@ impl<'a> Checker<'a> {
         let mut vars = Vec::new();
         self.free_vars(&ty, &mut vars);
         Scheme { vars: vars.into_iter().map(|v| (v, self.cons[v as usize].clone())).collect(), ty }
+    }
+}
+
+/// Whether a literal `opacity` is a float outside 0.0 to 1.0: `1.5`, or `-0.5` (E0331).
+fn is_float_outside_unit(value: &Expr) -> bool {
+    match &value.kind {
+        ExprKind::Float(v) => *v < 0.0 || *v > 1.0,
+        ExprKind::Unary { op: UnOp::Neg, operand, .. } => matches!(operand.kind, ExprKind::Float(v) if v > 0.0),
+        _ => false,
+    }
+}
+
+/// Whether a spacing value is a negative length literal: `-4px`, or a length written below zero.
+/// Whether the prop `prop_name` of the built-in element `builtin` glides (M6, ADR 0077): a length, a float, a color or a
+/// paint stack. Other props change at once.
+fn prop_glides(builtin: ElementRef, prop_name: &str) -> bool {
+    elements::element_props(builtin).iter().find(|s| s.name == prop_name).is_some_and(|s| {
+        matches!(
+            s.ty,
+            elements::PropTy::Length | elements::PropTy::Float | elements::PropTy::Color | elements::PropTy::Paints
+        )
+    })
+}
+
+fn is_negative_length(value: &Expr) -> bool {
+    match &value.kind {
+        ExprKind::Unary { op: UnOp::Neg, operand, .. } => matches!(operand.kind, ExprKind::Length(_)),
+        ExprKind::Length(v) => *v < 0.0,
+        _ => false,
     }
 }

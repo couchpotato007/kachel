@@ -1,0 +1,3 @@
+component C()
+  Box { hover = { colr = #ffffffff } }
+end

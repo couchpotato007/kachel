@@ -1,0 +1,10 @@
+# Without Reduce Motion: the translate is halfway in, then halfway out on the ghost.
+step:3 #item painted.y = 0
+step:7 #item exiting = true
+step:7 #item painted.y = 0
+# The runs at step 3: the color, and the translate_y.
+step:3 #item animations[0].property = "color"
+step:3 #item animations[1].property = "translate_y"
+step:3 #item animations[1].kind = "starting"
+step:7 #item animations[0].property = "translate_y"
+step:7 #item animations[0].kind = "exiting"

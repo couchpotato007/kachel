@@ -8,6 +8,9 @@ pub struct CodeInfo {
     pub explain: &'static str,
 }
 
+/// Codes that were released and are gone: never used again (SPEC 11.1).
+pub const RETIRED: &[&str] = &["E0328", "E0514", "E0515", "W0008"];
+
 /// All codes defined so far. Codes are stable once released; a ticket adds the codes it introduces.
 pub const CODES: &[CodeInfo] = &[
     CodeInfo {
@@ -1038,7 +1041,7 @@ Corrected: remove the prop that does not exist and set each prop once.
         explain: "\
 E0307: `Text` takes no children
 
-`Row`, `Column` and `Box` take children: the unnamed entries of their element, each an `Element`. `Text`, `Button` and
+`Row`, `Column` and `Box` take children: the unnamed entries of their element, each an `Element`. `Text` and
 components take their content through props. A component's props are set with `name = value`.
 
 Wrong: `Text` takes no children, so `Text { text = \"b\" }` cannot be inside `Text`.
@@ -1108,32 +1111,187 @@ Corrected: the write is in a closure, which runs when it is called.
     },
     CodeInfo {
         code: "E0327",
-        title: "spring or tween outside an animated site",
+        title: "a motion outside an animated value",
         explain: "\
-E0327: `spring` and `tween` animate an element prop or a style utility argument only
+E0327: `~` animates a property of an element or an argument of a paint
 
-`motion.spring(target, m)` and `motion.tween(target, t)` are the identity in program code: the UI animates the value
-at the site where the call stands, and only there (ADR 0068). A site is either the whole value of a `Length` prop
-(`width`, `height`) of a built-in element (Text, Row, Column, Box, Button, Popup, Panel), or a direct argument of a
-`kachel/style` utility in the `style` list of a built-in element. The animated value is a `Length`, a `float` or a `Color`:
-a `string` or a record cannot animate, and the message names the type. The label shows the call. The shadow is not
-animated by a call: a `spring` or `tween` in `s.shadow_color` is refused, and `s.transition_shadow` fades it instead.
+`value ~ motion` (ADR 0077) is refused unless it is the whole value of a property of a built-in element: the property glides
+to each new value. A `~` on a gliding argument of a paint (`Fill`'s color, a border's width and color) is accepted; a `~` on
+any other argument of a paint is refused. Anywhere else (a function, a `let`, a `derived`, a component's prop, another
+argument of a paint) the message is \"`~` animates a property of an element or an argument of a paint\", and `~` does not
+chain: write one motion.
 
-Wrong: the call is the value of a `derived` binding, not of a prop.
+Wrong: the `~` is the result of a function, not a property.
 
-    import \"kachel/motion\"
-    component Bar()
-      let x = 10px
-      derived w = motion.spring(x, motion.smooth)
-      Box { width = w }
+    fn wide(): Length
+      200px ~ Bouncy
     end
 
-Corrected: the call is the value of the `width` prop.
+Corrected: the `~` stands at the property.
 
-    import \"kachel/motion\"
     component Bar()
-      let x = 10px
-      Box { width = motion.spring(x, motion.smooth) }
+      Box { width = 200px ~ Bouncy }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0329",
+        title: "a spacing property is negative",
+        explain: "\
+E0329: a spacing property is negative
+
+The spacing properties `padding`, its sides and axes (`padding_x`, `padding_left` and so on) and `gap` are 0px or
+more: a negative padding or gap is refused, and the label shows the value. A margin may be negative, as in CSS. A
+spacing value that is computed, not written as a literal, is clamped to 0px at run time without a message.
+
+Wrong: a negative `padding_left`.
+
+    component Chip()
+      Box { padding_left = -4px, Text { text = \"x\" } }
+    end
+
+Corrected: a padding of 0px or more.
+
+    component Chip()
+      Box { padding_left = 4px, Text { text = \"x\" } }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0330",
+        title: "`place`, `x` or `y` outside a `Box`",
+        explain: "\
+E0330: `place` only works on a child of a `Box`
+
+The props `place`, `x` and `y` place a child of a `Box` out of the flow. A `Row` or `Column` lays its children out in a
+line, so a child of one of them has no place to go: the checker refuses these props on a built-in child written directly
+in a `Row` or `Column`. The label names the parent. To place an element, put it in a `Box`.
+
+Wrong: `place` on a child of a `Row`.
+
+    component Chip()
+      Row { Box { place = TopRight, Text { text = \"x\" } } }
+    end
+
+Corrected: the placed child is in a `Box`.
+
+    component Chip()
+      Box { Box { place = TopRight, Text { text = \"x\" } } }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0331",
+        title: "an opacity is outside 0.0 to 1.0",
+        explain: "\
+E0331: an opacity is outside 0.0 to 1.0
+
+The prop `opacity` is a factor from 0.0 (invisible) to 1.0 (opaque). A literal written outside that range is refused, and
+the label shows the value. A computed opacity that leaves the range is clamped to it at run time without a message.
+
+Wrong: an opacity of 1.5.
+
+    component Chip()
+      Box { opacity = 1.5, Text { text = \"x\" } }
+    end
+
+Corrected: an opacity from 0.0 to 1.0.
+
+    component Chip()
+      Box { opacity = 0.5, Text { text = \"x\" } }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0332",
+        title: "an options record has no such field",
+        explain: "\
+E0332: an options record has no such field
+
+A record literal written directly as the argument of `Shadow` may leave fields out; the missing ones take their defaults
+(`x`, `y`, `blur`, `spread` are 0px, `color` is #00000040). A field `Shadow` does not have is refused, and the label
+shows the name. The options are x, y, blur, spread and color. A record that is not a literal (a variable) must have
+every field.
+
+Wrong: `Shadow({blurr = 8px})`, a misspelt option.
+
+    component Card()
+      Box { paint = [Shadow({blurr = 8px})] }
+    end
+
+Corrected: the option `blur`.
+
+    component Card()
+      Box { paint = [Shadow({blur = 8px})] }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0333",
+        title: "a modifier is not a block",
+        explain: "\
+E0333: a modifier is not a block
+
+A modifier, `hover` or `pressed`, takes a block of properties written directly as its value: `hover = { color = #ffffff }`.
+A name or any other expression is refused, and the label shows the value. The block gives the properties it names while the
+modifier holds; the element's own properties are the base.
+
+Wrong: a variable that holds the look.
+
+    component Chip()
+      Box { hover = active_look, Text { text = \"x\" } }
+    end
+
+Corrected: the block written in place.
+
+    component Chip()
+      Box { hover = { paint = [Fill(#316ac5)] }, Text { text = \"x\" } }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0334",
+        title: "an entry cannot change in a modifier",
+        explain: "\
+E0334: an entry cannot change in a modifier
+
+A modifier block holds look and layout properties. The handlers (`on_click`, `on_key`, `on_hover`, `on_dismiss`), `id`,
+`text`, `place` and the modifiers themselves (`hover`, `pressed`) are not allowed in a block, and the label shows
+the name. A handler belongs on the element itself.
+
+Wrong: a handler in a block.
+
+    component Chip()
+      Box { hover = { on_click = go }, Text { text = \"x\" } }
+    end
+
+Corrected: the handler on the element, the look in the block.
+
+    component Chip()
+      Box { on_click = go, hover = { color = #ffffffff }, Text { text = \"x\" } }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0335",
+        title: "a property that does not glide",
+        explain: "\
+E0335: a property that does not glide
+
+`value ~ motion` animates a property of a built-in element. Only a `Length`, a `float`, a `Color` or a paint stack
+(`[Paint]`) glides; any other property changes at once, and the label shows its type. The `~` is refused with this code:
+remove the motion, or use a property that glides.
+
+Wrong: `weight` is an integer prop; it changes at once.
+
+    component Bar()
+      Text { text = \"a\", weight = 700 ~ Smooth }
+    end
+
+Corrected: no motion on the property that does not glide.
+
+    component Bar()
+      Text { text = \"a\", weight = 700 }
     end
 ",
     },
@@ -1517,7 +1675,7 @@ Wrong: the `derived` value `d` writes `n` through `bump`.
       Text { text = \"{d}\" }
     end
 
-Corrected: write the state from an event handler, such as the `on_click` of a `Button`, which runs when the user acts.
+Corrected: write the state from an event handler, such as the `on_click` of an element, which runs when the user acts.
 ",
     },
     CodeInfo {
@@ -2253,61 +2411,6 @@ Corrected:
 ",
     },
     CodeInfo {
-        code: "E0514",
-        title: "a negative step of the spacing scale",
-        explain: "\
-E0514: the step of the spacing scale must be >= 0, found -1
-
-A spacing utility of `kachel/style` takes a step of the 4px scale: `s.p(2)` is 8px (ADR 0033). A step is a whole number
-of at least 0, so the call with a negative step panics, when it is made. The panic is reported like any other (exit code
-101). Use `_px` for a length that is not on the scale.
-
-Wrong: the step is negative.
-
-    import \"kachel/style\" as s
-
-    pub fn main()
-      print(s.p(-1))
-    end
-
-Corrected: use a step of 0 or more, or a free length.
-
-    import \"kachel/style\" as s
-
-    pub fn main()
-      print(s.p(1))
-      print(s.p_px(1px))
-    end
-",
-    },
-    CodeInfo {
-        code: "E0515",
-        title: "an opacity outside 0 to 100",
-        explain: "\
-E0515: opacity must be between 0 and 100, found 150
-
-The `opacity` utility of `kachel/style` takes a percent: `s.opacity(50)` paints the element and everything in it at half
-strength (ADR 0033). A value below 0 or above 100 has no meaning, so the call panics when it is made. The panic is reported
-like any other (exit code 101). Use a value from 0 to 100.
-
-Wrong: the percent is above 100.
-
-    import \"kachel/style\" as s
-
-    pub fn main()
-      print(s.opacity(150))
-    end
-
-Corrected: use a percent from 0 to 100.
-
-    import \"kachel/style\" as s
-
-    pub fn main()
-      print(s.opacity(50))
-    end
-",
-    },
-    CodeInfo {
         code: "W0002",
         title: "a service has no backend",
         explain: "\
@@ -2491,15 +2594,15 @@ on stderr, and `tree` shows it in the surface's `warnings` (the code, the id and
 and the exit code does not change. An element that is leaving (its exit runs, `exiting`) and its subtree do not count, so an
 id can pass from one element to the next. The ids of a `for` that depend on the item are unique: `ws-{idx}` is one id per item.
 
-Wrong: two buttons with the same id.
+Wrong: two texts with the same id.
 
-    Button { text = \"ok\", id = \"ok\" }
-    Button { text = \"cancel\", id = \"ok\" }
+    Text { text = \"ok\", id = \"ok\" }
+    Text { text = \"cancel\", id = \"ok\" }
 
 Corrected: give each one its own id.
 
-    Button { text = \"ok\", id = \"ok\" }
-    Button { text = \"cancel\", id = \"cancel\" }
+    Text { text = \"ok\", id = \"ok\" }
+    Text { text = \"cancel\", id = \"cancel\" }
 ",
     },
     CodeInfo {

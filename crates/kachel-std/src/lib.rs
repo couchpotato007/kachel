@@ -17,17 +17,6 @@ pub enum Native {
     Proc(ProcOp),
     Niri(NiriOp),
     Shell(ShellOp),
-    Style(StyleOp),
-}
-
-/// The operations of `kachel/style` (M4 ticket #91, ADR 0033). The step of the spacing scale is native so that a negative
-/// step panics (E0514) identically on both backends; the utilities are Kachel functions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StyleOp {
-    /// `step_raw(n: int): int`: `n` for `n >= 0`; panics (E0514) otherwise.
-    StepRaw,
-    /// `percent_raw(n: int): int`: `n` for `0 <= n <= 100`; panics (E0515) otherwise.
-    PercentRaw,
 }
 
 impl Native {
@@ -248,12 +237,8 @@ pub struct StdPackage {
 /// The import path of the prelude. It is not importable: its names are in every package already.
 pub const PRELUDE_PATH: &str = "std/prelude";
 
-/// The import path of `kachel/style`. Like the prelude, it is loaded with every program: the `style` property of every
-/// element has its type (ADR 0033).
-pub const STYLE_PATH: &str = "kachel/style";
-
-/// The import path of `kachel/motion` (M5, ADR 0068): `spring` and `tween`, whose sites the checker restricts (E0327).
-pub const MOTION_PATH: &str = "kachel/motion";
+/// The import path of `kachel/palette` (M6-09, ADR 0076): the palette as `Color` constants.
+pub const PALETTE_PATH: &str = "kachel/palette";
 
 /// The standard packages. The prelude is loaded with every program (see `kachel-sema`).
 pub const PACKAGES: &[StdPackage] = &[
@@ -270,28 +255,11 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "std/proc", files: &[("proc.kl", include_str!("../std/proc/proc.kl"))] },
     StdPackage { path: "kachel/niri", files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))] },
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
-    StdPackage { path: STYLE_PATH, files: &[("style.kl", include_str!("../kachel/style/style.kl"))] },
-    StdPackage { path: MOTION_PATH, files: &[("motion.kl", include_str!("../kachel/motion/motion.kl"))] },
+    StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
 ];
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
-    Intrinsic {
-        package: "kachel/style",
-        name: "step_raw",
-        signature: "fn(int) -> int",
-        native: Native::Style(StyleOp::StepRaw),
-        public: false,
-        doc: "The step of the spacing scale, `n` for `n >= 0`. A negative step panics (E0514), at the call that gives it.",
-    },
-    Intrinsic {
-        package: "kachel/style",
-        name: "percent_raw",
-        signature: "fn(int) -> int",
-        native: Native::Style(StyleOp::PercentRaw),
-        public: false,
-        doc: "The percent of an opacity, `n` for `0 <= n <= 100`. A value outside that range panics (E0515), at the call that gives it.",
-    },
     Intrinsic {
         package: "kachel/niri",
         name: "outputs_raw",

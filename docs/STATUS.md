@@ -3,6 +3,11 @@
 Last update: 2026-12-22
 
 ## Where we are
+M1 to M5 are done and merged into `main`. M6 "Look and motion" (#130) is implemented on `m6-look-and-motion` (PR #148) and waits for
+the user's review and merge; its section below has the details. The next milestone is M7 "Freedom" (SPEC 13): the render thread
+(ADR 0078), custom shaders, images and fonts (ADR 0079). #85 (the JIT within 2x of C) stays open without a milestone.
+
+## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
 M3 works on the integration branch `m3-speed`, based on `main`): units and colors, `std/json` with `serde`, `std/re`, components and
 elements (Text, Row, Column, Box, Button) with an error placeholder, fine-grained signals (`state`, `derived`,
@@ -221,8 +226,53 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top
   right, which Escape, a click elsewhere or a second click on the clock closes.
 
+## M6 implemented
+M6 "Look and motion" was settled with the user in a grilling session (2026-12-22): spec issue #130, tickets #131-#147 (M6-00 to
+M6-14, the migration M6-09 split into a, b and c; milestone M6, native "blocked by" dependencies), integration branch
+`m6-look-and-motion` from `main`.
+Decisions of the user: named properties and paint stacks instead of the Tailwind utilities (ADR 0076, supersedes 0033), motion at
+the value with `~` (ADR 0077), a retained render tree in M6 and its own thread in M7 (ADR 0078), custom WGSL shaders, images and
+fonts in M7 "Freedom" (ADR 0079). `kachel/style`, `kachel/motion` and `Button` go away. "Editor and theming" is now M8, the later
+milestones moved by two (SPEC 13). The "Details" sections of ADR 0076-0078 are proposed by Claude, for review. The
+code, LANGUAGE.md and the guides use the new form since #140 and #141; the slide's budget for M6 is 7 % CPU (the user, ADR 0078).
+Progress on `m6-look-and-motion` (strictly one ticket after another; draft PR #148; work orders in `.agent-notes/`, untracked):
+- #131 (M6-00) done: on niri a slide frame is 1.62 ms, 0.93 ms of it presents; the user keeps 5 % CPU for a slide that moves
+  one surface (ADR 0078), so the sample bar's date stops gliding with the calendar in #144.
+- #132 (M6-01) done: `on_click`, `padding`, `radius`, `paint = [Fill(c)]` on `Row`/`Column`/`Box`, prelude `Paint`, E0328
+  (`style` beside a named look property, until M6-10), E0306 names the closest prop.
+- Tests are faster (9666f32): golden cases in parallel, dependencies at opt-level 2, mold; whole suite about 100 s on 8 cores.
+- #149 (inserted before #134, at the user's request) done: golden cases check named values with `expect` files (ADR 0080); `render/scene_format` is the one full scene snapshot.
+- #142 (M6-11) done in four steps: the look of a node is plain data (`Look`), the program's values are kept apart as `Facts`, `RenderTree` owns nodes, layout, motion,
+  pointer and focus of a surface, and the program hands over the shape of the tree and the data of the changed nodes only (`Handed`). The frame log shows the touched `nodes`.
+  Headless slide frame of the calendar: 0.76 ms before, 0.56 ms after (median, release).
+- #143 (M6-12) done: hover, press, focus and running motions are drawn from the render tree without the program (`Motion::advance`, the three reasons
+  for a frame in ADR 0078). Headless slide frame of the calendar: 0.75 ms before M6-11, 0.024 ms now (median, release).
+- #144 (M6-13) done: the sample bar has a badge (`place`) and a still date, a sliding panel presents one surface, the renderer keeps shaped texts
+  between frames and puts the quads of a frame into one buffer. On niri the slide takes 6.5 % CPU (12.5 % before M6-11); the user set the budget for M6
+  to 7 % (ADR 0078). Idle 0.0 %, 26 MB.
+- #145 (M6-14) done: read-only review by three Haiku agents (language, runtime, documents), checked by Claude. Fixed: the `paint` of an
+  `exiting` block was not shown on a panel or popup (goldens `lifecycle_panel`, `lifecycle_popup`); outdated places in the documents.
+  Known gaps are in a comment on #130.
+- #141 (M6-10) done in four steps: `Button`, `style`, `kachel/style`, `kachel/motion`, the folding of utilities and the transitions are removed;
+  retired codes E0328, E0514, E0515, W0008. Sample bar (release, medians, before -> after): compile JIT 66.9 -> 46.2 ms, interpreter 22.9 -> 7.3 ms;
+  reload JIT 28.5 -> 28 ms, interpreter 22.5 -> 7 ms; stripped binary 26.8 -> 26.5 MB.
+- #147 (M6-09c) done: the golden programs of `inspect` and `mcp` and the programs in the Rust tests use the new form; the motion cases
+  show the same values at the same times. Found and fixed on the way: a paint stack's `progress` in the scene was the eased value.
+- #146 (M6-09b) done: 49 golden programs of `render`, `shell` and `check` use the new form, all node bounds unchanged; 5 PNGs differ
+  (sub-pixel text, and Reduce Motion cross-fades a stack). The cases that test the old form stay until #141 (listed in the ticket).
+- #140 (M6-09a) done: `kachel/palette`; `Text` takes the box properties (padding, paint, `on_click`, ...); the sample bar, the
+  guides, LANGUAGE.md (800 of 800 lines) and SPEC use the new form. A `Text` starts at its rounded box where `Button` centred
+  its label exactly, so digits in the bar's PNGs moved by less than a pixel.
+- #139 (M6-08) done: `starting`/`exiting` blocks (E0334 nested), their motion (block `~`, else the property's, else `Ease(150ms)`), returning from a ghost, paint stacks in them; Reduce Motion cross-fades stacks.
+- #138 (M6-07) done: `~` in `hover`/`pressed` blocks, stacks glide or cross-fade (`paint_shown`, `paint_run`), `~` on a paint's argument (`PAINT_ARGS`, `animations` paths `paint[0].color`).
+- #137 (M6-06) done: the operator `~` (prelude `Motion`, E0327 elsewhere, E0335), driven by the M5 runs with delays.
+- #136 (M6-05) done: `hover`/`pressed` blocks (E0333, E0334), applied as effective props; scene `modifiers`.
+- #135 (M6-04) done: `Gradient` (any number of stops), `Border*`, `Shadow` with options defaults (E0332), prelude `Direction`.
+- #134 (M6-03) done: `color`, `size`, `weight` inherited (`fold` takes the fields named props write), `opacity`, `translate_*`, `scale`, E0331.
+- #133 (M6-02) done in four steps: spacing (E0329), sizes and flex (`PropTy::Int`), `place`/`x`/`y` (E0330), named props on `Popup` and `Panel`.
+
 ## M3 done
-M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
+M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "M3 progress".
 
 ## M3 specified
 M3 "Speed" was settled with the user in a grilling session (2026-12-19): spec issue #34, tickets #51–#74 (milestone
@@ -233,7 +283,7 @@ backends), ADR 0037 (from M4: wgpu only, headless on lavapipe; supersedes ADR 00
 amendment to ADR 0003 (the interpreter stays only as the oracle). SPEC sections 2, 7, 10.5, 11.3 and 13 were updated:
 the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later milestones moved by one.
 
-## Next
+## M3 progress
 1. ADRs 0011–0032 and 0034 were reviewed and accepted by the user (2026-12-19), with amendments to 0013 (`-` at line
    start), 0017 (`option.or_else` takes a function), 0028 (destructuring `for` items are signals) and 0034 (state kept
    by value across a reload). Their follow-up tickets are under #34. ADR 0033 stays a draft until the M4 spec.

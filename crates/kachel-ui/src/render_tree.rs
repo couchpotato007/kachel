@@ -1,0 +1,837 @@
+//! The render tree of one surface (ADR 0078): plain data between the program's tree and the renderer, with the layout, the
+//! motion and the pointer state of the surface, and the walks that answer a pointer or a key with node paths. A node path
+//! is the index path from the surface root (`0/2/1`). It holds no program value: the shell takes a handler from the facts.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use kachel_render::{DrawList, FontSystem, Measure, Painter};
+
+use crate::layout::{lay_out, resolve, Laid, LayoutPass};
+use crate::motion::{Animation, Motion, PaintRun};
+use crate::paint::PaintItem;
+use crate::paint_nodes::paint;
+use crate::style::{self, Folded, ModifierKind};
+use crate::tree::Handed;
+use crate::{Bounds, Kind, Node};
+
+/// The render tree of one surface (ADR 0078): plain data between the program's tree and the renderer. It owns the
+/// layout, the paint, the motion and the pointer state of the surface, and answers a pointer or a key with node
+/// identities. It holds no program value. A bar, a popup and a panel each have a tree of their own.
+pub(crate) struct RenderTree {
+    /// The nodes as they were drawn last. `None` before the first frame.
+    root: Option<Node>,
+    /// The nodes of a frame that the backend did not take: the program does not hand them over again.
+    unshown: Option<Node>,
+    /// The nodes that the last frame touched (`touched`).
+    touched: usize,
+    /// The draw list of the last frame.
+    list: Option<DrawList>,
+    motion: Motion,
+    pointer: Pointer,
+    focus: Option<Arc<str>>,
+    laid: Laid,
+    pass: LayoutPass,
+    /// The pointer or the focus changed what the nodes show, and no frame has drawn it yet (#143).
+    stale: bool,
+}
+
+/// What a surface is drawn for when the program does not hand its nodes over (#143): the pointer or the focus changed
+/// them (`Restyle`), or only time passed (`Motion`).
+#[derive(Clone, Copy)]
+pub(crate) enum Reason {
+    Restyle,
+    Motion,
+}
+
+/// What a popup or a panel shows while it leaves (#143): the values of its node when it left, which its last tree
+/// keeps.
+pub(crate) struct Exit {
+    pub(crate) folded: Option<Folded>,
+    pub(crate) animations: Vec<Animation>,
+    pub(crate) paint_shown: Option<Vec<(PaintItem, f32)>>,
+    pub(crate) paint_run: Option<PaintRun>,
+}
+
+impl Exit {
+    /// The values the ghost `node` shows in its parent's tree.
+    pub(crate) fn of(node: &Node) -> Exit {
+        Exit {
+            folded: node.folded.clone(),
+            animations: node.animations.clone(),
+            paint_shown: node.paint_shown.clone(),
+            paint_run: node.paint_run.clone(),
+        }
+    }
+}
+
+/// A frame that is laid out and painted, and waits for the backend (`RenderTree::show` after it was presented).
+pub(crate) struct Drawn {
+    pub(crate) node: Node,
+    pub(crate) list: DrawList,
+    /// The new layout, `None` when the last one was reused and still holds (ADR 0064).
+    pub(crate) laid: Option<Laid>,
+    pub(crate) pass: LayoutPass,
+    /// The width, height and scale the frame was laid out and painted at.
+    pub(crate) size: (f32, f32, f32),
+}
+
+impl RenderTree {
+    /// The tree of a surface with no frame yet. `reduced` is Reduce Motion (#124).
+    pub(crate) fn new(reduced: bool) -> RenderTree {
+        RenderTree {
+            root: None,
+            unshown: None,
+            touched: 0,
+            list: None,
+            motion: Motion::new(reduced),
+            pointer: Pointer::default(),
+            focus: None,
+            laid: Laid::default(),
+            pass: LayoutPass::Full,
+            stale: false,
+        }
+    }
+
+    /// The tree of a popup or panel opened again after it was closed: its motion goes on, and it has no last tree
+    /// (#125).
+    pub(crate) fn reopened(self) -> RenderTree {
+        RenderTree { motion: self.motion, touched: self.touched, ..RenderTree::new(false) }
+    }
+
+    /// The nodes that the last frame touched: the nodes added, removed or changed in it (0 for a frame that only moves).
+    pub(crate) fn touched(&self) -> usize {
+        self.touched
+    }
+
+    /// The nodes drawn last, `None` before the first frame.
+    pub(crate) fn root(&self) -> Option<&Node> {
+        self.root.as_ref()
+    }
+
+    /// The draw list of the last frame, `None` before the first frame.
+    pub(crate) fn list(&self) -> Option<&DrawList> {
+        self.list.as_ref()
+    }
+
+    /// Whether the last layout was taffy's (`Full`) or the reuse of the one before (`Reused`, ADR 0064).
+    pub(crate) fn pass(&self) -> LayoutPass {
+        self.pass
+    }
+
+    /// The transitions of the surface (ADR 0067).
+    pub(crate) fn motion(&self) -> &Motion {
+        &self.motion
+    }
+
+    /// Whether a transition of the surface still runs.
+    pub(crate) fn is_running(&self) -> bool {
+        self.motion.is_running()
+    }
+
+    /// The layout of the last frame: its size and the boxes of its nodes (ADR 0064).
+    pub(crate) fn laid(&self) -> &Laid {
+        &self.laid
+    }
+
+    /// The pointer over the surface (SPEC 11.4).
+    pub(crate) fn pointer(&self) -> &Pointer {
+        &self.pointer
+    }
+
+    /// Sets the pointer over the surface.
+    pub(crate) fn set_pointer(&mut self, pointer: Pointer) {
+        self.pointer = pointer;
+    }
+
+    /// The identity of the focused node (#115), `None` for the surface root.
+    pub(crate) fn focus(&self) -> Option<&Arc<str>> {
+        self.focus.as_ref()
+    }
+
+    /// Sets the focused node (#115).
+    pub(crate) fn set_focus(&mut self, focus: Option<Arc<str>>) {
+        self.focus = focus;
+    }
+
+    /// Marks the surface stale: the pointer or the focus changed what its nodes show (#143). Its next frame restyles
+    /// the nodes it has, without the program.
+    pub(crate) fn mark_stale(&mut self) {
+        self.stale = true;
+    }
+
+    /// Sets the hovered, pressed and focused flags of the drawn nodes from the pointer and the focus, for a change that
+    /// paints nothing: the ancestors of a hovered node show it in the tree (#143). Nothing is laid out or painted.
+    pub(crate) fn remark(&mut self) {
+        if let Some(root) = self.root.as_mut() {
+            mark(root, "0", &self.pointer, self.focus.as_deref());
+        }
+    }
+
+    /// Whether the surface is stale (`mark_stale`) and no frame has drawn it yet.
+    pub(crate) fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    /// Whether the surface has nodes to draw from: the nodes drawn last, or a frame that was not shown.
+    pub(crate) fn has_nodes(&self) -> bool {
+        self.root.is_some() || self.unshown.is_some()
+    }
+
+    /// Marks the pointer and the focus on a snapshot `node`, the paths of the pointer being those of the tree drawn
+    /// last (#125).
+    fn mark_snapshot(&self, node: &mut Node) {
+        let pointer = match &self.root {
+            Some(last) => follow(&self.pointer, last, node),
+            None => self.pointer.clone(),
+        };
+        mark(node, "0", &pointer, self.focus.as_deref());
+    }
+
+    /// The new tree of a frame: the shape of `handed`, with the data it hands over and the data of the old node of each
+    /// other node. The old tree is the frame that was not shown, else the one drawn last. Sets `touched`.
+    fn update(&mut self, handed: Handed) -> Node {
+        let old = self.unshown.as_ref().or(self.root.as_ref());
+        let mut finder = Finder { root: old, by_ident: None };
+        let matched = old.filter(|old| *old.ident == *handed.ident);
+        let node = finder.build(handed, matched);
+        self.touched = count_touched(old, &node);
+        node
+    }
+
+    /// Marks, folds, steps the motion of, lays out and paints the new tree of `handed` for a bar at `size` (width, height,
+    /// scale) logical pixels, at the time `now`. None when the backend's surface is empty after scaling (E0029). The
+    /// frame is not shown until `show` is called with it, after the backend took it.
+    pub(crate) fn frame(
+        &mut self,
+        handed: Handed,
+        size: (f32, f32, f32),
+        now: i64,
+        fonts: &mut FontSystem,
+        measure: &mut Measure,
+        background: [u8; 4],
+    ) -> Option<Drawn> {
+        let mut node = self.update(handed);
+        self.mark_snapshot(&mut node);
+        // The motion steps from the frame it saw last: the one not shown, else the one drawn last.
+        let last = self.unshown.as_ref().or(self.root.as_ref());
+        resolve(&mut node, style::Inherit::default());
+        self.motion.step(&mut node, last, now);
+        self.unshown = None;
+        self.stale = false;
+        self.paint_frame(node, size, fonts, measure, background).ok()
+    }
+
+    /// The second half of every frame (`frame`, `own_frame`, `finish_child`): the node is laid out at `size` (its last
+    /// layout is reused when it holds) and painted on a surface of `background`. Gives the node back when the surface
+    /// is empty after scaling (E0029), so that the caller can keep it.
+    fn paint_frame(
+        &self,
+        mut node: Node,
+        size: (f32, f32, f32),
+        fonts: &mut FontSystem,
+        measure: &mut Measure,
+        background: [u8; 4],
+    ) -> Result<Drawn, Node> {
+        let (width, height, scale) = size;
+        let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid);
+        let Some(mut painter) = Painter::new(fonts, width as u32, height as u32, scale, background) else {
+            return Err(node);
+        };
+        paint(&node, &mut painter);
+        let list = painter.finish();
+        Ok(Drawn { node, list, laid, pass, size })
+    }
+
+    /// The nodes of a frame that the program does not hand over (#143): a restyle takes the nodes of the last tree
+    /// bare, marks them, and folds and steps them as `frame` does; a motion advances the nodes of the last tree in
+    /// place. Sets `touched` to 0. None when the surface has no nodes (`has_nodes`).
+    fn own_nodes(&mut self, reason: Reason, now: i64) -> Option<Node> {
+        self.stale = false;
+        self.touched = 0;
+        match reason {
+            Reason::Restyle => {
+                let mut node = bare(self.unshown.as_ref().or(self.root.as_ref())?);
+                self.mark_snapshot(&mut node);
+                resolve(&mut node, style::Inherit::default());
+                let last = self.unshown.as_ref().or(self.root.as_ref());
+                self.motion.step(&mut node, last, now);
+                self.unshown = None;
+                Some(node)
+            }
+            Reason::Motion => self.advance_nodes(now),
+        }
+    }
+
+    /// Draws the surface for `reason` without the program (#143): its own nodes are laid out and painted at `size`.
+    /// None when the surface has no nodes, or when it is empty after scaling (E0029).
+    pub(crate) fn own_frame(
+        &mut self,
+        reason: Reason,
+        size: (f32, f32, f32),
+        now: i64,
+        fonts: &mut FontSystem,
+        measure: &mut Measure,
+        background: [u8; 4],
+    ) -> Option<Drawn> {
+        let node = self.own_nodes(reason, now)?;
+        self.paint_frame(node, size, fonts, measure, background).map_err(|node| self.not_shown(node)).ok()
+    }
+
+    /// Lays out the nodes of a surface that is not drawn, which has a run in a popup or a panel of it (#143): the run
+    /// of the popup or panel is the one the parent has to know for the ghost that starts from it. Nothing is painted.
+    pub(crate) fn advance_unseen(
+        &mut self,
+        size: (f32, f32, f32),
+        now: i64,
+        fonts: &mut FontSystem,
+        measure: &mut Measure,
+    ) {
+        let Some(mut node) = self.advance_nodes(now) else {
+            return;
+        };
+        let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid);
+        self.root = Some(node);
+        self.pass = pass;
+        if let Some(laid) = laid {
+            self.laid = laid;
+        }
+    }
+
+    /// Records that the surface was not drawn and its nodes did not change (#143): its last layout still holds.
+    pub(crate) fn rest(&mut self) {
+        self.pass = LayoutPass::Reused;
+    }
+
+    /// The first half of a popup or a panel's frame (#125, #143): its nodes are stepped by its motion, and laid out and
+    /// painted by `finish_child`. `node` is the tree the program handed over for the child, if it did. Without one, the
+    /// child's own nodes are drawn again (`own_nodes`): a restyle when it is stale, else a motion. `exit` is set when
+    /// the child or a node above it leaves: its last tree then leaves with the values of `exit`. None when there are no
+    /// nodes to draw from; the program hands them over again.
+    pub(crate) fn begin_child(&mut self, node: Option<Node>, exit: Option<Exit>, now: i64) -> Option<Node> {
+        if let Some(exit) = exit {
+            if let Some(mut shown) = self.root.take() {
+                shown.folded = exit.folded;
+                shown.animations = exit.animations;
+                shown.paint_shown = exit.paint_shown;
+                shown.paint_run = exit.paint_run;
+                shown.exiting = true;
+                self.touched = 0;
+                self.stale = false;
+                return Some(shown);
+            }
+        }
+        match node {
+            Some(mut node) => {
+                self.touched = count_touched(self.root.as_ref(), &node);
+                self.mark_snapshot(&mut node);
+                resolve(&mut node, style::Inherit::default());
+                let last = self.unshown.as_ref().or(self.root.as_ref());
+                self.motion.step(&mut node, last, now);
+                self.unshown = None;
+                self.stale = false;
+                Some(node)
+            }
+            None => {
+                let reason = if self.stale { Reason::Restyle } else { Reason::Motion };
+                self.own_nodes(reason, now)
+            }
+        }
+    }
+
+    /// The second half of a popup or a panel's frame, at its `size` (width, height, scale) (#125): laid out with the
+    /// values its motion shows, and painted on a transparent surface. None when the surface is empty after scaling
+    /// (E0029); the node is kept then.
+    pub(crate) fn finish_child(
+        &mut self,
+        node: Node,
+        size: (f32, f32, f32),
+        fonts: &mut FontSystem,
+        measure: &mut Measure,
+    ) -> Option<Drawn> {
+        match self.paint_frame(node, size, fonts, measure, [0, 0, 0, 0]) {
+            Ok(drawn) => Some(drawn),
+            Err(node) => {
+                self.not_shown(node);
+                None
+            }
+        }
+    }
+
+    /// Whether `drawn` shows what the surface shows: its list and size are those of the last frame and no motion runs. A
+    /// panel that leaves is always presented: its run is its parent's, and a paced backend answers only a present
+    /// (#128).
+    pub(crate) fn unchanged(&self, drawn: &Drawn) -> bool {
+        !drawn.node.exiting
+            && !self.motion.is_running()
+            && self.laid.is_at(drawn.size)
+            && self.list.as_ref() == Some(&drawn.list)
+    }
+
+    /// Takes the nodes out to move their runs in place with `Motion::advance` (ADR 0078): the frame that was not shown,
+    /// else the one drawn last. The drawn tree is dropped with the frame that was not shown, which it is the older root
+    /// of. The paths of the pointer are those of the drawn tree: they are placed again when a ghost goes, or when the nodes
+    /// are those of the frame that was not shown. The caller gives the nodes back with `show` or `not_shown`.
+    pub(crate) fn advance_nodes(&mut self, now: i64) -> Option<Node> {
+        let unshown = self.unshown.take();
+        let other_tree = unshown.is_some();
+        let names = match &self.root {
+            Some(old) if other_tree || self.motion.has_ghosts() => Some(named(&self.pointer, old)),
+            _ => None,
+        };
+        let drawn = self.root.take();
+        let mut node = unshown.or(drawn)?;
+        let ghost_left = self.motion.advance(&mut node, now);
+        if let (true, Some(names)) = (other_tree || ghost_left, names) {
+            self.pointer = placed(&names, &node);
+        }
+        Some(node)
+    }
+
+    /// Records a frame that the backend did not take: the program does not hand its nodes over again, so the next frame
+    /// is made from them (`update`). The surface stays stale, so that it is drawn again (#143). When `advance_nodes`
+    /// has taken the drawn tree out, they take its place; a surface that has shown no frame yet still has no drawn
+    /// tree.
+    pub(crate) fn not_shown(&mut self, node: Node) {
+        self.stale = true;
+        if self.root.is_none() && self.list.is_some() {
+            self.root = Some(node);
+        } else {
+            self.unshown = Some(node);
+        }
+    }
+
+    /// Records a frame that was shown, and moves the paths of the pointer to its tree (#125).
+    pub(crate) fn show(&mut self, drawn: Drawn) {
+        if let Some(last) = &self.root {
+            self.pointer = follow(&self.pointer, last, &drawn.node);
+        }
+        self.root = Some(drawn.node);
+        self.unshown = None;
+        self.list = Some(drawn.list);
+        if let Some(laid) = drawn.laid {
+            self.laid = laid;
+        }
+        self.pass = drawn.pass;
+    }
+}
+
+/// The nodes of `node` as the program hands them over, without the ghosts (the leaving nodes) and without the values of
+/// a frame: the identities and the data of the nodes. A restyle is drawn from them (`own_nodes`).
+fn bare(node: &Node) -> Node {
+    let children = node.children.iter().filter(|child| !child.exiting).map(bare).collect();
+    Node::new(node.ident.clone(), Arc::clone(&node.data), children)
+}
+
+/// Whether a change from `before` to `after` restyles the nodes: a node whose hovered or pressed state changes and
+/// whose style has a modifier (a node without one looks the same). A change that restyles nothing schedules no frame.
+pub(crate) fn restyles(node: &Node, path: &str, before: &Pointer, after: &Pointer) -> bool {
+    let hover_changed = has(&before.hovered, path) != has(&after.hovered, path);
+    let press_changed = (before.pressed.as_deref() == Some(path)) != (after.pressed.as_deref() == Some(path));
+    if (hover_changed || press_changed) && style::node_has_modifier(node, None) {
+        return true;
+    }
+    node.children.iter().enumerate().any(|(i, child)| restyles(child, &format!("{path}/{i}"), before, after))
+}
+
+/// The old nodes that a frame matches its new nodes against (ADR 0078): the child at the same index of the matched old
+/// parent first, else the old node with the same identity, found in a map of the old tree that is built on the first miss.
+struct Finder<'o> {
+    /// The old tree: the frame that was not shown, else the one drawn last.
+    root: Option<&'o Node>,
+    by_ident: Option<HashMap<Arc<str>, &'o Node>>,
+}
+
+impl<'o> Finder<'o> {
+    /// The new node of `handed`, whose old node is `old` (`None` for a node that is new), with its children.
+    fn build(&mut self, handed: Handed, old: Option<&'o Node>) -> Node {
+        let data = match (handed.data, old) {
+            (Some(data), _) => data,
+            (None, Some(old)) => Arc::clone(&old.data),
+            (None, None) => unreachable!("a node that was not handed over"),
+        };
+        let mut children = Vec::with_capacity(handed.children.len());
+        for (index, child) in handed.children.into_iter().enumerate() {
+            let matched = self.child(old, index, &child.ident);
+            children.push(self.build(child, matched));
+        }
+        Node::new(handed.ident, data, children)
+    }
+
+    /// The old node of the child with the identity `ident` at `index` of the old node `parent`, if there is one.
+    fn child(&mut self, parent: Option<&'o Node>, index: usize, ident: &str) -> Option<&'o Node> {
+        if let Some(child) = parent.and_then(|parent| parent.children.get(index)) {
+            if &*child.ident == ident && !child.exiting {
+                return Some(child);
+            }
+        }
+        let root = self.root?;
+        let by_ident = self.by_ident.get_or_insert_with(|| {
+            let mut map = HashMap::new();
+            index_nodes(root, &mut map);
+            map
+        });
+        by_ident.get(ident).copied()
+    }
+}
+
+/// The nodes of `node` by identity, leaving out a leaving node with what is below it (a ghost is not a node of the program).
+fn index_nodes<'o>(node: &'o Node, out: &mut HashMap<Arc<str>, &'o Node>) {
+    if node.exiting {
+        return;
+    }
+    out.insert(node.ident.clone(), node);
+    for child in &node.children {
+        index_nodes(child, out);
+    }
+}
+
+/// The nodes a frame touched (`touched`), against the old tree `old`: a new node with no old node, a node whose data
+/// differs from its old one, and an old node that the new tree lacks. A popup or a panel below the root and a leaving node
+/// with what is below it are not counted on either side. With no old tree every new node counts.
+fn count_touched(old: Option<&Node>, new: &Node) -> usize {
+    let mut old_nodes = HashMap::new();
+    if let Some(old) = old {
+        collect_counted(old, true, &mut old_nodes);
+    }
+    let mut count = 0;
+    count_new(new, true, &mut old_nodes, &mut count);
+    count + old_nodes.len()
+}
+
+/// The counted nodes of `node` (see `count_touched`), by identity.
+fn collect_counted<'o>(node: &'o Node, root: bool, out: &mut HashMap<Arc<str>, &'o Node>) {
+    if node.exiting || (!root && node.data.kind.is_own_surface()) {
+        return;
+    }
+    out.insert(node.ident.clone(), node);
+    for child in &node.children {
+        collect_counted(child, false, out);
+    }
+}
+
+/// Counts the nodes of `new` that are touched against `old`, and takes the old nodes they match out of `old`.
+fn count_new(new: &Node, root: bool, old: &mut HashMap<Arc<str>, &Node>, count: &mut usize) {
+    if new.exiting || (!root && new.data.kind.is_own_surface()) {
+        return;
+    }
+    match old.remove(&new.ident) {
+        None => *count += 1,
+        Some(prev) => {
+            if !Arc::ptr_eq(&prev.data, &new.data) && *prev.data != *new.data {
+                *count += 1;
+            }
+        }
+    }
+    for child in &new.children {
+        count_new(child, false, old, count);
+    }
+}
+
+/// The node at an index path from the surface root: `0` is the root, `0/2/1` the first child of the third child of the
+/// root's child 0 (the indices of the scene JSON, ADR 0031). None when the path is not a node of the tree.
+pub(crate) fn node_at<'n>(root: &'n Node, path: &str) -> Option<&'n Node> {
+    let mut parts = path.split('/');
+    if parts.next() != Some("0") {
+        return None;
+    }
+    parts.try_fold(root, |node, part| node.children.get(part.parse::<usize>().ok()?))
+}
+
+/// The pointer of a surface (SPEC 11.4, ADR 0033 point 5): its last position, the paths of the hovered nodes (the
+/// topmost node under the pointer and its ancestors, from the root) and the path of the pressed node. The surface
+/// session keeps it; program code cannot read it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Pointer {
+    pub(crate) at: Option<(f32, f32)>,
+    pub(crate) hovered: Vec<String>,
+    pub(crate) pressed: Option<String>,
+}
+
+/// The topmost node at (x, y) that has an `on_click` handler, as its index path. Paint order is the tree's pre-order,
+/// so the last match is the topmost one (ADR 0031). The handler is the program's: the caller takes it from the facts of
+/// the node (#142).
+pub(crate) fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<String>) {
+    if node.exiting || is_popup_below_root(node, path) {
+        return;
+    }
+    if node.data.handlers.click && contains(node.painted, x, y) {
+        *found = Some(path.to_string());
+    }
+    for (i, child) in node.children.iter().enumerate() {
+        hit(child, &format!("{path}/{i}"), x, y, found);
+    }
+}
+
+pub(crate) fn contains(b: Bounds, x: f32, y: f32) -> bool {
+    x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h
+}
+
+/// Whether `node` at `path` is a popup or a panel inside its surface (#118, #120). It is out of its parent's flow and
+/// gets no input there; the root of its own surface (path `0`) is an input node of that surface.
+pub(crate) fn is_popup_below_root(node: &Node, path: &str) -> bool {
+    path != "0" && node.data.kind.is_own_surface()
+}
+
+/// The topmost node at (x, y), of any kind, as its index path: the last one in paint order (pre-order), as `hit` walks.
+pub(crate) fn topmost(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<String>) {
+    if node.exiting || is_popup_below_root(node, path) {
+        return;
+    }
+    if contains(node.painted, x, y) {
+        *found = Some(path.to_string());
+    }
+    for (i, child) in node.children.iter().enumerate() {
+        topmost(child, &format!("{path}/{i}"), x, y, found);
+    }
+}
+
+/// A node path and its ancestors, from the root: `0/1/2` gives `0`, `0/1` and `0/1/2`.
+pub(crate) fn chain(path: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for (i, part) in path.split('/').enumerate() {
+        if i > 0 {
+            current.push('/');
+        }
+        current.push_str(part);
+        out.push(current.clone());
+    }
+    out
+}
+
+/// The hovered paths at (x, y): the topmost node there and its ancestors, from the root (none outside the surface).
+pub(crate) fn pointed_at(root: &Node, x: f32, y: f32) -> Vec<String> {
+    let mut found = None;
+    topmost(root, "0", x, y, &mut found);
+    found.map_or_else(Vec::new, |path| chain(&path))
+}
+
+/// The node a press at (x, y) presses: the topmost node there that has a pressed modifier or a handler, searched from
+/// it up through its ancestors (the first one found).
+pub(crate) fn pressed_at(root: &Node, x: f32, y: f32) -> Option<String> {
+    let mut found = None;
+    topmost(root, "0", x, y, &mut found);
+    chain(&found?).into_iter().rev().find(|path| {
+        node_at(root, path)
+            .is_some_and(|node| style::node_has_modifier(node, Some(ModifierKind::Pressed)) || node.data.handlers.click)
+    })
+}
+
+pub(crate) fn has(paths: &[String], path: &str) -> bool {
+    paths.iter().any(|p| p == path)
+}
+
+/// The pointer with its paths, which are paths of `old`, as paths of `new` (#125): a sibling that comes or leaves moves
+/// the index of a node, and its identity stays. A node that is not in `new` is left out.
+pub(crate) fn follow(pointer: &Pointer, old: &Node, new: &Node) -> Pointer {
+    placed(&named(pointer, old), new)
+}
+
+/// A pointer whose paths are replaced by the identities of the nodes behind them (`named`).
+struct NamedPointer {
+    at: Option<(f32, f32)>,
+    hovered: Vec<Arc<str>>,
+    pressed: Option<Arc<str>>,
+}
+
+/// The identities of the nodes that the paths of `pointer` point at in `old`. A path that is not in `old` is left out.
+fn named(pointer: &Pointer, old: &Node) -> NamedPointer {
+    let identity = |path: &String| node_at(old, path).map(|node| Arc::clone(&node.ident));
+    NamedPointer {
+        at: pointer.at,
+        hovered: pointer.hovered.iter().filter_map(identity).collect(),
+        pressed: pointer.pressed.as_ref().and_then(identity),
+    }
+}
+
+/// The pointer of the identities in `names`, with the paths they have in `new` (`follow`). An identity that is not in
+/// `new` is left out.
+fn placed(names: &NamedPointer, new: &Node) -> Pointer {
+    let path = |ident: &Arc<str>| path_of(new, ident, "0");
+    Pointer {
+        at: names.at,
+        hovered: names.hovered.iter().filter_map(path).collect(),
+        pressed: names.pressed.as_ref().and_then(path),
+    }
+}
+
+/// The index path of the node with the identity `ident` in `node`, which is at `path`, and below.
+pub(crate) fn path_of(node: &Node, ident: &str, path: &str) -> Option<String> {
+    if &*node.ident == ident {
+        return Some(path.to_string());
+    }
+    node.children.iter().enumerate().find_map(|(i, child)| path_of(child, ident, &format!("{path}/{i}")))
+}
+
+/// Sets the hovered, pressed and focused flags of a snapshot from the pointer and the focus of its surface, before
+/// layout reads them.
+pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer, focus: Option<&str>) {
+    node.hovered = has(&pointer.hovered, path);
+    node.pressed = pointer.pressed.as_deref() == Some(path);
+    node.focused = focus == Some(&*node.ident);
+    for (i, child) in node.children.iter_mut().enumerate() {
+        mark(child, &format!("{path}/{i}"), pointer, focus);
+    }
+}
+
+/// The focus a click at `path` sets (#115): the identity of the nearest ancestor-or-self of that node with `on_key`, or
+/// None (the surface root).
+pub(crate) fn focus_from(root: &Node, path: &str) -> Option<Arc<str>> {
+    chain(path).into_iter().rev().find_map(|p| {
+        node_at(root, &p).filter(|node| !node.exiting && node.data.handlers.key).map(|node| node.ident.clone())
+    })
+}
+
+/// The focus a click at (x, y) sets (#115): from the topmost node there. None outside the surface.
+pub(crate) fn focus_at(root: &Node, x: f32, y: f32) -> Option<Arc<str>> {
+    let mut found = None;
+    topmost(root, "0", x, y, &mut found);
+    found.and_then(|path| focus_from(root, &path))
+}
+
+/// The path of the surface's root element (#115): the root node, or below it the first node that is not a component. A
+/// component is a wrapper, with no element of its own, so a key with no focus starts at the element the bar draws
+/// first.
+pub(crate) fn root_element(root: &Node) -> String {
+    let mut path = "0".to_string();
+    let mut node = root;
+    while let (Kind::Component { .. }, Some(first)) = (&node.data.kind, node.children.first()) {
+        node = first;
+        path.push_str("/0");
+    }
+    path
+}
+
+/// The index path of the node with the identity `ident`, if it is in the tree and not leaving (#115).
+pub(crate) fn path_of_ident(node: &Node, path: &str, ident: &str) -> Option<String> {
+    if node.exiting || is_popup_below_root(node, path) {
+        return None;
+    }
+    if &*node.ident == ident {
+        return Some(path.to_string());
+    }
+    node.children.iter().enumerate().find_map(|(i, child)| path_of_ident(child, &format!("{path}/{i}"), ident))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::look::Look;
+    use crate::{Handlers, NodeData};
+
+    fn data(kind: Kind) -> Arc<NodeData> {
+        Arc::new(NodeData { kind, look: Look::default(), id: None, handlers: Handlers::default() })
+    }
+
+    fn text(label: &str) -> Arc<NodeData> {
+        data(Kind::Text { text: label.to_string() })
+    }
+
+    fn row() -> Arc<NodeData> {
+        data(Kind::Row)
+    }
+
+    fn hand(ident: &str, data: Option<Arc<NodeData>>, children: Vec<Handed>) -> Handed {
+        Handed { ident: Arc::from(ident), data, children }
+    }
+
+    /// The text of a text node.
+    fn label(node: &Node) -> String {
+        match &node.data.kind {
+            Kind::Text { text } => text.clone(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    /// Updates the tree with `handed` and keeps the result as the tree drawn last, as a shown frame does.
+    fn shown(tree: &mut RenderTree, handed: Handed) -> Node {
+        let node = tree.update(handed);
+        tree.root = Some(node.clone());
+        node
+    }
+
+    /// A row `0` with the texts `a` and `b` below it, at `0/0` and `0/1`.
+    fn first_frame() -> Handed {
+        hand("0", Some(row()), vec![hand("0/0", Some(text("a")), vec![]), hand("0/1", Some(text("b")), vec![])])
+    }
+
+    #[test]
+    fn an_update_takes_the_handed_data_and_keeps_the_rest() {
+        let mut tree = RenderTree::new(false);
+        shown(&mut tree, first_frame());
+        assert_eq!(tree.touched(), 3, "the first frame adds the row and its two texts");
+        let node = tree.update(hand("0", None, vec![hand("0/0", None, vec![]), hand("0/1", Some(text("c")), vec![])]));
+        assert_eq!(label(&node.children[0]), "a", "a node without data keeps its data");
+        assert_eq!(label(&node.children[1]), "c", "a node with data takes it");
+        assert_eq!(tree.touched(), 1, "only the text that was handed over changed");
+    }
+
+    #[test]
+    fn a_node_that_moves_keeps_its_data() {
+        let mut tree = RenderTree::new(false);
+        shown(
+            &mut tree,
+            hand(
+                "0",
+                Some(row()),
+                vec![hand("0[a]0", Some(text("a")), vec![]), hand("0[b]0", Some(text("b")), vec![])],
+            ),
+        );
+        let node = tree.update(hand("0", None, vec![hand("0[b]0", None, vec![]), hand("0[a]0", None, vec![])]));
+        assert_eq!(label(&node.children[0]), "b", "the text moved with its identity");
+        assert_eq!(label(&node.children[1]), "a", "the text moved with its identity");
+        assert_eq!(tree.touched(), 0, "a node that only moves is not touched");
+    }
+
+    #[test]
+    fn a_node_that_is_gone_is_touched() {
+        let mut tree = RenderTree::new(false);
+        shown(
+            &mut tree,
+            hand(
+                "0",
+                Some(row()),
+                vec![hand("0[a]0", Some(text("a")), vec![]), hand("0[b]0", Some(text("b")), vec![])],
+            ),
+        );
+        let node = tree.update(hand("0", None, vec![hand("0[a]0", None, vec![])]));
+        assert_eq!(node.children.len(), 1, "the tree has the nodes that were handed over");
+        assert_eq!(tree.touched(), 1, "the text that is gone is touched");
+    }
+
+    #[test]
+    fn a_first_frame_that_was_not_shown_is_no_drawn_tree() {
+        let mut tree = RenderTree::new(false);
+        let node = tree.update(first_frame());
+        tree.not_shown(node);
+        assert!(tree.root().is_none(), "nothing was drawn yet");
+        let node = tree.advance_nodes(0).expect("the nodes of the frame that was not shown");
+        tree.not_shown(node);
+        assert!(tree.root().is_none(), "still nothing was drawn");
+    }
+
+    #[test]
+    fn the_pointer_follows_into_a_frame_that_was_not_shown() {
+        let mut tree = RenderTree::new(false);
+        let two = || vec![hand("0[a]0", Some(text("a")), vec![]), hand("0[b]0", Some(text("b")), vec![])];
+        shown(&mut tree, hand("0", Some(row()), two()));
+        let hovered = vec!["0".to_string(), "0/1".to_string()];
+        tree.set_pointer(Pointer { at: Some((1.0, 1.0)), hovered, pressed: None });
+        let node = tree.update(hand("0", None, vec![hand("0[b]0", None, vec![])]));
+        tree.not_shown(node);
+        tree.advance_nodes(0).expect("the nodes");
+        assert_eq!(tree.pointer().hovered, ["0", "0/0"], "b is the first child now");
+    }
+
+    #[test]
+    fn a_frame_that_was_not_shown_keeps_its_data() {
+        let mut tree = RenderTree::new(false);
+        shown(&mut tree, first_frame());
+        let node = tree.update(hand("0", None, vec![hand("0/0", None, vec![]), hand("0/1", Some(text("c")), vec![])]));
+        assert_eq!(label(&node.children[1]), "c");
+        tree.not_shown(node);
+        let node = tree.update(hand("0", None, vec![hand("0/0", None, vec![]), hand("0/1", None, vec![])]));
+        assert_eq!(label(&node.children[1]), "c", "the frame that was not shown keeps its data");
+    }
+}

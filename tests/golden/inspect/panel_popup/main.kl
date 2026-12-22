@@ -1,13 +1,13 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- A popup inside a panel is a surface of the panel: its parent is `panel-1`, not the bar (#120, ADR 0072).
 component Bar({output})
-  Row { style = [s.p(1)],
+  Row { padding = 4px,
     Panel { position = TopRight, margin = 4px,
       Box {
-        Button { text = "menu" },
-        Popup { placement = Below, Text { text = "menu", style = [s.bg(s.slate_700), s.p(2)] } },
+        Text { text = "menu" },
+        Popup { placement = Below, Text { text = "menu", padding = 8px, paint = [Fill(p.slate_700)] } },
       },
     },
   }

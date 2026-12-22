@@ -5,7 +5,7 @@ import "kachel/shell"
 component Bar({output})
   state shown = false
   Row {
-    Button { text = "go", id = "go", on_click = fn() shown = true end },
+    Text { text = "go", id = "go", on_click = fn() shown = true end },
     if shown then
       Text { text = "shown" },
     end,

@@ -1,19 +1,23 @@
 import "kachel/shell"
-import "kachel/style" as s
-import "kachel/motion"
+import "kachel/palette" as p
 
--- A box with a linear gradient whose three stops run on motion (ADR 0070, #127): `from` and `via` tween, `to` springs.
--- A button switches the targets of all three stops.
+-- A box with a linear gradient whose three stops glide with the motion of the stack (ADR 0070, ADR 0077, #127). A click on the
+-- text switches the targets of all three stops.
 component Bar({output})
   state lit = false
-  Row { style = [s.p(1)],
-    Box { width = 120px, height = 40px, style = [
-      s.bg_linear_to_r,
-      s.from(motion.tween((if lit then s.sky_500 else s.slate_700 end), {duration = 200ms, easing = s.ease_out})),
-      s.via(motion.tween((if lit then s.violet_500 else s.rose_500 end), {duration = 200ms, easing = s.ease_out})),
-      s.to(motion.spring((if lit then s.emerald_500 else s.amber_500 end), motion.bouncy)),
-    ] },
-    Button { text = "switch", on_click = fn() lit = not lit end },
+  Row {
+    padding = 4px,
+    Box {
+      width = 120px, height = 40px,
+      paint = [
+        Gradient(ToRight, [
+          if lit then p.sky_500 else p.slate_700 end,
+          if lit then p.violet_500 else p.rose_500 end,
+          if lit then p.emerald_500 else p.amber_500 end,
+        ]),
+      ] ~ EaseOut(200ms),
+    },
+    Text { text = "switch", on_click = fn() lit = not lit end },
   }
 end
 

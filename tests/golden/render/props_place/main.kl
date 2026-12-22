@@ -1,0 +1,16 @@
+-- `place` puts a child of a Box at one of nine places, `x` and `y` move it (M6, ADR 0076).
+component Badge({color})
+  Box { id = "badge", width = 10px, height = 10px, place = TopRight, x = -2px, y = 2px, paint = [Fill(color)] }
+end
+
+component Place()
+  Box {
+    width = 200px, height = 100px, padding = 10px, paint = [Fill(#1e293bff)],
+    Text { id = "flow", text = "in the flow" },
+    Box { id = "tl", width = 12px, height = 12px, place = TopLeft, paint = [Fill(#3b82f6ff)] },
+    Box { id = "mid", width = 12px, height = 12px, place = Middle, paint = [Fill(#22c55eff)] },
+    Box { id = "br", width = 12px, height = 12px, place = BottomRight, paint = [Fill(#ef4444ff)] },
+    Box { id = "xy", width = 12px, height = 12px, x = 40px, y = 30px, paint = [Fill(#eab308ff)] },
+    Badge { color = #f97316ff },
+  }
+end

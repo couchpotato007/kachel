@@ -1,0 +1,3 @@
+component Bad()
+  Box { padding_left = -4px, gap = -1px, Text { text = "x" } }
+end

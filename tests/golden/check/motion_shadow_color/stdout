@@ -1,3 +1,0 @@
-main.kl:6:46: error[E0327]: `spring` and `tween` cannot animate a shadow
-  label at 6:46: the shadow color is not animated by a call
-  note: write `s.transition_shadow` and a duration in the list: a change of the shadow then fades

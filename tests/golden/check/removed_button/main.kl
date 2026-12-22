@@ -1,0 +1,3 @@
+component C()
+  Button { text = "x", on_click = fn() end }
+end

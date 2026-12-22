@@ -1,0 +1,16 @@
+# The first value never animates.
+step:1 #curve bounds.w = 100
+step:1 #spring bounds.w = 100
+# 100 ms after the click: the curve is halfway, the delayed one has not started.
+step:4 #curve bounds.w = 150
+step:4 #late bounds.w = 100
+# 200 ms: the curve has arrived, the delayed one is halfway.
+step:6 #curve bounds.w = 200
+step:6 #late bounds.w = 150
+# Settled: everything has arrived.
+step:8 #curve bounds.w = 200
+step:8 #late bounds.w = 200
+step:8 #spring bounds.w = 200
+# The spring runs at 100 ms, from 100 px to its target.
+step:4 #spring animations[0].kind = "spring"
+step:4 #spring animations[0].to = "200px"

@@ -24,7 +24,9 @@
           "w": 200.0,
           "h": 40.0
         },
-        "props": {},
+        "props": {
+          "gap": 6.0
+        },
         "children": [
           {
             "type": "Badge",
@@ -49,7 +51,15 @@
                   "w": 25.0,
                   "h": 26.0
                 },
-                "props": {},
+                "props": {
+                  "padding": 4.0,
+                  "paint": [
+                    {
+                      "Fill": "#3b4252ff"
+                    }
+                  ],
+                  "radius": 4.0
+                },
                 "children": [
                   {
                     "type": "Text",
@@ -61,11 +71,12 @@
                       "h": 18.0
                     },
                     "props": {
+                      "color": "#ebcb8bff",
                       "text": "ok"
                     },
                     "children": [],
                     "bindings": {
-                      "style": [
+                      "color": [
                         "prop Shelf/Badge[0].color"
                       ],
                       "text": [
@@ -74,12 +85,6 @@
                     },
                     "hovered": false,
                     "pressed": false,
-                    "style": [
-                      {
-                        "utility": "fg(#ebcb8bff)",
-                        "overridden": false
-                      }
-                    ],
                     "computed": {
                       "padding": [
                         0.0,
@@ -93,14 +98,6 @@
                         0.0,
                         0.0
                       ],
-                      "background": "#00000000",
-                      "border": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0
-                      ],
-                      "border_color": "#ebcb8bff",
                       "radius": 0.0,
                       "text_size": 14.0,
                       "font_weight": 400,
@@ -115,20 +112,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [
-                  {
-                    "utility": "p(1)",
-                    "overridden": false
-                  },
-                  {
-                    "utility": "bg(#3b4252ff)",
-                    "overridden": false
-                  },
-                  {
-                    "utility": "rounded_sm",
-                    "overridden": false
-                  }
-                ],
                 "computed": {
                   "padding": [
                     4.0,
@@ -143,14 +126,6 @@
                     0.0
                   ],
                   "gap": 0.0,
-                  "background": "#3b4252ff",
-                  "border": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "border_color": "#ffffffff",
                   "radius": 4.0,
                   "text_size": 14.0,
                   "font_weight": 400,
@@ -194,7 +169,15 @@
                   "w": 37.0,
                   "h": 26.0
                 },
-                "props": {},
+                "props": {
+                  "padding": 4.0,
+                  "paint": [
+                    {
+                      "Fill": "#3b4252ff"
+                    }
+                  ],
+                  "radius": 4.0
+                },
                 "children": [
                   {
                     "type": "Text",
@@ -206,11 +189,12 @@
                       "h": 18.0
                     },
                     "props": {
+                      "color": "#a3be8cff",
                       "text": "new"
                     },
                     "children": [],
                     "bindings": {
-                      "style": [
+                      "color": [
                         "prop Shelf/Badge[1].color"
                       ],
                       "text": [
@@ -219,12 +203,6 @@
                     },
                     "hovered": false,
                     "pressed": false,
-                    "style": [
-                      {
-                        "utility": "fg(#a3be8cff)",
-                        "overridden": false
-                      }
-                    ],
                     "computed": {
                       "padding": [
                         0.0,
@@ -238,14 +216,6 @@
                         0.0,
                         0.0
                       ],
-                      "background": "#00000000",
-                      "border": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0
-                      ],
-                      "border_color": "#a3be8cff",
                       "radius": 0.0,
                       "text_size": 14.0,
                       "font_weight": 400,
@@ -260,20 +230,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [
-                  {
-                    "utility": "p(1)",
-                    "overridden": false
-                  },
-                  {
-                    "utility": "bg(#3b4252ff)",
-                    "overridden": false
-                  },
-                  {
-                    "utility": "rounded_sm",
-                    "overridden": false
-                  }
-                ],
                 "computed": {
                   "padding": [
                     4.0,
@@ -288,14 +244,6 @@
                     0.0
                   ],
                   "gap": 0.0,
-                  "background": "#3b4252ff",
-                  "border": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "border_color": "#ffffffff",
                   "radius": 4.0,
                   "text_size": 14.0,
                   "font_weight": 400,
@@ -320,12 +268,6 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [
-          {
-            "utility": "gap_px(6px)",
-            "overridden": false
-          }
-        ],
         "computed": {
           "padding": [
             0.0,
@@ -340,14 +282,6 @@
             0.0
           ],
           "gap": 6.0,
-          "background": "#00000000",
-          "border": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,

@@ -1,8 +1,8 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Pixels()
-  Column { style = [s.gap_px(5px), s.p_px(7px)],
-    Box { style = [s.px_px(3px), s.bg(s.amber_400)], Text { text = "one" } },
-    Box { style = [s.py_px(9px), s.bg(s.sky_300)], Text { text = "two" } },
+  Column { padding = 7px, gap = 5px,
+    Box { padding_x = 3px, paint = [Fill(p.amber_400)], Text { text = "one" } },
+    Box { padding_y = 9px, paint = [Fill(p.sky_300)], Text { text = "two" } },
   }
 end

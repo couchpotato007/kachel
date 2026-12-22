@@ -1,0 +1,238 @@
+//! The paint stack of an element's box (M6, ADR 0076): the `paint` prop, a list of the prelude enum `Paint`. It is read by
+//! tag, as the other prelude enums are. The paints are drawn in the box from the first to the last; they take no room in the
+//! layout.
+
+use kachel_ir::Owned;
+use serde_json::{json, Value as Json};
+
+use crate::look::Plain;
+use crate::motion::mix;
+
+/// One paint of a box, as the UI draws it. The order of the variants is the order of the prelude's `Paint`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PaintItem {
+    /// `Fill(c)`: the box filled with the color `c`, as RGBA bytes.
+    Fill([u8; 4]),
+    /// `Gradient(direction, stops)`: the renderer's direction (0 up, 1 up-right, ... 7 up-left, as
+    /// `kachel_render::Painter::gradient`) and the colors, evenly spaced.
+    Gradient { direction: u8, stops: Vec<[u8; 4]> },
+    /// `Border(w, c)` and its one-sided forms: the widths `[top, right, bottom, left]` and the color.
+    Border { widths: [f32; 4], color: [u8; 4] },
+    /// `Shadow({x, y, blur, spread, color})`, outside the box.
+    Shadow { x: f32, y: f32, blur: f32, spread: f32, color: [u8; 4] },
+}
+
+/// The renderer's direction of each variant of the prelude's `Direction`, in order: `Up` 0 -> 0, `Down` 1 -> 4, `ToLeft` 2 -> 6,
+/// `ToRight` 3 -> 2, `ToTopLeft` 4 -> 7, `ToTopRight` 5 -> 1, `ToBottomLeft` 6 -> 5, `ToBottomRight` 7 -> 3.
+const DIRECTIONS: [u8; 8] = [0, 4, 6, 2, 7, 1, 5, 3];
+
+/// The paint stack of a node: the paints of its `paint` prop, in order, or none when the prop is absent.
+pub fn of_props(props: &[(&'static str, Plain)]) -> Vec<PaintItem> {
+    paint_slice(props).to_vec()
+}
+
+/// The paint stack of a look's props, borrowed: the `Paint` value of `paint`, or none when the look has none.
+pub(crate) fn paint_slice<'a>(props: &'a [(&'static str, Plain)]) -> &'a [PaintItem] {
+    match props.iter().find(|(label, _)| *label == "paint") {
+        Some((_, Plain::Paint(stack))) => stack,
+        _ => &[],
+    }
+}
+
+/// Whether two stacks have the same shape (M6-07): the same number of layers, the same kind at each index, and gradients
+/// with the same number of stops. Only such stacks glide into each other; another change cross-fades.
+pub fn same_shape(a: &[PaintItem], b: &[PaintItem]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| match (x, y) {
+            (PaintItem::Fill(_), PaintItem::Fill(_))
+            | (PaintItem::Border { .. }, PaintItem::Border { .. })
+            | (PaintItem::Shadow { .. }, PaintItem::Shadow { .. }) => true,
+            (PaintItem::Gradient { stops: s, .. }, PaintItem::Gradient { stops: t, .. }) => s.len() == t.len(),
+            _ => false,
+        })
+}
+
+/// The stack between `a` and `b` at `t` (M6-07), layer by layer: colors are mixed (`motion::mix`), lengths go linearly, and a
+/// gradient takes the direction of `b`. The stacks must have the same shape (`same_shape`); a pair of other kinds is `b`.
+pub fn glide(a: &[PaintItem], b: &[PaintItem], t: f64) -> Vec<PaintItem> {
+    let lerp = |x: f32, y: f32| (f64::from(x) + (f64::from(y) - f64::from(x)) * t) as f32;
+    a.iter()
+        .zip(b)
+        .map(|pair| match pair {
+            (PaintItem::Fill(c), PaintItem::Fill(d)) => PaintItem::Fill(mix(*c, *d, t)),
+            (PaintItem::Gradient { stops: s, .. }, PaintItem::Gradient { direction, stops: u }) => {
+                PaintItem::Gradient {
+                    direction: *direction,
+                    stops: s.iter().zip(u).map(|(p, q)| mix(*p, *q, t)).collect(),
+                }
+            }
+            (PaintItem::Border { widths: w, color: c }, PaintItem::Border { widths: v, color: d }) => {
+                PaintItem::Border { widths: std::array::from_fn(|i| lerp(w[i], v[i])), color: mix(*c, *d, t) }
+            }
+            (
+                PaintItem::Shadow { x, y, blur, spread, color },
+                PaintItem::Shadow { x: x2, y: y2, blur: b2, spread: s2, color: c2 },
+            ) => PaintItem::Shadow {
+                x: lerp(*x, *x2),
+                y: lerp(*y, *y2),
+                blur: lerp(*blur, *b2),
+                spread: lerp(*spread, *s2),
+                color: mix(*color, *c2, t),
+            },
+            (_, b) => b.clone(),
+        })
+        .collect()
+}
+
+/// A colour as the scene shows it: `#rrggbbaa`.
+fn hex(c: [u8; 4]) -> String {
+    format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3])
+}
+
+/// One layer as the scene shows it (M6-07): `{"Fill": "#.."}`, `{"Gradient": {"direction", "stops"}}`,
+/// `{"Border": {"widths", "color"}}` or `{"Shadow": {"x", "y", "blur", "spread", "color"}}`.
+pub fn layer_json(item: &PaintItem) -> Json {
+    match item {
+        PaintItem::Fill(c) => json!({"Fill": hex(*c)}),
+        PaintItem::Gradient { direction, stops } => {
+            json!({"Gradient": {"direction": direction, "stops": stops.iter().map(|c| hex(*c)).collect::<Vec<_>>()}})
+        }
+        PaintItem::Border { widths, color } => json!({"Border": {"widths": widths, "color": hex(*color)}}),
+        PaintItem::Shadow { x, y, blur, spread, color } => {
+            json!({"Shadow": {"x": x, "y": y, "blur": blur, "spread": spread, "color": hex(*color)}})
+        }
+    }
+}
+
+/// The paints of a `[Paint]` value, in order. A value that is not a `Paint` is left out.
+pub(crate) fn paints(list: &Owned) -> Vec<PaintItem> {
+    (0..list.array_len()).filter_map(|i| paint_one(&list.element(i))).collect()
+}
+
+/// A `Length` payload as pixels.
+fn length(value: &Owned) -> f32 {
+    f64::from_bits(value.words()[0]) as f32
+}
+
+/// A `Color` payload as RGBA bytes.
+fn color(value: &Owned) -> [u8; 4] {
+    (value.words()[0] as u32).to_le_bytes()
+}
+
+/// One `Paint` value, read by its tag. The payloads are read as the other prelude values are: a `Length` is its float bits, a
+/// `Color` its word, a `Direction` its tag, a list its elements, a record its fields.
+fn paint_one(value: &Owned) -> Option<PaintItem> {
+    let payload = value.payload();
+    match value.tag() {
+        0 => Some(PaintItem::Fill(color(payload.first()?))),
+        1 => {
+            let direction = DIRECTIONS[payload.first()?.tag() as usize];
+            let list = payload.get(1)?;
+            let stops = (0..list.array_len()).map(|i| color(&list.element(i))).collect();
+            Some(PaintItem::Gradient { direction, stops })
+        }
+        tag @ 2..=6 => {
+            let width = length(payload.first()?).max(0.0);
+            let color = color(payload.get(1)?);
+            let widths = match tag {
+                2 => [width; 4],
+                3 => [width, 0.0, 0.0, 0.0],
+                4 => [0.0, width, 0.0, 0.0],
+                5 => [0.0, 0.0, width, 0.0],
+                _ => [0.0, 0.0, 0.0, width],
+            };
+            Some(PaintItem::Border { widths, color })
+        }
+        7 => {
+            let record = payload.first()?;
+            Some(PaintItem::Shadow {
+                x: length(&record.field("x")),
+                y: length(&record.field("y")),
+                blur: length(&record.field("blur")).max(0.0),
+                spread: length(&record.field("spread")),
+                color: color(&record.field("color")),
+            })
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The source text of the prelude (the file the standard library embeds).
+    fn prelude_source() -> &'static str {
+        include_str!("../../kachel-std/std/prelude/prelude.kl")
+    }
+
+    /// The table of `PaintItem` follows the variants of `pub enum Paint` in the prelude, in order: a tag is an index into
+    /// the variants, so a new variant needs a new arm here.
+    #[test]
+    fn table_matches_the_paint_enum_of_the_prelude() {
+        let body = prelude_source()
+            .split("pub enum Paint")
+            .nth(1)
+            .and_then(|rest| rest.split("\nend").next())
+            .expect("the prelude declares `pub enum Paint`");
+        let variants: Vec<&str> = body
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(|l| l.split('(').next().unwrap_or(l))
+            .collect();
+        assert_eq!(
+            variants,
+            ["Fill", "Gradient", "Border", "BorderTop", "BorderRight", "BorderBottom", "BorderLeft", "Shadow"],
+            "the paint arms of `paint_one` must match the variants of `Paint`"
+        );
+    }
+
+    /// `same_shape` compares the kinds in order, and the stops of gradients.
+    #[test]
+    fn same_shape_compares_kinds_and_stops() {
+        use super::{same_shape, PaintItem};
+        let fill = PaintItem::Fill([1, 2, 3, 4]);
+        let border = PaintItem::Border { widths: [2.0; 4], color: [0; 4] };
+        let gradient = |n: usize| PaintItem::Gradient { direction: 0, stops: vec![[0; 4]; n] };
+        assert!(same_shape(&[fill.clone(), border.clone()], &[fill.clone(), border.clone()]));
+        assert!(!same_shape(&[fill.clone(), border.clone()], &[border.clone(), fill.clone()]), "different kinds");
+        assert!(!same_shape(&[fill.clone()], &[fill.clone(), border.clone()]), "different lengths");
+        assert!(same_shape(&[gradient(2)], &[gradient(2)]));
+        assert!(!same_shape(&[gradient(2)], &[gradient(3)]), "gradients of 2 and 3 stops");
+    }
+
+    /// `glide` goes value by value: a border's widths linearly, a fill's colour mixed.
+    #[test]
+    fn glide_goes_value_by_value() {
+        use super::{glide, PaintItem};
+        let a = [PaintItem::Border { widths: [2.0, 0.0, 2.0, 0.0], color: [0, 0, 0, 255] }, PaintItem::Fill([0; 4])];
+        let b =
+            [PaintItem::Border { widths: [6.0, 0.0, 6.0, 0.0], color: [255, 255, 255, 255] }, PaintItem::Fill([0; 4])];
+        assert_eq!(glide(&a, &b, 0.0), a.to_vec());
+        assert_eq!(glide(&a, &b, 1.0), b.to_vec());
+        match &glide(&a, &b, 0.5)[0] {
+            PaintItem::Border { widths, .. } => assert_eq!(widths, &[4.0, 0.0, 4.0, 0.0]),
+            other => panic!("a border, got {other:?}"),
+        }
+        let fills = [PaintItem::Fill([0, 0, 0, 255])];
+        let mid = glide(&fills, &[PaintItem::Fill([255, 255, 255, 255])], 0.5);
+        assert_eq!(mid, vec![PaintItem::Fill(crate::motion::mix([0, 0, 0, 255], [255, 255, 255, 255], 0.5))]);
+    }
+
+    /// `DIRECTIONS` maps each variant of the prelude's `Direction`, in order, to the renderer's direction.
+    #[test]
+    fn directions_match_the_direction_enum_of_the_prelude() {
+        let body = prelude_source()
+            .split("pub enum Direction")
+            .nth(1)
+            .and_then(|rest| rest.split("\nend").next())
+            .expect("the prelude declares `pub enum Direction`");
+        let variants: Vec<&str> = body.lines().skip(1).map(str::trim).filter(|l| !l.is_empty()).collect();
+        assert_eq!(
+            variants,
+            ["Up", "Down", "ToLeft", "ToRight", "ToTopLeft", "ToTopRight", "ToBottomLeft", "ToBottomRight"],
+            "`DIRECTIONS` must follow the variants of `Direction`"
+        );
+        assert_eq!(super::DIRECTIONS, [0, 4, 6, 2, 7, 1, 5, 3]);
+    }
+}

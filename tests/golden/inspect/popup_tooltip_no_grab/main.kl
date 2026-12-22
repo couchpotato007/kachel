@@ -1,21 +1,21 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- A tooltip is a popup without on_dismiss: it does not grab. A click on the bar runs its button's on_click, and the
 -- tooltip stays.
 component Bar({output})
   state tip = false
   state taps = ""
-  Row { style = [s.p(1)],
+  Row { padding = 4px,
     Box {
-      Button { text = "info", on_click = fn() tip = not tip end },
+      Text { text = "info", on_click = fn() tip = not tip end },
       if tip then
         Popup { placement = Below,
-          Text { text = "tooltip", style = [s.bg(s.slate_700), s.p(2), s.rounded] },
+          Text { text = "tooltip", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] },
         },
       end,
     },
-    Button { text = "tap", on_click = fn() taps = taps .. "x" end },
+    Text { text = "tap", on_click = fn() taps = taps .. "x" end },
     Text { text = taps },
   }
 end

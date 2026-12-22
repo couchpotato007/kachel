@@ -1,8 +1,6 @@
-import "kachel/style" as s
-
 component Greeting({name = "world"})
-  Row { style = [s.gap_px(6px)],
+  Row { gap = 6px,
     Text { text = "Hello" },
-    Text { text = name, style = [s.fg(#ff0000)] },
+    Text { text = name, color = #ff0000 },
   }
 end
