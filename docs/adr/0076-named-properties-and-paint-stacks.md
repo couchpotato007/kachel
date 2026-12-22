@@ -67,6 +67,8 @@ end
   otherwise (M6-02).
 - `size` is 0px or more and `weight` is clamped to 1 to 1000. Until M6-10 the scene's `inherited` list keeps the names
   `text_size` and `font_weight` (M6-03).
+- A computed `opacity` is clamped to 0.0 to 1.0 and a `scale` to 0 or more; a literal opacity outside that range is E0331.
+  Transforms are paint only, as in M5 (M6-03).
 
 ## Alternatives
 - Keep the utilities and add properties for the common cases: two ways to say everything.

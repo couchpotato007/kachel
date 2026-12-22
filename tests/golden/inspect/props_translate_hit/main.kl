@@ -1,0 +1,22 @@
+import "kachel/shell"
+
+-- Two boxes on a bar. The second is moved 60px right by `translate_x`: it is hit and hovered where it is drawn, not where
+-- its layout box is (M6, ADR 0076). Its handler counts the clicks in the state of the bar.
+component Bar({output})
+  state presses = 0
+  Row {
+    padding = 4px,
+    Box { width = 100px, padding = 8px, paint = [Fill(#334155ff)], Text { text = "plain" } },
+    Box {
+      id = "moved", width = 100px, padding = 8px, paint = [Fill(#334155ff)], translate_x = 60px,
+      on_click = fn()
+        presses = presses + 1
+      end,
+      Text { id = "label", text = "moved {presses}" },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

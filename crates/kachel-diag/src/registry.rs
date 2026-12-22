@@ -1208,6 +1208,28 @@ Corrected: the placed child is in a `Box`.
 ",
     },
     CodeInfo {
+        code: "E0331",
+        title: "an opacity is outside 0.0 to 1.0",
+        explain: "\
+E0331: an opacity is outside 0.0 to 1.0
+
+The prop `opacity` is a factor from 0.0 (invisible) to 1.0 (opaque). A literal written outside that range is refused, and
+the label shows the value. A computed opacity that leaves the range is clamped to it at run time without a message.
+
+Wrong: an opacity of 1.5.
+
+    component Chip()
+      Box { opacity = 1.5, Text { text = \"x\" } }
+    end
+
+Corrected: an opacity from 0.0 to 1.0.
+
+    component Chip()
+      Box { opacity = 0.5, Text { text = \"x\" } }
+    end
+",
+    },
+    CodeInfo {
         code: "E0310",
         title: "type does not support operator",
         explain: "\

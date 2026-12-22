@@ -1,0 +1,9 @@
+# {socket} is the socket of the shell (ADR 0031). The moved button lays out at x 104..204 and is drawn 60px right, at 164..264: a
+# click at x 130 (its layout place) misses, one at x 230 (where it is drawn) hits and runs its handler. The pointer hovers it there
+# and the tree shows its painted box.
+inspect --socket {socket} click surface=bar-HEADLESS-1 x=130 y=30
+inspect --socket {socket} click surface=bar-HEADLESS-1 x=230 y=30
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=230 y=30 action=move
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out painted.png
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave

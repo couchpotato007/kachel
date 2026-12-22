@@ -1,0 +1,9 @@
+-- Opacity, translate and scale are paint only: the layout boxes stay, the painted boxes move (M6, ADR 0076).
+component Moved()
+  Row {
+    gap = 10px, padding = 10px,
+    Box { id = "faded", width = 40px, height = 40px, paint = [Fill(#3b82f6ff)], opacity = 0.5 },
+    Box { id = "moved", width = 40px, height = 40px, paint = [Fill(#22c55eff)], translate_x = 8px, translate_y = -4px },
+    Box { id = "small", width = 40px, height = 40px, paint = [Fill(#ef4444ff)], scale = 0.5 },
+  }
+end

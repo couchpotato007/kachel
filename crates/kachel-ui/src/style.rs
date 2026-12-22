@@ -1235,6 +1235,12 @@ fn opt_int(props: &[(Rc<str>, Owned)], label: &str) -> Option<i64> {
     crate::prop(props, label).and_then(|value| matches!(value.info().ty(), Ty::Int).then(|| value.words()[0] as i64))
 }
 
+/// The value of a `float` prop (`opacity`, `scale`, M6), or `None` when it is not written.
+fn opt_float(props: &[(Rc<str>, Owned)], label: &str) -> Option<f32> {
+    crate::prop(props, label)
+        .and_then(|value| matches!(value.info().ty(), Ty::Float).then(|| f64::from_bits(value.words()[0]) as f32))
+}
+
 /// The cross axis of an `align` or `align_self` tag of the prelude's `Align`: `Stretch` stretches, and `Between`, which
 /// spreads items along the main axis only, acts as `Start`, as in CSS.
 fn cross_align(tag: u64) -> Align {
@@ -1312,9 +1318,12 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         radius: crate::opt_length(props, "radius").unwrap_or(0.0),
         text_size: crate::opt_length(props, "size").map_or(DEFAULT_TEXT_SIZE, |size| size.max(0.0)),
         font_weight: opt_int(props, "weight").map_or(DEFAULT_FONT_WEIGHT, |weight| weight.clamp(1, 1000)),
-        opacity: 1.0,
-        translate: [0.0; 2],
-        scale: 1.0,
+        opacity: opt_float(props, "opacity").map_or(1.0, |o| o.clamp(0.0, 1.0)),
+        translate: [
+            crate::opt_length(props, "translate_x").unwrap_or(0.0),
+            crate::opt_length(props, "translate_y").unwrap_or(0.0),
+        ],
+        scale: opt_float(props, "scale").map_or(1.0, |s| s.max(0.0)),
         transition: NO_TRANSITION,
         shadow: None,
         gradient: None,

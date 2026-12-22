@@ -2462,6 +2462,20 @@ impl<'a> Checker<'a> {
                                 vec![],
                             );
                         }
+                        // E0331 (M6, ADR 0076): a literal opacity is 0.0 to 1.0; a computed one is clamped.
+                        if prop_name == "opacity"
+                            && !matches!(target, Some(ElementRef::Component(_)))
+                            && is_float_outside_unit(value)
+                        {
+                            self.push(
+                                "E0331",
+                                "`opacity` must be between 0.0 and 1.0".into(),
+                                value.span.clone(),
+                                vec![(value.span.clone(), "outside 0.0 to 1.0".into())],
+                                vec!["0.0 is invisible, 1.0 is opaque; a computed value is clamped".into()],
+                                vec![],
+                            );
+                        }
                         if prop_name == "id" && matches!(target, Some(t) if !matches!(t, ElementRef::Component(_))) {
                             self.element_id(value);
                         }
@@ -2594,6 +2608,7 @@ impl<'a> Checker<'a> {
                     PropTy::Length => Ty::Length,
                     PropTy::Int => Ty::Int,
                     PropTy::Color => Ty::Color,
+                    PropTy::Float => Ty::Float,
                     PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
@@ -5924,6 +5939,15 @@ impl<'a> Checker<'a> {
         let mut vars = Vec::new();
         self.free_vars(&ty, &mut vars);
         Scheme { vars: vars.into_iter().map(|v| (v, self.cons[v as usize].clone())).collect(), ty }
+    }
+}
+
+/// Whether a literal `opacity` is a float outside 0.0 to 1.0: `1.5`, or `-0.5` (E0331).
+fn is_float_outside_unit(value: &Expr) -> bool {
+    match &value.kind {
+        ExprKind::Float(v) => *v < 0.0 || *v > 1.0,
+        ExprKind::Unary { op: UnOp::Neg, operand, .. } => matches!(operand.kind, ExprKind::Float(v) if v > 0.0),
+        _ => false,
     }
 }
 
