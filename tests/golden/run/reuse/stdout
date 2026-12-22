@@ -1,0 +1,36 @@
+sum of the incremented list: 10
+zs through the alias after inc: 3
+sum of inc(zs): 6
+first of inc(zs): 3
+first of an empty list: 7
+cut at 10, where the 0 returns Nil: 2
+cut of keep at 5: 9
+copy of keep, unchanged: 10
+cut of one node above the limit: 7
+1
+2
+2
+1
+false
+false
+false
+2
+1
+NaN
+-0.0
+NaN
+inf
+-1.0
+-0.0
+-0.0
+1.0
+-0.0
+NaN
+0.0
+NaN
+inf
+-inf
+2.0000000000000004
+5.0
+true
+2.0

@@ -1,0 +1,163 @@
+-- Memory reuse and borrowing, on both backends (--backend=both: the JIT and the interpreter must agree, ADR 0059).
+-- A list shared by two values is not changed by a function that builds a new one; a match arm can return out of a
+-- recursion; a string borrowed down a chain of tail calls keeps its meaning; a temporary scrutinee is released when
+-- the frame leaves; a tail call through a function value; float natives counted as frames; a stack depth at the limit.
+import "std/map"
+import "std/math"
+
+enum List
+  Nil
+  Cons(int, List)
+end
+
+fn build(n: int): List
+  var l = Nil
+  var i = 0
+  while i < n do
+    l = Cons(i, l)
+    i = i + 1
+  end
+  l
+end
+
+fn sum(l: List): int
+  match l
+    Nil => 0
+    Cons(h, t) => h + sum(t)
+  end
+end
+
+fn inc(l: List): List
+  match l
+    Nil => Nil
+    Cons(h, t) => Cons(h + 1, inc(t))
+  end
+end
+
+fn first_or(l: List, d: int): int
+  match l
+    Nil => d
+    Cons(h, t) => if h > 100 then d else h end
+  end
+end
+
+-- A match arm that returns from inside a recursion: the zero node ends the list with Nil.
+fn cut(l: List, limit: int): List
+  match l
+    Nil => Nil
+    Cons(h, t) if h > limit => Cons(h, t)
+    Cons(h, t) => do
+      let rest = if h == 0 then return Nil else cut(t, limit) end
+      Cons(h - 1, rest)
+    end
+  end
+end
+
+-- A string passed down a chain of tail calls, and a function that is passed a string it borrows.
+fn size(s: string): int
+  if s == "a" then 1 else 2 end
+end
+
+fn cross(n: int): int
+  let s = "a"
+  size(s)
+end
+
+fn literal_cross(): int
+  size("b")
+end
+
+fn even(n: int, s: string): int
+  if n == 0 then size(s) else odd(n - 1, s) end
+end
+
+fn odd(n: int, s: string): int
+  let t = s
+  if n == 0 then size(t) else even(n - 1, t) end
+end
+
+-- A tail call to a borrowing function with a temporary argument is an ordinary call (ADR 0054, point 4). Inside a
+-- match arm the scrutinee is a temporary too, and is released when the frame leaves (found by seed 3451 of #68).
+fn lookup(): bool
+  match Some(1)
+    Some(_) => map.get_or(map.new(), "b", false)
+    _ => true
+  end
+end
+
+-- A tail call through a function value.
+fn count(n: int, s: string): int
+  if n == 0 then size(s) else apply(count, n - 1, "b") end
+end
+
+fn apply(f: fn(int, string) -> int, n: int, t: string): int
+  f(n, t)
+end
+
+-- A float native is a call that counts toward the stack limit (E0506).
+fn down(n: int): float
+  if n == 0 then
+    return math.sqrt(4.0)
+  end
+  down(n - 1) + 0.0
+end
+
+pub fn main()
+  -- Shared lists: inc builds a new list, so the list that another value holds stays as it was.
+  let xs = build(4)
+  let ys = inc(xs)
+  print("sum of the incremented list: {sum(ys)}")
+  let zs = build(3)
+  let alias = zs
+  let ws = inc(zs)
+  print("zs through the alias after inc: {sum(alias)}")
+  print("sum of inc(zs): {sum(ws)}")
+  print("first of inc(zs): {first_or(ws, 0)}")
+  print("first of an empty list: {first_or(Nil, 7)}")
+
+  -- A return out of a recursion inside a match arm, and a shared list cut by a copy of it.
+  let l = Cons(3, Cons(0, Cons(5, Nil)))
+  print("cut at 10, where the 0 returns Nil: {sum(cut(l, 10))}")
+  let keep = Cons(4, Cons(6, Nil))
+  let copy = keep
+  print("cut of keep at 5: {sum(cut(keep, 5))}")
+  print("copy of keep, unchanged: {sum(copy)}")
+  print("cut of one node above the limit: {sum(cut(Cons(7, Nil), 1))}")
+
+  -- Borrowed values, printed directly as the values of the calls (the direct form is kept on purpose).
+  print(cross(0))
+  print(literal_cross())
+  print(even(10, "b"))
+  print(even(3, "a"))
+  var i = 0
+  while i < 3 do
+    i += 1
+    print(lookup())
+  end
+  print(count(10, "a"))
+  print(count(0, "a"))
+
+  -- Float natives on NaN, infinities and signed zeros (73-B, point 3): the JIT computes them as one instruction.
+  let nan = math.nan
+  let inf = math.inf
+  print(math.sqrt(-1.0))
+  print(math.sqrt(-0.0))
+  print(math.sqrt(nan))
+  print(math.sqrt(inf))
+  print(math.floor(-0.5))
+  print(math.floor(-0.0))
+  print(math.ceil(-0.5))
+  print(math.ceil(0.5))
+  print(math.trunc(-0.5))
+  print(math.trunc(nan))
+  print(math.fabs(-0.0))
+  print(math.fabs(nan))
+  print(math.floor(inf))
+  print(math.ceil(-inf))
+  print(math.sqrt(2.0) * math.sqrt(2.0))
+  print(math.floor(2.5) + math.ceil(2.5))
+  print(math.floor(-2.5) == -3.0)
+
+  -- Stack depth: main calls down directly, so the sqrt is frame 20 000, the last one that fits.
+  print(down(19997))
+end
