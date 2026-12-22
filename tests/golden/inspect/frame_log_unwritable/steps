@@ -1,0 +1,2 @@
+# W0016 (#126): the frame log cannot be opened, so the run goes on without it and prints the warning once.
+inspect --socket {socket} clock.advance by=50

@@ -19,6 +19,7 @@ pub use shell::{
 };
 pub use tree::{StateError, Tree};
 
+mod frame_log;
 mod inspect;
 mod motion;
 pub use motion::reduced_from_env;

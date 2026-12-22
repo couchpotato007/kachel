@@ -2824,6 +2824,22 @@ Wrong: `/tmp` is not writable for the user who runs `KACHEL_PERF_MAP=1 kachel ru
 Corrected: make the directory writable, or run without `KACHEL_PERF_MAP`.
 ",
     },
+    CodeInfo {
+        code: "W0016",
+        title: "cannot write the frame log",
+        explain: "\
+W0016: cannot write the frame log
+
+With `KACHEL_FRAME_LOG=FILE`, `kachel run` appends one JSON line per frame that presents a surface: the time of the frame, its
+wall and CPU time in microseconds, and the surfaces it presented with their layout (#126). When the file cannot be opened or
+written (its directory does not exist, the disk is full), the warning names the file and the cause, once per run. The run goes
+on, the output of the program is the same, and the exit code is not changed. The frames are then not logged.
+
+Wrong: `KACHEL_FRAME_LOG=missing-dir/frames.jsonl kachel run main.kl` when `missing-dir` does not exist.
+
+Corrected: create the directory, or give a file in a directory that exists.
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.
