@@ -573,6 +573,18 @@ socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and rep
 `kachel snapshot` for image comparisons. With the MCP server (M5): `find` (nodes by text, key or a stable element id
 instead of index paths) and a revision in `tree` results that `click` and `pointer` may send, so that an action on a
 stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). Done in M5 (#121): `find`, the element `id`, the revision and E0034, see ADR 0031 (amendment of 2026-12-21) and `docs/guides/inspector.md`. Done in M5 (#123): `kachel mcp` with one tool per inspector method, attached or headless, see ADR 0074.
+- **Recording animations for agents (`record`, idea, not decided; the user settles it for the next milestone).** An agent has
+  to see motion over its whole course. One screenshot is not enough: the sample bar's date faded out on the wrong side of the
+  clock and its golden image recorded that as expected, and popups and panels listed `animations` that were never painted
+  (both found in #125). A proposal for an inspector method and an MCP tool:
+  - It runs an action (such as a click) and captures the surfaces at fixed steps until they settle, on the virtual clock when
+    there is one.
+  - Film strip: one PNG with all frames below each other, each with its time, cropped to the region that moves.
+  - Course as JSON: position, size and opacity of each animated element over time.
+  - Findings: an element that jumps, siblings that change their order, content that is cut off, an animation that runs while
+    the picture stays the same.
+  - Open: the name, step and frame limits, recording a live shell on Wayland, several surfaces in one strip, how the findings
+    tell a wanted jump from a defect, and whether goldens use the strip.
 
 ## 12. Shell domain after M2 (provisional)
 
