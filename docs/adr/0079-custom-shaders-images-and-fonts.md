@@ -1,7 +1,7 @@
 # 0079: Custom shaders, images and fonts
 
-Date: 2026-12-22 · Status: accepted (decided by the user in the M6 grilling session). To be implemented in M7; the details are
-fixed in the M7 spec.
+Date: 2026-12-22 · Status: accepted (decided by the user in the M6 grilling session). To be implemented in M7 (#151). The
+points under "Details" are proposed (decided by Claude, for review), except where #151 is named.
 
 ## Context
 The user wants no limits to the look of a shell: with shader support a user can draw anything. A look such as Windows XP also
@@ -22,6 +22,104 @@ needs images and its own fonts; Kachel has no images and only the bundled DejaVu
 8. **Shaders written in Kachel come later.** The compiler would translate a subset of the language to WGSL, with the same types
    and diagnostics. The call `Shader(...)` is designed so that they fit without a change of syntax.
 9. **Glass comes later.** A client cannot read what is behind its surface without help from the compositor.
+
+## Details of shaders (M7, proposed)
+- **The call.** `Shader(PATH)`, `Shader(PATH, PARAMS)`, in `effect` also `Shader(PATH, PARAMS, {margin = 12px})`. PATH is a string
+  literal without interpolation, relative to the project root as imports are; PARAMS is a record literal. `Shader` and `Image`
+  are written directly as calls, not passed around as functions. The value is an ordinary `Paint`, so a function can return it.
+- **The file** has one of two functions, whose name says what it is for, and a struct `Params` if it takes parameters:
+
+```wgsl
+struct Params { strength: f32, tint: vec4f }
+
+fn paint(in: Input, p: Params) -> vec4f {
+  let gloss = p.strength * (1.0 - in.pos.y / in.size.y);
+  return p.tint * gloss;
+}
+```
+
+- An effect is `fn effect(in: Input, p: Params) -> vec4f` and reads the painted content with `content(pos: vec2f) -> vec4f`, which is
+  transparent outside what was painted. Without parameters both take only `in`. Helper functions, constants and further structs
+  are allowed; bindings, entry points and the names `Input`, `content` and `kachel_*` are not.
+- **`Input`:** `pos` and `size` in logical pixels, from the top left corner of the element's box; `scale`, device pixels per logical pixel;
+  `time` in seconds; `pointer` in the coordinates of `pos`, and (-10000, -10000) while the pointer is not on the surface.
+- **Colors are premultiplied** everywhere in a shader: the color parameters it gets, what `content` returns and what the function
+  returns. So `color * 0.5` fades, `mix` and a blur are right, and a glow can add light. Values are sRGB encoded, as in the
+  rest of the renderer (ADR 0060).
+- **Parameters.** Every field of `Params` is in the record and the other way round. A `f32` takes a `float` or a `Length` (in logical
+  pixels), an `i32` an `int`, a `u32` a `bool` (0 or 1), a `vec4f` a `Color`; other types are refused. A value whose type
+  is still open becomes a `float` for `f32`. Kachel takes the offsets from the compiled struct, so no padding is written by hand.
+- **Gliding.** `~` is allowed at a `float`, `Length` or `Color` of the record: `{strength = s ~ Smooth}`. Its path in `animations` is
+  `paint[0].strength`, or `effect.amount`. Two shaders of the same file have the same shape, so a stack glides between them;
+  an `int` and a `bool` jump.
+- **Time** counts from the opening of the surface and starts again at 0 after 4096 s, because a `f32` loses its precision. It is fake time when
+  headless and 0 under Reduce Motion (#151). A shader reads the time when its code accesses `in.time`; only then its surface keeps
+  drawing. In the same way only a shader that accesses `in.pointer` is drawn again when the pointer moves.
+- **`is_idle`** (`wait`, `settle`) does not count a shader that reads the time (#151).
+- **Checking.** `naga`, the shader compiler inside wgpu, checks the file; it moves into a crate `kachel-shader` that the checker and the
+  renderer share. Kachel's own declarations are put behind the user's text, so that lines stay as they are.
+- **Hot reload.** The watcher also follows the `.wgsl` files the program names. An error keeps the running version, as an error in a
+  `.kl` file does (ADR 0034).
+
+## Details of effects (M7, proposed)
+- `effect` is a property of every element that is not a surface, and takes a `Shader(...)` written directly. It is allowed in the
+  modifier blocks. Between two effects of the same file the parameters glide; another file is switched at once.
+- The effect gets the element with its children, painted at its painted size in device pixels, so `scale` and `translate_*` stay sharp. The
+  opacity of the element applies to the result. `radius` does not clip it.
+- It is clipped to the element's box (#151); `margin` adds room on all sides. `in.pos` still starts at the box, so it is negative in the
+  margin. A shadow of the element itself lies outside its box and needs `margin` too. `margin` does not glide.
+- Texts and boxes inside are hit where the layout has them, whatever the shader does with the picture (#151).
+
+## Details of images (M7, proposed)
+- **The call.** `Image(PATH)` or `Image(PATH, {slice = 6px, fit = Contain})`, an options record with defaults as `Shadow` has:
+  `slice = 0px`, `fit = Stretch`. An image is drawn in the box with its `radius`.
+- **`Fit`** is a prelude enum `Stretch`, `Contain`, `Cover`. `Stretch` is also a variant of `Align`; as the value of `fit`, also in the
+  branches of an `if` or `match` there, a variant is looked up in `Fit` first. Elsewhere `Stretch` stays the one of `Align`.
+- **`slice`** is a length in the picture, where one pixel of a PNG is 1px. The corners keep this size on screen, the edges stretch along
+  one axis and the middle along both. With `slice` over 0px, `fit` has no effect. A slice over half of the picture or of the box is
+  reduced to that half.
+- **Paths.** A string literal without interpolation is relative to the project root and is checked. Any other string is a path at run time,
+  absolute or relative to the project root. The format is found from the content, not the name.
+- **Scaling** is linear with mipmaps, on premultiplied colors. A picture over the size limit of the GPU counts as broken.
+- **State** in the scene: `loading`, `ready` or `failed`. A fixed image is decoded at its first use and is there in the first
+  frame that shows it. A computed image is decoded on a worker thread, one at a time; on a fake clock the step waits for it, so that
+  headless runs stay deterministic. `loading` is seen headless only in the frame that asks for the image.
+- An image that no surface shows is freed with the next frame. A failed one is warned about once per path, until the file changes.
+- **SVG** is rasterised at the shown size in device pixels. While the size glides, the last raster is stretched, and it is made
+  again when the size rests, or when the shown side is over twice the raster's. The rasteriser is chosen in M7-11 (#176).
+
+## Details of fonts (M7, proposed)
+- `font` is a text value of type `string`, inherited like `color`. The name is the family name in the file, compared without regard to
+  case. `weight` picks the nearest face of the family by the rule of CSS; there is no synthetic bold.
+- The directory is `fonts/` at the project root, without its subdirectories. It is read only when the program uses `font`.
+- **System fonts** come from the directories of fontconfig's configuration, read without linking it. `KACHEL_FONT_DIRS`, a list
+  separated by `:`, replaces them, and is then used headless too; this is how the tests give a fixed set.
+- `check` warns about a literal name that neither the project nor the system has; a run warns once per name it does not find, so
+  a computed name is covered. The warning offers similar names.
+- **Fallback** for missing characters is chosen per run of missing characters, the first system font that has them, a color font for emoji.
+  The render thread loads it; the frame that needs it first is drawn with it.
+- `computed` shows `font`, the family that is really used, and `font_fallback`, the families that filled in, when there are any.
+
+## Scene JSON (M7, proposed)
+- `paint` entries: `{"Shader": {"file", "params": {...}, "state": "ready"}}` and `{"Image": {"file", "fit", "slice", "size": [w, h],
+  "state"}}`, `size` being the picture's own size once it is known. A color is written as in the other paints.
+- `effect` on the node: `{"file", "params", "margin", "state"}`.
+
+## Diagnostics (M7, proposed)
+One code per kind of mistake; the message names the file, the field or the option.
+
+| Code | For |
+|------|-----|
+| E0336 | a file that `Shader` or `Image` names is missing or cannot be read, or an image at a fixed path is broken |
+| E0337 | an error in a WGSL file, at its place in that file |
+| E0338 | parameters: missing, unknown or of the wrong type |
+| E0339 | the form of the call: a computed path, a record that is not a literal, `Shader` or `Image` not called directly |
+| E0340 | a shader file of the wrong kind: no `paint` or `effect`, both, the wrong one for its use, a reserved name or a binding |
+| W0017 | an image at a computed path is missing or broken |
+| W0018 | an unknown font |
+| W0019 | a file in `fonts/` that is not a font |
+
+An unknown option of `Image` or `Shader` is E0332, as for `Shadow`.
 
 ## Alternatives
 - Shaders in Kachel at once: a compiler part of its own before anybody can write the first shader.

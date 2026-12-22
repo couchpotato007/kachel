@@ -40,6 +40,84 @@ them and never waits for the program. The GPU only paints.
 - After an event handler has run, every surface gets a program frame: the handler may have written a state that no node shows, and
   the inspector reads the states from the facts of that frame.
 
+## Details of the render thread (M7, proposed)
+Decided by Claude in M7-01 (#166) for review, except where #151 is named.
+
+**Who owns what**
+- The *program side* owns the runtime with its signals, sources and timers, the program's tree, the facts, the handlers, the
+  inspector's socket, the hot reload and the revision. On a display it stays on the main thread.
+- The *render side* owns the surfaces and their backend, the render trees, layout and fonts, motion, modifiers, pointer, press and
+  focus, hit testing, the places of popups and panels, the frame log and the GPU. On a display it is a thread of its own with its
+  own event loop, which also owns the Wayland connection.
+- Neither side holds a reference into the other. They exchange two enums, `ToRender` and `ToProgram`, whose types are `Send`; a
+  test of the build checks that.
+
+**Program to render**
+- `Commit`: everything one turn of the program changed, applied as a whole between two frames: bars opened and closed, and per
+  scope the shape of its tree with the data of the changed nodes. It carries a number, the generation of the program, and the
+  number of the last event the program has handled. Commits are applied in order and none is left out, because a node without
+  data keeps what the commit before gave it; several that wait are applied before one frame.
+- `Outputs` (sizes of the outputs, when a fake or niri reports them), `Tick` (the fake time, only on a fake clock), `Ask` (a
+  question of the inspector, which gets one answer), and `Stop`.
+
+**Render to program**
+- `Event`: a number, the surface, and what happened to which node: `Click`, `Hover` (entered or left), `Key` (the press and the
+  nodes with an `on_key` from the focus to the root; the program calls them in this order until one returns `true`), `Dismiss`.
+- `Outputs`, `Refused` (a bar the backend did not open), `Left` (nodes whose `exiting` has ended, so that the program drops their
+  facts), `Presented` (once, for the memory release of ADR 0058), `Failed` (an error of the renderer, which ends the run with its
+  code), and `Answer`.
+
+**Events**
+- A node is named by its identity and its *birth*, a number the program gives a node when it appears. When the event is delivered
+  and no node has that identity and birth, the event is dropped (#151). An identity that was used again is another birth, so
+  a queued click never reaches an element the user did not see.
+- The handler that runs is the node's handler at the delivery, with the values of that moment, not a copy from the click.
+- `on_hover` calls are queued as they happen, entered and left in pairs. Moves that change no hovered node send nothing.
+- Which popups and panels a press outside, an `Escape` or a lost focus dismisses is decided on the render side, from the surfaces that are
+  shown. While a dismissal is on its way, the popup is not asked again and consumes no further press. The commit that names the
+  event as handled ends that, so a popup that stays open can be dismissed again.
+- An `Escape` dismisses only when no `on_key` took it: the `Key` event names the popup, and the program decides.
+
+**Frames**
+- The render side never waits for the program. A commit that arrives while a surface cannot take a frame is applied to the
+  render tree at once and shown with the next frame; the program does not hand it over again.
+- After a handler the program refreshes its facts itself; it needs no frame of a surface for it. This replaces the last point of
+  the details above.
+- The time of a motion is the clock of the render side: the monotonic clock on a display, the last `Tick` on a fake clock. A run
+  started by a commit starts at the frame that first shows it.
+
+**Headless**
+- Headless runs have no second thread. Both sides live on one thread and exchange the same messages in turns: the program settles
+  and commits, the render side applies, draws and answers with events, and this repeats until neither has a message. Only then
+  the next step or the next tick starts. The order that goldens see is the one of M6.
+
+**Inspector**
+- The program answers a request between two of its turns: it settles, commits, and asks the render side, which first applies that
+  commit and then answers from it. The answer therefore holds the nodes of exactly the commit whose facts the program has.
+- Events that the user made meanwhile are delivered after the answer. A look (`hovered`, `pressed`) can be ahead of its handler; a
+  value of the program never is.
+- `click`, `pointer` and `key` go to the render side as input; the events they cause come back in the answer and are handled before
+  the reply is written. A request made while a handler is busy waits for the handler.
+- The revision is counted from the answered trees, as before.
+
+**Special cases**
+- *Hot reload:* the thread and the surfaces live on, and motion goes on while the project is checked. The first commit of the new
+  generation replaces the trees; an event of an older generation is dropped.
+- *An output that goes:* the render side closes its surfaces at once and tells the program, whose `each_output` closes the scopes. Commits
+  for a surface that is gone are ignored.
+- *A panic in a handler* is reported by the program as before. *A panic of the render thread* is a defect of Kachel: the program
+  ends with the exit code of a panic instead of going on without a display.
+- *The end:* the program sends `Stop`; the render side closes the surfaces and frees the GPU on its own thread, and the program joins it.
+
+**A moving panel as a texture (M7-05)**
+- It is used when the content of a panel moves as a whole: only `translate_x`, `translate_y` and `opacity` of the panel itself
+  run, `scale` is 1, and the opacity ends at 0 or 1. Any other motion is drawn as before.
+- The content is drawn once at full opacity, at its place on whole device pixels, and the texture is blended with the opacity. A
+  half-faded panel therefore no longer shows its background through its texts; at 0 and 1 the picture is the same as before, which is
+  why the opacity has to end there.
+- A change of the content draws the texture again. It is freed with the first frame after the motion.
+- The frame log gets the fields `texture` (`none`, `drawn`, `moved`).
+
 ## Consequences
 - Folding (`style.rs`), motion state and the frame path of `kachel-ui` are rebuilt around the render tree.
 - Program and render tree hold the texts and props of the nodes twice; the memory budget covers this.

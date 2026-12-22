@@ -4,9 +4,10 @@ Last update: 2026-12-22
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets #152-#162,
-integration branch `test-overhaul`), which cuts the golden suite by theme (ADR 0080), is done and merged (PR #164). Next: M7
-"Freedom" (#151, SPEC 13): the render thread (ADR 0078), custom shaders, images and fonts (ADR 0079). #85 (the JIT within 2x of
-C) stays open without a milestone.
+integration branch `test-overhaul`), which cuts the golden suite by theme (ADR 0080), is done and merged (PR #164). #163 is
+fixed (PR #165). Now: M7 "Freedom" (#151, tickets #166-#182 as M7-01 to M7-17, integration branch `m7-freedom`, strictly one
+after another; SPEC 10.8): the render thread (ADR 0078), custom shaders, images and fonts (ADR 0079). #85 (the JIT within 2x
+of C) stays open without a milestone.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
@@ -226,6 +227,10 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top
   right, which Escape, a click elsewhere or a second click on the clock closes.
+
+## M7 in progress
+- #166 (M7-01) done: the details of the thread, shaders, effects, images, fonts, the scene JSON and the planned codes E0336-E0340 and
+  W0017-W0019 are in ADR 0078 and 0079, as proposed points for the user's review; SPEC 10.8; four glossary terms.
 
 ## Test overhaul
 Spec issue #150, tickets #152-#162, integration branch `test-overhaul`: the golden suite is cut by theme (ADR 0080). 655 cases became

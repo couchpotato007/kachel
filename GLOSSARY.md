@@ -8,12 +8,16 @@
   running motions are combined; what layout and paint read, and what the scene JSON shows under `computed`.
 - **Constraint**: one of the built-in, closed set `num eq ord hash show serde` on a type variable. Not user-extensible.
 - **Derived value**: a named value computed from state and sources, recomputed when they change.
+- **Effect**: a shader set with the property `effect`, which changes the painted picture of an element together with its children. Not a
+  side effect, and not a paint, which fills only the element's own box.
 - **Element**: a node of a UI tree, `Name { props, children }`.
 - **Execution backend**: what runs a checked program: the JIT (the product) or the interpreter (the oracle). Say
   "execution backend" where "backend" alone could also mean a service backend (real or fake) or a surface backend
   (Wayland or headless).
 - **Facts**: what the program side keeps of each node beside the render tree: its values, bindings and handlers. The inspector
   reads the program's side of a node from them.
+- **Font fallback**: taking the characters that the chosen font does not have from a system font. Not the bundled font that stands in
+  for an unknown font name.
 - **Frame clock**: the one time base every running animation advances on; fake time when headless, the compositor's frame
   callbacks on Wayland. It ticks only while an animation runs.
 - **Ghost**: a node the program no longer has and that is still shown while its `exiting` runs. It takes no input.
@@ -25,6 +29,8 @@
   interaction (`hover`, `pressed`) or a phase of its life (`starting` when it appears, `exiting` while it leaves). Not
   "state", which is the reactive cell, and not "variant", which means an enum variant.
 - **Motion**: how a shown value glides to a new target, a spring or a curve with a duration, written after the value with `~`.
+- **Nine slices**: stretching an image so that its corners keep their size, its edges stretch along one axis and its middle along
+  both; asked for with `slice`.
 - **Oracle**: the interpreter in its role as the reference that the JIT's results are compared against.
 - **Package**: a directory of source files sharing one namespace; the unit of import.
 - **Paint**: one entry of the stack that makes up an element's look: a fill, gradient, border, shadow, image or shader. Not
@@ -38,6 +44,8 @@
   outside it.
 - **Project root**: the directory a project is run or checked from; non-standard import paths are relative to it.
 - **Props**: the record of inputs a component receives; props with a default are optional.
+- **Render thread**: the thread that owns the render tree, the surfaces and the GPU on a display. The other one is the *program
+  thread*, which runs the program's code. Headless one thread does both in turns.
 - **Render tree**: the retained tree of plain data that owns layout, motion, modifiers and hit testing of the surfaces. The
   program sets targets in it; it runs no program code.
 - **Revision**: a number that changes when the structure of a shell's tree changes, so that a node path may name another node; an action that names an older revision is refused.
