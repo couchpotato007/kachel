@@ -21,10 +21,8 @@ pub struct Expectation {
 pub enum Target {
     File(String),
     Stdout,
-    /// `step:N`, counted from 1 over the steps that run. Goes away with the old cases (#161).
-    Step(usize),
     /// `step:NAME`, the step that the `steps` file names.
-    Named(String),
+    Step(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,12 +75,11 @@ fn parse_target(word: &str, line: usize) -> Result<Target, String> {
     if word == "stdout" {
         return Ok(Target::Stdout);
     }
-    if let Some(n) = word.strip_prefix("step:") {
-        return match n.parse::<usize>() {
-            Ok(n) if n >= 1 => Ok(Target::Step(n)),
-            _ if is_step_name(n) => Ok(Target::Named(n.to_string())),
-            _ => Err(format!("expect line {line}: `{word}` is neither a step name nor a step number from 1")),
-        };
+    if let Some(name) = word.strip_prefix("step:") {
+        if is_step_name(name) {
+            return Ok(Target::Step(name.to_string()));
+        }
+        return Err(format!("expect line {line}: `{word}` names no step (`step:NAME`, the name starts with a letter)"));
     }
     Ok(Target::File(word.to_string()))
 }
@@ -215,15 +212,15 @@ mod tests {
 
     #[test]
     fn parses_a_full_line() {
-        let parsed = parse("step:5 #moved painted.x = 164\n").unwrap();
+        let parsed = parse("step:half #moved painted.x = 164\n").unwrap();
         assert_eq!(parsed.len(), 1);
         let e = &parsed[0];
         assert_eq!(e.line, 1);
-        assert_eq!(e.target, Target::Step(5));
+        assert_eq!(e.target, Target::Step("half".into()));
         assert_eq!(e.node.as_deref(), Some("moved"));
         assert_eq!(e.path, vec![Seg::Key("painted".into()), Seg::Key("x".into())]);
         assert_eq!(e.value, Some(json!(164)));
-        assert_eq!(e.text, "step:5 #moved painted.x = 164");
+        assert_eq!(e.text, "step:half #moved painted.x = 164");
     }
 
     #[test]
@@ -246,8 +243,9 @@ mod tests {
     #[test]
     fn targets_stdout_and_steps() {
         assert_eq!(parse("stdout . a = 1").unwrap()[0].target, Target::Stdout);
-        assert!(parse("step:0 . a = 1").is_err());
-        assert_eq!(parse("step:half-way . a = 1").unwrap()[0].target, Target::Named("half-way".into()));
+        // A step is addressed by its name only (ADR 0080): a number would move with every step added before it.
+        assert!(parse("step:5 . a = 1").unwrap_err().contains("`step:5` names no step"));
+        assert_eq!(parse("step:half-way . a = 1").unwrap()[0].target, Target::Step("half-way".into()));
         assert!(parse("step:2nd . a = 1").is_err());
     }
 

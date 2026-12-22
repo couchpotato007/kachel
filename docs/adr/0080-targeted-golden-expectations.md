@@ -18,11 +18,11 @@ The cases of `check/` and `explain/` do not have this problem: their stdout is a
    # comment
    out.json #third bounds = {"x": 280, "y": 10, "w": 20, "h": 30}
    out.json #blue computed.inherited = ["text_size", "font_weight"]
-   step:5 #moved painted.x = 164
+   step:half #moved painted.x = 164
    stdout . presses = 1
    ```
    - The **target** is a JSON file the command writes (`out.json`), `stdout` (the whole stdout as one JSON document), or
-     `step:N` (the stdout of the N-th step of a `steps` file, counted from 1 over the steps that run).
+     `step:NAME` (the stdout of the step that the `steps` file names, see the amendment).
    - The **selector** is `#ID`, the one node of the scene whose `id` is `ID` (anywhere in the document; none or several is a
      failure), or `.`, the document's root.
    - The **path** is a chain of keys and indices: `computed.padding[3]`, `children[0].bounds`.
@@ -31,7 +31,7 @@ The cases of `check/` and `explain/` do not have this problem: their stdout is a
    - A failure names the line, the expected value and the actual one, so writing an expectation is: write a guess, read the
      actual value, check it against what the program should do.
 2. **What is no longer compared whole.** A JSON file named as a target is not listed in `artifacts` and is not kept in the
-   case. When `stdout` or a `step:N` is a target, the case keeps no `stdout` file; the steps' `!` marks are still checked.
+   case. When `stdout` or a `step:NAME` is a target, the case keeps no `stdout` file; the steps' `!` marks are still checked.
    PNGs and everything else in `artifacts` stay byte-exact. `kachel render` always writes the PNG beside the scene: when the
    scene `X.json` is a target and `X.png` is not an artifact, the harness deletes the PNG too.
 3. **`expect` is written by hand.** `UPDATE_GOLDEN=1` never writes or changes it: what matters is the author's decision, not
@@ -75,15 +75,16 @@ touched 90 to 170 files. Decided with the user on 2026-12-22:
    keeps its exact output (ADR 0010).
 4. **Named steps.** A line of a `steps` file may name its step: `NAME: COMMAND`, or `NAME: ! COMMAND` for one that must
    fail. A name is made of letters, digits, `_` and `-`, starts with a letter and is used once in the file. An expectation
-   addresses it as `step:NAME`, so that a step added in the middle moves nothing. Addressing by number (`step:5`) goes away
-   when the old cases are migrated (#161).
+   addresses it as `step:NAME`, so that a step added in the middle moves nothing. There is no addressing
+   by number (`step:5`).
 5. **Both execution backends.** Every case that runs a program runs on the JIT and on the interpreter, against the same
    expectations, stepped cases and cases with an `env` file included. Left out are only a case that names a backend itself
    (`--backend`) and a case with a file `interp_skip`, which holds the reason. A case never exists twice for the backends.
 6. **`absent`.** The word `absent` as the value asks that there is nothing: `#box paint_run = absent` (no such field on the
    node, which must exist), `#ghost . = absent` (no node with this id).
 7. **The guard.** The harness fails when a case outside `*_format` keeps a whole scene: in an artifact, in `stdout` or in the
-   output of a step (#161). The message names the case and this rule. Each format an agent reads has exactly one
-   `*_format` case.
+   output of a step. The message names the case, the place and this rule. A scene is JSON with a node that has `bounds` and
+   `children` (also inside a string, as in an MCP result), or the outline of `inspect tree`. Blessing is refused as well.
+   Each format an agent reads has exactly one `*_format` case; `docs/test-overhaul/README.md` lists them.
 
 `docs/test-overhaul/` maps every case of the old suite to the case and the expectation that covers it now.
