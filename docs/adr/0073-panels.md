@@ -111,3 +111,13 @@ Limits, which the calendar of the sample bar lives with:
 - On sway an `OnDemand` panel has no focus until it is clicked, so a focus loss before the first click does nothing.
 - Anything that takes the focus closes the panel too, for example a workspace switch by key.
 
+Motion: a popup or a panel runs its own motion, with its own pointer and focus. Before #125 the motion of the parent surface
+wrote the shown values into the child's tree, and the child's layout folded the styles again over them, so `starting`,
+`exiting` and transitions were listed in `animations` but never painted on a popup or a panel. Now the parent's motion visits
+only the root of a child, so that it can leave as a ghost; the child's content is stepped by the child's motion before its
+size is taken. A leaving child keeps the content it showed last. Golden: `inspect/panel_motion`.
+
+The surface of a panel cuts off what is painted outside it, such as a shadow or a slide. A panel that has either puts its
+card in a panel with a clear padding (the calendar of the sample bar). A press on that padding is a press on the panel and
+does not dismiss it.
+

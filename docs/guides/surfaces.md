@@ -176,6 +176,8 @@ and removing it closes it. A `Panel` takes no room in its parent's flow, like a 
   surface has the focus (#125), which is how `on_dismiss` sees a focus loss.
 - Lifecycle: `starting` runs when the panel opens, and a removed panel keeps its surface until its `exiting` style has
   settled.
+- The surface is as large as the panel and cuts off what is painted outside it. For a shadow or a slide, give the panel a
+  clear padding and put the card with the background and the shadow inside it, as `examples/bar/calendar.kl` does.
 - A `Popup` inside a panel is a surface of the panel (`popup-N`, parented to it).
 - Each panel is named `panel-N`, counted from 1 per run. Its scene has `kind` `panel`, `parent`, `output`, `position` (the
   top left corner on its output), `keyboard` and `exclusive_zone`.

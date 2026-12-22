@@ -55,9 +55,11 @@ component Calendar({close})
   derived day = part(now, "%d")
   derived weekday = part(now, "%u")
   derived rows = weeks(lead(day, weekday), days_in(year, month))
-  Panel { position = TopRight, margin = 8px, keyboard = OnDemand, on_dismiss = close,
-    style = [s.bg_linear_to_b, s.from(#3b4252), s.to(#2e3440), s.rounded_lg, s.shadow_xl, s.p(3), s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
-    Column { style = [s.gap_px(2px)],
+  -- The surface of a panel is as large as the panel and cuts off what is painted outside: the panel is a clear margin around
+  -- the card, wide enough for the card's shadow and for its slide.
+  Panel { position = TopRight, keyboard = OnDemand, on_dismiss = close,
+    style = [s.pt(2), s.pr(2), s.pb(10), s.pl(6), s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
+    Column { style = [s.gap_px(2px), s.bg_linear_to_b, s.from(#3b4252), s.to(#2e3440), s.rounded_lg, s.shadow_xl, s.p(3)],
       Text { text = time.format(now, "%B %Y"), id = "calendar-title", style = [s.font_bold, s.text_sm, s.fg(#eceff4), s.self_center] },
       Row { style = [s.gap_px(2px)],
         for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] key name do

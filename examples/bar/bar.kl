@@ -32,8 +32,8 @@ component LongDate()
   }
 end
 
--- The current time, updated every second. A click shows the date beside it, and Escape hides it again (#115): the row
--- takes keys once a click has focused it. While the pointer is over the clock it shows the seconds too (#117).
+-- The current time, updated every second. A click shows the date beside it and the calendar under it (#125); what closes the
+-- calendar hides the date too. Escape on the row, which takes keys once a click has focused it, does the same (#115). While the pointer is over the clock it shows the seconds too (#117).
 component Clock({format = "%H:%M", color = #ffffff})
   state show_date = false
   state hovering = false

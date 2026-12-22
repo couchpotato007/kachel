@@ -197,11 +197,14 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
 - #123 (M5-16) done, ADR 0074 (proposed): `kachel mcp`, an MCP server over stdio with one tool per inspector method; attached
   to a running shell (looked up at every call) or `--headless PATH` (a child process that ends with the server). Written by
   hand, both protocol eras. `reload` answers `ms` and `compiled` as null; `reload.status` has them.
-  Next: #125 (sample bar demo), then #126, #127.
+- #125 (M5-18) built, open until the user has checked it on niri: `on_dismiss` on `Panel` (ADR 0073 amendment), the calendar
+  panel of the sample bar, and a fix: popups and panels never showed their `starting`, `exiting` and transitions, as their
+  layout folded the styles over the shown values; each now runs its own motion.
+  Next: #126, #127.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
-  Escape closes the date panel; hovering the clock shows the seconds
-  and a tooltip with the long date; the clock click also opens a panel at the top right, whose `year` button opens a popup.
+  hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top
+  right, which Escape, a click elsewhere or a second click on the clock closes.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
