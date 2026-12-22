@@ -65,9 +65,29 @@ pub enum Keyboard
   Exclusive
 end
 
---- One paint of an element's box, in a `paint` list (M6, ADR 0076): `Fill(c)` fills the box with the color `c`. The list is
---- painted from the first paint to the last, so a later paint is on top of an earlier one. The order of the variants is
---- fixed: the UI reads them by tag.
+--- The direction of a gradient: towards a side or a corner of the box (M6, ADR 0076). `Left` and `Right` are `Placement`s, so
+--- the sides are `ToLeft` and `ToRight`.
+pub enum Direction
+  Up
+  Down
+  ToLeft
+  ToRight
+  ToTopLeft
+  ToTopRight
+  ToBottomLeft
+  ToBottomRight
+end
+
+--- What is painted in an element's box, from the first entry to the last (M6, ADR 0076): a fill, a linear gradient through
+--- evenly spaced colors, a border on all sides or one side, a shadow outside the box. Paints take no room in the layout.
+--- The order of the variants is fixed: the UI reads them by tag.
 pub enum Paint
   Fill(Color)
+  Gradient(Direction, [Color])
+  Border(Length, Color)
+  BorderTop(Length, Color)
+  BorderRight(Length, Color)
+  BorderBottom(Length, Color)
+  BorderLeft(Length, Color)
+  Shadow({x: Length, y: Length, blur: Length, spread: Length, color: Color})
 end

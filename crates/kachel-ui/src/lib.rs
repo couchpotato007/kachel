@@ -787,7 +787,8 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
 }
 
 /// Paints the box of `node`: its shadows, then its background (a linear gradient replaces the colour), then its paint stack
-/// (M6, ADR 0076), then its border (ADR 0070). The shadows are drawn last layer first, so the first layer is on top, as in CSS. A transparent background
+/// (M6, ADR 0076), drawn in order from the first paint to the last, then its border (ADR 0070). A shadow is drawn outside
+/// the box. The shadows are drawn last layer first, so the first layer is on top, as in CSS. A transparent background
 /// is not filled.
 fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
     let b = node.painted;
@@ -810,8 +811,26 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
         painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(c.background, opacity));
     }
     for item in &node.paint {
-        match *item {
-            PaintItem::Fill(color) => painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(color, opacity)),
+        match item {
+            PaintItem::Fill(color) => painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(*color, opacity)),
+            PaintItem::Gradient { direction, stops } => match stops.as_slice() {
+                [] => {}
+                [only] => painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(*only, opacity)),
+                _ => {
+                    let last = (stops.len() - 1) as f32;
+                    let stops: Vec<(f32, [u8; 4])> =
+                        stops.iter().enumerate().map(|(i, color)| (i as f32 / last, scaled(*color, opacity))).collect();
+                    painter.gradient(rect, c.radius * s, *direction, &stops);
+                }
+            },
+            PaintItem::Border { widths, color } => {
+                if widths.iter().any(|width| *width > 0.0) {
+                    painter.border(rect, c.radius * s, widths.map(|width| width * s), scaled(*color, opacity));
+                }
+            }
+            PaintItem::Shadow { x, y, blur, spread, color } => {
+                painter.shadow(rect, c.radius * s, [x * s, y * s], blur * s, spread * s, scaled(*color, opacity));
+            }
         }
     }
     draw_border(node, painter, c, opacity);

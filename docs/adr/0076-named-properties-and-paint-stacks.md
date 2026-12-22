@@ -69,6 +69,8 @@ end
   `text_size` and `font_weight` (M6-03).
 - A computed `opacity` is clamped to 0.0 to 1.0 and a `scale` to 0 or more; a literal opacity outside that range is E0331.
   Transforms are paint only, as in M5 (M6-03).
+- A `Gradient` with one color fills the box with it, with none paints nothing. `Direction` maps to the eight directions of ADR 0070
+  (`Up` is `to_t`). Paints are drawn in stack order; a shadow is not painted under its box (M6-04).
 
 ## Alternatives
 - Keep the utilities and add properties for the common cases: two ways to say everything.
