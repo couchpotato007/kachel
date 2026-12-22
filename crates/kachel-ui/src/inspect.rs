@@ -461,6 +461,22 @@ pub(crate) fn grabs(open: &Open) -> bool {
     matches!(open.kind, SurfaceKind::Popup { .. }) && open.desc.popup.as_ref().is_some_and(|popup| popup.grab)
 }
 
+/// Whether an open surface can be dismissed by a press outside, `Escape` or lost focus (#125, ADR 0073): a grabbing popup, or
+/// a panel with an `on_dismiss`. A surface whose root is leaving is never dismissed.
+pub(crate) fn can_dismiss(open: &Open) -> bool {
+    let Some((node, _)) = open.last.as_ref() else {
+        return false;
+    };
+    if node.exiting {
+        return false;
+    }
+    match open.kind {
+        SurfaceKind::Popup { .. } => grabs(open),
+        SurfaceKind::Panel { .. } => dismiss_handler(node).is_some(),
+        SurfaceKind::Bar => false,
+    }
+}
+
 /// Adds `dismissed` to a reply when a press dismissed popups (#118): the names in call order, nothing when there are none.
 fn with_dismissed(mut reply: Json, dismissed: Vec<String>) -> Json {
     if !dismissed.is_empty() {
@@ -1206,7 +1222,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .open
             .iter()
             .enumerate()
-            .filter(|(_, open)| grabs(open) && !ancestors.contains(&open.id))
+            .filter(|(_, open)| can_dismiss(open) && !ancestors.contains(&open.id))
             .map(|(at, _)| at)
             .collect();
         self.dismiss(candidates)
@@ -1238,7 +1254,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// `Escape` that no handler took on the surface at `index` (#118): a popup with an `on_dismiss` runs it. Returns the name
     /// of the popup dismissed, or None.
     fn dismiss_escape(&mut self, index: usize) -> Result<Option<String>, RpcError> {
-        if !matches!(self.open[index].kind, SurfaceKind::Popup { .. }) {
+        if !can_dismiss(&self.open[index]) {
             return Ok(None);
         }
         let Some(value) = self.open[index].last.as_ref().and_then(|(node, _)| dismiss_handler(node)) else {

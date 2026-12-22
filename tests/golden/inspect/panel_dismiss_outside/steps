@@ -1,0 +1,6 @@
+# panel_dismiss_outside (#125): an outside press closes a panel with on_dismiss and is consumed; the next click runs on_click.
+inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0
+inspect --socket {socket} state.get path=Bar
+inspect --socket {socket} tree
+inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0
+inspect --socket {socket} state.get path=Bar

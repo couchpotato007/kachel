@@ -453,8 +453,22 @@ fn golden_cases() {
     );
 }
 
-/// A case whose command writes files (`--out` in its `cmd`) and whose expected exit code is 0 must list them in an
-/// `artifacts` file: otherwise its PNG and JSON files are never compared (the M4-05 defect).
+/// The files a case writes with `--out`, in its `cmd` or in a step (#125): `--out NAME` or `--out=NAME`.
+fn written_files(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut out = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        if *word == "--out" {
+            out.extend(words.get(at + 1).map(|name| name.to_string()));
+        } else if let Some(name) = word.strip_prefix("--out=") {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// A case whose command or steps write files (`--out`) and whose expected exit code is 0 must list every one of them in an
+/// `artifacts` file: otherwise its PNG and JSON files are never compared (the M4-05 defect, #125).
 #[test]
 fn cases_that_write_files_list_them_as_artifacts() {
     let mut cases = Vec::new();
@@ -462,16 +476,31 @@ fn cases_that_write_files_list_them_as_artifacts() {
     let mut missing = Vec::new();
     for case in &cases {
         let cmd = fs::read_to_string(case.join("cmd")).unwrap_or_default();
-        let writes = cmd.split_whitespace().any(|word| word == "--out" || word.starts_with("--out="));
+        let steps = fs::read_to_string(case.join("steps")).unwrap_or_default();
         let expected_exit = read_expected(case, "exit", "0");
-        if writes && expected_exit.trim() == "0" && !case.join("artifacts").is_file() {
-            missing.push(case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string());
+        if expected_exit.trim() != "0" {
+            continue;
+        }
+        let listed = fs::read_to_string(case.join("artifacts")).unwrap_or_default();
+        let listed: Vec<&str> = listed.split_whitespace().collect();
+        let name = case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string();
+        let writes = written_files(&cmd).into_iter().chain(written_files(&steps));
+        let unlisted: Vec<String> = writes.filter(|file| !listed.contains(&file.as_str())).collect();
+        if !unlisted.is_empty() {
+            missing.push(format!("{name}: {}", unlisted.join(", ")));
         }
     }
     assert!(
         missing.is_empty(),
-        "{} case(s) write files with --out but have no `artifacts` file listing them:\n  {}",
+        "{} case(s) write files with --out that their `artifacts` file does not list:\n  {}",
         missing.len(),
         missing.join("\n  ")
     );
+}
+
+#[test]
+fn written_files_reads_both_forms_of_out() {
+    assert_eq!(written_files("inspect screenshot surface=x --out a.png"), vec!["a.png".to_string()]);
+    assert_eq!(written_files("run --out=b.json main.kl"), vec!["b.json".to_string()]);
+    assert!(written_files("inspect tree").is_empty());
 }

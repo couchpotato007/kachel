@@ -12,13 +12,13 @@ use kachel_ir::{Anchor, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, Surf
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, RenderError};
 use serde_json::{json, Value as Json};
 
-use crate::inspect::{grabs, mark, CarriedWait, Inspector, KeyPress, Pointer};
+use crate::inspect::{can_dismiss, grabs, mark, CarriedWait, Inspector, KeyPress, Pointer};
 use crate::motion::{Motion, FRAME_MS};
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
 use crate::{
-    layout, opt_length, paint, popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass, Node, Placement, Position,
-    Tree,
+    lay_out, layout, opt_length, paint, popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass, Node, Placement,
+    Position, Tree,
 };
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
@@ -201,6 +201,9 @@ pub enum BackendEvent {
     /// The compositor dismissed the popup `surface`: an outside click on another client's surface, or a press the compositor
     /// took for its grab (#119). The shell runs the dismissal of the popup as a press outside does (ADR 0072 point 9).
     PopupDone(SurfaceId),
+    /// The keyboard focus is now on `surface` (one of the shell's surfaces), or on None when it is on no surface of the shell
+    /// (#125, ADR 0073). The shell applies only the last one of a batch, after the other events of the batch.
+    Focus(Option<SurfaceId>),
 }
 
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
@@ -411,6 +414,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     /// The popups the compositor dismissed (`BackendEvent::PopupDone`) whose node is still requested: the next sync closes
     /// and opens them again (#119).
     compositor_dismissed: Vec<SurfaceId>,
+    /// The surface that has the keyboard focus, as the last `BackendEvent::Focus` said (#125), or None.
+    focused: Option<SurfaceId>,
     /// Reduce Motion (#124): given to the `Motion` of each surface the shell opens. Set by `set_reduced_motion`, read once
     /// from the environment by the caller (`motion::reduced_from_env`).
     reduced_motion: bool,
@@ -455,6 +460,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             revision: 1,
             revision_seen: None,
             compositor_dismissed: Vec::new(),
+            focused: None,
         }
     }
 
@@ -638,8 +644,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if events.is_empty() {
             return;
         }
+        let mut focus = None;
         for event in events {
             match event {
+                BackendEvent::Focus(surface) => focus = Some(surface),
                 BackendEvent::Outputs(outputs) => self.tree.runtime().set_outputs(outputs),
                 BackendEvent::Pointer { surface, action, x, y } => self.pointer_event(surface, action, x, y),
                 BackendEvent::Frame(surface) => self.frame_callback(surface),
@@ -652,8 +660,41 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 BackendEvent::PopupDone(surface) => self.popup_done(surface),
             }
         }
+        // The focus comes last, after the presses of the batch, which may have dismissed a panel (#125): the frame makes the
+        // dismissed panels leave, and a leaving panel is not dismissed again.
+        if let Some(surface) = focus {
+            self.tree.settle();
+            self.frame();
+            self.focus_changed(surface);
+        }
         self.tree.settle();
         self.frame();
+    }
+
+    /// The keyboard focus moved to `surface` (#125, ADR 0073). The panels with an `on_dismiss` that hold the old focus and not
+    /// the new one are dismissed, the deepest first. A focus that was on no surface dismisses nothing.
+    fn focus_changed(&mut self, surface: Option<SurfaceId>) {
+        let old = std::mem::replace(&mut self.focused, surface);
+        if old == surface {
+            return;
+        }
+        let Some(old) = old else {
+            return;
+        };
+        let candidates: Vec<usize> = self
+            .open
+            .iter()
+            .enumerate()
+            .filter(|(_, open)| {
+                matches!(open.kind, SurfaceKind::Panel { .. })
+                    && can_dismiss(open)
+                    && self.ancestry(old).contains(&open.id)
+                    && !surface.is_some_and(|new| self.ancestry(new).contains(&open.id))
+            })
+            .map(|(at, _)| at)
+            .collect();
+        // A panic of a handler is reported by the handler's transaction; the others still run.
+        let _ = self.dismiss(candidates);
     }
 
     /// The surface a key of the keyboard focus of `surface` goes to (#119): the most recently opened grabbing popup of it, its
@@ -822,12 +863,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 Bounds { x: origin.0, y: origin.1, w: size.0, h: size.1 },
             ),
         };
+        let now = self.tree.runtime().frame_time_ms();
         let mut seen: Vec<Rc<str>> = Vec::new();
-        for request in requests {
+        for mut request in requests {
             seen.push(request.ident.clone());
             if self.skipped_popups.iter().any(|(p, i)| *p == parent && *i == request.ident) {
                 continue;
             }
+            let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
+            let motion = self.animate_child(existing, &mut request.node, now);
             let (width, height) = popup_size(&request.node, &mut self.fonts, &mut self.measure);
             let (position, shown) = match request.node.kind {
                 Kind::Popup { placement, align, offset } => {
@@ -850,7 +894,6 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 }
                 _ => unreachable!("a popup request is a popup or a panel node"),
             };
-            let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
             let index = match existing {
                 Some(at) => {
                     let open = &self.open[at];
@@ -893,6 +936,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 None => self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown),
             };
             if let Some(index) = index {
+                self.open[index].motion = motion;
                 self.draw_popup(index, request.node, (width, height));
             }
         }
@@ -906,6 +950,32 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.close_popup(id);
         }
         self.skipped_popups.retain(|(p, i)| *p != parent || seen.contains(i));
+    }
+
+    /// Folds the styles of a popup or a panel and runs its own motion at `now` (#125), before its size is taken: `node` then
+    /// has the values it shows. The motion is the one of the open surface at `existing`, or a new one, and is given back to
+    /// be stored in the surface, which may be closed and opened again. A child that is leaving is a ghost of its parent's
+    /// motion: it keeps the content it showed last, and its root takes the values of the ghost.
+    fn animate_child(&mut self, existing: Option<usize>, node: &mut Node, now: i64) -> Motion {
+        let Some(open) = existing.map(|at| &mut self.open[at]) else {
+            let mut motion = Motion::new(self.reduced_motion);
+            crate::resolve(node, crate::style::Inherit::default());
+            motion.step(node, now);
+            return motion;
+        };
+        let mut motion = std::mem::take(&mut open.motion);
+        if let (true, Some((last, _))) = (node.exiting, &open.last) {
+            let mut shown = last.clone();
+            shown.folded = node.folded.take();
+            shown.animations = std::mem::take(&mut node.animations);
+            shown.exiting = true;
+            *node = shown;
+        } else {
+            mark(node, "0", &open.pointer, open.focus.as_deref());
+            crate::resolve(node, crate::style::Inherit::default());
+            motion.step(node, now);
+        }
+        motion
     }
 
     /// Opens the surface of a popup or a panel of `parent` at `position` with `size` (#118, #120): a popup at the parent's
@@ -1064,9 +1134,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         open.desc.width = width;
         open.desc.height = height;
         let scale = open.desc.scale;
-        let focus = open.focus.clone();
-        mark(&mut node, "0", &open.pointer, focus.as_deref());
-        let pass = layout(&mut node, width, height, &mut self.fonts, &mut self.measure, None, None);
+        let pass = lay_out(&mut node, width, height, &mut self.fonts, &mut self.measure, None);
         let requests = popups_of(&node, width, height);
         let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, [0, 0, 0, 0]) else {
             self.render_error.get_or_insert(RenderError::EmptyFrame {
@@ -1175,7 +1243,6 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             note_duplicate_ids(&mut self.warned_ids, &open.name, &node);
             open.frames += 1;
-            animating |= open.motion.is_running();
             let requests = popups_of(&node, width, height);
             let (id, origin, desc) = (open.id, open.origin, open.desc.clone());
             open.last = Some((node, list));
@@ -1184,6 +1251,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.pass = pass;
             // The popups of the surface are drawn after it, whenever it is drawn (#118).
             self.sync_popups(id, desc, origin, requests);
+            // Its popups and panels share its scope, and have their own motion (#125).
+            animating |= self.open.iter().any(|open| open.scope == scope && open.motion.is_running());
         }
         // A paced backend answers each frame with a callback (`frame_callback`): no timer is needed (ADR 0032).
         if animating && !self.backend.paces_frames() {
@@ -1218,16 +1287,27 @@ pub(crate) fn dismiss_handler(node: &Node) -> Option<Owned> {
 /// The popups of a laid-out surface of `width` x `height`, in tree order.
 fn popups_of(node: &Node, width: f32, height: f32) -> Vec<PopupRequest> {
     let mut out = Vec::new();
-    popups_in(node, None, Bounds { x: 0.0, y: 0.0, w: width, h: height }, true, &mut out);
+    popups_in(node, None, Bounds { x: 0.0, y: 0.0, w: width, h: height }, true, node.exiting, &mut out);
     out
 }
 
 /// The popups below `node` (#118), appended to `out`. A popup is not walked into: its content is its own surface. `anchor`
 /// is the painted bounds of the nearest ancestor that is not a component, or `surface` when there is none. `root` is true
-/// for the root of the surface, which is never a popup request.
-fn popups_in(node: &Node, anchor: Option<Bounds>, surface: Bounds, root: bool, out: &mut Vec<PopupRequest>) {
+/// for the root of the surface, which is never a popup request. A popup below a leaving node is leaving too (`exiting`): the
+/// ghost may be the component that builds it (#125).
+fn popups_in(
+    node: &Node,
+    anchor: Option<Bounds>,
+    surface: Bounds,
+    root: bool,
+    exiting: bool,
+    out: &mut Vec<PopupRequest>,
+) {
+    let exiting = exiting || node.exiting;
     if node.kind.is_own_surface() && !root {
-        out.push(PopupRequest { ident: node.ident.clone(), anchor: anchor.unwrap_or(surface), node: node.clone() });
+        let mut child = node.clone();
+        child.exiting = exiting;
+        out.push(PopupRequest { ident: node.ident.clone(), anchor: anchor.unwrap_or(surface), node: child });
         return;
     }
     let below = match node.kind {
@@ -1235,7 +1315,7 @@ fn popups_in(node: &Node, anchor: Option<Bounds>, surface: Bounds, root: bool, o
         _ => Some(node.painted),
     };
     for child in &node.children {
-        popups_in(child, below, surface, false, out);
+        popups_in(child, below, surface, false, exiting, out);
     }
 }
 
@@ -1862,6 +1942,107 @@ end
             assert_eq!(texts(root), vec!["1".to_string()], "a closed popup runs nothing");
         });
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A bar with a clock button, and a panel open from the start with an `on_dismiss` that counts its runs and closes it. The
+    /// panel holds a popup of its own (#125). The first text of the bar is the count of dismissals, the second the clicks.
+    const PANEL_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  state open = true
+  state dismissed = 0
+  state clicks = 0
+  Row {
+    Text { text = "{dismissed}" },
+    Button { id = "clock", text = "clock", on_click = fn() clicks = clicks + 1 end },
+    Text { text = "{clicks}" },
+    if open then
+      Panel { position = TopRight, keyboard = OnDemand,
+        on_dismiss = fn()
+          open = false
+          dismissed = dismissed + 1
+        end,
+        style = [s.w_px(80px), s.h_px(40px)],
+        Popup { placement = Below, Text { text = "p" } },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// Opens the panel program with a queued backend; calls `body` with the shell (#125).
+    fn with_panel_program(
+        name: &str,
+        body: impl FnOnce(&mut Shell<'_, '_, Scripted>, &Rc<std::cell::RefCell<Vec<BackendEvent>>>),
+    ) {
+        let dir = std::env::temp_dir().join(format!("kachel-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, PANEL_PROGRAM).expect("the program is written");
+        let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let opened = Rc::new(Cell::new(0));
+        let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+        with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| body(shell, &queued));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The first two texts of the bar: the dismissals and the clicks of the program (#125).
+    fn counts(shell: &Shell<'_, '_, Scripted>) -> (String, String) {
+        let root = &shell.open[0].last.as_ref().expect("a frame").0;
+        let texts = texts(root);
+        (texts[0].clone(), texts[1].clone())
+    }
+
+    /// A focus that leaves a panel with an `on_dismiss` dismisses it once (#125). A focus that moves to the panel's own popup
+    /// dismisses nothing, and a focus that stays on no surface does nothing.
+    #[test]
+    fn a_focus_that_leaves_a_panel_dismisses_it_once() {
+        with_panel_program("focus-leaves", |shell, queued| {
+            let panel = shell.open[1].id;
+            let popup = shell.open[2].id;
+            queued.borrow_mut().push(BackendEvent::Focus(Some(panel)));
+            shell.apply_backend_events();
+            assert_eq!(counts(shell).0, "0", "a focus that arrives dismisses nothing");
+            queued.borrow_mut().push(BackendEvent::Focus(Some(popup)));
+            shell.apply_backend_events();
+            assert_eq!(counts(shell).0, "0", "the panel's own popup keeps the panel");
+            queued.borrow_mut().push(BackendEvent::Focus(None));
+            shell.apply_backend_events();
+            assert_eq!(counts(shell).0, "1", "the focus left the panel: it is dismissed");
+            assert_eq!(shell.open.len(), 1, "the panel is closed");
+            queued.borrow_mut().push(BackendEvent::Focus(None));
+            shell.apply_backend_events();
+            assert_eq!(counts(shell).0, "1", "no focus again dismisses nothing");
+        });
+    }
+
+    /// A batch of a focus loss, a press on the clock button and its release dismisses the panel once, and the press is
+    /// consumed: the button's `on_click` does not run (#125). The focus is looked at after the press.
+    #[test]
+    fn a_press_outside_in_the_batch_of_a_focus_loss_dismisses_once() {
+        with_panel_program("batch", |shell, queued| {
+            let bar = shell.open[0].id;
+            let panel = shell.open[1].id;
+            queued.borrow_mut().push(BackendEvent::Focus(Some(panel)));
+            shell.apply_backend_events();
+            queued.borrow_mut().extend([
+                BackendEvent::Focus(None),
+                BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 2.0, y: 2.0 },
+                BackendEvent::Pointer { surface: bar, action: PointerAction::Up, x: 2.0, y: 2.0 },
+            ]);
+            shell.apply_backend_events();
+            assert_eq!(
+                counts(shell),
+                ("1".to_string(), "0".to_string()),
+                "dismissed once, and the press did not click"
+            );
+            assert_eq!(shell.open.len(), 1, "the panel is closed");
+        });
     }
 
     fn texts(node: &Node) -> Vec<String> {

@@ -305,6 +305,19 @@ pub fn layout(
     if let Some((motion, now)) = motion {
         motion.step(root, now);
     }
+    lay_out(root, width, height, fs, measure, previous)
+}
+
+/// `layout` of a tree whose styles are folded and whose motion has run: the values its nodes show are the ones laid out. The
+/// popups and panels use it, as their size depends on those values (#125).
+pub(crate) fn lay_out(
+    root: &mut Node,
+    width: f32,
+    height: f32,
+    fs: &mut FontSystem,
+    measure: &mut Measure,
+    previous: Option<&Node>,
+) -> LayoutPass {
     if let Some(previous) = previous {
         if same_layout(root, previous) {
             copy_bounds(root, previous);

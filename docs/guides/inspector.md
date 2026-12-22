@@ -29,7 +29,9 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
 - Popups are surfaces (the surfaces guide): `popup-N` with `kind`, `parent`, `position` and `grab` in the tree. A press
   on a surface (a `click`, or a `pointer` `down`) outside a grabbing popup dismisses it, and the reply gets `dismissed`:
   the names of the popups dismissed, in call order, and no press or `on_click` runs. `key` with `Escape` on a popup
-  dismisses it when no handler took the key; its reply gets `dismissed` with the one name.
+  dismisses it when no handler took the key; its reply gets `dismissed` with the one name. A panel with `on_dismiss` is
+  dismissed the same way by a press outside it and by an unhandled `Escape` (#125). The inspector does not simulate a loss
+  of keyboard focus: that comes from the compositor on Wayland only.
 - Panels are surfaces too (ADR 0073): `panel-N` with `kind` `panel`, `parent`, `output`, `position`, `keyboard` and
   `exclusive_zone` in the tree. A `click` on a panel's button or a `key` reaches it like any surface.
 - `fake.log service=niri`: the actions the fake niri recorded so far. `clock.advance by=N`: moves a fake clock (`E0014`

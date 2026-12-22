@@ -766,7 +766,7 @@ impl Motion {
             running: false,
             reduced: self.reduced,
         };
-        visit(&mut pass, root, None, style::Inherit::default());
+        visit(&mut pass, root, None, style::Inherit::default(), true);
         let Pass { next, exits, mut running, .. } = pass;
         // The nodes of the last frame that are gone now, whose parent is still there, become ghosts.
         let left = std::mem::replace(&mut self.exits, exits);
@@ -966,7 +966,17 @@ fn field_named(name: &str) -> Option<Field> {
 
 /// One node of a frame and its children (see `Motion::step`): the runs of its fields are recorded in `pass`, and the node is
 /// kept as an exit when it has an `exiting` modifier (#112).
-fn visit(pass: &mut Pass<'_>, node: &mut Node, parent_color: Option<[u8; 4]>, parent_inherit: style::Inherit) {
+///
+/// The content of a popup or a panel is not visited with the surface that holds it: it is a surface of its own, with its own
+/// motion, which knows its pointer (#125). Only its root is, so that it can leave as a ghost. `is_root` is true for the root
+/// of the surface that is stepped.
+fn visit(
+    pass: &mut Pass<'_>,
+    node: &mut Node,
+    parent_color: Option<[u8; 4]>,
+    parent_inherit: style::Inherit,
+    is_root: bool,
+) {
     let prev = pass.prev;
     let now = pass.now;
     let ident = Rc::clone(&node.ident);
@@ -1046,9 +1056,13 @@ fn visit(pass: &mut Pass<'_>, node: &mut Node, parent_color: Option<[u8; 4]>, pa
         child_inherit = folded.inherit;
     }
     node.animations = animations;
+    if node.kind.is_own_surface() && !is_root {
+        pass.next.insert(ident.to_string(), props);
+        return;
+    }
     let mut previous_child: Option<Rc<str>> = None;
     for child in node.children.iter_mut() {
-        visit(pass, child, child_color, child_inherit);
+        visit(pass, child, child_color, child_inherit, false);
         if node_has_modifier(element_root(child), Some(ModifierKind::Exiting)) {
             let last = LastNode {
                 node: child.clone(),
