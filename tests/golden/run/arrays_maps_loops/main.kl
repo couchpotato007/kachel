@@ -1,0 +1,184 @@
+-- Arrays, maps and loops: arrays are values (copied when shared), the array builtins, maps with their order, for and
+-- while loops with break and continue, and a loop as an expression.
+import "std/map"
+
+-- An array literal is a value (like a tuple), so a let of it is generalised: the empty array has any element type.
+let nothing = []
+
+-- An unannotated parameter that a for loop iterates is taken to be an array.
+fn total(xs)
+  var sum = 0
+  for x in xs do
+    sum += x
+  end
+  sum
+end
+
+pub fn main()
+  -- Array basics: literal, index, len, append that leaves the original, equality and order, empty and ranges.
+  let xs = [10, 20, 30]
+  print("array: {show(xs)}")
+  print("index 1: {xs[1]}")
+  print("len: {len(xs)}")
+  print("append result: {show(append(xs, 40))}")
+  print("original after append: {show(xs)}")
+  print("empty array: {show([])}")
+  print("array ==: {xs == [10, 20, 30]}")
+  print("array <: {[1, 2] < [1, 3]}")
+  print("string array: {show(["a", "b"])}")
+  print("range value: {show(range(0, 3))}")
+  print("empty range value: {show(range(5, 2))}")
+  let empty: [int] = []
+  print("length of an annotated empty array: {len(empty)}")
+
+  -- Regression: append copies when the array is shared (M1 ticket #11): after b = a, b keeps its value.
+  var a = [1]
+  var b = a
+  a = append(a, 2)
+  print("appended original: {show(a)}")
+  print("shared copy kept: {show(b)}")
+  var c = [0]
+  for i in range(1, 4) do
+    c = append(c, i)
+  end
+  print("grown in a loop: {show(c)}")
+  var d = c
+  c = append(c, 9)
+  print("copy kept after append: {show(d)}")
+  print("grown after copy: {show(c)}")
+
+  -- An update of a shared array copies it; a nested update changes only its part; append grows what it is given.
+  var ws = [1, 2, 3]
+  let kept = ws
+  ws[0] = 10
+  print("updated array: {show(ws)}")
+  print("kept copy: {show(kept)}")
+  var grid = [[1, 2], [3, 4]]
+  let row = grid[1]
+  grid[1][0] = 30
+  print("grid after a nested update: {show(grid)}")
+  print("row taken before the update: {show(row)}")
+  var ys = []
+  for i in range(0, 5) do
+    ys = append(ys, i * i)
+  end
+  print("squares grown from an empty array: {show(ys)}")
+  let ints: [int] = nothing
+  let names: [string] = nothing
+  print("generalised empty array as [int] and [string]: {len(ints) + len(names)}")
+  var zs = ints
+  zs = append(zs, 7)
+  print("generalised empty array grown: {show(zs)}")
+  print("length of the generalised empty array: {len(nothing)}")
+  var pts = [{x = 1, y = 2}, {x = 3, y = 4}]
+  pts[1].y = 40
+  print("record in an array updated: {show(pts)}")
+
+  -- Maps: from a list of pairs, lookup, insert and remove, keys in insertion order, equality.
+  let m = map.from([("one", 1), ("two", 2)])
+  print("map shown: {show(m)}")
+  print("get found: {show(map.get(m, "two"))}")
+  print("get missing: {show(map.get(m, "three"))}")
+  print("has: {map.has(m, "one")}")
+  print("len: {map.len(m)}")
+  print("keys: {show(map.keys(m))}")
+  print("values: {show(map.values(m))}")
+  let n = map.insert(m, "three", 3)
+  print("insert then remove: {show(map.remove(n, "one"))}")
+  print("original len after insert: {map.len(m)}")
+  let a2 = map.from([(1, "x"), (2, "y")])
+  let b2 = map.from([(2, "y"), (1, "x")])
+  print("equal maps in different order: {a2 == b2}")
+  print("map with an extra key not equal: {a2 == map.insert(a2, 3, "z")}")
+  let none: Map[int, bool] = map.new()
+  print("empty map: {show(none)}")
+  print("get on empty map: {show(map.get(none, 0))}")
+  print("empty maps equal: {map.from([]) == none}")
+
+  -- A for loop over a map gives the entries in insertion order; updating a key keeps its place.
+  var mo = map.new()
+  mo = map.insert(mo, 1, "a")
+  mo = map.insert(mo, 2, "b")
+  mo = map.insert(mo, 3, "c")
+  mo = map.insert(mo, 1, "z")
+  mo = map.remove(mo, 2)
+  mo = map.insert(mo, 2, "B")
+  for (k, v) in mo do
+    print("map entry after updates: {show((k, v))}")
+  end
+  print("map after updates: {show(mo)}")
+  for (k, v) in map.from([(1, "a"), (2, "b")]) do
+    print("map entry as a pair: {show((k, v))}")
+  end
+  for (i, x) in [(7, "seven")] do
+    print("tuple element in a for loop: {x}")
+    print("tuple index in a for loop: {i}")
+  end
+
+  -- for over arrays, ranges and strings; continue and break; an empty range runs nothing.
+  for x in [1, 2, 3] do
+    print("array element: {x}")
+  end
+  for i in range(0, 5) do
+    if i == 1 then continue end
+    if i == 4 then break end
+    print("range element with continue and break: {i}")
+  end
+  for ch in ["a", "b"] do
+    print("string element: {ch}")
+  end
+  for i in range(3, 3) do
+    print("never printed: {i}")
+  end
+  let lo = -9223372036854775807 - 1
+  for i in range(lo, 9223372036854775807) do
+    print("first of the full int range: {i}")
+    break
+  end
+  print("unannotated parameter iterated by for: {total([1, 2, 3])}")
+  print("unannotated parameter, empty array: {total([])}")
+
+  -- while with break and continue; var updates; a do block as an expression; a float loop.
+  var i = 0
+  var sum = 0
+  while i < 10 do
+    i += 1
+    if i % 2 == 0 then
+      continue
+    end
+    if i > 7 then
+      break
+    end
+    sum += i
+  end
+  print("while with continue and break, sum: {sum}")
+  print("while with continue and break, counter: {i}")
+  var k2 = 0
+  while true do
+    k2 += 1
+    if k2 == 3 then
+      break
+    end
+  end
+  print("while true with break: {k2}")
+  let v = do
+    var k = 0
+    while k < 5 do
+      k += 2
+    end
+    k
+  end
+  print("do block as an expression: {v}")
+  var f = 1.0
+  var steps = 0
+  while f < 100.0 do
+    f *= 3.0
+    steps += 1
+  end
+  print("float loop, value: {f}")
+  print("float loop, steps: {steps}")
+  while false do
+    print("never printed")
+  end
+  print("after the loops: done")
+end
