@@ -498,9 +498,9 @@ and a golden test.
 - A running shell opens an inspector socket at `$XDG_RUNTIME_DIR/kachel/<pid>.sock` (JSON-RPC 2.0) with `tree`,
   `state` (read and write), `screenshot` (surface or node) and `click`; `kachel inspect METHOD [args]` is its CLI
   client.
-- M5 (ADR 0067): `clock.advance` takes `by=N` (renamed from `time.advance` and `ms` in #122; the clock moves by frames, the transitions show their state at each frame
-  and at the target) or `settle=true` (frames until no transition runs, E0032 after 60 s); it replies `{"advanced": ms}`.
-  A scene node whose transitions run carries `animations`: `[{property, from, to, progress, kind}]`, with the property
+- M5 (ADR 0067): `clock.advance` takes `by=N` (renamed from `time.advance` and `ms` in #122; the clock moves by frames, the motions show their state at each frame
+  and at the target) or `settle=true` (frames until no motion runs, E0032 after 60 s); it replies `{"advanced": ms}`.
+  A scene node whose motions run carries `animations`: `[{property, from, to, progress, kind}]`, with the property
   paths of section 10.7.
 - M5 (ADR 0033 amendment, #117): the prop `on_hover` (`fn(bool) -> ()`) on every built-in element, beside `on_key`. The
   pointer calls it with `false` for each node it leaves (deepest first), then with `true` for each node it enters (root
@@ -619,7 +619,7 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M3 | Speed | Cranelift JIT for the whole language with RC, borrowing and reuse, guaranteed tail calls, one runtime value layout for both backends (ADR 0035, 0036); the interpreter is the differential-test oracle; fib, n-body and array loops within 2× of C `-O2`; the sample bar compiles in under 150 ms, a hot reload of one file in under 100 ms |
 | M4 | Styles and GPU | typed style utilities in `kachel/style` with hover and pressed modifiers (ADR 0033), main-axis alignment, pointer input in the inspector and on Wayland, the wgpu renderer with headless lavapipe replacing tiny-skia (ADR 0037), all goldens migrated once, idle VmRSS of the sample bar under 40 MB |
 | M5 | Motion and panels | animations (style transitions and animated bindings on one frame clock, headless on fake time), popups and panels, keyboard input without a text field, shadows, linear gradients, `self_*`, `flex_wrap`, the MCP server with `find` and revisions; incremental layout and damage rectangles deferred after a measurement (ADR 0075; paint-only frames and a text measurement cache came first, in M4) |
-| M6 | Look and motion | named properties and paint stacks instead of style utilities (ADR 0076), motion with `~` (ADR 0077), the retained render tree (ADR 0078); `kachel/style`, `kachel/motion` and `Button` are gone; the calendar's slide under 5 % CPU on the user's niri |
+| M6 | Look and motion | named properties and paint stacks instead of style utilities (ADR 0076), motion with `~` (ADR 0077), the retained render tree (ADR 0078); `kachel/style`, `kachel/motion` and `Button` are gone; the calendar's slide under 7 % CPU on the user's niri (ADR 0078) |
 | M7 | Freedom | the render thread (ADR 0078), WGSL shaders as paints and as `effect`, images, fonts (ADR 0079); a Windows XP taskbar as the demo |
 | M8 | Editor and theming | `kachel serve` and the LSP adapter, Material 3 palettes from the wallpaper as a reactive source, theme templates |
 | M9 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |

@@ -16,7 +16,7 @@ component Bar({output})
         id = "panel", position = TopRight, margin = 4px, width = 100px, height = 100px, paint = [Fill(#1e293bff)],
         translate_x = 0px ~ Linear(200ms),
         starting = { translate_x = 100px },
-        exiting = { translate_x = 100px },
+        exiting = { translate_x = 100px, paint = [Fill(#ff0000ff)] },
         Text { text = "panel" },
       },
     end,

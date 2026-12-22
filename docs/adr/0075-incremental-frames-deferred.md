@@ -27,7 +27,7 @@ trees and, on Wayland, presenting: every frame of a panel presents its bar too.
    folded once, and the frame log shows the presents apart. It is measured again with the same script.
 
 ## Consequences
-- A change of a layout value during an animation (`transition_all` on a size) still lays the whole surface out each frame.
+- A change of a layout value during an animation (`width = .. ~ Smooth`) still lays the whole surface out each frame.
 - If the numbers of #128 are still over the thresholds, the split of the frame log decides what is next.
 
 ## Amendment (#128, 2026-12-22, proposed by Claude): unchanged surfaces are not presented

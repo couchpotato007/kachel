@@ -50,6 +50,8 @@ end
 | `EaseIn(d)`, `EaseOut(d)`, `EaseInOut(d)`, `Linear(d)` | the other curves |
 | `Delay(d, motion)` | holds the shown value for `d`, then runs `motion`; nested delays add up |
 
+With a duration of 0 ms or less the value jumps to its target.
+
 - A spring is an analytic damped oscillator of mass 1 with the period `duration`. Bounce 0 is critically damped, so it never
   overshoots. It is settled when every channel is within 0.01 px (0.0005 for a color) of the target and slower than 0.1
   px/s, or after ten durations; the target is then shown exactly.

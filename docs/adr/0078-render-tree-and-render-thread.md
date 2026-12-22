@@ -19,7 +19,7 @@ them and never waits for the program. The GPU only paints.
 2. **M7: the render tree gets its own thread,** so that motion, hover and press feedback go on while program code is busy.
 3. **Springs are not computed in shaders.** The CPU has to start every frame anyway, and layout, hit testing and the inspector
    need the shown values.
-4. **Budget, on the user's niri:** the sample bar idles at 0.0 % CPU and stays at about 24 MB VmRSS; the calendar's slide stays
+4. **Budget, on the user's niri:** the sample bar idles at 0.0 % CPU and stays at about 24 MB VmRSS (26 MB measured in M6-13); the calendar's slide stays
    under 5 % CPU. The cost of the presents is measured first. If it rules out the 5 %, the budget goes back to the user.
    For M6 the user raised it to 7 % (2026-12-22, #144).
 
@@ -100,5 +100,6 @@ d9ef3f0 (contains #128), 2026-12-22. Medians of the three runs, slide frames (ab
 - Verdict (Claude): 5 % is reachable for a slide that moves one surface, once the render tree brings `build_us` near zero; it is
   not reachable while two surfaces present in every frame unless the presents get cheaper too. The budget goes back to the user
   (#131).
-- **Decided by the user (2026-12-22):** the budget stays 5 % CPU, for a slide that moves one surface. In the sample bar the date
+- **Decided by the user (2026-12-22):** the budget stays 5 % CPU, for a slide that moves one surface (raised to 7 % for M6 after
+  the measurement above, #144). In the sample bar the date
   therefore no longer glides with the calendar (M6-13, #144).

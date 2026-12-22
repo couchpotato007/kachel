@@ -561,7 +561,7 @@ impl StackRun {
 
     /// Whether every clock of the run has ended.
     fn done(&self, now: i64) -> bool {
-        self.clock.map_or(true, |clock| clock.done(now)) && self.args.iter().all(|(_, _, clock)| clock.done(now))
+        self.clock.is_none_or(|clock| clock.done(now)) && self.args.iter().all(|(_, _, clock)| clock.done(now))
     }
 
     fn mode_name(&self) -> &'static str {
@@ -788,7 +788,7 @@ fn start_stack(
         Some(run) => run.shown(now),
         None => prev.target.iter().map(|item| (item.clone(), 1.0)).collect(),
     };
-    let plain = prev.run.as_ref().map_or(true, |run| matches!(run.mode, StackMode::Glide { .. }));
+    let plain = prev.run.as_ref().is_none_or(|run| matches!(run.mode, StackMode::Glide { .. }));
     let items: Vec<PaintItem> = shown.iter().map(|(item, _)| item.clone()).collect();
     if !reduced && plain && paint::same_shape(&items, target) {
         let arg_clocks: Vec<(usize, &'static str, Clock)> = args
@@ -851,7 +851,7 @@ fn paint_arg_drivers(node: &Node) -> Vec<ArgDriver> {
     let mut out: Vec<ArgDriver> = Vec::new();
     for (site, driver) in all {
         if let Site::PaintArg { layer, arg, modifier: None } = site {
-            put(&mut out, *layer, *arg, *driver);
+            put(&mut out, *layer, arg, *driver);
         }
     }
     for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
@@ -861,7 +861,7 @@ fn paint_arg_drivers(node: &Node) -> Vec<ArgDriver> {
         for (site, driver) in all {
             if let Site::PaintArg { layer, arg, modifier: Some(k) } = site {
                 if *k == kind {
-                    put(&mut out, *layer, *arg, *driver);
+                    put(&mut out, *layer, arg, *driver);
                 }
             }
         }

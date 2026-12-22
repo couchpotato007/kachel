@@ -1,0 +1,26 @@
+import "kachel/shell"
+
+-- A popup that fades to red while it leaves (M6, #145).
+component Bar({output})
+  state open = false
+  Row {
+    padding = 4px,
+    Box {
+      id = "toggle", width = 40px, height = 30px, paint = [Fill(#334155ff)],
+      on_click = fn()
+        open = not open
+      end,
+    },
+    if open then
+      Popup {
+        id = "popup", placement = Below, width = 100px, height = 100px, paint = [Fill(#1e293bff)],
+        exiting = { opacity = 0.0, paint = [Fill(#ff0000ff)] },
+        Text { text = "popup" },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {output = "HEADLESS-1"})
+end

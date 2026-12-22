@@ -51,7 +51,8 @@ end
   (`Align`, which gains `Stretch` and `Between`), `grow` and `shrink` (`int`), `wrap` (`bool`). Look: `paint`, `radius`, `opacity`
   (`float`, 0.0 to 1.0), `translate_x`, `translate_y`, `scale` (`float`). The prop table in `kachel_sema::elements` stays the one
   source for the checker, the lowering and the UI.
-- **Surfaces.** On `Popup`, `align` keeps meaning its placement, and on `Panel`, `margin` the distance to the edges. Both stack
+- **Surfaces.** On `Popup`, `align` keeps meaning where it sits along the side that `placement` names, and on `Panel`, `margin` the
+  distance to the edges. Both stack
   their children like a `Box`; a `Row` or `Column` inside arranges them.
 - **Paints of M6.** `Fill(Color)`, `Gradient(Direction, [Color])` with evenly spaced stops, `Border(Length, Color)`,
   `BorderTop`, `BorderRight`, `BorderBottom` and `BorderLeft` with the same payload, and `Shadow({x, y, blur, spread, color})`.
@@ -68,8 +69,8 @@ end
 - `place` puts a child of a `Box` at one of the nine places of the Box's content box, out of the flow; `x` and `y` move it right
   and down; `x` or `y` alone mean `TopLeft`. In a `Row` or `Column` they are E0330 where the checker sees them, and ignored
   otherwise (M6-02).
-- `size` is 0px or more and `weight` is clamped to 1 to 1000. Until M6-10 the scene's `inherited` list keeps the names
-  `text_size` and `font_weight` (M6-03).
+- `size` is 0px or more and `weight` is clamped to 1 to 1000. The scene's `inherited` list names the values by
+  their keys in `computed`: `color`, `text_size` and `font_weight` (M6-03, kept in M6-14).
 - A computed `opacity` is clamped to 0.0 to 1.0 and a `scale` to 0 or more; a literal opacity outside that range is E0331.
   Transforms are paint only, as in M5 (M6-03).
 - A `Gradient` with one color fills the box with it, with none paints nothing. `Direction` maps to the eight directions of ADR 0070

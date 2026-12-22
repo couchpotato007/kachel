@@ -1578,7 +1578,7 @@ fn popups_in(
 ) {
     let exiting = exiting || node.exiting;
     if node.data.kind.is_own_surface() && !root {
-        let exit = exiting.then(|| Exit { folded: node.folded.clone(), animations: node.animations.clone() });
+        let exit = exiting.then(|| Exit::of(node));
         let child = with_nodes.then(|| {
             let mut child = node.clone();
             child.exiting = exiting;

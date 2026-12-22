@@ -8,7 +8,8 @@ use std::sync::Arc;
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
 use crate::layout::{lay_out, resolve, Laid, LayoutPass};
-use crate::motion::{Animation, Motion};
+use crate::motion::{Animation, Motion, PaintRun};
+use crate::paint::PaintItem;
 use crate::paint_nodes::paint;
 use crate::style::{self, Folded, ModifierKind};
 use crate::tree::Handed;
@@ -48,6 +49,20 @@ pub(crate) enum Reason {
 pub(crate) struct Exit {
     pub(crate) folded: Option<Folded>,
     pub(crate) animations: Vec<Animation>,
+    pub(crate) paint_shown: Option<Vec<(PaintItem, f32)>>,
+    pub(crate) paint_run: Option<PaintRun>,
+}
+
+impl Exit {
+    /// The values the ghost `node` shows in its parent's tree.
+    pub(crate) fn of(node: &Node) -> Exit {
+        Exit {
+            folded: node.folded.clone(),
+            animations: node.animations.clone(),
+            paint_shown: node.paint_shown.clone(),
+            paint_run: node.paint_run.clone(),
+        }
+    }
 }
 
 /// A frame that is laid out and painted, and waits for the backend (`RenderTree::show` after it was presented).
@@ -298,6 +313,8 @@ impl RenderTree {
             if let Some(mut shown) = self.root.take() {
                 shown.folded = exit.folded;
                 shown.animations = exit.animations;
+                shown.paint_shown = exit.paint_shown;
+                shown.paint_run = exit.paint_run;
                 shown.exiting = true;
                 self.touched = 0;
                 self.stale = false;

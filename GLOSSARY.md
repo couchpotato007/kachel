@@ -12,11 +12,14 @@
 - **Execution backend**: what runs a checked program: the JIT (the product) or the interpreter (the oracle). Say
   "execution backend" where "backend" alone could also mean a service backend (real or fake) or a surface backend
   (Wayland or headless).
+- **Facts**: what the program side keeps of each node beside the render tree: its values, bindings and handlers. The inspector
+  reads the program's side of a node from them.
 - **Frame clock**: the one time base every running animation advances on; fake time when headless, the compositor's frame
   callbacks on Wayland. It ticks only while an animation runs.
+- **Ghost**: a node the program no longer has and that is still shown while its `exiting` runs. It takes no input.
 - **Headless**: running or rendering a shell without a compositor, a GPU or the host's services, with fake services
   and offscreen surfaces; everything an agent needs works this way.
-- **Inherited value**: a text value (color, size, weight, font) that an element takes from its parent because it does not set
+- **Inherited value**: a text value (color, size, weight) that an element takes from its parent because it does not set
   it itself. Listed as `inherited` in the scene JSON.
 - **Modifier**: a block of properties that replace an element's own values while a condition of the element holds: an
   interaction (`hover`, `pressed`) or a phase of its life (`starting` when it appears, `exiting` while it leaves). Not
@@ -29,6 +32,8 @@
 - **Paint stack**: the list of paints of an element, painted from the first (bottom) to the last (top).
 - **Panel**: a layer-shell surface of the shell anchored to screen edges, opened and closed by state, which may take
   keyboard focus. Unlike a *bar*, it usually reserves no space.
+- **Place**: one of the nine positions of a `Box`'s content box (`place = TopRight`) that a child takes out of the flow, moved by `x`
+  and `y`. Not "placement", which is the side a popup opens on.
 - **Popup**: a surface anchored to an element of another surface, shown while it is rendered and dismissed by a click
   outside it.
 - **Project root**: the directory a project is run or checked from; non-standard import paths are relative to it.

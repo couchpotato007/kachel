@@ -77,7 +77,7 @@ On a fake clock, `wait` moves the clock itself, so the same three lines show the
   W0015`): once on stderr at runtime, and in the `warnings` of the surface in `tree`. An element that is leaving does not
   count, so an id can move from one element to the next.
 - The `revision` starts at 1 and changes when the structure of the tree changes: an element appears or leaves, a `for` is
-  reordered, a surface opens or closes, a reload installs new code. Text, style, prop values and sizes do not change it,
+  reordered, a surface opens or closes, a reload installs new code. Text, paint, prop values and sizes do not change it,
   so a ticking clock keeps the revision; a node path stays valid while it does.
 - `click`, `pointer` and `key` accept `revision=N`. When the tree has another revision, the action is not performed and the
   error is E0034 (`kachel explain E0034`), with the current revision in its data.

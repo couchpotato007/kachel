@@ -51,7 +51,7 @@ that is not valid UTF-8 or cannot be read is `E0005`.
 
 `kachel bench [--json] [--runs n] [--compile-only] PATH` measures each benchmark program at PATH on the JIT (ADR 0056,
 ADR 0059): a program, or a directory whose subdirectories each have a `main`. It reports the compile time and the min
-and median of `--runs` runs (default 5). `--compile-only` times the compile alone, the way to time a program with a
+and median of `--runs` runs (default 5). `--compile-only` (not together with `--runs`) times the compile alone, the way to time a program with a
 shell. No program at PATH is `E0021`. The benchmarks are in `bench/`, each with a C reference `ref.c`.
 
 ## Frame times (`KACHEL_FRAME_LOG`, `scripts/panel-motion.sh`)
