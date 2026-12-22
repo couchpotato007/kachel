@@ -20,7 +20,10 @@ pub struct Expectation {
 pub enum Target {
     File(String),
     Stdout,
+    /// `step:N`, counted from 1 over the steps that run. Goes away with the old cases (#161).
     Step(usize),
+    /// `step:NAME`, the step that the `steps` file names.
+    Named(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +62,12 @@ pub fn parse(text: &str) -> Result<Vec<Expectation>, String> {
     Ok(out)
 }
 
+/// Whether `word` can name a step: letters, digits, `_` and `-`, the first one a letter.
+pub fn is_step_name(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_alphabetic())
+        && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
 fn parse_target(word: &str, line: usize) -> Result<Target, String> {
     if word == "stdout" {
         return Ok(Target::Stdout);
@@ -66,7 +75,8 @@ fn parse_target(word: &str, line: usize) -> Result<Target, String> {
     if let Some(n) = word.strip_prefix("step:") {
         return match n.parse::<usize>() {
             Ok(n) if n >= 1 => Ok(Target::Step(n)),
-            _ => Err(format!("expect line {line}: `{word}` is not a step number from 1")),
+            _ if is_step_name(n) => Ok(Target::Named(n.to_string())),
+            _ => Err(format!("expect line {line}: `{word}` is neither a step name nor a step number from 1")),
         };
     }
     Ok(Target::File(word.to_string()))
@@ -218,6 +228,8 @@ mod tests {
     fn targets_stdout_and_steps() {
         assert_eq!(parse("stdout . a = 1").unwrap()[0].target, Target::Stdout);
         assert!(parse("step:0 . a = 1").is_err());
+        assert_eq!(parse("step:half-way . a = 1").unwrap()[0].target, Target::Named("half-way".into()));
+        assert!(parse("step:2nd . a = 1").is_err());
     }
 
     #[test]

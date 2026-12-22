@@ -4,9 +4,10 @@
 //! with the actual output. A missing expected file means empty output (`stdout`, `stderr`) or exit
 //! code 0 (`exit`). With `UPDATE_GOLDEN=1` the expected files are rewritten instead.
 //!
-//! Every case runs on the default backend, the JIT (ADR 0059, point 1). The differential pass (M3-01) runs a `run`, `test`
-//! or `render` case without a `steps` file, an `env` file or a `--backend` flag a second time with `--backend=interp`, the
-//! oracle, against the same expected files. The expected `stderr` of such a run may hold W0011 (the JIT refused a construct
+//! Every case runs on the default backend, the JIT (ADR 0059, point 1). The differential pass (M3-01) runs every case that
+//! runs a program (`run`, `test`, `render`, with or without `steps` or `env`) a second time with `--backend=interp`, the
+//! oracle, against the same expected files. Left out are a case with a `--backend` flag and a case with a file `interp_skip`,
+//! which holds the reason (ADR 0080). The expected `stderr` of such a run may hold W0011 (the JIT refused a construct
 //! and the run fell back to the interpreter, ADR 0059, point 2): the interpreter does not print it, so those lines are left
 //! out of the comparison. The interpreter pass only compares; blessing never runs it, so it never writes its output.
 //!
@@ -16,6 +17,11 @@
 //! A case may have an `expect` file (ADR 0080): targeted expectations on a JSON file the command writes, on its stdout or on
 //! one step's stdout. A targeted JSON file is deleted after the check and is not an artifact (nor the PNG `render` writes
 //! beside it); a case with a stdout or step target keeps no `stdout` file. Blessing never writes `expect`.
+//!
+//! A line of a `steps` file is `COMMAND`, `! COMMAND` (it must fail) or either with a name before it (`NAME: ! COMMAND`), which
+//! an expectation addresses as `step:NAME`.
+//!
+//! `GOLDEN_FILTER=TEXT` runs only the cases whose path below `tests/golden/` contains TEXT.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,17 +62,29 @@ struct Actual {
     exit: String,
     /// The steps of a `steps` file that did not match their expectation (see `step_mismatch`).
     step_problems: Vec<String>,
-    /// The stdout of each step that runs, in order (for `step:N` targets).
-    step_outputs: Vec<String>,
+    /// The name and the stdout of each step that runs, in order (for `step:` targets).
+    step_outputs: Vec<(Option<String>, String)>,
 }
 
-/// One line of a `steps` file without its `! ` prefix, and whether the step is expected to fail. The prefix marks a step
-/// whose error is the expected result (an error test of the shell): without it, a failing step fails the case.
-fn parse_step(line: &str) -> (bool, &str) {
+/// One line of a `steps` file: `[NAME: ][! ]COMMAND`.
+#[derive(Debug, PartialEq)]
+struct Step<'a> {
+    name: Option<&'a str>,
+    /// The `! ` prefix marks a step whose error is the expected result (an error test of the shell): without it, a failing
+    /// step fails the case.
+    fails: bool,
+    command: &'a str,
+}
+
+fn parse_step(line: &str) -> Step<'_> {
     let trimmed = line.trim();
-    match trimmed.strip_prefix("! ") {
-        Some(rest) => (true, rest.trim_start()),
-        None => (false, trimmed),
+    let (name, rest) = match trimmed.split_once(": ") {
+        Some((name, rest)) if expect::is_step_name(name) => (Some(name), rest.trim_start()),
+        _ => (None, trimmed),
+    };
+    match rest.strip_prefix("! ") {
+        Some(command) => Step { name, fails: true, command: command.trim_start() },
+        None => Step { name, fails: false, command: rest },
     }
 }
 
@@ -191,7 +209,8 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
         case_command(dir, &shell_args).stdout(Stdio::null()).stderr(shell_err).spawn().expect("the shell starts");
     let mut shell = Shell(child);
     let deadline = Instant::now() + Duration::from_secs(30);
-    while !socket.exists() {
+    // The file is there after `bind`, but a connection is refused until `listen`: only a connection shows that it is open.
+    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
         if let Ok(Some(status)) = shell.0.try_wait() {
             panic!("the shell exited before it opened its socket ({status})");
         }
@@ -200,15 +219,18 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     }
     let mut transcript = String::new();
     let mut step_problems = Vec::new();
-    let mut step_outputs = Vec::new();
+    let mut step_outputs: Vec<(Option<String>, String)> = Vec::new();
     for line in steps.lines().filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#')) {
-        let (expect_failure, command) = parse_step(line);
+        let Step { name, fails, command } = parse_step(line);
+        if name.is_some_and(|name| step_outputs.iter().any(|(other, _)| other.as_deref() == Some(name))) {
+            step_problems.push(format!("  two steps are named `{}`", name.unwrap_or_default()));
+        }
         let run = step_command(command);
         let args: Vec<String> = substitute(&run).split_whitespace().map(str::to_string).collect();
         let output = case_command(dir, &args).output().expect("kachel runs");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        step_outputs.push(stdout.to_string());
+        step_outputs.push((name.map(str::to_string), stdout.to_string()));
         transcript.push_str(&format!("$ {command}\n"));
         transcript.push_str(&stdout);
         transcript.push_str(&stderr);
@@ -216,9 +238,10 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
             transcript.push_str(&format!("exit {}\n", output.status.code().unwrap_or(-1)));
         }
         let failed = step_failed(output.status.success(), &format!("{stdout}{stderr}"));
-        if step_mismatch(expect_failure, failed) {
-            let expectation = if expect_failure { "was marked `!` and should fail" } else { "failed" };
+        if step_mismatch(fails, failed) {
+            let expectation = if fails { "was marked `!` and should fail" } else { "failed" };
             step_problems.push(format!("  step `{command}` {expectation}"));
+            step_problems.extend(format!("{stdout}{stderr}").lines().map(|line| format!("    {line}")));
         }
     }
     shell.0.kill().expect("the shell is killed");
@@ -283,8 +306,14 @@ fn expect_problems(case: &Path, actual: &Actual, expectations: &[Expectation]) -
                     serde_json::from_str(&actual.stdout).map_err(|err| format!("stdout is not JSON: {err}"))
                 }
                 Target::Step(n) => match actual.step_outputs.get(n - 1) {
-                    Some(text) => serde_json::from_str(text).map_err(|err| format!("step:{n} is not JSON: {err}")),
+                    Some((_, text)) => serde_json::from_str(text).map_err(|err| format!("step:{n} is not JSON: {err}")),
                     None => Err(format!("step:{n} does not exist: the case ran {} step(s)", actual.step_outputs.len())),
+                },
+                Target::Named(name) => match actual.step_outputs.iter().find(|(step, _)| step.as_ref() == Some(name)) {
+                    Some((_, text)) => {
+                        serde_json::from_str(text).map_err(|err| format!("step:{name} is not JSON: {err}"))
+                    }
+                    None => Err(format!("no step is named `{name}`")),
                 },
             };
             match document {
@@ -316,7 +345,7 @@ fn remove_targets(case: &Path, expectations: &[Expectation], artifacts: &[(Strin
 
 /// Whether the expectations check the stdout of the command or of a step: then the stdout is not compared whole.
 fn stdout_is_targeted(expectations: &[Expectation]) -> bool {
-    expectations.iter().any(|e| matches!(e.target, Target::Stdout | Target::Step(_)))
+    expectations.iter().any(|e| matches!(e.target, Target::Stdout | Target::Step(_) | Target::Named(_)))
 }
 
 fn read_expected(dir: &Path, name: &str, default: &str) -> String {
@@ -384,16 +413,72 @@ fn write_expected(dir: &Path, actual: &Actual, stdout_targeted: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{exit_file_wanted, parse_step, step_failed, step_mismatch};
+    use super::{check_case, exit_file_wanted, parse_step, step_failed, step_mismatch, Step};
+    use std::path::PathBuf;
 
-    /// A `!` prefix marks a step that is expected to fail; the harness runs the command without it.
+    /// A `!` prefix marks a step that is expected to fail, a `NAME: ` before it names the step; the command has neither.
     #[test]
-    fn a_bang_prefix_marks_an_expected_failure() {
-        assert_eq!(parse_step("inspect --socket {socket} tree"), (false, "inspect --socket {socket} tree"));
+    fn a_step_has_an_optional_name_and_an_optional_bang() {
+        let tree = "inspect --socket {socket} tree";
+        assert_eq!(parse_step(tree), Step { name: None, fails: false, command: tree });
+        assert_eq!(parse_step(&format!("  ! {tree}  ")), Step { name: None, fails: true, command: tree });
         assert_eq!(
-            parse_step("  ! inspect --socket {socket} clock.advance by=10  "),
-            (true, "inspect --socket {socket} clock.advance by=10")
+            parse_step(&format!("at_rest: {tree}")),
+            Step { name: Some("at_rest"), fails: false, command: tree }
         );
+        assert_eq!(parse_step(&format!("gone: ! {tree}")), Step { name: Some("gone"), fails: true, command: tree });
+        // Text with a colon in an argument is no name.
+        assert_eq!(parse_step("inspect find text=a: b").name, None);
+    }
+
+    /// A case directory with the given files, for a test of the harness itself.
+    fn case_dir(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kachel-harness-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in files {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        dir
+    }
+
+    const SHELL: (&str, &str) = ("cmd", "run --headless --inspect-socket {socket} main.kl\n");
+    /// A shell that logs `2`. With `KACHEL_JIT_FAULT=print_plus_one` the JIT logs `3`.
+    const PRINTS: (&str, &str) = (
+        "main.kl",
+        "import \"kachel/shell\"\n\ncomponent Bar()\n  Text { text = \"x\" }\nend\n\npub fn main()\n  print(2)\n  \
+         shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 20px}, Bar {})\nend\n",
+    );
+
+    /// A stepped case runs on the interpreter too, with its `env` file: a difference between the backends fails it.
+    #[test]
+    fn a_stepped_case_that_differs_between_the_backends_fails() {
+        let logs = ("steps", "said: inspect --socket {socket} --json logs\n");
+        let jit_value = ("expect", "step:said . entries[0].text = \"3\"\n");
+        let fault = ("env", "KACHEL_JIT_FAULT=print_plus_one\n");
+        let failures = check_case(&case_dir("differs", &[SHELL, PRINTS, logs, jit_value, fault]), "differs", false);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        for part in ["case differs on the interpreter", "expect line 1", "step:said", "expected \"3\", got \"2\""] {
+            assert!(failures[0].contains(part), "no `{part}` in {}", failures[0]);
+        }
+        // The same case without the fault is the same on both, and wrong on both.
+        let failures = check_case(&case_dir("same", &[SHELL, PRINTS, logs, jit_value]), "same", false);
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        assert!(failures[0].contains("case same on the JIT"), "{}", failures[0]);
+        // A case that says why it cannot run on the interpreter does not.
+        let skip = ("interp_skip", "the fault is on the JIT only\n");
+        let files = [SHELL, PRINTS, logs, jit_value, fault, skip];
+        assert_eq!(check_case(&case_dir("skipped", &files), "skipped", false), Vec::<String>::new());
+    }
+
+    /// An expectation on a step that is not there and a name used twice fail the case with a message that says so.
+    #[test]
+    fn unknown_and_repeated_step_names_fail_the_case() {
+        let steps = ("steps", "a: inspect --socket {socket} --json logs\na: inspect --socket {socket} --json logs\n");
+        let expect = ("expect", "step:b . entries[0].text = \"2\"\n");
+        let failures = check_case(&case_dir("names", &[SHELL, PRINTS, steps, expect]), "names", false).join("\n");
+        assert!(failures.contains("no step is named `b`"), "{failures}");
+        assert!(failures.contains("two steps are named `a`"), "{failures}");
     }
 
     /// A step fails on a non-zero exit or on an `error[` line of either stream, and only then.
@@ -425,10 +510,9 @@ mod tests {
     }
 }
 
-/// Whether a case takes part in the interpreter pass: it runs `run`, `test` or `render`, it names no backend itself (the
-/// cases that test the JIT's own diagnostics), and it has no `env` file (the cases that set the JIT's test-only fault
-/// switch, which would make the JIT differ on purpose). A case with `steps` takes part too (ADR 0067): its shell runs on
-/// the interpreter and its steps must give the same output.
+/// Whether a case takes part in the interpreter pass: it runs a program (`run`, `test`, `render`, also with `steps`, or an
+/// `mcp --headless` with a `stdin`), it names no backend itself, and it has no `interp_skip` file, which holds the reason why
+/// it cannot run there (ADR 0080).
 fn has_interp_pass(dir: &Path) -> bool {
     let Ok(cmd) = fs::read_to_string(dir.join("cmd")) else {
         return false;
@@ -439,7 +523,11 @@ fn has_interp_pass(dir: &Path) -> bool {
         Some("mcp") => cmd.split_whitespace().any(|word| word == "--headless") && dir.join("stdin").exists(),
         _ => false,
     };
-    runs_program && !dir.join("env").exists() && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
+    if let Ok(reason) = fs::read_to_string(dir.join("interp_skip")) {
+        assert!(!reason.trim().is_empty(), "{}: `interp_skip` gives no reason", dir.display());
+        return false;
+    }
+    runs_program && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
 }
 
 /// The bytes now in the case directory of each named artifact (`None` for a missing file).
@@ -485,6 +573,10 @@ fn differences(case: &Path, actual: &Actual, interp: bool, stdout_targeted: bool
 fn golden_cases() {
     let mut cases = Vec::new();
     collect_cases(Path::new(GOLDEN_ROOT), &mut cases);
+    if let Ok(filter) = std::env::var("GOLDEN_FILTER") {
+        let path = |case: &PathBuf| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string();
+        cases.retain(|case| path(case).contains(&filter));
+    }
     assert!(!cases.is_empty(), "no golden cases found under {GOLDEN_ROOT}");
 
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
@@ -545,7 +637,8 @@ fn check_case(case: &Path, name: &str, update: bool) -> Vec<String> {
             }
         }
         if !problems.is_empty() {
-            failures.push(format!("case {name}\n{}", problems.join("\n")));
+            let backend = if has_interp_pass(case) { " on the JIT" } else { "" };
+            failures.push(format!("case {name}{backend}\n{}", problems.join("\n")));
         }
     }
 
@@ -558,7 +651,7 @@ fn check_case(case: &Path, name: &str, update: bool) -> Vec<String> {
         problems.extend(expect_problems(case, &interp, &expectations));
         if !problems.is_empty() {
             failures.push(format!(
-                "case {name} differs on the interpreter (the oracle; the JIT output is the expected one):\n{}",
+                "case {name} on the interpreter (the oracle; it must give what the JIT gives):\n{}",
                 problems.join("\n")
             ));
         }
