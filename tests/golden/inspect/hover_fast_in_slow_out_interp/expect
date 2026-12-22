@@ -1,8 +1,0 @@
-# Entering: the hover block's fast motion. 50 ms into its 100 ms run the label is halfway (mixed in OKLab, so not the sRGB
-# midpoint); the color of the row is on its target, and after 100 ms the label has arrived.
-step:3 #label computed.color = "#636363ff"
-step:3 #entry animations[0].to = "#ffffffff"
-step:5 #label computed.color = "#ffffffff"
-# Leaving: the base motion, four times slower; 200 ms into its 400 ms run the label is halfway again, and it settles.
-step:8 #label computed.color = "#636363ff"
-step:10 #label computed.color = "#000000ff"

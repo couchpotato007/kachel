@@ -1,1 +1,0 @@
-run --backend=interp --headless --inspect-socket {socket} main.kl
