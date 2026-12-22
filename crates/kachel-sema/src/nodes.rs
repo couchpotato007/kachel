@@ -150,7 +150,7 @@ fn visit_expr<'a>(e: &'a Expr, f: &mut NodeVisitor<'_, 'a>) {
             }
         }
         ExprKind::Try { operand, .. } | ExprKind::Unary { operand, .. } => visit_expr(operand, f),
-        ExprKind::Binary { lhs, rhs, .. } => {
+        ExprKind::Binary { lhs, rhs, .. } | ExprKind::Motion { value: lhs, motion: rhs } => {
             visit_expr(lhs, f);
             visit_expr(rhs, f);
         }

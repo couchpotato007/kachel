@@ -91,3 +91,19 @@ pub enum Paint
   BorderLeft(Length, Color)
   Shadow({x: Length, y: Length, blur: Length, spread: Length, color: Color})
 end
+
+--- How a property glides to a new value (M6, ADR 0077): the springs `Smooth`, `Snappy` and `Bouncy` (500 ms, bounce 0.0,
+--- 0.15, 0.3) or a spring of its own, a curve over a duration, or a motion after a delay. The order of the variants is
+--- fixed: the UI reads them by tag.
+pub enum Motion
+  Smooth
+  Snappy
+  Bouncy
+  Spring({duration: Duration, bounce: float})
+  Ease(Duration)
+  EaseIn(Duration)
+  EaseOut(Duration)
+  EaseInOut(Duration)
+  Linear(Duration)
+  Delay(Duration, Motion)
+end

@@ -421,6 +421,11 @@ pub enum ExprKind {
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
+    /// `value ~ motion` (M6, ADR 0077): a property that glides.
+    Motion {
+        value: Box<Expr>,
+        motion: Box<Expr>,
+    },
     /// `if` with its `elseif` chain. An `elseif` is a nested `If` whose `kw_span` is the `elseif`
     /// keyword. `els` is an `If` (for `elseif`) or a `Block` expression (for `else`).
     If {

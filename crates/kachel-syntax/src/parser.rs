@@ -996,8 +996,22 @@ impl<'a> Parser<'a> {
 
     // ----- expressions --------------------------------------------------------------------------
 
-    /// `pipe_expr = or_expr ("|>" or_expr)*`, left-associative, the lowest precedence (SPEC 4).
+    /// `motion_expr = pipe_expr ("~" pipe_expr)*`, the lowest precedence (M6, ADR 0077). The checker allows only one `~`, as
+    /// the value of a property of an element (E0327).
     fn expr(&mut self) -> PResult<Expr> {
+        let mut lhs = self.pipe_expr()?;
+        while self.at_punct("~") {
+            self.bump();
+            let rhs = self.pipe_expr()?;
+            let span = lhs.span.start..rhs.span.end;
+            let id = self.id();
+            lhs = Expr { id, span, kind: ExprKind::Motion { value: Box::new(lhs), motion: Box::new(rhs) } };
+        }
+        Ok(lhs)
+    }
+
+    /// `pipe_expr = or_expr ("|>" or_expr)*`, left-associative (SPEC 4).
+    fn pipe_expr(&mut self) -> PResult<Expr> {
         let mut lhs = self.or_expr()?;
         while self.at_punct("|>") {
             self.bump();

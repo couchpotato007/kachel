@@ -83,7 +83,7 @@ pub const KEYWORDS: &[&str] = &[
 /// Operators and punctuation. Two-character operators come before their one-character prefixes.
 const PUNCTS: &[&str] = &[
     "..", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "|>", "=>", "->", "+", "-", "*", "/", "%", "<", ">", "=",
-    ".", ",", ":", "|", "(", ")", "[", "]", "{", "}", ";",
+    ".", ",", ":", "|", "(", ")", "[", "]", "{", "}", ";", "~",
 ];
 
 /// The value of an integer literal (`42`, `1_000`, `0xff`, `0b1010`), or `None` if it does not fit in an `i64`

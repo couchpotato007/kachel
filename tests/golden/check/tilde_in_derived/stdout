@@ -1,0 +1,3 @@
+main.kl:2:15: error[E0327]: `~` animates a property of an element only
+  label at 2:15: not the value of an element's property
+  note: write it at the property: `Box { width = w ~ Bouncy }`

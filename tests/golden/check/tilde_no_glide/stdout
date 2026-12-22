@@ -1,0 +1,3 @@
+main.kl:2:31: error[E0335]: `weight` does not glide
+  label at 2:31: a `int` property
+  note: lengths, floats, colors and paint stacks glide; other properties change at once

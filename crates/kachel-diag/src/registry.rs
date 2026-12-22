@@ -1135,6 +1135,22 @@ Corrected: the call is the value of the `width` prop.
       let x = 10px
       Box { width = motion.spring(x, motion.smooth) }
     end
+
+`value ~ motion` (ADR 0077) is refused with this code, too, unless it is the whole value of a property of a built-in
+element: the property glides to each new value. Anywhere else (a function, a `let`, a `derived`, a component's prop) the
+message is \"`~` animates a property of an element only\", and `~` does not chain: write one motion.
+
+Wrong: the `~` is the result of a function, not a property.
+
+    fn wide(): Length
+      200px ~ Bouncy
+    end
+
+Corrected: the `~` stands at the property.
+
+    component Bar()
+      Box { width = 200px ~ Bouncy }
+    end
 ",
     },
     CodeInfo {
@@ -1296,6 +1312,29 @@ Corrected: the handler on the element, the look in the block.
 
     component Chip()
       Box { on_click = go, hover = { color = #ffffffff }, Text { text = \"x\" } }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0335",
+        title: "a property that does not glide",
+        explain: "\
+E0335: a property that does not glide
+
+`value ~ motion` animates a property of a built-in element. Only a `Length`, a `float`, a `Color` or a paint stack
+(`[Paint]`) glides; any other property changes at once, and the label shows its type. The `~` is refused with this code:
+remove the motion, or use a property that glides.
+
+Wrong: `weight` is an integer prop; it changes at once.
+
+    component Bar()
+      Text { text = \"a\", weight = 700 ~ Smooth }
+    end
+
+Corrected: no motion on the property that does not glide.
+
+    component Bar()
+      Text { text = \"a\", weight = 700 }
     end
 ",
     },

@@ -1154,6 +1154,10 @@ impl<'a> Lowerer<'a> {
     /// and `$spring:style:K` or `$tween:style:K` for the utility at index `K` of a `style` list whose argument is a call.
     /// Each has the record of its call as its value.
     fn animated_props<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+        // `value ~ motion` (M6, ADR 0077): the motion is the prop `$motion:NAME`; the value is the prop itself.
+        if let AKind::Motion { motion, .. } = &e.kind {
+            return vec![(label(&format!("$motion:{name}")), &**motion)];
+        }
         if name != "style" {
             return self
                 .motion_record(e)
@@ -1344,6 +1348,10 @@ impl<'a> Lowerer<'a> {
     /// `true`: a function body, the tail of a block, the branches of an `if`, the arms of a `match`, the operand of
     /// `return`. Every other sub-expression is lowered by `expr`, which is never a tail position.
     fn expr_in(&mut self, e: &AExpr, tail: bool) -> Expr {
+        // `value ~ motion` lowers to its value; the motion is a `$motion:NAME` prop (see `animated_props`).
+        if let AKind::Motion { value, .. } = &e.kind {
+            return self.expr_in(value, tail);
+        }
         let ty = self.expr_ty(e);
         let span = self.span(&e.span);
         let kind = match &e.kind {
@@ -1473,6 +1481,7 @@ impl<'a> Lowerer<'a> {
                     UnOp::Not => ExprKind::Not(operand),
                 }
             }
+            AKind::Motion { .. } => unreachable!("`~` is lowered to its value above"),
             AKind::Binary { op, lhs, rhs, .. } => {
                 ExprKind::Binary { op: *op, lhs: Box::new(self.expr(lhs)), rhs: Box::new(self.expr(rhs)) }
             }

@@ -25,6 +25,8 @@ the lifecycle modifiers, which need a transition beside them. What moves and how
   `Ease(Duration)`, `EaseIn(Duration)`, `EaseOut(Duration)`, `EaseInOut(Duration)` and `Linear(Duration)`, and
   `Delay(Duration, Motion)`. The presets and curves keep the numbers of ADR 0067 and ADR 0068.
 - **Precedence.** `~` binds loosest of all operators, below `|>`, and does not chain.
+- `~` parses in every expression, left-associative; the checker allows one `~` at a property of an element (E0327 elsewhere
+  or chained); a property that does not glide is E0335. It lowers to the value and a `$motion:NAME` prop (M6-06).
 - **Types.** The left side is a `Length`, `float`, `Color` or `[Paint]`.
 - **A motion on a paint's argument** wins over the motion of the whole stack for that argument.
 - **`starting` and `exiting` without any motion** use `Ease(150ms)`, because without a glide they would show nothing. A changed

@@ -991,7 +991,7 @@ impl RefFinder<'_> {
                 }
             }
             ExprKind::Unary { operand, .. } => self.expr(operand),
-            ExprKind::Binary { lhs, rhs, .. } => {
+            ExprKind::Binary { lhs, rhs, .. } | ExprKind::Motion { value: lhs, motion: rhs } => {
                 self.expr(lhs);
                 self.expr(rhs);
             }
@@ -2310,6 +2310,23 @@ impl<'a> Checker<'a> {
             ExprKind::Try { op_span, operand } => self.try_expr(op_span, operand),
             ExprKind::Lambda { params, ret, body } => self.lambda(params, ret.as_ref(), body),
             ExprKind::Element { qual, name, entries } => self.element(e, qual.as_ref(), name, entries),
+            // `~` is only the value of an element's property (M6, ADR 0077), handled in `element`. Anywhere else it is
+            // E0327; both sides are typed, and the node has the type of `value`, so no second error follows.
+            ExprKind::Motion { value, motion } => {
+                self.push(
+                    "E0327",
+                    "`~` animates a property of an element only".into(),
+                    e.span.clone(),
+                    vec![(e.span.clone(), "not the value of an element's property".into())],
+                    vec!["write it at the property: `Box { width = w ~ Bouncy }`".into()],
+                    vec![],
+                );
+                let vt = self.expr(value);
+                let mt = self.expr(motion);
+                let motion_ty = self.motion_ty();
+                self.unify(&motion_ty, &mt, &Reason { span: motion.span.clone(), origin: None, desc: "a motion" });
+                vt
+            }
             ExprKind::While { cond, body } => {
                 let ct = self.expr(cond);
                 self.unify(&Ty::Bool, &ct, &Reason { span: cond.span.clone(), origin: None, desc: "this condition" });
@@ -2415,6 +2432,11 @@ impl<'a> Checker<'a> {
             }
         };
         let elem_name = name.name.clone();
+        // The built-in element of this element expression, if any: only its props glide (M6, ADR 0077).
+        let builtin_target = match target {
+            Some(t) if !matches!(t, ElementRef::Component(_)) => Some(t),
+            _ => None,
+        };
         let mut set = vec![false; expected.len()];
         // E0328 (ADR 0076, until M6 is done): an element writes `style` or the named look properties, not both.
         let mut style_span: Option<Range<usize>> = None;
@@ -2441,6 +2463,24 @@ impl<'a> Checker<'a> {
                         {
                             // A modifier block is checked entry by entry, not as one value of the prop's type (ADR 0076).
                             self.modifier_block(&prop_name, &elem_name, value, &expected);
+                        } else if let (ExprKind::Motion { value: inner, motion }, Some(builtin)) =
+                            (&value.kind, builtin_target)
+                        {
+                            // `prop = value ~ motion` on a built-in element (M6, ADR 0077).
+                            let glides = elements::element_props(builtin)
+                                .iter()
+                                .find(|s| s.name == prop_name)
+                                .is_some_and(|s| {
+                                    matches!(
+                                        s.ty,
+                                        elements::PropTy::Length
+                                            | elements::PropTy::Float
+                                            | elements::PropTy::Color
+                                            | elements::PropTy::Paints
+                                    )
+                                });
+                            let ty = expected[k].1.clone();
+                            self.motion_prop(&prop_name, &ty, value, inner, motion, glides);
                         } else {
                             let t = self.expr(value);
                             let ty = expected[k].1.clone();
@@ -2643,6 +2683,51 @@ impl<'a> Checker<'a> {
             notes,
             fixes,
         );
+    }
+
+    /// The type of a motion: the prelude enum `Motion` (M6, ADR 0077).
+    fn motion_ty(&self) -> Ty {
+        let en = self.prelude_enum("Motion").expect("the prelude declares `Motion`");
+        Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
+    }
+
+    /// `prop = value ~ motion` on a built-in element (M6, ADR 0077): the value has the prop's type and the motion is a
+    /// `Motion`. A prop that does not glide is E0335. `value` is the whole `~` expression, which gets the prop's type.
+    /// A chained `a ~ b ~ c` is E0327 (`~` does not chain); its inner motion is typed, and the outer one is the motion.
+    fn motion_prop(&mut self, prop_name: &str, prop_ty: &Ty, value: &Expr, inner: &Expr, motion: &Expr, glides: bool) {
+        let mut animated = inner;
+        if let ExprKind::Motion { value: v2, motion: m2 } = &inner.kind {
+            self.push(
+                "E0327",
+                "`~` does not chain".into(),
+                inner.span.clone(),
+                vec![(inner.span.clone(), "a second `~`".into())],
+                vec!["write one motion: `width = w ~ Bouncy`".into()],
+                vec![],
+            );
+            let mt = self.expr(m2);
+            let motion_ty = self.motion_ty();
+            self.unify(&motion_ty, &mt, &Reason { span: m2.span.clone(), origin: None, desc: "a motion" });
+            animated = v2;
+        }
+        let t = self.expr(animated);
+        self.unify(prop_ty, &t, &Reason { span: animated.span.clone(), origin: None, desc: value_desc(animated) });
+        self.literal_checks(prop_name, animated);
+        let mt = self.expr(motion);
+        let motion_ty = self.motion_ty();
+        self.unify(&motion_ty, &mt, &Reason { span: motion.span.clone(), origin: None, desc: "a motion" });
+        if !glides {
+            let shown = self.show(prop_ty);
+            self.push(
+                "E0335",
+                format!("`{prop_name}` does not glide"),
+                value.span.clone(),
+                vec![(value.span.clone(), format!("a `{shown}` property"))],
+                vec!["lengths, floats, colors and paint stacks glide; other properties change at once".into()],
+                vec![],
+            );
+        }
+        self.types[value.id.0 as usize] = Some(prop_ty.clone());
     }
 
     /// The literal checks of a prop's value: the spacing props are 0px or more (E0329) and a literal opacity is 0.0 to 1.0
