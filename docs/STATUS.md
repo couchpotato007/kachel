@@ -118,7 +118,7 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   user's measurement on niri with a real GPU (budget 40 MB).
 - #102 (M4-11b) implemented, ADR 0064 (proposed): `Computed::layout_eq` (exhaustive; paint fields are background,
   color, border_color, radius, opacity) lets a frame with the same tree shape and layout values copy the previous bounds
-  instead of running taffy; `--json tree` shows `layout: full|reused` per surface (golden `inspect/paint_only_frames`);
+  instead of running taffy; `--json tree` shows `layout: full|reused` per surface (golden `inspect/layout_reuse`);
   text measurements are cached per Shell (`kachel_render::Measure`, 4096 entries). Hover frame of the sample bar
   (release, median of 50): 29.3 µs reused, 37.7 µs full. Open: the user's CPU check on niri (at most 0.6 % moving).
 - #99 (M4-12) done: tiny-skia, the CPU paint path, `KACHEL_RENDERER`, the shm path on Wayland, the cross-check and the
@@ -130,7 +130,7 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
 - #100 (M4-13) done: a read-only review of the branch (Haiku, `/home/dev/.cache/kachel-m4-notes/review-m4.md`) found
   that a frame the GPU cannot draw panicked (`--size 10x10 --scale 0.01`, a side over the device limit, text over the
   glyph atlas): now E0029 with goldens `render/frame_too_small`, `render/frame_too_large`; stale CPU-path comments
-  reworded; golden `render/style_margins` covers `m mx my mr mb shrink border_r`, the last utilities no golden used.
+  reworded; golden `render/layout_box` covers `m mx my mr mb shrink border_r`, the last utilities no golden used.
   LANGUAGE.md: themes are packages of constants, the margin list, E0029 (1047 lines). Release numbers (lavapipe,
   headless): sample bar compile JIT 30.5 ms, interpreter 16.8 ms (median of 5); reload of `bar.kl` JIT 28 ms,
   interpreter 18 ms; idle VmRSS JIT 13.9 MB, interpreter 14.9 MB. Known gaps are in the comment on #87.
@@ -226,6 +226,13 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top
   right, which Escape, a click elsewhere or a second click on the clock closes.
+
+## Test overhaul
+Spec issue #150, tickets #152-#162, integration branch `test-overhaul`: the golden suite is cut by theme (ADR 0080). 655 cases became
+342; `render/`, `inspect/` and `run/` went from 354 to 146, `check/` from 187 to 82. A case checks named values with `expect`; the
+harness refuses a whole scene outside a `*_format` case and runs every case on both backends. `docs/test-overhaul/` maps every old
+case to the one that covers it now and compares the line coverage: no line is lost. Found on the way: #163 (a state
+written in a binding panics the renderer in a nested component), which comes next.
 
 ## M6 implemented
 M6 "Look and motion" was settled with the user in a grilling session (2026-12-22): spec issue #130, tickets #131-#147 (M6-00 to

@@ -42,6 +42,8 @@ a_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4/0
 advance 100ms
 b_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The ghost has an `on_click`, but a click at its place does not reach it.
+b_ghost_click: inspect --socket {socket} --json click surface=bar-HEADLESS-1 x=68 y=120
 inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4/0
 advance 50ms
 b_back_50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

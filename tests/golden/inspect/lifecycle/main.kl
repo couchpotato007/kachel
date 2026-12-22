@@ -57,7 +57,7 @@ component Bar({output})
       Box { id = "toggle_b", width = 40px, height = 30px, paint = [Fill(#334155ff)], on_click = fn() show_b = not show_b end },
       if show_b then
         Box {
-          id = "item", width = 40px, height = 30px, paint = [Fill(#3b82f6ff)],
+          id = "item", width = 40px, height = 30px, paint = [Fill(#3b82f6ff)], on_click = fn() open_c = true end,
           opacity = 1.0 ~ Linear(100ms),
           exiting = { opacity = 0.0 ~ Linear(200ms), translate_y = 10px },
         },

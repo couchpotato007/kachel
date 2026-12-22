@@ -2,3 +2,5 @@
 text: inspect --socket {socket} tree
 # The same tree as JSON: the state and the derived value of the bar, the hover block and the id of each node.
 json: inspect --socket {socket} --json tree
+# `find` as text: one line per match with its surface, path, type, id and text.
+found: inspect --socket {socket} find type=Text
