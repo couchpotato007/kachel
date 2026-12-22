@@ -10,6 +10,7 @@ use glyphon::{
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 use wgpu::rwh;
 use wgpu::util::DeviceExt;
@@ -311,6 +312,7 @@ pub struct Gpu {
     /// What draws into each texture format, created on first use.
     targets: HashMap<wgpu::TextureFormat, Target>,
     swash: SwashCache,
+    shaped: ShapedTexts,
 }
 
 /// What draws into one texture format: its quad pipeline, its glyphon atlas, and one text renderer per run of text in a
@@ -453,6 +455,7 @@ impl Gpu {
             viewport,
             targets: HashMap::new(),
             swash: SwashCache::new(),
+            shaped: ShapedTexts::default(),
         })
     }
 
@@ -592,13 +595,14 @@ impl Gpu {
             Target::new(&self.device, &self.queue, &self.shader, &self.pipeline_layout, &self.cache, format)
         });
 
-        // Shape the text of every run, then prepare each run with its own text renderer.
-        let mut shaped: Vec<Vec<Buffer>> = Vec::new();
+        // The shaped text of every run (kept between frames), then prepare each run with its own text renderer.
+        self.shaped.begin_frame();
+        let mut shaped: Vec<Vec<Arc<Buffer>>> = Vec::new();
         for step in &steps {
             if let Step::Text(runs) = step {
                 let mut buffers = Vec::with_capacity(runs.len());
                 for run in runs {
-                    buffers.push(shape(fs, run));
+                    buffers.push(self.shaped.get(fs, run));
                 }
                 shaped.push(buffers);
             }
@@ -709,6 +713,39 @@ fn baseline_shift(buffer: &Buffer) -> f32 {
     buffer.layout_runs().next().map_or(0.0, |line| line.line_y.round() - line.line_y.trunc())
 }
 
+/// What the shape of a text depends on: the text, its font size and line height (their bits) and its weight. Not its
+/// position and not its colour, so a text that moves or fades keeps its shape.
+type ShapeKey = (String, u32, u32, i64);
+
+/// The shaped texts of the last frames, of all surfaces (ADR 0078): a slide or a fade draws the same texts in every frame.
+/// Like the glyph atlas it relies on every `FontSystem` having the same bundled fonts.
+#[derive(Default)]
+struct ShapedTexts {
+    texts: HashMap<ShapeKey, (Arc<Buffer>, u64)>,
+    /// The number of the current frame: a text has the number of the frame that used it last.
+    frame: u64,
+}
+
+impl ShapedTexts {
+    /// Up to this many texts stay for later frames. Above it only the texts of the last frame stay.
+    const KEPT: usize = 256;
+
+    fn begin_frame(&mut self) {
+        if self.texts.len() > Self::KEPT {
+            let last = self.frame;
+            self.texts.retain(|_, (_, used)| *used == last);
+        }
+        self.frame += 1;
+    }
+
+    fn get(&mut self, fs: &mut FontSystem, run: &TextRun) -> Arc<Buffer> {
+        let key = (run.text.clone(), run.size.to_bits(), run.line.to_bits(), run.weight);
+        let (buffer, used) = self.texts.entry(key).or_insert_with(|| (Arc::new(shape(fs, run)), 0));
+        *used = self.frame;
+        buffer.clone()
+    }
+}
+
 /// Shapes one run of text with the bundled font, at its device size (no hinting, no wrapping).
 fn shape(fs: &mut FontSystem, run: &TextRun) -> Buffer {
     let mut buffer = Buffer::new(fs, Metrics::new(run.size, run.line));
@@ -725,6 +762,45 @@ fn shape(fs: &mut FontSystem, run: &TextRun) -> Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(text: &str) -> TextRun {
+        TextRun { text: text.into(), left: 0.0, top: 0.0, size: 12.0, line: 15.0, weight: 400, color: [255; 4] }
+    }
+
+    #[test]
+    fn a_text_that_moves_or_changes_its_colour_is_not_shaped_again() {
+        let mut fs = crate::font_system();
+        let mut texts = ShapedTexts::default();
+        texts.begin_frame();
+        let first = texts.get(&mut fs, &run("Mo"));
+        texts.begin_frame();
+        let moved = TextRun { left: 7.5, top: 3.0, color: [1, 2, 3, 4], ..run("Mo") };
+        assert!(Arc::ptr_eq(&first, &texts.get(&mut fs, &moved)));
+        for other in [
+            run("Tu"),
+            TextRun { size: 13.0, ..run("Mo") },
+            TextRun { line: 16.0, ..run("Mo") },
+            TextRun { weight: 700, ..run("Mo") },
+        ] {
+            assert!(!Arc::ptr_eq(&first, &texts.get(&mut fs, &other)), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn above_the_limit_only_the_texts_of_the_last_frame_stay() {
+        let mut fs = crate::font_system();
+        let mut texts = ShapedTexts::default();
+        texts.begin_frame();
+        for n in 0..=ShapedTexts::KEPT {
+            texts.get(&mut fs, &run(&n.to_string()));
+        }
+        texts.begin_frame();
+        let kept = texts.get(&mut fs, &run("0"));
+        assert_eq!(texts.texts.len(), ShapedTexts::KEPT + 1, "the texts of the last frame stay");
+        texts.begin_frame();
+        assert_eq!(texts.texts.len(), 1);
+        assert!(Arc::ptr_eq(&kept, &texts.get(&mut fs, &run("0"))));
+    }
 
     fn list(scale: f32, commands: Vec<Command>) -> DrawList {
         DrawList { width: 20, height: 20, scale, background: [0, 0, 0, 0], commands }
