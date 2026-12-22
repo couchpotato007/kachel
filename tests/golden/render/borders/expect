@@ -32,3 +32,9 @@ out.json #rounded props.paint = [{"Border": [2, "#ef4444ff"]}]
 out.json #rounded computed.radius = 8
 out.json #rounded_text bounds.x = 18
 out.json #rounded_text bounds.y = 130
+# A border takes no room, so the text of a bordered box without padding sits at the box's corner.
+out.json #border_text bounds = {"x": 104, "y": 180, "w": 40, "h": 40}
+out.json #border_text_text bounds.x = 104
+out.json #border_text_text bounds.y = 180
+# Two sides over a fill: the fill and both sides are listed in the order written.
+out.json #sides_fill props.paint = [{"Fill": "#334155ff"}, {"BorderTop": [2, "#ef4444ff"]}, {"BorderLeft": [6, "#22c55eff"]}]

@@ -33,10 +33,16 @@ component Borders()
       },
     },
 
-    -- An odd width, and a box with no paint at all: the box is the same size either way.
+    -- An odd width, a box with no paint at all, a border with text in its corner (no padding: the text sits at the corner), and
+    -- two sides over a fill: the fill is drawn first, then the sides.
     Row { id = "odd", place = TopLeft, x = 8px, y = 180px, gap = 8px, align = Start,
       Box { id = "w_5", width = 40px, height = 24px, paint = [Border(5px, p.slate_100)] },
       Box { id = "no_paint", width = 40px, height = 24px },
+      Box { id = "border_text", width = 40px, height = 40px, paint = [Border(4px, p.slate_200)],
+        Text { id = "border_text_text", text = "b", size = 10px },
+      },
+      Box { id = "sides_fill", width = 40px, height = 40px,
+        paint = [Fill(p.slate_700), BorderTop(2px, p.red_500), BorderLeft(6px, p.green_500)] },
     },
 
     -- A rounded border: the radius of the box rounds the line; the text starts after the 10px padding on each side.
