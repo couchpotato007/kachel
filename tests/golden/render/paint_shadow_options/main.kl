@@ -1,8 +1,0 @@
--- A shadow written with some of its options: the others take their defaults (M6, ADR 0076).
-component Soft()
-  Row {
-    gap = 20px, padding = 20px,
-    Box { id = "some", width = 40px, height = 40px, paint = [Shadow({y = 4px, blur = 8px}), Fill(#f8fafcff)] },
-    Box { id = "none", width = 40px, height = 40px, paint = [Shadow({}), Fill(#f8fafcff)] },
-  }
-end

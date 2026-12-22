@@ -1,8 +1,0 @@
-# A render is one frame: the box is seen for the first time, but no motion runs, so `starting` is not active.
-out.json #b modifiers[0].kind = "hover"
-out.json #b modifiers[1].kind = "starting"
-out.json #b modifiers[1].active = false
-out.json #b modifiers[2].kind = "exiting"
-out.json #b modifiers[2].active = false
-out.json #b modifiers[2].props = {"opacity": 0, "translate_y": -8}
-out.json #b computed.opacity = 1

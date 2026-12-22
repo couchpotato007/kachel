@@ -1,1 +1,0 @@
-render main.kl --component Kinds --size 270x70 --out out.png

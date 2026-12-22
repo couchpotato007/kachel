@@ -80,7 +80,9 @@ touched 90 to 170 files. Decided with the user on 2026-12-22:
 5. **Both execution backends.** Every case that runs a program runs on the JIT and on the interpreter, against the same
    expectations, stepped cases and cases with an `env` file included. Left out are only a case that names a backend itself
    (`--backend`) and a case with a file `interp_skip`, which holds the reason. A case never exists twice for the backends.
-6. **The guard.** The harness fails when a case outside `*_format` keeps a whole scene: in an artifact, in `stdout` or in the
+6. **`absent`.** The word `absent` as the value asks that there is nothing: `#box paint_run = absent` (no such field on the
+   node, which must exist), `#ghost . = absent` (no node with this id).
+7. **The guard.** The harness fails when a case outside `*_format` keeps a whole scene: in an artifact, in `stdout` or in the
    output of a step (#161). The message names the case and this rule. Each format an agent reads has exactly one
    `*_format` case.
 

@@ -1,0 +1,41 @@
+-- Surfaces and lifecycle blocks at rest: a Panel and a Popup with their defaults, a Panel and a Popup with explicit values,
+-- and the hover, starting and exiting blocks of one box in a single frame. Each section is one placed child of the root, so
+-- no section moves another. A Panel and a Popup take no room: their slots have no size.
+component Surfaces()
+  Box {
+    width = 320px, height = 120px,
+
+    -- Panel defaults: at the top centre, with no margin, keyboard OnDemand and no exclusive zone.
+    Row { id = "panel_default", place = TopLeft, x = 0px, y = 0px,
+      Panel { Text { text = "panel" } },
+    },
+
+    -- Panel with explicit values: bottom right, a margin of 8, Exclusive keyboard, a 12px zone and a 100x30 size.
+    Row { id = "panel_explicit", place = TopLeft, x = 0px, y = 20px,
+      Panel { position = BottomRight, margin = 8px, keyboard = Exclusive, exclusive_zone = 12px, width = 100px, height = 30px,
+        Text { text = "explicit" },
+      },
+    },
+
+    -- Popup defaults: below its anchor, centred, no offset.
+    Row { id = "popup_default", place = TopLeft, x = 120px, y = 0px,
+      Popup { Text { text = "below" } },
+    },
+
+    -- Popup with explicit values: to the right, at the start, 4px away.
+    Row { id = "popup_explicit", place = TopLeft, x = 200px, y = 60px,
+      Popup { placement = Right, align = Start, offset = 4px, Text { text = "right" } },
+    },
+
+    -- Lifecycle blocks: the modifiers are listed in the order hover, starting, exiting. A render is one frame with no
+    -- motion, so starting is not active; the exiting values are kept but not applied. The box keeps its opacity 1.
+    Row { id = "life", place = TopLeft, x = 240px, y = 0px,
+      Box {
+        id = "b", width = 40px, height = 40px, opacity = 1.0, paint = [Fill(#3b82f6ff)],
+        hover = { opacity = 0.8 },
+        starting = { opacity = 0.0 },
+        exiting = { opacity = 0.0, translate_y = -8px },
+      },
+    },
+  }
+end

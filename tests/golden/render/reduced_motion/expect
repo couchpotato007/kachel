@@ -1,0 +1,7 @@
+# Regression: reduced motion still runs colour changes (#124). With KACHEL_REDUCED_MOTION=1 the move jumps to its end at once:
+# translate_y is 8 and the painted box is 8px down, while the colour still fades (paint_run mode fade).
+out.json . reduced_motion = true
+out.json #moved props.translate_y = 8
+out.json #moved painted = {"x": 0, "y": 8, "w": 40, "h": 40}
+out.json #moved paint_run.mode = "fade"
+out.json #moved paint_run.kind = "tween"

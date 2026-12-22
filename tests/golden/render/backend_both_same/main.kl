@@ -1,4 +1,4 @@
 component Hello()
   print(2)
-  Text { text = "hi" }
+  Text { id = "hi", text = "hi" }
 end

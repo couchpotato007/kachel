@@ -1,1 +1,1 @@
-render main.kl --component Gradients --size 800x120 --out out.png
+render main.kl --component Gradients --size 800x200 --out out.png

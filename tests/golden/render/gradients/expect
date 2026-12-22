@@ -1,0 +1,19 @@
+# Regression: one box per direction (#113, ADR 0070). Each direction keeps its own name and its stops, in the order written.
+out.json #dir_up props.paint = [{"Gradient": ["Up", ["#0ea5e9ff", "#ffffffff", "#7c3aedff"]]}]
+out.json #dir_top_right props.paint = [{"Gradient": ["ToTopRight", ["#0ea5e9ff", "#ffffffff", "#7c3aedff"]]}]
+out.json #dir_right props.paint = [{"Gradient": ["ToRight", ["#0ea5e9ff", "#ffffffff", "#7c3aedff"]]}]
+out.json #dir_bottom_right props.paint = [{"Gradient": ["ToBottomRight", ["#0ea5e9ff", "#ffffffff", "#7c3aedff"]]}]
+out.json #dir_down props.paint = [{"Gradient": ["Down", ["#0ea5e9ff", "#7c3aedff"]]}]
+out.json #dir_bottom_left props.paint = [{"Gradient": ["ToBottomLeft", ["#0ea5e9ff", "#7c3aedff"]]}]
+out.json #dir_left props.paint = [{"Gradient": ["ToLeft", ["#0ea5e9ff", "#7c3aedff"]]}]
+# A last stop that is transparent (#00000000) is kept as the end colour of the gradient.
+out.json #dir_top_left props.paint = [{"Gradient": ["ToTopLeft", ["#0ea5e9ff", "#00000000"]]}]
+# Stop counts from two to six: each list holds the colours in the order written, and the box keeps its 120x40 bounds
+# whatever the number of stops (a gradient takes no room in the layout).
+out.json #stops_2 props.paint = [{"Gradient": ["ToRight", ["#ef4444ff", "#3b82f6ff"]]}]
+out.json #stops_2 bounds = {"x": 16, "y": 136, "w": 120, "h": 40}
+out.json #stops_3 props.paint = [{"Gradient": ["ToRight", ["#ef4444ff", "#eab308ff", "#3b82f6ff"]]}]
+out.json #stops_4 props.paint = [{"Gradient": ["ToRight", ["#ef4444ff", "#eab308ff", "#22c55eff", "#3b82f6ff"]]}]
+out.json #stops_5 props.paint = [{"Gradient": ["ToRight", ["#ef4444ff", "#f97316ff", "#22c55eff", "#3b82f6ff", "#a855f7ff"]]}]
+out.json #stops_6 props.paint = [{"Gradient": ["ToBottomRight", ["#ef4444ff", "#f97316ff", "#eab308ff", "#22c55eff", "#3b82f6ff", "#a855f7ff"]]}]
+out.json #stops_6 bounds = {"x": 560, "y": 136, "w": 120, "h": 40}

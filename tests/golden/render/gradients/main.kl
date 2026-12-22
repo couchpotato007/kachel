@@ -1,18 +1,37 @@
+-- Gradients: every direction of a linear gradient, and gradients through two to six evenly spaced colours. Each
+-- section is one placed child of the root, so no section moves another. The boxes have fixed sizes.
 import "kachel/palette" as p
 
--- One box per direction (#113, ADR 0070): three stops (sky, white, violet) on the first four, two stops on the next three, and
--- one stop (`from` alone, the end transparent) on the last.
 component Gradients()
-  Row { padding = 16px, gap = 16px, align = Center, paint = [Fill(p.slate_900)],
-    Box { width = 80px, height = 80px, radius = 8px, paint = [Gradient(Up, [p.sky_500, p.white, p.violet_600])] },
-    Box { width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToTopRight, [p.sky_500, p.white, p.violet_600])] },
-    Box { width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToRight, [p.sky_500, p.white, p.violet_600])] },
-    Box {
-      width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToBottomRight, [p.sky_500, p.white, p.violet_600])],
+  Box {
+    width = 800px, height = 200px,
+
+    -- One box per direction. Regression: one box per direction (#113, ADR 0070). Three stops (sky, white, violet) on the
+    -- first four, two stops on the next three, and a last one that ends transparent.
+    Row { id = "directions", place = TopLeft, x = 0px, y = 0px, padding = 16px, gap = 16px, align = Center, paint = [Fill(p.slate_900)],
+      Box { id = "dir_up", width = 80px, height = 80px, radius = 8px, paint = [Gradient(Up, [p.sky_500, p.white, p.violet_600])] },
+      Box { id = "dir_top_right", width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToTopRight, [p.sky_500, p.white, p.violet_600])] },
+      Box { id = "dir_right", width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToRight, [p.sky_500, p.white, p.violet_600])] },
+      Box { id = "dir_bottom_right", width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToBottomRight, [p.sky_500, p.white, p.violet_600])] },
+      Box { id = "dir_down", width = 80px, height = 80px, radius = 8px, paint = [Gradient(Down, [p.sky_500, p.violet_600])] },
+      Box { id = "dir_bottom_left", width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToBottomLeft, [p.sky_500, p.violet_600])] },
+      Box { id = "dir_left", width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToLeft, [p.sky_500, p.violet_600])] },
+      Box { id = "dir_top_left", width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToTopLeft, [p.sky_500, #00000000])] },
     },
-    Box { width = 80px, height = 80px, radius = 8px, paint = [Gradient(Down, [p.sky_500, p.violet_600])] },
-    Box { width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToBottomLeft, [p.sky_500, p.violet_600])] },
-    Box { width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToLeft, [p.sky_500, p.violet_600])] },
-    Box { width = 80px, height = 80px, radius = 8px, paint = [Gradient(ToTopLeft, [p.sky_500, #00000000])] },
+
+    -- Stop counts: two, three, four, five and six colours, one box each, all going to the right. The number of stops
+    -- takes no room in the layout.
+    Row { id = "stops", place = TopLeft, x = 0px, y = 120px, padding = 16px, gap = 16px, align = Center, paint = [Fill(p.slate_900)],
+      Box { id = "stops_2", width = 120px, height = 40px, radius = 8px,
+        paint = [Gradient(ToRight, [#ef4444ff, #3b82f6ff])] },
+      Box { id = "stops_3", width = 120px, height = 40px, radius = 8px,
+        paint = [Gradient(ToRight, [#ef4444ff, #eab308ff, #3b82f6ff])] },
+      Box { id = "stops_4", width = 120px, height = 40px, radius = 8px,
+        paint = [Gradient(ToRight, [#ef4444ff, #eab308ff, #22c55eff, #3b82f6ff])] },
+      Box { id = "stops_5", width = 120px, height = 40px, radius = 8px,
+        paint = [Gradient(ToRight, [#ef4444ff, #f97316ff, #22c55eff, #3b82f6ff, #a855f7ff])] },
+      Box { id = "stops_6", width = 120px, height = 40px, radius = 8px,
+        paint = [Gradient(ToBottomRight, [#ef4444ff, #f97316ff, #eab308ff, #22c55eff, #3b82f6ff, #a855f7ff])] },
+    },
   }
 end

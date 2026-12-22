@@ -1,2 +1,0 @@
-panic[E0508]: two items of a `for` in an element have the same key
-  at <closure> (main.kl:3:29)

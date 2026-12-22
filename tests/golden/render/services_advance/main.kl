@@ -1,0 +1,25 @@
+-- Services advanced in time (`--advance`): the fake niri first gets an event for a workspace that does not exist (W0003 on
+-- stderr, nothing changes), then a known one at 500 ms, which moves the focus to workspace 2 before the frame.
+import "kachel/niri"
+import "std/array"
+
+-- The workspaces of one output: DP-1 has workspaces 1 and 2, DP-2 has 3, which the filter leaves out.
+component Workspaces({output})
+  Row { id = "workspaces", gap = 6px,
+    for ws in niri.workspaces |> array.filter(fn(w) w.output == output end) key ws.id do
+      Text {
+        text = "{ws.idx}",
+        on_click = fn() niri.focus_workspace(ws.id) end,
+        padding = 4px, radius = 4px, color = #ffffff, paint = [Fill(if ws.is_focused then #5e81ac else #333333 end)],
+      }
+    end,
+  }
+end
+
+-- The row of the first output (DP-1) and its workspaces, with the events of the fake niri applied.
+pub component Main()
+  Box {
+    width = 300px, height = 60px,
+    Row { id = "niri_slot", place = TopLeft, x = 0px, y = 0px, Workspaces { output = Some("DP-1") } },
+  }
+end
