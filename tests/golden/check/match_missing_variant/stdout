@@ -1,2 +1,0 @@
-match_missing_variant.kl:7:9: error[E0401]: match is not exhaustive: missing `Rect(_, _)`
-  label at 7:9: this value is not matched by every arm
