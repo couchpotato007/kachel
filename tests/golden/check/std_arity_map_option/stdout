@@ -1,6 +1,0 @@
-main.kl:1:12: error[E0315]: wrong number of type arguments for `Map`: expected 2, found 1
-  label at 1:12: 2 arguments expected
-main.kl:5:12: error[E0315]: wrong number of type arguments for `Option`: expected 1, found 2
-  label at 5:12: 1 argument expected
-main.kl:9:16: error[E0315]: wrong number of type arguments for `Range`: expected 0, found 1
-  label at 9:16: 0 arguments expected

@@ -1,0 +1,67 @@
+-- Section E0302: a call with fewer arguments than the function takes.
+fn add(a: int, b: int): int
+  a + b
+end
+
+fn call_short()
+  -- E0302: `add` takes 2 arguments, and this call gives 1
+  print(add(1))
+end
+
+-- Section E0303: a pipe into a value that is not a function.
+fn pipe_callee()
+  -- E0303: the right side of `|>` is `3`, an int, and an int is not called
+  let n = 5 |> 3
+  print(n)
+end
+
+-- Section E0315: the number of type arguments of a named type.
+type Pair[a] = {first: a, second: a}
+
+-- E0315: `Pair` takes 1 type argument, and this annotation gives none
+fn first(p: Pair): int
+  1
+end
+
+fn call_first()
+  print(first({first = 1, second = 2}))
+end
+
+-- E0315: `Map` takes 2 type arguments, and `Map[int]` gives 1
+fn size(m: Map[int]): int
+  0
+end
+
+-- E0315: `Option` takes 1 type argument, and `Option[int, int]` gives 2
+fn pick(o: Option[int, int]): int
+  0
+end
+
+-- E0315: `Range` takes no type argument, and `Range[int]` gives 1
+fn range_of(r: Range[int]): int
+  0
+end
+
+-- E0315: `Option` takes 1 type argument, and `Option[int, int]` gives 2 (the type_arguments variant)
+fn first_of(o: Option[int, int]): int
+  0
+end
+
+fn call_first_of()
+  print(first_of(Some(1)))
+end
+
+-- Section E0320: a for loop over a value that cannot be iterated.
+fn for_int()
+  -- E0320: `3` is an int, and an int cannot be iterated
+  for x in 3 do
+    print(x)
+  end
+end
+
+-- Section E0321: an index into a value that is not an array.
+fn index_int()
+  let n = 5
+  -- E0321: `n` is an int, and only an array can be indexed
+  print(n[0])
+end

@@ -1,7 +1,0 @@
-fn add(a: int, b: int): int
-  a + b
-end
-
-pub fn main()
-  print(add(1))
-end
