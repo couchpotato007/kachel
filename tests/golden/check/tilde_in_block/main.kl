@@ -1,3 +1,0 @@
-component C()
-  Box { hover = { width = 10px ~ Snappy, opacity = 0.5 ~ Ease(100ms) }, pressed = { scale = 0.9 ~ Bouncy } }
-end
