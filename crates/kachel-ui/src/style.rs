@@ -3,6 +3,7 @@
 //! CSS-like model: nothing is padded, margined, colored or sized, and the inherited values come from the parent. The scene
 //! JSON shows the utilities as written, each with `overridden` when a later one wins, and the computed values.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use kachel_ir::{Owned, Ty};
@@ -989,9 +990,40 @@ fn has_modifier(items: &[Item], kind: Option<ModifierKind>) -> bool {
 }
 
 /// Whether the style of a node has a modifier of `kind` (any kind for `None`): a node that has one can change its look
-/// when its state changes (ADR 0033, point 5).
+/// when its state changes (ADR 0033, point 5). A `hover` or `pressed` block (M6, ADR 0076) is one too.
 pub fn node_has_modifier(node: &Node, kind: Option<ModifierKind>) -> bool {
+    let block = |label: &str, block_kind: ModifierKind| {
+        node.props.iter().any(|(l, _)| &**l == label) && kind.is_none_or(|k| k == block_kind)
+    };
     has_modifier(&node_items(node), kind)
+        || block("hover", ModifierKind::Hover)
+        || block("pressed", ModifierKind::Pressed)
+}
+
+/// The props of a node in `state` (M6, ADR 0076): its own props with the fields of its `hover` block laid over them while
+/// it is hovered, then those of its `pressed` block while it is pressed, so `pressed` wins. A node without an active block
+/// borrows its props.
+pub fn effective_props(props: &[(Rc<str>, Owned)], state: State) -> Cow<'_, [(Rc<str>, Owned)]> {
+    let mut laid: Option<Vec<(Rc<str>, Owned)>> = None;
+    for (label, active) in [("hover", state.hovered), ("pressed", state.pressed)] {
+        if !active {
+            continue;
+        }
+        let Some((_, block)) = props.iter().find(|(l, _)| &**l == label) else { continue };
+        let Ty::Record(fields, _) = block.info().ty() else { continue };
+        let list = laid.get_or_insert_with(|| props.to_vec());
+        for (name, _) in fields {
+            let value = block.field(name);
+            match list.iter().position(|(l, _)| &**l == name.as_str()) {
+                Some(i) => list[i].1 = value,
+                None => list.push((name.as_str().into(), value)),
+            }
+        }
+    }
+    match laid {
+        Some(list) => Cow::Owned(list),
+        None => Cow::Borrowed(props),
+    }
 }
 
 /// Writes one utility into the computed values.
@@ -1348,8 +1380,9 @@ pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
 /// The folded style of a built-in element under `parent` in `state` (#112): `of` with a state that is not the node's own,
 /// as the motion folds the values a node glides from and to.
 pub fn of_state(node: &Node, parent: Inherit, state: State) -> Option<Folded> {
-    let start = start(&node.kind, &node.props)?;
-    Some(fold(start, &node_items(node), parent, state, named_text_bits(&node.props)))
+    let props = effective_props(&node.props, state);
+    let start = start(&node.kind, &props)?;
+    Some(fold(start, &node_items(node), parent, state, named_text_bits(&props)))
 }
 
 /// The `#rrggbbaa` text of a color.
@@ -1960,5 +1993,61 @@ mod tests {
             }
             assert!(named.contains(field.name()), "no utility of the table names the field `{}`", field.name());
         }
+    }
+}
+
+/// The props of a node under a `hover` or `pressed` block (M6-05b, ADR 0076).
+#[cfg(test)]
+mod effective_tests {
+    use super::*;
+    use kachel_rt::typeinfo::type_info;
+
+    /// A `Length` value of `px` pixels.
+    fn length(px: f32) -> Owned {
+        Owned::new(vec![f64::from(px).to_bits()], type_info(&Ty::Length))
+    }
+
+    /// A block record whose fields are lengths.
+    fn block(fields: &[(&str, f32)]) -> Owned {
+        let ty = Ty::Record(fields.iter().map(|(label, _)| (label.to_string(), Ty::Length)).collect(), None);
+        Owned::new(fields.iter().map(|(_, px)| f64::from(*px).to_bits()).collect(), type_info(&ty))
+    }
+
+    fn padding_of(props: &[(Rc<str>, Owned)]) -> Option<f32> {
+        crate::opt_length(props, "padding")
+    }
+
+    fn state(hovered: bool, pressed: bool) -> State {
+        State { hovered, pressed, ..State::default() }
+    }
+
+    /// `hover = {padding = 6px}` over `padding = 4px`: idle gives 4, hovered gives 6.
+    #[test]
+    fn a_hover_block_lays_its_fields_over_the_props_while_hovered() {
+        let props: Vec<(Rc<str>, Owned)> =
+            vec![("padding".into(), length(4.0)), ("hover".into(), block(&[("padding", 6.0)]))];
+        assert_eq!(padding_of(&effective_props(&props, state(false, false))), Some(4.0));
+        assert_eq!(padding_of(&effective_props(&props, state(true, false))), Some(6.0));
+    }
+
+    /// With both blocks setting `padding` (6 and 8), hovered and pressed gives 8: `pressed` wins over `hover`.
+    #[test]
+    fn a_pressed_block_wins_over_a_hover_block() {
+        let props: Vec<(Rc<str>, Owned)> = vec![
+            ("padding".into(), length(4.0)),
+            ("hover".into(), block(&[("padding", 6.0)])),
+            ("pressed".into(), block(&[("padding", 8.0)])),
+        ];
+        assert_eq!(padding_of(&effective_props(&props, state(true, true))), Some(8.0));
+        assert_eq!(padding_of(&effective_props(&props, state(true, false))), Some(6.0));
+    }
+
+    /// A field the node does not have is pushed; a node without an active block borrows its props.
+    #[test]
+    fn a_field_the_node_lacks_is_added_and_no_block_means_no_copy() {
+        let props: Vec<(Rc<str>, Owned)> = vec![("hover".into(), block(&[("gap", 3.0)]))];
+        let laid = effective_props(&props, state(true, false));
+        assert_eq!(crate::opt_length(&laid, "gap"), Some(3.0));
+        assert!(matches!(effective_props(&props, state(false, false)), Cow::Borrowed(_)));
     }
 }

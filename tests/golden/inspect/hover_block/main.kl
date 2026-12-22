@@ -1,0 +1,26 @@
+import "kachel/shell"
+
+-- A row whose hover changes its paint and the color its text inherits, and a box whose press scales it and changes its
+-- paint; `pressed` wins over `hover` (M6, ADR 0076).
+component Bar({output})
+  Row {
+    padding = 4px, gap = 8px,
+    Row {
+      id = "entry", width = 120px, padding = 8px, color = #94a3b8ff, paint = [Fill(#1e293bff)],
+      hover = { paint = [Fill(#316ac5ff)], color = #ffffffff },
+      Text { id = "label", text = "entry" },
+    },
+    Box {
+      id = "button", width = 80px, padding = 8px, paint = [Fill(#334155ff)],
+      hover = { paint = [Fill(#475569ff)] },
+      pressed = { paint = [Fill(#0f172aff)], scale = 0.9 },
+      on_click = fn()
+      end,
+      Text { text = "press" },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

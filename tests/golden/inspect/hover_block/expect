@@ -1,0 +1,19 @@
+# Idle: no block holds; the text inherits the row's own color.
+step:1 #entry modifiers[0].kind = "hover"
+step:1 #entry modifiers[0].active = false
+step:1 #label computed.color = "#94a3b8ff"
+# The pointer on the row: its hover holds and changes the color its text inherits.
+step:3 #entry modifiers[0].active = true
+step:3 #entry props.paint = [{"Fill": "#1e293bff"}]
+step:3 #label computed.color = "#ffffffff"
+# Pressed on the button: pressed wins over hover, the scale is paint only; the row is no longer hovered.
+step:6 #button modifiers[0].active = true
+step:6 #button modifiers[1].kind = "pressed"
+step:6 #button modifiers[1].active = true
+step:6 #button bounds.w = 80
+step:6 #button painted.w = 72
+step:6 #entry modifiers[0].active = false
+step:6 #label computed.color = "#94a3b8ff"
+# Released: hover holds again, pressed does not.
+step:8 #button modifiers[1].active = false
+step:8 #button modifiers[0].active = true

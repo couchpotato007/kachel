@@ -3,12 +3,13 @@
 //! built is replaced by an error node. Taffy lays the tree out in logical pixels (`layout`), the painter draws it
 //! (`paint`), and `scene` describes it as JSON.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use kachel_ir::{text_of, to_json_value, Component, ElementKind, Owned, Panic, Program, Runtime, Ty};
 use kachel_render::{font_system, FontSystem, Measure, Painter};
 use serde_json::{json, Map, Value as Json};
-use style::{Computed, Place};
+use style::{Computed, Place, State};
 use taffy::prelude::*;
 use taffy::Position as TaffyPosition;
 
@@ -786,6 +787,16 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
     }
 }
 
+/// The paint stack of `node` in its state (M6, ADR 0076): with a `hover` or `pressed` block, the paint of the props its
+/// active blocks lay over its own, else the stack it was built with.
+fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
+    if !node.props.iter().any(|(label, _)| &**label == "hover" || &**label == "pressed") {
+        return Cow::Borrowed(&node.paint);
+    }
+    let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+    Cow::Owned(paint::of_props(&style::effective_props(&node.props, state)))
+}
+
 /// Paints the box of `node`: its shadows, then its background (a linear gradient replaces the colour), then its paint stack
 /// (M6, ADR 0076), drawn in order from the first paint to the last, then its border (ADR 0070). A shadow is drawn outside
 /// the box. The shadows are drawn last layer first, so the first layer is on top, as in CSS. A transparent background
@@ -810,7 +821,7 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
     } else if c.background[3] > 0 {
         painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(c.background, opacity));
     }
-    for item in &node.paint {
+    for item in paint_of(node).iter() {
         match item {
             PaintItem::Fill(color) => painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(*color, opacity)),
             PaintItem::Gradient { direction, stops } => match stops.as_slice() {
@@ -972,12 +983,18 @@ fn node_json(node: &Node) -> Json {
             // `style` is shown as the node's `style` and `computed` (ADR 0033), not as a prop. A `$` prop is an animation
             // binding of the site (`$spring:`, `$tween:`, ADR 0068), read by the UI, not a prop of the element.
             // `id` (#121) is shown as the node's own `id`, not as a prop. An empty `paint` (M6, ADR 0076) is the default, which
-            // is left out as the default `style` is, so the scenes of the programs that do not paint stay the same.
+            // is left out as the default `style` is, so the scenes of the programs that do not paint stay the same. The
+            // `hover` and `pressed` blocks (M6, ADR 0076) are shown under `modifiers`.
             let has_id = node_id(node).is_some();
             for (label, value) in node.props.iter().filter(|(label, value)| {
                 let default_paint =
                     &**label == "paint" && matches!(value.info().ty(), Ty::Array(_)) && value.array_len() == 0;
-                &**label != "style" && !label.starts_with('$') && !(has_id && &**label == "id") && !default_paint
+                let block = matches!(&**label, "hover" | "pressed");
+                &**label != "style"
+                    && !label.starts_with('$')
+                    && !(has_id && &**label == "id")
+                    && !default_paint
+                    && !block
             }) {
                 props.insert(label.to_string(), scene_value(value));
             }
@@ -997,6 +1014,16 @@ fn node_json(node: &Node) -> Json {
         "hovered": node.hovered,
         "pressed": node.pressed,
     });
+    let modifiers: Vec<Json> = [("hover", node.hovered), ("pressed", node.pressed)]
+        .into_iter()
+        .filter_map(|(kind, active)| {
+            let (_, block) = node.props.iter().find(|(label, _)| &**label == kind)?;
+            Some(json!({"kind": kind, "active": active, "props": scene_value(block)}))
+        })
+        .collect();
+    if !modifiers.is_empty() {
+        out["modifiers"] = Json::Array(modifiers);
+    }
     if node.painted != bounds {
         let painted = node.painted;
         out["painted"] = json!({"x": painted.x, "y": painted.y, "w": painted.w, "h": painted.h});
