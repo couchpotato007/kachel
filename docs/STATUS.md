@@ -208,7 +208,14 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   damage rectangles are deferred, and #128 (M5-19b) makes the frames of popups and panels cheaper.
 - #128 (M5-19b) done (ADR 0075 amendment): a surface whose draw list did not change is not presented; `present_us` and `presented`
   in the frame log. Headless 1.29 -> 1.25 ms a frame; in the sample bar no present is saved, as its date glides with the
-  calendar. Not measured on niri (the user's runs used an older binary); the user leaves the topic for later. Next: #127.
+  calendar. Not measured on niri (the user's runs used an older binary); the user leaves the topic for later.
+- #127 (M5-20) done: read-only review (Haiku, `/home/dev/.cache/kachel-m5-notes/review-m5.md`), checked by Claude. Fixed: `spring`
+  and `tween` on gradient stops jumped; on `s.shadow_color` they are E0327 now (ADR 0068); closed surfaces left entries in the
+  shell; W0014 reworded; goldens for the panel on the focused output, `self_auto`, `flex_nowrap` and a panel's width spring.
+  Suite 617 passed, 0 failed, 8 ignored.
+- The flake builds the `kachel` package with crane (ADR 0065 amendment, the user): evaluated only, not built yet.
+- **All M5 tickets are done** on `m5-motion-panels`. Open: the merge into `main`, the review of ADRs 0067-0074 by the user. Known
+  gaps are in the last comment on #106.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top
