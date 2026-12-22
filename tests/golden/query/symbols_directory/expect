@@ -1,7 +1,4 @@
-# The inventory lists 78 symbols; the last one is `Delay`, the last of the prelude.
-stdout . symbols[77].name = "Delay"
-stdout . symbols[77].package = "std/prelude"
-stdout . symbols[78] = absent
+# The symbols of a directory: every file of the project, the packages below it and the prelude.
 
 # A pub function of the package root (`helper`, in util.kl) has its type and doc text.
 stdout . symbols[3].name = "helper"
@@ -39,3 +36,7 @@ stdout . symbols[4].name = "answer"
 stdout . symbols[4].kind = "let"
 stdout . symbols[4].visibility = "local"
 stdout . symbols[4].type = "int"
+
+# The prelude comes after the packages of the project.
+stdout . symbols[12].name = "Option"
+stdout . symbols[12].package = "std/prelude"

@@ -1,4 +1,4 @@
-# The outline: the tree as text, one line per node with its bounds, its props and its id.
+# The outline: the tree as text, one line per node with its bounds and its text.
 text: inspect --socket {socket} tree
 # The same tree as JSON: the state and the derived value of the bar, the hover block and the id of each node.
 json: inspect --socket {socket} --json tree
