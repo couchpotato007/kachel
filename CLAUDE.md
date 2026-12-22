@@ -28,6 +28,9 @@ the effort goes into services, i.e. the connections to niri, D-Bus, PipeWire, CL
 - **Stay inside the working directory:** run cargo through `.agent-notes/dev.sh [-C WORKTREE] cargo ...` (untracked; it puts
   `CARGO_HOME`, `CARGO_TARGET_DIR`, `TMPDIR` and `XDG_CACHE_HOME` under the checkout and holds a lock, so only one cargo runs).
   Worktrees go to `.worktrees/`, work orders and notes to `.agent-notes/` (both untracked, listed in `.git/info/exclude`).
+- **Golden cases check behaviour, not snapshots (ADR 0080):** a new case checks the few values that show its behaviour with
+  an `expect` file (`out.json #id bounds.x = 33`) and ids on those nodes. Full snapshots only in the `*_format` cases, PNGs
+  only for a kind of paint, `check/` cases one per code with their stdout. Blessing never writes `expect`.
 - Commit only when the user asks.
 
 ## Agent skills
