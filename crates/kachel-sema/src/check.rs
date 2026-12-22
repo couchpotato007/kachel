@@ -5673,7 +5673,9 @@ impl<'a> Checker<'a> {
             .and_then(|s| exports[s].as_ref())
             .map(|e| e.names.values().map(|n| n.global).collect())
             .unwrap_or_default();
-        let globals = crate::motion::Globals { spring: spring.global, tween: tween.global, style };
+        let shadow_color =
+            self.style.and_then(|s| exports[s].as_ref()).and_then(|e| e.names.get("shadow_color")).map(|n| n.global);
+        let globals = crate::motion::Globals { spring: spring.global, tween: tween.global, style, shadow_color };
         let types: Vec<Option<Ty>> = self.types.iter().map(|t| t.as_ref().map(|t| self.zonk(t))).collect();
         let findings = crate::motion::check(asts, &self.res, &types, &globals);
         let saved = self.cur_file;

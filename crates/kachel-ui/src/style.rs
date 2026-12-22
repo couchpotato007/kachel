@@ -778,7 +778,7 @@ fn writes(written: &str) -> u64 {
 /// The names of the animatable fields a utility writes, as `computed_json` names them with the sides suffixed (ADR 0068).
 /// A utility that writes none of them (a flex factor, an alignment, a transition setting) has none.
 pub(crate) fn field_names(written: &str) -> Vec<&'static str> {
-    const FIELDS: [(u64, &str); 28] = [
+    const FIELDS: [(u64, &str); 31] = [
         (SIDE_TOP, "padding_top"),
         (SIDE_RIGHT, "padding_right"),
         (SIDE_BOTTOM, "padding_bottom"),
@@ -807,6 +807,9 @@ pub(crate) fn field_names(written: &str) -> Vec<&'static str> {
         (TRANSLATE_X, "translate_x"),
         (TRANSLATE_Y, "translate_y"),
         (SCALE, "scale"),
+        (GRADIENT_FROM, "gradient_from"),
+        (GRADIENT_VIA, "gradient_via"),
+        (GRADIENT_TO, "gradient_to"),
     ];
     let mask = writes(written);
     FIELDS.iter().filter(|(bit, _)| mask & bit != 0).map(|(_, name)| *name).collect()
@@ -1794,5 +1797,23 @@ mod tests {
         assert_ne!(writes("self_center"), writes("items_center"));
         assert_eq!(writes("flex_wrap"), writes("flex_nowrap"));
         assert_ne!(writes("flex_wrap"), writes("gap"));
+    }
+
+    /// Every animatable field of the motion module is named by at least one utility of the table, so a driver on a
+    /// utility can reach it (#127). The shadow is the one exception: no driver names it (ADR 0070).
+    #[test]
+    fn every_animatable_field_is_named_by_a_utility() {
+        // The modifiers (`hover`, `pressed`, ...) are lists, not utilities: `writes` has no bits for them.
+        let named: std::collections::HashSet<&str> = UTILITIES
+            .iter()
+            .filter(|s| !matches!(s.payload, Payload::Styles))
+            .flat_map(|s| field_names(s.written))
+            .collect();
+        for field in crate::motion::Field::ALL {
+            if field == crate::motion::Field::Shadow {
+                continue;
+            }
+            assert!(named.contains(field.name()), "no utility of the table names the field `{}`", field.name());
+        }
     }
 }

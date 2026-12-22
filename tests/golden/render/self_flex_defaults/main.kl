@@ -1,0 +1,30 @@
+import "kachel/style" as s
+
+-- `self_auto` after `self_end`, and `flex_nowrap` after `flex_wrap`, are the defaults: each pair lays out as the same tree
+-- without the pair (#127). Compare the bounds of each pair's children with those of the row below it, relative to the row.
+component SelfFlexDefaults()
+  Column { style = [s.gap(4), s.p(2)],
+    Row { style = [s.items_start, s.h_px(40px), s.bg(s.slate_200)],
+      Box { style = [s.w(8), s.h(6), s.self_end, s.self_auto, s.bg(s.red_500)] },
+      Box { style = [s.w(8), s.h(10), s.bg(s.blue_500)] },
+    },
+    Row { style = [s.items_start, s.h_px(40px), s.bg(s.slate_200)],
+      Box { style = [s.w(8), s.h(6), s.bg(s.red_500)] },
+      Box { style = [s.w(8), s.h(10), s.bg(s.blue_500)] },
+    },
+    Row { style = [s.flex_wrap, s.flex_nowrap, s.gap(2), s.w_px(40px), s.bg(s.slate_200)],
+      Box { style = [s.w(10), s.h(10), s.shrink_0, s.bg(s.red_500)] },
+      Box { style = [s.w(10), s.h(10), s.shrink_0, s.bg(s.blue_500)] },
+      Box { style = [s.w(10), s.h(10), s.shrink_0, s.bg(s.green_500)] },
+      Box { style = [s.w(10), s.h(10), s.shrink_0, s.bg(s.amber_500)] },
+      Box { style = [s.w(10), s.h(10), s.shrink_0, s.bg(s.red_500)] },
+    },
+    Row { style = [s.gap(2), s.w_px(40px), s.bg(s.slate_200)],
+      Box { style = [s.w(10), s.h(10), s.shrink_0, s.bg(s.red_500)] },
+      Box { style = [s.w(10), s.h(10), s.shrink_0, s.bg(s.blue_500)] },
+      Box { style = [s.w(10), s.h(10), s.shrink_0, s.bg(s.green_500)] },
+      Box { style = [s.w(10), s.h(10), s.shrink_0, s.bg(s.amber_500)] },
+      Box { style = [s.w(10), s.h(10), s.shrink_0, s.bg(s.red_500)] },
+    },
+  }
+end

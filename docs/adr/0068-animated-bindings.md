@@ -26,8 +26,9 @@ calls compute nothing, so a program that is run without the UI shows the target.
 a built-in element. The checker walks the element props and the style lists and marks the allowed calls; every other call
 of `spring` or `tween` is E0327. Nested calls (a call inside a call argument), calls in a modifier list (`hover`,
 `pressed`), in a `derived` value, in a function, or in a component prop are refused: the UI could not animate a value
-that is not the one the element shows. The animated type is `Length`, `float` or `Color`; a call with another type gets
-E0327 with its type, and E0301 when the argument does not fit the site. The rule is checked per package, and only when
+that is not the one the element shows. A call in the argument of `shadow_color` is refused too (E0327, #127): no driver
+names the shadow (ADR 0070), so `s.transition_shadow` is the way to fade it. The animated type is `Length`, `float` or `Color`;
+a call with another type gets E0327 with its type, and E0301 when the argument does not fit the site. The rule is checked per package, and only when
 the package imports `kachel/motion`, so a package without motion pays nothing.
 
 **Lowering.** A site with a call lowers to the target value, and the call's record is kept beside it as a prop whose name

@@ -540,6 +540,8 @@ and a golden test.
   cross-axis alignment of one child, over its container's `items`) and `flex_wrap` and `flex_nowrap` (a `Row`, `Column` or `Box`
   breaks its children onto new lines; `gap` applies between the lines too). The scene node's `computed` shows `align_self`
   when set and a container shows `"wrap": true` when it wraps.
+- M5 (#127): `fake.log {service}` replies with the actions the fake of that service recorded so far (E0010 for a service
+  without a fake); `reload.status` replies `{generation, pending, ok, diagnostics, ms, compiled}` for the last reload.
 
 ### 11.3 M3 (normative)
 - `--backend=jit|interp|both` on `run`, `test`, `render` and headless runs; `jit` is the default. `interp` is the

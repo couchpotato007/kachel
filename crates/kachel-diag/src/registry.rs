@@ -1114,9 +1114,10 @@ E0327: `spring` and `tween` animate an element prop or a style utility argument 
 
 `motion.spring(target, m)` and `motion.tween(target, t)` are the identity in program code: the UI animates the value
 at the site where the call stands, and only there (ADR 0068). A site is either the whole value of a `Length` prop
-(`width`, `height`) of a built-in element (Text, Row, Column, Box, Button), or a direct argument of a `kachel/style`
-utility in the `style` list of a built-in element. The animated value is a `Length`, a `float` or a `Color`: a
-`string` or a record cannot animate, and the message names the type. The label shows the call.
+(`width`, `height`) of a built-in element (Text, Row, Column, Box, Button, Popup, Panel), or a direct argument of a
+`kachel/style` utility in the `style` list of a built-in element. The animated value is a `Length`, a `float` or a `Color`:
+a `string` or a record cannot animate, and the message names the type. The label shows the call. The shadow is not
+animated by a call: a `spring` or `tween` in `s.shadow_color` is refused, and `s.transition_shadow` fades it instead.
 
 Wrong: the call is the value of a `derived` binding, not of a prop.
 
@@ -2460,9 +2461,9 @@ Corrected: make the directory readable, or move it out of the project.
     },
     CodeInfo {
         code: "W0014",
-        title: "a surface cannot be opened on the backend yet",
+        title: "the backend cannot open a surface",
         explain: "\
-W0014: a surface cannot be opened on the backend yet
+W0014: the backend cannot open a surface
 
 A `Popup` (#118) and a `Panel` (#120) are shown as surfaces of their own. The backend that presents the shell may refuse
 to open one: the Wayland backend refuses a popup only when the compositor has no `xdg_wm_base` (#119; panels are layer

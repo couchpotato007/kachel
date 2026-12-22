@@ -94,9 +94,11 @@ end
 ```
 
 - A call is allowed in two sites only: the whole value of a `width` or `height` prop (or another `Length` prop) of a
-  built-in element (`Text`, `Row`, `Column`, `Box`, `Button`), and a direct argument of a `kachel/style` utility in the
-  `style` list of such an element. Anywhere else it is E0327. A nested call, a call in a modifier list, or a call on a
-  `derived` value is refused by the same rule, and so is a target that is not a `Length`, a `float` or a `Color`.
+  built-in element (`Text`, `Row`, `Column`, `Box`, `Button`, `Popup`, `Panel`), and a direct argument of a `kachel/style`
+  utility in the `style` list of such an element. Anywhere else it is E0327. A nested call, a call in a modifier list, or a call
+  on a `derived` value is refused by the same rule, and so is a target that is not a `Length`, a `float` or a `Color`.
+  The shadow is not animated by a call: a `spring` or `tween` in `s.shadow_color` is E0327 (ADR 0070), so write
+  `s.transition_shadow` and a duration in the list instead.
 
 ```kachel error=E0327
 import "kachel/motion"
