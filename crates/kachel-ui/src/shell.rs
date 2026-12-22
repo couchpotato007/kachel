@@ -308,7 +308,8 @@ impl SurfaceBackend for Headless {
     }
 }
 
-/// W0015 on stderr (#121): once per run for each surface and id that two nodes of its tree share.
+/// W0015 on stderr (#121): once for each surface and id that two nodes of its tree share, until the surface closes
+/// (#127).
 fn note_duplicate_ids(warned: &mut Vec<(String, String)>, surface: &str, root: &Node) {
     for (id, paths) in crate::duplicate_ids(root) {
         if warned.iter().any(|(s, i)| s == surface && *i == id) {
@@ -446,9 +447,11 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     popups_opened: u64,
     /// The panels opened so far in this run, for their names (#120).
     panels_opened: u64,
-    /// The popups a backend refused, by parent and ident: they are not tried again while their node is there (#118).
+    /// The popups a backend refused, by parent and ident: they are not tried again while their node is there (#118). The
+    /// entries of a parent are dropped when it closes (`forget_surface`, #127).
     skipped_popups: Vec<(SurfaceId, Rc<str>)>,
-    /// The W0015 duplicate ids printed so far in this run, by surface name and id (#121).
+    /// The W0015 duplicate ids printed so far, by surface name and id (#121). The entries of a surface are dropped when it
+    /// closes, so a surface opened again is warned about again (`forget_surface`, #127).
     warned_ids: Vec<(String, String)>,
     /// The revision of the tree (#121): it starts at 1 and counts the changes the inspector can see (see `sync_revision`).
     pub(crate) revision: u64,
@@ -870,11 +873,17 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let open = self.open.remove(at);
         self.remove_popups(open.id);
         self.backend.close(open.id);
+        self.forget_surface(open.id, &open.name);
         self.tree.remove_surface(open.scope);
     }
 
-    /// Lays out and renders each surface with damage, and presents its frame (SPEC 10.4). A surface without damage is not
-    /// touched.
+    /// Forgets what a closed surface left in the shell (#127): the popups its backend refused as its children, and the
+    /// duplicate ids warned about on it.
+    fn forget_surface(&mut self, id: SurfaceId, name: &str) {
+        self.skipped_popups.retain(|(parent, _)| *parent != id);
+        self.warned_ids.retain(|(surface, _)| surface != name);
+    }
+
     /// Runs the memory release after the first presented frame, once (ADR 0058).
     fn release_after_first_frame(&mut self) {
         if self.frame_presented && !self.released_after_frame {
@@ -1278,6 +1287,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if let Some(at) = self.open.iter().position(|open| open.id == id) {
             let open = self.open.remove(at);
             self.backend.close(open.id);
+            self.forget_surface(open.id, &open.name);
         }
     }
 
@@ -1304,6 +1314,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
+    /// Lays out and renders each surface with damage, and presents its frame (SPEC 10.4). A surface without damage is not
+    /// touched.
     fn frame_body(&mut self) {
         self.damage_animating();
         let now = self.tree.runtime().frame_time_ms();
@@ -2259,8 +2271,8 @@ end
     }
 
     /// A press and a release at the centre of `at` on `surface`, as the backend reports them (#128).
-    fn click_centre(
-        shell: &mut Shell<'_, '_, Movable>,
+    fn click_centre<B: SurfaceBackend>(
+        shell: &mut Shell<'_, '_, B>,
         queued: &Rc<std::cell::RefCell<Vec<BackendEvent>>>,
         surface: SurfaceId,
         at: Bounds,
@@ -2277,6 +2289,102 @@ end
     /// The number of frames the backend presented on `id` (#128).
     fn presented(shell: &Shell<'_, '_, Movable>, id: SurfaceId) -> u64 {
         shell.backend().inner.presented(id)
+    }
+
+    /// A headless backend that refuses every popup, as the backend did before M5-12 (W0014), and gives the events the test
+    /// queues (#127).
+    struct RefusingPopups {
+        inner: Headless,
+        queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    }
+
+    impl SurfaceBackend for RefusingPopups {
+        fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+            if desc.popup.is_some() {
+                return Err("popups are refused".to_string());
+            }
+            self.inner.open(desc)
+        }
+
+        fn close(&mut self, id: SurfaceId) {
+            self.inner.close(id);
+        }
+
+        fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+            self.inner.ready(id)
+        }
+
+        fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+            self.inner.present(id, list, fonts)
+        }
+
+        fn take_events(&mut self) -> Vec<BackendEvent> {
+            std::mem::take(&mut self.queued.borrow_mut())
+        }
+    }
+
+    /// A button opens a panel that holds a popup the backend refuses, and two texts of a `for` with the same id (#127).
+    /// No literal is duplicated, so `check` is silent (as in `duplicate_id_runtime`).
+    const REFUSED_POPUP_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  state open = false
+  state items = [1, 2]
+  Row { style = [s.p(1)],
+    Button { text = "toggle", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px, style = [s.w_px(120px), s.h_px(40px)],
+        for n in items key n do
+          Text { id = "same", text = "item {n}" },
+        end,
+        Popup { style = [s.w_px(80px), s.h_px(40px)], Text { text = "p" } },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// A closed surface leaves no entry behind: the refused popup of its panel (`skipped_popups`) and the duplicate id
+    /// it warned about (`warned_ids`) are dropped when it closes, so opening and closing the panel three times ends with
+    /// both lists empty (#127).
+    #[test]
+    fn a_closed_surface_leaves_no_skipped_popup_or_warned_id_behind() {
+        let dir = std::env::temp_dir().join(format!("kachel-closed-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, REFUSED_POPUP_PROGRAM).expect("the program is written");
+        let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let backend = RefusingPopups { inner: Headless::default(), queued: Rc::clone(&queued) };
+        with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+            let bar = shell.open[0].id;
+            let at = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            for cycle in 1..=3 {
+                click_centre(shell, &queued, bar, at);
+                assert_eq!(shell.open.len(), 2, "cycle {cycle}: the panel is open");
+                assert!(!shell.skipped_popups.is_empty(), "cycle {cycle}: the refused popup is recorded while open");
+                let panel = format!("panel-{cycle}");
+                assert!(
+                    shell.warned_ids.iter().any(|(surface, _)| *surface == panel),
+                    "cycle {cycle}: the duplicate id of the panel is recorded while it is open: {:?}",
+                    shell.warned_ids
+                );
+                click_centre(shell, &queued, bar, at);
+                assert_eq!(shell.open.len(), 1, "cycle {cycle}: the panel is closed");
+            }
+            assert!(shell.skipped_popups.is_empty(), "no refused popup is left: {:?}", shell.skipped_popups);
+            // The bar stays open and its own tree holds the panel's content, so its W0015 entry stays (once per surface).
+            assert!(
+                shell.warned_ids.iter().all(|(surface, _)| !surface.starts_with("panel-")),
+                "no duplicate id of a closed panel is left: {:?}",
+                shell.warned_ids
+            );
+        });
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// A panel that slides in beside a still bar: every frame of the slide presents the panel, and the bar at most once
