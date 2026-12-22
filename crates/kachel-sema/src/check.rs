@@ -2722,7 +2722,7 @@ impl<'a> Checker<'a> {
                 "E0335",
                 format!("`{prop_name}` does not glide"),
                 value.span.clone(),
-                vec![(value.span.clone(), format!("a `{shown}` property"))],
+                vec![(value.span.clone(), format!("this property is `{shown}`"))],
                 vec!["lengths, floats, colors and paint stacks glide; other properties change at once".into()],
                 vec![],
             );
