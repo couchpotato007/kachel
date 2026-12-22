@@ -108,7 +108,7 @@ fn tree_props() -> Json {
 fn find_props() -> Json {
     json!({
         "surface": prop("string", "Only this surface, when given; all open surfaces otherwise."),
-        "type": prop("string", "The node type as the scene writes it, such as `Button`."),
+        "type": prop("string", "The node type as the scene writes it, such as `Text`."),
         "text": prop("string", "A part of the node's `text` prop (case sensitive)."),
         "id": prop("string", "The node's `id`."),
     })

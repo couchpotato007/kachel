@@ -1038,7 +1038,7 @@ Corrected: remove the prop that does not exist and set each prop once.
         explain: "\
 E0307: `Text` takes no children
 
-`Row`, `Column` and `Box` take children: the unnamed entries of their element, each an `Element`. `Text`, `Button` and
+`Row`, `Column` and `Box` take children: the unnamed entries of their element, each an `Element`. `Text` and
 components take their content through props. A component's props are set with `name = value`.
 
 Wrong: `Text` takes no children, so `Text { text = \"b\" }` cannot be inside `Text`.
@@ -1114,7 +1114,7 @@ E0327: `spring` and `tween` animate an element prop or a style utility argument 
 
 `motion.spring(target, m)` and `motion.tween(target, t)` are the identity in program code: the UI animates the value
 at the site where the call stands, and only there (ADR 0068). A site is either the whole value of a `Length` prop
-(`width`, `height`) of a built-in element (Text, Row, Column, Box, Button, Popup, Panel), or a direct argument of a
+(`width`, `height`) of a built-in element (Text, Row, Column, Box, Popup, Panel), or a direct argument of a
 `kachel/style` utility in the `style` list of a built-in element. The animated value is a `Length`, a `float` or a `Color`:
 a `string` or a record cannot animate, and the message names the type. The label shows the call. The shadow is not
 animated by a call: a `spring` or `tween` in `s.shadow_color` is refused, and `s.transition_shadow` fades it instead.
@@ -1720,7 +1720,7 @@ Wrong: the `derived` value `d` writes `n` through `bump`.
       Text { text = \"{d}\" }
     end
 
-Corrected: write the state from an event handler, such as the `on_click` of a `Button`, which runs when the user acts.
+Corrected: write the state from an event handler, such as the `on_click` of an element, which runs when the user acts.
 ",
     },
     CodeInfo {
@@ -2694,15 +2694,15 @@ on stderr, and `tree` shows it in the surface's `warnings` (the code, the id and
 and the exit code does not change. An element that is leaving (its exit runs, `exiting`) and its subtree do not count, so an
 id can pass from one element to the next. The ids of a `for` that depend on the item are unique: `ws-{idx}` is one id per item.
 
-Wrong: two buttons with the same id.
+Wrong: two texts with the same id.
 
-    Button { text = \"ok\", id = \"ok\" }
-    Button { text = \"cancel\", id = \"ok\" }
+    Text { text = \"ok\", id = \"ok\" }
+    Text { text = \"cancel\", id = \"ok\" }
 
 Corrected: give each one its own id.
 
-    Button { text = \"ok\", id = \"ok\" }
-    Button { text = \"cancel\", id = \"cancel\" }
+    Text { text = \"ok\", id = \"ok\" }
+    Text { text = \"cancel\", id = \"cancel\" }
 ",
     },
     CodeInfo {

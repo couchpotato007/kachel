@@ -96,7 +96,7 @@ pub(crate) fn check(files: &[File], res: &[Option<Res>], types: &[Option<Ty>], g
                     label: "not an allowed site".into(),
                     notes: vec![
                         "allowed: the whole value of a `Length` prop (`width`, `height`) of a built-in element \
-                         (Text, Row, Column, Box, Button, Popup, Panel)"
+                         (Text, Row, Column, Box, Popup, Panel)"
                             .into(),
                         "allowed: a direct argument of a `kachel/style` utility in the `style` list of a built-in element"
                             .into(),

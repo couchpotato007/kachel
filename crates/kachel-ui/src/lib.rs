@@ -96,9 +96,6 @@ pub enum Kind {
     Column,
     /// `Box`: children in a column.
     Box,
-    /// `Button`: a label. It has no look of its own: `active` is semantic, and a style that depends on it is a reactive
-    /// `style` list. It has no children.
-    Button { text: String, active: bool },
     /// `Popup` (#118): anchored to its parent element, with its children as its content. `offset` is in logical pixels.
     Popup { placement: Placement, align: Align, offset: f32 },
     /// `Panel` (#120): a surface of its own, placed on its output. `margin` is the gap to the anchored edges and
@@ -180,8 +177,6 @@ const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 #[cfg(test)]
 const TEXT_LABELS: &[&str] = &["text"];
 #[cfg(test)]
-const BUTTON_LABELS: &[&str] = &["text", "active"];
-#[cfg(test)]
 const PANEL_LABELS: &[&str] = &["position", "margin", "keyboard", "exclusive_zone"];
 
 /// The kind of a built-in element with its props (SPEC 10.1). Sema gives every prop a value: the defaults are in the
@@ -192,7 +187,6 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
         ElementKind::Row => Kind::Row,
         ElementKind::Column => Kind::Column,
         ElementKind::Box => Kind::Box,
-        ElementKind::Button => Kind::Button { text: text_prop(props, "text"), active: bool_prop(props, "active") },
         ElementKind::Popup => Kind::Popup {
             placement: placement_prop(props),
             align: align_prop(props),
@@ -385,13 +379,12 @@ fn set_painted(node: &mut Node, parent: (f32, f32, f32)) {
     }
 }
 
-/// Whether `node` lays out as `old` does (ADR 0064): the same kind per node, the same text of a `Text` and a `Button`, the
+/// Whether `node` lays out as `old` does (ADR 0064): the same kind per node, the same text of a `Text`, the
 /// same error of an error node, the same number of children, the same layout values of every built-in node, recursively.
 /// A component has no style of its own: it compares by kind and children.
 fn same_layout(node: &Node, old: &Node) -> bool {
     let same_kind = match (&node.kind, &old.kind) {
         (Kind::Text { text: a }, Kind::Text { text: b }) => a == b,
-        (Kind::Button { text: a, .. }, Kind::Button { text: b, .. }) => a == b,
         (Kind::Component { .. }, Kind::Component { .. }) => true,
         (Kind::Error { component: a, code: x, .. }, Kind::Error { component: b, code: y, .. }) => a == b && x == y,
         (Kind::Row, Kind::Row) | (Kind::Column, Kind::Column) | (Kind::Box, Kind::Box) => true,
@@ -533,11 +526,6 @@ fn add(
     match &node.kind {
         Kind::Component { .. } => add(&node.children[0], tree, fs, measure, surface, root),
         Kind::Text { text, .. } => {
-            let c = computed(node);
-            let content = padded(measure.text_size(fs, text, c.text_size, c.font_weight), &c);
-            tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
-        }
-        Kind::Button { text, .. } => {
             let c = computed(node);
             let content = padded(measure.text_size(fs, text, c.text_size, c.font_weight), &c);
             tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
@@ -776,10 +764,6 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
             painter.text(text, x, y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
         }
         Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity),
-        Kind::Button { text, .. } => {
-            paint_box(node, painter, &c, opacity);
-            centred_text(painter, b, text, c.text_size * s, c.font_weight, scaled(c.color, opacity));
-        }
         Kind::Error { component, code, .. } => {
             painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
             centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE * s, 400, scaled(WHITE, opacity));
@@ -966,7 +950,6 @@ pub(crate) fn kind_of(node: &Node) -> (String, bool) {
         Kind::Box => ("Box".to_string(), false),
         Kind::Popup { .. } => ("Popup".to_string(), false),
         Kind::Panel { .. } => ("Panel".to_string(), false),
-        Kind::Button { .. } => ("Button".to_string(), false),
         Kind::Component { scope } => (scope.component.clone(), true),
         Kind::Error { .. } => ("Error".to_string(), false),
     }
@@ -1217,7 +1200,7 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
             out.insert(label.into(), json!(size));
         }
     }
-    if matches!(kind, Kind::Text { .. } | Kind::Button { .. }) {
+    if matches!(kind, Kind::Text { .. }) {
         out.insert("color".into(), json!(style::hex(c.color)));
     }
     Json::Object(out)
@@ -1483,8 +1466,7 @@ mod tests {
 
     #[test]
     fn builtin_labels_are_element_props() {
-        let cases: [(ElementRef, &[&str]); 3] =
-            [(ElementRef::Text, TEXT_LABELS), (ElementRef::Button, BUTTON_LABELS), (ElementRef::Panel, PANEL_LABELS)];
+        let cases: [(ElementRef, &[&str]); 2] = [(ElementRef::Text, TEXT_LABELS), (ElementRef::Panel, PANEL_LABELS)];
         for (element, labels) in cases {
             let names: Vec<&str> = element_props(element).iter().map(|spec| spec.name).collect();
             for label in labels {

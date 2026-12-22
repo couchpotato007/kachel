@@ -51,8 +51,6 @@ pub enum ElementRef {
     Column,
     /// `Box` (SPEC 10.1, built-in).
     Box,
-    /// `Button` (SPEC 10.1, built-in).
-    Button,
     /// `Popup` (#118, built-in): anchored to its parent element, its children are its content.
     Popup,
     /// `Panel` (#120, built-in): a surface of its own on the output of the surface that holds it, with its children as its

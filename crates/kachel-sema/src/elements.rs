@@ -108,19 +108,6 @@ static TEXT_PROPS: [PropSpec; 45] = [
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
-/// The props of `Button`, in declaration order.
-static BUTTON_PROPS: [PropSpec; 9] = [
-    PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
-    PropSpec { name: "active", ty: PropTy::Bool, fill: PropFill::Bool(false) },
-    PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
-    PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
-    PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
-    PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
-    PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
-    PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
-    PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
-];
-
 /// The named properties of M6 that may not stand beside `style` on this branch (E0328).
 /// The arguments of the variants of `Paint` that glide (M6-07c, ADR 0077): by position, the name of each argument; every
 /// listed argument takes a `~`. A `~` on any other argument is E0327.
@@ -336,7 +323,6 @@ static PANEL_PROPS: [PropSpec; 36] = [
 pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
     match element {
         ElementRef::Text => &TEXT_PROPS,
-        ElementRef::Button => &BUTTON_PROPS,
         ElementRef::Row | ElementRef::Column | ElementRef::Box => &CONTAINER_PROPS,
         ElementRef::Popup => &POPUP_PROPS,
         ElementRef::Panel => &PANEL_PROPS,

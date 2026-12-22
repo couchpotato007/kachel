@@ -2372,7 +2372,6 @@ impl<'a> Checker<'a> {
                     "Row" => Some(ElementRef::Row),
                     "Column" => Some(ElementRef::Column),
                     "Box" => Some(ElementRef::Box),
-                    "Button" => Some(ElementRef::Button),
                     "Popup" => Some(ElementRef::Popup),
                     "Panel" => Some(ElementRef::Panel),
                     _ => None,
@@ -2431,11 +2430,19 @@ impl<'a> Checker<'a> {
             None => {
                 // A qualified name that did not resolve was reported by `imported_component`.
                 if qual.is_none() {
-                    self.error(
+                    // `Button` was a built-in element until M6; the note points to its replacement.
+                    let notes = if name.name == "Button" {
+                        vec!["a button is a component on `Box` with `on_click` and the blocks `hover` and `pressed`: see `kachel doc guide styles`".to_string()]
+                    } else {
+                        vec![]
+                    };
+                    self.push(
                         "E0217",
                         format!("`{}` is not an element", name.name),
                         name.span.clone(),
                         vec![(name.span.clone(), "no built-in element or component of this name".into())],
+                        notes,
+                        vec![],
                     );
                 }
                 (Vec::new(), ChildRule::Unknown)
@@ -2921,7 +2928,7 @@ impl<'a> Checker<'a> {
         let ExprKind::Element { qual: None, name, entries } = &child.kind else {
             return;
         };
-        let builtin = matches!(name.name.as_str(), "Text" | "Row" | "Column" | "Box" | "Button" | "Popup" | "Panel");
+        let builtin = matches!(name.name.as_str(), "Text" | "Row" | "Column" | "Box" | "Popup" | "Panel");
         if !builtin || self.top_in(self.cur_file, &name.name).is_some() {
             return;
         }
