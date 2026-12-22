@@ -1,0 +1,15 @@
+functions.kl:8:9: error[E0316]: functions cannot be compared
+  label at 8:19: eq required by this ==
+  label at 8:14: fn(int) -> int because of this argument
+functions.kl:14:9: error[E0316]: functions cannot be compared
+  label at 14:11: eq required by this ==
+  label at 12:19: fn(int) -> int because of this field
+functions.kl:19:9: error[E0316]: functions cannot be compared
+  label at 19:13: eq required by this ==
+functions.kl:21:9: error[E0316]: functions cannot be compared
+  label at 21:13: ord required by this <
+functions.kl:32:9: error[E0316]: functions cannot be compared
+  label at 32:14: eq required by this ==
+functions.kl:39:14: error[E0316]: functions cannot be compared
+  label at 35:17: eq required by this ==
+  label at 39:14: fn(int) -> int because of this argument
