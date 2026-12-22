@@ -21,13 +21,12 @@ surface bar-HDMI-A-1
           WorkspaceButton [4.0,2.0 20.0x26.0]
             Box [4.0,2.0 20.0x26.0]
               Text [10.0,6.0 8.0x18.0] text="1"
+              Box [16.0,4.0 6.0x6.0]
       Clock [2516.0,6.0 40.0x18.0]
         Row [2516.0,6.0 40.0x18.0]
           Text [2516.0,6.0 40.0x18.0] text="10:00"
 $ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1.png
 wrote bar-DP-1.png (1920x30)
-$ inspect --socket {socket} screenshot surface=bar-HDMI-A-1 --out bar-HDMI-A-1.png
-wrote bar-HDMI-A-1.png (5120x60)
 $ inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=move
 {"hovered":["0","0/0","0/0/0","0/0/0/0","0/0/0/0/1","0/0/0/0/1/0","0/0/0/0/1/0/0"],"pressed":null,"clicked":null}
 $ advance 100ms
@@ -56,6 +55,8 @@ $ inspect --socket {socket} fake.log service=niri
 {"FocusWorkspace":{"reference":{"Id":2}}}
 $ inspect --socket {socket} clock.advance by=60000
 advanced 60000
+$ inspect --socket {socket} screenshot surface=bar-HDMI-A-1 --out bar-HDMI-A-1.png
+wrote bar-HDMI-A-1.png (5120x60)
 $ inspect --socket {socket} tree surface=bar-DP-1
 surface bar-DP-1
   Bar [0.0,0.0 1920.0x30.0]
@@ -176,12 +177,8 @@ surface panel-1
         Box [192.0,140.0 24.0x18.0]
 $ inspect --socket {socket} --json key surface=panel-1 key=Escape
 {"handled_by":null,"focused":null,"dismissed":"panel-1"}
-$ advance 100ms
-advanced 100
-$ inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-date-out.png
-wrote bar-DP-1-date-out.png (1920x30)
 $ settle
-advanced 112
+advanced 208
 $ inspect --socket {socket} tree
 surface bar-DP-1
   Bar [0.0,0.0 1920.0x30.0]
@@ -205,6 +202,7 @@ surface bar-HDMI-A-1
           WorkspaceButton [4.0,2.0 20.0x26.0]
             Box [4.0,2.0 20.0x26.0]
               Text [10.0,6.0 8.0x18.0] text="1"
+              Box [16.0,4.0 6.0x6.0]
       Clock [2516.0,6.0 40.0x18.0]
         Row [2516.0,6.0 40.0x18.0]
           Text [2516.0,6.0 40.0x18.0] text="10:01"
@@ -243,6 +241,7 @@ surface bar-HDMI-A-1
           WorkspaceButton [4.0,2.0 20.0x26.0]
             Box [4.0,2.0 20.0x26.0]
               Text [10.0,6.0 8.0x18.0] text="1"
+              Box [16.0,4.0 6.0x6.0]
       Clock [2516.0,6.0 40.0x18.0]
         Row [2516.0,6.0 40.0x18.0]
           Text [2516.0,6.0 40.0x18.0] text="10:01"

@@ -748,9 +748,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// A frame callback of `surface` arrived (ADR 0032): its running transition is drawn again. A surface without a running
     /// transition is not damaged, so a settled one draws nothing.
     fn frame_callback(&mut self, surface: SurfaceId) {
-        if let Some(open) = self.open.iter().find(|open| open.id == surface) {
-            if open.view.is_running() {
-                self.moving.insert(open.scope);
+        // The run of a panel that leaves is in the motion of its bar, so the whole scope is asked.
+        if let Some(scope) = self.open.iter().find(|open| open.id == surface).map(|open| open.scope) {
+            if self.scope_running(scope) {
+                self.moving.insert(scope);
             }
         }
     }
@@ -905,7 +906,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             return;
         }
         for open in &self.open {
-            if open.view.is_running() {
+            if open.view.motion().is_animating() {
                 self.moving.insert(open.scope);
             }
         }
@@ -1485,7 +1486,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Whether a surface of `scope` runs a motion after the last frame of it.
     fn scope_running(&self, scope: usize) -> bool {
-        self.open.iter().any(|open| open.scope == scope && open.view.is_running())
+        self.open.iter().any(|open| open.scope == scope && open.view.motion().is_animating())
     }
 
     /// The ghosts of the surfaces of `scope`, and the number of them: a change of either means the facts may be stale
@@ -2807,7 +2808,7 @@ end
     /// Steps the fake clock by 16 ms and draws the frame, until no surface runs a motion (#143).
     fn run_motion<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
         let mut steps = 0;
-        while shell.open.iter().any(|open| open.view.is_running()) {
+        while shell.open.iter().any(|open| open.view.motion().is_animating()) {
             assert!(steps < 200, "the motion settles");
             shell.tree.runtime().advance(16).expect("a fake clock");
             shell.frame();

@@ -972,7 +972,7 @@ pub struct Motion {
     stacks: HashMap<String, StackProp>,
     ghosts: Vec<Ghost>,
     running: bool,
-    /// A popup or a panel below the root of the surface has a run: its own surface runs it, so `running` is not set
+    /// A popup or a panel below the root of the surface has a run or leaves: its own surface shows it, so `running` is not set
     /// (#128).
     child_runs: bool,
     /// Reduce Motion (#124): the geometry jumps, and the colours and the opacity still run.
@@ -1046,6 +1046,12 @@ impl Motion {
         self.running
     }
 
+    /// Whether a run of the surface, or of a popup or a panel below its root, was still going after the last `step` or
+    /// `advance`: another frame is due. `is_running` tells whether the surface itself has to be drawn in it.
+    pub fn is_animating(&self) -> bool {
+        self.running || self.child_runs
+    }
+
     /// Whether a popup or a panel below the root has a run after the last `step` or `advance` (#128).
     pub(crate) fn has_child_runs(&self) -> bool {
         self.child_runs
@@ -1094,7 +1100,7 @@ impl Motion {
             reduced: self.reduced,
         };
         visit(&mut pass, root, None, style::Inherit::default(), true);
-        let Pass { next, next_stacks, mut running, child_runs, .. } = pass;
+        let Pass { next, next_stacks, mut running, mut child_runs, .. } = pass;
         // The nodes of the last tree that are gone now, whose parent is still there, become ghosts (in tree order).
         let mut left = Vec::new();
         if let Some(last) = last {
@@ -1116,7 +1122,13 @@ impl Motion {
         for ghost in &ghosts {
             insert_ghost(root, ghost);
         }
-        running |= !ghosts.is_empty();
+        for ghost in &ghosts {
+            if element_root(&ghost.node).data.kind.is_own_surface() {
+                child_runs = true;
+            } else {
+                running = true;
+            }
+        }
         self.nodes = next;
         self.stacks = next_stacks;
         self.ghosts = ghosts;
@@ -1250,7 +1262,11 @@ impl Walk<'_> {
         shown.animations = animations;
         shown.paint_shown = paint_shown;
         shown.paint_run = paint_run;
-        self.running = true;
+        if shown.data.kind.is_own_surface() {
+            self.child_runs = true;
+        } else {
+            self.running = true;
+        }
         true
     }
 }

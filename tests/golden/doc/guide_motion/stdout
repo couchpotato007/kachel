@@ -163,7 +163,7 @@ rules:
 
 The scene of a surface has `"reduced_motion": true` at its top level (`kachel inspect --json tree`, `kachel render --json`);
 the key is absent when Reduce Motion is off. To try it on the sample bar on niri, run
-`KACHEL_REDUCED_MOTION=1 kachel run examples/bar`: the date no longer slides in, it fades, and the colours still fade.
+`KACHEL_REDUCED_MOTION=1 kachel run examples/bar`: the calendar no longer slides in, it fades, and the colours still fade.
 
 To test it headless, give a golden case an `env` file with `KACHEL_REDUCED_MOTION=1`. `tests/golden/inspect/reduced_motion_on`
 runs the same shell as `reduced_motion_off` and differs from it only by that file.

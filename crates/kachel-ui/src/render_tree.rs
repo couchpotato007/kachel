@@ -341,10 +341,14 @@ impl RenderTree {
         }
     }
 
-    /// Whether `drawn` shows what the surface shows: its list and size are those of the last frame and no motion runs
+    /// Whether `drawn` shows what the surface shows: its list and size are those of the last frame and no motion runs. A
+    /// panel that leaves is always presented: its run is its parent's, and a paced backend answers only a present
     /// (#128).
     pub(crate) fn unchanged(&self, drawn: &Drawn) -> bool {
-        !self.motion.is_running() && self.laid.is_at(drawn.size) && self.list.as_ref() == Some(&drawn.list)
+        !drawn.node.exiting
+            && !self.motion.is_running()
+            && self.laid.is_at(drawn.size)
+            && self.list.as_ref() == Some(&drawn.list)
     }
 
     /// Takes the nodes out to move their runs in place with `Motion::advance` (ADR 0078): the frame that was not shown,

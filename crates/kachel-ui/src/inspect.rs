@@ -622,7 +622,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Whether the shell is idle (#122): no surface's motion runs, and no timer of the program is due within `FRAME_MS`.
     fn is_idle(&mut self) -> bool {
-        if self.open.iter().any(|open| open.view.is_running()) {
+        if self.open.iter().any(|open| open.view.motion().is_animating()) {
             return false;
         }
         let runtime = self.tree.runtime();
@@ -1272,7 +1272,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Steps frames until no transition runs: the fake time that passed. E0032 after `SETTLE_LIMIT_MS`.
     fn settle_transitions(&mut self) -> Result<i64, RpcError> {
         let start = self.tree.runtime().now_ms();
-        while self.open.iter().any(|open| open.view.is_running()) {
+        while self.open.iter().any(|open| open.view.motion().is_animating()) {
             if self.tree.runtime().now_ms() - start >= SETTLE_LIMIT_MS {
                 return Err(diagnostic("E0032", "the animations did not settle within 60 s".into()));
             }

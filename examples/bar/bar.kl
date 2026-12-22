@@ -4,7 +4,8 @@ import "std/time"
 
 -- The button of one workspace: a click focuses it. The focused one is painted in the accent color with a small shadow, and it
 -- springs wider (`~ Bouncy`, ADR 0077): 32px against 20px, so a click shows the spring. The unfocused one has the same shadow
--- in transparent black, so the paint glides layer by layer when the focus moves (ADR 0077).
+-- in transparent black, so the paint glides layer by layer when the focus moves (ADR 0077). A red dot in its corner (`place`,
+-- ADR 0076) marks a workspace with an urgent window.
 component WorkspaceButton({ws})
   Box {
     id = "ws-{ws.idx}", padding = 4px, radius = 4px, color = #ffffffff, justify = Center, align = Center,
@@ -27,6 +28,14 @@ component WorkspaceButton({ws})
       niri.focus_workspace(ws.id)
     end,
     Text { text = "{ws.idx}" },
+    if ws.is_urgent then
+      Box {
+        id = "urgent-{ws.idx}", place = TopRight, x = 2px, y = -2px, width = 6px, height = 6px, radius = 3px,
+        paint = [Fill(#bf616aff)], scale = 1.0 ~ Bouncy,
+        starting = { scale = 0.0 },
+        exiting = { scale = 0.0 },
+      }
+    end,
   }
 end
 
@@ -40,14 +49,10 @@ component Workspaces({output})
   }
 end
 
--- The date beside the clock: it glides in from the right and out to it (`starting` and `exiting`, ADR 0077).
+-- The date beside the clock. It does not glide with the calendar: a motion in the bar would present the bar in every frame of
+-- the calendar's slide, which is the frame's largest cost (ADR 0078).
 component Date({color})
-  Text {
-    text = time.format(time.now(1s), "%a %d %b"), color = color, size = 12px, align_self = End,
-    opacity = 1.0 ~ Ease(200ms), translate_x = 0px ~ Ease(200ms),
-    starting = { opacity = 0.0, translate_x = 8px },
-    exiting = { opacity = 0.0, translate_x = 8px },
-  }
+  Text { text = time.format(time.now(1s), "%a %d %b"), color = color, size = 12px, align_self = End }
 end
 
 -- The long date in a tooltip below the clock while the pointer is over it (#118): a popup without on_dismiss, so it does

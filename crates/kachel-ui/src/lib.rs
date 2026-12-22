@@ -745,7 +745,7 @@ pub fn render<'a>(
         advance_to(&mut tree, end, &mut panics)?;
         root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, Some(&root), &mut facts, &mut panics);
         // `settle`: frames of `FRAME_MS` until no animation runs, or E0032 after `SETTLE_LIMIT_MS`.
-        while settle && motion.is_running() {
+        while settle && motion.is_animating() {
             if tree.runtime().now_ms() - end >= SETTLE_LIMIT_MS {
                 return Err(RenderError::Settle);
             }
