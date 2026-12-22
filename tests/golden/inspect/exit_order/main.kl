@@ -1,5 +1,4 @@
 import "kachel/shell"
-import "kachel/style" as s
 
 -- A leaving element keeps its place among its siblings (#125): `a` is the first child, `b` and `c` follow it. The pointer stays on
 -- `last`, whose index changes with them.
@@ -7,17 +6,16 @@ component Bar({output})
   state a = true
   state b = true
   state c = true
-  let fade = [s.transition_all, s.duration_200, s.exiting([s.opacity(0)])]
   Column {
     Row {
-      if a then Text { text = "a", style = fade } end,
-      if b then Text { text = "b", style = fade } end,
-      if c then Text { text = "c", style = fade } end,
-      Button { text = "last", on_click = fn() a = not a end, style = [s.hover([s.bg(#ffffff)])] },
+      if a then Text { text = "a", opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 } } end,
+      if b then Text { text = "b", opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 } } end,
+      if c then Text { text = "c", opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 } } end,
+      Text { text = "last", on_click = fn() a = not a end, hover = { paint = [Fill(#ffffff)] } },
     },
     Row {
-      Button { text = "a", on_click = fn() a = not a end },
-      Button { text = "bc", on_click = fn()
+      Text { text = "a", on_click = fn() a = not a end },
+      Text { text = "bc", on_click = fn()
         b = not b
         c = not c
       end },

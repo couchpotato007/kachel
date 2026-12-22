@@ -452,9 +452,7 @@ fn a_session_of_signals_gives_back_every_object_it_made_on_the_thread_that_ran_i
 // of a component that panics while it is built. A session builds the tree of a component through the UI tree
 // (`kachel_ui::Tree`), on the JIT and on the interpreter, and the two element trees must be the same.
 
-const COMPONENT_SOURCE: &str = r#"import "kachel/style" as s
-
-component Badge({label = "", n = 0})
+const COMPONENT_SOURCE: &str = r#"component Badge({label = "", n = 0})
   Text { text = "{label}: {n}" }
 end
 
@@ -467,7 +465,7 @@ component Panel({start = 1})
   state count = start
   derived even = count % 2 == 0
   derived shown = [count, count + 1]
-  Column { style = [s.gap(1)],
+  Column { gap = 4px,
     Badge { label = "count", n = count },
     Badge { n = 9 },
     if even then
@@ -487,7 +485,7 @@ component Panel({start = 1})
       Text { text = "{k}{s}" },
     end,
     Boom { n = count - 1 },
-    Button { text = "+", on_click = fn() count = count + 1 end },
+    Text { text = "+", on_click = fn() count = count + 1 end },
   }
 end
 "#;
@@ -621,13 +619,11 @@ fn a_component_tree_on_the_jit_gives_back_every_object_it_made() {
 
 /// A component whose button writes its state and then panics: the writes of a handler that panics are discarded
 /// (ADR 0009, ADR 0031), as the interpreter discards them.
-const CLICKER_SOURCE: &str = r#"import "kachel/style" as s
-
-component Clicker()
+const CLICKER_SOURCE: &str = r#"component Clicker()
   state n = 0
-  Row { style = [s.gap_px(6px)],
-    Button { text = "ok", on_click = fn() n = n + 1 end },
-    Button { text = "boom", on_click = fn()
+  Row { gap = 6px,
+    Text { text = "ok", on_click = fn() n = n + 1 end },
+    Text { text = "boom", on_click = fn()
       n = n + 100
       panic("boom")
     end },
@@ -758,7 +754,7 @@ const TUPLE_TALLY: &str = r#"component Tally({label = ""})
   state n = 0
   Column {
     Text { text = label },
-    Button { text = "up", on_click = fn() n = n + 1 end },
+    Text { text = "up", on_click = fn() n = n + 1 end },
   }
 end
 
@@ -776,7 +772,7 @@ const RECORD_TALLY: &str = r#"component Tally({label = ""})
   state n = 0
   Column {
     Text { text = label },
-    Button { text = "up", on_click = fn() n = n + 1 end },
+    Text { text = "up", on_click = fn() n = n + 1 end },
   }
 end
 

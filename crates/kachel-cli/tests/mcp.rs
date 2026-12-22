@@ -31,7 +31,7 @@ const PROGRAM: &str = r#"import "kachel/shell"
 
 component Bar({output})
   state clicks = 0
-  Button {
+  Text {
     text = "go",
     id = "go",
     on_click = fn()

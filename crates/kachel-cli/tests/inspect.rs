@@ -105,7 +105,7 @@ const PANICKING: &str = r#"import "kachel/shell"
 
 component Counter()
   state count = 0
-  Button {
+  Text {
     text = "boom",
     on_click = fn()
       count = count + 1
@@ -124,7 +124,7 @@ const COUNTING: &str = r#"import "kachel/shell"
 
 component Counter()
   state count = 0
-  Button { text = "go", on_click = fn() count = count + 1 end }
+  Text { text = "go", on_click = fn() count = count + 1 end }
 end
 
 pub fn main()
@@ -182,7 +182,7 @@ import "std/time"
 
 component Counter()
   state n = 0
-  Button {
+  Text {
     text = "go",
     on_click = fn() time.after(500ms, fn() n = n + 1 end) end,
   }
@@ -250,10 +250,10 @@ fn a_component_below_an_element_root_of_a_bar_has_a_path() {
 
 /// A button that fades to its hover colour over 200 ms (ADR 0067), for a `wait` on a real clock (#122).
 const HOVER_FADE: &str = r#"import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Bar({output})
-  Button { text = "fade", style = [s.p(2), s.transition_colors, s.duration_200, s.bg(s.slate_700), s.hover([s.bg(s.sky_500)])] }
+  Text { text = "fade", padding = 8px, paint = [Fill(p.slate_700)] ~ Ease(200ms), hover = { paint = [Fill(p.sky_500)] } }
 end
 
 pub fn main()
@@ -332,18 +332,19 @@ const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10
 
 /// A button that opens a panel which slides in and out (#120): the program of the frame log test (#126).
 const SLIDING_PANEL: &str = r#"import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Bar({output})
   state open = false
-  Row { style = [s.p(1)],
+  Row { padding = 4px,
     Box {
-      Button { text = "panel", on_click = fn() open = not open end },
+      Text { text = "panel", on_click = fn() open = not open end },
     },
     if open then
       Panel { position = TopRight, margin = 4px,
-        style = [s.bg(s.slate_700), s.p(4), s.transition_all, s.duration_200,
-          s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
         Text { text = "sliding" } },
     end,
   }

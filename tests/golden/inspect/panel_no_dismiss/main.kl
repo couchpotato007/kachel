@@ -1,11 +1,10 @@
 import "kachel/shell"
-import "kachel/style" as s
 
 -- A panel without on_dismiss (#125): a click on the counter counts, and the panel stays.
 component Bar({output})
   state taps = 0
-  Row { style = [s.p(1)],
-    Button { text = "tap", on_click = fn() taps = taps + 1 end },
+  Row { padding = 4px,
+    Text { text = "tap", on_click = fn() taps = taps + 1 end },
     Text { text = "{taps}" },
     Panel { position = TopRight, keyboard = OnDemand,
       Text { text = "panel" },

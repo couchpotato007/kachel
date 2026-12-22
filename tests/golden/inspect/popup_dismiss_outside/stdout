@@ -10,8 +10,8 @@ surface bar-HEADLESS-1
   Bar [0.0,0.0 1920.0x60.0]
     Row [0.0,0.0 1920.0x60.0]
       Box [4.0,21.0 40.0x18.0]
-        Button [4.0,21.0 40.0x18.0] text="menu"
-      Button [44.0,21.0 23.0x18.0] text="tap"
+        Text [4.0,21.0 40.0x18.0] text="menu"
+      Text [44.0,21.0 23.0x18.0] text="tap"
       Text [67.0,21.0 0.0x18.0] text=""
 $ inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/1
 {"clicked":"0/0/1"}

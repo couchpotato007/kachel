@@ -1,17 +1,20 @@
 import "kachel/shell"
 import "kachel/niri"
-import "kachel/style" as s
+import "kachel/palette" as p
 import "std/array"
 
 -- A panel shows on the bar of the output that holds the focused workspace (story 54, #125). A click that focuses a workspace
 -- of the other output moves the panel to that bar: the panel of the first one closes and the other one opens.
 component Bar({output})
-  Row { style = [s.p(1), s.gap_px(6px)],
+  Row { padding = 4px, gap = 6px,
     for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
-      Button { text = "{ws.idx}", id = "ws-{ws.idx}", on_click = fn() niri.focus_workspace(ws.id) end },
+      Text { text = "{ws.idx}", id = "ws-{ws.idx}", on_click = fn() niri.focus_workspace(ws.id) end },
     end,
     if niri.workspaces |> array.any(fn(w) w.is_focused and w.output == Some(output) end) then
-      Panel { position = TopRight, margin = 4px, style = [s.bg(s.slate_700), s.p(4)], Text { text = "focused on {output}" } },
+      Panel {
+        position = TopRight, margin = 4px, padding = 16px, paint = [Fill(p.slate_700)],
+        Text { text = "focused on {output}" },
+      },
     end,
   }
 end

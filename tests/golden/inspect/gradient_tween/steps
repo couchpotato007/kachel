@@ -1,5 +1,5 @@
-# The gradient of the box at rest, then the button switches the three stops: 100 ms in, `from` and `via` are half-way along
-# the `ease_out` curve and `to` is on its spring; `settle` runs all three to their targets.
+# A click on the text switches the three stops: 100 ms in, all are half-way through the time of the `EaseOut` curve; `settle`
+# runs them to their targets.
 inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1
 advance 100ms
 inspect --socket {socket} --json tree surface=bar-HEADLESS-1

@@ -1,3 +1,5 @@
-$ inspect --socket {socket} find type=Button
-bar-HEADLESS-1 0/0/1 Button id="go" text="go"
-bar-HEADLESS-1 0/0/2 Button text="clock"
+$ inspect --socket {socket} find type=Text
+bar-HEADLESS-1 0/0/0 Text id="clock" text="clock 12:00"
+bar-HEADLESS-1 0/0/1 Text id="go" text="go"
+bar-HEADLESS-1 0/0/2 Text text="clock"
+bar-HEADLESS-1 0/0/3 Text text="plain"

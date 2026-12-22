@@ -1,11 +1,14 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- A button that lifts 4px on hover, moved by a transform transition (ADR 0067, #111). The translate is paint only, so the
 -- layout is reused on every frame of the transition.
 component Bar({output})
-  Row { style = [s.p(1)],
-    Button { text = "lift", style = [s.p(2), s.bg(s.slate_700), s.transition_transform, s.duration_200, s.hover([s.translate_y(-1)])] },
+  Row { padding = 4px,
+    Text {
+      text = "lift", padding = 8px, translate_y = 0px ~ Ease(200ms), paint = [Fill(p.slate_700)],
+      hover = { translate_y = -4px },
+    },
   }
 end
 

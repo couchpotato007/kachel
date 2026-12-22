@@ -177,8 +177,9 @@ animates, at its output's refresh rate; an idle surface requests none.
 The scene JSON (`kachel inspect --json tree`) lists what is moving on each node:
 `"animations": [{"property": "translate_y", "from": "-8px", "to": "0px", "progress": 0.5, "kind": "tween"}]`. `kind` is
 `tween` (a curve), `spring`, `starting` or `exiting`; `progress` is the linear fraction of the duration. An argument of a paint
-has a path such as `paint[0].color`. The key is left out when nothing on the node moves. `computed` and `paint_shown` show the
-values at that time.
+has a path such as `paint[0].color`. The key is left out when nothing on the node moves. `computed` shows the values at that
+time. While a paint stack moves, `paint_shown` has its layers at that time and `paint_run` its `mode` (`glide` or `fade`),
+`progress` and `kind`; this covers a shadow and a gradient too, which have no entry of their own.
 
 ## Stepping through an animation
 

@@ -1460,12 +1460,12 @@ mod layout_reuse_tests {
 
     /// A bar with two buttons: the first changes only its colour when hovered, the second its padding (ADR 0064).
     const PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Bar({output})
-  Row { style = [s.p(1)],
-    Button { text = "colour", style = [s.p(2), s.bg(s.slate_700), s.hover([s.bg(s.slate_500)])] },
-    Button { text = "padding", style = [s.p(2), s.hover([s.p(4)])] },
+  Row { padding = 4px,
+    Text { text = "colour", padding = 8px, paint = [Fill(p.slate_700)], hover = { paint = [Fill(p.slate_500)] } },
+    Text { text = "padding", padding = 8px, hover = { padding = 16px } },
   }
 end
 
@@ -1633,12 +1633,11 @@ end
     /// The bounds of the first button of the tree, in pre-order.
     /// A bar with one button that changes to its hover colour over 200 ms (ADR 0067).
     const FADE_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
-  Button {
+  Text {
     text = "fade",
-    style = [s.p(2), s.transition_colors, s.duration_200, s.ease_linear, s.bg(#333333), s.hover([s.bg(#5e81ac)])],
+    padding = 8px, paint = [Fill(#333333)] ~ Linear(200ms), hover = { paint = [Fill(#5e81ac)] },
   }
 end
 
@@ -1681,17 +1680,17 @@ end
         });
     }
 
-    /// A bar with a button that toggles an `if` item: a box with no transition and no opacity, whose `starting` and `exiting`
+    /// A bar with a button that toggles an `if` item: a box with no `~` and no opacity, whose `starting` and `exiting`
     /// move it (#124). Under Reduce Motion the item does not move: it fades in and out.
     const REDUCED_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Bar({output})
   state open = false
-  Row { style = [s.p(1)],
-    Button { text = "toggle", on_click = fn() open = not open end },
+  Row { padding = 4px,
+    Text { text = "toggle", on_click = fn() open = not open end },
     if open then
-      Box { style = [s.bg(s.slate_700), s.starting([s.translate_y(8)]), s.exiting([s.translate_y(8)])],
+      Box { paint = [Fill(p.slate_700)], starting = { translate_y = 32px }, exiting = { translate_y = 32px },
         Text { text = "item" } },
     end,
   }
@@ -1725,10 +1724,9 @@ end
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The `if` item of REDUCED_PROGRAM in the tree of the bar: the box with its background.
+    /// The `if` item of REDUCED_PROGRAM in the tree of the bar: its only box.
     fn toggled_item(node: &Node) -> Option<&Node> {
-        let slate = [0x33, 0x41, 0x55, 0xff];
-        if matches!(node.kind, Kind::Box) && node.folded.as_ref().is_some_and(|f| f.computed.background == slate) {
+        if matches!(node.kind, Kind::Box) {
             return Some(node);
         }
         node.children.iter().find_map(toggled_item)
@@ -1764,7 +1762,7 @@ end
         })
     }
 
-    /// Reduce Motion (#124), with no transition and no opacity in the style: an item that enters does not move, and fades in
+    /// Reduce Motion (#124), with no `~` and no opacity of its own: an item that enters does not move, and fades in
     /// from opacity 0 over 150 ms. When it leaves it fades out over 150 ms, as a ghost, and is gone at 150 ms, with no
     /// ghost left behind.
     #[test]
@@ -1930,7 +1928,6 @@ end
 
     /// A bar whose popup is open from the start. Its text shows how often the `on_dismiss` of the popup ran (#119).
     const POPUP_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
   state open = true
@@ -1943,7 +1940,7 @@ component Bar({output})
           open = false
           dismissed = dismissed + 1
         end,
-        style = [s.w_px(80px), s.h_px(40px)] },
+        width = 80px, height = 40px },
     end,
   }
 end
@@ -2067,7 +2064,6 @@ end
     /// A bar with a clock button, and a panel open from the start with an `on_dismiss` that counts its runs and closes it. The
     /// panel holds a popup of its own (#125). The first text of the bar is the count of dismissals, the second the clicks.
     const PANEL_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
   state open = true
@@ -2075,7 +2071,7 @@ component Bar({output})
   state clicks = 0
   Row {
     Text { text = "{dismissed}" },
-    Button { id = "clock", text = "clock", on_click = fn() clicks = clicks + 1 end },
+    Text { id = "clock", text = "clock", on_click = fn() clicks = clicks + 1 end },
     Text { text = "{clicks}" },
     if open then
       Panel { position = TopRight, keyboard = OnDemand,
@@ -2083,7 +2079,7 @@ component Bar({output})
           open = false
           dismissed = dismissed + 1
         end,
-        style = [s.w_px(80px), s.h_px(40px)],
+        width = 80px, height = 40px,
         Popup { placement = Below, Text { text = "p" } },
       },
     end,
@@ -2111,11 +2107,11 @@ end
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The first two texts of the bar: the dismissals and the clicks of the program (#125).
+    /// The dismissals and the clicks of the program (#125): the first and the third text of the bar, the button is between them.
     fn counts(shell: &Shell<'_, '_, Scripted>) -> (String, String) {
         let root = &shell.open[0].last.as_ref().expect("a frame").0;
         let texts = texts(root);
-        (texts[0].clone(), texts[1].clone())
+        (texts[0].clone(), texts[2].clone())
     }
 
     /// A focus that leaves a panel with an `on_dismiss` dismisses it once (#125). A focus that moves to the panel's own popup
@@ -2167,16 +2163,17 @@ end
 
     /// A bar with a button that opens a panel which slides in (ADR 0067), beside the bar (#128).
     const SLIDE_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Bar({output})
   state open = false
-  Row { style = [s.p(1)],
-    Button { id = "toggle", text = "panel", on_click = fn() open = not open end },
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
     if open then
       Panel { position = TopRight, margin = 4px,
-        style = [s.bg(s.slate_700), s.p(4), s.transition_all, s.duration_200,
-          s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
         Text { text = "sliding" } },
     end,
   }
@@ -2189,12 +2186,11 @@ end
 
     /// A bar with a button whose hover transition waits 150 ms before it starts (#128).
     const DELAY_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
-  Button {
+  Text {
     text = "delay",
-    style = [s.p(2), s.transition_colors, s.duration_200, s.delay(150ms), s.ease_linear, s.bg(#333333), s.hover([s.bg(#5e81ac)])],
+    padding = 8px, paint = [Fill(#333333)] ~ Delay(150ms, Linear(200ms)), hover = { paint = [Fill(#5e81ac)] },
   }
 end
 
@@ -2206,14 +2202,13 @@ end
     /// A bar with a button that moves a panel from the left to the right, and a button that sets a state to the value it has
     /// (#128). The panel's content does not change when it moves.
     const MOVE_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
   state right = false
-  Row { style = [s.p(1)],
-    Button { text = "move", on_click = fn() right = not right end },
-    Button { text = "same", on_click = fn() right = true end },
-    Panel { position = if right then TopRight else TopLeft end, style = [s.w_px(80px), s.h_px(40px)],
+  Row { padding = 4px,
+    Text { text = "move", on_click = fn() right = not right end },
+    Text { text = "same", on_click = fn() right = true end },
+    Panel { position = if right then TopRight else TopLeft end, width = 80px, height = 40px,
       Text { text = "p" } },
   }
 end
@@ -2329,19 +2324,18 @@ end
     /// A button opens a panel that holds a popup the backend refuses, and two texts of a `for` with the same id (#127).
     /// No literal is duplicated, so `check` is silent (as in `duplicate_id_runtime`).
     const REFUSED_POPUP_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
   state open = false
   state items = [1, 2]
-  Row { style = [s.p(1)],
-    Button { text = "toggle", on_click = fn() open = not open end },
+  Row { padding = 4px,
+    Text { text = "toggle", on_click = fn() open = not open end },
     if open then
-      Panel { position = TopRight, margin = 4px, style = [s.w_px(120px), s.h_px(40px)],
+      Panel { position = TopRight, margin = 4px, width = 120px, height = 40px,
         for n in items key n do
           Text { id = "same", text = "item {n}" },
         end,
-        Popup { style = [s.w_px(80px), s.h_px(40px)], Text { text = "p" } },
+        Popup { width = 80px, height = 40px, Text { text = "p" } },
       },
     end,
   }
@@ -2480,14 +2474,13 @@ end
     /// A bar whose button removes a panel that has an `exiting` modifier, with a popup inside the panel. The panel leaves with
     /// its content and its popup (#128).
     const LEAVING_PROGRAM: &str = r#"import "kachel/shell"
-import "kachel/style" as s
 
 component Bar({output})
   state open = true
   Row {
-    Button { id = "toggle", text = "toggle", on_click = fn() open = not open end },
+    Text { id = "toggle", text = "toggle", on_click = fn() open = not open end },
     if open then
-      Panel { position = TopRight, style = [s.w_px(80px), s.h_px(40px), s.transition_all, s.duration_200, s.exiting([s.opacity(0)])],
+      Panel { position = TopRight, width = 80px, height = 40px, opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 },
         Text { text = "content" },
         Popup { placement = Below, Text { text = "inner" } },
       },
@@ -2538,10 +2531,15 @@ end
         out
     }
 
+    /// Whether `node` is a button of the test programs: an element with a click handler or a `hover` block.
+    fn is_button(node: &Node) -> bool {
+        node.props.iter().any(|(label, _)| matches!(&**label, "on_click" | "hover"))
+    }
+
     /// The bounds of the buttons of `node`, in tree order (#128).
     fn buttons(node: &Node) -> Vec<Bounds> {
         let mut out = Vec::new();
-        if matches!(node.kind, Kind::Button { .. }) {
+        if is_button(node) {
             out.push(node.bounds);
         }
         for child in &node.children {
@@ -2551,7 +2549,7 @@ end
     }
 
     fn first_button(node: &Node) -> Option<Bounds> {
-        if matches!(node.kind, Kind::Button { .. }) {
+        if is_button(node) {
             return Some(node.bounds);
         }
         node.children.iter().find_map(first_button)

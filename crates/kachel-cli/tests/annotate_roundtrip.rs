@@ -172,7 +172,7 @@ const COMPONENT_CASES: &[(&str, &str)] = &[
     ("untyped_props", "component Hello({text})\n  Text { text }\nend\n"),
     (
         "props_defaults",
-        "import \"kachel/style\" as s\n\ncomponent Label({text = \"default\", color = #00ff00, size = 20px})\n  Text { text, style = [s.fg(color), s.text_px(size)] }\nend\n",
+        "component Label({text = \"default\", color = #00ff00, size = 20px})\n  Text { text, color = color, size = size }\nend\n",
     ),
     (
         "props_default_none",
@@ -185,11 +185,11 @@ const COMPONENT_CASES: &[(&str, &str)] = &[
     ),
     (
         "state_and_derived",
-        "component Counter({start = 0})\n  state count = start\n  derived doubled = count * 2\n  Column {\n    Text { text = \"{count} x 2 = {doubled}\" },\n    Button { text = \"up\", on_click = fn() count = count + 1 end },\n  }\nend\n",
+        "component Counter({start = 0})\n  state count = start\n  derived doubled = count * 2\n  Column {\n    Text { text = \"{count} x 2 = {doubled}\" },\n    Text { text = \"up\", on_click = fn() count = count + 1 end },\n  }\nend\n",
     ),
     (
         "control_flow_children",
-        "import \"kachel/style\" as s\n\ncomponent Tabs({names = [\"a\", \"b\"], on = 1})\n  Row { style = [s.gap(1)],\n    if on == 1 then\n      Text { text = \"first\" },\n    else\n      Text { text = \"other\" },\n    end,\n    for n in names key n do\n      Button { text = n },\n    end,\n    match on\n      1 => Text { text = \"one\" }\n      _ => Text { text = \"more\" }\n    end,\n  }\nend\n",
+        "component Tabs({names = [\"a\", \"b\"], on = 1})\n  Row { gap = 4px,\n    if on == 1 then\n      Text { text = \"first\" },\n    else\n      Text { text = \"other\" },\n    end,\n    for n in names key n do\n      Text { text = n },\n    end,\n    match on\n      1 => Text { text = \"one\" }\n      _ => Text { text = \"more\" }\n    end,\n  }\nend\n",
     ),
     (
         "calls_component",

@@ -1,20 +1,29 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- Three popups below their buttons on a top bar, aligned Start, Center and End, each 4 px below its Box.
 component Bar({output})
-  Row { style = [s.p(1)],
+  Row { padding = 4px,
     Box {
-      Button { text = "start" },
-      Popup { placement = Below, align = Start, offset = 4px, Text { text = "start", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+      Text { text = "start" },
+      Popup {
+        placement = Below, align = Start, offset = 4px,
+        Text { text = "start", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] },
+      },
     },
     Box {
-      Button { text = "center" },
-      Popup { placement = Below, align = Center, offset = 4px, Text { text = "center", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+      Text { text = "center" },
+      Popup {
+        placement = Below, align = Center, offset = 4px,
+        Text { text = "center", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] },
+      },
     },
     Box {
-      Button { text = "end" },
-      Popup { placement = Below, align = End, offset = 4px, Text { text = "end", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+      Text { text = "end" },
+      Popup {
+        placement = Below, align = End, offset = 4px,
+        Text { text = "end", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] },
+      },
     },
   }
 end

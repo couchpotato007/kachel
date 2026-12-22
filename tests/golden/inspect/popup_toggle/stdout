@@ -3,7 +3,7 @@ surface bar-HEADLESS-1
   Bar [0.0,0.0 1920.0x60.0]
     Row [0.0,0.0 1920.0x60.0]
       Box [4.0,21.0 40.0x18.0]
-        Button [4.0,21.0 40.0x18.0] text="menu"
+        Text [4.0,21.0 40.0x18.0] text="menu"
 $ inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
 clicked 0/0/0/0
 $ inspect --socket {socket} tree
@@ -11,7 +11,7 @@ surface bar-HEADLESS-1
   Bar [0.0,0.0 1920.0x60.0]
     Row [0.0,0.0 1920.0x60.0]
       Box [4.0,21.0 40.0x18.0]
-        Button [4.0,21.0 40.0x18.0] text="menu"
+        Text [4.0,21.0 40.0x18.0] text="menu"
         Popup [0.0,0.0 0.0x0.0]
           Text [0.0,0.0 0.0x0.0] text="menu open"
 surface popup-1
@@ -24,4 +24,4 @@ surface bar-HEADLESS-1
   Bar [0.0,0.0 1920.0x60.0]
     Row [0.0,0.0 1920.0x60.0]
       Box [4.0,21.0 40.0x18.0]
-        Button [4.0,21.0 40.0x18.0] text="menu"
+        Text [4.0,21.0 40.0x18.0] text="menu"

@@ -1,13 +1,16 @@
 import "kachel/shell"
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- A box that glides in when an `if` shows it: from 0 opacity and 6 px up, over 200 ms (`starting`, M5-05, #112).
 component Bar({output})
   state open = false
-  Column { style = [s.p(1), s.gap_px(4px)],
-    Button { text = "toggle", on_click = fn() open = not open end },
+  Column { padding = 4px, gap = 4px,
+    Text { text = "toggle", on_click = fn() open = not open end },
     if open then
-      Box { style = [s.p(2), s.bg(s.slate_700), s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_y(-2)])] },
+      Box {
+        padding = 8px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+      },
     end,
   }
 end

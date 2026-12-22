@@ -1,12 +1,11 @@
 import "kachel/shell"
-import "kachel/style" as s
-import "kachel/motion"
+import "kachel/palette" as p
 
 -- A button whose background tweens to sky_500 over 200 ms along `ease_out` when `lit` turns true (ADR 0068).
 component Bar({output})
   state lit = false
-  Row { style = [s.p(1)],
-    Button { text = "tween", style = [s.p(2), s.bg(motion.tween((if lit then s.sky_500 else s.slate_700 end), {duration = 200ms, easing = s.ease_out}))] },
+  Row { padding = 4px,
+    Text { text = "tween", padding = 8px, paint = [Fill((if lit then p.sky_500 else p.slate_700 end) ~ EaseOut(200ms))] },
   }
 end
 

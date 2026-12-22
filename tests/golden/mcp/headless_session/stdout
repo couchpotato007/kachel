@@ -1,5 +1,5 @@
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"kachel","version":"0.1.0"},"instructions":"Drives a Kachel shell through its inspector: `tree` and `find` read its nodes, `click`, `pointer` and `key` act on them, `clock_advance` and `wait` move time, `screenshot` returns a PNG.\nThe workflow: `find` the node, then `click` it with the `revision` that `find` returned, then `wait`, then `screenshot`.\nA `revision` that is out of date is refused with E0034: read the tree again.\n`kachel doc guide inspector` has the details."}}
-{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"matches\":[{\"surface\":\"bar-HEADLESS-1\",\"path\":\"0/0/0\",\"type\":\"Button\",\"id\":\"go\",\"text\":\"go\"}],\"revision\":1}"}],"isError":false}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"matches\":[{\"surface\":\"bar-HEADLESS-1\",\"path\":\"0/0/0\",\"type\":\"Text\",\"id\":\"go\",\"text\":\"go\"}],\"revision\":1}"}],"isError":false}}
 {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"clicked\":\"0/0/0\"}"}],"isError":false}}
 {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"{\"waited\":208}"}],"isError":false}}
 {"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"{\"advanced\":300}"}],"isError":false}}

@@ -5,7 +5,7 @@ component Bar({output})
   Row { padding = 4px,
     Panel { position = TopRight, margin = 4px, padding = 6px, radius = 6px, paint = [Fill(#1e293bff)],
       Box {
-        Button { text = "menu" },
+        Text { text = "menu" },
         Popup { placement = Below, padding = 8px, min_width = 80px, paint = [Fill(#334155ff)],
           Text { text = "menu" },
         },

@@ -1,11 +1,10 @@
 import "kachel/shell"
-import "kachel/style" as s
 
 -- A Row holding two Boxes, each with its own on_hover. The log in the state of the bar records the calls in order: the Row
 -- and the Boxes are entered and left as the pointer moves.
 component Bar({output})
   state log = ""
-  Row { style = [s.p(1)],
+  Row { padding = 4px,
     on_hover = fn(h)
       if h then log = log .. "row:in " else log = log .. "row:out " end
     end,

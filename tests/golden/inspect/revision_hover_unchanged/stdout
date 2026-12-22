@@ -1,6 +1,6 @@
 $ inspect --socket {socket} --json find id=go
-{"matches":[{"surface":"bar-HEADLESS-1","path":"0/0/0","type":"Button","id":"go","text":"go"}],"revision":1}
+{"matches":[{"surface":"bar-HEADLESS-1","path":"0/0/0","type":"Text","id":"go","text":"go"}],"revision":1}
 $ inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=move
 {"hovered":["0","0/0","0/0/0"],"pressed":null,"clicked":null}
 $ inspect --socket {socket} --json find id=go
-{"matches":[{"surface":"bar-HEADLESS-1","path":"0/0/0","type":"Button","id":"go","text":"go"}],"revision":1}
+{"matches":[{"surface":"bar-HEADLESS-1","path":"0/0/0","type":"Text","id":"go","text":"go"}],"revision":1}

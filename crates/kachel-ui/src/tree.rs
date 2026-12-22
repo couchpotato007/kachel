@@ -1267,7 +1267,7 @@ end
   state n = 0
   Column {
     Text { text = label },
-    Button { text = "up", on_click = fn() n = n + 1 end },
+    Text { text = "up", on_click = fn() n = n + 1 end },
   }
 end
 
@@ -1285,7 +1285,7 @@ end
   state n = 0
   Column {
     Text { text = label },
-    Button { text = "up", on_click = fn() n = n + 1 end },
+    Text { text = "up", on_click = fn() n = n + 1 end },
   }
 end
 

@@ -4,7 +4,7 @@ import "kachel/shell"
 component Bar({output})
   Row {
     Text { text = "clock", id = "clock" },
-    Button { text = "go", id = "go" },
+    Text { text = "go", id = "go" },
     Text { text = "plain" },
   }
 end

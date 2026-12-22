@@ -238,6 +238,8 @@ Progress on `m6-look-and-motion` (strictly one ticket after another; draft PR #1
   (`style` beside a named look property, until M6-10), E0306 names the closest prop.
 - Tests are faster (9666f32): golden cases in parallel, dependencies at opt-level 2, mold; whole suite about 100 s on 8 cores.
 - #149 (inserted before #134, at the user's request) done: golden cases check named values with `expect` files (ADR 0080); `render/scene_format` is the one full scene snapshot.
+- #147 (M6-09c) done: the golden programs of `inspect` and `mcp` and the programs in the Rust tests use the new form; the motion cases
+  show the same values at the same times. Found and fixed on the way: a paint stack's `progress` in the scene was the eased value.
 - #146 (M6-09b) done: 49 golden programs of `render`, `shell` and `check` use the new form, all node bounds unchanged; 5 PNGs differ
   (sub-pixel text, and Reduce Motion cross-fades a stack). The cases that test the old form stay until #141 (listed in the ticket).
 - #140 (M6-09a) done: `kachel/palette`; `Text` takes the box properties (padding, paint, `on_click`, ...); the sample bar, the
