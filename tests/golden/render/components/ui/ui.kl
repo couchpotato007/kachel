@@ -1,0 +1,5 @@
+pub component Badge({label, color = #ebcb8b})
+  Box { padding = 4px, radius = 4px, paint = [Fill(#3b4252)],
+    Text { text = label, color = color },
+  }
+end

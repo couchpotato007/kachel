@@ -1,0 +1,37 @@
+# Defaults: a Label with no arguments takes the prop defaults: text "default", colour #00ff00 and size 20.
+out.json #defaults children[0].props.text = "default"
+out.json #defaults children[0].props.color = "#00ff00ff"
+out.json #defaults children[0].props.size = 20
+# Nesting and a destructured prop: the function pad wraps the Pair. The Pair passes left to its first Label; its right
+# has the default "r". The first Label keeps the default colour and the second overrides it with #ff8800.
+out.json #pair_slot children[0].children[0].props.left = "a"
+out.json #pair_slot children[0].children[0].children[0].children[0].props.text = "a"
+out.json #pair_slot children[0].children[0].children[0].children[0].props.color = "#00ff00ff"
+out.json #pair_slot children[0].children[0].children[0].children[1].props.text = "r"
+out.json #pair_slot children[0].children[0].children[0].children[1].props.color = "#ff8800ff"
+# Generic props: the same Show prop is an int, a string and a bool at three use sites.
+out.json #generic children[0].children[0].props.text = "value 1"
+out.json #generic children[1].children[0].props.text = "value two"
+out.json #generic children[2].children[0].props.text = "value true"
+# A component of a package, qualified: the defaults colour #ebcb8b, and the second Badge overrides it with #a3be8c.
+out.json #shelf children[0].children[0].children[0].props.text = "ok"
+out.json #shelf children[0].props.color = "#ebcb8bff"
+out.json #shelf children[1].children[0].children[0].props.text = "new"
+out.json #shelf children[1].props.color = "#a3be8cff"
+# if, for and match among the children, with on = true and mode = 2: the `if` shows its first branch only (no "mode two"),
+# the keyed `for` gives three rows in order, and match takes arm 2 (two, #88c0d0).
+out.json #panel_on children[0].children[0].children[0].children[0].props.text = "on"
+out.json #panel_on children[0].children[0].children[0].children[1].children[0].props.text = "alpha"
+out.json #panel_on children[0].children[0].children[0].children[2].children[0].props.text = "beta"
+out.json #panel_on children[0].children[0].children[0].children[3].children[1].props.text = "3"
+out.json #panel_on children[0].children[0].children[0].children[4].props.text = "two"
+out.json #panel_on children[0].children[0].children[0].children[4].props.color = "#88c0d0ff"
+# With on = false and mode = 1: the `else` branch shows "off", and match takes arm 1 ("one"); the rows are the same.
+out.json #panel_off children[0].children[0].children[0].children[0].props.text = "off"
+out.json #panel_off children[0].children[0].children[0].children[4].props.text = "one"
+# A state with no `--state` flag starts from its prop default: count 0, doubled 0, and the "up" Text has on_click.
+out.json #counter children[0].props.text = "0"
+out.json #counter children[1].props.text = "0"
+out.json #counter children[2].props.on_click = true
+# A dynamic (recursive, generic) function called from a component: the nested tuple of the two recursive calls.
+out.json #dynamic props.text = "((\"s\", 2), 1)"
