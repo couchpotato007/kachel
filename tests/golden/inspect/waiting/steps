@@ -1,10 +1,9 @@
-# Named steps: each name is a moment. The shell is idle from the start, so `wait` answers at once.
+# Named steps: each name is a moment. Idle first: ten seconds of fake time draw no frame after the first one.
+advance 10s
+idle: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The shell is idle from the start, so `wait` answers at once.
 wait_idle: inspect --socket {socket} --json wait
 # A hover starts a 300 ms colour transition; `wait` answers when nothing moves any more.
 inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=move
 wait_done: inspect --socket {socket} --json wait
 after_wait: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-# Idle: ten seconds of fake time draw no frame, so the frame count stays the same.
-idle_before: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-advance 10s
-idle_after: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

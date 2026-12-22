@@ -209,7 +209,7 @@ fn attach_finds_a_running_shell_by_pid_and_as_the_only_one() {
             .expect("the shell starts");
         let shell = Shell { child };
         let socket = runtime.join("kachel").join(format!("{}.sock", shell.child.id()));
-        wait_until("the shell's socket", || socket.exists());
+        wait_until("the shell's socket", || std::os::unix::net::UnixStream::connect(&socket).is_ok());
 
         let pid = shell.child.id().to_string();
         let mut by_pid = Server::start(&dir, &["--attach", &pid], &runtime);

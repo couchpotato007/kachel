@@ -5,15 +5,16 @@ advance 50ms
 t50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 advance 50ms
 t100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The one picture of this case: a colour, a gradient and a border on their way, and two stacks that cross-fade. How they mix
+# is the behaviour, and only pixels show it.
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out mixed100.png
 settle
 end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-# The shadow comes in on hover. The screenshot is halfway through: the picture is the behaviour (the mixed shadow layers
-# over the light bar), so this is the only PNG of the group.
+# The shadow comes in on hover.
 inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/6 action=move
 lift_start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 advance 100ms
 lift_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out mixed100.png
 settle
 lift_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # A colour on hover, fading along the ease-out curve.
