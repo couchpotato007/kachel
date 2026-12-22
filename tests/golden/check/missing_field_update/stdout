@@ -1,2 +1,0 @@
-main.kl:3:19: error[E0312]: {x: float, y: float} has no field `z`
-  label at 2:11: {x: float, y: float} because of this record

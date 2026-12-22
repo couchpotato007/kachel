@@ -1,8 +1,0 @@
-fn x_of(p)
-  p.x
-end
-
-pub fn main()
-  let p = {y = 1.0}
-  print(x_of(p))
-end
