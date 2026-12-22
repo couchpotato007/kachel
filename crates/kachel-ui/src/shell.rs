@@ -1520,7 +1520,10 @@ end
 
     /// `with_program` for `PROGRAM`, one bar on HEADLESS-1.
     fn with_bar(check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
-        let dir = std::env::temp_dir().join(format!("kachel-layout-reuse-{}", std::process::id()));
+        // One directory per call: the tests of this module run in parallel and each removes its directory at the end.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("kachel-layout-reuse-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir).expect("a directory");
         let file = dir.join("main.kl");
         fs::write(&file, PROGRAM).expect("the program is written");
