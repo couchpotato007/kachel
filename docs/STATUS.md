@@ -200,11 +200,12 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
 - #125 (M5-18) done, checked by the user on niri: `on_dismiss` on `Panel` (ADR 0073 amendment), the calendar
   panel of the sample bar, and a fix: popups and panels never showed their `starting`, `exiting` and transitions, as their
   layout folded the styles over the shown values; each now runs its own motion.
-- #126 (M5-19) in progress: `KACHEL_FRAME_LOG=FILE` (W0016) and `scripts/panel-motion.sh BIN [headless|wayland]`; popups and
+- #126 (M5-19) done, ADR 0075 (decided by the user): `KACHEL_FRAME_LOG=FILE` (W0016) and `scripts/panel-motion.sh BIN [headless|wayland]`; popups and
   panels reuse the layout of a paint-only frame (ADR 0064 amendment). Calendar slide, headless, release, N100: median
-  1.29 ms CPU a frame (1.61 ms before the reuse), p95 1.7 ms. The panel's own layout is about 0.02 ms of it; folding the
-  styles and stepping the motion about 0.65 ms, as the panel's content is visited in the bar's tree and in its own.
-  Open: the user's numbers on niri, then the ADR with the decision. Next: #127.
+  1.29 ms CPU a frame (1.61 ms before the reuse), p95 1.7 ms. The panel's own layout is about 0.02 ms of it; the
+  passes that fold the styles and step the motion of both trees about 0.65 ms; the panel's content is folded in both.
+  On niri (user): 2.2 ms a frame, 11.6 % CPU, over both thresholds, but not because of the layout: incremental taffy and
+  damage rectangles are deferred, and #128 (M5-19b) makes the frames of popups and panels cheaper. Next: #128, #127.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top

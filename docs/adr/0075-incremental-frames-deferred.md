@@ -1,0 +1,29 @@
+# 0075: Incremental layout and damage rectangles are deferred
+
+Date: 2026-12-22 · Status: accepted (decided by the user). Implements #126 (M5-19) of the M5 spec (#106); stages 3 and 4 of
+ADR 0064.
+
+## Context
+The M5 spec said: over 2 ms a frame or over 5 % CPU on the calendar's 60 Hz slide with hover, M5 builds incremental taffy (dirty
+nodes) and damage rectangles; otherwise both are deferred. `scripts/panel-motion.sh` measures it from the frame log
+(`KACHEL_FRAME_LOG`), 40 cycles per run, medians of three runs:
+
+| | CPU per slide frame, median | p95 | CPU of the process |
+|---|---|---|---|
+| headless, N100, before panels reused their layout | 1.61-1.63 ms | 2.1 ms | - |
+| headless, N100, with the reuse (ADR 0064 amendment) | 1.29 ms | 1.7 ms | - |
+| the user's niri, real GPU, with the reuse | 2.21-2.25 ms | 4.9-5.0 ms | 11.6-11.7 % |
+
+Both thresholds are exceeded on niri. But 977 to 980 of about 1020 panel layouts there were already reused, and headless the size
+and the layout of the panel together take 0.02 ms of a frame. The time is in folding styles, stepping the motion, copying
+trees and, on Wayland, presenting: every frame of a panel presents its bar too.
+
+## Decision
+1. Incremental taffy and damage rectangles are deferred, against the rule of the spec (the user, 2026-12-22): taffy is not where
+   the time goes, and damage rectangles mostly save work of the compositor and the GPU, not CPU time of kachel.
+2. #128 (M5-19b) takes the measured costs instead: an unchanged surface is not presented, the content of a popup or panel is
+   folded once, and the frame log shows the presents apart. It is measured again with the same script.
+
+## Consequences
+- A change of a layout value during an animation (`transition_all` on a size) still lays the whole surface out each frame.
+- If the numbers of #128 are still over the thresholds, the split of the frame log decides what is next.
