@@ -237,7 +237,7 @@ Progress on `m6-look-and-motion` (strictly one ticket after another; draft PR #1
 - #132 (M6-01) done: `on_click`, `padding`, `radius`, `paint = [Fill(c)]` on `Row`/`Column`/`Box`, prelude `Paint`, E0328
   (`style` beside a named look property, until M6-10), E0306 names the closest prop.
 - Tests are faster (9666f32): golden cases in parallel, dependencies at opt-level 2, mold; whole suite about 100 s on 8 cores.
-- #149 (inserted before #134, at the user's request): golden cases check named values with `expect` files (ADR 0080).
+- #149 (inserted before #134, at the user's request) done: golden cases check named values with `expect` files (ADR 0080); `render/scene_format` is the one full scene snapshot.
 - #133 (M6-02) done in four steps: spacing (E0329), sizes and flex (`PropTy::Int`), `place`/`x`/`y` (E0330), named props on `Popup` and `Panel`.
 
 ## M3 done
