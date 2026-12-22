@@ -422,6 +422,72 @@ fn the_frame_log_names_the_sliding_panel_and_adds_no_line_while_nothing_moves() 
     }
 }
 
+/// A bar whose clock ticks, and whose `open` text opens a panel of two texts: the program of the node count test (#142).
+const TICKING: &str = r#"import "kachel/shell"
+import "std/time"
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { text = time.format(time.now(1s), "%H:%M:%S") },
+    Text { text = "open", on_click = fn() open = not open end },
+    Text { text = "two" },
+    Text { text = "three" },
+    if open then
+      Panel { position = TopRight, padding = 8px, Text { text = "a" }, Text { text = "b" } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// The `nodes` that the frame line gives the surface `name`, None when the line does not name it (#142).
+fn nodes_of(line: &serde_json::Value, name: &str) -> Option<u64> {
+    line["surfaces"].as_array()?.iter().find(|surface| surface["name"] == name)?["nodes"].as_u64()
+}
+
+#[test]
+fn the_frame_log_counts_the_nodes_that_changed() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("flog-nodes-{backend}"));
+        fs::write(dir.join("clock.json"), CLOCK).expect("the clock file is written");
+        let log = dir.join("frames.jsonl");
+        let log_path = log.to_str().expect("a UTF-8 path");
+        let shell =
+            Shell::start_env(&dir, TICKING, backend, &["--fake", "time=clock.json"], &[("KACHEL_FRAME_LOG", log_path)]);
+
+        // The clock ticks: the text of the time is the one node that changed.
+        let before = frame_lines(&log, backend).len();
+        assert!(shell.inspect(&["clock.advance", "by=1000"]).status.success(), "{backend}: the clock advances");
+        let lines = frame_lines(&log, backend);
+        let first = lines.get(before).unwrap_or_else(|| panic!("{backend}: the tick writes a frame"));
+        assert_eq!(nodes_of(first, "bar-HEADLESS-1"), Some(1), "{backend}: the time text changed: {first}");
+
+        // The click opens the panel: the bar changed no node, and the panel has its three nodes.
+        let before = lines.len();
+        let clicked = shell.inspect(&["click", "surface=bar-HEADLESS-1", "node=0/0/1"]);
+        assert!(clicked.status.success(), "{backend}: {}", stderr_of(&clicked));
+        let lines = frame_lines(&log, backend);
+        let opened = lines[before..]
+            .iter()
+            .find(|line| presents(line, "panel-1"))
+            .unwrap_or_else(|| panic!("{backend}: the click opens panel-1 in a frame"));
+        assert_eq!(nodes_of(opened, "bar-HEADLESS-1"), Some(0), "{backend}: the bar changed no node: {opened}");
+        assert_eq!(nodes_of(opened, "panel-1"), Some(3), "{backend}: the panel has three nodes: {opened}");
+
+        // The next tick changes the bar's time again, and the panel changes nothing.
+        let before = lines.len();
+        assert!(shell.inspect(&["clock.advance", "by=1000"]).status.success(), "{backend}: the clock advances");
+        let lines = frame_lines(&log, backend);
+        let ticked = lines.get(before).unwrap_or_else(|| panic!("{backend}: the tick writes a frame"));
+        assert_eq!(nodes_of(ticked, "bar-HEADLESS-1"), Some(1), "{backend}: the time text changed: {ticked}");
+        assert_eq!(nodes_of(ticked, "panel-1"), Some(0), "{backend}: the panel changed no node: {ticked}");
+    }
+}
+
 #[test]
 fn without_the_variable_no_frame_log_is_written() {
     for backend in BACKENDS {

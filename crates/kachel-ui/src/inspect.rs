@@ -400,7 +400,7 @@ fn node_at<'n>(root: &'n Node, path: &str) -> Result<&'n Node, RpcError> {
 
 /// The handler of a node: its `on_click`, if the element has one (a closure or a named function).
 fn handler(node: &Node, facts: &Facts) -> Option<Owned> {
-    if !node.handlers.click {
+    if !node.data.handlers.click {
         return None;
     }
     facts.handler(&node.ident, "on_click")
@@ -408,7 +408,7 @@ fn handler(node: &Node, facts: &Facts) -> Option<Owned> {
 
 /// The `on_hover` handler of a node, if the element has one (#117).
 fn hover_handler(node: &Node, facts: &Facts) -> Option<Owned> {
-    if !node.handlers.hover {
+    if !node.data.handlers.hover {
         return None;
     }
     facts.handler(&node.ident, "on_hover")
@@ -469,7 +469,7 @@ pub(crate) fn can_dismiss(open: &Open) -> bool {
     }
     match open.kind {
         SurfaceKind::Popup { .. } => grabs(open),
-        SurfaceKind::Panel { .. } => node.handlers.dismiss,
+        SurfaceKind::Panel { .. } => node.data.handlers.dismiss,
         SurfaceKind::Bar => false,
     }
 }
@@ -484,7 +484,7 @@ fn with_dismissed(mut reply: Json, dismissed: Vec<String>) -> Json {
 
 /// The key handler of a node: its `on_key`, if the element has one (#115).
 fn key_handler(node: &Node, facts: &Facts) -> Option<Owned> {
-    if !node.handlers.key {
+    if !node.data.handlers.key {
         return None;
     }
     facts.handler(&node.ident, "on_key")

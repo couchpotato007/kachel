@@ -97,7 +97,7 @@ pub enum Keyboard {
 }
 
 /// What a node of the instance tree is. The look of an element is its computed values (ADR 0033), not a field here.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     /// `Text`: one line of text.
     Text { text: String },
@@ -136,11 +136,24 @@ pub struct Bounds {
     pub h: f32,
 }
 
+/// The plain data of one node that comes from the program (ADR 0078). A frame that does not change it shares it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeData {
+    pub kind: Kind,
+    /// The look of the node: its look properties, blocks and motions as plain data (ADR 0078), read once per snapshot.
+    pub(crate) look: Look,
+    /// The `id` prop of the element (#121): the string the program gave it. `None` for a component and when there is none.
+    pub(crate) id: Option<String>,
+    /// Which handler props the node has (ADR 0078), read by `hit`, `pressed_at`, `focus_from` and the dismissals.
+    pub(crate) handlers: Handlers,
+}
+
 /// A node of the instance tree. The program's side of it (its props, the signals its bindings read and the scope of a
 /// component) is its `Fact`, by identity (ADR 0078); `bounds` is set by `layout`.
 #[derive(Debug, Clone)]
 pub struct Node {
-    pub kind: Kind,
+    /// The plain data of the node that comes from the program (ADR 0078). A frame that does not change it shares it.
+    pub data: Arc<NodeData>,
     pub children: Vec<Node>,
     pub bounds: Bounds,
     /// The box the node paints and hit-tests in: `bounds` under the transforms of the node and its ancestors (#111). Set
@@ -156,8 +169,6 @@ pub struct Node {
     /// The node is the focused node of its surface (#115): the last click that reached a node with `on_key` set it.
     /// Set by `mark`, before `layout`.
     pub(crate) focused: bool,
-    /// The look of the node: its look properties, blocks and motions as plain data (ADR 0078), read once per snapshot.
-    pub(crate) look: Look,
     /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an error).
     pub(crate) folded: Option<style::Folded>,
     /// The animations running on the node in this frame (ADR 0067, ADR 0077), set by `Motion::step`. Empty when none runs.
@@ -166,10 +177,6 @@ pub struct Node {
     /// and its segment (its index among the entries of its parent, or `[key]` and its index for a node of a region). The
     /// root is `0`. Motion keys its state by it, where a path would shift when a sibling is toggled.
     pub ident: Arc<str>,
-    /// The `id` prop of the element (#121): the string the program gave it. `None` for a component and when there is none.
-    pub(crate) id: Option<String>,
-    /// Which handler props the node has (ADR 0078), read by `hit`, `pressed_at`, `focus_from` and the dismissals.
-    pub(crate) handlers: Handlers,
     /// The node is leaving (#112, ADR 0069): a ghost of an `exiting` modifier. It takes space in the layout, and it gets no
     /// pointer input (`hit` and `topmost` skip it and its subtree).
     pub(crate) exiting: bool,
@@ -178,6 +185,29 @@ pub struct Node {
     pub(crate) paint_shown: Option<Vec<(PaintItem, f32)>>,
     /// The run of the paint stack, as the scene shows it (M6-07): its mode, progress and driver kind. `None` when no run runs.
     pub(crate) paint_run: Option<motion::PaintRun>,
+}
+
+impl Node {
+    /// A node with its identity, its data and its children, and the state `layout` and the motion set later: a fresh
+    /// node, as `Tree::nodes` makes it.
+    pub(crate) fn new(ident: Arc<str>, data: Arc<NodeData>, children: Vec<Node>) -> Node {
+        Node {
+            data,
+            children,
+            bounds: Bounds::default(),
+            painted: Bounds::default(),
+            paint_scale: 1.0,
+            hovered: false,
+            pressed: false,
+            focused: false,
+            folded: None,
+            animations: Vec::new(),
+            ident,
+            exiting: false,
+            paint_shown: None,
+            paint_run: None,
+        }
+    }
 }
 
 /// Which handler props a node has (ADR 0078, #117, #115, #125): each flag is true when the prop is there and is a function.
@@ -323,7 +353,7 @@ pub fn scene(root: &Node, facts: &Facts, width: u32, height: u32, scale: f32) ->
 /// The `id` prop of a built-in element (#121): the string the program gave it, or `None` when it has none. A component's
 /// own props are not ids, so a component node has none.
 pub(crate) fn node_id(node: &Node) -> Option<String> {
-    node.id.clone()
+    node.data.id.clone()
 }
 
 /// The `id` of an element from its props (#121): the string the program gave it, or `None` when it has none.
@@ -358,7 +388,7 @@ pub(crate) fn duplicate_ids(root: &Node) -> Vec<(String, Vec<String>)> {
     }
     /// Whether a node that is not exiting, or one below it, has an id. Checks the props only, so it allocates nothing.
     fn has_id(node: &Node) -> bool {
-        !node.exiting && (node.id.is_some() || node.children.iter().any(has_id))
+        !node.exiting && (node.data.id.is_some() || node.children.iter().any(has_id))
     }
     if !has_id(root) {
         return Vec::new();
@@ -378,7 +408,7 @@ pub(crate) fn duplicate_ids(root: &Node) -> Vec<(String, Vec<String>)> {
 
 /// The type of a node as the scene writes it (`type`), and whether it is a component (`component`).
 pub(crate) fn kind_of(node: &Node) -> (String, bool) {
-    match &node.kind {
+    match &node.data.kind {
         Kind::Text { .. } => ("Text".to_string(), false),
         Kind::Row => ("Row".to_string(), false),
         Kind::Column => ("Column".to_string(), false),
@@ -408,7 +438,7 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     let (kind, component) = kind_of(node);
     let fact = fact_of(node, facts);
     let mut props = Map::new();
-    match &node.kind {
+    match &node.data.kind {
         Kind::Error { component, code, message, at } => {
             props.insert("component".into(), json!(component));
             props.insert("code".into(), json!(code));
@@ -475,7 +505,7 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     }
     if let Some(folded) = &node.folded {
         let object = out.as_object_mut().expect("the node is an object");
-        object.insert("computed".into(), computed_json(&node.kind, &folded.computed, &folded.inherited));
+        object.insert("computed".into(), computed_json(&node.data.kind, &folded.computed, &folded.inherited));
     }
     if let Some(id) = node_id(node) {
         out["id"] = json!(id);

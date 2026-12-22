@@ -9,7 +9,7 @@ use super::*;
 pub fn paint(node: &Node, painter: &mut Painter) {
     // The root of a popup or panel surface is painted itself; the popups and panels below it are on their own surfaces
     // (#118, #120).
-    if node.kind.is_own_surface() {
+    if node.data.kind.is_own_surface() {
         let c = computed(node);
         paint_box(node, painter, &c, c.opacity);
         for child in &node.children {
@@ -23,14 +23,14 @@ pub fn paint(node: &Node, painter: &mut Painter) {
 /// `paint` with the product of the opacities of the ancestors (`opacity`), the node's own included once it is applied.
 fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
     // A popup or a panel below a surface root is painted on its own surface, not in its parent (#118, #120).
-    if node.kind.is_own_surface() {
+    if node.data.kind.is_own_surface() {
         return;
     }
     let c = computed(node);
     let opacity = opacity * c.opacity;
     let b = node.painted;
     let s = node.paint_scale;
-    match &node.kind {
+    match &node.data.kind {
         Kind::Text { text, .. } => {
             paint_box(node, painter, &c, opacity);
             // The line starts in the content box: inside the padding (left and top).
@@ -54,15 +54,16 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
 /// active blocks lay over its own, else the stack it was built with.
 pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
     if !node
+        .data
         .look
         .blocks
         .iter()
         .any(|(kind, _)| matches!(kind, style::ModifierKind::Hover | style::ModifierKind::Pressed))
     {
-        return Cow::Borrowed(paint::paint_slice(&node.look.props));
+        return Cow::Borrowed(paint::paint_slice(&node.data.look.props));
     }
     let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
-    Cow::Owned(paint::of_props(&style::effective_props(&node.look, state)))
+    Cow::Owned(paint::of_props(&style::effective_props(&node.data.look, state)))
 }
 
 /// Paints the box of `node`: its paint stack (M6, ADR 0076), drawn in order from the first paint to the last. A stack that

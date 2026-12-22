@@ -2,6 +2,7 @@
 //! motion and the pointer state of the surface, and the walks that answer a pointer or a key with node paths. A node path
 //! is the index path from the surface root (`0/2/1`). It holds no program value: the shell takes a handler from the facts.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
@@ -10,6 +11,7 @@ use crate::layout::{lay_out, layout, resolve, Laid, LayoutPass};
 use crate::motion::Motion;
 use crate::paint_nodes::paint;
 use crate::style::{self, ModifierKind};
+use crate::tree::Handed;
 use crate::{Bounds, Kind, Node};
 
 /// The render tree of one surface (ADR 0078): plain data between the program's tree and the renderer. It owns the
@@ -18,6 +20,10 @@ use crate::{Bounds, Kind, Node};
 pub(crate) struct RenderTree {
     /// The nodes as they were drawn last. `None` before the first frame.
     root: Option<Node>,
+    /// The nodes of a frame that the backend did not take: the program does not hand them over again.
+    unshown: Option<Node>,
+    /// The nodes that the last frame touched (`touched`).
+    touched: usize,
     /// The draw list of the last frame.
     list: Option<DrawList>,
     motion: Motion,
@@ -43,6 +49,8 @@ impl RenderTree {
     pub(crate) fn new(reduced: bool) -> RenderTree {
         RenderTree {
             root: None,
+            unshown: None,
+            touched: 0,
             list: None,
             motion: Motion::new(reduced),
             pointer: Pointer::default(),
@@ -55,7 +63,12 @@ impl RenderTree {
     /// The tree of a popup or panel opened again after it was closed: its motion goes on, and it has no last tree
     /// (#125).
     pub(crate) fn reopened(self) -> RenderTree {
-        RenderTree { motion: self.motion, ..RenderTree::new(false) }
+        RenderTree { motion: self.motion, touched: self.touched, ..RenderTree::new(false) }
+    }
+
+    /// The nodes that the last frame touched: the nodes added, removed or changed in it (0 for a frame that only moves).
+    pub(crate) fn touched(&self) -> usize {
+        self.touched
     }
 
     /// The nodes drawn last, `None` before the first frame.
@@ -118,12 +131,24 @@ impl RenderTree {
         mark(node, "0", &pointer, self.focus.as_deref());
     }
 
-    /// Marks, folds, steps the motion of, lays out and paints the snapshot `node` of a bar at `size` (width, height,
+    /// The new tree of a frame: the shape of `handed`, with the data it hands over and the data of the old node of each
+    /// other node. The old tree is the frame that was not shown, else the one drawn last. Sets `touched`.
+    fn update(&mut self, handed: Handed) -> Node {
+        let unshown = self.unshown.take();
+        let old = unshown.as_ref().or(self.root.as_ref());
+        let mut finder = Finder { root: old, by_ident: None };
+        let matched = old.filter(|old| *old.ident == *handed.ident);
+        let node = finder.build(handed, matched);
+        self.touched = count_touched(old, &node);
+        node
+    }
+
+    /// Marks, folds, steps the motion of, lays out and paints the new tree of `handed` for a bar at `size` (width, height,
     /// scale) logical pixels, at the time `now`. None when the backend's surface is empty after scaling (E0029). The
     /// frame is not shown until `show` is called with it, after the backend took it.
     pub(crate) fn frame(
         &mut self,
-        mut node: Node,
+        handed: Handed,
         size: (f32, f32, f32),
         now: i64,
         fonts: &mut FontSystem,
@@ -131,6 +156,7 @@ impl RenderTree {
         background: [u8; 4],
     ) -> Option<Drawn> {
         let (width, height, scale) = size;
+        let mut node = self.update(handed);
         self.mark_snapshot(&mut node);
         let (pass, laid) = layout(&mut node, size, fonts, measure, &self.laid, Some((&mut self.motion, now)));
         let mut painter = Painter::new(fonts, width as u32, height as u32, scale, background)?;
@@ -148,8 +174,10 @@ impl RenderTree {
             shown.folded = node.folded.take();
             shown.animations = std::mem::take(&mut node.animations);
             shown.exiting = true;
+            self.touched = 0;
             return shown;
         }
+        self.touched = count_touched(self.root.as_ref(), &node);
         self.mark_snapshot(&mut node);
         resolve(&mut node, style::Inherit::default());
         self.motion.step(&mut node, now);
@@ -180,17 +208,118 @@ impl RenderTree {
         !self.motion.is_running() && self.laid.is_at(drawn.size) && self.list.as_ref() == Some(&drawn.list)
     }
 
+    /// Records a frame that the backend did not take: the program does not hand its nodes over again, so the next frame
+    /// is made from them (`update`).
+    pub(crate) fn not_shown(&mut self, drawn: Drawn) {
+        self.unshown = Some(drawn.node);
+    }
+
     /// Records a frame that was shown, and moves the paths of the pointer to its tree (#125).
     pub(crate) fn show(&mut self, drawn: Drawn) {
         if let Some(last) = &self.root {
             self.pointer = follow(&self.pointer, last, &drawn.node);
         }
         self.root = Some(drawn.node);
+        self.unshown = None;
         self.list = Some(drawn.list);
         if let Some(laid) = drawn.laid {
             self.laid = laid;
         }
         self.pass = drawn.pass;
+    }
+}
+
+/// The old nodes that a frame matches its new nodes against (ADR 0078): the child at the same index of the matched old
+/// parent first, else the old node with the same identity, found in a map of the old tree that is built on the first miss.
+struct Finder<'o> {
+    /// The old tree: the frame that was not shown, else the one drawn last.
+    root: Option<&'o Node>,
+    by_ident: Option<HashMap<Arc<str>, &'o Node>>,
+}
+
+impl<'o> Finder<'o> {
+    /// The new node of `handed`, whose old node is `old` (`None` for a node that is new), with its children.
+    fn build(&mut self, handed: Handed, old: Option<&'o Node>) -> Node {
+        let data = match (handed.data, old) {
+            (Some(data), _) => data,
+            (None, Some(old)) => Arc::clone(&old.data),
+            (None, None) => unreachable!("a node that was not handed over"),
+        };
+        let mut children = Vec::with_capacity(handed.children.len());
+        for (index, child) in handed.children.into_iter().enumerate() {
+            let matched = self.child(old, index, &child.ident);
+            children.push(self.build(child, matched));
+        }
+        Node::new(handed.ident, data, children)
+    }
+
+    /// The old node of the child with the identity `ident` at `index` of the old node `parent`, if there is one.
+    fn child(&mut self, parent: Option<&'o Node>, index: usize, ident: &str) -> Option<&'o Node> {
+        if let Some(child) = parent.and_then(|parent| parent.children.get(index)) {
+            if &*child.ident == ident && !child.exiting {
+                return Some(child);
+            }
+        }
+        let root = self.root?;
+        let by_ident = self.by_ident.get_or_insert_with(|| {
+            let mut map = HashMap::new();
+            index_nodes(root, &mut map);
+            map
+        });
+        by_ident.get(ident).copied()
+    }
+}
+
+/// The nodes of `node` by identity, leaving out a leaving node with what is below it (a ghost is not a node of the program).
+fn index_nodes<'o>(node: &'o Node, out: &mut HashMap<Arc<str>, &'o Node>) {
+    if node.exiting {
+        return;
+    }
+    out.insert(node.ident.clone(), node);
+    for child in &node.children {
+        index_nodes(child, out);
+    }
+}
+
+/// The nodes a frame touched (`touched`), against the old tree `old`: a new node with no old node, a node whose data
+/// differs from its old one, and an old node that the new tree lacks. A popup or a panel below the root and a leaving node
+/// with what is below it are not counted on either side. With no old tree every new node counts.
+fn count_touched(old: Option<&Node>, new: &Node) -> usize {
+    let mut old_nodes = HashMap::new();
+    if let Some(old) = old {
+        collect_counted(old, true, &mut old_nodes);
+    }
+    let mut count = 0;
+    count_new(new, true, &mut old_nodes, &mut count);
+    count + old_nodes.len()
+}
+
+/// The counted nodes of `node` (see `count_touched`), by identity.
+fn collect_counted<'o>(node: &'o Node, root: bool, out: &mut HashMap<Arc<str>, &'o Node>) {
+    if node.exiting || (!root && node.data.kind.is_own_surface()) {
+        return;
+    }
+    out.insert(node.ident.clone(), node);
+    for child in &node.children {
+        collect_counted(child, false, out);
+    }
+}
+
+/// Counts the nodes of `new` that are touched against `old`, and takes the old nodes they match out of `old`.
+fn count_new(new: &Node, root: bool, old: &mut HashMap<Arc<str>, &Node>, count: &mut usize) {
+    if new.exiting || (!root && new.data.kind.is_own_surface()) {
+        return;
+    }
+    match old.remove(&new.ident) {
+        None => *count += 1,
+        Some(prev) => {
+            if !Arc::ptr_eq(&prev.data, &new.data) && *prev.data != *new.data {
+                *count += 1;
+            }
+        }
+    }
+    for child in &new.children {
+        count_new(child, false, old, count);
     }
 }
 
@@ -221,7 +350,7 @@ pub(crate) fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<St
     if node.exiting || is_popup_below_root(node, path) {
         return;
     }
-    if node.handlers.click && contains(node.painted, x, y) {
+    if node.data.handlers.click && contains(node.painted, x, y) {
         *found = Some(path.to_string());
     }
     for (i, child) in node.children.iter().enumerate() {
@@ -236,7 +365,7 @@ pub(crate) fn contains(b: Bounds, x: f32, y: f32) -> bool {
 /// Whether `node` at `path` is a popup or a panel inside its surface (#118, #120). It is out of its parent's flow and
 /// gets no input there; the root of its own surface (path `0`) is an input node of that surface.
 pub(crate) fn is_popup_below_root(node: &Node, path: &str) -> bool {
-    path != "0" && node.kind.is_own_surface()
+    path != "0" && node.data.kind.is_own_surface()
 }
 
 /// The topmost node at (x, y), of any kind, as its index path: the last one in paint order (pre-order), as `hit` walks.
@@ -280,7 +409,7 @@ pub(crate) fn pressed_at(root: &Node, x: f32, y: f32) -> Option<String> {
     topmost(root, "0", x, y, &mut found);
     chain(&found?).into_iter().rev().find(|path| {
         node_at(root, path)
-            .is_some_and(|node| style::node_has_modifier(node, Some(ModifierKind::Pressed)) || node.handlers.click)
+            .is_some_and(|node| style::node_has_modifier(node, Some(ModifierKind::Pressed)) || node.data.handlers.click)
     })
 }
 
@@ -322,7 +451,7 @@ pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer, focus: Option
 /// None (the surface root).
 pub(crate) fn focus_from(root: &Node, path: &str) -> Option<Arc<str>> {
     chain(path).into_iter().rev().find_map(|p| {
-        node_at(root, &p).filter(|node| !node.exiting && node.handlers.key).map(|node| node.ident.clone())
+        node_at(root, &p).filter(|node| !node.exiting && node.data.handlers.key).map(|node| node.ident.clone())
     })
 }
 
@@ -339,7 +468,7 @@ pub(crate) fn focus_at(root: &Node, x: f32, y: f32) -> Option<Arc<str>> {
 pub(crate) fn root_element(root: &Node) -> String {
     let mut path = "0".to_string();
     let mut node = root;
-    while let (Kind::Component { .. }, Some(first)) = (&node.kind, node.children.first()) {
+    while let (Kind::Component { .. }, Some(first)) = (&node.data.kind, node.children.first()) {
         node = first;
         path.push_str("/0");
     }
@@ -366,4 +495,105 @@ pub(crate) fn restyles(node: &Node, path: &str, before: &Pointer, after: &Pointe
         return true;
     }
     node.children.iter().enumerate().any(|(i, child)| restyles(child, &format!("{path}/{i}"), before, after))
+}
+
+#[cfg(test)]
+mod tests {
+    use kachel_render::DrawList;
+
+    use super::*;
+    use crate::look::Look;
+    use crate::{Handlers, NodeData};
+
+    fn data(kind: Kind) -> Arc<NodeData> {
+        Arc::new(NodeData { kind, look: Look::default(), id: None, handlers: Handlers::default() })
+    }
+
+    fn text(label: &str) -> Arc<NodeData> {
+        data(Kind::Text { text: label.to_string() })
+    }
+
+    fn row() -> Arc<NodeData> {
+        data(Kind::Row)
+    }
+
+    fn hand(ident: &str, data: Option<Arc<NodeData>>, children: Vec<Handed>) -> Handed {
+        Handed { ident: Arc::from(ident), data, children }
+    }
+
+    /// The text of a text node.
+    fn label(node: &Node) -> String {
+        match &node.data.kind {
+            Kind::Text { text } => text.clone(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    /// Updates the tree with `handed` and keeps the result as the tree drawn last, as a shown frame does.
+    fn shown(tree: &mut RenderTree, handed: Handed) -> Node {
+        let node = tree.update(handed);
+        tree.root = Some(node.clone());
+        node
+    }
+
+    /// A row `0` with the texts `a` and `b` below it, at `0/0` and `0/1`.
+    fn first_frame() -> Handed {
+        hand("0", Some(row()), vec![hand("0/0", Some(text("a")), vec![]), hand("0/1", Some(text("b")), vec![])])
+    }
+
+    #[test]
+    fn an_update_takes_the_handed_data_and_keeps_the_rest() {
+        let mut tree = RenderTree::new(false);
+        shown(&mut tree, first_frame());
+        assert_eq!(tree.touched(), 3, "the first frame adds the row and its two texts");
+        let node = tree.update(hand("0", None, vec![hand("0/0", None, vec![]), hand("0/1", Some(text("c")), vec![])]));
+        assert_eq!(label(&node.children[0]), "a", "a node without data keeps its data");
+        assert_eq!(label(&node.children[1]), "c", "a node with data takes it");
+        assert_eq!(tree.touched(), 1, "only the text that was handed over changed");
+    }
+
+    #[test]
+    fn a_node_that_moves_keeps_its_data() {
+        let mut tree = RenderTree::new(false);
+        shown(
+            &mut tree,
+            hand(
+                "0",
+                Some(row()),
+                vec![hand("0[a]0", Some(text("a")), vec![]), hand("0[b]0", Some(text("b")), vec![])],
+            ),
+        );
+        let node = tree.update(hand("0", None, vec![hand("0[b]0", None, vec![]), hand("0[a]0", None, vec![])]));
+        assert_eq!(label(&node.children[0]), "b", "the text moved with its identity");
+        assert_eq!(label(&node.children[1]), "a", "the text moved with its identity");
+        assert_eq!(tree.touched(), 0, "a node that only moves is not touched");
+    }
+
+    #[test]
+    fn a_node_that_is_gone_is_touched() {
+        let mut tree = RenderTree::new(false);
+        shown(
+            &mut tree,
+            hand(
+                "0",
+                Some(row()),
+                vec![hand("0[a]0", Some(text("a")), vec![]), hand("0[b]0", Some(text("b")), vec![])],
+            ),
+        );
+        let node = tree.update(hand("0", None, vec![hand("0[a]0", None, vec![])]));
+        assert_eq!(node.children.len(), 1, "the tree has the nodes that were handed over");
+        assert_eq!(tree.touched(), 1, "the text that is gone is touched");
+    }
+
+    #[test]
+    fn a_frame_that_was_not_shown_keeps_its_data() {
+        let mut tree = RenderTree::new(false);
+        shown(&mut tree, first_frame());
+        let node = tree.update(hand("0", None, vec![hand("0/0", None, vec![]), hand("0/1", Some(text("c")), vec![])]));
+        assert_eq!(label(&node.children[1]), "c");
+        let list = DrawList { width: 0, height: 0, scale: 1.0, background: [0; 4], commands: Vec::new() };
+        tree.not_shown(Drawn { node, list, laid: None, pass: LayoutPass::Full, size: (1.0, 1.0, 1.0) });
+        let node = tree.update(hand("0", None, vec![hand("0/0", None, vec![]), hand("0/1", None, vec![])]));
+        assert_eq!(label(&node.children[1]), "c", "the frame that was not shown keeps its data");
+    }
 }

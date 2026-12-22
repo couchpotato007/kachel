@@ -144,7 +144,7 @@ enum LaidKind {
 impl LaidKind {
     /// The layout kind of `node`.
     fn of(node: &Node) -> LaidKind {
-        match &node.kind {
+        match &node.data.kind {
             Kind::Text { text } => LaidKind::Text(text.clone()),
             Kind::Row => LaidKind::Row,
             Kind::Column => LaidKind::Column,
@@ -158,7 +158,7 @@ impl LaidKind {
 
     /// Whether this is the layout kind of `node`, compared without a copy of its text.
     fn is_of(&self, node: &Node) -> bool {
-        match (self, &node.kind) {
+        match (self, &node.data.kind) {
             (LaidKind::Text(old), Kind::Text { text }) => old == text,
             (LaidKind::Error { component: old, code: old_code }, Kind::Error { component, code, .. }) => {
                 old == component && old_code == code
@@ -262,7 +262,7 @@ pub(crate) fn computed(node: &Node) -> Computed {
 /// Folds the style of every node top-down (ADR 0033, point 8): a built-in element takes the values its parent passes on,
 /// and a component passes the values of its parent on to its element.
 pub(crate) fn resolve(node: &mut Node, parent: style::Inherit) {
-    if matches!(node.kind, Kind::Component { .. } | Kind::Error { .. }) {
+    if matches!(node.data.kind, Kind::Component { .. } | Kind::Error { .. }) {
         node.folded = None;
         for child in &mut node.children {
             resolve(child, parent);
@@ -348,7 +348,7 @@ fn add(
     surface: (f32, f32),
     root: bool,
 ) -> NodeId {
-    match &node.kind {
+    match &node.data.kind {
         Kind::Component { .. } => add(&node.children[0], tree, fs, measure, surface, root),
         Kind::Text { text, .. } => {
             let c = computed(node);
@@ -377,7 +377,7 @@ fn add(
             let children: Vec<NodeId> =
                 node.children.iter().map(|c| add(c, tree, fs, measure, surface, false)).collect();
             // A placed child of a box is out of the flow (M6-02): taffy takes it out, and `place` sets its bounds.
-            if matches!(node.kind, Kind::Box) {
+            if matches!(node.data.kind, Kind::Box) {
                 for (child, &id) in node.children.iter().zip(&children) {
                     if placement(child).is_some() {
                         let mut child_style = tree.style(id).expect("taffy style").clone();
@@ -394,7 +394,7 @@ fn add(
 /// The place and the offset of a child of a `Box`, when it is placed out of the flow (M6-02). A component is placed by its
 /// element.
 fn placement(node: &Node) -> Option<(Place, [f32; 2])> {
-    match node.kind {
+    match node.data.kind {
         Kind::Component { .. } => placement(&node.children[0]),
         _ => {
             let c = computed(node);
@@ -423,7 +423,7 @@ fn placed_origin(place: Place, content: Bounds, size: (f32, f32), offset: [f32; 
 /// Whether a popup or a panel has the size it had when `old` was laid out (#126): the same layout values and content, and the
 /// same explicit size, so `popup_size` would give the same answer.
 pub(crate) fn same_popup_size(node: &Node, old: &Node, laid: &Laid) -> bool {
-    let explicit = |node: &Node| (node.look.length("width"), node.look.length("height"));
+    let explicit = |node: &Node| (node.data.look.length("width"), node.data.look.length("height"));
     explicit(node) == explicit(old) && laid.matches(node)
 }
 
@@ -438,8 +438,8 @@ pub(crate) fn popup_size(node: &Node, fs: &mut FontSystem, measure: &mut Measure
     tree.compute_layout(top, Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent })
         .expect("taffy layout");
     let size = tree.layout(top).expect("taffy layout").size;
-    let width = node.look.length("width").unwrap_or(size.width);
-    let height = node.look.length("height").unwrap_or(size.height);
+    let width = node.data.look.length("width").unwrap_or(size.width);
+    let height = node.data.look.length("height").unwrap_or(size.height);
     (width.ceil(), height.ceil())
 }
 
@@ -518,7 +518,7 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32), 
     let layout = tree.layout(id).expect("taffy layout of a node");
     let x = parent.0 + layout.location.x;
     let y = parent.1 + layout.location.y;
-    match node.kind {
+    match node.data.kind {
         Kind::Component { .. } => {
             place(&mut node.children[0], tree, id, parent, top);
             node.bounds = node.children[0].bounds;
@@ -534,7 +534,7 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32), 
                 w: layout.size.width - c.padding[1] - c.padding[3],
                 h: layout.size.height - c.padding[0] - c.padding[2],
             };
-            let is_box = matches!(node.kind, Kind::Box);
+            let is_box = matches!(node.data.kind, Kind::Box);
             let child_ids = tree.children(id).expect("taffy children");
             for (child, child_id) in node.children.iter_mut().zip(child_ids) {
                 match placement(child) {
@@ -559,25 +559,11 @@ mod tests {
     /// A box with the layout bounds `b` and the computed values `c`, and no children.
     fn boxed(b: Bounds, c: Computed) -> Node {
         let folded = style::Folded { computed: c, inherited: Vec::new(), inherit: style::Inherit::default() };
-        Node {
-            kind: Kind::Box,
-            children: Vec::new(),
-            bounds: b,
-            painted: Bounds::default(),
-            paint_scale: 1.0,
-            hovered: false,
-            pressed: false,
-            focused: false,
-            look: Look::default(),
-            folded: Some(folded),
-            animations: Vec::new(),
-            ident: Arc::from("0"),
-            id: None,
-            handlers: Handlers::default(),
-            exiting: false,
-            paint_shown: None,
-            paint_run: None,
-        }
+        let data = crate::NodeData { kind: Kind::Box, look: Look::default(), id: None, handlers: Handlers::default() };
+        let mut node = Node::new(Arc::from("0"), Arc::new(data), Vec::new());
+        node.bounds = b;
+        node.folded = Some(folded);
+        node
     }
 
     /// A node scales about the centre of its layout box, then translates; its children paint under its transform (#111).
@@ -588,18 +574,19 @@ mod tests {
     fn a_popup_takes_no_room_in_its_parent() {
         fn text(label: &str) -> Node {
             let mut node = boxed(Bounds::default(), style::NONE);
-            node.kind = Kind::Text { text: label.to_string() };
+            Arc::make_mut(&mut node.data).kind = Kind::Text { text: label.to_string() };
             node
         }
         fn laid_out(children: Vec<Node>) -> Node {
             let mut row = boxed(Bounds::default(), style::NONE);
-            row.kind = Kind::Row;
+            Arc::make_mut(&mut row.data).kind = Kind::Row;
             row.children = children;
             layout(&mut row, (200.0, 100.0, 1.0), &mut font_system(), &mut Measure::default(), &Laid::default(), None);
             row
         }
         let mut popup = boxed(Bounds::default(), style::NONE);
-        popup.kind = Kind::Popup { placement: Placement::Below, align: Align::Center, offset: 0.0 };
+        Arc::make_mut(&mut popup.data).kind =
+            Kind::Popup { placement: Placement::Below, align: Align::Center, offset: 0.0 };
         popup.children.push(text("menu"));
         let without = laid_out(vec![text("label")]);
         let with = laid_out(vec![text("label"), popup]);
@@ -660,12 +647,12 @@ mod tests {
             c.padding = [padding; 4];
             c.color = color;
             let mut node = boxed(Bounds::default(), c);
-            node.kind = Kind::Text { text: label.to_string() };
+            Arc::make_mut(&mut node.data).kind = Kind::Text { text: label.to_string() };
             node
         }
         fn row(children: Vec<Node>) -> Node {
             let mut row = boxed(Bounds::default(), style::NONE);
-            row.kind = Kind::Row;
+            Arc::make_mut(&mut row.data).kind = Kind::Row;
             row.children = children;
             row
         }

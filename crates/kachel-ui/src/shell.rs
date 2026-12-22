@@ -945,10 +945,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 same_popup_size(&request.node, last, open.view.laid()).then_some((open.desc.width, open.desc.height))
             });
             let (width, height) = kept.unwrap_or_else(|| popup_size(&request.node, &mut self.fonts, &mut self.measure));
-            let (position, shown) = match request.node.kind {
+            let (position, shown) = match request.node.data.kind {
                 Kind::Popup { placement, align, offset } => {
                     let at = positioner::place(request.anchor, (width, height), placement, align, offset, popup_area);
-                    let grab = request.node.handlers.dismiss;
+                    let grab = request.node.data.handlers.dismiss;
                     let shown = Shown::Popup { grab, anchor: request.anchor, placement, align, offset };
                     (at, shown)
                 }
@@ -959,8 +959,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                         margin,
                         keyboard,
                         exclusive_zone,
-                        width: request.node.look.length("width"),
-                        height: request.node.look.length("height"),
+                        width: request.node.data.look.length("width"),
+                        height: request.node.data.look.length("height"),
                     };
                     (at, Shown::Panel(panel))
                 }
@@ -1184,9 +1184,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let open = &self.open[index];
         let pass = drawn.pass;
         let unchanged = !open.must_present && open.view.unchanged(drawn);
+        let touched = open.view.touched();
         if unchanged {
             if let Some(log) = self.frame_log.as_mut() {
-                log.drawn(&open.name, pass, false);
+                log.drawn(&open.name, pass, false, touched);
             }
             return Some(false);
         }
@@ -1199,7 +1200,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 open.frame = None;
                 open.must_present = false;
                 if let Some(log) = self.frame_log.as_mut() {
-                    log.drawn(&open.name, pass, true);
+                    log.drawn(&open.name, pass, true, touched);
                 }
                 Some(true)
             }
@@ -1304,9 +1305,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.desc.height = height;
             let scale = open.desc.scale;
             // The last layout is reused only at the same size and scale (ADR 0064); a hot reload has no last layout.
-            let (node, snapshot_facts) = self.tree.surface_snapshot(scope);
+            let (handed, snapshot_facts) = self.tree.surface_changes(scope);
             let Some(drawn) =
-                open.view.frame(node, (width, height, scale), now, &mut self.fonts, &mut self.measure, BACKGROUND)
+                open.view.frame(handed, (width, height, scale), now, &mut self.fonts, &mut self.measure, BACKGROUND)
             else {
                 // The surface is empty after scaling: the GPU cannot draw it (E0029), and the run ends (ADR 0063).
                 let (width, height) = (width as u32, height as u32);
@@ -1314,6 +1315,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 continue;
             };
             if self.present_drawn(at, &drawn).is_none() {
+                // The backend did not take the frame: its nodes are kept, since the program does not hand them over again.
+                self.open[at].view.not_shown(drawn);
                 continue;
             }
             self.facts.entry(scope).or_default().merge(snapshot_facts);
@@ -1351,7 +1354,7 @@ fn popup_key(popup: &PopupDesc) -> (SurfaceId, f32, f32, bool, Placement, Align,
 
 /// The `on_dismiss` handler of a popup node (#118), if it has one: a popup with one grabs (see `PopupDesc::grab`).
 pub(crate) fn dismiss_handler(node: &Node, facts: &Facts) -> Option<Owned> {
-    if !node.handlers.dismiss {
+    if !node.data.handlers.dismiss {
         return None;
     }
     facts.handler(&node.ident, "on_dismiss")
@@ -1377,13 +1380,13 @@ fn popups_in(
     out: &mut Vec<PopupRequest>,
 ) {
     let exiting = exiting || node.exiting;
-    if node.kind.is_own_surface() && !root {
+    if node.data.kind.is_own_surface() && !root {
         let mut child = node.clone();
         child.exiting = exiting;
         out.push(PopupRequest { ident: node.ident.clone(), anchor: anchor.unwrap_or(surface), node: child });
         return;
     }
-    let below = match node.kind {
+    let below = match node.data.kind {
         Kind::Component { .. } => anchor,
         _ => Some(node.painted),
     };
@@ -1692,7 +1695,7 @@ end
 
     /// The `if` item of REDUCED_PROGRAM in the tree of the bar: its only box.
     fn toggled_item(node: &Node) -> Option<&Node> {
-        if matches!(node.kind, Kind::Box) {
+        if matches!(node.data.kind, Kind::Box) {
             return Some(node);
         }
         node.children.iter().find_map(toggled_item)
@@ -2488,7 +2491,7 @@ end
 
     fn texts(node: &Node) -> Vec<String> {
         let mut out = Vec::new();
-        if let Kind::Text { text } = &node.kind {
+        if let Kind::Text { text } = &node.data.kind {
             out.push(text.clone());
         }
         for child in &node.children {
@@ -2499,8 +2502,8 @@ end
 
     /// Whether `node` is a button of the test programs: an element with a click handler or a `hover` block.
     fn is_button(node: &Node) -> bool {
-        node.handlers.click
-            || node.look.blocks.iter().any(|(kind, _)| matches!(kind, crate::style::ModifierKind::Hover))
+        node.data.handlers.click
+            || node.data.look.blocks.iter().any(|(kind, _)| matches!(kind, crate::style::ModifierKind::Hover))
     }
 
     /// The bounds of the buttons of `node`, in tree order (#128).

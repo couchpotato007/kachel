@@ -530,7 +530,7 @@ fn snapshot_text(tree: &Tree<'_, '_>, out: &mut String) {
 /// props, the bindings and the scope of a node are its facts.
 fn node_text(node: &Node, facts: &Facts, depth: usize, out: &mut String) {
     let fact = facts.get(&node.ident).expect("a node has its facts");
-    let kind = match (&node.kind, &fact.scope) {
+    let kind = match (&node.data.kind, &fact.scope) {
         (Kind::Component { .. }, Some(scope)) => format!(
             "Component {} at {} state[{}] derived[{}]",
             scope.component,

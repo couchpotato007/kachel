@@ -292,7 +292,7 @@ fn own_text(props: &[(&'static str, Plain)]) -> OwnText {
 /// Whether the node has a modifier block of `kind` (any kind for `None`): a node that has one can change its look when
 /// its state changes (ADR 0033, point 5). A `hover`, `pressed`, `starting` or `exiting` block (M6, ADR 0076) is one.
 pub fn node_has_modifier(node: &Node, kind: Option<ModifierKind>) -> bool {
-    node.look.blocks.iter().any(|(block_kind, _)| kind.is_none_or(|k| k == *block_kind))
+    node.data.look.blocks.iter().any(|(block_kind, _)| kind.is_none_or(|k| k == *block_kind))
 }
 
 /// The look properties of a node in `state` (M6, ADR 0076): its own with the properties of its `hover` block laid over them while
@@ -482,8 +482,8 @@ pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
 /// The folded style of a built-in element under `parent` in `state` (#112): `of` with a state that is not the node's own,
 /// as the motion folds the values a node glides from and to.
 pub fn of_state(node: &Node, parent: Inherit, state: State) -> Option<Folded> {
-    let props = effective_props(&node.look, state);
-    let start = start(&node.kind, &props)?;
+    let props = effective_props(&node.data.look, state);
+    let start = start(&node.data.kind, &props)?;
     Some(fold(start, parent, own_text(&props)))
 }
 

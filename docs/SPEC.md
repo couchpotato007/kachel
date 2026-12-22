@@ -562,7 +562,7 @@ and a golden test.
   of the benchmarks, compiled with `-O2` in the devshell, for the 2× comparison. `--compile-only` measures `compile_ms` alone
   (`runs: 0`, `run_ms: null`), also for a program with a shell. A PATH without a benchmark program is E0021 (ADR 0056).
 - `KACHEL_PERF_MAP=1` (ADR 0057, 83-A): the JIT appends a perf JIT map of the compiled functions to `/tmp/perf-<pid>.map`, for profiling a `kachel bench` or `kachel run --backend=jit` with `perf record`. Diagnostic only; it changes no output.
-- `KACHEL_FRAME_LOG=FILE` (#126): `kachel run` appends one JSON line per frame that draws a surface (time, wall and CPU time, the presents' share, and the surfaces with their layout and whether they were presented); see `docs/guides/tools.md`. Diagnostic only; it changes no output.
+- `KACHEL_FRAME_LOG=FILE` (#126): `kachel run` appends one JSON line per frame that draws a surface (time, wall and CPU time, the presents' share, and the surfaces with their layout, whether they were presented and the number of nodes the program changed in them); see `docs/guides/tools.md`. Diagnostic only; it changes no output.
 
 ### 11.4 M4 (provisional until the M4 spec is done)
 - Inspector `pointer {surface, x, y | node, action}` with `action` one of `move`, `down`, `up`, `leave`: sets the

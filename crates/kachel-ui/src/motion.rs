@@ -691,7 +691,7 @@ fn node_stack(
     match prev {
         None if block_has_paint(node, ModifierKind::Starting) => {
             let starting = block_paint(
-                &node.look,
+                &node.data.look,
                 State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false },
             );
             let from = StackProp { target: starting, run: None, lifecycle: false, exit: false };
@@ -704,7 +704,11 @@ fn node_stack(
 
 /// Whether the block `kind` (`starting` or `exiting`) of a node has a `paint` entry (M6-08).
 fn block_has_paint(node: &Node, kind: ModifierKind) -> bool {
-    node.look.blocks.iter().any(|(block_kind, props)| *block_kind == kind && props.iter().any(|(l, _)| *l == "paint"))
+    node.data
+        .look
+        .blocks
+        .iter()
+        .any(|(block_kind, props)| *block_kind == kind && props.iter().any(|(l, _)| *l == "paint"))
 }
 
 /// The paint stack of the look `look` in `state` (M6-08): `effective_props` with the blocks that the state holds.
@@ -715,7 +719,8 @@ fn block_paint(look: &Look, state: State) -> Vec<PaintItem> {
 /// The driver of the paint stack of a lifecycle block `kind` (M6-08, ADR 0077): the block's own `paint` motion, else the
 /// node's `paint` driver, else `LIFECYCLE_DEFAULT`.
 fn lifecycle_paint_driver(node: &Node, kind: ModifierKind) -> Driver {
-    node.look
+    node.data
+        .look
         .motions
         .iter()
         .find_map(|(site, driver)| match site {
@@ -813,7 +818,7 @@ fn start_stack(
 /// The driver of the paint stack of a node (M6-07): the `paint` motion, overridden by the `paint` motion of a `hover` or
 /// `pressed` block that holds (as `field_drivers` does for the fields).
 fn paint_driver(node: &Node) -> Option<Driver> {
-    let all = &node.look.motions;
+    let all = &node.data.look.motions;
     let mut driver = all.iter().find_map(|(site, d)| match site {
         Site::Named(name) if *name == "paint" => Some(*d),
         _ => None,
@@ -842,7 +847,7 @@ fn paint_arg_drivers(node: &Node) -> Vec<ArgDriver> {
             None => out.push((layer, arg, driver)),
         }
     }
-    let all = &node.look.motions;
+    let all = &node.data.look.motions;
     let mut out: Vec<ArgDriver> = Vec::new();
     for (site, driver) in all {
         if let Site::PaintArg { layer, arg, modifier: None } = site {
@@ -1143,7 +1148,8 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool, last_stack: Option<&StackPr
     // driver. Computed before the node is moved.
     let stack = block_has_paint(element_root(&last.node), ModifierKind::Exiting).then(|| {
         let root = element_root(&last.node);
-        let target = block_paint(&root.look, State { hovered: false, pressed: false, starting: false, exiting: true });
+        let target =
+            block_paint(&root.data.look, State { hovered: false, pressed: false, starting: false, exiting: true });
         let from = last_stack.cloned().unwrap_or_else(|| StackProp {
             target: crate::paint_of(root).into_owned(),
             run: None,
@@ -1208,7 +1214,7 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool, last_stack: Option<&StackPr
 
 /// The element a node paints as: the node itself, or for a component (which has no style) the element its body builds.
 fn element_root(node: &Node) -> &Node {
-    match (&node.kind, node.children.first()) {
+    match (&node.data.kind, node.children.first()) {
         (Kind::Component { .. }, Some(child)) => element_root(child),
         _ => node,
     }
@@ -1216,7 +1222,7 @@ fn element_root(node: &Node) -> &Node {
 
 /// `element_root`, mutable.
 fn element_root_mut(node: &mut Node) -> &mut Node {
-    if matches!(node.kind, Kind::Component { .. }) && !node.children.is_empty() {
+    if matches!(node.data.kind, Kind::Component { .. }) && !node.children.is_empty() {
         return element_root_mut(&mut node.children[0]);
     }
     node
@@ -1292,7 +1298,7 @@ fn find_mut<'n>(node: &'n mut Node, ident: &str) -> Option<&'n mut Node> {
 /// the node is hovered, the `hover` drivers replace the base ones of their fields, and while it is pressed the `pressed`
 /// ones replace those in turn. So entering runs the block's motion and leaving runs the base motion.
 fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
-    let all = &node.look.motions;
+    let all = &node.data.look.motions;
     let mut out: Vec<(Field, Driver)> = Vec::new();
     for (site, driver) in all {
         let fields: Vec<Field> = match site {
@@ -1357,7 +1363,7 @@ fn visit(
     let previous: &[(Field, Prop)] = prev.get(&*ident).map_or(&[], Vec::as_slice);
     let drives = field_drivers(node);
     // The content of a popup or a panel that is not the root is drawn by its own surface (#128).
-    let own_surface = node.kind.is_own_surface() && !is_root;
+    let own_surface = node.data.kind.is_own_surface() && !is_root;
     // The values a node glides in from (#112): its style folded in the `starting` state, on its first frame only.
     let from_values: Option<Computed> = if first_sight && node_has_modifier(node, Some(ModifierKind::Starting)) {
         let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
@@ -1380,7 +1386,7 @@ fn visit(
     node.paint_run = None;
     // A lifecycle block (M6-08): its `starting` drivers of every field, which its entering and returning runs use.
     let blocks =
-        node.look.blocks.iter().any(|(kind, _)| matches!(kind, ModifierKind::Starting | ModifierKind::Exiting));
+        node.data.look.blocks.iter().any(|(kind, _)| matches!(kind, ModifierKind::Starting | ModifierKind::Exiting));
     let starting_drives: Vec<(Field, Driver)> = if blocks {
         Field::ALL.iter().map(|&f| (f, lifecycle_driver(node, ModifierKind::Starting, f, &drives))).collect()
     } else {
@@ -1497,7 +1503,7 @@ fn show_run(node: &mut Node, run: &StackRun, now: i64) {
 /// Clears the children of the popups and panels in `node`, `node` itself included (#128). Their content is the last frame of
 /// their own surface, which a leaving one shows (`animate_child`): the copy of a leaving node does not need it.
 fn clear_surface_content(node: &mut Node) {
-    if node.kind.is_own_surface() {
+    if node.data.kind.is_own_surface() {
         node.children.clear();
         return;
     }
@@ -1525,7 +1531,8 @@ pub const LIFECYCLE_DEFAULT: Driver = Driver::Tween { duration_ms: 150, easing: 
 /// The driver of a field in a lifecycle run (M6-08, ADR 0077): the first `~` of the block `kind` (`starting` or `exiting`)
 /// for the field, else the node's own driver of it (`base`), else `LIFECYCLE_DEFAULT`.
 fn lifecycle_driver(node: &Node, kind: ModifierKind, field: Field, base: &[(Field, Driver)]) -> Driver {
-    node.look
+    node.data
+        .look
         .motions
         .iter()
         .find_map(|(site, driver)| match site {
@@ -1760,7 +1767,7 @@ mod tests {
     use super::test_values::{curve, delay, label};
     use super::*;
     use crate::style;
-    use crate::{Bounds, Kind};
+    use crate::Kind;
     use kachel_ir::Owned;
     use std::rc::Rc;
 
@@ -1773,25 +1780,10 @@ mod tests {
         let look = Look::of(&props);
         let computed = Computed { color, ..style::NONE };
         let folded = style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() };
-        Node {
-            kind: Kind::Box,
-            look,
-            children: Vec::new(),
-            bounds: Bounds::default(),
-            painted: Bounds::default(),
-            paint_scale: 1.0,
-            hovered: false,
-            pressed: false,
-            focused: false,
-            folded: Some(folded),
-            animations: Vec::new(),
-            ident: Arc::from("0"),
-            id: None,
-            handlers: crate::Handlers::default(),
-            exiting: false,
-            paint_shown: None,
-            paint_run: None,
-        }
+        let data = crate::NodeData { kind: Kind::Box, look, id: None, handlers: crate::Handlers::default() };
+        let mut node = Node::new(Arc::from("0"), Arc::new(data), Vec::new());
+        node.folded = Some(folded);
+        node
     }
 
     /// A box whose colour glides with `Linear(200ms)`.
@@ -2073,25 +2065,11 @@ mod driver_tests {
     /// A box with the props `props`, hovered and pressed as given. It has no style and no children.
     fn boxed(props: Vec<(Rc<str>, Owned)>, hovered: bool, pressed: bool) -> Node {
         let look = Look::of(&props);
-        Node {
-            kind: crate::Kind::Box,
-            look,
-            children: Vec::new(),
-            bounds: crate::Bounds::default(),
-            painted: crate::Bounds::default(),
-            paint_scale: 1.0,
-            hovered,
-            pressed,
-            focused: false,
-            folded: None,
-            animations: Vec::new(),
-            ident: Arc::from("0"),
-            id: None,
-            handlers: crate::Handlers::default(),
-            exiting: false,
-            paint_shown: None,
-            paint_run: None,
-        }
+        let data = crate::NodeData { kind: crate::Kind::Box, look, id: None, handlers: crate::Handlers::default() };
+        let mut node = Node::new(Arc::from("0"), Arc::new(data), Vec::new());
+        node.hovered = hovered;
+        node.pressed = pressed;
+        node
     }
 
     #[test]
