@@ -2,7 +2,7 @@
 //! motion and the pointer state of the surface, and the walks that answer a pointer or a key with node paths. A node path
 //! is the index path from the surface root (`0/2/1`). It holds no program value: the shell takes a handler from the facts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
@@ -23,6 +23,8 @@ pub(crate) struct RenderTree {
     root: Option<Node>,
     /// The nodes of a frame that the backend did not take: the program does not hand them over again.
     unshown: Option<Node>,
+    /// The nodes as the program committed them last, bare, until a frame is made of them (`receive`).
+    received: Option<Node>,
     /// The nodes that the last frame touched (`touched`).
     touched: usize,
     /// The draw list of the last frame.
@@ -82,6 +84,7 @@ impl RenderTree {
         RenderTree {
             root: None,
             unshown: None,
+            received: None,
             touched: 0,
             list: None,
             motion: Motion::new(reduced),
@@ -175,7 +178,14 @@ impl RenderTree {
 
     /// Whether the surface has nodes to draw from: the nodes drawn last, or a frame that was not shown.
     pub(crate) fn has_nodes(&self) -> bool {
-        self.root.is_some() || self.unshown.is_some()
+        self.root.is_some() || self.unshown.is_some() || self.received.is_some()
+    }
+
+    /// Adds the identities of all nodes the surface holds to `out`: those shown, and those that wait for a frame.
+    pub(crate) fn identities(&self, out: &mut HashSet<Arc<str>>) {
+        for node in [&self.root, &self.unshown, &self.received].into_iter().flatten() {
+            crate::identities(node, out);
+        }
     }
 
     /// Marks the pointer and the focus on a snapshot `node`, the paths of the pointer being those of the tree drawn
@@ -188,33 +198,44 @@ impl RenderTree {
         mark(node, "0", &pointer, self.focus.as_deref());
     }
 
-    /// The new tree of a frame: the shape of `handed`, with the data it hands over and the data of the old node of each
-    /// other node. The old tree is the frame that was not shown, else the one drawn last. Sets `touched`.
-    fn update(&mut self, handed: Handed) -> Node {
-        let old = self.unshown.as_ref().or(self.root.as_ref());
+    /// Takes a tree the program committed: the shape of `handed`, with the data it hands over and the data of the old node
+    /// of each other node. The old tree is the one committed before, if no frame was made of it yet, else the frame that was
+    /// not shown, else the one drawn last. The next `frame` shows it.
+    pub(crate) fn receive(&mut self, handed: Handed) {
+        let waiting = self.received.take();
+        let old = waiting.as_ref().or(self.unshown.as_ref()).or(self.root.as_ref());
         let mut finder = Finder { root: old, by_ident: None };
         let matched = old.filter(|old| *old.ident == *handed.ident);
-        let node = finder.build(handed, matched);
-        self.touched = count_touched(old, &node);
+        self.received = Some(finder.build(handed, matched));
+    }
+
+    /// `receive`, and the tree that the next `frame` would show, with `touched` set.
+    #[cfg(test)]
+    fn update(&mut self, handed: Handed) -> Node {
+        self.receive(handed);
+        let node = self.received.take().expect("a tree was received");
+        self.touched = count_touched(self.unshown.as_ref().or(self.root.as_ref()), &node);
         node
     }
 
-    /// Marks, folds, steps the motion of, lays out and paints the new tree of `handed` for a bar at `size` (width, height,
-    /// scale) logical pixels, at the time `now`. None when the backend's surface is empty after scaling (E0029). The
-    /// frame is not shown until `show` is called with it, after the backend took it.
+    /// Marks, folds, steps the motion of, lays out and paints the tree the program committed (`receive`), or the nodes the
+    /// surface has when nothing was committed since, for a bar at `size` (width, height, scale) logical pixels, at the time
+    /// `now`. Sets `touched`. None when the surface has no nodes (`has_nodes`) or is empty after scaling (E0029). The frame
+    /// is not shown until `show` is called with it, after the backend took it.
     pub(crate) fn frame(
         &mut self,
-        handed: Handed,
         size: (f32, f32, f32),
         now: i64,
         fonts: &mut FontSystem,
         measure: &mut Measure,
         background: [u8; 4],
     ) -> Option<Drawn> {
-        let mut node = self.update(handed);
-        self.mark_snapshot(&mut node);
+        let received = self.received.take();
         // The motion steps from the frame it saw last: the one not shown, else the one drawn last.
         let last = self.unshown.as_ref().or(self.root.as_ref());
+        let mut node = received.or_else(|| last.map(bare))?;
+        self.touched = count_touched(last, &node);
+        self.mark_snapshot(&mut node);
         resolve(&mut node, style::Inherit::default());
         self.motion.step(&mut node, last, now);
         self.unshown = None;

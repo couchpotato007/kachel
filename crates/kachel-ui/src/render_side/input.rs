@@ -1,0 +1,331 @@
+//! Pointer, press, focus and keys on the open surfaces (SPEC 11.4, ADR 0033, ADR 0071), and what a press outside, an `Escape`
+//! or a lost focus dismisses (ADR 0072, ADR 0073). The display and the inspector use the same functions. All of it is decided
+//! from the trees that are shown; a node that has a handler for what happened is named to the program in an `Event`.
+
+use std::sync::Arc;
+
+use super::{Open, RenderSide, SurfaceKind};
+use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
+use crate::message::{Action, BarId, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
+use crate::render_tree::{
+    chain, contains, focus_at, focus_from, has, hit, node_at, path_of_ident, pointed_at, pressed_at, restyles,
+    root_element, Pointer,
+};
+use crate::Node;
+
+const NO_FRAME: &str = "the surface has no frame yet";
+
+impl Open {
+    /// Whether the surface is a popup that grabs (#118): it has an `on_dismiss`, so an outside press or `Escape` dismisses it.
+    pub(super) fn grabs(&self) -> bool {
+        self.kind.grabs(&self.desc)
+    }
+
+    /// The root of the surface, if a press outside, `Escape` or a lost focus can dismiss it (#125, ADR 0073): a grabbing
+    /// popup, or a panel with an `on_dismiss`. A surface whose root is leaving is never dismissed, and neither is one whose
+    /// dismissal is on its way to the program.
+    fn dismissable(&self) -> Option<&Node> {
+        let root = self.view.root().filter(|root| !root.exiting && root.data.handlers.dismiss)?;
+        let shown = match self.kind {
+            SurfaceKind::Popup { .. } => self.grabs(),
+            SurfaceKind::Panel { .. } => true,
+            SurfaceKind::Bar => false,
+        };
+        (shown && self.dismissing.is_none()).then_some(root)
+    }
+}
+
+/// The node of an event.
+fn named(node: &Node, path: &str) -> NodeRef {
+    NodeRef { ident: Arc::clone(&node.ident), path: path.to_string() }
+}
+
+/// The hovers that a change of the hovered paths from `before` to `after` causes (#117): the nodes the pointer left, deepest
+/// first, then the nodes it entered, from the root down. A node without an `on_hover`, a path that is not in `root` and a
+/// leaving node are skipped.
+fn hovers(root: &Node, before: &[String], after: &[String]) -> Vec<Action> {
+    let left = before.iter().rev().filter(|path| !has(after, path)).map(|path| (path, false));
+    let entered = after.iter().filter(|path| !has(before, path)).map(|path| (path, true));
+    left.chain(entered)
+        .filter_map(|(path, entered)| {
+            let node = node_at(root, path).filter(|node| !node.exiting && node.data.handlers.hover)?;
+            Some(Action::Hover { node: named(node, path), entered })
+        })
+        .collect()
+}
+
+impl<B: SurfaceBackend> RenderSide<B> {
+    /// Sends an event of `bar` to the program. Returns its number.
+    fn send(&mut self, bar: BarId, action: Action) -> u64 {
+        self.events += 1;
+        self.out.push(ToProgram::Event(Event { number: self.events, bar, action }));
+        self.events
+    }
+
+    /// A pointer event of the backend on the open surface `id` (ADR 0032, SPEC 11.4): the same as a `pointer` request at that
+    /// point. A surface that has no frame yet, or is not open, does nothing.
+    pub(super) fn pointer_event(&mut self, id: SurfaceId, action: PointerAction, x: f32, y: f32) {
+        if let Some(index) = self.open.iter().position(|open| open.id == id) {
+            let _ = self.pointer(index, action, (action != PointerAction::Leave).then_some((x, y)));
+        }
+    }
+
+    /// A key press of the keyboard focus of the backend on the open surface `id` (#116, ADR 0071): the same as a `key`
+    /// request. A surface that is not open does nothing.
+    pub(super) fn key_event(&mut self, id: SurfaceId, press: KeyPress) {
+        if let Some(index) = self.open.iter().position(|open| open.id == id) {
+            let _ = self.key(index, press);
+        }
+    }
+
+    /// The input of the inspector on the surface named `surface`, with the events it caused.
+    pub(super) fn input(&mut self, surface: &str, input: Input) -> Result<InputDone, String> {
+        let index = self.open_index(surface)?;
+        let sent = self.out.len();
+        let done = match input {
+            Input::Click(point) => self.click(index, point),
+            Input::Pointer(action, point) => {
+                let at = match point {
+                    Point::At(x, y) => Some((x, y)),
+                    Point::Last => None,
+                    Point::Node(path) => {
+                        let b = path_in(self.open[index].view.root().ok_or(NO_FRAME)?, &path)?.painted;
+                        Some((b.x + b.w / 2.0, b.y + b.h / 2.0))
+                    }
+                };
+                self.pointer(index, action, at)
+            }
+            Input::Key(press) => self.key(index, press),
+        };
+        let mut done = done?;
+        for message in self.out.split_off(sent) {
+            match message {
+                ToProgram::Event(event) => done.events.push(event),
+                other => self.out.push(other),
+            }
+        }
+        Ok(done)
+    }
+
+    /// Feeds one pointer action into the open surface at `index` (SPEC 11.4, ADR 0033 point 5): the hover and the pressed
+    /// node follow it. `at` is the point in logical pixels, or None to keep the last one. `up` over the pressed node clicks
+    /// it, so a click is a `down` and an `up`.
+    fn pointer(&mut self, index: usize, action: PointerAction, at: Option<(f32, f32)>) -> Result<InputDone, String> {
+        if self.open[index].view.root().is_none() {
+            return Err(NO_FRAME.into());
+        }
+        let before = self.open[index].view.pointer().clone();
+        if action == PointerAction::Down {
+            // A press outside a grabbing popup dismisses it and is consumed, as a Wayland grab does (#118).
+            let dismissed = self.dismiss_outside(index);
+            if !dismissed.is_empty() {
+                let Pointer { hovered, pressed, .. } = before;
+                return Ok(InputDone { hovered, pressed, dismissed, ..InputDone::default() });
+            }
+        }
+        let open = &self.open[index];
+        let root = open.view.root().ok_or(NO_FRAME)?;
+        let mut pointer = before.clone();
+        let mut clicked = None;
+        let mut focus = None;
+        if action == PointerAction::Leave {
+            pointer = Pointer::default();
+        } else if let Some((x, y)) = at {
+            pointer.at = Some((x, y));
+            pointer.hovered = pointed_at(root, x, y);
+        }
+        match (action, pointer.at) {
+            (PointerAction::Down, at) => pointer.pressed = at.and_then(|(x, y)| pressed_at(root, x, y)),
+            (PointerAction::Up, at) => {
+                let pressed = pointer.pressed.take();
+                let node = pressed.as_deref().and_then(|path| node_at(root, path));
+                if let (Some(path), Some(node), Some((x, y))) = (pressed, node, at) {
+                    if contains(node.painted, x, y) {
+                        focus = Some(focus_at(root, x, y));
+                        clicked = node.data.handlers.click.then(|| named(node, &path));
+                    }
+                }
+            }
+            _ => {}
+        }
+        let restyle = restyles(root, "0", &before, &pointer);
+        // The hovers come before the click that the same action makes.
+        let mut actions = hovers(root, &before.hovered, &pointer.hovered);
+        let clicked_path = clicked.as_ref().map(|node| node.path.clone());
+        actions.extend(clicked.map(Action::Click));
+        let bar = open.bar;
+        if let Some(focus) = focus {
+            self.set_focus(index, focus);
+        }
+        let view = &mut self.open[index].view;
+        view.set_pointer(pointer.clone());
+        // A restyle is drawn by the next frame of the surface, without the program (#143). A change of the hovered or
+        // pressed nodes that paints nothing, such as the hover of an ancestor, only moves the flags of the drawn nodes.
+        if restyle {
+            view.mark_stale();
+        } else if before.hovered != pointer.hovered || before.pressed != pointer.pressed {
+            view.remark();
+        }
+        for action in actions {
+            self.send(bar, action);
+        }
+        let Pointer { hovered, pressed, .. } = pointer;
+        Ok(InputDone { hovered, pressed, clicked: clicked_path, ..InputDone::default() })
+    }
+
+    /// A click of the inspector on the surface at `index` (ADR 0031): on the topmost node with a handler at the point, or on
+    /// the node at the path. The pointer does not move.
+    fn click(&mut self, index: usize, point: Point) -> Result<InputDone, String> {
+        if self.open[index].view.root().is_none() {
+            return Err(NO_FRAME.into());
+        }
+        let dismissed = self.dismiss_outside(index);
+        if !dismissed.is_empty() {
+            return Ok(InputDone { dismissed, ..InputDone::default() });
+        }
+        let open = &self.open[index];
+        let root = open.view.root().ok_or(NO_FRAME)?;
+        let (path, focus) = match point {
+            Point::Node(path) => {
+                path_in(root, &path)?;
+                let focus = focus_from(root, &path);
+                (Some(path), focus)
+            }
+            Point::At(x, y) => {
+                let mut found = None;
+                hit(root, "0", x, y, &mut found);
+                (found, focus_at(root, x, y))
+            }
+            Point::Last => (None, None),
+        };
+        let node = path.and_then(|path| {
+            node_at(root, &path).filter(|node| node.data.handlers.click).map(|node| named(node, &path))
+        });
+        let bar = open.bar;
+        self.set_focus(index, focus);
+        let clicked = node.as_ref().map(|node| node.path.clone());
+        if let Some(node) = node {
+            self.send(bar, Action::Click(node));
+        }
+        Ok(InputDone { clicked, ..InputDone::default() })
+    }
+
+    /// Delivers `press` to the open surface at `index` (#115, #118): it starts at the focused node, or at the root when none
+    /// is focused, and bubbles to the root over the nodes that have an `on_key`. Leaving nodes are skipped. An `Escape` that
+    /// none of them takes dismisses the surface, if it can be dismissed; the program decides that.
+    fn key(&mut self, index: usize, press: KeyPress) -> Result<InputDone, String> {
+        let open = &self.open[index];
+        let root = open.view.root().ok_or(NO_FRAME)?;
+        let focused = open.view.focus().and_then(|ident| path_of_ident(root, "0", ident));
+        let start = focused.clone().unwrap_or_else(|| root_element(root));
+        let nodes: Vec<NodeRef> = chain(&start)
+            .iter()
+            .rev()
+            .filter_map(|path| {
+                node_at(root, path).filter(|node| !node.exiting && node.data.handlers.key).map(|node| named(node, path))
+            })
+            .collect();
+        let dismiss = open.dismissable().filter(|_| press.name == "Escape").map(|root| named(root, "0"));
+        let (bar, escapes) = (open.bar, dismiss.is_some());
+        let escape = escapes.then(|| open.name.clone());
+        if escapes || !nodes.is_empty() {
+            let number = self.send(bar, Action::Key { press, nodes, dismiss });
+            if escapes {
+                self.open[index].dismissing = Some(number);
+            }
+        }
+        Ok(InputDone { focused, escape, ..InputDone::default() })
+    }
+
+    /// Sets the focus of the open surface at `index` (#115). A change makes the surface stale, so its next frame shows it.
+    fn set_focus(&mut self, index: usize, focus: Option<Arc<str>>) {
+        let view = &mut self.open[index].view;
+        if view.focus() != focus.as_ref() {
+            view.set_focus(focus);
+            view.mark_stale();
+        }
+    }
+
+    /// The index of the open surface named `name` in `open` (`bar-OUTPUT`).
+    pub(super) fn open_index(&self, name: &str) -> Result<usize, String> {
+        self.open.iter().position(|open| open.name == name).ok_or_else(|| format!("no open surface `{name}`"))
+    }
+
+    /// The surfaces from `id` up to its root, `id` first (#118).
+    pub(super) fn ancestry(&self, id: SurfaceId) -> Vec<SurfaceId> {
+        let mut chain = vec![id];
+        let mut current = id;
+        while let Some((parent, _)) =
+            self.open.iter().find(|open| open.id == current).and_then(|open| open.kind.child())
+        {
+            chain.push(parent);
+            current = parent;
+        }
+        chain
+    }
+
+    /// A press on the surface at `index` (#118): every open popup that grabs and every panel with an `on_dismiss`, that is
+    /// neither that surface nor one of its ancestors, is dismissed. Returns their names, in the order of the events.
+    fn dismiss_outside(&mut self, index: usize) -> Vec<String> {
+        let ancestors = self.ancestry(self.open[index].id);
+        let outside = self.open.iter().enumerate().filter(|(_, open)| !ancestors.contains(&open.id));
+        let candidates = outside.map(|(at, _)| at).collect();
+        self.dismiss(candidates)
+    }
+
+    /// Asks the program to dismiss those of the open surfaces at `candidates` (indices of `open`) that can be dismissed (#118,
+    /// #119): the deepest first, a popup's children before it. Returns their names, in the order of the events.
+    pub(super) fn dismiss(&mut self, candidates: Vec<usize>) -> Vec<String> {
+        let mut candidates: Vec<(usize, usize)> =
+            candidates.into_iter().map(|at| (self.ancestry(self.open[at].id).len(), at)).collect();
+        candidates.sort_by_key(|&(depth, _)| std::cmp::Reverse(depth));
+        let mut dismissed = Vec::new();
+        for (_, at) in candidates {
+            let open = &self.open[at];
+            let Some(node) = open.dismissable().map(|root| named(root, "0")) else {
+                continue;
+            };
+            dismissed.push(open.name.clone());
+            let number = self.send(open.bar, Action::Dismiss(node));
+            self.open[at].dismissing = Some(number);
+        }
+        dismissed
+    }
+
+    /// The keyboard focus moved to `surface` (#125, ADR 0073). The panels with an `on_dismiss` that hold the old focus and not
+    /// the new one are dismissed, the deepest first. A focus that was on no surface dismisses nothing.
+    pub(super) fn focus_changed(&mut self, surface: Option<SurfaceId>) {
+        let old = std::mem::replace(&mut self.focused, surface);
+        let Some(old) = old.filter(|_| old != surface) else {
+            return;
+        };
+        let (held, holds) = (self.ancestry(old), surface.map_or_else(Vec::new, |new| self.ancestry(new)));
+        let left = self.open.iter().enumerate().filter(|(_, open)| {
+            matches!(open.kind, SurfaceKind::Panel { .. }) && held.contains(&open.id) && !holds.contains(&open.id)
+        });
+        let candidates = left.map(|(at, _)| at).collect();
+        self.dismiss(candidates);
+    }
+
+    /// The surface a key of the keyboard focus of `surface` goes to (#119): the most recently opened grabbing popup of it, its
+    /// descendants included, which holds the keys while it grabs; `surface` itself when it has none. Sway gives a popup of a
+    /// layer surface no keyboard focus, so the keys go through the parent. Only the backend's keys are routed: the inspector's
+    /// `key` names its surface.
+    pub(super) fn key_target(&self, surface: SurfaceId) -> SurfaceId {
+        let grabbing = |open: &&Open| open.id != surface && open.grabs() && self.ancestry(open.id).contains(&surface);
+        self.open.iter().rev().find(grabbing).map_or(surface, |open| open.id)
+    }
+}
+
+/// The node at an index path from the surface root: `0` is the root, `0/2/1` the first child of the third child of the
+/// root's child 0 (the indices of the scene JSON, ADR 0031).
+pub(super) fn path_in<'n>(root: &'n Node, path: &str) -> Result<&'n Node, String> {
+    let mut parts = path.split('/');
+    if parts.next() != Some("0") {
+        return Err(format!("the node path `{path}` starts with the root `0`"));
+    }
+    if parts.any(|part| part.parse::<usize>().is_err()) {
+        return Err(format!("`{path}` is not an index path"));
+    }
+    node_at(root, path).ok_or_else(|| format!("no node at `{path}`"))
+}

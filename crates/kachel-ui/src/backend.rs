@@ -1,0 +1,194 @@
+//! What a shell needs of a display (SPEC 10.4, ADR 0030, ADR 0032): how a surface is described, what the display reports, and
+//! the two backends without one (`Headless`, `NoDisplay`).
+
+use std::collections::{BTreeMap, HashMap};
+
+use kachel_ir::{Anchor, Runtime};
+use kachel_render::{DrawList, FontSystem, RenderError};
+
+use crate::{Align, Bounds, Keyboard, Placement, Position};
+
+/// A surface in its backend: an id the backend gives it when it opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SurfaceId(pub u64);
+
+/// What a backend needs to open a surface: its output, its anchor, and its logical size and scale (the size of the output's
+/// width, and the height of the bar).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SurfaceDesc {
+    pub output: String,
+    pub anchor: Anchor,
+    pub width: f32,
+    pub height: f32,
+    pub scale: f32,
+    /// The popup this surface shows, or None for a bar (#118).
+    pub popup: Option<PopupDesc>,
+    /// The panel this surface shows, or None (#120).
+    pub panel: Option<PanelDesc>,
+}
+
+/// Where a popup surface sits (#118): its parent surface, and the top left corner of the popup in the parent's coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PopupDesc {
+    pub parent: SurfaceId,
+    pub x: f32,
+    pub y: f32,
+    /// Whether the popup grabs the pointer and the keyboard: it has an `on_dismiss` (#118). Wayland uses it in M5-12.
+    pub grab: bool,
+    /// The rectangle of the anchor, in the parent's coordinates: the input of the positioner (#119, ADR 0072 point 3).
+    pub anchor: Bounds,
+    pub placement: Placement,
+    pub align: Align,
+    pub offset: f32,
+}
+
+/// Where a panel surface sits and how it is shown (#120): its place on the output, its margin, its keyboard mode and the
+/// space it reserves. `width` and `height` are the props when they are set. Wayland uses it in part B of M5-13.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelDesc {
+    pub position: Position,
+    pub margin: f32,
+    pub keyboard: Keyboard,
+    pub exclusive_zone: f32,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+}
+
+/// A pointer action on a surface (SPEC 11.4): the `action` of a `pointer` request and of `BackendEvent::Pointer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerAction {
+    /// The pointer moved onto the surface or over it: the hover follows it.
+    Move,
+    /// The left button was pressed: the node under the pointer becomes pressed.
+    Down,
+    /// The left button was released: over the pressed node, its `on_click` runs.
+    Up,
+    /// The pointer left the surface: nothing is hovered or pressed.
+    Leave,
+}
+
+/// What a backend reports between two iterations of the loop, in order (ADR 0032). The shell applies it.
+#[derive(Debug)]
+pub enum BackendEvent {
+    /// The outputs are now these, by name, as niri describes them.
+    Outputs(BTreeMap<String, niri_ipc::Output>),
+    /// The pointer did `action` at (x, y), in logical pixels of the surface (SPEC 11.4). `x` and `y` are not used by
+    /// `Leave`. The shell feeds it into the same session entry points as a `pointer` request.
+    Pointer { surface: SurfaceId, action: PointerAction, x: f32, y: f32 },
+    /// A frame callback of the surface arrived: the compositor is ready for its next frame (ADR 0032). Only a backend that
+    /// `paces_frames` reports these.
+    Frame(SurfaceId),
+    /// A key was pressed while `surface` had the keyboard focus (#116, ADR 0071): `name` is the xkb keysym name (`Escape`,
+    /// `Down`, `a`), `text` what the key produces (empty if none), and the modifiers. The shell delivers it as a `key`
+    /// request does. Releases and repeats are not reported.
+    Key { surface: SurfaceId, name: String, text: String, ctrl: bool, alt: bool, shift: bool, super_: bool },
+    /// The compositor placed the popup `surface` at (x, y), in its parent's coordinates (#119, ADR 0072 point 6). The shell
+    /// reports that position from now on; the popup is not opened again.
+    PopupPlaced { surface: SurfaceId, x: f32, y: f32 },
+    /// The compositor dismissed the popup `surface`: an outside click on another client's surface, or a press the compositor
+    /// took for its grab (#119). The shell runs the dismissal of the popup as a press outside does (ADR 0072 point 9).
+    PopupDone(SurfaceId),
+    /// The keyboard focus is now on `surface` (one of the shell's surfaces), or on None when it is on no surface of the shell
+    /// (#125, ADR 0073). The shell applies only the last one of a batch, after the other events of the batch.
+    Focus(Option<SurfaceId>),
+}
+
+/// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
+/// presents them as layer-shell surfaces (ADR 0032).
+pub trait SurfaceBackend {
+    /// Called once before `main`, with the runtime. A backend that waits on the display inserts its source here and gives
+    /// the outputs it knows; the run is then kept alive by it (ADR 0032).
+    fn start(&mut self, _runtime: &mut Runtime<'_>) {}
+    /// Opens a surface and returns its id. An error is shown and the surface is not opened.
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String>;
+    /// The scale a surface is rendered at, for the scale its output asks for. The default is the scale itself; a display
+    /// whose buffers have whole-number scales renders at the next whole number (ADR 0032).
+    fn render_scale(&self, scale: f32) -> f32 {
+        scale
+    }
+    /// Closes a surface: it is not presented again.
+    fn close(&mut self, id: SurfaceId);
+    /// Moves an open surface to `desc` in place, if the backend can (ADR 0073): a panel's place, size or margin on Wayland, a
+    /// popup's anchor and placement (#119).
+    /// False when it cannot; the shell then closes the surface and opens it again. The surface is drawn again after it.
+    fn resize(&mut self, _id: SurfaceId, _desc: &SurfaceDesc) -> bool {
+        false
+    }
+    /// The logical size of the next frame of the surface, if the backend can take one now. A surface that is not ready
+    /// keeps its damage until it is (a Wayland surface is ready once it is configured and its last frame was shown).
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)>;
+    /// Presents what the surface paints: its draw list, at the surface's size in pixels (its logical size times the
+    /// scale). A backend draws it on the GPU, or counts it (`Headless`). Ok(false) when
+    /// the surface could not take the frame now (the damage stays, the frame is not counted); an error is the first one
+    /// of the shell, and the surface then gets no frame.
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError>;
+    /// What happened in the backend since the last call.
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        Vec::new()
+    }
+    /// Whether the backend paces the frames of an animation with its own callbacks (`BackendEvent::Frame`, ADR 0032). Such
+    /// a backend gets no timer for the next frame: a callback damages the animating surface instead.
+    fn paces_frames(&self) -> bool {
+        false
+    }
+}
+
+/// The backend of a run without a display (`kachel run` with no `$WAYLAND_DISPLAY`, ADR 0032): no bar can be shown. Each
+/// `shell.bar` is refused with E0016, and the run goes on without the bar.
+pub struct NoDisplay;
+
+impl SurfaceBackend for NoDisplay {
+    fn open(&mut self, _desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        Err("there is no Wayland display (WAYLAND_DISPLAY is not set): the bar is not opened; \
+             `kachel run` shows bars on $WAYLAND_DISPLAY, `--headless` renders them offscreen"
+            .into())
+    }
+
+    fn close(&mut self, _id: SurfaceId) {}
+
+    fn ready(&self, _id: SurfaceId) -> Option<(f32, f32)> {
+        None
+    }
+
+    fn present(&mut self, _id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        Ok(true)
+    }
+}
+
+/// The headless backend: the surfaces are rendered and kept offscreen. It counts the frames it is given per surface.
+#[derive(Default)]
+pub struct Headless {
+    next: u64,
+    pub(crate) sizes: HashMap<SurfaceId, (f32, f32)>,
+    presented: HashMap<SurfaceId, u64>,
+}
+
+impl Headless {
+    /// The number of frames presented on the surface `id`.
+    pub fn presented(&self, id: SurfaceId) -> u64 {
+        self.presented.get(&id).copied().unwrap_or(0)
+    }
+}
+
+impl SurfaceBackend for Headless {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        self.next += 1;
+        let id = SurfaceId(self.next);
+        self.sizes.insert(id, (desc.width, desc.height));
+        Ok(id)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.sizes.remove(&id);
+        self.presented.remove(&id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.sizes.get(&id).copied()
+    }
+
+    fn present(&mut self, id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        *self.presented.entry(id).or_insert(0) += 1;
+        Ok(true)
+    }
+}

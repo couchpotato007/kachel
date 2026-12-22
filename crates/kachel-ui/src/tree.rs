@@ -5,7 +5,7 @@
 //! an error node (ADR 0023); that is the owner of the binding that panicked.
 
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -118,6 +118,16 @@ impl Handed {
     pub(crate) fn into_node(self) -> Node {
         let data = self.data.unwrap_or_else(|| unreachable!("a snapshot has the data of every node"));
         Node::new(self.ident, data, self.children.into_iter().map(Handed::into_node).collect())
+    }
+
+    /// Adds the identities of the nodes that come with their data to `out`: every new node is among them.
+    pub(crate) fn changed(&self, out: &mut HashSet<Arc<str>>) {
+        if self.data.is_some() {
+            out.insert(Arc::clone(&self.ident));
+        }
+        for child in &self.children {
+            child.changed(out);
+        }
     }
 }
 

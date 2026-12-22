@@ -10,8 +10,8 @@ use std::time::Instant;
 use kachel_diag::{report_to_json, report_to_text, Report};
 use kachel_ir::{Owned, Program};
 
+use crate::backend::{SurfaceDesc, SurfaceId};
 use crate::inspect::CarriedInspector;
-use crate::shell::{SurfaceDesc, SurfaceId};
 
 /// The delay after the last change before the project is checked, on the loop clock (ADR 0034).
 pub const QUIET_MS: i64 = 100;

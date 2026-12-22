@@ -15,19 +15,21 @@ use style::{Computed, Place, State};
 use taffy::prelude::*;
 use taffy::Position as TaffyPosition;
 
+pub use backend::{
+    BackendEvent, Headless, NoDisplay, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId,
+};
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use reload::{CarriedState, CarriedSurface, Carry, Check, QUIET_MS};
-pub use shell::{
-    BackendEvent, Headless, NoDisplay, PointerAction, PopupDesc, Shell, SurfaceBackend, SurfaceDesc, SurfaceId,
-    SurfaceView,
-};
+pub use shell::{Shell, SurfaceView};
 pub use tree::{StateError, Tree};
 
+mod backend;
 mod facts;
 mod frame_log;
 mod inspect;
 mod layout;
 mod look;
+mod message;
 mod motion;
 pub use motion::reduced_from_env;
 mod paint;
@@ -39,6 +41,7 @@ use paint::PaintItem;
 use paint_nodes::*;
 mod positioner;
 mod reload;
+mod render_side;
 mod render_tree;
 mod shell;
 mod style;
