@@ -1,0 +1,60 @@
+-- std/json: encoding and decoding of records, enums, colors, durations, lengths, maps and options; the decode errors
+-- name the path of the bad value.
+import "std/json"
+import "std/map"
+
+enum Shape
+  Dot
+  Circle(float)
+  Rect(float, float)
+end
+
+type Scene = {name: string, shapes: [Shape], tags: Map[string, int], pos: (int, int), hint: Option[string], color: Color, width: Length, wait: Duration, done: (), nothing: Option[int]}
+
+type Workspace = {id: int, name: string}
+type Config = {workspaces: [Workspace], label: Option[string]}
+
+pub fn main()
+  -- Round trip of a record with every kind of field: the decoded value equals the original.
+  let scene: Scene = {name = "main", shapes = [Dot, Circle(1.5), Rect(2.0, 3.0)], tags = map.from([("b", 2), ("a", 1)]), pos = (3, -4), hint = Some("h"), color = #ff8000, width = 8px, wait = 200ms, done = (), nothing = None}
+  let text = json.encode(scene)
+  print("encoded scene: {text}")
+  let back: Result[Scene, string] = json.decode(text)
+  print("decoded scene equals the original: {back == Ok(scene)}")
+  print("decoded scene: {show(back)}")
+
+  -- Enum variants, decoded from a list of JSON values.
+  let shapes: Result[[Shape], string] = json.decode("[\"Dot\", \{\"Circle\": 2.0}, \{\"Rect\": [1.0, 4.0]}]")
+  print("encoded result of a shape list: {json.encode(shapes)}")
+
+  -- Colors: eight digits keep the alpha, six digits take it as ff.
+  let alpha: Result[Color, string] = json.decode("\"#11223344\"")
+  print("decoded color with alpha: {show(alpha)}")
+  let short: Result[Color, string] = json.decode("\"#AABBCC\"")
+  print("decoded color with six digits: {show(short)}")
+
+  -- Options and results encode as their values; None is null and Err is an object.
+  let some: Option[int] = Some(3)
+  let none: Option[int] = None
+  print("encoded Some: {json.encode(some)}")
+  print("encoded None: {json.encode(none)}")
+  let outcome: Result[int, string] = Err("bad")
+  print("encoded Err: {json.encode(outcome)}")
+  print("encoded record with a list and unit: {json.encode({a = 1, b = [1.5, 2.0], c = ()})}")
+
+  -- Decode errors: the message gives the path of the value, what was expected and what was found.
+  let bad: Result[Config, string] = json.decode("\{\"workspaces\": [\{\"id\": 1, \"name\": \"a\"}, \{\"id\": 2, \"name\": \"b\"}, \{\"id\": \"x\", \"name\": \"c\"}]}")
+  print("wrong type inside a list of records: {show(bad)}")
+  let missing: Result[Config, string] = json.decode("\{\"workspaces\": [\{\"id\": 1, \"name\": \"a\"}]}")
+  print("missing optional field is None: {show(missing)}")
+  let wrong_label: Result[Config, string] = json.decode("\{\"workspaces\": [], \"label\": 1}")
+  print("wrong type of an optional field: {show(wrong_label)}")
+  let syntax: Result[int, string] = json.decode("[1,")
+  print("syntax error: {show(syntax)}")
+  let fraction: Result[int, string] = json.decode("1.5")
+  print("fraction for an int: {show(fraction)}")
+  let null_float: Result[float, string] = json.decode("null")
+  print("null for a float: {show(null_float)}")
+  let unit_ok: Result[(), string] = json.decode("null")
+  print("null for unit: {show(unit_ok)}")
+end

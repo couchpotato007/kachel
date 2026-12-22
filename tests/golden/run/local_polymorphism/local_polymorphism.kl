@@ -1,5 +1,0 @@
-pub fn main()
-  let pair_id = fn(x) x end
-  print(pair_id(1))
-  print(pair_id("b"))
-end

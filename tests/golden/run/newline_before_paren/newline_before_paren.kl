@@ -1,6 +1,0 @@
-pub fn main()
-  let p = (1, 2)
-  let (a, b) = p
-  (a, b)
-  print(a + b)
-end

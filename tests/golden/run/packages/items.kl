@@ -1,0 +1,8 @@
+-- The other file of the root package: its local h is private to this file.
+local fn h(): int
+  2
+end
+
+pub fn g(): int
+  h()
+end

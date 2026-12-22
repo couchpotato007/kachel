@@ -1,0 +1,96 @@
+-- Numbers: literals, float arithmetic, the order of floats, conversions and the statement forms that touch numbers.
+
+fn add(a, b) a + b end
+
+pub fn main()
+  -- Integer literals: decimal, underscores, hex and binary.
+  print("int literal forms: {42 + 1_000 + 0xff + 0b1010}")
+  -- A block that ends in a statement, as a statement of its own.
+  do
+    let unused = 0
+  end
+
+  -- Float arithmetic is IEEE 754; print shows the shortest form with a point.
+  let x = 1.5
+  print("float product: {x * 2.0}")
+  print("float sum: {0.1 + 0.2}")
+  print("small float: {1e-7}")
+  print("float division: {7.0 / 2.0}")
+  print("negated float: {-x}")
+  print("float remainder: {7.5 % 2.0}")
+  print("division by zero gives inf: {1.0 / 0.0}")
+  print("negative division by zero: {-1.0 / 0.0}")
+  print("zero divided by zero: {0.0 / 0.0}")
+
+  -- == follows IEEE: NaN is unequal to itself, also inside tuples, variants and records.
+  let nan = 0.0 / 0.0
+  print("nan == nan: {nan == nan}")
+  print("nan != nan: {nan != nan}")
+  print("tuple with nan == itself: {(nan, 1.0) == (nan, 1.0)}")
+  print("Some(nan) == Some(nan): {Some(nan) == Some(nan)}")
+  print("record with nan == itself: {{x = nan} == {x = nan}}")
+  print("0.0 == -0.0: {0.0 == -0.0}")
+  print("1.5 == 1.5: {1.5 == 1.5}")
+
+  -- < and the other orders: -0.0 is below 0.0, every NaN is above every other float and equal to every NaN.
+  print("-0.0 < 0.0: {-0.0 < 0.0}")
+  print("NaN < 1.0: {(0.0 / 0.0) < 1.0}")
+  print("1.0 < NaN: {1.0 < (0.0 / 0.0)}")
+  print("-NaN < 1.0: {-(0.0 / 0.0) < 1.0}")
+  print("NaN >= NaN: {(0.0 / 0.0) >= (0.0 / 0.0)}")
+
+  -- Conversions are functions; int(f) truncates toward zero; show gives the text of any value.
+  print("float of int: {float(3)}")
+  print("int truncates toward zero: {int(2.9)}")
+  print("int of a negative float: {int(-2.9)}")
+  print("float division after conversion: {float(-7) / 2.0}")
+  print("show of a float plus text: {show(1.0) .. "!"}")
+  print("show of a bool: {show(true)}")
+  print("show of unit: {show(())}")
+  print("show of a builtin function: {show(print)}")
+
+  -- add is generic over the number type. Nothing fixes the type of f, so it defaults to int; plus is called through
+  -- the local, add directly.
+  let f = add
+  print("function value of a defaulted number type: {f}")
+  let plus = add
+  print("call through a local: {plus(2, 3)}")
+  print("direct call: {add(2, 3)}")
+
+  -- A line that starts with a minus is a statement of its own; a minus at the end of a line continues the expression.
+  let a = 5
+  let b = 2
+  print("before the minus line: {a}")
+  - b
+  let d = a -
+    b
+  print("after the minus line: {d}")
+
+  -- A tuple on its own line is an expression statement, not a call of the line before.
+  let p = (1, 2)
+  let (ta, tb) = p
+  (ta, tb)
+  print("tuple statement after a let: {ta + tb}")
+
+  -- var is assigned with = and the compound operators; an assignment in a nested block changes the var.
+  var total = 0
+  total += 5
+  total -= 2
+  total *= 4
+  total /= 3
+  total = total + 10
+  print("compound assignments on int: {total}")
+  var g: float = 1.5
+  g *= 2.0
+  g -= 0.5
+  g /= 2.0
+  print("compound assignments on float: {g}")
+  var s = "a"
+  s = s .. "b"
+  print("concatenated var: {s}")
+  var y = 0
+  do
+    y = 5
+  end
+  print("assignment in a nested block: {y}")
+end

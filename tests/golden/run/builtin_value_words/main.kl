@@ -1,8 +1,0 @@
-pub fn main()
-  let f = min
-  let g = max
-  print(f(4, 2))
-  print(g(4, 2))
-  let apply = fn(h: fn(int, int) -> int, a: int) h(a, 10) end
-  print(apply(max, 3))
-end

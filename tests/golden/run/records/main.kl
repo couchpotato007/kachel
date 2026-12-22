@@ -1,0 +1,125 @@
+-- Records: type aliases of record and tuple types, open rows, assignment into fields and places, record patterns,
+-- punning, empty and trailing-comma records, and record update.
+import "std/math"
+
+type Point = {x: float, y: float}
+type Pair[a] = (a, a)
+
+fn norm2(p: Point): float
+  p.x * p.x + p.y * p.y
+end
+
+-- An open row variable accepts a closed record and a wider one.
+fn x_of(p: {x: float | r}): float
+  p.x
+end
+
+-- Without an annotation the parameter takes any record with x and y, and the fields may come in any order.
+fn norm(p)
+  math.sqrt(p.x * p.x + p.y * p.y)
+end
+
+fn make(x: float): {x: float, y: float}
+  {x = x, y = 0.0}
+end
+
+fn mk(x: float)
+  {x}
+end
+
+fn early(n: int)
+  if n > 0 then
+    return {n = n,}
+  end
+  return {n = 0}
+end
+
+pub fn main()
+  -- A type alias names the same type as the structure it stands for.
+  let p: Point = {x = 3.0, y = 4.0}
+  print("norm2 of a literal record: {norm2({x = 1.0, y = 0.0})}")
+  print("norm2 of an annotated Point: {norm2(p)}")
+  print("alias record shown: {show(p)}")
+  let q: Pair[int] = (1, 2)
+  let (a, b) = q
+  print("alias tuple destructured sum: {a + b}")
+
+  -- Open rows: the parameter takes the closed record and the one with an extra field.
+  print("open row, closed record: {x_of({x = 1.0})}")
+  print("open row, wider record: {x_of({x = 2.0, y = "extra"})}")
+
+  -- A record is a value: an assignment into a field changes the variable, and a copy keeps the old value.
+  var r = {x = 1.0, y = 2.0}
+  r.x = 5.0
+  r.y += 0.5
+  print("after field assign: {show(r)}")
+  let copy = r
+  r.x -= 1.0
+  print("copy made before a later assign: {show(copy)}")
+  print("original after a later assign: {show(r)}")
+
+  -- Assignment into places: array elements of arrays, fields holding arrays, arrays of records, and compound index.
+  var grid = [[0, 0], [0, 0]]
+  grid[1][0] = 5
+  print("nested array element: {show(grid)}")
+  var xs = [1, 2, 3]
+  xs[0] += 10
+  xs[2] = xs[0] * 2
+  print("array element compound and element from element: {show(xs)}")
+  var rec = {items = [1, 2], name = "r"}
+  rec.items[0] = 9
+  print("record field holding an array: {show(rec)}")
+  var people = [{name = "x"}, {name = "y"}]
+  people[0].name = "a"
+  print("field of a record in an array: {show(people)}")
+  var alias = xs
+  alias[1] = 0
+  print("array original after a copy changed: {show(xs)}")
+  print("array copy changed: {show(alias)}")
+  var i = 0
+  var counts = [0, 0]
+  i = 1
+  counts[i] += 1
+  print("compound assignment by index: {show(counts)}")
+
+  -- Record patterns bind fields by name; a field can be renamed, punned or ignored with _.
+  let pt = {x = 1.0, y = 2.0, name = "pt"}
+  let {x, y = yy} = pt
+  print("pattern sum of renamed field: {x + yy}")
+  let {name} = pt
+  print("pattern with a punned field: {name}")
+  let {name = n, x = _} = pt
+  print("pattern with a renamed name, ignoring x: {n}")
+
+  -- Punning: {x} takes the variable x as the field x.
+  let px = 1.0
+  let py = 2.0
+  let punned = {px, py}
+  let other = {px = 9.0, py = 2.0}
+  let updated = {other with px}
+  print("punned fields: {show(punned)}")
+  print("record update with a punned field: {show(updated)}")
+  let empty = {}
+  print("empty record: {show(empty)}")
+  print("trailing comma record: {show({x = 1, })}")
+  print("punned parameter record: {show(mk(3.0))}")
+  print("return of a record in an if: {show(early(2))}")
+  print("return after the if: {show(early(0))}")
+
+  -- Rows: a record with extra fields, or with its fields in another order, still has x and y.
+  print("open row with a label field, norm: {norm({x = 3.0, y = 4.0, label = "p"})}")
+  print("open row, fields in another order, norm: {norm({y = 4.0, x = 3.0})}")
+  let made = make(2.0)
+  print("annotated record return, sum: {made.x + made.y}")
+  print("record with a text field shown: {show({x = 1.0, y = 2.0, name = "q"})}")
+  print("annotated record shown: {show(make(5.0))}")
+
+  -- Update: {r with f = v} makes a new record and leaves the old one as it was.
+  let base = {x = 1.0, y = 2.0}
+  let changed = {base with x = 10.0}
+  print("updated copy: {show(changed)}")
+  print("original kept: {show(base)}")
+  var cur = {x = 0.5, y = 0.5}
+  cur = {cur with y = 2.5}
+  print("var record updated: {show(cur)}")
+end

@@ -1,7 +1,0 @@
-pub fn main()
-  let done = Done(3)
-  print(show(done))
-  print(show(Pending == Done(3)))
-  print(show(Done(3) == Done(3)))
-  print(show(Done(2) < Done(3)))
-end

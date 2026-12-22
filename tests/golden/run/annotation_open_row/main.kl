@@ -1,8 +1,0 @@
-fn x_of(p: {x: float | r}): float
-  p.x
-end
-
-pub fn main()
-  print(x_of({x = 1.0}))
-  print(x_of({x = 2.0, y = "extra"}))
-end
