@@ -1,2 +1,0 @@
-json_decode_unknown.kl:4:3: error[E0323]: the type decoded by json.decode must be known here; annotate it
-  label at 4:3: the type this call expects is not known

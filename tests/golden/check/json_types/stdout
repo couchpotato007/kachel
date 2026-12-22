@@ -1,0 +1,4 @@
+json_types.kl:10:11: error[E0324]: json.decode must be called
+  label at 10:11: json.decode is used here as a value
+json_types.kl:6:3: error[E0323]: the type decoded by json.decode must be known here; annotate it
+  label at 6:3: the type this call expects is not known

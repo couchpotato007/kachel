@@ -1,7 +1,0 @@
-fn first(x: a): a
-  1
-end
-
-pub fn main()
-  print(first(2))
-end

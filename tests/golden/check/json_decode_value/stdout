@@ -1,2 +1,0 @@
-json_decode_value.kl:4:11: error[E0324]: json.decode must be called
-  label at 4:11: json.decode is used here as a value
