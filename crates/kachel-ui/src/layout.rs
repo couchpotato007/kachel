@@ -38,12 +38,14 @@ pub fn layout(
     fs: &mut FontSystem,
     measure: &mut Measure,
     laid: &Laid,
-    motion: Option<(&mut motion::Motion, i64)>,
+    motion: Option<(&mut motion::Motion, Option<&Node>, i64)>,
 ) -> (LayoutPass, Option<Laid>) {
     resolve(root, style::Inherit::default());
     // The motion runs before the layout (ADR 0068): an animated length is the shown one when the layout reads it.
-    if let Some((motion, now)) = motion {
-        motion.step(root, now);
+    // Its last
+    // tree is the one of the frame before (`motion`).
+    if let Some((motion, last, now)) = motion {
+        motion.step(root, last, now);
     }
     lay_out(root, size, fs, measure, laid)
 }

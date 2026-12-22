@@ -1223,6 +1223,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         // scope is damaged, which keeps the frame loop going (ADR 0073). Popups of a bar share its scope.
         if self.backend.ready(self.open[index].id).is_none() {
             let scope = self.open[index].scope;
+            // The node was stepped by `begin_child`: it is given back, and drawn on the later wake.
+            self.open[index].view.not_shown(node);
             self.tree.damage(scope);
             return;
         }
@@ -1242,6 +1244,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let requests = popups_of(&drawn.node, width, height);
         let id = self.open[index].id;
         if self.present_drawn(index, &drawn).is_none() {
+            self.open[index].view.not_shown(drawn.node);
             return;
         }
         note_duplicate_ids(&mut self.warned_ids, &self.open[index].name, &drawn.node);
@@ -1316,7 +1319,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             };
             if self.present_drawn(at, &drawn).is_none() {
                 // The backend did not take the frame: its nodes are kept, since the program does not hand them over again.
-                self.open[at].view.not_shown(drawn);
+                self.open[at].view.not_shown(drawn.node);
                 continue;
             }
             self.facts.entry(scope).or_default().merge(snapshot_facts);

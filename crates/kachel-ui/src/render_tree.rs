@@ -134,8 +134,7 @@ impl RenderTree {
     /// The new tree of a frame: the shape of `handed`, with the data it hands over and the data of the old node of each
     /// other node. The old tree is the frame that was not shown, else the one drawn last. Sets `touched`.
     fn update(&mut self, handed: Handed) -> Node {
-        let unshown = self.unshown.take();
-        let old = unshown.as_ref().or(self.root.as_ref());
+        let old = self.unshown.as_ref().or(self.root.as_ref());
         let mut finder = Finder { root: old, by_ident: None };
         let matched = old.filter(|old| *old.ident == *handed.ident);
         let node = finder.build(handed, matched);
@@ -158,7 +157,10 @@ impl RenderTree {
         let (width, height, scale) = size;
         let mut node = self.update(handed);
         self.mark_snapshot(&mut node);
-        let (pass, laid) = layout(&mut node, size, fonts, measure, &self.laid, Some((&mut self.motion, now)));
+        // The motion steps from the frame it saw last: the one not shown, else the one drawn last.
+        let last = self.unshown.as_ref().or(self.root.as_ref());
+        let (pass, laid) = layout(&mut node, size, fonts, measure, &self.laid, Some((&mut self.motion, last, now)));
+        self.unshown = None;
         let mut painter = Painter::new(fonts, width as u32, height as u32, scale, background)?;
         paint(&node, &mut painter);
         let list = painter.finish();
@@ -180,7 +182,9 @@ impl RenderTree {
         self.touched = count_touched(self.root.as_ref(), &node);
         self.mark_snapshot(&mut node);
         resolve(&mut node, style::Inherit::default());
-        self.motion.step(&mut node, now);
+        let last = self.unshown.as_ref().or(self.root.as_ref());
+        self.motion.step(&mut node, last, now);
+        self.unshown = None;
         node
     }
 
@@ -196,7 +200,11 @@ impl RenderTree {
     ) -> Option<Drawn> {
         let (width, height, scale) = size;
         let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid);
-        let mut painter = Painter::new(fonts, width as u32, height as u32, scale, [0, 0, 0, 0])?;
+        let Some(mut painter) = Painter::new(fonts, width as u32, height as u32, scale, [0, 0, 0, 0]) else {
+            // The frame was stepped and is not shown: its nodes are kept, so that the next frame is made from them.
+            self.not_shown(node);
+            return None;
+        };
         paint(&node, &mut painter);
         let list = painter.finish();
         Some(Drawn { node, list, laid, pass, size })
@@ -210,8 +218,8 @@ impl RenderTree {
 
     /// Records a frame that the backend did not take: the program does not hand its nodes over again, so the next frame
     /// is made from them (`update`).
-    pub(crate) fn not_shown(&mut self, drawn: Drawn) {
-        self.unshown = Some(drawn.node);
+    pub(crate) fn not_shown(&mut self, node: Node) {
+        self.unshown = Some(node);
     }
 
     /// Records a frame that was shown, and moves the paths of the pointer to its tree (#125).
@@ -499,8 +507,6 @@ pub(crate) fn restyles(node: &Node, path: &str, before: &Pointer, after: &Pointe
 
 #[cfg(test)]
 mod tests {
-    use kachel_render::DrawList;
-
     use super::*;
     use crate::look::Look;
     use crate::{Handlers, NodeData};
@@ -591,8 +597,7 @@ mod tests {
         shown(&mut tree, first_frame());
         let node = tree.update(hand("0", None, vec![hand("0/0", None, vec![]), hand("0/1", Some(text("c")), vec![])]));
         assert_eq!(label(&node.children[1]), "c");
-        let list = DrawList { width: 0, height: 0, scale: 1.0, background: [0; 4], commands: Vec::new() };
-        tree.not_shown(Drawn { node, list, laid: None, pass: LayoutPass::Full, size: (1.0, 1.0, 1.0) });
+        tree.not_shown(node);
         let node = tree.update(hand("0", None, vec![hand("0/0", None, vec![]), hand("0/1", None, vec![])]));
         assert_eq!(label(&node.children[1]), "c", "the frame that was not shown keeps its data");
     }

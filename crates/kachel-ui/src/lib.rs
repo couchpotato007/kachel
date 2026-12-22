@@ -731,15 +731,17 @@ pub fn render<'a>(
         let mut motion = motion::Motion::new(reduced);
         let size = (width, height);
         let end = tree.runtime().now_ms() + at.unwrap_or(0);
-        // The first frame is the start: its values are first sights, which animate nothing.
-        frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut facts, &mut panics);
+        // The first frame is the start: its values are first sights, which animate nothing. Each frame gets the
+        // tree of the
+        // frame before as its last tree (`frame_at`).
+        root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, None, &mut facts, &mut panics);
         // The frames of the timers due before `end`, each at its own time.
         while let Some(due) = tree.runtime().next_due().filter(|due| *due <= end) {
             advance_to(&mut tree, due, &mut panics)?;
-            frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut facts, &mut panics);
+            root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, Some(&root), &mut facts, &mut panics);
         }
         advance_to(&mut tree, end, &mut panics)?;
-        root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut facts, &mut panics);
+        root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, Some(&root), &mut facts, &mut panics);
         // `settle`: frames of `FRAME_MS` until no animation runs, or E0032 after `SETTLE_LIMIT_MS`.
         while settle && motion.is_running() {
             if tree.runtime().now_ms() - end >= SETTLE_LIMIT_MS {
@@ -747,7 +749,7 @@ pub fn render<'a>(
             }
             let next = tree.runtime().now_ms() + motion::FRAME_MS;
             advance_to(&mut tree, next, &mut panics)?;
-            root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut facts, &mut panics);
+            root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, Some(&root), &mut facts, &mut panics);
         }
     } else {
         let (snapshot, snapshot_facts) = tree.snapshot();
@@ -771,13 +773,16 @@ pub fn render<'a>(
 const SETTLE_LIMIT_MS: i64 = 60_000;
 
 /// The frame of a render at the clock's time: the tree settled and snapshotted, laid out, and its animations stepped to
-/// the time (ADR 0067). The panics of the callbacks that ran are kept in `panics`.
+/// the time (ADR 0067). `last` is the tree of the frame before, `None` for the first one. The panics of the
+/// callbacks that
+/// ran are kept in `panics`.
 fn frame_at(
     tree: &mut Tree<'_, '_>,
     motion: &mut motion::Motion,
     fs: &mut FontSystem,
     measure: &mut Measure,
     (width, height): (u32, u32),
+    last: Option<&Node>,
     facts: &mut Facts,
     panics: &mut Vec<Panic>,
 ) -> Node {
@@ -787,7 +792,7 @@ fn frame_at(
     facts.merge(frame_facts);
     let now = tree.runtime().frame_time_ms();
     // The layout of the motion is not kept (the frame is laid out again by the surface), so its scale is not part of it.
-    layout(&mut root, (width as f32, height as f32, 1.0), fs, measure, &Laid::default(), Some((motion, now)));
+    layout(&mut root, (width as f32, height as f32, 1.0), fs, measure, &Laid::default(), Some((motion, last, now)));
     // The motion adds the ghosts of the nodes that leave: their facts are the last ones they had, and the facts of the nodes
     // that are gone from the frame go.
     let mut idents = HashSet::new();

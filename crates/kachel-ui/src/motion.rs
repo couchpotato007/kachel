@@ -964,13 +964,13 @@ impl Prop {
 type NodeProps = Vec<(Field, Prop)>;
 
 /// The runs of the drivers and lifecycle blocks of one surface, and its exits (#112, ADR 0069). The node identities are those of
-/// `Node::ident`. A node with an `exiting` modifier is recorded in `exits` with the frame it is in; when it is gone from
-/// the next frame it becomes a ghost in `ghosts`, which `step` puts back into the tree until its glide is done.
+/// `Node::ident`. A node with an `exiting` modifier that is gone from a frame becomes a ghost in `ghosts`, which
+/// `step` puts
+/// back into the tree until its glide is done. The leaving nodes are read from the last tree (`step`).
 #[derive(Debug, Default)]
 pub struct Motion {
     nodes: HashMap<String, NodeProps>,
     stacks: HashMap<String, StackProp>,
-    exits: HashMap<String, LastNode>,
     ghosts: Vec<Ghost>,
     running: bool,
     /// Reduce Motion (#124): the geometry jumps, and the colours and the opacity still run.
@@ -1023,7 +1023,6 @@ struct Pass<'a> {
     now: i64,
     next: HashMap<String, NodeProps>,
     next_stacks: HashMap<String, StackProp>,
-    exits: HashMap<String, LastNode>,
     running: bool,
     reduced: bool,
 }
@@ -1048,8 +1047,10 @@ impl Motion {
     /// on each node. The fields of a `starting` or `exiting` block glide with the block's `~`, else the property's own
     /// motion, else `Ease(150ms)` (M6-08). A node seen for the first time takes its values without animating, unless its style has a `starting`
     /// modifier (its glide in); a node that is not in `root` any more is forgotten, unless it has an `exiting` modifier:
-    /// then it stays as a ghost (#112). Returns whether a run is still going.
-    pub fn step(&mut self, root: &mut Node, now_ms: i64) -> bool {
+    /// then it stays as a ghost (#112). `last` is the tree of the frame before, as the last `step` left it (with
+    /// its ghosts),
+    /// `None` before the first frame; the nodes that leave are read from it. Returns whether a run is still going.
+    pub fn step(&mut self, root: &mut Node, last: Option<&Node>, now_ms: i64) -> bool {
         // A ghost whose identity is back in the tree is dropped: the node starts from the values the ghost shows (ADR 0069).
         if !self.ghosts.is_empty() {
             let mut idents = HashSet::new();
@@ -1071,18 +1072,17 @@ impl Motion {
             now: now_ms,
             next: HashMap::new(),
             next_stacks: HashMap::new(),
-            exits: HashMap::new(),
             running: false,
             reduced: self.reduced,
         };
         visit(&mut pass, root, None, style::Inherit::default(), true);
-        let Pass { next, next_stacks, exits, mut running, .. } = pass;
-        // The nodes of the last frame that are gone now, whose parent is still there, become ghosts.
-        let left = std::mem::replace(&mut self.exits, exits);
-        for (ident, last) in left {
-            if next.contains_key(&ident) || !next.contains_key(&*last.parent) {
-                continue;
-            }
+        let Pass { next, next_stacks, mut running, .. } = pass;
+        // The nodes of the last tree that are gone now, whose parent is still there, become ghosts (in tree order).
+        let mut left = Vec::new();
+        if let Some(last) = last {
+            leaving(last, true, style::Inherit::default(), &next, &mut left);
+        }
+        for last in left {
             let key = element_root(&last.node).ident.to_string();
             if let Some(ghost) = ghost_of(last, now_ms, self.reduced, self.stacks.get(&key)) {
                 self.ghosts.push(ghost);
@@ -1098,17 +1098,6 @@ impl Motion {
         for ghost in &ghosts {
             insert_ghost(root, ghost);
         }
-        // `visit` ran before the ghosts were put back: a node that leaves after them needs them among its siblings, to keep
-        // its place.
-        for (ident, last) in self.exits.iter_mut() {
-            if ghosts.iter().any(|ghost| ghost.parent == last.parent) {
-                if let Some(parent) = find_mut(root, &last.parent) {
-                    let before = parent.children.iter().take_while(|child| *child.ident != **ident);
-                    last.previous = before.map(|child| Arc::clone(&child.ident)).collect();
-                    last.previous.reverse();
-                }
-            }
-        }
         running |= !ghosts.is_empty();
         self.nodes = next;
         self.stacks = next_stacks;
@@ -1123,6 +1112,43 @@ fn identities(node: &Node, out: &mut HashSet<String>) {
     out.insert(node.ident.to_string());
     for child in &node.children {
         identities(child, out);
+    }
+}
+
+/// The nodes of the last tree that are gone from this frame and have an `exiting` block, while their parent is
+/// still there
+/// (#112). `node` is a node of the last tree and `next` holds the identities of this frame; `inherit` is what
+/// `node` is folded
+/// under. The nodes are found in tree order. A ghost has none, nor does a popup or a panel that is not the root:
+/// its content
+/// is its own surface's.
+fn leaving(
+    node: &Node,
+    is_root: bool,
+    inherit: style::Inherit,
+    next: &HashMap<String, NodeProps>,
+    out: &mut Vec<LastNode>,
+) {
+    if node.exiting || (node.data.kind.is_own_surface() && !is_root) {
+        return;
+    }
+    let child_inherit = node.folded.as_ref().map_or(inherit, |folded| folded.inherit);
+    for (at, child) in node.children.iter().enumerate() {
+        if child.exiting {
+            continue;
+        }
+        let gone = next.contains_key(&*node.ident) && !next.contains_key(&*child.ident);
+        if gone && node_has_modifier(element_root(child), Some(ModifierKind::Exiting)) {
+            let mut leaving = child.clone();
+            clear_surface_content(&mut leaving);
+            out.push(LastNode {
+                node: leaving,
+                parent: Arc::clone(&node.ident),
+                previous: node.children[..at].iter().rev().map(|before| Arc::clone(&before.ident)).collect(),
+                inherit: child_inherit,
+            });
+        }
+        leaving(child, false, child_inherit, next, out);
     }
 }
 
@@ -1474,21 +1500,8 @@ fn visit(
         pass.next.insert(ident.to_string(), props);
         return;
     }
-    for at in 0..node.children.len() {
-        let child = &mut node.children[at];
+    for child in node.children.iter_mut() {
         visit(pass, child, child_color, child_inherit, false);
-        let child = &node.children[at];
-        if node_has_modifier(element_root(child), Some(ModifierKind::Exiting)) {
-            let mut leaving = child.clone();
-            clear_surface_content(&mut leaving);
-            let last = LastNode {
-                node: leaving,
-                parent: Arc::clone(&ident),
-                previous: node.children[..at].iter().rev().map(|before| Arc::clone(&before.ident)).collect(),
-                inherit: child_inherit,
-            };
-            pass.exits.insert(child.ident.to_string(), last);
-        }
     }
     pass.next.insert(ident.to_string(), props);
 }
@@ -1702,6 +1715,12 @@ pub(crate) mod test_values {
         Rc::from(name)
     }
 
+    /// A record of floats, such as `{ opacity = 0.5 }`: the value of a `starting` or `exiting` block.
+    pub(crate) fn float_block(fields: &[(&str, f64)]) -> Owned {
+        let ty = Ty::Record(fields.iter().map(|(label, _)| (label.to_string(), Ty::Float)).collect(), None);
+        Owned::new(fields.iter().map(|(_, value)| value.to_bits()).collect(), type_info(&ty))
+    }
+
     /// The id of the test's `Motion` enum: any id that no other test installs.
     const MOTION_ENUM: usize = 77;
 
@@ -1764,7 +1783,7 @@ pub(crate) mod test_values {
 
 #[cfg(test)]
 mod tests {
-    use super::test_values::{curve, delay, label};
+    use super::test_values::{curve, delay, float_block, label};
     use super::*;
     use crate::style;
     use crate::Kind;
@@ -1846,17 +1865,17 @@ mod tests {
     #[test]
     fn a_change_glides_and_ends_on_the_target() {
         let mut motion = Motion::default();
-        assert!(!motion.step(&mut gliding(RED), 0), "first sight does not animate");
+        assert!(!motion.step(&mut gliding(RED), None, 0), "first sight does not animate");
         let mut n = gliding(BLUE);
-        assert!(motion.step(&mut n, 0));
+        assert!(motion.step(&mut n, None, 0));
         assert_eq!(n.animations.len(), 1);
         assert_eq!(n.animations[0].kind, "tween");
         let mut n = gliding(BLUE);
-        assert!(motion.step(&mut n, 100));
+        assert!(motion.step(&mut n, None, 100));
         assert_eq!(colour(&n), mix(RED, BLUE, 0.5));
         assert_eq!(n.animations[0].progress, 0.5);
         let mut n = gliding(BLUE);
-        assert!(!motion.step(&mut n, 200), "the glide is over at its end");
+        assert!(!motion.step(&mut n, None, 200), "the glide is over at its end");
         assert_eq!(colour(&n), BLUE);
         assert!(n.animations.is_empty());
     }
@@ -1865,17 +1884,17 @@ mod tests {
     #[test]
     fn an_interrupted_glide_starts_from_the_shown_colour() {
         let mut motion = Motion::default();
-        motion.step(&mut gliding(RED), 0);
-        motion.step(&mut gliding(BLUE), 0);
-        motion.step(&mut gliding(BLUE), 100);
+        motion.step(&mut gliding(RED), None, 0);
+        motion.step(&mut gliding(BLUE), None, 0);
+        motion.step(&mut gliding(BLUE), None, 100);
         let shown = mix(RED, BLUE, 0.5);
         let mut n = gliding(GREEN);
-        assert!(motion.step(&mut n, 100));
+        assert!(motion.step(&mut n, None, 100));
         assert_eq!(colour(&n), shown, "the shown colour is the start");
         assert_eq!(n.animations[0].from, Value::Color(shown));
         assert_eq!(n.animations[0].to, Value::Color(GREEN));
         let mut n = gliding(GREEN);
-        motion.step(&mut n, 200);
+        motion.step(&mut n, None, 200);
         assert_eq!(colour(&n), mix(shown, GREEN, 0.5), "half of the full 200ms later");
     }
 
@@ -1891,17 +1910,17 @@ mod tests {
     #[test]
     fn a_delay_holds_the_from_value_then_runs() {
         let mut motion = Motion::default();
-        motion.step(&mut delayed(RED), 0);
-        motion.step(&mut delayed(BLUE), 0);
+        motion.step(&mut delayed(RED), None, 0);
+        motion.step(&mut delayed(BLUE), None, 0);
         let mut n = delayed(BLUE);
-        assert!(motion.step(&mut n, 50));
+        assert!(motion.step(&mut n, None, 50));
         assert_eq!(colour(&n), RED, "the from value during the delay");
         assert_eq!(n.animations[0].progress, 0.0);
         let mut n = delayed(BLUE);
-        assert!(motion.step(&mut n, 200));
+        assert!(motion.step(&mut n, None, 200));
         assert_eq!(colour(&n), mix(RED, BLUE, 0.5), "100ms into a run of 200ms");
         let mut n = delayed(BLUE);
-        assert!(!motion.step(&mut n, 300), "the run ends at delay + duration");
+        assert!(!motion.step(&mut n, None, 300), "the run ends at delay + duration");
         assert_eq!(colour(&n), BLUE);
     }
 
@@ -1911,13 +1930,13 @@ mod tests {
         let props = || vec![(label("$motion:translate_x"), curve(8, 200)), (label("$motion:scale"), curve(8, 200))];
         let mut c = style::NONE;
         let mut motion = Motion::default();
-        motion.step(&mut with_computed(c, props()), 0);
+        motion.step(&mut with_computed(c, props()), None, 0);
         c.translate = [8.0, 0.0];
         c.scale = 0.5;
         let mut n = with_computed(c, props());
-        assert!(motion.step(&mut n, 0));
+        assert!(motion.step(&mut n, None, 0));
         let mut n = with_computed(c, props());
-        assert!(motion.step(&mut n, 100));
+        assert!(motion.step(&mut n, None, 100));
         let shown = n.folded.as_ref().expect("a built-in node").computed;
         assert!((shown.translate[0] - 4.0).abs() < 1e-6, "halfway: {:?}", shown.translate);
         assert!((shown.scale - 0.75).abs() < 1e-6, "halfway: {}", shown.scale);
@@ -1929,13 +1948,13 @@ mod tests {
         let props = || vec![(label("$motion:padding"), curve(8, 200))];
         let mut c = style::NONE;
         let mut motion = Motion::default();
-        motion.step(&mut with_computed(c, props()), 0);
+        motion.step(&mut with_computed(c, props()), None, 0);
         c.padding = [8.0; 4];
         let mut n = with_computed(c, props());
-        assert!(motion.step(&mut n, 0));
+        assert!(motion.step(&mut n, None, 0));
         assert_eq!(n.animations[0].property, "padding_top");
         let mut n = with_computed(c, props());
-        assert!(motion.step(&mut n, 100));
+        assert!(motion.step(&mut n, None, 100));
         let shown = n.folded.as_ref().expect("a built-in node").computed;
         for side in shown.padding {
             assert!((side - 4.0).abs() < 1e-6, "halfway: {:?}", shown.padding);
@@ -1980,29 +1999,29 @@ mod tests {
         let props = || vec![(label("$motion:translate_x"), curve(8, 200))];
         let mut c = style::NONE;
         let mut motion = Motion::new(true);
-        motion.step(&mut with_computed(c, props()), 0);
+        motion.step(&mut with_computed(c, props()), None, 0);
         c.translate = [8.0, 0.0];
         let mut n = with_computed(c, props());
-        assert!(!motion.step(&mut n, 0), "no run under Reduce Motion");
+        assert!(!motion.step(&mut n, None, 0), "no run under Reduce Motion");
         assert_eq!(n.folded.as_ref().expect("a built-in node").computed.translate, [8.0, 0.0], "the target at once");
         assert!(n.animations.is_empty());
         let mut control = Motion::new(false);
-        control.step(&mut with_computed(style::NONE, props()), 0);
+        control.step(&mut with_computed(style::NONE, props()), None, 0);
         let mut n = with_computed(c, props());
-        assert!(control.step(&mut n, 0), "the same change runs with Reduce Motion off");
+        assert!(control.step(&mut n, None, 0), "the same change runs with Reduce Motion off");
     }
 
     /// Reduce Motion (#124): a colour glide still runs for its full duration, half-way at 100 ms of 200.
     #[test]
     fn reduced_a_colour_glide_still_runs() {
         let mut motion = Motion::new(true);
-        motion.step(&mut gliding(RED), 0);
-        assert!(motion.step(&mut gliding(BLUE), 0), "the colour runs");
+        motion.step(&mut gliding(RED), None, 0);
+        assert!(motion.step(&mut gliding(BLUE), None, 0), "the colour runs");
         let mut n = gliding(BLUE);
-        assert!(motion.step(&mut n, 100));
+        assert!(motion.step(&mut n, None, 100));
         assert_eq!(colour(&n), mix(RED, BLUE, 0.5));
         let mut n = gliding(BLUE);
-        assert!(!motion.step(&mut n, 200));
+        assert!(!motion.step(&mut n, None, 200));
         assert_eq!(colour(&n), BLUE);
     }
 
@@ -2010,11 +2029,53 @@ mod tests {
     #[test]
     fn a_change_without_a_motion_jumps() {
         let mut motion = Motion::default();
-        motion.step(&mut node(RED, Vec::new()), 0);
+        motion.step(&mut node(RED, Vec::new()), None, 0);
         let mut n = node(BLUE, Vec::new());
-        assert!(!motion.step(&mut n, 0));
+        assert!(!motion.step(&mut n, None, 0));
         assert_eq!(colour(&n), BLUE);
         assert!(n.animations.is_empty());
+    }
+
+    /// A text `ident` with an `exiting` block that fades it to 0.5 (as a golden lifecycle case writes it) and no
+    /// children.
+    fn leaving_text(ident: &str) -> Node {
+        let look = Look::of(&[(label("exiting"), float_block(&[("opacity", 0.5)]))]);
+        let data = crate::NodeData {
+            kind: Kind::Text { text: ident.to_string() },
+            look,
+            id: None,
+            handlers: crate::Handlers::default(),
+        };
+        let mut node = Node::new(Arc::from(ident), Arc::new(data), Vec::new());
+        node.folded =
+            Some(style::Folded { computed: style::NONE, inherited: Vec::new(), inherit: style::Inherit::default() });
+        node
+    }
+
+    /// A row `row` with the texts `idents` below it, each with an `exiting` block.
+    fn row_of(idents: &[&str]) -> Node {
+        let children = idents.iter().map(|ident| leaving_text(ident)).collect();
+        let data =
+            crate::NodeData { kind: Kind::Row, look: Look::default(), id: None, handlers: crate::Handlers::default() };
+        Node::new(Arc::from("row"), Arc::new(data), children)
+    }
+
+    /// Of a row a, b, c, b leaves in the second frame and c in the third, 10 ms later. c leaves beside the ghost
+    /// of b, and
+    /// keeps its place after it: the children are a, b, c in this order, the last two leaving.
+    #[test]
+    fn a_node_that_leaves_beside_a_ghost_keeps_its_place() {
+        let mut motion = Motion::default();
+        let mut first = row_of(&["a", "b", "c"]);
+        motion.step(&mut first, None, 0);
+        let mut second = row_of(&["a", "c"]);
+        motion.step(&mut second, Some(&first), 0);
+        let mut third = row_of(&["a"]);
+        motion.step(&mut third, Some(&second), 10);
+        let idents: Vec<&str> = third.children.iter().map(|child| &*child.ident).collect();
+        assert_eq!(idents, ["a", "b", "c"]);
+        let leaving: Vec<bool> = third.children.iter().map(|child| child.exiting).collect();
+        assert_eq!(leaving, [false, true, true]);
     }
 }
 
@@ -2036,14 +2097,14 @@ mod driver_tests {
             n
         };
         let mut motion = Motion::new(true);
-        motion.step(&mut driven(100.0), 0);
+        motion.step(&mut driven(100.0), None, 0);
         let mut n = driven(200.0);
-        assert!(!motion.step(&mut n, 0), "no spring under Reduce Motion");
+        assert!(!motion.step(&mut n, None, 0), "no spring under Reduce Motion");
         assert_eq!(n.folded.as_ref().expect("a built-in node").computed.width, Some(200.0));
         assert!(n.animations.is_empty());
         let mut control = Motion::new(false);
-        control.step(&mut driven(100.0), 0);
-        assert!(control.step(&mut driven(200.0), 0), "the spring runs with Reduce Motion off");
+        control.step(&mut driven(100.0), None, 0);
+        assert!(control.step(&mut driven(200.0), None, 0), "the spring runs with Reduce Motion off");
     }
 
     #[test]
