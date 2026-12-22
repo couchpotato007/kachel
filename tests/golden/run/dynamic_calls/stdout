@@ -1,0 +1,6 @@
+closure from a dynamic function: (("s", 8), 4) 3
+(("s", 8), 4) 3
+records and an option from a dynamic function: {k = 0, v = {k = 1, v = Some({k = 2, v = Some("s")})}}
+{k = 0, v = 1.5}
+polymorphic recursion: (("s", 2), 1)
+(("s", 2), 1)

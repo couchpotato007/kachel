@@ -1,7 +1,0 @@
-fn countdown(n: int): int
-  if n == 0 then 0 else n - 1 |> countdown() end
-end
-
-pub fn main()
-  print(countdown(100000))
-end

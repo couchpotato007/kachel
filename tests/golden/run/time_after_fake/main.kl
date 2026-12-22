@@ -1,6 +1,0 @@
-import "std/time"
-
-pub fn main()
-  print("before")
-  time.after(200ms, fn() print("later") end)
-end

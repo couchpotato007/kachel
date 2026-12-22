@@ -1,0 +1,9 @@
+started
+proc: kachel-no-such-program: No such file or directory (os error 2)
+proc: empty command
+proc: printf: output is not UTF-8
+started
+0 hi
+0 [b | a]
+0 [hi | /]
+1 []
