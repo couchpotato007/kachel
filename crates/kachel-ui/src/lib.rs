@@ -16,10 +16,11 @@ use taffy::prelude::*;
 use taffy::Position as TaffyPosition;
 
 pub use backend::{
-    BackendEvent, Headless, NoDisplay, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId,
+    BackendEvent, Display, Headless, NoDisplay, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId,
 };
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
-pub use reload::{CarriedState, CarriedSurface, Carry, Check, QUIET_MS};
+pub use link::{Render, RenderSettings};
+pub use reload::{CarriedState, Carry, Check, QUIET_MS};
 pub use shell::{Shell, SurfaceView};
 pub use tree::{StateError, Tree};
 
@@ -28,6 +29,7 @@ mod facts;
 mod frame_log;
 mod inspect;
 mod layout;
+mod link;
 mod look;
 mod message;
 mod motion;
@@ -793,7 +795,7 @@ fn frame_at(
     tree.settle();
     panics.extend(tree.runtime().take_panics());
     let (mut root, frame_facts) = tree.snapshot();
-    facts.merge(frame_facts);
+    facts.merge(frame_facts, 0);
     let now = tree.runtime().frame_time_ms();
     // The layout of the motion is not kept (the frame is laid out again by the surface), so its scale is not part of it.
     layout(&mut root, (width as f32, height as f32, 1.0), fs, measure, &Laid::default(), Some((motion, last, now)));

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+calloop = "0.14"
 kachel-diag = { path = "../kachel-diag" }
 kachel-ir = { path = "../kachel-ir" }
 kachel-render = { path = "../kachel-render" }

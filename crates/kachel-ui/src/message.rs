@@ -36,6 +36,10 @@ pub(crate) enum ToRender {
 /// keeps what the commit before gave it.
 #[derive(Default)]
 pub(crate) struct Commit {
+    /// The generation of the program (ADR 0034). The first commit of a new one replaces everything that is shown.
+    pub(crate) generation: u64,
+    /// The number of the commit, counted from 1 in each generation.
+    pub(crate) number: u64,
     /// The number of the last event the program has handled (`Event::number`); 0 before the first.
     pub(crate) handled: u64,
     /// The bars opened and closed, in order.
@@ -67,8 +71,10 @@ pub(crate) enum ToProgram {
     Opened,
     /// The backend did not open the bar (E0016 is printed).
     Refused(BarId),
-    /// The nodes that no surface of the bar shows any more: the program drops their facts.
-    Left { bar: BarId, nodes: Vec<Arc<str>> },
+    /// The nodes that no surface of the bar shows any more, after the commit `commit`: the program drops their facts.
+    Left { bar: BarId, nodes: Vec<Arc<str>>, commit: u64 },
+    /// Every open surface has shown a frame of this generation (once per generation).
+    AllShown,
     /// The first frame was presented (once, for the memory release of ADR 0058).
     Presented,
     /// The first frame that could not be drawn, with its error: the run ends.
@@ -77,6 +83,13 @@ pub(crate) enum ToProgram {
     NextFrame,
     /// The answer to `ToRender::Ask`.
     Answer(Answer),
+}
+
+impl ToProgram {
+    /// Whether the message holds for the program whatever its generation: it names no bar and no node of an older one.
+    pub(crate) fn outlives_generation(&self) -> bool {
+        matches!(self, ToProgram::Outputs(_) | ToProgram::Failed(_) | ToProgram::Answer(_))
+    }
 }
 
 /// An event for the handlers of the program. Each has a number, counted from 1; the commit that follows its handling names it.
@@ -123,8 +136,6 @@ pub(crate) enum Question {
     Structure,
     /// Whether a motion runs: `Answer::Yes`.
     Moving,
-    /// Whether every open surface has shown a frame: `Answer::Yes`.
-    AllShown,
     /// The surfaces that have shown a frame: `Answer::Surfaces`. With `frames`, each with the picture of its last frame.
     Surfaces { frames: bool },
     /// The picture of the surface, or of its node at the path: `Answer::Picture`.

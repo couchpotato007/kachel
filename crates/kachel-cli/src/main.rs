@@ -8,7 +8,7 @@ use kachel_diag::{
 use kachel_ir::{lower, parse_fake_niri, run, Clock, Fake, FakeNiri, FnId, Panic, Program, Runtime};
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::{analyze, analyze_std, Analysis, Arg};
-use kachel_ui::{Carry, Check, Headless, NoDisplay, Shell, SurfaceBackend, SurfaceView};
+use kachel_ui::{Carry, Check, Headless, NoDisplay, Render, RenderSettings, Shell, SurfaceBackend, SurfaceView};
 use kachel_wayland::{BackendError, WaylandBackend};
 use serde::Serialize;
 use std::cell::RefCell;
@@ -265,15 +265,15 @@ fn run_command(args: &[String]) -> ExitCode {
         let stdout = std::io::stdout();
         let mut out = BufWriter::new(stdout.lock());
         let end = if headless {
-            run_shell(program, &mut out, &run, Headless::default(), backend)
+            run_shell(program, &mut out, &run, Render::here(Headless::default(), &render_settings()), backend)
         } else if display {
-            match WaylandBackend::connect() {
-                Ok(shell_backend) => run_shell(program, &mut out, &run, shell_backend, backend),
+            match Render::thread(render_settings(), WaylandBackend::connect) {
+                Ok(render) => run_shell(program, &mut out, &run, render, backend),
                 Err(BackendError::Display(message)) => RunEnd::Display(message),
                 Err(BackendError::Library(message)) => RunEnd::Library(message),
             }
         } else {
-            run_shell(program, &mut out, &run, NoDisplay, backend)
+            run_shell(program, &mut out, &run, Render::here(NoDisplay, &render_settings()), backend)
         };
         let _ = out.flush();
         Some(end)
@@ -651,7 +651,7 @@ fn shell_side(path: &str, fake_args: &[String], json: bool, backend: Backend) ->
     on_stack(render_stack(backend), move || {
         let program = lower_path(&path).map_err(RunEnd::Driver)?;
         let mut out = Vec::new();
-        let end = run_shell(program, &mut out, &run, Headless::default(), backend);
+        let end = run_shell(program, &mut out, &run, Render::here(Headless::default(), &render_settings()), backend);
         let captured = shell_captured(end, out, json)?;
         Ok(Side { captured, files: run.taken_snapshot() })
     })
@@ -815,14 +815,22 @@ fn reload_check(path: String) -> Check {
     })
 }
 
-/// Runs the program on a shell whose surfaces are presented on `backend` (SPEC 10.4, ADR 0030, ADR 0032). A reload (ADR 0034)
-/// starts a new generation of the program on the same backend, with what the last one kept, and its fakes: the fakes are
+/// What the environment sets for the render side of a run: Reduce Motion (#124) and the frame log (#126).
+fn render_settings() -> RenderSettings {
+    RenderSettings {
+        reduced_motion: kachel_ui::reduced_from_env(),
+        frame_log: std::env::var_os("KACHEL_FRAME_LOG").map(PathBuf::from),
+    }
+}
+
+/// Runs the program on a shell whose surfaces are shown by `render` (SPEC 10.4, ADR 0030, ADR 0032, ADR 0078). A reload (ADR 0034)
+/// starts a new generation of the program on the same render side, with what the last one kept, and its fakes: the fakes are
 /// built once for the run, and the next generation takes them from the last one (ADR 0053, point 1).
 fn run_shell<B: SurfaceBackend>(
     program: Program,
     out: &mut dyn Write,
     run: &ShellRun,
-    backend: B,
+    render: Render<B>,
     engine: Backend,
 ) -> RunEnd {
     let mut fakes = match fakes_of(run) {
@@ -830,7 +838,7 @@ fn run_shell<B: SurfaceBackend>(
         Err(diagnostic) => return RunEnd::Driver(diagnostic),
     };
     let mut program = program;
-    let mut backend = backend;
+    let mut render = render;
     let mut carry = None;
     let mut panics = Vec::new();
     let mut refused = 0;
@@ -838,7 +846,7 @@ fn run_shell<B: SurfaceBackend>(
     let mut cache = kachel_jit::JitCache::default();
     loop {
         let main = program.main.expect("a checked program has a main");
-        match run_generation(&program, main, out, run, carry.take(), fakes, backend, engine, &mut cache) {
+        match run_generation(&program, main, out, run, carry.take(), fakes, render, engine, &mut cache) {
             Generation::Done(RunEnd::Done(last, count)) => {
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
@@ -846,7 +854,7 @@ fn run_shell<B: SurfaceBackend>(
             Generation::Done(end) => return keep_panics(panics, end),
             Generation::Reloaded {
                 program: next,
-                backend: next_backend,
+                render: next_render,
                 carry: next_carry,
                 fakes: next_fakes,
                 panics: done,
@@ -855,7 +863,7 @@ fn run_shell<B: SurfaceBackend>(
                 panics.extend(done);
                 refused += count;
                 program = next;
-                backend = next_backend;
+                render = next_render;
                 carry = Some(*next_carry);
                 fakes = *next_fakes;
             }
@@ -864,10 +872,17 @@ fn run_shell<B: SurfaceBackend>(
 }
 
 /// What a generation of the program ended with: the run is over, or the project was reloaded and the next generation runs
-/// the new program on the same backend, with what this one kept and its fakes.
-enum Generation<B> {
+/// the new program on the same render side, with what this one kept and its fakes.
+enum Generation<B: SurfaceBackend> {
     Done(RunEnd),
-    Reloaded { program: Program, backend: B, carry: Box<Carry>, fakes: Box<Fakes>, panics: Vec<Panic>, refused: usize },
+    Reloaded {
+        program: Program,
+        render: Render<B>,
+        carry: Box<Carry>,
+        fakes: Box<Fakes>,
+        panics: Vec<Panic>,
+        refused: usize,
+    },
 }
 
 /// Runs one generation of the program: its runtime and shell, from `main` until the loop ends or the project is reloaded.
@@ -881,7 +896,7 @@ fn run_generation<B: SurfaceBackend>(
     run: &ShellRun,
     carry: Option<Carry>,
     fakes: Fakes,
-    backend: B,
+    render: Render<B>,
     engine: Backend,
     cache: &mut kachel_jit::JitCache,
 ) -> Generation<B> {
@@ -918,13 +933,7 @@ fn run_generation<B: SurfaceBackend>(
         Ok(runtime) => runtime,
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
-    let mut shell = Shell::new(&mut runtime, program, backend);
-    // Reduce Motion (#124): read once, when this shell starts.
-    shell.set_reduced_motion(kachel_ui::reduced_from_env());
-    // The frame log (#126): read once, when this shell starts. A hot reload starts a shell, which logs to the same file.
-    if let Some(path) = std::env::var_os("KACHEL_FRAME_LOG") {
-        shell.log_frames(std::path::Path::new(&path));
-    }
+    let mut shell = Shell::on(&mut runtime, program, render);
     if compiled_count.is_some() {
         // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this thread.
         shell.after_main_starts(kachel_ir::release_startup_memory);
@@ -951,11 +960,11 @@ fn run_generation<B: SurfaceBackend>(
     }
     if let Some(next) = shell.take_reloaded() {
         let refused = shell.refused();
-        let (backend, carry) = shell.into_parts();
+        let (render, carry) = shell.into_parts();
         let (clock, niri) = runtime.take_fakes();
         return Generation::Reloaded {
             program: next,
-            backend,
+            render,
             carry: Box::new(carry),
             fakes: Box::new(Fakes { clock, niri }),
             panics,

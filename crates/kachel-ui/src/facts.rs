@@ -23,18 +23,19 @@ pub struct Fact {
 /// The facts of the nodes of a surface and of its popups and panels, by identity.
 #[derive(Debug, Clone, Default)]
 pub struct Facts {
-    nodes: HashMap<Arc<str>, Fact>,
+    /// Each with the number of the commit that brought it (`merge`).
+    nodes: HashMap<Arc<str>, (u64, Fact)>,
 }
 
 impl Facts {
     /// The fact of the node with the identity `ident`, if the node has one.
     pub fn get(&self, ident: &str) -> Option<&Fact> {
-        self.nodes.get(ident)
+        self.nodes.get(ident).map(|(_, fact)| fact)
     }
 
     /// Stores the fact of the node with the identity `ident`, replacing the one it had.
     pub fn insert(&mut self, ident: Arc<str>, fact: Fact) {
-        self.nodes.insert(ident, fact);
+        self.nodes.insert(ident, (0, fact));
     }
 
     /// The value of the prop `label` of the node `ident`.
@@ -48,10 +49,10 @@ impl Facts {
         self.prop(ident, label).filter(|value| matches!(value.info().ty(), Ty::Fn(..))).cloned()
     }
 
-    /// Takes the facts of `new`: each of its identities gets its new fact, and the other facts stay, as a node that is
+    /// Takes the facts of `new`, which come with the commit `commit`: each of its identities gets its new fact, and the other facts stay, as a node that is
     /// leaving keeps its last ones.
-    pub fn merge(&mut self, new: Facts) {
-        self.nodes.extend(new.nodes);
+    pub fn merge(&mut self, new: Facts, commit: u64) {
+        self.nodes.extend(new.nodes.into_iter().map(|(ident, (_, fact))| (ident, (commit, fact))));
     }
 
     /// Keeps only the facts whose identity `keep` accepts.
@@ -59,10 +60,13 @@ impl Facts {
         self.nodes.retain(|ident, _| keep(ident));
     }
 
-    /// Drops the facts of the nodes `idents`.
-    pub fn remove(&mut self, idents: &[Arc<str>]) {
+    /// Drops the facts of the nodes `idents`, which were gone after the commit `commit`. A node that a later commit brought
+    /// back keeps its fact.
+    pub fn remove(&mut self, idents: &[Arc<str>], commit: u64) {
         for ident in idents {
-            self.nodes.remove(ident);
+            if self.nodes.get(ident).is_some_and(|(since, _)| *since <= commit) {
+                self.nodes.remove(ident);
+            }
         }
     }
 }
@@ -99,9 +103,22 @@ mod tests {
         facts.insert(Arc::from("0/1"), fact(vec![("width", float(20.0))]));
         let mut new = Facts::default();
         new.insert(Arc::from("0"), fact(vec![("width", float(30.0))]));
-        facts.merge(new);
+        facts.merge(new, 1);
         assert_eq!(facts.prop("0", "width").map(|value| value.words()[0]), Some(30.0f64.to_bits()));
         assert_eq!(facts.prop("0/1", "width").map(|value| value.words()[0]), Some(20.0f64.to_bits()));
+    }
+
+    #[test]
+    fn a_node_that_came_back_in_a_later_commit_keeps_its_fact() {
+        let mut facts = Facts::default();
+        for (ident, commit) in [("0/1", 1), ("0/2", 3)] {
+            let mut new = Facts::default();
+            new.insert(Arc::from(ident), fact(vec![("width", float(1.0))]));
+            facts.merge(new, commit);
+        }
+        facts.remove(&[Arc::from("0/1"), Arc::from("0/2")], 2);
+        assert!(facts.get("0/1").is_none(), "the node was gone after commit 2");
+        assert!(facts.get("0/2").is_some(), "commit 3 brought the node back");
     }
 
     #[test]

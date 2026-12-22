@@ -1,21 +1,21 @@
 //! The render side of a shell (ADR 0078): the open surfaces and the backend they are presented on, their render trees, layout,
 //! fonts, motion, pointer, focus and hit testing, and the places of popups and panels. It takes `ToRender` and gives
 //! `ToProgram`, and holds nothing of the program: no value, no closure and no reference. A surface is drawn when the program
-//! committed a change of its tree, or when it is stale or moves; otherwise it is not touched (SPEC 10.4).
+//! committed a change of its tree, or when it is stale or moves; otherwise it is not touched (SPEC 10.4). It lives on the thread
+//! of the program or on its own (`link.rs`), and does not know which.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use kachel_ir::{Anchor, Runtime};
+use kachel_ir::Anchor;
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, RenderError};
 
-use crate::backend::{BackendEvent, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId};
+use crate::backend::{BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId};
 use crate::frame_log::{thread_cpu_us, FrameLog};
 use crate::message::{BarChange, BarId, Commit, KeyPress, ToProgram, ToRender};
 use crate::positioner;
-use crate::reload::CarriedSurface;
 use crate::render_tree::{Drawn, Exit, Reason, RenderTree};
 use crate::{popup_size, same_popup_size, Align, Bounds, Kind, Node, NodeData, Placement};
 
@@ -162,6 +162,14 @@ fn present_timed<B: SurfaceBackend>(
     presented
 }
 
+/// A surface of the last generation that the new one may reuse (ADR 0034): its id in the backend, what it was opened with, and
+/// its frames.
+struct CarriedSurface {
+    id: SurfaceId,
+    desc: SurfaceDesc,
+    frames: u64,
+}
+
 /// An open surface of the shell: the bar it belongs to, its id in the backend, what it was opened with,
 /// its frames so far, and its last frame.
 pub(crate) struct Open {
@@ -205,7 +213,7 @@ impl Open {
 }
 
 /// The render side of a shell. Its fields are its own: the program side reaches it only with `apply`, `frame` and `take`.
-pub(crate) struct RenderSide<B: SurfaceBackend> {
+pub struct RenderSide<B: SurfaceBackend> {
     backend: B,
     fonts: FontSystem,
     /// The text measurements of the layouts (ADR 0064). One per shell: a hot reload builds a new one, so it starts empty.
@@ -220,6 +228,11 @@ pub(crate) struct RenderSide<B: SurfaceBackend> {
     outputs: BTreeMap<String, (f32, f32)>,
     /// The number of the last event sent.
     events: u64,
+    /// The generation of the program and the number of the commit that was applied last.
+    generation: u64,
+    committed: u64,
+    /// The program was told that every surface of the generation has shown a frame.
+    all_shown: bool,
     /// The bars that get a frame of their whole tree: the program committed a change of it, or a surface of the bar could
     /// not be shown and its nodes are needed again. A bar whose surface is not ready stays here.
     due: BTreeSet<BarId>,
@@ -257,6 +270,13 @@ pub(crate) struct RenderSide<B: SurfaceBackend> {
     frame_log: Option<FrameLog>,
 }
 
+impl<B: Display> RenderSide<B> {
+    /// Reads and handles what the display has sent, without waiting.
+    pub(crate) fn pump(&mut self) {
+        self.backend.pump();
+    }
+}
+
 impl<B: SurfaceBackend> RenderSide<B> {
     pub(crate) fn new(backend: B) -> RenderSide<B> {
         RenderSide {
@@ -269,6 +289,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
             started: Instant::now(),
             outputs: BTreeMap::new(),
             events: 0,
+            generation: 0,
+            committed: 0,
+            all_shown: false,
             due: BTreeSet::new(),
             moving: BTreeSet::new(),
             kept: HashMap::new(),
@@ -297,25 +320,34 @@ impl<B: SurfaceBackend> RenderSide<B> {
         self.frame_log = FrameLog::open(path);
     }
 
-    /// Takes over the surfaces of the last generation (ADR 0034).
-    pub(crate) fn carry(&mut self, surfaces: Vec<CarriedSurface>) {
-        self.carried = surfaces;
-    }
-
-    /// The backend, and the surfaces that the next generation may reuse.
-    pub(crate) fn into_parts(self) -> (B, Vec<CarriedSurface>) {
-        let mut surfaces = self.carried;
-        surfaces.extend(self.open.into_iter().map(|open| CarriedSurface {
+    /// Makes room for a new generation of the program (ADR 0034): its first commit names every bar again, and the surfaces that
+    /// are open may be reused for them. What the display and the program were told before no longer counts.
+    fn restart(&mut self) {
+        let open = std::mem::take(&mut self.open);
+        self.carried.extend(open.into_iter().map(|open| CarriedSurface {
             id: open.id,
             desc: open.desc,
             frames: open.frames,
         }));
-        (self.backend, surfaces)
+        self.out.retain(ToProgram::outlives_generation);
+        self.measure = Measure::default();
+        self.due.clear();
+        self.moving.clear();
+        self.kept.clear();
+        self.presented = false;
+        self.all_shown = false;
+        self.popups_opened = 0;
+        self.panels_opened = 0;
+        self.skipped_popups.clear();
+        self.warned_ids.clear();
+        self.compositor_dismissed.clear();
+        self.focused = None;
+        self.next_focus = None;
     }
 
-    /// Starts the backend on the loop of `runtime`, on which both sides run.
-    pub(crate) fn start(&mut self, runtime: &mut Runtime<'_>) {
-        self.backend.start(runtime);
+    /// The generation of the program whose bars are shown; 0 before the first commit.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub(crate) fn backend(&self) -> &B {
@@ -347,6 +379,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
     }
 
     fn commit(&mut self, commit: Commit) {
+        if commit.generation != self.generation {
+            self.restart();
+            self.generation = commit.generation;
+        }
+        self.committed = commit.number;
         for change in commit.bars {
             match change {
                 BarChange::Open { bar, output, anchor, width, height, scale } => {
@@ -480,7 +517,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let nodes: Vec<Arc<str>> = kept.iter().filter(|ident| !shown.contains(*ident)).cloned().collect();
         *kept = shown;
         if !nodes.is_empty() {
-            self.out.push(ToProgram::Left { bar, nodes });
+            self.out.push(ToProgram::Left { bar, nodes, commit: self.committed });
         }
     }
 
@@ -985,6 +1022,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
         // A paced backend answers each frame with a callback (`frame_callback`): no timer is needed (ADR 0032).
         if animating && !self.backend.paces_frames() {
             self.out.push(ToProgram::NextFrame);
+        }
+        let shown = self.committed > 0 && self.open.iter().all(|open| open.view.root().is_some());
+        if shown && !std::mem::replace(&mut self.all_shown, true) {
+            self.out.push(ToProgram::AllShown);
         }
     }
 

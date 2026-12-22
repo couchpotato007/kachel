@@ -954,6 +954,7 @@ version = "0.1.0"
 name = "kachel-ui"
 version = "0.1.0"
 dependencies = [
+ "calloop",
  "kachel-diag",
  "kachel-ir",
  "kachel-render",

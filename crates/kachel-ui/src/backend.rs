@@ -2,8 +2,9 @@
 //! the two backends without one (`Headless`, `NoDisplay`).
 
 use std::collections::{BTreeMap, HashMap};
+use std::os::fd::OwnedFd;
 
-use kachel_ir::{Anchor, Runtime};
+use kachel_ir::Anchor;
 use kachel_render::{DrawList, FontSystem, RenderError};
 
 use crate::{Align, Bounds, Keyboard, Placement, Position};
@@ -96,9 +97,6 @@ pub enum BackendEvent {
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
 /// presents them as layer-shell surfaces (ADR 0032).
 pub trait SurfaceBackend {
-    /// Called once before `main`, with the runtime. A backend that waits on the display inserts its source here and gives
-    /// the outputs it knows; the run is then kept alive by it (ADR 0032).
-    fn start(&mut self, _runtime: &mut Runtime<'_>) {}
     /// Opens a surface and returns its id. An error is shown and the surface is not opened.
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String>;
     /// The scale a surface is rendered at, for the scale its output asks for. The default is the scale itself; a display
@@ -131,6 +129,16 @@ pub trait SurfaceBackend {
     fn paces_frames(&self) -> bool {
         false
     }
+}
+
+/// A backend that is connected to a display (ADR 0032). It lives on the render thread (ADR 0078) and paces the frames.
+pub trait Display: SurfaceBackend {
+    /// The outputs of the display, by name, as they are now.
+    fn outputs(&self) -> BTreeMap<String, niri_ipc::Output>;
+    /// The connection: it is readable when the display has sent something.
+    fn connection(&self) -> OwnedFd;
+    /// Reads and handles what the display has sent, without waiting, and sends what is queued for it.
+    fn pump(&mut self);
 }
 
 /// The backend of a run without a display (`kachel run` with no `$WAYLAND_DISPLAY`, ADR 0032): no bar can be shown. Each

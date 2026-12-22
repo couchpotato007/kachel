@@ -1,11 +1,11 @@
 //! The program side of a shell (SPEC 10.4, 10.6, ADR 0030, ADR 0078): the tree of the program, the facts of its nodes, the
 //! handlers, the inspector and the hot reload. The runtime queues the surfaces that the program opens and closes; this module
 //! builds their trees (`Tree`), commits what changed to the render side, and runs the handlers of the events that come back.
-//! Both sides run on the loop of the runtime, in turns.
+//! On a display the render side has its own thread; else both run on the loop of the runtime, in turns (`link.rs`).
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use kachel_ir::{
@@ -17,12 +17,12 @@ use serde_json::{json, Value as Json};
 use crate::backend::SurfaceBackend;
 use crate::facts::Facts;
 use crate::inspect::{CarriedWait, Inspector};
+use crate::link::{Render, RenderSettings};
 use crate::message::{
     Action, Answer, BarChange, BarId, Commit, Event, KeyPress, NodeRef, Question, Shown, ToProgram, ToRender,
 };
 use crate::motion::FRAME_MS;
 use crate::reload::{Carry, Check, Reload, QUIET_MS};
-use crate::render_side::RenderSide;
 use crate::{scene, Tree};
 
 /// One open bar as the snapshot of a run shows it (ADR 0030): its output, the number of frames rendered for it, its scene (as
@@ -37,7 +37,11 @@ pub struct SurfaceView {
 /// The shell of a run: the program side, and the render side that it exchanges messages with.
 pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) tree: Tree<'s, 'a>,
-    pub(crate) render: RenderSide<B>,
+    pub(crate) render: Render<B>,
+    /// The number of the generation that this shell runs (ADR 0034).
+    generation: u64,
+    /// The messages of the render side that wait until the inspector has its reply.
+    later: Vec<ToProgram>,
     /// The open bars: their names and the scopes of their trees.
     bars: Vec<(BarId, usize)>,
     /// The bars opened and closed since the last commit.
@@ -45,8 +49,10 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     /// The number of the last event that was handled, and the one that the last commit named.
     handled: u64,
     acknowledged: u64,
-    /// Whether this generation has sent its first commit.
-    committed: bool,
+    /// The number of the last commit of this generation; 0 before the first.
+    commits: u64,
+    /// Every surface of this generation has shown a frame.
+    all_shown: bool,
     /// The sizes of the outputs, as the render side has them.
     outputs: BTreeMap<String, (f32, f32)>,
     /// The facts of the nodes of each bar and of its popups and panels (ADR 0078, #142). A commit merges the facts of its
@@ -105,28 +111,25 @@ fn key_record(press: &KeyPress) -> Owned {
 }
 
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
-    /// Sets Reduce Motion (#124) for the surfaces opened from now on. The caller reads it once (`motion::reduced_from_env`).
-    pub fn set_reduced_motion(&mut self, reduced: bool) {
-        self.render.set_reduced_motion(reduced);
-    }
-
-    /// Writes the frame log (`KACHEL_FRAME_LOG`, #126) to the file at `path`: one line per frame that presents a surface. A
-    /// file that cannot be opened prints W0016 and the run goes on without the log.
-    pub fn log_frames(&mut self, path: &Path) {
-        self.render.log_frames(path);
-    }
-
-    /// A shell of `program` on `runtime`, presented on `backend`. The runtime takes the surfaces of `shell.bar` from now on.
+    /// A shell of `program` on `runtime`, presented on `backend` from the thread of the program.
     pub fn new(runtime: &'s mut Runtime<'a>, program: &'a Program, backend: B) -> Self {
+        Shell::on(runtime, program, Render::here(backend, &RenderSettings::default()))
+    }
+
+    /// A shell of `program` on `runtime`, shown by `render`. The runtime takes the surfaces of `shell.bar` from now on.
+    pub fn on(runtime: &'s mut Runtime<'a>, program: &'a Program, render: Render<B>) -> Self {
         runtime.enable_surfaces();
         Shell {
             tree: Tree::new(runtime, program),
-            render: RenderSide::new(backend),
+            render,
+            generation: 1,
+            later: Vec::new(),
             bars: Vec::new(),
             changes: Vec::new(),
             handled: 0,
             acknowledged: 0,
-            committed: false,
+            commits: 0,
+            all_shown: false,
             outputs: BTreeMap::new(),
             facts: HashMap::new(),
             inspect_path: None,
@@ -164,12 +167,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Starts the shell as the next generation of a reloaded program: its generation and the states it keeps (ADR 0034).
     pub fn resume(&mut self, mut carry: Carry) {
+        self.generation = carry.generation;
         self.reload.generation = carry.generation;
         self.reload.started = carry.started;
         self.reload.ms = carry.ms;
         self.reload.compiled = carry.compiled;
         self.tree.adopt(carry.states);
-        self.render.carry(carry.surfaces);
         self.revision = carry.revision + 1;
         // The inspector lives across the reload (#122): its listener is watched before `main` runs, so the socket never
         // goes away, and a connection made in the gap waits for this generation.
@@ -190,26 +193,24 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// The backend, and what the next generation of the program keeps: the generation, the states (ADR 0034), and the times
+    /// The render side, and what the next generation of the program keeps: the generation, the states (ADR 0034), and the times
     /// of the reloads (ADR 0053, point 2).
-    pub fn into_parts(mut self) -> (B, Carry) {
+    pub fn into_parts(mut self) -> (Render<B>, Carry) {
         let now = self.tree.runtime().frame_time_ms();
         let waits: Vec<CarriedWait> =
             std::mem::take(&mut self.parked).into_iter().map(|wait| wait.carry(now)).collect();
         let inspector = self.inspector.take().map(|inspector| inspector.into_carry(waits));
         let states = self.tree.carry_out();
-        let (backend, surfaces) = self.render.into_parts();
         let carry = Carry {
             generation: self.reload.generation,
             states,
-            surfaces,
             started: self.reload.started,
             ms: self.reload.ms,
             compiled: self.reload.compiled,
             inspector,
             revision: self.revision,
         };
-        (backend, carry)
+        (self.render, carry)
     }
 
     /// The number of surfaces the backend refused to open (each was reported as E0016).
@@ -239,7 +240,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// and of the components, in order. A panic of `main` ends the run, and so does the first frame the GPU cannot draw
     /// (`render_error`).
     pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
-        self.render.start(self.tree.runtime());
+        self.render.attach(self.tree.runtime());
         self.tree.runtime().start_main(main)?;
         self.release_memory();
         if let Some(started) = self.reload.started.take() {
@@ -257,7 +258,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             // The first frames of a resumed generation are there: what waited for them is answered before the loop sleeps,
             // and the next iteration applies what the answers changed (#122).
-            if self.awaits_first_frame && self.is(Question::AllShown) {
+            if self.awaits_first_frame && self.all_shown {
                 self.awaits_first_frame = false;
                 self.serve_inspector();
                 if self.reload.reloaded.is_some() {
@@ -306,9 +307,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         scene
     }
 
-    /// The backend the surfaces were presented on.
+    /// The backend the surfaces were presented on, for a shell that has no render thread.
     pub fn backend(&self) -> &B {
-        self.render.backend()
+        self.render.backend().expect("the backend is on this thread")
     }
 
     /// The facts of the nodes of `bar`: a commit merges them before the render side can show its nodes, so a shown surface has
@@ -317,10 +318,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.facts.get(&bar).expect("a surface with a frame has its facts")
     }
 
-    /// Lets the render side take the input of the display, and handles what comes of it (ADR 0032). The trees are settled and
-    /// drawn after it, as after an event.
+    /// Handles what the render thread has sent, or lets a render side on this thread take the input of its backend and handles
+    /// what comes of it (ADR 0032). The trees are settled and drawn after it, as after an event.
     pub(crate) fn handle_input(&mut self) {
         if !self.render.take_input() {
+            self.receive();
             return;
         }
         self.receive();
@@ -428,21 +430,24 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 continue;
             };
             let (handed, facts) = self.tree.surface_changes(scope);
-            self.facts.entry(bar).or_default().merge(facts);
+            self.facts.entry(bar).or_default().merge(facts, self.commits + 1);
             trees.push((bar, handed));
         }
         let bars = std::mem::take(&mut self.changes);
-        if self.committed && bars.is_empty() && trees.is_empty() && self.handled == self.acknowledged {
+        if self.commits > 0 && bars.is_empty() && trees.is_empty() && self.handled == self.acknowledged {
             return;
         }
-        self.committed = true;
+        self.commits += 1;
         self.acknowledged = self.handled;
-        self.render.apply(ToRender::Commit(Commit { handled: self.handled, bars, trees }));
+        let (generation, number, handled) = (self.generation, self.commits, self.handled);
+        self.render.apply(ToRender::Commit(Commit { generation, number, handled, bars, trees }));
     }
 
     /// Handles the messages of the render side, in order.
     pub(crate) fn receive(&mut self) {
-        for message in self.render.take() {
+        let mut messages = std::mem::take(&mut self.later);
+        messages.extend(self.render.take(self.generation));
+        for message in messages {
             self.handle(message);
         }
     }
@@ -458,11 +463,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 self.remove_bar(bar);
                 self.tree.runtime().refuse_surface(bar);
             }
-            ToProgram::Left { bar, nodes } => {
+            ToProgram::Left { bar, nodes, commit } => {
                 if let Some(facts) = self.facts.get_mut(&bar) {
-                    facts.remove(&nodes);
+                    facts.remove(&nodes, commit);
                 }
             }
+            ToProgram::AllShown => self.all_shown = true,
             ToProgram::Presented => self.release_memory(),
             ToProgram::Failed(error) => self.render_error = Some(error),
             ToProgram::NextFrame => {
@@ -473,17 +479,22 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// Asks the render side, and handles what it had sent before the answer.
+    /// Asks the render side. What the user or the display did before the answer waits until the reply is written, so that it
+    /// changes nothing in between; an input of the inspector comes after it, as the events are handled in order.
     pub(crate) fn ask(&mut self, question: Question) -> Answer {
-        self.render.apply(ToRender::Ask(question));
-        let mut answer = None;
-        for message in self.render.take() {
+        let (before, answer) = self.render.ask(self.generation, question);
+        for message in before {
             match message {
-                ToProgram::Answer(given) => answer = Some(given),
+                ToProgram::Event(_) | ToProgram::Outputs(_) => self.later.push(message),
                 other => self.handle(other),
             }
         }
-        answer.expect("every question has an answer")
+        if matches!(answer, Answer::Input(_)) {
+            for message in std::mem::take(&mut self.later) {
+                self.handle(message);
+            }
+        }
+        answer
     }
 
     /// Asks a question that is answered with `Answer::Yes`.
@@ -502,6 +513,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Runs the handlers of `event`, each as a transaction (`run_closure`). The handler is the one that the node has now. The
     /// first panic ends the event and is returned.
     pub(crate) fn deliver(&mut self, event: Event) -> Result<Delivered, Panic> {
+        // The handlers of an event see what the event before it changed.
+        if self.handled != self.acknowledged {
+            self.tree.settle();
+            self.commit();
+        }
         let Event { number, bar, action } = event;
         self.handled = number;
         let mut delivered = Delivered::default();

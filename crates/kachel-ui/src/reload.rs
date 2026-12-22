@@ -10,7 +10,6 @@ use std::time::Instant;
 use kachel_diag::{report_to_json, report_to_text, Report};
 use kachel_ir::{Owned, Program};
 
-use crate::backend::{SurfaceDesc, SurfaceId};
 use crate::inspect::CarriedInspector;
 
 /// The delay after the last change before the project is checked, on the loop clock (ADR 0034).
@@ -30,20 +29,12 @@ pub struct CarriedState {
     pub value: Owned,
 }
 
-/// A surface that the next generation may reuse (ADR 0034): its id in the backend, what it was opened with, and its frames.
-pub struct CarriedSurface {
-    pub id: SurfaceId,
-    pub desc: SurfaceDesc,
-    pub frames: u64,
-}
-
-/// What a generation hands on to the next one when the project is reloaded (ADR 0034): the generation number, the
-/// states it keeps, its surfaces, and the time of the reload that runs (`started`, ADR 0053, point 2) and of the last
+/// What a generation hands on to the next one when the project is reloaded (ADR 0034), beside the render side with its
+/// surfaces: the generation number, the states it keeps, and the time of the reload that runs (`started`, ADR 0053, point 2) and of the last
 /// successful one (`ms`).
 pub struct Carry {
     pub generation: u64,
     pub states: Vec<CarriedState>,
-    pub surfaces: Vec<CarriedSurface>,
     pub started: Option<Instant>,
     pub ms: Option<u64>,
     /// The instances the last reload compiled on the JIT (`reload.status`, "compiled"); None on the interpreter.
