@@ -28,13 +28,14 @@ The design keeps the language minimal (ADR 0010): the two modifiers are utilitie
    value at once. Drivers (springs, tweens) do not run on this: a `starting` value is a transition.
 
 3. **Exiting and ghosts.** `exiting([...])` is folded only for a ghost (`State::exiting`). The motion keeps, for each node
-   of a frame that has an `exiting` modifier, a copy of its subtree as shown, its parent's identity, the identity of its
-   previous sibling and the inherited values it was folded under. When such a node is missing from the next frame and its
+   of a frame that has an `exiting` modifier, a copy of its subtree as shown, its parent's identity, the identities of
+   its previous siblings and the inherited values it was folded under. When such a node is missing from the next frame and its
    parent is still there, it becomes a ghost:
    - the ghost is a frozen copy of the subtree; its root runs to the `exiting` values of its style, the covered fields on
      its transition (kind `exiting`), the others jump; its descendants are frozen and run nothing;
-   - a ghost is put back into the tree before layout, after its previous sibling if that is still there, else at the end
-     of its parent's children, so it takes its place in the layout until its glide is done;
+   - a ghost is put back into the tree before layout, after the nearest previous sibling that is still there, else before
+     all children of its parent, so it keeps its place in the layout until its glide is done (until #125 it went to the end
+     of the children when the one sibling before it was gone or it was the first child);
    - a ghost whose parent is gone is dropped; a ghost with no field to glide is no ghost at all;
    - a ghost is removed in the frame its last run is done.
 
@@ -57,3 +58,9 @@ The design keeps the language minimal (ADR 0010): the two modifiers are utilitie
   The identity is a string that is compared, never parsed.
 - Golden coverage: `enter_if`, `exit_if`, `exit_toggle_quick`, `for_keyed_reorder`, `enter_first_frame` (inspect), and the
   clock of the sample bar (`sample_bar`, date on click).
+
+## Amendment (2026-12-22, #125, decided by Claude, for review)
+
+A ghost, or any sibling that comes or goes, moves the index of the nodes after it. The pointer of a surface keeps index paths,
+so each frame moves its hovered and pressed paths to the new tree by the identities of the nodes: a node stays hovered while a
+sibling leaves, and a press and a release around the change are one click. A node that is gone is no longer hovered.

@@ -12,7 +12,7 @@ use kachel_ir::{Anchor, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, Surf
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, RenderError};
 use serde_json::{json, Value as Json};
 
-use crate::inspect::{can_dismiss, grabs, mark, CarriedWait, Inspector, KeyPress, Pointer};
+use crate::inspect::{can_dismiss, follow, grabs, mark, CarriedWait, Inspector, KeyPress, Pointer};
 use crate::motion::{Motion, FRAME_MS};
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
@@ -350,6 +350,26 @@ pub(crate) struct Open {
     pub(crate) pass: LayoutPass,
     /// The transitions of the surface (ADR 0067): their colours, and whether one still runs after the last frame.
     pub(crate) motion: Motion,
+}
+
+impl Open {
+    /// Marks the nodes of the snapshot `node` with the pointer and the focus of this surface. The pointer's paths are those
+    /// of the tree that was drawn last, which may have other siblings (#125).
+    fn mark(&self, node: &mut Node) {
+        let pointer = match &self.last {
+            Some((last, _)) => follow(&self.pointer, last, node),
+            None => self.pointer.clone(),
+        };
+        mark(node, "0", &pointer, self.focus.as_deref());
+    }
+
+    /// Records the tree that was drawn, and moves the paths of the pointer to it (#125).
+    fn show(&mut self, node: Node, list: DrawList) {
+        if let Some((last, _)) = &self.last {
+            self.pointer = follow(&self.pointer, last, &node);
+        }
+        self.last = Some((node, list));
+    }
 }
 
 /// One open surface as the snapshot of a run shows it (ADR 0030): its output, the number of frames rendered for it, its scene
@@ -971,7 +991,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             shown.exiting = true;
             *node = shown;
         } else {
-            mark(node, "0", &open.pointer, open.focus.as_deref());
+            open.mark(node);
             crate::resolve(node, crate::style::Inherit::default());
             motion.step(node, now);
         }
@@ -1162,7 +1182,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         note_duplicate_ids(&mut self.warned_ids, &self.open[index].name, &node);
         let open = &mut self.open[index];
         open.frames += 1;
-        open.last = Some((node, list));
+        open.show(node, list);
         open.frame = None;
         open.laid_out_at = Some((width, height, scale));
         open.pass = pass;
@@ -1205,13 +1225,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.desc.width = width;
             open.desc.height = height;
             let scale = open.desc.scale;
-            let pointer = open.pointer.clone();
-            let focus = open.focus.clone();
             // The last layout is reused only at the same size and scale (ADR 0064); a hot reload has no last layout.
             let same_size = open.laid_out_at == Some((width, height, scale));
-            let previous = open.last.as_ref().filter(|_| same_size).map(|(node, _)| node);
             let mut node = self.tree.surface_snapshot(scope);
-            mark(&mut node, "0", &pointer, focus.as_deref());
+            open.mark(&mut node);
+            let previous = open.last.as_ref().filter(|_| same_size).map(|(node, _)| node);
             let pass = layout(
                 &mut node,
                 width,
@@ -1245,7 +1263,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.frames += 1;
             let requests = popups_of(&node, width, height);
             let (id, origin, desc) = (open.id, open.origin, open.desc.clone());
-            open.last = Some((node, list));
+            open.show(node, list);
             open.frame = None;
             open.laid_out_at = Some((width, height, scale));
             open.pass = pass;

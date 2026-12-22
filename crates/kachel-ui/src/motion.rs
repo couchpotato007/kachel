@@ -697,13 +697,13 @@ pub fn reduced_from_env() -> bool {
     std::env::var("KACHEL_REDUCED_MOTION").is_ok_and(|value| value == "1")
 }
 
-/// A node of a frame with an `exiting` modifier: its subtree as it was shown, its parent, the identity of its previous
-/// sibling and the inherited values it was folded under.
+/// A node of a frame with an `exiting` modifier: its subtree as it was shown, its parent, the identities of its previous
+/// siblings (the nearest first) and the inherited values it was folded under.
 #[derive(Debug, Clone)]
 struct LastNode {
     node: Node,
     parent: Rc<str>,
-    previous: Option<Rc<str>>,
+    previous: Vec<Rc<str>>,
     inherit: style::Inherit,
 }
 
@@ -712,7 +712,7 @@ struct LastNode {
 struct Ghost {
     node: Node,
     parent: Rc<str>,
-    previous: Option<Rc<str>>,
+    previous: Vec<Rc<str>>,
     props: NodeProps,
 }
 
@@ -787,6 +787,17 @@ impl Motion {
         }
         for ghost in &ghosts {
             insert_ghost(root, ghost);
+        }
+        // `visit` ran before the ghosts were put back: a node that leaves after them needs them among its siblings, to keep
+        // its place.
+        for (ident, last) in self.exits.iter_mut() {
+            if ghosts.iter().any(|ghost| ghost.parent == last.parent) {
+                if let Some(parent) = find_mut(root, &last.parent) {
+                    let before = parent.children.iter().take_while(|child| *child.ident != **ident);
+                    last.previous = before.map(|child| Rc::clone(&child.ident)).collect();
+                    last.previous.reverse();
+                }
+            }
         }
         running |= !ghosts.is_empty();
         self.nodes = next;
@@ -914,17 +925,17 @@ fn advance(ghost: &mut Ghost, now: i64) -> bool {
     ghost.props.iter().any(|(_, prop)| prop.run.is_some())
 }
 
-/// Puts a copy of a ghost back into the tree after its previous sibling if that is still there, else at the end of its
-/// parent's children (#112). A parent that is not in the tree takes nothing.
+/// Puts a copy of a ghost back into the tree where it was: after the nearest of its previous siblings that is still there,
+/// else before all children of its parent (#112, #125). A parent that is not in the tree takes nothing.
 fn insert_ghost(root: &mut Node, ghost: &Ghost) {
     let Some(parent) = find_mut(root, &ghost.parent) else {
         return;
     };
     let at = ghost
         .previous
-        .as_ref()
-        .and_then(|previous| parent.children.iter().position(|child| child.ident == *previous))
-        .map_or(parent.children.len(), |i| i + 1);
+        .iter()
+        .find_map(|previous| parent.children.iter().position(|child| child.ident == *previous))
+        .map_or(0, |i| i + 1);
     parent.children.insert(at, ghost.node.clone());
 }
 
@@ -1060,19 +1071,19 @@ fn visit(
         pass.next.insert(ident.to_string(), props);
         return;
     }
-    let mut previous_child: Option<Rc<str>> = None;
-    for child in node.children.iter_mut() {
+    for at in 0..node.children.len() {
+        let child = &mut node.children[at];
         visit(pass, child, child_color, child_inherit, false);
+        let child = &node.children[at];
         if node_has_modifier(element_root(child), Some(ModifierKind::Exiting)) {
             let last = LastNode {
                 node: child.clone(),
                 parent: Rc::clone(&ident),
-                previous: previous_child.clone(),
+                previous: node.children[..at].iter().rev().map(|before| Rc::clone(&before.ident)).collect(),
                 inherit: child_inherit,
             };
             pass.exits.insert(child.ident.to_string(), last);
         }
-        previous_child = Some(Rc::clone(&child.ident));
     }
     pass.next.insert(ident.to_string(), props);
 }

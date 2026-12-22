@@ -565,6 +565,25 @@ fn has(paths: &[String], path: &str) -> bool {
     paths.iter().any(|p| p == path)
 }
 
+/// The pointer with its paths, which are paths of `old`, as paths of `new` (#125): a sibling that comes or leaves moves the
+/// index of a node, and its identity stays. A node that is not in `new` is left out.
+pub(crate) fn follow(pointer: &Pointer, old: &Node, new: &Node) -> Pointer {
+    let moved = |path: &String| path_of(new, &node_at(old, path).ok()?.ident, "0");
+    Pointer {
+        at: pointer.at,
+        hovered: pointer.hovered.iter().filter_map(moved).collect(),
+        pressed: pointer.pressed.as_ref().and_then(moved),
+    }
+}
+
+/// The index path of the node with the identity `ident` in `node`, which is at `path`, and below.
+fn path_of(node: &Node, ident: &str, path: &str) -> Option<String> {
+    if &*node.ident == ident {
+        return Some(path.to_string());
+    }
+    node.children.iter().enumerate().find_map(|(i, child)| path_of(child, ident, &format!("{path}/{i}")))
+}
+
 /// Sets the hovered, pressed and focused flags of a snapshot from the pointer and the focus of its surface, before layout
 /// reads them.
 pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer, focus: Option<&str>) {

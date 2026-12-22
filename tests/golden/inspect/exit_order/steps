@@ -1,0 +1,22 @@
+# The first child leaves: it fades at its place, before the others.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/0
+advance 100ms
+inspect --socket {socket} tree
+# Two more leave together while it is still leaving: the order stays a, b, c, last.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/1
+advance 50ms
+inspect --socket {socket} tree
+settle
+inspect --socket {socket} tree
+# A click on `last` brings `a` back, and the next one makes it leave. The pointer stays on `last`: it is hovered while `a`
+# fades. A press in the fade and a release after it are one click, though the index of `last` has changed: `a` comes back.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0/0 action=down
+inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=up
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0/1 action=down
+inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=up
+advance 100ms
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 node=0/0/0/1 action=down
+settle
+inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 x=3 y=5 action=up
+inspect --socket {socket} tree
