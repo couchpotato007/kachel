@@ -61,6 +61,7 @@ end
   properties. A record that is not a literal has every field.
 - **Modifier blocks** are checked against the prop table. Handlers, `id`, `text`, `place` and nested modifiers are not allowed
   in them. `pressed` wins over `hover`.
+- A modifier that is not a block literal is E0333; an entry a block may not hold is E0334; an unknown entry is E0306 (M6-05).
 - `justify = Stretch` acts as `Start` and `align = Between` as `Start`, as in CSS; on a `Popup` both place it at the `Center` (M6-02).
 - `place` puts a child of a `Box` at one of the nine places of the Box's content box, out of the flow; `x` and `y` move it right
   and down; `x` or `y` alone mean `TopLeft`. In a `Row` or `Column` they are E0330 where the checker sees them, and ignored

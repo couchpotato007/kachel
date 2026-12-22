@@ -1290,6 +1290,9 @@ impl<'a> Lowerer<'a> {
                     PropTy::Int => Ty::Int,
                     PropTy::Color => Ty::Color,
                     PropTy::Float => Ty::Float,
+                    // A placeholder: a block's type is its literal's, checked by `modifier_block` (sema) and taken from the
+                    // model (lowering).
+                    PropTy::Modifier => Ty::Unit,
                     PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),

@@ -2436,13 +2436,20 @@ impl<'a> Checker<'a> {
                 match found {
                     Some(k) if !set[k] && target.is_some() => {
                         set[k] = true;
-                        let t = self.expr(value);
-                        let ty = expected[k].1.clone();
-                        self.unify(
-                            &ty,
-                            &t,
-                            &Reason { span: value.span.clone(), origin: None, desc: value_desc(value) },
-                        );
+                        if matches!(prop_name.as_str(), "hover" | "pressed")
+                            && !matches!(target, Some(ElementRef::Component(_)))
+                        {
+                            // A modifier block is checked entry by entry, not as one value of the prop's type (ADR 0076).
+                            self.modifier_block(&prop_name, &elem_name, value, &expected);
+                        } else {
+                            let t = self.expr(value);
+                            let ty = expected[k].1.clone();
+                            self.unify(
+                                &ty,
+                                &t,
+                                &Reason { span: value.span.clone(), origin: None, desc: value_desc(value) },
+                            );
+                        }
                         if prop_name == "style" {
                             style_span.get_or_insert(prop_span.clone());
                         } else if elements::NAMED_LOOK_PROPS.contains(&prop_name.as_str())
@@ -2452,33 +2459,8 @@ impl<'a> Checker<'a> {
                         {
                             named_span.get_or_insert(prop_span.clone());
                         }
-                        // E0329 (M6, ADR 0076): padding and gap are 0px or more; a margin may be negative.
-                        if !matches!(target, Some(ElementRef::Component(_)))
-                            && (prop_name.starts_with("padding") || prop_name == "gap")
-                            && is_negative_length(value)
-                        {
-                            self.push(
-                                "E0329",
-                                format!("`{prop_name}` cannot be negative"),
-                                value.span.clone(),
-                                vec![(value.span.clone(), "a negative length".into())],
-                                vec!["padding and gap are 0px or more".into()],
-                                vec![],
-                            );
-                        }
-                        // E0331 (M6, ADR 0076): a literal opacity is 0.0 to 1.0; a computed one is clamped.
-                        if prop_name == "opacity"
-                            && !matches!(target, Some(ElementRef::Component(_)))
-                            && is_float_outside_unit(value)
-                        {
-                            self.push(
-                                "E0331",
-                                "`opacity` must be between 0.0 and 1.0".into(),
-                                value.span.clone(),
-                                vec![(value.span.clone(), "outside 0.0 to 1.0".into())],
-                                vec!["0.0 is invisible, 1.0 is opaque; a computed value is clamped".into()],
-                                vec![],
-                            );
+                        if !matches!(target, Some(ElementRef::Component(_))) {
+                            self.literal_checks(&prop_name, value);
                         }
                         if prop_name == "id" && matches!(target, Some(t) if !matches!(t, ElementRef::Component(_))) {
                             self.element_id(value);
@@ -2495,22 +2477,7 @@ impl<'a> Checker<'a> {
                                     vec![(prop_span, "set again here".into())],
                                 );
                             } else {
-                                // A typo's hint: the prop of this element with the closest name, as a note and a fix.
-                                let names = expected.iter().map(|(n, _, _)| n.as_str());
-                                let hint = elements::closest_name(&prop_name, names).map(str::to_string);
-                                let notes = hint.iter().map(|h| format!("did you mean `{h}`?")).collect();
-                                let fixes = hint
-                                    .iter()
-                                    .map(|h| (format!("rename the prop to `{h}`"), prop_span.clone(), h.clone()))
-                                    .collect();
-                                self.push(
-                                    "E0306",
-                                    format!("`{elem_name}` has no prop `{prop_name}`"),
-                                    prop_span.clone(),
-                                    vec![(prop_span, "not a prop of this element".into())],
-                                    notes,
-                                    fixes,
-                                );
+                                self.unknown_prop(&elem_name, &prop_name, prop_span.clone(), &expected);
                             }
                         }
                     }
@@ -2598,6 +2565,113 @@ impl<'a> Checker<'a> {
 
     /// The props of a built-in element, in declaration order (SPEC 10.1), each with its type and how it is filled in
     /// when it is left out. Every element also takes `width` and `height`, which are optional.
+    /// A modifier block, `hover = {...}` or `pressed = {...}` (M6, ADR 0076): a record literal of the element's own properties.
+    /// Each entry is checked like the element's own property of that name: E0334 if the block may not hold it, E0306 if the
+    /// element has no such prop, and E0333 if the value is not a literal block at all.
+    fn modifier_block(&mut self, prop_name: &str, elem_name: &str, value: &Expr, expected: &[(String, Ty, PropFill)]) {
+        let ExprKind::Record(fields) = &value.kind else {
+            self.push(
+                "E0333",
+                format!("`{prop_name}` takes a block of properties"),
+                value.span.clone(),
+                vec![(value.span.clone(), "not a block".into())],
+                vec![format!("write the properties it changes: `{prop_name} = {{ color = #ffffff }}`")],
+                vec![],
+            );
+            self.expr(value);
+            return;
+        };
+        let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
+        self.check_duplicates(&names, "a modifier block");
+        let mut pairs = Vec::new();
+        for f in fields {
+            let name = f.name.name.as_str();
+            if elements::NOT_IN_BLOCK.contains(&name) {
+                self.push(
+                    "E0334",
+                    format!("`{name}` cannot change in a modifier"),
+                    f.name.span.clone(),
+                    vec![(f.name.span.clone(), format!("not allowed in `{prop_name}`"))],
+                    vec![
+                        "a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other \
+                         modifiers are not allowed"
+                            .into(),
+                    ],
+                    vec![],
+                );
+                self.expr(&f.value);
+                continue;
+            }
+            match expected.iter().find(|(n, _, _)| n.as_str() == name) {
+                Some((_, ty, _)) => {
+                    let t = self.expr(&f.value);
+                    let reason = Reason { span: f.value.span.clone(), origin: None, desc: value_desc(&f.value) };
+                    self.unify(ty, &t, &reason);
+                    self.literal_checks(name, &f.value);
+                    pairs.push((name.to_string(), ty.clone()));
+                }
+                None => {
+                    self.expr(&f.value);
+                    self.unknown_prop(elem_name, name, f.name.span.clone(), expected);
+                }
+            }
+        }
+        // The block's type is the record of the entries it holds, as a record literal's is (`record_literal`).
+        let record = record_of(pairs);
+        let t = self.fresh();
+        self.unify(&t, &record, &Reason { span: value.span.clone(), origin: None, desc: "this modifier block" });
+        self.types[value.id.0 as usize] = Some(t);
+    }
+
+    /// E0306 for a prop the element does not have: the prop of the element with the closest name, as a note and a fix.
+    fn unknown_prop(
+        &mut self,
+        elem_name: &str,
+        prop_name: &str,
+        prop_span: Range<usize>,
+        expected: &[(String, Ty, PropFill)],
+    ) {
+        let names = expected.iter().map(|(n, _, _)| n.as_str());
+        let hint = elements::closest_name(prop_name, names).map(str::to_string);
+        let notes = hint.iter().map(|h| format!("did you mean `{h}`?")).collect();
+        let fixes = hint.iter().map(|h| (format!("rename the prop to `{h}`"), prop_span.clone(), h.clone())).collect();
+        self.push(
+            "E0306",
+            format!("`{elem_name}` has no prop `{prop_name}`"),
+            prop_span.clone(),
+            vec![(prop_span, "not a prop of this element".into())],
+            notes,
+            fixes,
+        );
+    }
+
+    /// The literal checks of a prop's value: the spacing props are 0px or more (E0329) and a literal opacity is 0.0 to 1.0
+    /// (E0331, ADR 0076). The caller leaves out a component's props.
+    fn literal_checks(&mut self, prop_name: &str, value: &Expr) {
+        // E0329 (M6, ADR 0076): padding and gap are 0px or more; a margin may be negative.
+        if (prop_name.starts_with("padding") || prop_name == "gap") && is_negative_length(value) {
+            self.push(
+                "E0329",
+                format!("`{prop_name}` cannot be negative"),
+                value.span.clone(),
+                vec![(value.span.clone(), "a negative length".into())],
+                vec!["padding and gap are 0px or more".into()],
+                vec![],
+            );
+        }
+        // E0331 (M6, ADR 0076): a literal opacity is 0.0 to 1.0; a computed one is clamped.
+        if prop_name == "opacity" && is_float_outside_unit(value) {
+            self.push(
+                "E0331",
+                "`opacity` must be between 0.0 and 1.0".into(),
+                value.span.clone(),
+                vec![(value.span.clone(), "outside 0.0 to 1.0".into())],
+                vec!["0.0 is invisible, 1.0 is opaque; a computed value is clamped".into()],
+                vec![],
+            );
+        }
+    }
+
     fn builtin_props(&self, target: ElementRef) -> Vec<(String, Ty, PropFill)> {
         use elements::{PropFill as Fill, PropTy};
         if let ElementRef::Component(_) = target {
@@ -2613,6 +2687,9 @@ impl<'a> Checker<'a> {
                     PropTy::Int => Ty::Int,
                     PropTy::Color => Ty::Color,
                     PropTy::Float => Ty::Float,
+                    // A placeholder: a block's type is its literal's, checked by `modifier_block` (sema) and taken from the
+                    // model (lowering).
+                    PropTy::Modifier => Ty::Unit,
                     PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),

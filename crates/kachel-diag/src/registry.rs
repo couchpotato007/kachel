@@ -1254,6 +1254,52 @@ Corrected: the option `blur`.
 ",
     },
     CodeInfo {
+        code: "E0333",
+        title: "a modifier is not a block",
+        explain: "\
+E0333: a modifier is not a block
+
+A modifier, `hover` or `pressed`, takes a block of properties written directly as its value: `hover = { color = #ffffff }`.
+A name or any other expression is refused, and the label shows the value. The block gives the properties it names while the
+modifier holds; the element's own properties are the base.
+
+Wrong: a variable that holds the look.
+
+    component Chip()
+      Box { hover = active_look, Text { text = \"x\" } }
+    end
+
+Corrected: the block written in place.
+
+    component Chip()
+      Box { hover = { paint = [Fill(#316ac5)] }, Text { text = \"x\" } }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0334",
+        title: "an entry cannot change in a modifier",
+        explain: "\
+E0334: an entry cannot change in a modifier
+
+A modifier block holds look and layout properties. The handlers (`on_click`, `on_key`, `on_hover`, `on_dismiss`), `id`,
+`text`, `place`, `style` and the modifiers themselves (`hover`, `pressed`) are not allowed in a block, and the label shows
+the name. A handler belongs on the element itself.
+
+Wrong: a handler in a block.
+
+    component Chip()
+      Box { hover = { on_click = go }, Text { text = \"x\" } }
+    end
+
+Corrected: the handler on the element, the look in the block.
+
+    component Chip()
+      Box { on_click = go, hover = { color = #ffffffff }, Text { text = \"x\" } }
+    end
+",
+    },
+    CodeInfo {
         code: "E0310",
         title: "type does not support operator",
         explain: "\

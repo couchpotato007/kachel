@@ -1,0 +1,3 @@
+component C()
+  Box { padding = 4px, hover = { paint = [Fill(#316ac5ff)], color = #ffffffff, padding = 6px }, pressed = { scale = 0.97 }, Text { text = "x" } }
+end

@@ -27,6 +27,9 @@ pub enum PropTy {
     Color,
     /// `float`: a factor (`opacity`, `scale`, M6).
     Float,
+    /// `{...}`: a modifier block, a record literal of the element's own properties (`hover`, `pressed`, M6, ADR 0076). Its type
+    /// is the literal's own record type; the checker checks each entry.
+    Modifier,
 }
 
 /// How a prop is filled in when it is left out (SPEC 10.1). A value is the default of the prop.
@@ -55,7 +58,7 @@ pub struct PropSpec {
 
 /// The props of `Text`, in declaration order. Every built-in element takes `id` last: an optional string that names the node for
 /// the inspector (#121); it changes neither layout nor paint.
-static TEXT_PROPS: [PropSpec; 17] = [
+static TEXT_PROPS: [PropSpec; 19] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
@@ -72,6 +75,8 @@ static TEXT_PROPS: [PropSpec; 17] = [
     PropSpec { name: "translate_x", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "translate_y", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
@@ -127,12 +132,18 @@ pub const NAMED_LOOK_PROPS: &[&str] = &[
     "translate_x",
     "translate_y",
     "scale",
+    "hover",
+    "pressed",
 ];
+
+/// The properties a modifier block may not hold (E0334, ADR 0076).
+pub const NOT_IN_BLOCK: &[&str] =
+    &["on_click", "on_key", "on_hover", "on_dismiss", "id", "text", "place", "style", "hover", "pressed"];
 
 /// The props of `Row`, `Column` and `Box`, in declaration order. The named properties of M6 (ADR 0076) are `on_click`, the
 /// spacing props (`padding` and its sides and axes, `margin` and its family, `gap`), the size limits, the flex props,
 /// `radius`, `paint`, and the placement `place`, `x`, `y`. They stand beside `style` only where `style` is not written (E0328).
-static CONTAINER_PROPS: [PropSpec; 44] = [
+static CONTAINER_PROPS: [PropSpec; 46] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
@@ -176,13 +187,15 @@ static CONTAINER_PROPS: [PropSpec; 44] = [
     PropSpec { name: "translate_x", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "translate_y", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
 /// The props of `Popup`, in declaration order (#118). The named properties of M6 (ADR 0076) it takes are the spacing props
 /// (`padding` and its sides and axes, `gap`), the size limits (`min_width` and the rest), `radius` and `paint`; a popup has no
 /// margin or flex props (its `align` is the placement align), and is no flex child. Its children are its content.
-static POPUP_PROPS: [PropSpec; 31] = [
+static POPUP_PROPS: [PropSpec; 33] = [
     PropSpec { name: "placement", ty: PropTy::Enum("Placement"), fill: PropFill::Variant("Below") },
     PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Variant("Center") },
     PropSpec { name: "offset", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
@@ -213,6 +226,8 @@ static POPUP_PROPS: [PropSpec; 31] = [
     PropSpec { name: "translate_x", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "translate_y", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
@@ -220,7 +235,7 @@ static POPUP_PROPS: [PropSpec; 31] = [
 /// the spacing props (`padding` and its sides and axes, `gap`), the size limits, `radius` and `paint`; its `margin` is the
 /// distance to the output edge, not the spacing family. Its children are its content. A panel is open while it is rendered,
 /// on the output of the surface that holds it.
-static PANEL_PROPS: [PropSpec; 32] = [
+static PANEL_PROPS: [PropSpec; 34] = [
     PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
     PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
@@ -252,6 +267,8 @@ static PANEL_PROPS: [PropSpec; 32] = [
     PropSpec { name: "translate_x", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "translate_y", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
