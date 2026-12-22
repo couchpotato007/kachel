@@ -111,9 +111,9 @@ pub const NAMED_LOOK_PROPS: &[&str] = &[
     "y",
 ];
 
-/// The props of `Row`, `Column` and `Box`, in declaration order. `on_click`, `padding`, `radius` and `paint` are the named
-/// properties of M6 (ADR 0076); they stand beside `style` only where `style` is not written (E0328). The spacing props
-/// (`padding_x` and the sides, `margin` and its family, `gap`) are named properties too.
+/// The props of `Row`, `Column` and `Box`, in declaration order. The named properties of M6 (ADR 0076) are `on_click`, the
+/// spacing props (`padding` and its sides and axes, `margin` and its family, `gap`), the size limits, the flex props,
+/// `radius`, `paint`, and the placement `place`, `x`, `y`. They stand beside `style` only where `style` is not written (E0328).
 static CONTAINER_PROPS: [PropSpec; 37] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
@@ -154,23 +154,41 @@ static CONTAINER_PROPS: [PropSpec; 37] = [
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
-/// The props of `Popup`, in declaration order (#118). Its children are its content, not a prop.
-static POPUP_PROPS: [PropSpec; 10] = [
+/// The props of `Popup`, in declaration order (#118). The named properties of M6 (ADR 0076) it takes are the spacing props
+/// (`padding` and its sides and axes, `gap`), the size limits (`min_width` and the rest), `radius` and `paint`; a popup has no
+/// margin or flex props (its `align` is the placement align), and is no flex child. Its children are its content.
+static POPUP_PROPS: [PropSpec; 24] = [
     PropSpec { name: "placement", ty: PropTy::Enum("Placement"), fill: PropFill::Variant("Below") },
     PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Variant("Center") },
     PropSpec { name: "offset", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "on_dismiss", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
+    PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "gap", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
-/// The props of `Panel`, in declaration order (#120, `on_dismiss` in #125). Its children are its content, not a prop. A
-/// panel is open while it is rendered, on the output of the surface that holds it.
-static PANEL_PROPS: [PropSpec; 11] = [
+/// The props of `Panel`, in declaration order (#120, `on_dismiss` in #125). The named properties of M6 (ADR 0076) it takes are
+/// the spacing props (`padding` and its sides and axes, `gap`), the size limits, `radius` and `paint`; its `margin` is the
+/// distance to the output edge, not the spacing family. Its children are its content. A panel is open while it is rendered,
+/// on the output of the surface that holds it.
+static PANEL_PROPS: [PropSpec; 25] = [
     PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
     PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
@@ -178,6 +196,20 @@ static PANEL_PROPS: [PropSpec; 11] = [
     PropSpec { name: "on_dismiss", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
+    PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "gap", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
