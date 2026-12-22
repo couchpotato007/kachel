@@ -1,7 +1,6 @@
 # 0080: Golden cases check named values, not whole snapshots
 
-Date: 2026-12-22 · Status: proposed (decided by Claude, for review; the direction "a few cases that check targeted behaviour"
-was asked for by the user). Amends ADR 0010.
+Date: 2026-12-22 · Status: accepted (decided by the user; amended 2026-12-22, see "Amendment: theme cases"). Amends ADR 0010.
 
 ## Context
 The golden suite has 605 cases, 14 MB, 101 PNGs and about 23,000 lines of `out.json`. A render case stores the whole scene
@@ -59,3 +58,30 @@ The cases of `check/` and `explain/` do not have this problem: their stdout is a
 - A test DSL in Kachel (`kachel test` with scene asserts): more power than needed, and it would add language surface (ADR
   0001's minimalism) for the test harness only.
 - `jq` expressions as selectors: another tool in the devshell and a second language in the cases.
+
+## Amendment: theme cases (#150, accepted by the user)
+Targeted expectations made a case smaller, but the suite still held one program per detail, so every change of the syntax
+touched 90 to 170 files. Decided with the user on 2026-12-22:
+
+1. **A case covers a theme.** One case holds one program about a theme (layout, inheritance, hover and press, panels, ...)
+   and many expectations. Comments above groups of expectations say which behaviour they show. The name of the case says
+   what the theme covers. A regression test of an earlier defect is marked with a comment that starts with `Regression:`.
+2. **The rule for new tests.** New behaviour becomes an expectation in the fitting theme case. A new case is allowed only
+   - for a new theme, or
+   - when a process of its own is needed: a panic, a start error, other flags or variables, or an error that would hide
+     another one (parser recovery in `check/`).
+   There is no limit on the number of cases; it would only produce crammed ones.
+3. **`check/`**: variants of one diagnostic share a program, with a comment at each error that names the variant. Every code
+   keeps its exact output (ADR 0010).
+4. **Named steps.** A line of a `steps` file may name its step: `NAME: COMMAND`, or `NAME: ! COMMAND` for one that must
+   fail. A name is made of letters, digits, `_` and `-`, starts with a letter and is used once in the file. An expectation
+   addresses it as `step:NAME`, so that a step added in the middle moves nothing. Addressing by number (`step:5`) goes away
+   when the old cases are migrated (#161).
+5. **Both execution backends.** Every case that runs a program runs on the JIT and on the interpreter, against the same
+   expectations, stepped cases and cases with an `env` file included. Left out are only a case that names a backend itself
+   (`--backend`) and a case with a file `interp_skip`, which holds the reason. A case never exists twice for the backends.
+6. **The guard.** The harness fails when a case outside `*_format` keeps a whole scene: in an artifact, in `stdout` or in the
+   output of a step (#161). The message names the case and this rule. Each format an agent reads has exactly one
+   `*_format` case.
+
+`docs/test-overhaul/` maps every case of the old suite to the case and the expectation that covers it now.
