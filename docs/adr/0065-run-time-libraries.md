@@ -29,3 +29,8 @@ libraries only through its `LD_LIBRARY_PATH`. The message blamed the display, so
 - Goldens: `render/vulkan_missing` and `run/wayland_missing` (both hide the system libraries with
   `LD_LIBRARY_PATH=/nonexistent`; the Wayland case sets `WAYLAND_SOCKET=0`, because wayland-client checks the socket
   path before the library), and `explain/e0030`.
+
+## Amendment (2026-12-22, accepted, decided by the user): the package is built with crane
+`buildRustPackage` compiled every dependency again after each change. The `kachel` package is now built with crane (a new flake
+input): the dependencies are a derivation of their own (`kachel-deps`), which is kept until Cargo.lock, a Cargo.toml or the
+toolchain changes. The toolchain, the sources, the run path and the skipped tests stay as in point 2.
