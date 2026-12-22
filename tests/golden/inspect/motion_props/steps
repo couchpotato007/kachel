@@ -1,0 +1,40 @@
+# Named steps: each name is a moment; the expectations address the tree taken at that moment.
+# The first tree of a fresh shell: the targets show, and nothing runs for a first value (ADR 0068).
+first: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# One click opens the state: the three widths start to move.
+inspect --socket {socket} click surface=bar-HEADLESS-1 x=50 y=30
+advance 100ms
+t100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+t200: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Opacity: the hover starts a run at its first value, then the run goes on and ends.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/4 action=move
+fade_start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+fade_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+fade_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Translate: the next hover moves the pointer off `fade`, and `lift` starts its run.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/5 action=move
+lift_start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+lift_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+lift_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Padding: a layout value, so the frame runs the layout again.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/6 action=move
+grow_start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+grow_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+grow_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Colour after a delay: 50 ms in the delay, then 150 ms more (100 ms into the run), then the end.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/7 action=move
+advance 50ms
+delay_wait: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 150ms
+delay_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+delay_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

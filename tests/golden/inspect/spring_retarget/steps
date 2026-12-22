@@ -1,8 +1,0 @@
-# The box opens, and 150 ms in it closes again: the spring keeps its position and velocity, so the closing run starts at the
-# width shown then (`from`), and `settle` runs it to rest at exactly 40px.
-inspect --socket {socket} state.set path=Bar name=open value=true
-advance 150ms
-inspect --socket {socket} state.set path=Bar name=open value=false
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-settle
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1

@@ -1,2 +1,0 @@
-# The first tree of a fresh shell: the spring and the tween show their targets and run nothing.
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1
