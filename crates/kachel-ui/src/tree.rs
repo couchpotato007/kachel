@@ -235,10 +235,12 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.session().release(ids);
     }
 
-    /// Releases the signals made since `mark`, when a build is abandoned.
+    /// Releases the signals made since `mark`, when a build is abandoned. They also leave the log: a component around the
+    /// abandoned one would take them for its own (#163).
     fn release_since(&mut self, mark: usize) {
         let ids: Vec<NodeId> = self.session().made_since(mark).into_iter().map(|(id, _)| id).collect();
         self.release(&ids);
+        self.session().forget_made(mark);
     }
 
     /// Destroys the entry at `idx` and everything below it, releasing what it owns.
@@ -642,6 +644,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                 }
             }
         }
+        // No build is running here, so every signal has its owner. A log that is kept would grow for as long as the shell runs.
+        self.session().forget_made(0);
     }
 
     /// The data of the element at `idx` changed: it is handed over again at the next frame.
@@ -1427,6 +1431,18 @@ end
     #[test]
     fn a_changed_record_item_with_a_kept_key_runs_only_its_bindings() {
         assert_changed_item_runs_its_bindings(RECORD_PROGRAM, "record-items", r#"[{"id":1,"v":10},{"id":2,"v":99}]"#);
+    }
+
+    /// The log of made signals is empty after each settle: it would grow with each item that a running shell builds.
+    #[test]
+    fn a_settled_tree_keeps_no_log_of_the_signals_it_made() {
+        let program = lowered("made-log", PROGRAM);
+        let (marks, _) = with_host(&program, |tree| {
+            let built = tree.session().made_mark();
+            tree.set_state("Host", "rows", r#"[{"id":3,"v":1},{"id":4,"v":2}]"#).expect("the state is set");
+            (built, tree.session().made_mark())
+        });
+        assert_eq!(marks, (0, 0));
     }
 
     /// A destructured item whose key is kept and value changed keeps its component and that component's `state`.

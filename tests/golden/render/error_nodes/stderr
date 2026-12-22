@@ -7,3 +7,8 @@ panic[E0510]: `time.after` is called in a binding or derived value, computed at 
   at sneaky (main.kl:23:3)
   at <closure> (main.kl:28:17)
   at Timed (main.kl:28:3)
+panic[E0510]: state `n` is written in a binding or derived value, computed at 35:3
+  at <lambda> (main.kl:34:19)
+  at <closure> (main.kl:35:15)
+  at Writes (main.kl:35:3)
+  at Writes (main.kl:36:3)

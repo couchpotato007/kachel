@@ -4,8 +4,7 @@ Last update: 2026-12-22
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets #152-#162,
-integration branch `test-overhaul`), which cuts the golden suite by theme (ADR 0080), is done; its pull request waits for the
-user's merge. Next: #163, then M7
+integration branch `test-overhaul`), which cuts the golden suite by theme (ADR 0080), is done and merged (PR #164). Next: M7
 "Freedom" (#151, SPEC 13): the render thread (ADR 0078), custom shaders, images and fonts (ADR 0079). #85 (the JIT within 2x of
 C) stays open without a milestone.
 
@@ -232,8 +231,9 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
 Spec issue #150, tickets #152-#162, integration branch `test-overhaul`: the golden suite is cut by theme (ADR 0080). 655 cases became
 343; `render/`, `inspect/` and `run/` went from 354 to 147, `check/` from 187 to 82. A case checks named values with `expect`; the
 harness refuses a whole scene outside a `*_format` case and runs every case on both backends. `docs/test-overhaul/` maps every old
-case to the one that covers it now and compares the line coverage: no line is lost. Found on the way: #163 (a state
-written in a binding panics the renderer in a nested component), which comes next.
+case to the one that covers it now and compares the line coverage: no line is lost. Found on the way and
+fixed after it: #163 (a state written in a binding crashed the renderer in a nested component; the log of made signals grew for as
+long as a shell ran).
 
 ## M6 implemented
 M6 "Look and motion" was settled with the user in a grilling session (2026-12-22): spec issue #130, tickets #131-#147 (M6-00 to
