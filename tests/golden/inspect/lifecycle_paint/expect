@@ -4,6 +4,9 @@ step:3 #item paint_run.mode = "glide"
 step:3 #item paint_shown[1].layer.Border.widths = [2, 2, 2, 2]
 step:3 #plain paint_run.mode = "glide"
 step:3 #plain paint_run.kind = "tween"
+# 100ms of 150ms: the progress is the linear part of the duration, not the eased value, in the run and in the animation.
+step:3 #plain paint_run.progress = 0.667
+step:3 #plain animations[0].progress = 0.667
 # Halfway out: the ghost cross-fades from its two layers to the red fill.
 step:7 #item exiting = true
 step:7 #item paint_run.mode = "fade"

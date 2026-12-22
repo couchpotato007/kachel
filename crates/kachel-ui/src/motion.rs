@@ -618,6 +618,16 @@ impl Clock {
         }
     }
 
+    /// The progress the scene lists, as for every other animation (`Run::progress`): the linear fraction of the duration, rounded
+    /// to 3 decimals (a spring's is capped at 1).
+    fn scene_progress(&self, now: i64) -> f64 {
+        let fraction = match self {
+            Clock::Tween(t) => t.fraction(now),
+            Clock::Spring(s) => (s.elapsed_ms(now) as f64 / s.duration_ms as f64).min(1.0),
+        };
+        (fraction * 1000.0).round() / 1000.0
+    }
+
     fn done(&self, now: i64) -> bool {
         match self {
             Clock::Tween(t) => now >= t.end(),
@@ -728,7 +738,7 @@ impl StackRun {
                     property: Cow::Owned(format!("paint[{layer}].{arg}")),
                     from: from_value,
                     to: to_value,
-                    progress: clock.progress(now),
+                    progress: clock.scene_progress(now),
                     kind: clock.kind(),
                 });
             }
@@ -1669,11 +1679,7 @@ fn visit(
 fn show_run(node: &mut Node, run: &StackRun, now: i64) {
     node.paint_shown = Some(run.shown(now));
     let clock = run.scene_clock();
-    node.paint_run = Some(PaintRun {
-        mode: run.mode_name(),
-        progress: (clock.progress(now) * 1000.0).round() / 1000.0,
-        kind: clock.kind(),
-    });
+    node.paint_run = Some(PaintRun { mode: run.mode_name(), progress: clock.scene_progress(now), kind: clock.kind() });
 }
 
 /// Clears the children of the popups and panels in `node`, `node` itself included (#128). Their content is the last frame of
