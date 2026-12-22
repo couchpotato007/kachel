@@ -1,0 +1,11 @@
+-- A single file run as the entry point (not a package directory): its imports resolve from the file's directory.
+import "geo"
+
+fn far(p: geo.Point): float
+  p.x + p.y
+end
+
+pub fn main()
+  let p: geo.Point = {x = 1.5, y = 2.5}
+  print("type from a package in a single-file entry: {far(p)}")
+end

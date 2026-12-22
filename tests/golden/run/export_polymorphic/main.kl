@@ -1,6 +1,0 @@
-import "p"
-
-pub fn main()
-  print(p.id(1))
-  print(p.id("s"))
-end

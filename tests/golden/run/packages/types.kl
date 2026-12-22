@@ -1,0 +1,6 @@
+import "geo"
+
+-- A function that takes a type of the geo package.
+fn far(p: geo.Point): float
+  p.x + p.y
+end
