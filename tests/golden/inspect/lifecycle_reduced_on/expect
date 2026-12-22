@@ -1,3 +1,10 @@
 # Reduce Motion: the item is in place at once and fades in instead; its color still runs.
 step:3 #item bounds.y = 5
 step:7 #item exiting = true
+# The runs at step 3: the color (and the border color, which follows the text color by default), and the opacity.
+step:3 #item animations[0].property = "color"
+step:3 #item animations[1].property = "border_color"
+step:3 #item animations[2].property = "opacity"
+step:3 #item animations[2].kind = "starting"
+step:7 #item animations[0].property = "opacity"
+step:7 #item animations[0].kind = "exiting"
