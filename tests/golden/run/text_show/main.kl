@@ -1,0 +1,57 @@
+-- Text and show: string escapes and interpolation, concatenation and comparison of strings, and the show form of
+-- nested values (variants, records, tuples, arrays, maps and ranges).
+import "std/map"
+
+enum Tree
+  Leaf
+  Node(left: Tree, value: string, right: Tree)
+end
+
+pub fn main()
+  -- Interpolation takes any expression; the escapes are \" \\ \t \n \{ and \u{HEX}.
+  let x = 4
+  let who = "Kachel"
+  print("interpolated variable: x = {x}")
+  print("{who} has {x + 1} items")
+  print("closing brace alone: a } b")
+  print("tab escape: tab\tend")
+  print("newline escape, first line: line1\nsecond line: line2")
+  print("quote and backslash: \" \\")
+  print("escaped brace: \{x}")
+  print("unicode escape: \u{1F600}")
+  print("string inside an interpolation: {"in {x}"}")
+  print("values in an interpolation: {1.5} {true} {()} {2.0 * 3.0}")
+
+  -- .. concatenates strings, right-associative; comparisons work on strings.
+  let name = "kachel"
+  print("concatenation: hello " .. name)
+  print("three pieces: " .. "a" .. "b" .. "c")
+  print("empty concatenation: [{"" .. ""}]")
+  print("string == on equal text: {"abc" == "abc"}")
+  print("string != on different text: {"abc" != "abd"}")
+  print("string < on a prefix-ordered pair: {"abc" < "abd"}")
+  print("float == next to strings: {1.5 == 1.5}")
+
+  -- show writes a variant with its fields, and quotes and escapes the strings inside it.
+  let t = Node(Leaf, "a\"b\n", Leaf)
+  print("variant with escaped quote and newline: {show(t)}")
+  print("variant in a tuple: {show(("p", Node(Leaf, "q", Leaf)))}")
+  print("string field with a tab: {show(Node(Leaf, "q\t", Leaf))}")
+  print("nullary variant in an interpolation: {Leaf}")
+
+  -- Record fields are printed in name order, whatever order they were written in.
+  print("record fields in name order: {show({name = "x", tags = ("y", 1), t = Leaf})}")
+  print("record with two floats: {show({y = 2.0, x = 1.0})}")
+
+  -- Arrays, maps and ranges have their own show forms.
+  print("nested arrays: {show([[1], []])}")
+  print("array of tuples: {show([(1, "a")])}")
+  print("record with an array: {show({xs = [1, 2]})}")
+  print("map of strings: {show(map.from([(1, "a"), (2, "b")]))}")
+  print("map of arrays: {show(map.from([(1, [2])]))}")
+  let empty: Map[string, int] = map.new()
+  print("empty map: {show(empty)}")
+  print("range value: {show(range(0, 3))}")
+  print("array of floats: {show([1.5, 2.0])}")
+  print("array in an interpolation: {[1, 2]}")
+end
