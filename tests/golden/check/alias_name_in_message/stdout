@@ -1,5 +1,0 @@
-main.kl:9:14: error[E0301]: expected Point, found int
-  label at 4:12: Point expected because of this annotation
-main.kl:10:22: error[E0301]: expected Wrap[int], found Option[string]
-  label at 10:10: Wrap[int] expected because of this annotation
-  label at 10:27: string because of this argument

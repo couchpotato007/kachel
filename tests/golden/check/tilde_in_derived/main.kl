@@ -1,4 +1,0 @@
-component Bar()
-  derived w = 200px ~ Bouncy
-  Box { width = w }
-end

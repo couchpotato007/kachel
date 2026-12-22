@@ -1,7 +1,0 @@
-fn id(x) x end
-
-pub fn main()
-  let f = id(id)
-  print(f(1))
-  print(f("a"))
-end

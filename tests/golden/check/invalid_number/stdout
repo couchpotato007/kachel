@@ -1,3 +1,0 @@
-numbers.kl:2:11: error[E0102]: invalid float literal `1.`: a `.` needs a digit after it
-numbers.kl:3:11: error[E0102]: integer literal out of range `99999999999999999999`
-numbers.kl:4:11: error[E0102]: invalid number literal `0x`

@@ -1,6 +1,0 @@
-pub fn main()
-  let a = 8pt
-  let b = 3em
-  print(a)
-  print(b)
-end

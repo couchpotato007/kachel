@@ -1,3 +1,0 @@
-component C()
-  Text { text = "x", gap = 4px }
-end

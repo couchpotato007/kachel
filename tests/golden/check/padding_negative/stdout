@@ -1,6 +1,0 @@
-main.kl:2:24: error[E0329]: `padding_left` cannot be negative
-  label at 2:24: a negative length
-  note: padding and gap are 0px or more
-main.kl:2:36: error[E0329]: `gap` cannot be negative
-  label at 2:36: a negative length
-  note: padding and gap are 0px or more

@@ -1,4 +1,0 @@
-main.kl:2:19: error[E0306]: `Box` has no prop `colr`
-  label at 2:19: not a prop of this element
-  note: did you mean `color`?
-  fix: rename the prop to `color`

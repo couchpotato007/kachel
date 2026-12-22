@@ -1,4 +1,0 @@
-component C()
-  let o = {y = 4px}
-  Box { paint = [Shadow(o)] }
-end

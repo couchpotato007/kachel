@@ -1,5 +1,0 @@
-pub fn main()
-  let x = 1
-  let f = fn() x = 2 end
-  f()
-end

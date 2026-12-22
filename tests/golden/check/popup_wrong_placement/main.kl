@@ -1,8 +1,0 @@
-component Bar()
-  Box {
-    Popup {
-      placement = "below",
-      Text { text = "menu" },
-    },
-  }
-end

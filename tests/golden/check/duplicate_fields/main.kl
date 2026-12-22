@@ -1,9 +1,0 @@
-fn f(p: {x: int, x: float}): int
-  0
-end
-
-pub fn main()
-  let a = {x = 1, x = 2}
-  let {y, y} = {y = 1}
-  print(a)
-end

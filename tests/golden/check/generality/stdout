@@ -1,0 +1,10 @@
+generality.kl:4:3: error[E0318]: the annotation says `a` can be any type, but this requires int
+  label at 2:13: `a` is declared here
+generality.kl:10:6: error[E0319]: a needs `ord` here
+  label at 10:8: ord required by this >
+  label at 8:12: `a` is declared here without `ord`
+  fix: add `where ord a`
+generality.kl:16:6: error[E0319]: a needs `ord` here
+  label at 16:8: ord required by this >
+  label at 14:18: `a` is declared here without `ord`
+  fix: add `ord a` to the where clause

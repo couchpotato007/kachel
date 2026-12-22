@@ -1,7 +1,0 @@
-fn size(s: Shape): int
-  0
-end
-
-pub fn main()
-  print(size(1))
-end

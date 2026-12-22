@@ -1,0 +1,30 @@
+-- Section E0329: a length that must not be negative.
+component Bad()
+  -- E0329: `padding_left` is negative, and padding is 0px or more
+  -- E0329: `gap` is negative too, and gap is 0px or more
+  Box { padding_left = -4px, gap = -1px, Text { text = "x" } }
+end
+
+-- Section E0330: a placement prop on a child that is not in a Box.
+component PlaceInRow({open})
+  Row {
+    -- E0330: `place` works only on a child of a Box, and the parent is a Row
+    Box { place = TopRight, Text { text = "a" } },
+    if open then
+      -- E0330: `x` is a placement prop, and the parent of this Text is a Row, not a Box
+      Text { text = "b", x = 4px }
+    end,
+  }
+end
+
+-- Section E0331: an opacity outside 0.0 to 1.0.
+component Opacity()
+  -- E0331: `opacity` is 1.5, above the range 0.0 to 1.0
+  Box { opacity = 1.5 }
+end
+
+-- Section E0332: an option of a Shadow that does not exist.
+component ShadowOption()
+  -- E0332: `blurr` is not an option of `Shadow`; the closest is `blur`
+  Box { paint = [Shadow({blurr = 8px})] }
+end

@@ -1,2 +1,0 @@
-match_guard_not_counted.kl:2:9: error[E0401]: match is not exhaustive: missing `_`
-  label at 2:9: this value is not matched by every arm

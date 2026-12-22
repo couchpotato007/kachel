@@ -1,3 +1,0 @@
-main.kl:3:17: error[E0333]: `hover` takes a block of properties
-  label at 3:17: not a block
-  note: write the properties it changes: `hover = { color = #ffffff }`

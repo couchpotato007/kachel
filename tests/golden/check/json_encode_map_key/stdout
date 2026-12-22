@@ -1,2 +1,0 @@
-json_encode_map_key.kl:6:21: error[E0310]: Map[int, string] does not support serde
-  note: a JSON value cannot hold a function, a range, a regex or a map whose keys are not strings

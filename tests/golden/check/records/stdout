@@ -1,0 +1,12 @@
+records.kl:2:18: error[E0313]: duplicate field `x` in a record type
+  label at 2:10: first given here
+records.kl:8:19: error[E0313]: duplicate field `x` in a record literal
+  label at 8:12: first given here
+records.kl:14:11: error[E0313]: duplicate field `y` in a record pattern
+  label at 14:8: first given here
+records.kl:26:14: error[E0312]: {y: float} has no field `x`
+  label at 24:11: {y: float} because of this record
+records.kl:32:19: error[E0312]: {x: float, y: float} has no field `z`
+  label at 30:11: {x: float, y: float} because of this record
+records.kl:40:23: error[E0314]: update changes the type of `x` from float to string
+  label at 38:12: float because of this field

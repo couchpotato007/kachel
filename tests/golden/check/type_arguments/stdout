@@ -1,2 +1,0 @@
-type_arguments.kl:1:13: error[E0315]: wrong number of type arguments for `Option`: expected 1, found 2
-  label at 1:13: 1 argument expected

@@ -1,4 +1,0 @@
-main.kl:6:11: error[E0322]: try needs a function that returns Option or Result
-  label at 6:11: `try` is used here
-  label at 5:19: this annotation gives the return type int
-  note: the function must return Option[_]

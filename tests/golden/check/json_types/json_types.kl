@@ -1,0 +1,18 @@
+import "std/json"
+
+-- E0323: `json.decode` needs its result type, and the type here is not known from anywhere
+fn parse(s: string)
+  -- E0323: the type this call of json.decode expects is not known; annotate it
+  json.decode(s)
+end
+
+fn decode_value()
+  -- E0324: `json.decode` is used as a value; it must be called
+  let f = json.decode
+  print(f)
+end
+
+pub fn main()
+  print(parse("1"))
+  decode_value()
+end

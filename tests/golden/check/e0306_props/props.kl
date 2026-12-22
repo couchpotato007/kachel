@@ -1,0 +1,43 @@
+-- E0306, unknown prop: the name is close to a prop of `Box`, so the error suggests it.
+component C()
+  -- E0306: `Box` has no prop `colr` inside a hover block (the closest is `color`)
+  Box { hover = { colr = #ffffffff } }
+end
+
+-- E0306, old style prop: `background` is not a prop of `Box` (the look is in `paint`).
+component Old()
+  -- E0306: `Box` has no prop `background`; it was an old style prop
+  Box { background = #ff0000, Text { text = "hi" } }
+end
+
+-- E0306, margin: `Panel` has `margin` with sides, not `margin_x`.
+component Bar({output})
+  Row {
+    -- E0306: `Panel` has no prop `margin_x` (the closest is `margin`)
+    Panel { position = TopRight, margin_x = 4px, Text { text = "x" } },
+  }
+end
+
+-- E0306, closest prop: two misspelled props on one line, each named with its closest.
+component Pad()
+  -- E0306 twice on one line: `paddng` (closest `padding`) and `radus` (closest `radius`)
+  Box { paddng = 4px, radus = 2px, Text { text = "hi" } }
+end
+
+-- E0306, twice: the same prop is set two times in one element.
+component Twice()
+  -- E0306: `padding` is set a second time in the same `Box`
+  Box { padding = 4px, padding = 2px }
+end
+
+-- E0306, removed style prop: `style` is no prop of `Box` any more.
+component RemovedStyle()
+  -- E0306: `Box` has no prop `style`; the note names the guide for the look
+  Box { style = [] }
+end
+
+-- E0306, a prop that exists on `Box` but not on `Text`: gap is not a text prop.
+component TextGap()
+  -- E0306: `Text` has no prop `gap`
+  Text { text = "x", gap = 4px }
+end

@@ -1,0 +1,7 @@
+reactive.kl:5:5: error[E0325]: `derived` outside a component body
+  label at 5:5: only the body of a component declares state and derived values
+reactive.kl:12:3: error[E0325]: `state` outside a component body
+  label at 12:3: only the body of a component declares state and derived values
+reactive.kl:20:3: error[E0326]: cannot write `count` in the body of its component
+  label at 20:3: written directly in the body
+  label at 18:9: `count` is declared with state here

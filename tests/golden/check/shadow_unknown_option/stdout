@@ -1,4 +1,0 @@
-main.kl:2:26: error[E0332]: `Shadow` has no option `blurr`
-  label at 2:26: not an option
-  note: the options are x, y, blur, spread, color
-  note: did you mean `blur`?

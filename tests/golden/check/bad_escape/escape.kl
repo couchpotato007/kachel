@@ -1,4 +1,0 @@
-pub fn main()
-  print("bad \q escape")
-  print("bad \u{110000}")
-end

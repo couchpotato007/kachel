@@ -1,3 +1,0 @@
-component C()
-  Box { Box { hover = { place = TopRight } } }
-end

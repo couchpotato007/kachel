@@ -1,0 +1,84 @@
+import "std/json"
+import "std/map"
+import "std/re"
+import "std/result"
+
+-- Section E0310, `+` on a generic function: the call decides the type, and `num` is needed.
+fn add(a, b) a + b end
+
+fn add_ints()
+  print(add(1, 2))
+end
+
+fn add_strings()
+  -- E0310: `add` needs `num` (from its `+`), and `"x"` is a string
+  print(add("x", "y"))
+end
+
+-- Section E0310, `+` on a string literal: the message suggests `..`.
+fn string_plus()
+  -- E0310: strings do not support `+`; concatenate with `..`
+  print("a" + "b")
+end
+
+-- Section E0310, serde: a JSON encoder needs a type it can hold.
+fn twice(n: int): int
+  n * 2
+end
+
+fn encode_function()
+  -- E0310: a function is not a JSON value
+  print(json.encode(twice))
+end
+
+fn encode_map()
+  let m = map.from([(1, "a"), (2, "b")])
+  -- E0310: a map whose keys are ints is not a JSON value
+  print(json.encode(m))
+end
+
+fn regex_encode()
+  -- E0310: a regex is not a JSON value
+  print(json.encode(re.compile("a")))
+end
+
+-- Section E0310, hash: a map key needs `hash`, and a float has none.
+fn map_float_key()
+  -- E0310: `float` does not support hash, so it cannot be a map key
+  let m = map.insert(map.new(), 1.5, "a")
+  print("done")
+end
+
+-- Section E0310, ord: `<` needs `ord`, which these types do not have.
+fn map_compare()
+  let a = map.from([(1, "a")])
+  -- E0310: a map has no `ord`, so `<` is not defined on it
+  print(a < a)
+end
+
+fn ord_nested()
+  -- E0310: the record inside the tuple has no `ord`, so the tuple has none either
+  print((1, {x = 1}) < (1, {x = 2}))
+end
+
+fn ord_record()
+  -- E0310: a record has no `ord`, so `<` is not defined on it
+  print({x = 1} < {x = 2})
+end
+
+fn range_compare()
+  -- E0310: a range has no `ord`, so `<` is not defined on it
+  print(range(0, 1) < range(0, 2))
+end
+
+fn unit_compare()
+  -- E0310: the unit value has no `ord`, so `<` is not defined on it
+  print(() < ())
+end
+
+-- Section E0310, eq: `==` needs `eq`, which a regex does not have.
+fn regex_eq()
+  let a: Result[Regex, string] = re.compile("a")
+  -- E0310: a regex has no `eq`, so `==` is not defined on it
+  print(a == re.compile("a"))
+end

@@ -1,8 +1,0 @@
-component C({open})
-  Box {
-    opacity = 1.0, translate_y = 0px,
-    starting = { opacity = 0.0, translate_y = -8px ~ Snappy },
-    exiting = { opacity = 0.0 ~ Ease(100ms), scale = 0.9 },
-    Text { text = "x", starting = { opacity = 0.0 } },
-  }
-end

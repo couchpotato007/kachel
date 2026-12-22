@@ -1,8 +1,0 @@
-mismatch.kl:2:13: error[E0301]: expected int, found float
-  label at 2:9: int expected because of this operand
-  note: int and float are never converted implicitly
-  fix: write 1.0
-mismatch.kl:3:15: error[E0301]: expected float, found int
-  label at 3:9: float expected because of this operand
-  note: int and float are never converted implicitly
-  fix: write 2.0

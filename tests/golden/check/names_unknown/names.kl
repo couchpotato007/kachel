@@ -1,0 +1,55 @@
+-- Section E0201: a name in a pattern that is no variant of any enum in scope.
+enum Figure
+  Circle(int)
+  Square
+end
+
+fn match_unresolved()
+  let s = Square
+  match s
+    -- E0201: `Circl` is misspelled, so it is an undefined name in the pattern
+    Circl(r) => print(r)
+    Circle(r) => print(r)
+    Square => print(0)
+  end
+end
+
+-- Section E0213: a bare variant that two enums in scope both declare.
+enum Tree
+  Leaf
+  Node(Tree, Tree)
+end
+
+enum Shape
+  Leaf
+  Dot
+end
+
+fn ambiguous_leaf()
+  -- E0213: bare `Leaf` is a variant of both Tree and Shape
+  print(Leaf)
+end
+
+-- Section E0214: a qualified variant that the enum does not have.
+fn unknown_option_variant()
+  -- E0214: `Foo` is not a variant of the enum `Option`
+  print(Option.Foo)
+end
+
+-- Section E0215: a type name that nothing declares, in an alias and in a parameter.
+-- E0215: the alias `Shape2` names `Missing`, which is not declared
+type Shape2 = Missing
+
+-- E0215: the parameter `s` has the type `Solid`, which is not declared
+fn size(s: Solid): int
+  0
+end
+
+-- Section E0216: a type alias that contains itself; only an enum can be recursive.
+-- E0216: `Chain` refers to itself through a field
+type Chain = {value: int, next: Chain}
+
+-- `Ping` and `Pong` refer to each other; the error is reported once, where the circle closes.
+type Ping = Pong
+-- E0216: `Pong` leads back to `Ping`
+type Pong = Ping
