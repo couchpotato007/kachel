@@ -9,6 +9,9 @@
 //! oracle, against the same expected files. The expected `stderr` of such a run may hold W0011 (the JIT refused a construct
 //! and the run fell back to the interpreter, ADR 0059, point 2): the interpreter does not print it, so those lines are left
 //! out of the comparison. The interpreter pass only compares; blessing never runs it, so it never writes its output.
+//!
+//! A case may have a `stdin` file (ADR 0074): it is piped to the command, which then sees its end. The MCP server cases
+//! (`mcp`) use it for their requests; an `mcp --headless` case with a `stdin` file takes part in the interpreter pass too.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -225,7 +228,11 @@ fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
     if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
         return run_steps(dir, &args.join(" "), &steps);
     }
-    let output = case_command(dir, &args).output().expect("kachel runs");
+    let mut command = case_command(dir, &args);
+    if let Ok(stdin) = fs::File::open(dir.join("stdin")) {
+        command.stdin(Stdio::from(stdin));
+    }
+    let output = command.output().expect("kachel runs");
     Actual {
         stdout: normalize(&String::from_utf8_lossy(&output.stdout)),
         stderr: normalize(&String::from_utf8_lossy(&output.stderr)),
@@ -347,9 +354,13 @@ fn has_interp_pass(dir: &Path) -> bool {
     let Ok(cmd) = fs::read_to_string(dir.join("cmd")) else {
         return false;
     };
-    matches!(cmd.split_whitespace().next(), Some("run" | "test" | "render"))
-        && !dir.join("env").exists()
-        && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
+    // An `mcp --headless` case runs its program in a child shell, so it has the same two backends (ADR 0074).
+    let runs_program = match cmd.split_whitespace().next() {
+        Some("run" | "test" | "render") => true,
+        Some("mcp") => cmd.split_whitespace().any(|word| word == "--headless") && dir.join("stdin").exists(),
+        _ => false,
+    };
+    runs_program && !dir.join("env").exists() && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
 }
 
 /// The bytes now in the case directory of each named artifact (`None` for a missing file).

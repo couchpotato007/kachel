@@ -22,8 +22,9 @@ mod bench;
 mod guides;
 mod inspect;
 mod leak;
+mod mcp;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS | --at DURATION] [--settle] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n       kachel doc [PKG[.NAME] | guides | guide NAME] [--json]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel mcp [--attach PID | --socket PATH] | kachel mcp --headless PATH [--backend=jit|interp] [--fake SERVICE=FILE]... [--fake-log FILE] [--no-reload]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS | --at DURATION] [--settle] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n       kachel doc [PKG[.NAME] | guides | guide NAME] [--json]\n";
 
 fn main() -> ExitCode {
     let code = dispatch();
@@ -52,11 +53,12 @@ fn dispatch() -> ExitCode {
         Some("query") => query_command(&args[1..]),
         Some("doc") => doc_command(&args[1..]),
         Some("inspect") => inspect::inspect_command(&args[1..]),
+        Some("mcp") => mcp::mcp_command(&args[1..]),
         _ => usage_error(),
     }
 }
 
-fn usage_error() -> ExitCode {
+pub(crate) fn usage_error() -> ExitCode {
     eprint!("error[E0024]: malformed command line\n{USAGE}");
     ExitCode::from(2)
 }
