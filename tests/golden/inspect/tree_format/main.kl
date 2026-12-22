@@ -1,0 +1,22 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- The tree in its two forms, the outline that people read and the JSON that agents read (ADR 0010). One bar with a Row of
+-- two Texts with ids: the first shows the clock, the second a derived text of a state, and a `hover` block changes its
+-- colour. The component has one `state` and one `derived` value, which the JSON lists.
+component Bar({output})
+  state clicks = 0
+  derived label = "clicks {clicks}"
+  Row { padding = 4px, gap = 6px,
+    Text { id = "clock", text = "clock 12:00", size = 14px },
+    Text {
+      id = "count", text = label, padding = 4px,
+      hover = { color = #ffffffff },
+      on_click = fn() clicks = clicks + 1 end,
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end
