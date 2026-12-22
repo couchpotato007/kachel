@@ -653,10 +653,27 @@ impl Gpu {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }],
         });
 
+        // The quads of all steps are in one buffer, in paint order: a step draws its range.
+        let quads: Vec<Quad> = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Quads(quads) => Some(quads.as_slice()),
+                Step::Text(_) => None,
+            })
+            .flatten()
+            .copied()
+            .collect();
+        let instances = (!quads.is_empty()).then(|| {
+            self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("quads"),
+                contents: &quad_bytes(&quads),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        });
+
         let [r, g, b, a] = list.background.map(|v| f64::from(v) / 255.0);
         let clear = wgpu::Color { r: r * a, g: g * a, b: b * a, a };
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
-        let mut buffers = Vec::new();
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("frame"),
@@ -672,19 +689,20 @@ impl Gpu {
                 multiview_mask: None,
             });
             let mut run_index = 0;
+            let mut first_quad = 0;
             for step in &steps {
                 match step {
                     Step::Quads(quads) => {
-                        let instances = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("quads"),
-                            contents: &quad_bytes(quads),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
+                        let Some(instances) = &instances else {
+                            continue;
+                        };
+                        let end = first_quad + quads.len() as u32;
                         pass.set_pipeline(&target.pipeline);
                         pass.set_bind_group(0, &bind, &[]);
+                        // glyphon sets its own vertex buffer in the same slot.
                         pass.set_vertex_buffer(0, instances.slice(..));
-                        pass.draw(0..6, 0..quads.len() as u32);
-                        buffers.push(instances);
+                        pass.draw(0..6, first_quad..end);
+                        first_quad = end;
                     }
                     Step::Text(_) => {
                         target.text[run_index]

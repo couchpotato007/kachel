@@ -14,7 +14,7 @@
 # (cpu_us - present_us, the rest of the frame), and the panel layouts that were full and reused. The slide line also counts
 # the bar entries that were presented and skipped (#128). Wayland adds the loop's frames per second and cpu_percent of the
 # shell process; when the script chose lavapipe, that is an upper bound, as lavapipe draws on the CPU. Then the thresholds of
-# #126 (2000 us per frame, 5 % CPU) with `over` or `under`.
+# ADR 0078 (2000 us per frame, 7 % CPU) with `over` or `under`.
 set -euo pipefail
 
 usage() {
@@ -276,8 +276,8 @@ if [ "$mode" = wayland ]; then
 fi
 
 verdict() { awk -v v="$1" -v limit="$2" 'BEGIN { print (v + 0 > limit) ? "over" : "under" }'; }
-line="thresholds (#126: 2000 us per frame, 5 % CPU): slide median cpu_us=$slide_cpu_med $(verdict "$slide_cpu_med" 2000)"
+line="thresholds (ADR 0078: 2000 us per frame, 7 % CPU): slide median cpu_us=$slide_cpu_med $(verdict "$slide_cpu_med" 2000)"
 if [ "$mode" = wayland ]; then
-  line="$line; cpu_percent=$cpu_percent $(verdict "$cpu_percent" 5)"
+  line="$line; cpu_percent=$cpu_percent $(verdict "$cpu_percent" 7)"
 fi
 echo "$line"

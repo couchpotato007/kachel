@@ -21,6 +21,7 @@ them and never waits for the program. The GPU only paints.
    need the shown values.
 4. **Budget, on the user's niri:** the sample bar idles at 0.0 % CPU and stays at about 24 MB VmRSS; the calendar's slide stays
    under 5 % CPU. The cost of the presents is measured first. If it rules out the 5 %, the budget goes back to the user.
+   For M6 the user raised it to 7 % (2026-12-22, #144).
 
 ## Details (proposed)
 - The render tree holds no program values and no closures. An event that has a handler goes back to the program as a node
@@ -63,14 +64,22 @@ with the bar of #144 (its date does not glide):
 |--------|---------------|-------------------|-----------------|-------------------------|-------|
 | before M6-11 (fb7137d) | 2191 / 2045 | 1358 / 1253 | 827 / 585 | 201 / 194, 206 / 192 | 13.1 / 11.8 |
 | M6-13 (7ec2547) | 1244 / 1250 | 1129 / 1133 | 111 / 109 | 15 / 43, 15 / 45 | 7.5 / 7.6 |
+| and shaped texts kept | 1074 / 1038 | 956 / 925 | 110 / 104 | 15 / 42, 15 / 44 | 7.0 / 6.8 |
+| and one buffer for the quads | 915 / 921 | 798 / 801 | 110 / 110 | 15 / 44, 15 / 43 | 6.5 / 6.6 |
+
+The last two rows are from a later series of runs; in an earlier one the build with the shaped texts took 7.2 / 7.4 %, so a run
+varies by about half a point.
 
 - A panel that leaves no longer makes its bar run (#144), so the slide presents one surface, in both directions.
-- Idle: 0.0 to 0.1 % CPU, 26.0 MB VmRSS (`scripts/idle-memory.sh BIN 2 wayland`).
-- **The slide is over the 5 %.** Fewer inspector requests do not change that (7.4 %). What is left is the present of one surface: about
+- Idle, with all of it: 0.0 % CPU, 26.1 to 26.3 MB VmRSS (`scripts/idle-memory.sh BIN 2 wayland`).
+- **7ec2547 was over the 5 %.** Fewer inspector requests did not change that (7.4 %). What was left was the present of one surface: about
   1.13 ms at 47 frames a second. Its parts, from a build with timings (means of about 415 frames, 36 texts): shaping the texts 0.22 ms,
   preparing their glyphs 0.20 ms, encoding 0.17 ms, submitting 0.41 ms, taking and presenting the surface texture 0.12 ms.
-- The texts are shaped and prepared again in every frame, although none of them changes in a slide.
-- To reach 5 % a frame has to cost about 0.8 ms in all. The next step is decided with the user (#144).
+- **Decided by the user (2026-12-22):** shaped texts are kept between frames, and the budget for M6 is 7 % CPU. A panel drawn once into a
+  texture that only moves is the next step if the budget is to go down again; it belongs with the render thread (M7).
+- The renderer keeps the shaped texts of the last frames (`ShapedTexts`): the key is the text, its size, line height and weight, not
+  its position or colour. Above 256 texts only those of the last frame stay.
+- The quads of a frame are in one vertex buffer, each step draws its range. Before, each step made its own buffer.
 
 ## Measurement before the render tree (M6-00, #131)
 Three runs of `scripts/panel-motion.sh BIN wayland` (40 cycles each) on the user's niri (Intel Iris Xe), release binary at
