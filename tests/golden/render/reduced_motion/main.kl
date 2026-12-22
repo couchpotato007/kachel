@@ -4,7 +4,7 @@ import "std/time"
 -- With KACHEL_REDUCED_MOTION=1 the move jumps and the colour still runs (#124); the scene says `reduced_motion: true`.
 component Move()
   Box {
-    padding = 16px, translate_y = if time.format(time.now(1s), "%S") == "00" then 0px else 8px end ~ Linear(500ms),
+    id = "moved", padding = 16px, translate_y = if time.format(time.now(1s), "%S") == "00" then 0px else 8px end ~ Linear(500ms),
     paint = [Fill(if time.format(time.now(1s), "%S") == "00" then #333333 else #5e81ac end)] ~ Linear(500ms),
   }
 end
