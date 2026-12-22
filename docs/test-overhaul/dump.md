@@ -1,0 +1,21 @@
+# dump
+
+| Old case | What it checked | New case | Covered by |
+|---|---|---|---|
+| clif_fib | `dump --stage=clif fib.kl` prints the Cranelift IR of every compiled function, `main` then `fib`, in text form; each function starts with a depth counter at offset 256 compared with `0x4e20` (20000), and a cold block calls the stack-overflow helper. Exit 0. |  |  |
+| clif_fib_json | Same CLIF as clif_fib but with `--json`: one object with `"stage":"clif"` and a `functions` list whose names are `main` and `fib`, each with its `clif` text. Exit 0. Differs from clif_fib only by the flag. |  |  |
+| clif_function | `--function fib` limits the CLIF dump to `fib` only: the header is `; function fib` with signature `u0:5(i64, i64) -> i64 tail`, and `main` does not appear. Exit 0. Checks the function filter of the dump. |  |  |
+| low_borrow | Low IR for `same(a: string, b: string)` with `a == b`: the parameters are marked `s0 borrowed, s1 borrowed`, the body compares borrowed locals with `binary Eq`, and no drops are listed. Text form, exit 0. Shows that a comparison does not take ownership. |  |  |
+| low_json | `--stage=low --json` on `count(n, acc)`: each instance has `name`, `params` `[0, 1]`, empty `borrowed`, `drops` `[0, 1]` and a `body` text with a tail call to `count`. Exit 0. Same program as low_tail, as JSON. |  |  |
+| low_match_reuse | Low IR for `inc` over an enum list: the `match` is `drop_reuse s0`, each arm is marked `reuse` and the `Cons` arm moves its fields, so the cell is reused. No exit file. Checks the reuse of matched values in the low stage. |  |  |
+| low_owned_param | Low IR for `keep(s: string)` returning its parameter: the parameter is `s0 owned`, the body is `local 0 ; move s0`, and the exit lists `drop s0`. Text form, exit 0. Checks ownership of a parameter that is returned. |  |  |
+| low_rc | Low IR of string reference counting: `join(s, s)` duplicates `s0` then moves it; `print(t)` in a `while` loop uses `dup`; `t = "{t}y"` moves the old value into the concatenation; exit drops `s0`, `s1`, `s2`. Text form, exit 0. |  |  |
+| low_reuse | Low IR for a record update `{p with x = p.x + 1}` in a `while` loop: the update is `record update ... ; reuse` on a moved `s0`, so the record is reused in place. Text form, exit 0. |  |  |
+| low_tail | Low IR for `count(n, acc)` with `if`: the recursive call is `call tail=true ; tail` in both `main` and `count`, and the parameters are owned and moved. Text form, exit 0. Baseline of the low tail cases. |  |  |
+| low_tail_call | Low IR where `cross` calls `size(s)` in tail position with a local string: the call is `tail call` and the argument is `borrow s1`, because `size` takes a borrowed parameter. Text form, exit 0. Shows a tail call with a borrowed argument. |  |  |
+| low_tail_owned | Low IR for mutually recursive `even` and `odd` passing an owned string: both recursive calls are `tail=true`, the string is moved as `move s1` and `move s2`, and `odd` has its own `let` local. Text form, exit 0. Checks tail calls with owned arguments. |  |  |
+| mono_dynamic | `--stage=mono` on `dyn_finite.kl`, where `f` and `g` are dynamic with unannotated `x` and `y`: `main` calls `f` as `interp call 11 [string]`, so the dynamic function stays on the interpreter in the mono stage. Text stdout, exit 0. |  |  |
+| mono_instances | `--stage=mono` on `generic.kl` with `id` used at int and string: the output has `instance id[int]` and `instance id[string]`, each with its own body, and `main` calls the two instances. Text form, exit 0. |  |  |
+| mono_json | `--stage=mono --json --function id` on `generic.kl`: only the two `id` instances appear, as `id[int]` and `id[string]` with `type_args` `["int"]` and `["string"]`; `main` is filtered out. Exit 0. Checks JSON and the function filter together. |  |  |
+| unknown_function | `--stage=clif --function nope` on `fib.kl`: stdout is E0020 `no compiled function named nope`, which lists the compiled functions `main, fib`; exit 1. Checks the error for a function name that does not exist. |  |  |
+| unknown_stage | `--stage=bogus` on `fib.kl`: stdout is E0019 `unknown stage bogus`, and the message lists the valid stages `clif, mono, low`; exit 1. Checks the error for a stage name that does not exist. |  |  |

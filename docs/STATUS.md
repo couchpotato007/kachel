@@ -3,9 +3,10 @@
 Last update: 2026-12-22
 
 ## Where we are
-M1 to M5 are done and merged into `main`. M6 "Look and motion" (#130) is implemented on `m6-look-and-motion` (PR #148) and waits for
-the user's review and merge; its section below has the details. The next milestone is M7 "Freedom" (SPEC 13): the render thread
-(ADR 0078), custom shaders, images and fonts (ADR 0079). #85 (the JIT within 2x of C) stays open without a milestone.
+M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). Now: the test overhaul (#150, tickets #152-#162,
+integration branch `test-overhaul`), which cuts the golden suite by theme (ADR 0080) and is merged before M7. Next: M7
+"Freedom" (#151, SPEC 13): the render thread (ADR 0078), custom shaders, images and fonts (ADR 0079). #85 (the JIT within 2x of
+C) stays open without a milestone.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
@@ -235,7 +236,7 @@ the value with `~` (ADR 0077), a retained render tree in M6 and its own thread i
 fonts in M7 "Freedom" (ADR 0079). `kachel/style`, `kachel/motion` and `Button` go away. "Editor and theming" is now M8, the later
 milestones moved by two (SPEC 13). The "Details" sections of ADR 0076-0078 are proposed by Claude, for review. The
 code, LANGUAGE.md and the guides use the new form since #140 and #141; the slide's budget for M6 is 7 % CPU (the user, ADR 0078).
-Progress on `m6-look-and-motion` (strictly one ticket after another; draft PR #148; work orders in `.agent-notes/`, untracked):
+Progress on `m6-look-and-motion` (strictly one ticket after another; PR #148, merged; work orders in `.agent-notes/`, untracked):
 - #131 (M6-00) done: on niri a slide frame is 1.62 ms, 0.93 ms of it presents; the user keeps 5 % CPU for a slide that moves
   one surface (ADR 0078), so the sample bar's date stops gliding with the calendar in #144.
 - #132 (M6-01) done: `on_click`, `padding`, `radius`, `paint = [Fill(c)]` on `Row`/`Column`/`Box`, prelude `Paint`, E0328
