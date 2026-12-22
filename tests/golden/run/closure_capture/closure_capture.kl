@@ -1,7 +1,0 @@
-pub fn main()
-  var n = 1
-  let show_n = fn() n end
-  n = 2
-  print(show_n())
-  print(n)
-end
