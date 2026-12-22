@@ -5,6 +5,9 @@
 use std::rc::Rc;
 
 use kachel_ir::Owned;
+use serde_json::{json, Value as Json};
+
+use crate::motion::mix;
 
 /// One paint of a box, as the UI draws it. The order of the variants is the order of the prelude's `Paint`.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +32,71 @@ pub fn of_props(props: &[(Rc<str>, Owned)]) -> Vec<PaintItem> {
     match props.iter().find(|(label, _)| &**label == "paint") {
         Some((_, list)) => paints(list),
         None => Vec::new(),
+    }
+}
+
+/// Whether two stacks have the same shape (M6-07): the same number of layers, the same kind at each index, and gradients
+/// with the same number of stops. Only such stacks glide into each other; another change cross-fades.
+pub fn same_shape(a: &[PaintItem], b: &[PaintItem]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| match (x, y) {
+            (PaintItem::Fill(_), PaintItem::Fill(_))
+            | (PaintItem::Border { .. }, PaintItem::Border { .. })
+            | (PaintItem::Shadow { .. }, PaintItem::Shadow { .. }) => true,
+            (PaintItem::Gradient { stops: s, .. }, PaintItem::Gradient { stops: t, .. }) => s.len() == t.len(),
+            _ => false,
+        })
+}
+
+/// The stack between `a` and `b` at `t` (M6-07), layer by layer: colors are mixed (`motion::mix`), lengths go linearly, and a
+/// gradient takes the direction of `b`. The stacks must have the same shape (`same_shape`); a pair of other kinds is `b`.
+pub fn glide(a: &[PaintItem], b: &[PaintItem], t: f64) -> Vec<PaintItem> {
+    let lerp = |x: f32, y: f32| (f64::from(x) + (f64::from(y) - f64::from(x)) * t) as f32;
+    a.iter()
+        .zip(b)
+        .map(|pair| match pair {
+            (PaintItem::Fill(c), PaintItem::Fill(d)) => PaintItem::Fill(mix(*c, *d, t)),
+            (PaintItem::Gradient { stops: s, .. }, PaintItem::Gradient { direction, stops: u }) => {
+                PaintItem::Gradient {
+                    direction: *direction,
+                    stops: s.iter().zip(u).map(|(p, q)| mix(*p, *q, t)).collect(),
+                }
+            }
+            (PaintItem::Border { widths: w, color: c }, PaintItem::Border { widths: v, color: d }) => {
+                PaintItem::Border { widths: std::array::from_fn(|i| lerp(w[i], v[i])), color: mix(*c, *d, t) }
+            }
+            (
+                PaintItem::Shadow { x, y, blur, spread, color },
+                PaintItem::Shadow { x: x2, y: y2, blur: b2, spread: s2, color: c2 },
+            ) => PaintItem::Shadow {
+                x: lerp(*x, *x2),
+                y: lerp(*y, *y2),
+                blur: lerp(*blur, *b2),
+                spread: lerp(*spread, *s2),
+                color: mix(*color, *c2, t),
+            },
+            (_, b) => b.clone(),
+        })
+        .collect()
+}
+
+/// A colour as the scene shows it: `#rrggbbaa`.
+fn hex(c: [u8; 4]) -> String {
+    format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3])
+}
+
+/// One layer as the scene shows it (M6-07): `{"Fill": "#.."}`, `{"Gradient": {"direction", "stops"}}`,
+/// `{"Border": {"widths", "color"}}` or `{"Shadow": {"x", "y", "blur", "spread", "color"}}`.
+pub fn layer_json(item: &PaintItem) -> Json {
+    match item {
+        PaintItem::Fill(c) => json!({"Fill": hex(*c)}),
+        PaintItem::Gradient { direction, stops } => {
+            json!({"Gradient": {"direction": direction, "stops": stops.iter().map(|c| hex(*c)).collect::<Vec<_>>()}})
+        }
+        PaintItem::Border { widths, color } => json!({"Border": {"widths": widths, "color": hex(*color)}}),
+        PaintItem::Shadow { x, y, blur, spread, color } => {
+            json!({"Shadow": {"x": x, "y": y, "blur": blur, "spread": spread, "color": hex(*color)}})
+        }
     }
 }
 
@@ -113,6 +181,38 @@ mod tests {
             ["Fill", "Gradient", "Border", "BorderTop", "BorderRight", "BorderBottom", "BorderLeft", "Shadow"],
             "the paint arms of `paint_one` must match the variants of `Paint`"
         );
+    }
+
+    /// `same_shape` compares the kinds in order, and the stops of gradients.
+    #[test]
+    fn same_shape_compares_kinds_and_stops() {
+        use super::{same_shape, PaintItem};
+        let fill = PaintItem::Fill([1, 2, 3, 4]);
+        let border = PaintItem::Border { widths: [2.0; 4], color: [0; 4] };
+        let gradient = |n: usize| PaintItem::Gradient { direction: 0, stops: vec![[0; 4]; n] };
+        assert!(same_shape(&[fill.clone(), border.clone()], &[fill.clone(), border.clone()]));
+        assert!(!same_shape(&[fill.clone(), border.clone()], &[border.clone(), fill.clone()]), "different kinds");
+        assert!(!same_shape(&[fill.clone()], &[fill.clone(), border.clone()]), "different lengths");
+        assert!(same_shape(&[gradient(2)], &[gradient(2)]));
+        assert!(!same_shape(&[gradient(2)], &[gradient(3)]), "gradients of 2 and 3 stops");
+    }
+
+    /// `glide` goes value by value: a border's widths linearly, a fill's colour mixed.
+    #[test]
+    fn glide_goes_value_by_value() {
+        use super::{glide, PaintItem};
+        let a = [PaintItem::Border { widths: [2.0, 0.0, 2.0, 0.0], color: [0, 0, 0, 255] }, PaintItem::Fill([0; 4])];
+        let b =
+            [PaintItem::Border { widths: [6.0, 0.0, 6.0, 0.0], color: [255, 255, 255, 255] }, PaintItem::Fill([0; 4])];
+        assert_eq!(glide(&a, &b, 0.0), a.to_vec());
+        assert_eq!(glide(&a, &b, 1.0), b.to_vec());
+        match &glide(&a, &b, 0.5)[0] {
+            PaintItem::Border { widths, .. } => assert_eq!(widths, &[4.0, 0.0, 4.0, 0.0]),
+            other => panic!("a border, got {other:?}"),
+        }
+        let fills = [PaintItem::Fill([0, 0, 0, 255])];
+        let mid = glide(&fills, &[PaintItem::Fill([255, 255, 255, 255])], 0.5);
+        assert_eq!(mid, vec![PaintItem::Fill(crate::motion::mix([0, 0, 0, 255], [255, 255, 255, 255], 0.5))]);
     }
 
     /// `DIRECTIONS` maps each variant of the prelude's `Direction`, in order, to the renderer's direction.

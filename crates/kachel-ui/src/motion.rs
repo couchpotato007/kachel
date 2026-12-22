@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::paint::{self, PaintItem};
 use crate::style::node_has_modifier;
 use crate::style::{self, Computed, Easing, ModifierKind, ShadowLayer, ShadowSpec, State, Transition, UTILITIES};
 use crate::{Kind, Node, Owned};
@@ -580,6 +581,192 @@ impl Spring {
     }
 }
 
+/// The run of the paint stack of a node as the scene shows it (M6-07): its mode (`glide` or `fade`), how far it is and the
+/// kind of its driver (`tween` or `spring`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PaintRun {
+    pub(crate) mode: &'static str,
+    pub(crate) progress: f64,
+    pub(crate) kind: &'static str,
+}
+
+/// How a paint stack changes to its new target (M6-07): a glide goes layer by layer from the values shown, a fade shows the
+/// layers shown at the change with their alphas fading out while the target's layers fade in.
+#[derive(Debug, Clone, PartialEq)]
+enum StackMode {
+    Glide { from: Vec<PaintItem>, to: Vec<PaintItem> },
+    Fade { from: Vec<(PaintItem, f32)>, to: Vec<PaintItem> },
+}
+
+/// The clock of a stack run: a tween along an easing curve, or a 1-D spring from 1 to 0 (its progress is `1 - x`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Clock {
+    Tween(Tween),
+    Spring(Spring),
+}
+
+impl Clock {
+    /// The progress at `now`: the eased fraction of a tween, or `1 - x` of a spring. It is 0 until the delay has passed.
+    fn progress(&self, now: i64) -> f64 {
+        match self {
+            Clock::Tween(t) => ease(t.easing, t.fraction(now)),
+            Clock::Spring(s) => 1.0 - s.at(now).0[0],
+        }
+    }
+
+    fn done(&self, now: i64) -> bool {
+        match self {
+            Clock::Tween(t) => now >= t.end(),
+            Clock::Spring(s) => s.settled(now),
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Clock::Tween(_) => "tween",
+            Clock::Spring(_) => "spring",
+        }
+    }
+}
+
+/// A run of the paint stack of a node (M6-07): its mode and its clock.
+#[derive(Debug, Clone, PartialEq)]
+struct StackRun {
+    mode: StackMode,
+    clock: Clock,
+}
+
+impl StackRun {
+    /// The layers shown at `now`, each with its alpha. A glide shows the interpolated stack at full alpha; a fade shows the
+    /// `from` layers at `a * (1 - p)` and the `to` layers at `p`, with `p` clamped to 0..=1. Layers of alpha 0 are left out.
+    fn shown(&self, now: i64) -> Vec<(PaintItem, f32)> {
+        let p = self.clock.progress(now);
+        match &self.mode {
+            StackMode::Glide { from, to } => paint::glide(from, to, p).into_iter().map(|item| (item, 1.0)).collect(),
+            StackMode::Fade { from, to } => {
+                let q = p.clamp(0.0, 1.0) as f32;
+                from.iter()
+                    .map(|(item, alpha)| (item.clone(), alpha * (1.0 - q)))
+                    .chain(to.iter().map(|item| (item.clone(), q)))
+                    .filter(|(_, alpha)| *alpha > 0.0)
+                    .collect()
+            }
+        }
+    }
+
+    fn mode_name(&self) -> &'static str {
+        match self.mode {
+            StackMode::Glide { .. } => "glide",
+            StackMode::Fade { .. } => "fade",
+        }
+    }
+}
+
+/// The paint stack of a node between frames (M6-07): its last target, and the run towards it, if one runs.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct StackProp {
+    target: Vec<PaintItem>,
+    run: Option<StackRun>,
+}
+
+/// The stack of a node at `now` (M6-07). The first sight takes the target. A changed target starts a run under the driver
+/// (`start_stack`); a run that is done is dropped; without a driver the stack jumps.
+fn stack_frame(
+    prev: Option<&StackProp>,
+    target: Vec<PaintItem>,
+    driver: Option<Driver>,
+    now: i64,
+    reduced: bool,
+) -> StackProp {
+    let Some(prev) = prev else {
+        return StackProp { target, run: None };
+    };
+    let run = match driver {
+        None => None,
+        Some(drive) if prev.target != target => start_stack(prev, &target, drive, now, reduced),
+        Some(_) => prev.run.clone(),
+    };
+    let run = run.filter(|run| !run.clock.done(now));
+    StackProp { target, run }
+}
+
+/// The run that a changed target starts (M6-07), from what is shown at `now`. The shown stack glides when it is one plain
+/// stack (no fade running) of the same shape as the target, else it cross-fades from the shown layers. Under Reduce Motion
+/// (#124) it always cross-fades, over the driver's duration (a spring's period, with an `ease`). No run starts for a zero
+/// duration.
+fn start_stack(prev: &StackProp, target: &[PaintItem], drive: Driver, now: i64, reduced: bool) -> Option<StackRun> {
+    let (duration_ms, delay_ms) = match drive {
+        Driver::Spring { duration_ms, delay_ms, .. } | Driver::Tween { duration_ms, delay_ms, .. } => {
+            (duration_ms, delay_ms)
+        }
+    };
+    if duration_ms <= 0 {
+        return None;
+    }
+    let clock = match drive {
+        Driver::Spring { bounce, .. } if !reduced => Clock::Spring(Spring {
+            goal: [0.0; 4],
+            x0: [1.0, 0.0, 0.0, 0.0],
+            v0: [0.0; 4],
+            start_ms: now + delay_ms,
+            duration_ms,
+            bounce,
+            colour: false,
+            from: Value::Length(1.0),
+            to: Value::Length(0.0),
+        }),
+        Driver::Tween { easing, .. } => Clock::Tween(Tween {
+            from: Value::Length(0.0),
+            to: Value::Length(1.0),
+            start_ms: now + delay_ms,
+            duration_ms,
+            easing,
+        }),
+        Driver::Spring { .. } => Clock::Tween(Tween {
+            from: Value::Length(0.0),
+            to: Value::Length(1.0),
+            start_ms: now + delay_ms,
+            duration_ms,
+            easing: Easing::Default,
+        }),
+    };
+    let shown: Vec<(PaintItem, f32)> = match &prev.run {
+        Some(run) => run.shown(now),
+        None => prev.target.iter().map(|item| (item.clone(), 1.0)).collect(),
+    };
+    let plain = prev.run.as_ref().map_or(true, |run| matches!(run.mode, StackMode::Glide { .. }));
+    let items: Vec<PaintItem> = shown.iter().map(|(item, _)| item.clone()).collect();
+    let mode = if !reduced && plain && paint::same_shape(&items, target) {
+        StackMode::Glide { from: items, to: target.to_vec() }
+    } else {
+        StackMode::Fade { from: shown.into_iter().filter(|(_, alpha)| *alpha > 0.0).collect(), to: target.to_vec() }
+    };
+    Some(StackRun { mode, clock })
+}
+
+/// The driver of the paint stack of a node (M6-07): the `paint` motion, overridden by the `paint` motion of a `hover` or
+/// `pressed` block that holds (as `field_drivers` does for the fields).
+fn paint_driver(node: &Node) -> Option<Driver> {
+    let all = drivers(&node.props);
+    let mut driver = all.iter().find_map(|(site, d)| match site {
+        Site::Prop(name) | Site::Named(name) if &**name == "paint" => Some(*d),
+        _ => None,
+    });
+    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+        if !holds {
+            continue;
+        }
+        let block = all.iter().find_map(|(site, d)| match site {
+            Site::Modifier(k, name) if *k == kind && &**name == "paint" => Some(*d),
+            _ => None,
+        });
+        if block.is_some() {
+            driver = block;
+        }
+    }
+    driver
+}
+
 /// The run of a field: a transition of a colour (`Transition`), a tween or a spring of a driver (ADR 0068). `Enter` and
 /// `Exit` are the runs of the `starting` and `exiting` values of a node (#112): a transition of the node's own group.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -676,6 +863,7 @@ type NodeProps = Vec<(Field, Prop)>;
 #[derive(Debug, Default)]
 pub struct Motion {
     nodes: HashMap<String, NodeProps>,
+    stacks: HashMap<String, StackProp>,
     exits: HashMap<String, LastNode>,
     ghosts: Vec<Ghost>,
     running: bool,
@@ -719,8 +907,10 @@ struct Ghost {
 /// The state of one frame of a surface, which `visit` reads and writes.
 struct Pass<'a> {
     prev: &'a HashMap<String, NodeProps>,
+    prev_stacks: &'a HashMap<String, StackProp>,
     now: i64,
     next: HashMap<String, NodeProps>,
+    next_stacks: HashMap<String, StackProp>,
     exits: HashMap<String, LastNode>,
     running: bool,
     reduced: bool,
@@ -760,14 +950,16 @@ impl Motion {
         }
         let mut pass = Pass {
             prev: &self.nodes,
+            prev_stacks: &self.stacks,
             now: now_ms,
             next: HashMap::new(),
+            next_stacks: HashMap::new(),
             exits: HashMap::new(),
             running: false,
             reduced: self.reduced,
         };
         visit(&mut pass, root, None, style::Inherit::default(), true);
-        let Pass { next, exits, mut running, .. } = pass;
+        let Pass { next, next_stacks, exits, mut running, .. } = pass;
         // The nodes of the last frame that are gone now, whose parent is still there, become ghosts.
         let left = std::mem::replace(&mut self.exits, exits);
         for (ident, last) in left {
@@ -801,6 +993,7 @@ impl Motion {
         }
         running |= !ghosts.is_empty();
         self.nodes = next;
+        self.stacks = next_stacks;
         self.ghosts = ghosts;
         self.running = running;
         running
@@ -878,6 +1071,9 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
     node.pressed = false;
     node.exiting = true;
     node.animations = Vec::new();
+    // A ghost does not run its paint stack any more: it shows the stack it is built with (M6-07).
+    node.paint_shown = None;
+    node.paint_run = None;
     Some(Ghost { node, parent: last.parent, previous: last.previous, props })
 }
 
@@ -1034,6 +1230,13 @@ fn visit(
     let mut child_color = parent_color;
     let mut child_inherit = parent_inherit;
     let reduced = pass.reduced;
+    // The paint stack of the node (M6-07): its target, which is what `paint_of` draws, and its run.
+    let stack = node.folded.is_some().then(|| {
+        let target = crate::paint_of(node).into_owned();
+        stack_frame(pass.prev_stacks.get(&*ident), target, paint_driver(node), now, reduced)
+    });
+    node.paint_shown = None;
+    node.paint_run = None;
     if let Some(folded) = node.folded.as_mut() {
         let c: &mut Computed = &mut folded.computed;
         let t = c.transition;
@@ -1095,6 +1298,20 @@ fn visit(
         }
         child_color = Some(c.color);
         child_inherit = folded.inherit;
+    }
+    if let Some(stack) = stack {
+        if !own_surface && stack.run.is_some() {
+            pass.running = true;
+        }
+        if let Some(run) = &stack.run {
+            node.paint_shown = Some(run.shown(now));
+            node.paint_run = Some(PaintRun {
+                mode: run.mode_name(),
+                progress: (run.clock.progress(now) * 1000.0).round() / 1000.0,
+                kind: run.clock.kind(),
+            });
+        }
+        pass.next_stacks.insert(ident.to_string(), stack);
     }
     node.animations = animations;
     if own_surface {
@@ -1426,6 +1643,8 @@ mod tests {
             animations: Vec::new(),
             ident: Rc::from("0"),
             exiting: false,
+            paint_shown: None,
+            paint_run: None,
         }
     }
 
@@ -1937,6 +2156,8 @@ mod driver_tests {
             animations: Vec::new(),
             ident: Rc::from("0"),
             exiting: false,
+            paint_shown: None,
+            paint_run: None,
         }
     }
 
@@ -2112,5 +2333,78 @@ mod spring_tests {
         assert_eq!(field_names("mx"), vec!["margin_right", "margin_left"]);
         assert_eq!(field_names("w"), vec!["width"]);
         assert!(field_names("grow").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod stack_tests {
+    use super::*;
+
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    fn border(width: f32, color: [u8; 4]) -> PaintItem {
+        PaintItem::Border { widths: [width; 4], color }
+    }
+
+    /// A linear driver of 200 ms, without a delay.
+    fn linear() -> Option<Driver> {
+        Some(Driver::Tween { duration_ms: 200, easing: Easing::Linear, delay_ms: 0 })
+    }
+
+    /// The stack of a frame at `now` towards `target`, from `prev` (no run is started at the first sight).
+    fn frame(prev: Option<&StackProp>, target: Vec<PaintItem>, now: i64) -> StackProp {
+        stack_frame(prev, target, linear(), now, false)
+    }
+
+    /// A glide halfway between two borders is the middle width (M6-07).
+    #[test]
+    fn a_glide_halfway_between_two_borders_is_the_middle_width() {
+        let first = frame(None, vec![border(2.0, BLACK)], 0);
+        let second = frame(Some(&first), vec![border(6.0, WHITE)], 0);
+        let shown = second.run.as_ref().expect("a glide runs").shown(100);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].1, 1.0, "a glide shows full alpha");
+        match &shown[0].0 {
+            PaintItem::Border { widths, .. } => assert_eq!(widths, &[4.0; 4]),
+            other => panic!("a border, got {other:?}"),
+        }
+    }
+
+    /// A fade halfway from one fill to two layers shows the three layers at half alpha (M6-07).
+    #[test]
+    fn a_fade_halfway_shows_both_stacks_at_half_alpha() {
+        let first = frame(None, vec![PaintItem::Fill(RED)], 0);
+        let second = frame(Some(&first), vec![PaintItem::Fill(BLUE), border(1.0, WHITE)], 0);
+        let shown = second.run.as_ref().expect("a fade runs").shown(100);
+        let alphas: Vec<f32> = shown.iter().map(|(_, alpha)| *alpha).collect();
+        assert_eq!(alphas, [0.5, 0.5, 0.5]);
+        assert_eq!(shown[0].0, PaintItem::Fill(RED), "the layer shown before the change fades out");
+    }
+
+    /// A fade interrupted halfway goes back from the layers it shows, with their alphas (M6-07): the shown layers fade out
+    /// at half of their alpha, and the new layer fades in.
+    #[test]
+    fn an_interrupted_fade_starts_from_the_layers_shown() {
+        let first = frame(None, vec![PaintItem::Fill(RED)], 0);
+        let second = frame(Some(&first), vec![PaintItem::Fill(BLUE), border(1.0, WHITE)], 0);
+        let third = frame(Some(&second), vec![PaintItem::Fill(RED)], 100);
+        let shown = third.run.as_ref().expect("the fade restarts").shown(200);
+        let alphas: Vec<f32> = shown.iter().map(|(_, alpha)| *alpha).collect();
+        assert_eq!(alphas, [0.25, 0.25, 0.25, 0.5]);
+        assert_eq!(shown[3].0, PaintItem::Fill(RED));
+    }
+
+    /// Under Reduce Motion (#124) a change of a stack that would glide cross-fades instead, over the same duration.
+    #[test]
+    fn reduced_motion_cross_fades_a_stack_that_would_glide() {
+        let first = stack_frame(None, vec![border(2.0, BLACK)], linear(), 0, true);
+        let second = stack_frame(Some(&first), vec![border(6.0, WHITE)], linear(), 0, true);
+        let run = second.run.as_ref().expect("a fade runs");
+        assert_eq!(run.mode_name(), "fade");
+        let alphas: Vec<f32> = run.shown(100).iter().map(|(_, alpha)| *alpha).collect();
+        assert_eq!(alphas, [0.5, 0.5]);
     }
 }

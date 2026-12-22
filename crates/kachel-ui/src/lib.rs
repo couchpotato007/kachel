@@ -162,6 +162,11 @@ pub struct Node {
     /// The node is leaving (#112, ADR 0069): a ghost of an `exiting` modifier. It takes space in the layout, and it gets no
     /// pointer input (`hit` and `topmost` skip it and its subtree).
     pub(crate) exiting: bool,
+    /// The paint stack the motion shows while a stack runs (M6-07): its layers with their alphas; `None` paints the node's own
+    /// stack.
+    pub(crate) paint_shown: Option<Vec<(PaintItem, f32)>>,
+    /// The run of the paint stack, as the scene shows it (M6-07): its mode, progress and driver kind. `None` when no run runs.
+    pub(crate) paint_run: Option<motion::PaintRun>,
 }
 
 /// The text and size of an error node (ADR 0023): the component and the code, in white on a red background.
@@ -789,7 +794,7 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
 
 /// The paint stack of `node` in its state (M6, ADR 0076): with a `hover` or `pressed` block, the paint of the props its
 /// active blocks lay over its own, else the stack it was built with.
-fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
+pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
     if !node.props.iter().any(|(label, _)| &**label == "hover" || &**label == "pressed") {
         return Cow::Borrowed(&node.paint);
     }
@@ -821,7 +826,14 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
     } else if c.background[3] > 0 {
         painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(c.background, opacity));
     }
-    for item in paint_of(node).iter() {
+    // A stack that runs (M6-07) is drawn as the motion shows it, each layer with its alpha; else the stack of the node.
+    let own = paint_of(node);
+    let layers: Vec<(&PaintItem, f32)> = match &node.paint_shown {
+        Some(shown) => shown.iter().map(|(item, alpha)| (item, *alpha)).collect(),
+        None => own.iter().map(|item| (item, 1.0)).collect(),
+    };
+    for (item, alpha) in layers {
+        let opacity = opacity * alpha;
         match item {
             PaintItem::Fill(color) => painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(*color, opacity)),
             PaintItem::Gradient { direction, stops } => match stops.as_slice() {
@@ -1050,6 +1062,16 @@ fn node_json(node: &Node) -> Json {
     if node.exiting {
         let object = out.as_object_mut().expect("the node is an object");
         object.insert("exiting".into(), json!(true));
+    }
+    if let Some(shown) = &node.paint_shown {
+        let object = out.as_object_mut().expect("the node is an object");
+        let layers: Vec<Json> =
+            shown.iter().map(|(item, alpha)| json!({"layer": paint::layer_json(item), "alpha": alpha})).collect();
+        object.insert("paint_shown".into(), Json::Array(layers));
+    }
+    if let Some(run) = &node.paint_run {
+        let object = out.as_object_mut().expect("the node is an object");
+        object.insert("paint_run".into(), json!({"mode": run.mode, "progress": run.progress, "kind": run.kind}));
     }
     if !node.animations.is_empty() {
         let animations: Vec<Json> = node
@@ -1403,6 +1425,8 @@ mod tests {
             animations: Vec::new(),
             ident: Rc::from("0"),
             exiting: false,
+            paint_shown: None,
+            paint_run: None,
         }
     }
 

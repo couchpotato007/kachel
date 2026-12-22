@@ -1017,6 +1017,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                     animations: Vec::new(),
                     ident: Rc::from(ident),
                     exiting: false,
+                    paint_shown: None,
+                    paint_run: None,
                 });
             }
             Entry::Instance { scope } => {
@@ -1056,6 +1058,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                     animations: Vec::new(),
                     ident: Rc::from(ident),
                     exiting: false,
+                    paint_shown: None,
+                    paint_run: None,
                 });
             }
             Entry::Region { groups, .. } => {
@@ -1083,6 +1087,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                     animations: Vec::new(),
                     ident: Rc::from(ident),
                     exiting: false,
+                    paint_shown: None,
+                    paint_run: None,
                 });
             }
         }
