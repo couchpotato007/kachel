@@ -1,0 +1,14 @@
+# A division by zero inside Boom: the Boom's place is its Error node (no id: it is children[0] of Boom), and the Texts on
+# both sides are drawn at their places (the right one moves 8px after the Error's 80px width).
+out.json #boom children[0].props.text = "left"
+out.json #boom children[2].props.text = "right"
+out.json #boom children[2].bounds.x = 119
+out.json #boom children[1].children[0].props.code = "E0502"
+out.json #boom children[1].children[0].props.message = "division by zero"
+out.json #boom children[1].children[0].props.at = "main.kl:9:19"
+# Two items of a `for` with the same key: the Column is replaced by the Error of Dup.
+out.json #dup children[0].children[0].props.code = "E0508"
+out.json #dup children[0].children[0].props.at = "main.kl:15:29"
+# time.after in a binding: the Error of Timed, with its code.
+out.json #timed children[0].children[0].props.code = "E0510"
+out.json #timed children[0].children[0].props.component = "Timed"

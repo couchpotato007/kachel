@@ -1,0 +1,9 @@
+panic[E0502]: division by zero
+  at <closure> (main.kl:9:19)
+  at Boom (main.kl:9:3)
+panic[E0508]: two items of a `for` in an element have the same key
+  at <closure> (main.kl:15:29)
+panic[E0510]: `time.after` is called in a binding or derived value, computed at 28:3
+  at sneaky (main.kl:23:3)
+  at <closure> (main.kl:28:17)
+  at Timed (main.kl:28:3)

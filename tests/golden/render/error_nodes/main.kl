@@ -1,0 +1,42 @@
+-- Errors inside components: a runtime panic in a component becomes an Error node in its place, and the siblings still lay
+-- out. Each section is one placed child of the root. Three kinds of panic: a division by zero, a duplicate key of a `for`,
+-- and `time.after` called in a binding. A state written in a binding is not here: see the report (a nested component
+-- crashes the renderer, kachel-ir "a live node").
+import "std/time"
+
+-- A division by zero in a Text: the Text becomes an Error node, and the Texts beside it are drawn.
+component Boom({n = 0})
+  Text { text = "{10 / n}" }
+end
+
+-- Two items of a `for` with the same key.
+component Dup()
+  Column {
+    for s in ["a", "a"] key s do
+      Text { text = s },
+    end,
+  }
+end
+
+-- `time.after` called inside a function that a binding uses.
+fn sneaky(): string
+  time.after(1s, fn() () end)
+  "x"
+end
+
+component Timed()
+  Text { text = sneaky() }
+end
+
+pub component Main()
+  Box {
+    width = 400px, height = 200px,
+    Row { id = "boom", place = TopLeft, x = 0px, y = 0px, gap = 8px,
+      Text { id = "left", text = "left" },
+      Boom { n = 0 },
+      Text { id = "right", text = "right" },
+    },
+    Row { id = "dup", place = TopLeft, x = 0px, y = 40px, Dup {} },
+    Row { id = "timed", place = TopLeft, x = 200px, y = 100px, Timed {} },
+  }
+end
