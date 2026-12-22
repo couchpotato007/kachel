@@ -1,0 +1,3 @@
+# A palette constant is a plain color: slate 700 is #334155, sky 400 is #38bdf8.
+out.json #b props.paint = [{"Fill": "#334155ff"}]
+out.json #t computed.color = "#38bdf8ff"
