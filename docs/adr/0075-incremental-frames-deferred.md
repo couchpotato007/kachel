@@ -3,6 +3,8 @@
 Date: 2026-12-22 · Status: accepted (decided by the user). Implements #126 (M5-19) of the M5 spec (#106); stages 3 and 4 of
 ADR 0064.
 
+Amended by ADR 0078 (M6).
+
 ## Context
 The M5 spec said: over 2 ms a frame or over 5 % CPU on the calendar's 60 Hz slide with hover, M5 builds incremental taffy (dirty
 nodes) and damage rectangles; otherwise both are deferred. `scripts/panel-motion.sh` measures it from the frame log

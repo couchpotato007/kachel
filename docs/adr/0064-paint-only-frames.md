@@ -3,6 +3,8 @@
 Date: 2026-12-21 · Status: proposed (decided by Claude, for review). Implements M4-11b (#102). Part of the M4 spec (#87),
 stages 1 and 2 of cheaper frames. Stages 3 and 4 (incremental taffy, damage rectangles) stay in M5 (SPEC 13).
 
+Amended by ADR 0078 (M6).
+
 ## Context
 A hover changes the computed style of a node (ADR 0033), and the shell then laid out the whole surface again with taffy
 and measured every text with the shaper, although a colour change does not move a box. The user asked for cheaper frames

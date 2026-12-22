@@ -1,7 +1,7 @@
 # 0033: Styles as typed utilities (Tailwind's vocabulary, not Tailwind's syntax)
 
-Date: 2026-12-19, decided 2026-12-20 · Status: accepted (drafted by Claude, decided by the user in the M4 grilling
-session, 2026-12-20). Implemented in M4.
+Date: 2026-12-19, decided 2026-12-20 · Status: superseded by ADR 0076 (2026-12-22, implemented in M6); until then the
+code follows this ADR. Drafted by Claude, decided by the user in the M4 grilling session, 2026-12-20; implemented in M4.
 
 ## Context
 M2 gives every built-in element its own style properties (`padding`, `spacing`, `background`, `radius`, `color`,

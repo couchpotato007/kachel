@@ -221,6 +221,17 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top
   right, which Escape, a click elsewhere or a second click on the clock closes.
 
+## M6 specified
+M6 "Look and motion" was settled with the user in a grilling session (2026-12-22): spec issue #130, tickets #131-#147 (M6-00 to
+M6-14, the migration M6-09 split into a, b and c; milestone M6, native "blocked by" dependencies), integration branch
+`m6-look-and-motion` from `main`.
+Decisions of the user: named properties and paint stacks instead of the Tailwind utilities (ADR 0076, supersedes 0033), motion at
+the value with `~` (ADR 0077), a retained render tree in M6 and its own thread in M7 (ADR 0078), custom WGSL shaders, images and
+fonts in M7 "Freedom" (ADR 0079). `kachel/style`, `kachel/motion` and `Button` go away. "Editor and theming" is now M8, the later
+milestones moved by two (SPEC 13). The "Details" sections of ADR 0076-0078 are proposed by Claude, for review. Until M6 is done the
+code and LANGUAGE.md follow the old style utilities; SPEC 10.7 is the target. M6-00 (#131) needs the user's niri: the share of the
+presents in the slide's 2.2 ms a frame is not known yet, so it is open whether the budget of 5 % CPU can be reached.
+
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
 

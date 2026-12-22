@@ -435,6 +435,23 @@ diagnostics are reported; otherwise the tree is rebuilt, and a component keeps i
 tree, its name and the state's name and type are unchanged. From M3 on the value itself is handed over (closures
 included), and fake clocks and fakes keep running across a reload (ADR 0034, amended).
 
+### 10.7 Look and motion (normative for M6)
+ADR 0076, 0077 and 0078. This section replaces the `style` list, `kachel/style`, `kachel/motion` and `Button` of the sections
+above and of section 11.2; until M6 is done, the code and `docs/LANGUAGE.md` follow those.
+
+- **Properties.** Layout, text and behaviour are named properties, in any order. Every element takes `on_click`, `on_hover`,
+  `on_key`, `id`, the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
+  values. `Row`, `Column` and `Box` are flex containers; a child of a `Box` can be placed with `place`, `x` and `y`.
+- **Paint.** `paint: [Paint]` is painted from the first entry to the last, inside the element's box with its `radius`; a shadow
+  is painted outside it. Paints take no room in the layout.
+- **Text values** `color`, `size` and `weight` are inherited; nothing else is.
+- **Modifiers.** `hover`, `pressed`, `starting` and `exiting` are blocks of properties that replace the base values.
+- **Motion.** `value ~ motion` at a property, a modifier entry or an argument of a paint in a `paint` list; elsewhere `E0327`.
+  The grammar gains `motion_expr = pipe_expr ["~" pipe_expr]` as the value of an entry, a modifier entry or a paint's argument.
+- **Render tree.** A frame computes only what moves and runs no program code.
+- **Inspectable.** The scene JSON shows each node's `paint` stack, its `modifiers` with the active ones marked, its `computed`
+  values with `inherited` marks, and its `animations` with property paths such as `paint[0].color`.
+
 ## 11. Tooling and agent interfaces
 
 ADR 0010. Every command writes JSON to stdout with `--json` and human-readable text otherwise.
@@ -618,15 +635,20 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M3 | Speed | Cranelift JIT for the whole language with RC, borrowing and reuse, guaranteed tail calls, one runtime value layout for both backends (ADR 0035, 0036); the interpreter is the differential-test oracle; fib, n-body and array loops within 2× of C `-O2`; the sample bar compiles in under 150 ms, a hot reload of one file in under 100 ms |
 | M4 | Styles and GPU | typed style utilities in `kachel/style` with hover and pressed modifiers (ADR 0033), main-axis alignment, pointer input in the inspector and on Wayland, the wgpu renderer with headless lavapipe replacing tiny-skia (ADR 0037), all goldens migrated once, idle VmRSS of the sample bar under 40 MB |
 | M5 | Motion and panels | animations (style transitions and animated bindings on one frame clock, headless on fake time), popups and panels, keyboard input without a text field, shadows, linear gradients, `self_*`, `flex_wrap`, the MCP server with `find` and revisions; incremental layout and damage rectangles deferred after a measurement (ADR 0075; paint-only frames and a text measurement cache came first, in M4) |
-| M6 | Editor and theming | `kachel serve` and the LSP adapter, Material 3 palettes from the wallpaper as a reactive source, theme templates |
-| M7 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
-| M8 | Daily shell | notifications, launcher (with a text field), OSD, audio and media, tray, clipboard, D-Bus generation |
-| M9 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
+| M6 | Look and motion | named properties and paint stacks instead of style utilities (ADR 0076), motion with `~` (ADR 0077), the retained render tree (ADR 0078); `kachel/style`, `kachel/motion` and `Button` are gone; the calendar's slide under 5 % CPU on the user's niri |
+| M7 | Freedom | the render thread (ADR 0078), WGSL shaders as paints and as `effect`, images, fonts (ADR 0079); a Windows XP taskbar as the demo |
+| M8 | Editor and theming | `kachel serve` and the LSP adapter, Material 3 palettes from the wallpaper as a reactive source, theme templates |
+| M9 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
+| M10 | Daily shell | notifications, launcher (with a text field), OSD, audio and media, tray, clipboard, D-Bus generation |
+| M11 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5. Before M5
 (2026-12-21) `serve`, the LSP and theming from the wallpaper moved out of M5 into a new M6; later milestones moved by one.
+Before M6 (2026-12-22) the styles were decided again (ADR 0076 to 0079): two new milestones, M6 and M7, came before "Editor and
+theming", which builds on the syntax; later milestones moved by two.
 
 ## 14. Open questions
+- Shaders written in Kachel, translated to WGSL, and glass effects that read what is behind a surface (after M7, ADR 0079).
 - Parallelism for program code in the style of BEAM (isolated processes with messages), for later. Program code is
   single-threaded until then (ADR 0004); whether that causes problems in complex shells is checked by the validation
   shell below.
@@ -636,5 +658,5 @@ The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan
   built-in or "unit times float" are candidates); single-line strings (whether multi-line raw strings are needed for
   help texts, templates and commands); and single-threaded program code.
 - Rasterizer, text and layout libraries (spike at the start of M2).
-- The exact niri mechanism for output changes (before M7).
+- The exact niri mechanism for output changes (before M9).
 - Exact APIs of built-in services and elements (M2 tickets).

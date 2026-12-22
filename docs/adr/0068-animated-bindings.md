@@ -4,6 +4,8 @@ Date: 2026-12-21 · Status: proposed (decided by Claude, for review). Implements
 motion work of M5 (#106). Builds on the frame clock and the colour transitions of ADR 0067 and the style
 values of ADR 0033.
 
+The package `kachel/motion` is superseded by ADR 0077 (M6); the springs, tweens and Reduce Motion stay.
+
 ## Context
 A transition (ADR 0067) animates a colour that a style changes. A program also drives geometry and values: the width of a
 panel, the opacity, a gap. Those change by program state, and they should glide too, with a spring that keeps its

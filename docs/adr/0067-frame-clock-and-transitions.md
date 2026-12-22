@@ -3,6 +3,8 @@
 Date: 2026-12-21 · Status: proposed (decided by Claude, for review). Implements M5-01 (#108), the tracer bullet of the
 motion work of M5 (#106). Builds on the paint-only frames of ADR 0064 and the style values of ADR 0062.
 
+The transition utilities are superseded by ADR 0077 (M6); the frame clock and the colour mixing stay.
+
 ## Context
 A shell changes its look when the pointer or the program changes a value, and until now the change was a jump. M5 asks
 for transitions: a colour moves to its new value over a time, and a frame is drawn only while something moves. Headless
