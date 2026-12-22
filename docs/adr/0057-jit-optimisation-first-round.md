@@ -16,7 +16,7 @@ profiling one's own processes is possible.
 2. **Not kept**, because they measured slower: inline float instructions for `std/math` (n-body +12 %), and the depth
    as a hidden parameter in a register instead of the counter in `JitCtx` (fib +8 %; under the `tail` convention every
    register is caller-saved, so the parameter is spilled around each call). Their commits stay on a side branch; the
-   goldens written for them (`run/reuse`, `run/float_native_depth_overflow`) are
+   goldens written for them (`run/float_inline`, `run/float_native_depth_ok`, `run/float_native_depth_overflow`) are
    kept, since they pin behaviour that holds today.
 3. **Goals.** The compile and reload goals are met (release: bar compile 17 ms, reload 64 ms) and asserted in the
    default suite with a 10× margin (`bench::the_sample_bar_compiles_well_within_its_budget`, the reload test of #71).

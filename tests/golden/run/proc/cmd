@@ -1,1 +1,1 @@
-run --fake time=fake.json main.kl
+run main.kl

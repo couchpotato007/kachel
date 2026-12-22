@@ -18,10 +18,10 @@ end
 pub fn main()
   -- show and format of a time: the ISO form, the names and the zone, and a format that does not exist.
   let now = time.now(1s)
-  print(show(now))
-  print(time.format(now, "%A %d.%m.%Y %H:%M:%S %Z"))
-  print(time.format(now, "%Q"))
-  print(time.format(now, "%Y-%m-%dT%H:%M:%S%.3f"))
+  print("show: {show(now)}")
+  print("format with names and zone: {time.format(now, "%A %d.%m.%Y %H:%M:%S %Z")}")
+  print("unknown format: {time.format(now, "%Q")}")
+  print("format with milliseconds: {time.format(now, "%Y-%m-%dT%H:%M:%S%.3f")}")
 
   -- A timer of 200 ms and a chain of timers of 1 s.
   print("before the timer")

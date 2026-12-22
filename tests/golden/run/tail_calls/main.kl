@@ -1,6 +1,6 @@
 -- Tail calls and recursion depth: each call below recurses 100000 deep through a tail call, in every form that
 -- the JIT turns into a jump (if, match, a block, return, a loop with return, a local closure, a pipe, two functions),
--- and one non-tail call 10000 deep, which keeps its frames. Each program prints a labelled line.
+-- and one non-tail call 10000 deep, which keeps its frames. Each prints a labelled line.
 
 -- A tail call in an if.
 fn countdown_if(n: int): int
@@ -34,7 +34,7 @@ fn return_down(n: int): int
   return return_down(m)
 end
 
--- A tail call after a loop that returns from inside it.
+-- A tail call as the value of a return inside a loop.
 fn in_loop(n: int): int
   while n > 0 do
     return in_loop(n - 1)

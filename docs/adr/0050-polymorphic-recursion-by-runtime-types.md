@@ -31,7 +31,7 @@ runs a `dyn Trait`: one compiled body, and the type behind a value described at 
    scheme. Operations on known types inside dyn code stay inline.
 5. **Cost.** Only dyn components pay; `kachel dump --stage=mono` marks them, so an agent can see which functions run on
    runtime types.
-6. **Interpreter unchanged.** It stays the oracle; `run/dynamic_calls` and the LANGUAGE.md block
+6. **Interpreter unchanged.** It stays the oracle; `run/polymorphic_recursion_annotated` and the LANGUAGE.md block
    with `wrap` must pass on the JIT, and `jit_unsupported.txt` can then become empty (M3-24).
 
 ## Consequences
@@ -119,8 +119,8 @@ Done (the M3-28 commits after the amendment):
   for the fixtures `run/backend_both_unsupported` and `run/backend_jit_unsupported` (their `env` files).
 - **Stack.** `kachel_jit::PROGRAM_STACK` is 512 MiB (it was 64 MiB): a dynamic recursion of 19000 frames overflowed it,
   since the interpreter's frames are larger than the compiled ones. The stack is reserved, not committed.
-- **Tests.** `run/dynamic_calls` (its polymorphic recursion) leaves `jit_unsupported.txt` (now empty) and `JIT_SKIPPED` is empty.
-  New goldens: `run/dynamic_panic`, `run/dynamic_calls`, `run/dynamic_both`,
+- **Tests.** `polymorphic_recursion_annotated` leaves `jit_unsupported.txt` (now empty) and `JIT_SKIPPED` is empty.
+  New goldens: `run/dynamic_panic`, `run/dynamic_records_options`, `run/dynamic_calls_monomorphic`, `run/dynamic_both`,
   `run/dynamic_overflow` (E0506 at the same frame on both backends), `render/dynamic_in_component`. The unit test
   `interp_call_tests` counts the objects of the session's thread through a dynamic call with strings and a panic; a
   mutation that skips the release of the arguments fails it (2 objects left), and the code is restored.

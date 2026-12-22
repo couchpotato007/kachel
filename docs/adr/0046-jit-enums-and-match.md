@@ -33,7 +33,7 @@ interpreter stays the oracle (ADR 0035).
 7. **Fallthrough traps.** Sema checks exhaustiveness, so no arm can fall through. The JIT traps there (an internal error,
    as an unreachable block of the code). See the deviations for the interpreter.
 8. **Tail calls in arms.** An arm in tail position is compiled as any tail expression: a call in it is a `return_call`
-   (or `return_call_indirect`), so a recursion through a `match` arm does not grow the stack. Golden `run/tail_calls`
+   (or `return_call_indirect`), so a recursion through a `match` arm does not grow the stack. Golden `run/tail_match_deep`
    (100 000 calls) passes on the JIT.
 9. **`try`** is an ordinary enum operation: when the operand's tag is `ok_tag`, the payload (retained) is the value and
    the operand is released; otherwise the operand's words leave the function through the exit block, as the interpreter
@@ -50,7 +50,7 @@ interpreter stays the oracle (ADR 0035).
   work: `run/async_prelude`, `run/enum_first_class`, `run/float_equality`, `run/recursive_eq` and `run/show_nested` (the
   structural comparison and enum values), and `run/enum_generic_tree`, `run/enum_qualified_pkg`, `run/enum_shape`,
   `run/generic_enum_words`, `run/match_guards`, `run/match_literals`, `run/match_redundant_arm`,
-  `run/nontail_try_overflow`, `run/tail_calls`, `run/try_option` and `run/try_result`. No expected output moved.
+  `run/nontail_try_overflow`, `run/tail_match_deep`, `run/try_option` and `run/try_result`. No expected output moved.
 - The JIT leak tests (`kachel-jit`) cover: an enum with payloads of a string, an int and a boxed record, matched in a
   block with guards, bindings, a record pattern, a nested tuple pattern and a failing guard, and structural `==` and `<`
   on enums; `try` on `Option` that returns `None` and carries `Some`; and a panic in a match arm with objects in the

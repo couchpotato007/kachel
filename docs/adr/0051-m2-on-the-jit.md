@@ -80,7 +80,7 @@ Decision
    not part of this section.
 
 Consequences
-- `jit_unsupported.txt` goes from 32 entries to 1: `run/dynamic_calls` (the user decision, ADR 0044).
+- `jit_unsupported.txt` goes from 32 entries to 1: `run/polymorphic_recursion_annotated` (the user decision, ADR 0044).
   The `render/*`, `run/time_*`, `run/proc_*`, `run/niri_*` and `shell/*` cases match on the JIT, and so does
   `run/sample_shell`.
 - Tests: the goldens on both backends; `session_tests.rs` has the click test and a leak test

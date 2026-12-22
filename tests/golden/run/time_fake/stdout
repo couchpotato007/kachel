@@ -1,7 +1,7 @@
-2026-12-19T12:34:00Z
-Saturday 19.12.2026 13:34:00 CET
-<invalid format>
-2026-12-19T13:34:00.000
+show: 2026-12-19T12:34:00Z
+format with names and zone: Saturday 19.12.2026 13:34:00 CET
+unknown format: <invalid format>
+format with milliseconds: 2026-12-19T13:34:00.000
 before the timer
 start: 13:34:00
 the 200 ms timer fired

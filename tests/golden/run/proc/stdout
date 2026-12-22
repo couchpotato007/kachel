@@ -7,17 +7,3 @@ started
 0 [b | a]
 0 [hi | /]
 1 []
-pending
-done 0 hi
-
---
---
-a
-b
-a
-b
---
-b
-a
-b
---

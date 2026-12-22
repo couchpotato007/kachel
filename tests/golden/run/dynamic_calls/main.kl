@@ -1,23 +1,23 @@
--- Dynamic functions (unannotated parameters, ADR 0050), called from compiled code and from each other: a closure built
--- inside a dynamic function and passed on, records and options that hold its type variable, and a polymorphic
+-- Dynamic functions (a generic function that calls itself at another type, so it runs on the interpreter with runtime
+-- types, ADR 0050), called from compiled code: a closure built inside a dynamic function and passed on, records and options that hold its type variable, and a polymorphic
 -- recursion whose argument type grows at each call. A direct print keeps a returned string on its own path.
 
 fn double(n: int): int
   n * 2
 end
 
--- A dynamic function that is passed a function and calls it.
+-- A monomorphic function that is passed the closure of a dynamic function and calls it.
 fn apply(f, n: int)
   f(n)
 end
 
--- A dynamic function that builds a closure over n, calls it, and passes it on to apply.
+-- A dynamic function that makes a closure over n, which calls the monomorphic double, and passes it on to apply.
 fn wrap_closure(n: int, x: a): string
   let k = fn(m: int) m + n + double(m) end
   if n == 0 then "{show(x)} {apply(k, 1)}" else wrap_closure(n - 1, (x, apply(k, n))) end
 end
 
--- A dynamic function that builds records and options that hold its type variable.
+-- A dynamic function that reads records and options that hold its type variable.
 fn nest(n: int, x: a): string
   let rec = {v = x, k = n}
   if n == 0 then show(rec) else nest(n - 1, {v = Some(x), k = rec.k}) end
@@ -30,7 +30,7 @@ fn choose(n: int, x: a): string
   end
 end
 
--- A polymorphic recursion without annotations: the argument becomes a tuple at each call.
+-- The plain polymorphic recursion, which needs its annotation: the argument becomes a tuple at each call.
 fn wrap_tuple(n: int, x: a): string
   if n == 0 then show(x) else wrap_tuple(n - 1, (x, n)) end
 end

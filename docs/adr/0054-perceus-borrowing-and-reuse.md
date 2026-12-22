@@ -105,7 +105,7 @@ are emitted while mono IR is lowered to Cranelift IR.
   of `dump --stage=low` has a `borrowed` list.
 - **Tests.** rc.rs unit tests for the plan and the inference; `alloc_tests`: a loop of comparisons, a loop of calls of a
   borrowing function, a loop that reads an element and calls a borrowing helper, all with no reference added (`retains()`,
-  new in kachel-rt); a borrowing function used as a value (leak check); goldens `run/reuse`,
+  new in kachel-rt); a borrowing function used as a value (leak check); goldens `run/tail_borrow_chain`,
   `run/tail_borrow_trace`, `dump/low_borrow`, `dump/low_owned_param`, `dump/low_tail_owned`, `dump/low_tail_call`;
   `tail_calls_large::mutual_tail_recursion_with_an_owned_argument_of_depth_ten_million`. The re-blessed goldens are
   `dump/low_json` (the new `borrowed` field) and the comparison dumps (`dup` became `borrow`).
@@ -130,7 +130,7 @@ are emitted while mono IR is lowered to Cranelift IR.
   and passes the variant's (now owned) parameter on to a borrowing callee makes an ordinary call there (the fallback of
   67-C), so that cycle is not a guaranteed tail call. Tests: release `recursion_through_a_borrowing_function_value_of_
   depth_sixty_million_on_the_jit` (it overflowed the stack before the change; depth ten million fits either way, so the
-  ten-million test is kept as the acceptance test and cannot tell the two apart), golden `run/reuse`.
+  ten-million test is kept as the acceptance test and cannot tell the two apart), golden `run/tail_item_borrow`.
 - **Closure entries (point 2).** `Function` has no structural marker for lambdas and synthetic closures (`captures`
   is empty for a lambda without captures), so `is_closure_function` keeps the name test (`<lambda>`, `<closure>`).
 - **Reuse arms (point 3).** `rc::RcPlan` decides a reuse arm: an arm of a `match` on a local that no arm reads or
@@ -147,7 +147,8 @@ are emitted while mono IR is lowered to Cranelift IR.
   call. Without this, `Cons(h + 1, inc(t))` duplicates `t`, the cell is shared at the next level, and every cell is
   allocated. Other arms keep their bindings as duplicates (67-B).
 - **Dump.** `drop_reuse sN` at the `match`, `reuse` at the constructor. Goldens: `dump/low_match_reuse`,
-  `run/reuse` (a reuse arm that returns early, and a shared scrutinee, and a tail call through a function value). SPEC 11.3 describes the `low` annotations (`LANGUAGE.md` documents no `dump` stage).
+  `run/match_reuse`, `run/match_reuse_exits` (a reuse arm that returns early, and a shared scrutinee), `run/
+  tail_item_borrow`. SPEC 11.3 describes the `low` annotations (`LANGUAGE.md` documents no `dump` stage).
 - **Numbers.** `mapping_a_unique_list_of_ten_thousand_cells_allocates_nothing`: the recursive map of a unique list of
   10 000 cells allocates 0 (with the bindings still duplicated, measured during the work: 10 000). `mapping_a_shared_list_allocates_each_cell_and_keeps_the_alias`: a shared
   list allocates 10 001 (a cell per element and the `Nil` at the end, which is an object because the enum has payloads),
