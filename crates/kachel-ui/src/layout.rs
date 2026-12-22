@@ -420,11 +420,12 @@ fn placed_origin(place: Place, content: Bounds, size: (f32, f32), offset: [f32; 
     (x + offset[0], y + offset[1])
 }
 
-/// Whether a popup or a panel has the size it had when `old` was laid out (#126): the same layout values and content, and the
-/// same explicit size, so `popup_size` would give the same answer.
-pub(crate) fn same_popup_size(node: &Node, old: &Node, laid: &Laid) -> bool {
+/// Whether a popup or a panel has the size it had when `old` was laid out (#126): the same layout values and content,
+/// and the same explicit size, so `popup_size` would give the same answer. `old` is None for the child's own nodes,
+/// which share the data of the last ones (#143): then only the layout is compared.
+pub(crate) fn same_popup_size(node: &Node, old: Option<&Node>, laid: &Laid) -> bool {
     let explicit = |node: &Node| (node.data.look.length("width"), node.data.look.length("height"));
-    explicit(node) == explicit(old) && laid.matches(node)
+    old.is_none_or(|old| explicit(node) == explicit(old)) && laid.matches(node)
 }
 
 /// The size a popup takes at its largest (#118): its node laid out at max-content, with its `width` and `height` props

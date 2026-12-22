@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
-use crate::layout::{lay_out, layout, resolve, Laid, LayoutPass};
-use crate::motion::Motion;
+use crate::layout::{lay_out, resolve, Laid, LayoutPass};
+use crate::motion::{Animation, Motion};
 use crate::paint_nodes::paint;
-use crate::style::{self, ModifierKind};
+use crate::style::{self, Folded, ModifierKind};
 use crate::tree::Handed;
 use crate::{Bounds, Kind, Node};
 
@@ -31,6 +31,23 @@ pub(crate) struct RenderTree {
     focus: Option<Arc<str>>,
     laid: Laid,
     pass: LayoutPass,
+    /// The pointer or the focus changed what the nodes show, and no frame has drawn it yet (#143).
+    stale: bool,
+}
+
+/// What a surface is drawn for when the program does not hand its nodes over (#143): the pointer or the focus changed
+/// them (`Restyle`), or only time passed (`Motion`).
+#[derive(Clone, Copy)]
+pub(crate) enum Reason {
+    Restyle,
+    Motion,
+}
+
+/// What a popup or a panel shows while it leaves (#143): the values of its node when it left, which its last tree
+/// keeps.
+pub(crate) struct Exit {
+    pub(crate) folded: Option<Folded>,
+    pub(crate) animations: Vec<Animation>,
 }
 
 /// A frame that is laid out and painted, and waits for the backend (`RenderTree::show` after it was presented).
@@ -57,6 +74,7 @@ impl RenderTree {
             focus: None,
             laid: Laid::default(),
             pass: LayoutPass::Full,
+            stale: false,
         }
     }
 
@@ -121,6 +139,30 @@ impl RenderTree {
         self.focus = focus;
     }
 
+    /// Marks the surface stale: the pointer or the focus changed what its nodes show (#143). Its next frame restyles
+    /// the nodes it has, without the program.
+    pub(crate) fn mark_stale(&mut self) {
+        self.stale = true;
+    }
+
+    /// Sets the hovered, pressed and focused flags of the drawn nodes from the pointer and the focus, for a change that
+    /// paints nothing: the ancestors of a hovered node show it in the tree (#143). Nothing is laid out or painted.
+    pub(crate) fn remark(&mut self) {
+        if let Some(root) = self.root.as_mut() {
+            mark(root, "0", &self.pointer, self.focus.as_deref());
+        }
+    }
+
+    /// Whether the surface is stale (`mark_stale`) and no frame has drawn it yet.
+    pub(crate) fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    /// Whether the surface has nodes to draw from: the nodes drawn last, or a frame that was not shown.
+    pub(crate) fn has_nodes(&self) -> bool {
+        self.root.is_some() || self.unshown.is_some()
+    }
+
     /// Marks the pointer and the focus on a snapshot `node`, the paths of the pointer being those of the tree drawn
     /// last (#125).
     fn mark_snapshot(&self, node: &mut Node) {
@@ -154,60 +196,149 @@ impl RenderTree {
         measure: &mut Measure,
         background: [u8; 4],
     ) -> Option<Drawn> {
-        let (width, height, scale) = size;
         let mut node = self.update(handed);
         self.mark_snapshot(&mut node);
         // The motion steps from the frame it saw last: the one not shown, else the one drawn last.
         let last = self.unshown.as_ref().or(self.root.as_ref());
-        let (pass, laid) = layout(&mut node, size, fonts, measure, &self.laid, Some((&mut self.motion, last, now)));
-        self.unshown = None;
-        let mut painter = Painter::new(fonts, width as u32, height as u32, scale, background)?;
-        paint(&node, &mut painter);
-        let list = painter.finish();
-        Some(Drawn { node, list, laid, pass, size })
-    }
-
-    /// The first half of a popup or a panel's frame (#125): its node is marked and folded, and its motion steps. A
-    /// child that is leaving keeps the content it showed last, with the values of the ghost. Its size is taken after
-    /// this (`finish_child`).
-    pub(crate) fn begin_child(&mut self, mut node: Node, now: i64) -> Node {
-        if let (true, Some(last)) = (node.exiting, &self.root) {
-            let mut shown = last.clone();
-            shown.folded = node.folded.take();
-            shown.animations = std::mem::take(&mut node.animations);
-            shown.exiting = true;
-            self.touched = 0;
-            return shown;
-        }
-        self.touched = count_touched(self.root.as_ref(), &node);
-        self.mark_snapshot(&mut node);
         resolve(&mut node, style::Inherit::default());
-        let last = self.unshown.as_ref().or(self.root.as_ref());
         self.motion.step(&mut node, last, now);
         self.unshown = None;
-        node
+        self.stale = false;
+        self.paint_frame(node, size, fonts, measure, background).ok()
     }
 
-    /// The second half of a popup or a panel's frame, at its `size` (width, height, scale) (#125): laid out with the
-    /// values its motion shows, and painted on a transparent surface. None when the surface is empty after scaling
-    /// (E0029).
-    pub(crate) fn finish_child(
-        &mut self,
+    /// The second half of every frame (`frame`, `own_frame`, `finish_child`): the node is laid out at `size` (its last
+    /// layout is reused when it holds) and painted on a surface of `background`. Gives the node back when the surface
+    /// is empty after scaling (E0029), so that the caller can keep it.
+    fn paint_frame(
+        &self,
         mut node: Node,
         size: (f32, f32, f32),
         fonts: &mut FontSystem,
         measure: &mut Measure,
-    ) -> Option<Drawn> {
+        background: [u8; 4],
+    ) -> Result<Drawn, Node> {
         let (width, height, scale) = size;
         let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid);
-        let Some(mut painter) = Painter::new(fonts, width as u32, height as u32, scale, [0, 0, 0, 0]) else {
-            // The frame was stepped and is not shown: its nodes are kept, so that the next frame is made from them.
-            self.not_shown(node);
-            return None;
+        let Some(mut painter) = Painter::new(fonts, width as u32, height as u32, scale, background) else {
+            return Err(node);
         };
         paint(&node, &mut painter);
         let list = painter.finish();
-        Some(Drawn { node, list, laid, pass, size })
+        Ok(Drawn { node, list, laid, pass, size })
+    }
+
+    /// The nodes of a frame that the program does not hand over (#143): a restyle takes the nodes of the last tree
+    /// bare, marks them, and folds and steps them as `frame` does; a motion advances the nodes of the last tree in
+    /// place. Sets `touched` to 0. None when the surface has no nodes (`has_nodes`).
+    fn own_nodes(&mut self, reason: Reason, now: i64) -> Option<Node> {
+        self.stale = false;
+        self.touched = 0;
+        match reason {
+            Reason::Restyle => {
+                let mut node = bare(self.unshown.as_ref().or(self.root.as_ref())?);
+                self.mark_snapshot(&mut node);
+                resolve(&mut node, style::Inherit::default());
+                let last = self.unshown.as_ref().or(self.root.as_ref());
+                self.motion.step(&mut node, last, now);
+                self.unshown = None;
+                Some(node)
+            }
+            Reason::Motion => self.advance_nodes(now),
+        }
+    }
+
+    /// Draws the surface for `reason` without the program (#143): its own nodes are laid out and painted at `size`.
+    /// None when the surface has no nodes, or when it is empty after scaling (E0029).
+    pub(crate) fn own_frame(
+        &mut self,
+        reason: Reason,
+        size: (f32, f32, f32),
+        now: i64,
+        fonts: &mut FontSystem,
+        measure: &mut Measure,
+        background: [u8; 4],
+    ) -> Option<Drawn> {
+        let node = self.own_nodes(reason, now)?;
+        self.paint_frame(node, size, fonts, measure, background).map_err(|node| self.not_shown(node)).ok()
+    }
+
+    /// Lays out the nodes of a surface that is not drawn, which has a run in a popup or a panel of it (#143): the run
+    /// of the popup or panel is the one the parent has to know for the ghost that starts from it. Nothing is painted.
+    pub(crate) fn advance_unseen(
+        &mut self,
+        size: (f32, f32, f32),
+        now: i64,
+        fonts: &mut FontSystem,
+        measure: &mut Measure,
+    ) {
+        let Some(mut node) = self.advance_nodes(now) else {
+            return;
+        };
+        let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid);
+        self.root = Some(node);
+        self.pass = pass;
+        if let Some(laid) = laid {
+            self.laid = laid;
+        }
+    }
+
+    /// Records that the surface was not drawn and its nodes did not change (#143): its last layout still holds.
+    pub(crate) fn rest(&mut self) {
+        self.pass = LayoutPass::Reused;
+    }
+
+    /// The first half of a popup or a panel's frame (#125, #143): its nodes are stepped by its motion, and laid out and
+    /// painted by `finish_child`. `node` is the tree the program handed over for the child, if it did. Without one, the
+    /// child's own nodes are drawn again (`own_nodes`): a restyle when it is stale, else a motion. `exit` is set when
+    /// the child or a node above it leaves: its last tree then leaves with the values of `exit`. None when there are no
+    /// nodes to draw from; the program hands them over again.
+    pub(crate) fn begin_child(&mut self, node: Option<Node>, exit: Option<Exit>, now: i64) -> Option<Node> {
+        if let Some(exit) = exit {
+            if let Some(mut shown) = self.root.take() {
+                shown.folded = exit.folded;
+                shown.animations = exit.animations;
+                shown.exiting = true;
+                self.touched = 0;
+                self.stale = false;
+                return Some(shown);
+            }
+        }
+        match node {
+            Some(mut node) => {
+                self.touched = count_touched(self.root.as_ref(), &node);
+                self.mark_snapshot(&mut node);
+                resolve(&mut node, style::Inherit::default());
+                let last = self.unshown.as_ref().or(self.root.as_ref());
+                self.motion.step(&mut node, last, now);
+                self.unshown = None;
+                self.stale = false;
+                Some(node)
+            }
+            None => {
+                let reason = if self.stale { Reason::Restyle } else { Reason::Motion };
+                self.own_nodes(reason, now)
+            }
+        }
+    }
+
+    /// The second half of a popup or a panel's frame, at its `size` (width, height, scale) (#125): laid out with the
+    /// values its motion shows, and painted on a transparent surface. None when the surface is empty after scaling
+    /// (E0029); the node is kept then.
+    pub(crate) fn finish_child(
+        &mut self,
+        node: Node,
+        size: (f32, f32, f32),
+        fonts: &mut FontSystem,
+        measure: &mut Measure,
+    ) -> Option<Drawn> {
+        match self.paint_frame(node, size, fonts, measure, [0, 0, 0, 0]) {
+            Ok(drawn) => Some(drawn),
+            Err(node) => {
+                self.not_shown(node);
+                None
+            }
+        }
     }
 
     /// Whether `drawn` shows what the surface shows: its list and size are those of the last frame and no motion runs
@@ -237,9 +368,11 @@ impl RenderTree {
     }
 
     /// Records a frame that the backend did not take: the program does not hand its nodes over again, so the next frame
-    /// is made from them (`update`). When `advance_nodes` has taken the drawn tree out, they take its place;
-    /// a surface that has shown no frame yet still has no drawn tree.
+    /// is made from them (`update`). The surface stays stale, so that it is drawn again (#143). When `advance_nodes`
+    /// has taken the drawn tree out, they take its place; a surface that has shown no frame yet still has no drawn
+    /// tree.
     pub(crate) fn not_shown(&mut self, node: Node) {
+        self.stale = true;
         if self.root.is_none() && self.list.is_some() {
             self.root = Some(node);
         } else {
@@ -260,6 +393,24 @@ impl RenderTree {
         }
         self.pass = drawn.pass;
     }
+}
+
+/// The nodes of `node` as the program hands them over, without the ghosts (the leaving nodes) and without the values of
+/// a frame: the identities and the data of the nodes. A restyle is drawn from them (`own_nodes`).
+fn bare(node: &Node) -> Node {
+    let children = node.children.iter().filter(|child| !child.exiting).map(bare).collect();
+    Node::new(node.ident.clone(), Arc::clone(&node.data), children)
+}
+
+/// Whether a change from `before` to `after` restyles the nodes: a node whose hovered or pressed state changes and
+/// whose style has a modifier (a node without one looks the same). A change that restyles nothing schedules no frame.
+pub(crate) fn restyles(node: &Node, path: &str, before: &Pointer, after: &Pointer) -> bool {
+    let hover_changed = has(&before.hovered, path) != has(&after.hovered, path);
+    let press_changed = (before.pressed.as_deref() == Some(path)) != (after.pressed.as_deref() == Some(path));
+    if (hover_changed || press_changed) && style::node_has_modifier(node, None) {
+        return true;
+    }
+    node.children.iter().enumerate().any(|(i, child)| restyles(child, &format!("{path}/{i}"), before, after))
 }
 
 /// The old nodes that a frame matches its new nodes against (ADR 0078): the child at the same index of the matched old
@@ -540,17 +691,6 @@ pub(crate) fn path_of_ident(node: &Node, path: &str, ident: &str) -> Option<Stri
         return Some(path.to_string());
     }
     node.children.iter().enumerate().find_map(|(i, child)| path_of_ident(child, &format!("{path}/{i}"), ident))
-}
-
-/// Whether a change from `before` to `after` restyles the nodes: a node whose hovered or pressed state changes and
-/// whose style has a modifier (a node without one looks the same). A change that restyles nothing schedules no frame.
-pub(crate) fn restyles(node: &Node, path: &str, before: &Pointer, after: &Pointer) -> bool {
-    let hover_changed = has(&before.hovered, path) != has(&after.hovered, path);
-    let press_changed = (before.pressed.as_deref() == Some(path)) != (after.pressed.as_deref() == Some(path));
-    if (hover_changed || press_changed) && style::node_has_modifier(node, None) {
-        return true;
-    }
-    node.children.iter().enumerate().any(|(i, child)| restyles(child, &format!("{path}/{i}"), before, after))
 }
 
 #[cfg(test)]

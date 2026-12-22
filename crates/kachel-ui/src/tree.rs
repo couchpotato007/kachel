@@ -145,6 +145,10 @@ pub struct Tree<'s, 'a> {
     dirty: BTreeSet<usize>,
     /// The states that the previous generation kept (ADR 0034), until an instance of the same place takes them.
     carried: Vec<CarriedState>,
+    /// The hand-overs of the surfaces so far (`surface_changes`): the tests count them, to check that a frame drawn
+    /// without the program does not make one (#143).
+    #[cfg(test)]
+    pub(crate) walks: Cell<usize>,
 }
 
 impl<'s, 'a> Tree<'s, 'a> {
@@ -162,6 +166,8 @@ impl<'s, 'a> Tree<'s, 'a> {
             panics: Vec::new(),
             dirty: BTreeSet::new(),
             carried: Vec::new(),
+            #[cfg(test)]
+            walks: Cell::new(0),
         }
     }
 
@@ -1033,6 +1039,8 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// What the program hands over for the surface `surface` in a frame (ADR 0078): the shape of its tree, and the data of
     /// the nodes that changed since the last hand-over. The facts of its nodes come with it.
     pub fn surface_changes(&self, surface: usize) -> (Handed, Facts) {
+        #[cfg(test)]
+        self.walks.set(self.walks.get() + 1);
         self.walk(self.scopes[surface].root, false)
     }
 

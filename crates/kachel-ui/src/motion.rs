@@ -1056,6 +1056,11 @@ impl Motion {
         !self.ghosts.is_empty()
     }
 
+    /// The number of ghosts in the tree after the last `step` or `advance` (#143).
+    pub(crate) fn ghosts(&self) -> usize {
+        self.ghosts.len()
+    }
+
     /// Writes the values shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the runs
     /// on each node. The fields of a `starting` or `exiting` block glide with the block's `~`, else the property's own
     /// motion, else `Ease(150ms)` (M6-08). A node seen for the first time takes its values without animating, unless its style has a `starting`

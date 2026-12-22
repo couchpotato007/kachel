@@ -4,7 +4,7 @@
 //! out or rendered, so an idle shell renders nothing.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,8 +20,10 @@ use crate::inspect::{can_dismiss, grabs, CarriedWait, Inspector, KeyPress};
 use crate::motion::FRAME_MS;
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
-use crate::render_tree::{Drawn, RenderTree};
-use crate::{popup_size, same_popup_size, scene, Align, Bounds, Keyboard, Kind, Node, Placement, Position, Tree};
+use crate::render_tree::{Drawn, Exit, Reason, RenderTree};
+use crate::{
+    popup_size, same_popup_size, scene, Align, Bounds, Keyboard, Kind, Node, NodeData, Placement, Position, Tree,
+};
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
 const BACKGROUND: [u8; 4] = [0, 0, 0, 0xff];
@@ -439,6 +441,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     reduced_motion: bool,
     /// The frame log of the run (#126), set by `log_frames`. None: no frame is timed.
     frame_log: Option<FrameLog>,
+    /// The scopes whose surfaces run a motion, and are drawn from their own nodes when no program frame is due (#143).
+    moving: BTreeSet<usize>,
 }
 
 /// A function that is given the panics of the inspector's requests.
@@ -479,6 +483,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             render_error: None,
             reduced_motion: false,
             frame_log: None,
+            moving: BTreeSet::new(),
             frame_due: Rc::new(Cell::new(false)),
             popups_opened: 0,
             panels_opened: 0,
@@ -745,7 +750,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     fn frame_callback(&mut self, surface: SurfaceId) {
         if let Some(open) = self.open.iter().find(|open| open.id == surface) {
             if open.view.is_running() {
-                self.tree.damage(open.scope);
+                self.moving.insert(open.scope);
             }
         }
     }
@@ -893,15 +898,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// Damages the surfaces whose transitions run, when the frame they asked for is due (ADR 0067). A surface without a
-    /// running transition is not drawn again: an idle shell requests no frame.
+    /// Marks the surfaces whose transitions run as moving, when the frame they asked for is due (ADR 0067). A surface
+    /// without a running transition is not drawn again: an idle shell requests no frame.
     fn damage_animating(&mut self) {
         if !self.frame_due.replace(false) {
             return;
         }
         for open in &self.open {
             if open.view.is_running() {
-                self.tree.damage(open.scope);
+                self.moving.insert(open.scope);
             }
         }
     }
@@ -925,6 +930,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             ),
         };
         let now = self.tree.runtime().frame_time_ms();
+        let areas = (popup_area, panel_area);
         let mut seen: Vec<Arc<str>> = Vec::new();
         for mut request in requests {
             seen.push(request.ident.clone());
@@ -932,61 +938,43 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 continue;
             }
             let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
+            // A child that is still is not drawn: nothing it shows changed (#143).
+            if let (Some(at), None) = (existing, &request.node) {
+                if self.keep_still(at, parent, &request, areas, now) {
+                    continue;
+                }
+            }
             // The child is animated where it is, or as a new one, whose view is given to its surface when it is opened (#125).
             let mut fresh = RenderTree::new(self.reduced_motion);
-            let node = match existing {
-                Some(at) => self.open[at].view.begin_child(request.node, now),
-                None => fresh.begin_child(request.node, now),
+            let begun = match existing {
+                Some(at) => self.open[at].view.begin_child(request.node.take(), request.exit.take(), now),
+                None => fresh.begin_child(request.node.take(), request.exit.take(), now),
             };
-            request.node = node;
+            let Some(node) = begun else {
+                // The child has no nodes to draw from: the parent is drawn again, and the program hands them over
+                // (#143).
+                if let Some(scope) = self.open.iter().find(|open| open.id == parent).map(|open| open.scope) {
+                    self.tree.damage(scope);
+                }
+                continue;
+            };
             // A frame that changes only paint values keeps the size of the last one (ADR 0064, #126).
-            let kept = existing.map(|at| &self.open[at]).and_then(|open| {
-                let last = open.view.root()?;
-                same_popup_size(&request.node, last, open.view.laid()).then_some((open.desc.width, open.desc.height))
+            let kept = existing.and_then(|at| {
+                let open = &self.open[at];
+                let laid = open.view.laid();
+                let fits = laid.is_at((open.desc.width, open.desc.height, open.desc.scale))
+                    && same_popup_size(&node, open.view.root(), laid);
+                fits.then_some((open.desc.width, open.desc.height))
             });
-            let (width, height) = kept.unwrap_or_else(|| popup_size(&request.node, &mut self.fonts, &mut self.measure));
-            let (position, shown) = match request.node.data.kind {
-                Kind::Popup { placement, align, offset } => {
-                    let at = positioner::place(request.anchor, (width, height), placement, align, offset, popup_area);
-                    let grab = request.node.data.handlers.dismiss;
-                    let shown = Shown::Popup { grab, anchor: request.anchor, placement, align, offset };
-                    (at, shown)
-                }
-                Kind::Panel { position, margin, keyboard, exclusive_zone } => {
-                    let at = positioner::place_panel(position, margin, (width, height), panel_area);
-                    let panel = PanelDesc {
-                        position,
-                        margin,
-                        keyboard,
-                        exclusive_zone,
-                        width: request.node.data.look.length("width"),
-                        height: request.node.data.look.length("height"),
-                    };
-                    (at, Shown::Panel(panel))
-                }
-                _ => unreachable!("a popup request is a popup or a panel node"),
-            };
+            let (width, height) = kept.unwrap_or_else(|| popup_size(&node, &mut self.fonts, &mut self.measure));
+            let (position, shown) = place_child(&request.data, request.anchor, (width, height), areas);
             // The view of a child that is opened again: it keeps its motion and has no last tree (#125).
             let mut reopened: Option<RenderTree> = None;
             let index = match existing {
                 Some(at) => {
                     let open = &self.open[at];
-                    // A popup's position is the compositor's on Wayland (`PopupPlaced`), so the requested desc is compared,
-                    // not the reported position (#119). The anchor is left out: a move of it changes x and y if it moves the
-                    // popup, and changes nothing otherwise. A panel's position is the one it was opened at.
-                    let placed = match shown {
-                        Shown::Popup { .. } => true,
-                        Shown::Panel(_) => open.kind.position() == Some(position),
-                    };
                     let marked = self.compositor_dismissed.contains(&open.id);
-                    let unchanged = !marked
-                        && placed
-                        && open.desc.width == width
-                        && open.desc.height == height
-                        && open.desc.popup.as_ref().map(popup_key)
-                            == shown.popup(parent, position).as_ref().map(popup_key)
-                        && open.desc.panel == shown.panel();
-                    if unchanged {
+                    if self.child_unchanged(at, parent, position, &shown, (width, height)) {
                         Some(at)
                     } else {
                         let id = open.id;
@@ -1020,7 +1008,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 if let Some(view) = reopened {
                     self.open[index].view = view;
                 }
-                self.draw_popup(index, request.node, (width, height));
+                self.draw_popup(index, node, (width, height));
             }
         }
         let stale: Vec<SurfaceId> = self
@@ -1033,6 +1021,72 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.close_popup(id);
         }
         self.skipped_popups.retain(|(p, i)| *p != parent || seen.contains(i));
+    }
+
+    /// Keeps the child at `at` as it is, when it is still (#143): it has no leaving node, is not stale, runs no motion,
+    /// is not due a present, and its place is the one it has. Its surface is not drawn: its children's runs advance, or
+    /// it rests, and its own popups are synced. False when the child is not still, or its place changed: the caller
+    /// draws it.
+    fn keep_still(
+        &mut self,
+        at: usize,
+        parent: SurfaceId,
+        request: &PopupRequest,
+        areas: (Bounds, Bounds),
+        now: i64,
+    ) -> bool {
+        let open = &self.open[at];
+        let still = request.exit.is_none()
+            && !open.view.is_stale()
+            && !open.view.is_running()
+            && !open.must_present
+            && open.view.root().is_some();
+        if !still {
+            return false;
+        }
+        let (width, height) = (open.desc.width, open.desc.height);
+        let (position, shown) = place_child(&request.data, request.anchor, (width, height), areas);
+        if !self.child_unchanged(at, parent, position, &shown, (width, height)) {
+            return false;
+        }
+        let open = &mut self.open[at];
+        let size = (width, height, open.desc.scale);
+        if open.view.motion().has_child_runs() {
+            open.view.advance_unseen(size, now, &mut self.fonts, &mut self.measure);
+        } else {
+            open.view.rest();
+        }
+        let open = &self.open[at];
+        let (id, desc, origin) = (open.id, open.desc.clone(), open.origin);
+        let requests = open.view.root().map_or_else(Vec::new, |root| popups_of(root, width, height, false));
+        self.sync_popups(id, desc, origin, requests);
+        true
+    }
+
+    /// Whether the open child at `at` of `parent` keeps its desc and place: the position (`position`, `shown`) and the
+    /// size are those it was opened with, and the compositor did not dismiss it (#119, #120).
+    fn child_unchanged(
+        &self,
+        at: usize,
+        parent: SurfaceId,
+        position: (f32, f32),
+        shown: &Shown,
+        (width, height): (f32, f32),
+    ) -> bool {
+        let open = &self.open[at];
+        // A popup's position is the compositor's on Wayland (`PopupPlaced`), so the requested desc is compared, not the
+        // reported position (#119). The anchor is left out: a move of it changes x and y if it moves the popup, and
+        // changes nothing otherwise. A panel's position is the one it was opened at.
+        let placed = match shown {
+            Shown::Popup { .. } => true,
+            Shown::Panel(_) => open.kind.position() == Some(position),
+        };
+        !self.compositor_dismissed.contains(&open.id)
+            && placed
+            && open.desc.width == width
+            && open.desc.height == height
+            && open.desc.popup.as_ref().map(popup_key) == shown.popup(parent, position).as_ref().map(popup_key)
+            && open.desc.panel == shown.panel()
     }
 
     /// Opens the surface of a popup or a panel of `parent` at `position` with `size` (#118, #120): a popup at the parent's
@@ -1241,7 +1295,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             });
             return;
         };
-        let requests = popups_of(&drawn.node, width, height);
+        let requests = popups_of(&drawn.node, width, height, true);
         let id = self.open[index].id;
         if self.present_drawn(index, &drawn).is_none() {
             self.open[index].view.not_shown(drawn.node);
@@ -1288,13 +1342,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// Lays out and renders each surface with damage, and presents its frame (SPEC 10.4). A surface without damage is not
-    /// touched.
+    /// Lays out and renders each surface with damage, and presents its frame (SPEC 10.4). A surface without damage is
+    /// not touched. A surface that is stale or runs a motion, and has no damage, is drawn from its own nodes
+    /// (`own_frames`, #143).
     fn frame_body(&mut self) {
         self.damage_animating();
         let now = self.tree.runtime().frame_time_ms();
         let mut animating = false;
-        for scope in self.tree.take_damage() {
+        let damaged: BTreeSet<usize> = self.tree.take_damage().into_iter().collect();
+        for &scope in &damaged {
+            self.moving.remove(&scope);
             let Some(at) = self.open.iter().position(|open| open.scope == scope) else {
                 continue;
             };
@@ -1325,14 +1382,22 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.facts.entry(scope).or_default().merge(snapshot_facts);
             let open = &mut self.open[at];
             note_duplicate_ids(&mut self.warned_ids, &open.name, &drawn.node);
-            let requests = popups_of(&drawn.node, width, height);
+            let requests = popups_of(&drawn.node, width, height, true);
             let (id, origin, desc) = (open.id, open.origin, open.desc.clone());
             open.view.show(drawn);
             // The popups of the surface are drawn after it, whenever it is drawn (#118).
             self.sync_popups(id, desc, origin, requests);
             self.retain_facts(scope);
             // Its popups and panels share its scope, and have their own motion (#125).
-            animating |= self.open.iter().any(|open| open.scope == scope && open.view.is_running());
+            animating |= self.scope_running(scope);
+        }
+        // The scopes that moved or were restyled without a program frame (#143), unless the damage above drew them.
+        let mut own = std::mem::take(&mut self.moving);
+        own.extend(self.open.iter().filter(|open| open.view.is_stale()).map(|open| open.scope));
+        for scope in own {
+            if !damaged.contains(&scope) {
+                animating |= self.own_frames(scope, now);
+            }
         }
         // A paced backend answers each frame with a callback (`frame_callback`): no timer is needed (ADR 0032).
         if animating && !self.backend.paces_frames() {
@@ -1340,14 +1405,139 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.tree.runtime().request_frame(FRAME_MS, Rc::new(move || due.set(true)));
         }
     }
+
+    /// Draws the surface of `scope` from its own nodes, without the program (#143): its bar when it is stale, resized,
+    /// must present or runs a motion, and its popups and panels, which are synced from its tree. A bar that is not
+    /// drawn lets the runs of its children advance, or rests. A surface the backend is not ready for is drawn on a
+    /// later wake. Returns whether a run of the scope goes on.
+    fn own_frames(&mut self, scope: usize, now: i64) -> bool {
+        let Some(at) = self.open.iter().position(|open| open.scope == scope) else {
+            return false;
+        };
+        let Some((width, height)) = self.backend.ready(self.open[at].id) else {
+            self.moving.insert(scope);
+            return false;
+        };
+        if !self.open[at].view.has_nodes() {
+            // There are no nodes to draw from: the program hands them over on the next frame of the scope.
+            self.tree.damage(scope);
+            return false;
+        }
+        let counts = self.scope_counts(scope);
+        let open = &self.open[at];
+        let resized = (width, height) != (open.desc.width, open.desc.height);
+        let reason = if open.view.is_stale() || open.must_present || resized {
+            Some(Reason::Restyle)
+        } else if open.view.is_running() {
+            Some(Reason::Motion)
+        } else {
+            None
+        };
+        match reason {
+            Some(reason) => {
+                let open = &mut self.open[at];
+                open.desc.width = width;
+                open.desc.height = height;
+                let scale = open.desc.scale;
+                let drawn = open.view.own_frame(
+                    reason,
+                    (width, height, scale),
+                    now,
+                    &mut self.fonts,
+                    &mut self.measure,
+                    BACKGROUND,
+                );
+                let Some(drawn) = drawn else {
+                    // The surface is empty after scaling (E0029), or it is kept (`not_shown`) when only that failed.
+                    if !self.open[at].view.has_nodes() {
+                        return false;
+                    }
+                    self.render_error.get_or_insert(RenderError::EmptyFrame {
+                        width: width as u32,
+                        height: height as u32,
+                        scale,
+                    });
+                    return self.scope_running(scope);
+                };
+                if self.present_drawn(at, &drawn).is_none() {
+                    self.open[at].view.not_shown(drawn.node);
+                    return self.scope_running(scope);
+                }
+                self.open[at].view.show(drawn);
+            }
+            None if self.open[at].view.motion().has_child_runs() => {
+                let open = &mut self.open[at];
+                let size = (width, height, open.desc.scale);
+                open.view.advance_unseen(size, now, &mut self.fonts, &mut self.measure);
+            }
+            None => self.open[at].view.rest(),
+        }
+        let open = &self.open[at];
+        let (id, desc, origin) = (open.id, open.desc.clone(), open.origin);
+        let requests = open.view.root().map_or_else(Vec::new, |root| popups_of(root, desc.width, desc.height, false));
+        self.sync_popups(id, desc, origin, requests);
+        // The facts of the nodes that left are dropped when a ghost went or a popup closed (#142).
+        if self.scope_counts(scope) != counts {
+            self.retain_facts(scope);
+        }
+        self.scope_running(scope)
+    }
+
+    /// Whether a surface of `scope` runs a motion after the last frame of it.
+    fn scope_running(&self, scope: usize) -> bool {
+        self.open.iter().any(|open| open.scope == scope && open.view.is_running())
+    }
+
+    /// The ghosts of the surfaces of `scope`, and the number of them: a change of either means the facts may be stale
+    /// (#143).
+    fn scope_counts(&self, scope: usize) -> (usize, usize) {
+        self.open
+            .iter()
+            .filter(|open| open.scope == scope)
+            .fold((0, 0), |(ghosts, surfaces), open| (ghosts + open.view.motion().ghosts(), surfaces + 1))
+    }
 }
 
-/// A popup of a laid-out surface (#118): its ident, its anchor (the painted bounds of its nearest ancestor that is not a
-/// component), and a copy of its node, which is the root of its own surface.
+/// The place of a popup or a panel with `data` at `anchor`, laid out at `size`, in the coordinates of its parent or of
+/// its output (`areas`, #118, #120), and what the surface shows as (`Shown`).
+fn place_child(
+    data: &NodeData,
+    anchor: Bounds,
+    (width, height): (f32, f32),
+    areas: (Bounds, Bounds),
+) -> ((f32, f32), Shown) {
+    match data.kind {
+        Kind::Popup { placement, align, offset } => {
+            let at = positioner::place(anchor, (width, height), placement, align, offset, areas.0);
+            let grab = data.handlers.dismiss;
+            (at, Shown::Popup { grab, anchor, placement, align, offset })
+        }
+        Kind::Panel { position, margin, keyboard, exclusive_zone } => {
+            let at = positioner::place_panel(position, margin, (width, height), areas.1);
+            let panel = PanelDesc {
+                position,
+                margin,
+                keyboard,
+                exclusive_zone,
+                width: data.look.length("width"),
+                height: data.look.length("height"),
+            };
+            (at, Shown::Panel(panel))
+        }
+        _ => unreachable!("a popup request is a popup or a panel node"),
+    }
+}
+
+/// A popup of a laid-out surface (#118): its ident, its anchor (the painted bounds of its nearest ancestor that is not
+/// a component), and its data. Its node, the root of its own surface, is there when the program handed the tree over; a
+/// surface drawn without the program asks for its popups without nodes (#143). `exit` is set when the popup or a node
+/// above it leaves.
 pub(crate) struct PopupRequest {
     ident: Arc<str>,
     anchor: Bounds,
-    node: Node,
+    data: Arc<NodeData>,
+    node: Option<Node>,
+    exit: Option<Exit>,
 }
 
 /// The part of a popup desc that decides whether an open popup is kept (#119): everything but the anchor (see `sync_popups`).
@@ -1363,10 +1553,12 @@ pub(crate) fn dismiss_handler(node: &Node, facts: &Facts) -> Option<Owned> {
     facts.handler(&node.ident, "on_dismiss")
 }
 
-/// The popups of a laid-out surface of `width` x `height`, in tree order.
-fn popups_of(node: &Node, width: f32, height: f32) -> Vec<PopupRequest> {
+/// The popups of a laid-out surface of `width` x `height`, in tree order. `with_nodes` asks for their nodes too: the
+/// program path sends them, a surface drawn without the program does not (#143).
+fn popups_of(node: &Node, width: f32, height: f32, with_nodes: bool) -> Vec<PopupRequest> {
     let mut out = Vec::new();
-    popups_in(node, None, Bounds { x: 0.0, y: 0.0, w: width, h: height }, true, node.exiting, &mut out);
+    let surface = Bounds { x: 0.0, y: 0.0, w: width, h: height };
+    popups_in(node, None, surface, true, node.exiting, with_nodes, &mut out);
     out
 }
 
@@ -1380,13 +1572,19 @@ fn popups_in(
     surface: Bounds,
     root: bool,
     exiting: bool,
+    with_nodes: bool,
     out: &mut Vec<PopupRequest>,
 ) {
     let exiting = exiting || node.exiting;
     if node.data.kind.is_own_surface() && !root {
-        let mut child = node.clone();
-        child.exiting = exiting;
-        out.push(PopupRequest { ident: node.ident.clone(), anchor: anchor.unwrap_or(surface), node: child });
+        let exit = exiting.then(|| Exit { folded: node.folded.clone(), animations: node.animations.clone() });
+        let child = with_nodes.then(|| {
+            let mut child = node.clone();
+            child.exiting = exiting;
+            child
+        });
+        let anchor = anchor.unwrap_or(surface);
+        out.push(PopupRequest { ident: node.ident.clone(), anchor, data: Arc::clone(&node.data), node: child, exit });
         return;
     }
     let below = match node.data.kind {
@@ -1394,7 +1592,7 @@ fn popups_in(
         _ => Some(node.painted),
     };
     for child in &node.children {
-        popups_in(child, below, surface, false, exiting, out);
+        popups_in(child, below, surface, false, exiting, with_nodes, out);
     }
 }
 
@@ -2553,6 +2751,172 @@ end
     fn median(mut times: Vec<f64>) -> f64 {
         times.sort_by(f64::total_cmp);
         times[times.len() / 2]
+    }
+
+    /// A bar whose first text takes the hover colour, and whose `on_hover` writes a state that the second text shows
+    /// (#143).
+    const HOVER_STATE_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state entered = false
+  Row { padding = 4px,
+    Text { text = "hover", padding = 8px, paint = [Fill(p.slate_700)], hover = { paint = [Fill(p.slate_500)] },
+      on_hover = fn(inside) entered = inside end },
+    Text { text = if entered then "in" else "out" end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// A bar with a button that opens a panel, whose text has a hover colour (#143).
+    const PANEL_HOVER_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px, width = 120px, height = 40px,
+        Text { text = "inside", padding = 8px, hover = { paint = [Fill(p.slate_500)] } } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// Runs the one-bar program `source` on a headless shell with the fake niri `FAKE`, then calls `check` (#143).
+    fn with_source(source: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("kachel-source-{}-{n}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, source).expect("the program is written");
+        with_program(std::slice::from_ref(&file), FAKE, check);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Steps the fake clock by 16 ms and draws the frame, until no surface runs a motion (#143).
+    fn run_motion<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
+        let mut steps = 0;
+        while shell.open.iter().any(|open| open.view.is_running()) {
+            assert!(steps < 200, "the motion settles");
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+            steps += 1;
+        }
+    }
+
+    /// The vertical translation of the root of the surface `open`, as its last frame shows it (#143).
+    fn translate_y(open: &Open) -> f32 {
+        let root = open.view.root().expect("a frame");
+        root.folded.as_ref().expect("a built-in node").computed.translate[1]
+    }
+
+    /// A hover without a handler is drawn without the program: the walks of the tree do not change (#143).
+    #[test]
+    fn a_hover_without_a_handler_does_not_reach_the_program() {
+        with_bar(|shell| {
+            let walks = shell.tree.walks.get();
+            let frames = shell.open[0].frames;
+            let (x, y) = button_centre(shell, 0);
+            pointer_to(shell, x, y);
+            assert_eq!(shell.tree.walks.get(), walks, "the hover runs no program code");
+            assert_eq!(shell.open[0].frames, frames + 1, "the hover is drawn");
+            let button = &shell.open[0].view.root().expect("a frame").children[0].children[0];
+            assert!(button.hovered, "the button shows its hover");
+        });
+    }
+
+    /// A hover whose `on_hover` writes a state reaches the program, and its tree is walked (#143).
+    #[test]
+    fn a_hover_whose_handler_writes_state_reaches_the_program() {
+        with_source(HOVER_STATE_PROGRAM, |shell| {
+            let walks = shell.tree.walks.get();
+            let (x, y) = button_centre(shell, 0);
+            pointer_to(shell, x, y);
+            assert!(shell.tree.walks.get() > walks, "the handler runs in the program, which walks the tree");
+        });
+    }
+
+    /// A panel that slides in and out runs no program code while it moves, and the bar is not presented again (#143).
+    #[test]
+    fn a_slide_runs_no_program_code() {
+        with_movable("slide-walks", SLIDE_PROGRAM, |shell, queued| {
+            let bar = shell.open[0].id;
+            let at = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
+            click_centre(shell, queued, bar, at);
+            assert_eq!(shell.open.len(), 2, "the panel opened");
+            let panel = shell.open[1].id;
+            let (bar_start, panel_start) = (presented(shell, bar), presented(shell, panel));
+            let walks = shell.tree.walks.get();
+            run_motion(shell);
+            assert_eq!(shell.tree.walks.get(), walks, "the slide runs no program code");
+            assert!(presented(shell, panel) > panel_start, "the panel was presented during its slide");
+            assert_eq!(presented(shell, bar), bar_start, "the bar was not presented again");
+            // Closing the panel runs the program once; the slide out runs none.
+            let walks = shell.tree.walks.get();
+            click_centre(shell, queued, bar, at);
+            assert_eq!(shell.tree.walks.get(), walks + 1, "the click that closes the panel walks the tree once");
+            run_motion(shell);
+            assert_eq!(shell.tree.walks.get(), walks + 1, "the slide out runs no program code");
+        });
+    }
+
+    /// A panel closed in the middle of its slide leaves from the values it shows, and does not jump back (#143).
+    #[test]
+    fn a_panel_closed_in_the_middle_of_its_slide_leaves_from_what_it_shows() {
+        with_movable("slide-close", SLIDE_PROGRAM, |shell, queued| {
+            let bar = shell.open[0].id;
+            let at = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
+            click_centre(shell, queued, bar, at);
+            for _ in 0..6 {
+                shell.tree.runtime().advance(16).expect("a fake clock");
+                shell.frame();
+            }
+            assert!(shell.open[1].view.is_running(), "the slide is still going");
+            let before = translate_y(&shell.open[1]);
+            click_centre(shell, queued, bar, at);
+            let after = translate_y(&shell.open[1]);
+            assert!(
+                (after - before).abs() < 2.0,
+                "the panel leaves from {before} px, and it shows {after} px after the close"
+            );
+        });
+    }
+
+    /// A hover in a panel draws the panel, and not the bar that holds it: the bar's frames and list are the same
+    /// (#143).
+    #[test]
+    fn a_hover_in_a_panel_does_not_draw_the_bar() {
+        with_movable("hover-in-panel", PANEL_HOVER_PROGRAM, |shell, queued| {
+            let bar = shell.open[0].id;
+            let at = first_button(shell.open[0].view.root().expect("a frame")).expect("a button");
+            click_centre(shell, queued, bar, at);
+            assert_eq!(shell.open.len(), 2, "the panel opened");
+            run_motion(shell);
+            let (bar_frames, bar_list) = (shell.open[0].frames, shell.open[0].view.list().cloned());
+            let (panel, panel_frames) = (shell.open[1].id, shell.open[1].frames);
+            let text = shell.open[1].view.root().expect("a frame").children[0].bounds;
+            let (x, y) = (text.x + text.w / 2.0, text.y + text.h / 2.0);
+            shell.pointer_event(panel, PointerAction::Move, x, y);
+            shell.frame();
+            assert_eq!(shell.open[0].frames, bar_frames, "the bar is not drawn again");
+            assert_eq!(shell.open[0].view.list().cloned(), bar_list, "the bar's list is the same");
+            assert!(shell.open[1].frames > panel_frames, "the panel is drawn");
+            assert!(
+                shell.open[1].view.root().expect("a frame").children[0].hovered,
+                "the text of the panel is hovered"
+            );
+        });
     }
 
     /// The time of one hover frame of the sample bar (`examples/bar`, three workspaces): the layout reused from the idle

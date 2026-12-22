@@ -898,11 +898,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if let Some(focus) = focus_to_set {
             self.set_focus(index, focus);
         }
-        let scope = self.open[index].scope;
-        if restyles(&root, "0", &before, &pointer) {
-            self.tree.damage(scope);
-        }
+        let restyle = restyles(&root, "0", &before, &pointer);
         self.open[index].view.set_pointer(pointer.clone());
+        // A restyle is drawn by the next frame of the surface, without the program (#143). A change of the hovered or
+        // pressed nodes that paints nothing, such as the hover of an ancestor, only moves the flags of the drawn nodes.
+        if restyle {
+            self.open[index].view.mark_stale();
+        } else if before.hovered != pointer.hovered || before.pressed != pointer.pressed {
+            self.open[index].view.remark();
+        }
         let hover = self.run_hover(index, &root, &before.hovered, &pointer.hovered);
         let clicking = match handler_to_run {
             Some(value) => self.run_handler(&value),
@@ -1136,12 +1140,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.open.iter().position(|open| open.name == name).ok_or_else(|| invalid(format!("no open surface `{name}`")))
     }
 
-    /// Sets the focus of the open surface at `index` (#115). A change damages the surface, so its next frame shows it.
+    /// Sets the focus of the open surface at `index` (#115). A change makes the surface stale, so its next frame shows
+    /// it.
     fn set_focus(&mut self, index: usize, focus: Option<Arc<str>>) {
         if self.open[index].view.focus() != focus.as_ref() {
             self.open[index].view.set_focus(focus);
-            let scope = self.open[index].scope;
-            self.tree.damage(scope);
+            self.open[index].view.mark_stale();
         }
     }
 
@@ -1183,7 +1187,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let session = self.tree.runtime().session();
         let span = session.body_span(value).expect("a handler is a closure or a function");
         session.begin_writes();
-        match session.call_closure(ROOT_OWNER, value, args, span) {
+        let result = match session.call_closure(ROOT_OWNER, value, args, span) {
             Ok(result) => {
                 session.commit_writes();
                 Ok(result)
@@ -1193,7 +1197,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 self.report(&panic);
                 Err(panic_error(&panic))
             }
+        };
+        // A handler may change state that the tree does not show, and the facts of the tree (what the inspector reads)
+        // are merged by a frame of the program only. Every surface gets one (#143).
+        let scopes: Vec<usize> = self.open.iter().map(|open| open.scope).collect();
+        for scope in scopes {
+            self.tree.damage(scope);
         }
+        result
     }
 
     fn report(&mut self, panic: &Panic) {
