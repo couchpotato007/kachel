@@ -1,0 +1,10 @@
+# With `--backend=both` both outputs are written: each bar has its name, and its markers for its own workspaces only
+# (`*` for the focused one). The PNGs are not kept: this case checks the JSON that both backends write.
+out/bar-DP-1.json #name props.text = "DP-1"
+out/bar-DP-1.json #ws_1 props.text = "*"
+out/bar-DP-1.json #ws_2 props.text = "-"
+out/bar-DP-1.json #ws_3 . = absent
+
+out/bar-HDMI-A-1.json #name props.text = "HDMI-A-1"
+out/bar-HDMI-A-1.json #ws_3 props.text = "-"
+out/bar-HDMI-A-1.json #ws_1 . = absent

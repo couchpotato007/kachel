@@ -1,7 +1,7 @@
 # The focused workspace is on DP-1, so the panel is on the bar of DP-1 (panel-1). A click on workspace 1 of HDMI-A-1 focuses
 # it: the fake niri answers the focus request on the next frame, so the clock moves 100 ms first. Then the panel of DP-1 is
 # gone and a panel (panel-2) is on the bar of HDMI-A-1.
-inspect --socket {socket} tree
-inspect --socket {socket} click surface=bar-HDMI-A-1 node=0/0/0
-advance 100ms
-inspect --socket {socket} tree
+before: inspect --socket {socket} --json tree
+click: inspect --socket {socket} click surface=bar-HDMI-A-1 node=0/0/0
+settle: advance 100ms
+after: inspect --socket {socket} --json tree

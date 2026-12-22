@@ -6,9 +6,9 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
 
-/// `kachel bench --json ARGS` run in the fixture directory of `tests/golden/bench/json_tiny`; its parsed stdout.
+/// `kachel bench --json ARGS` run in the fixture directory of `tests/golden/bench/json_format`; its parsed stdout.
 fn bench_json(args: &[&str]) -> Value {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/bench/json_tiny");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/bench/json_format");
     let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
         .env("VK_ICD_FILENAMES", common::lavapipe_icd())
         .arg("bench")
