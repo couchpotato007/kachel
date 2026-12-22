@@ -91,8 +91,10 @@ fn revision_prop() -> Json {
 }
 
 fn point_props(mut properties: Json) -> Json {
-    properties["x"] = prop("number", "The x of the point in logical pixels of the surface. Give `x` and `y`, or `node`.");
-    properties["y"] = prop("number", "The y of the point in logical pixels of the surface. Give `x` and `y`, or `node`.");
+    properties["x"] =
+        prop("number", "The x of the point in logical pixels of the surface. Give `x` and `y`, or `node`.");
+    properties["y"] =
+        prop("number", "The y of the point in logical pixels of the surface. Give `x` and `y`, or `node`.");
     properties["node"] = node_prop();
     properties["revision"] = revision_prop();
     properties
@@ -310,7 +312,8 @@ pub fn mcp_command(args: &[String]) -> ExitCode {
     let mut attach = None;
     let mut socket = None;
     let mut headless_path = None;
-    let mut options = Headless { program: String::new(), backend: None, fakes: Vec::new(), fake_log: None, no_reload: false };
+    let mut options =
+        Headless { program: String::new(), backend: None, fakes: Vec::new(), fake_log: None, no_reload: false };
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -340,7 +343,8 @@ pub fn mcp_command(args: &[String]) -> ExitCode {
             _ => return crate::usage_error(),
         }
     }
-    let headless_only = options.backend.is_some() || !options.fakes.is_empty() || options.fake_log.is_some() || options.no_reload;
+    let headless_only =
+        options.backend.is_some() || !options.fakes.is_empty() || options.fake_log.is_some() || options.no_reload;
     let attach_given = attach.is_some() || socket.is_some();
     // The two modes do not mix, `--attach` and `--socket` name one shell at most, and the headless options need `--headless`.
     let mixed = match &headless_path {
@@ -476,7 +480,12 @@ fn answer(link: &Link, line: &[u8]) -> Option<Json> {
     }
     let message: Json = match serde_json::from_str(text) {
         Ok(message) => message,
-        Err(e) => return Some(failure(Json::Null, Rpc { code: PARSE_ERROR, message: format!("parse error: {e}"), data: None })),
+        Err(e) => {
+            return Some(failure(
+                Json::Null,
+                Rpc { code: PARSE_ERROR, message: format!("parse error: {e}"), data: None },
+            ))
+        }
     };
     let id = message.get("id").cloned();
     let Some(method) = message.get("method").and_then(Json::as_str) else {
@@ -508,7 +517,11 @@ fn failure(id: Json, rpc: Rpc) -> Json {
 fn modern(link: &Link, method: &str, params: &Json, version: &Json) -> Result<Json, Rpc> {
     if version.as_str() != Some(MODERN) {
         let data = json!({"supported": SUPPORTED, "requested": version});
-        return Err(Rpc { code: UNSUPPORTED_VERSION, message: "Unsupported protocol version".into(), data: Some(data) });
+        return Err(Rpc {
+            code: UNSUPPORTED_VERSION,
+            message: "Unsupported protocol version".into(),
+            data: Some(data),
+        });
     }
     if params["_meta"].get(META_CAPABILITIES).is_none() {
         return Err(Rpc::invalid_params(format!("the request has no `{META_CAPABILITIES}`")));
@@ -566,7 +579,8 @@ fn tool_list() -> Json {
 
 /// `tools/call`: an unknown name is a protocol error; a tool that fails is an answer with `isError` (ADR 0074).
 fn call_tool(link: &Link, params: &Json) -> Result<Json, Rpc> {
-    let name = params.get("name").and_then(Json::as_str).ok_or_else(|| Rpc::invalid_params("the tool `name` is missing"))?;
+    let name =
+        params.get("name").and_then(Json::as_str).ok_or_else(|| Rpc::invalid_params("the tool `name` is missing"))?;
     let tool = TOOLS
         .iter()
         .find(|tool| tool.name() == name)
@@ -581,7 +595,8 @@ fn call_tool(link: &Link, params: &Json) -> Result<Json, Rpc> {
 /// Calls the inspector method for one tool call (one connection, ADR 0031) and turns its answer into tool content.
 fn run_tool(link: &Link, method: &str, arguments: &Json) -> Json {
     // A `wait` answers after its timeout, so the read waits that long too (as `kachel inspect` does, #122).
-    let patience = if method == "wait" { arguments.get("timeout").and_then(Json::as_u64).unwrap_or(WAIT_DEFAULT_MS) } else { 0 };
+    let patience =
+        if method == "wait" { arguments.get("timeout").and_then(Json::as_u64).unwrap_or(WAIT_DEFAULT_MS) } else { 0 };
     let response = match send(link, method, arguments, patience) {
         Ok(response) => response,
         Err(failure) => return tool_error(json!({"code": failure.code, "message": failure.message})),

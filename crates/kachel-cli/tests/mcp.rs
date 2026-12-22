@@ -239,7 +239,10 @@ fn the_shell_is_looked_up_at_each_call() {
         let (is_error, missing) = tool_text(&server.tool(1, "tree", json!({})));
         assert!(is_error, "{backend}: no shell is a tool error");
         assert_eq!(missing["code"], "E0011", "{backend}: {missing}");
-        assert!(server.child.try_wait().expect("the server can be checked").is_none(), "{backend}: the server still runs");
+        assert!(
+            server.child.try_wait().expect("the server can be checked").is_none(),
+            "{backend}: the server still runs"
+        );
 
         write_program(&dir);
         let child = common::kachel()
@@ -295,7 +298,8 @@ fn the_program_prints_and_stdout_stays_protocol() {
         let path = matches["matches"][0]["path"].as_str().expect("the button is found").to_string();
         let revision = matches["revision"].clone();
         for id in 2..5 {
-            let clicked = server.tool(id, "click", json!({"surface": "bar-HEADLESS-1", "node": path, "revision": revision}));
+            let clicked =
+                server.tool(id, "click", json!({"surface": "bar-HEADLESS-1", "node": path, "revision": revision}));
             assert!(!tool_text(&clicked).0, "{backend}: the click runs: {clicked}");
         }
         server.close_stdin();
