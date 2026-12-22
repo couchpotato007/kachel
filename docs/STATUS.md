@@ -231,6 +231,11 @@ fonts in M7 "Freedom" (ADR 0079). `kachel/style`, `kachel/motion` and `Button` g
 milestones moved by two (SPEC 13). The "Details" sections of ADR 0076-0078 are proposed by Claude, for review. Until M6 is done the
 code and LANGUAGE.md follow the old style utilities; SPEC 10.7 is the target. M6-00 (#131) needs the user's niri: the share of the
 presents in the slide's 2.2 ms a frame is not known yet, so it is open whether the budget of 5 % CPU can be reached.
+Progress on `m6-look-and-motion` (strictly one ticket after another; draft PR #148; work orders in `.agent-notes/`, untracked):
+- #131 (M6-00) done: on niri a slide frame is 1.62 ms, 0.93 ms of it presents; the user keeps 5 % CPU for a slide that moves
+  one surface (ADR 0078), so the sample bar's date stops gliding with the calendar in #144.
+- #132 (M6-01) done: `on_click`, `padding`, `radius`, `paint = [Fill(c)]` on `Row`/`Column`/`Box`, prelude `Paint`, E0328
+  (`style` beside a named look property, until M6-10), E0306 names the closest prop.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
