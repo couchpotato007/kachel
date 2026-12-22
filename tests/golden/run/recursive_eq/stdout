@@ -1,5 +1,0 @@
-true
-false
-true
-true
-Cons(1, Cons(2, Nil))
