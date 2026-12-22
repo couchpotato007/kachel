@@ -20,9 +20,10 @@ use serde_json::{json, Value as Json};
 
 const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:05Z"}"#;
 
-/// The example bar of `examples/bar/`: its two files.
+/// The example bar of `examples/bar/`: its three files (the calendar is the third since #125).
 const EXAMPLE_MAIN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/main.kl"));
 const EXAMPLE_BAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/bar.kl"));
+const EXAMPLE_CALENDAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/calendar.kl"));
 
 /// A scratch directory of one test on one backend. Its name is short: a Unix socket path has a length limit.
 fn scratch(name: &str, backend: &str) -> PathBuf {
@@ -491,6 +492,7 @@ fn virtual_time_goes_on_across_a_reload(backend: &str) {
 fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     let dir = scratch("example_bar", backend);
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
+    fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["ms"], Json::Null, "no reload has run yet");
 
@@ -515,6 +517,7 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
 fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     let dir = scratch("compiled", backend);
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
+    fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
     // A comment after the code changes no instance.
