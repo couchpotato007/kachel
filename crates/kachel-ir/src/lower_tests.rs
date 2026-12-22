@@ -91,7 +91,12 @@ fn compile(tag: &str) -> Program {
 }
 
 fn compile_src(tag: &str, src: &str) -> Program {
-    let dir = std::env::temp_dir().join(format!("kachel-lower-tail-{}", std::process::id()));
+    let dir = std::env::temp_dir().join({
+        // One directory per call: the tests run in parallel.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("kachel-lower-tail-{}-{n}", std::process::id())
+    });
     std::fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join(format!("{tag}.kl"));
     std::fs::write(&file, src).expect("the program is written");

@@ -159,8 +159,11 @@ impl Drop for Shell {
 }
 
 /// The socket of the shell of an `inspect` case: a short path in the temporary directory (Unix socket paths are short).
+/// Every call gets its own directory, as the cases run in parallel.
 fn case_socket() -> PathBuf {
-    std::env::temp_dir().join(format!("kachel-golden-{}", std::process::id())).join("s.sock")
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("kachel-golden-{}-{n}", std::process::id())).join("s.sock")
 }
 
 /// An `inspect` case (`steps` file, ADR 0031). `cmd` starts a shell with `{socket}` for its socket, in the background. The
@@ -405,52 +408,76 @@ fn golden_cases() {
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
     let names: Vec<String> =
         cases.iter().map(|case| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string()).collect();
-    let mut failures = Vec::new();
-
-    for (case, name) in cases.iter().zip(&names) {
-        // The expected artifacts are read before the command, which overwrites them.
-        let artifacts = read_artifacts(case);
-        let actual = run_case(case, None);
-        if update {
-            // Blessing takes the output of the default backend; the interpreter pass below never writes.
-            write_expected(case, &actual);
-        } else {
-            let mut problems = artifact_differences(case, &artifacts);
-            problems.extend(differences(case, &actual, false));
-            // A case with PNG artifacts runs a second time: both runs must write the same bytes (ADR 0060).
-            let names: Vec<String> = artifacts.iter().map(|(file, _)| file.clone()).collect();
-            if names.iter().any(|file| file.ends_with(".png")) && actual.exit.trim() == "0" {
-                let first = artifact_bytes(case, &names);
-                run_case(case, None);
-                if artifact_bytes(case, &names) != first {
-                    problems.push("  the two runs write different artifacts (determinism, ADR 0060)".to_string());
-                }
-            }
-            if !problems.is_empty() {
-                failures.push(format!("case {name}\n{}", problems.join("\n")));
-            }
-        }
-
-        // Blessing does not run the interpreter pass: its command would overwrite the artifacts that were just blessed.
-        if !update && has_interp_pass(case) {
-            let interp = run_case(case, Some("--backend=interp"));
-            // The artifacts the default run read are the expected ones: the interpreter must write the same bytes.
-            let mut problems = artifact_differences(case, &artifacts);
-            problems.extend(differences(case, &interp, true));
-            if !problems.is_empty() {
-                failures.push(format!(
-                    "case {name} differs on the interpreter (the oracle; the JIT output is the expected one):\n{}",
-                    problems.join("\n")
-                ));
-            }
-        }
-    }
+    // The cases are independent (each writes only in its own directory and has its own socket): they run on one thread per
+    // core, and the failures are reported in the order of the cases.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut results: Vec<(usize, Vec<String>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(case) = cases.get(at) else { break };
+                        done.push((at, check_case(case, &names[at], update)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|worker| worker.join().expect("a golden worker")).collect()
+    });
+    results.sort_by_key(|(at, _)| *at);
+    let failures: Vec<String> = results.into_iter().flat_map(|(_, failures)| failures).collect();
     assert!(
         failures.is_empty(),
         "{} golden case(s) differ (run with UPDATE_GOLDEN=1 to accept):\n\n{}",
         failures.len(),
         failures.join("\n\n")
     );
+}
+
+/// Runs one case (and its interpreter pass and determinism run) and returns its failures; with `update` it blesses instead.
+fn check_case(case: &Path, name: &str, update: bool) -> Vec<String> {
+    let mut failures = Vec::new();
+    // The expected artifacts are read before the command, which overwrites them.
+    let artifacts = read_artifacts(case);
+    let actual = run_case(case, None);
+    if update {
+        // Blessing takes the output of the default backend; the interpreter pass below never writes.
+        write_expected(case, &actual);
+    } else {
+        let mut problems = artifact_differences(case, &artifacts);
+        problems.extend(differences(case, &actual, false));
+        // A case with PNG artifacts runs a second time: both runs must write the same bytes (ADR 0060).
+        let names: Vec<String> = artifacts.iter().map(|(file, _)| file.clone()).collect();
+        if names.iter().any(|file| file.ends_with(".png")) && actual.exit.trim() == "0" {
+            let first = artifact_bytes(case, &names);
+            run_case(case, None);
+            if artifact_bytes(case, &names) != first {
+                problems.push("  the two runs write different artifacts (determinism, ADR 0060)".to_string());
+            }
+        }
+        if !problems.is_empty() {
+            failures.push(format!("case {name}\n{}", problems.join("\n")));
+        }
+    }
+
+    // Blessing does not run the interpreter pass: its command would overwrite the artifacts that were just blessed.
+    if !update && has_interp_pass(case) {
+        let interp = run_case(case, Some("--backend=interp"));
+        // The artifacts the default run read are the expected ones: the interpreter must write the same bytes.
+        let mut problems = artifact_differences(case, &artifacts);
+        problems.extend(differences(case, &interp, true));
+        if !problems.is_empty() {
+            failures.push(format!(
+                "case {name} differs on the interpreter (the oracle; the JIT output is the expected one):\n{}",
+                problems.join("\n")
+            ));
+        }
+    }
+    failures
 }
 
 /// The files a case writes with `--out`, in its `cmd` or in a step (#125): `--out NAME` or `--out=NAME`.
