@@ -111,11 +111,11 @@ pub fn main()
     print("map entry as a pair: {show((k, v))}")
   end
   for (i, x) in [(7, "seven")] do
-    print("tuple element in a for loop: {x}")
-    print("tuple index in a for loop: {i}")
+    print("second part of a pair in a for loop: {x}")
+    print("first part of a pair in a for loop: {i}")
   end
 
-  -- for over arrays, ranges and strings; continue and break; an empty range runs nothing.
+  -- for over arrays (of ints and of strings) and ranges; continue and break; an empty range runs nothing.
   for x in [1, 2, 3] do
     print("array element: {x}")
   end
@@ -125,7 +125,7 @@ pub fn main()
     print("range element with continue and break: {i}")
   end
   for ch in ["a", "b"] do
-    print("string element: {ch}")
+    print("element of a string array: {ch}")
   end
   for i in range(3, 3) do
     print("never printed: {i}")

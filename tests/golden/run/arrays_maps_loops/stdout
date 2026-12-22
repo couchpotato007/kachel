@@ -44,16 +44,16 @@ map entry after updates: (2, "B")
 map after updates: map{1: "z", 3: "c", 2: "B"}
 map entry as a pair: (1, "a")
 map entry as a pair: (2, "b")
-tuple element in a for loop: seven
-tuple index in a for loop: 7
+second part of a pair in a for loop: seven
+first part of a pair in a for loop: 7
 array element: 1
 array element: 2
 array element: 3
 range element with continue and break: 0
 range element with continue and break: 2
 range element with continue and break: 3
-string element: a
-string element: b
+element of a string array: a
+element of a string array: b
 first of the full int range: -9223372036854775808
 unannotated parameter iterated by for: 6
 unannotated parameter, empty array: 0

@@ -95,7 +95,8 @@ pub fn main()
   let px = 1.0
   let py = 2.0
   let punned = {px, py}
-  let updated = {punned with px}
+  let other = {px = 9.0, py = 2.0}
+  let updated = {other with px}
   print("punned fields: {show(punned)}")
   print("record update with a punned field: {show(updated)}")
   let empty = {}

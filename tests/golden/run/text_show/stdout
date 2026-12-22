@@ -31,3 +31,17 @@ empty map: map{}
 range value: range(0, 3)
 array of floats: [1.5, 2.0]
 array in an interpolation: [1, 2]
+print without show:
+42
+1.5
+true
+()
+Node(Leaf, "a\"b\n", Leaf)
+Some("s")
+{x = 1.0, y = 2.0}
+(7, "a")
+[[1], []]
+map{1: "a"}
+range(0, 3)
+
+[1, 3]

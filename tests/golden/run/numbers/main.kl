@@ -49,10 +49,13 @@ pub fn main()
   print("show of unit: {show(())}")
   print("show of a builtin function: {show(print)}")
 
-  -- A function value prints as <fn>, and it can be called.
+  -- add is generic over the number type. Nothing fixes the type of f, so it defaults to int; plus is called through
+  -- the local, add directly.
   let f = add
-  print("function value: {f}")
-  print("call through a local: {add(2, 3)}")
+  print("function value of a defaulted number type: {f}")
+  let plus = add
+  print("call through a local: {plus(2, 3)}")
+  print("direct call: {add(2, 3)}")
 
   -- A line that starts with a minus is a statement of its own; a minus at the end of a line continues the expression.
   let a = 5

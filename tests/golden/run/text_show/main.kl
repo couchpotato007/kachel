@@ -54,4 +54,21 @@ pub fn main()
   print("range value: {show(range(0, 3))}")
   print("array of floats: {show([1.5, 2.0])}")
   print("array in an interpolation: {[1, 2]}")
+
+  -- print takes a value of any type and writes its show form; a string goes out as it is. No labels here: the value
+  -- itself is the argument.
+  print("print without show:")
+  print(42)
+  print(1.5)
+  print(true)
+  print(())
+  print(t)
+  print(Some("s"))
+  print({y = 2.0, x = 1.0})
+  print((7, "a"))
+  print([[1], []])
+  print(map.from([(1, "a")]))
+  print(range(0, 3))
+  print("" .. "")
+  [1, 3] |> print
 end
