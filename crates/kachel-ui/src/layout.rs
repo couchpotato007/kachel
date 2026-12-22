@@ -370,7 +370,7 @@ fn add(
         // A popup or a panel takes no room in its parent (#118, #120): inside a surface it is out of the flow, with no taffy
         // children. Its content is laid out on its own surface, where it is the root.
         Kind::Popup { .. } | Kind::Panel { .. } if !root => {
-            tree.new_leaf(Style { display: Display::None, ..Default::default() }).expect("taffy leaf")
+            tree.new_leaf(Style { display: taffy::Display::None, ..Default::default() }).expect("taffy leaf")
         }
         Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } => {
             let style = container(&computed(node), FlexDirection::Column, root, surface);

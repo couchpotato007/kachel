@@ -58,7 +58,8 @@ Decided by Claude in M7-01 (#166) for review, except where #151 is named.
   number of the last event the program has handled. Commits are applied in order and none is left out, because a node without
   data keeps what the commit before gave it; several that wait are applied before one frame.
 - `Outputs` (sizes of the outputs, when a fake or niri reports them), `Tick` (the fake time, only on a fake clock), `FrameDue` (the
-  frame that `NextFrame` asked for is due), `Ask` (a question of the inspector, which gets one answer), and `Stop`.
+  frame that `NextFrame` asked for is due), `Ask` (a question of the inspector, which gets one answer), and `Stop`. A thread is
+  also told the loop of the program to wake (`Attach`), once per generation, because each generation has a runtime of its own.
 - The tree of a bar is built before the backend answers whether it opened the bar, so E0016 is printed after the components of the
   bar have run once.
 
@@ -67,7 +68,8 @@ Decided by Claude in M7-01 (#166) for review, except where #151 is named.
   nodes with an `on_key` from the focus to the root; the program calls them in this order until one returns `true`), `Dismiss`.
 - `Outputs`, `Opened` (a bar is open: the first one opens the inspector's socket and starts the watch of the project), `NextFrame` (a
   motion runs and the backend does not pace it), `Refused` (a bar the backend did not open), `Left` (nodes whose `exiting` has
-  ended, so that the program drops their facts), `Presented` (once, for the memory release of ADR 0058), `Failed` (an error of the renderer, which ends the run with its
+  ended, so that the program drops their facts; it names the commit it was sent after, so a node that a later commit brought
+  back keeps its facts), `AllShown` (every surface of the generation has shown a frame), `Presented` (once, for the memory release of ADR 0058), `Failed` (an error of the renderer, which ends the run with its
   code), and `Answer`.
 
 **Events**
@@ -82,6 +84,8 @@ Decided by Claude in M7-01 (#166) for review, except where #151 is named.
 - An `Escape` dismisses only when no `on_key` took it: the `Key` event names the popup, and the program decides.
 
 **Frames**
+- The render thread makes the connection to the display itself, so a backend need not be `Send`. Its loop waits for the display and
+  for the program; the program's loop is woken by a ping after the messages are in its queue (M7-03, #168).
 - The render side never waits for the program. A commit that arrives while a surface cannot take a frame is applied to the
   render tree at once and shown with the next frame; the program does not hand it over again.
 - After a handler the program refreshes its facts itself; it needs no frame of a surface for it. This replaces the last point of
@@ -124,6 +128,18 @@ Decided by Claude in M7-01 (#166) for review, except where #151 is named.
 ## Consequences
 - Folding (`style.rs`), motion state and the frame path of `kachel-ui` are rebuilt around the render tree.
 - Program and render tree hold the texts and props of the nodes twice; the memory budget covers this.
+
+## Measurement of the render thread, idle (M7-03, #168)
+`examples/bar` with a fake niri on a headless sway with lavapipe, release binaries, jit, three runs each at the same time,
+2026-12-22. VmRSS after 5 s and CPU over the 10 s after that. lavapipe adds memory that a real GPU does not, so only the
+difference counts; the numbers on niri are still to be measured by the user.
+
+| binary | VmRSS MB | CPU | threads |
+|---|---|---|---|
+| one thread (#167) | 61.4 to 65.3, mean 62.8 | 0.00 % | 8 |
+| render thread (#168) | 62.0 to 65.3, mean 63.2 | 0.00 % | 9 |
+
+While a handler blocks for two seconds, the panel of the sway test draws about 110 frames, the longest gap 18 to 30 ms (debug build).
 
 ## Measurement of the divided shell, headless (M7-02, #167)
 `scripts/panel-motion.sh BIN headless 8`, release binaries of dae2002 and of #167, in turn with the order swapped, 24 pairs, 2026-12-22,

@@ -29,7 +29,6 @@ impl<B: SurfaceBackend> RenderSide<B> {
         match question {
             Question::Structure => Answer::Structure(self.structure()),
             Question::Moving => Answer::Yes(self.open.iter().any(|open| open.view.motion().is_animating())),
-            Question::AllShown => Answer::Yes(self.open.iter().all(|open| open.view.root().is_some())),
             Question::Surfaces { frames } => Answer::Surfaces(self.shown(frames)),
             Question::Picture { surface, node } => Answer::Picture(self.picture(&surface, node.as_deref())),
             Question::Input { surface, input } => Answer::Input(self.input(&surface, input).map_err(AskError::Invalid)),

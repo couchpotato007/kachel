@@ -1,3 +1,4 @@
+use kachel_ir::Runtime;
 use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
@@ -292,7 +293,7 @@ fn with_reduced_program(program: &str, check: impl FnOnce(&mut Shell<'_, '_, Hea
     let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
     let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
     let mut shell = Shell::new(&mut runtime, &program, Headless::default());
-    shell.set_reduced_motion(true);
+    shell.render.set_reduced_motion(true);
     let panics = shell.run(main).expect("main runs");
     assert!(panics.is_empty(), "no panic: {panics:?}");
     check(&mut shell);
