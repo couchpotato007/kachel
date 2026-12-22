@@ -1156,8 +1156,7 @@ struct Walk<'a> {
 impl Walk<'_> {
     /// One node of the tree, with its children (`Motion::advance`). `parent_color` is the shown colour of the parent
     /// when it changed in this walk, else None. A popup or a panel that is not the root is not walked below: its runs
-    /// are its
-    /// own surface's (#128), and it only counts for `child_runs`.
+    /// are its own surface's (#128), and it only counts for `child_runs`.
     fn node(&mut self, node: &mut Node, parent_color: Option<[u8; 4]>, is_root: bool) {
         let ident = Arc::clone(&node.ident);
         let own_surface = node.data.kind.is_own_surface() && !is_root;
@@ -1252,8 +1251,7 @@ impl Walk<'_> {
 }
 
 /// Moves one field of a node to `now` (`Motion::advance`): a run that is done is dropped and the field takes its
-/// target;
-/// a run still going sets the field to the value it shows, and lists its animation in `out` as `animate` does. A field
+/// target; a run still going sets the field to the value it shows, and lists its animation in `out` as `animate` does. A field
 /// without a run is left as it is.
 fn show_prop(prop: &mut Prop, field: Field, computed: &mut Computed, now: i64, out: &mut Vec<Animation>) {
     let Some(run) = prop.run else {

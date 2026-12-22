@@ -218,32 +218,29 @@ impl RenderTree {
 
     /// Takes the nodes out to move their runs in place with `Motion::advance` (ADR 0078): the frame that was not shown,
     /// else the one drawn last. The drawn tree is dropped with the frame that was not shown, which it is the older root
-    /// of. When a ghost goes, the pointer is named by identity before the walk and placed in the tree after it, as its
-    /// paths shift then. The caller gives the nodes back with `show` or `not_shown`.
+    /// of. The paths of the pointer are those of the drawn tree: they are placed again when a ghost goes, or when the nodes
+    /// are those of the frame that was not shown. The caller gives the nodes back with `show` or `not_shown`.
     pub(crate) fn advance_nodes(&mut self, now: i64) -> Option<Node> {
+        let unshown = self.unshown.take();
+        let other_tree = unshown.is_some();
         let names = match &self.root {
-            Some(old) if self.motion.has_ghosts() => Some(named(&self.pointer, old)),
+            Some(old) if other_tree || self.motion.has_ghosts() => Some(named(&self.pointer, old)),
             _ => None,
         };
-        let mut node = match self.unshown.take() {
-            Some(node) => {
-                self.root = None;
-                node
-            }
-            None => self.root.take()?,
-        };
-        if self.motion.advance(&mut node, now) {
-            if let Some(names) = names {
-                self.pointer = placed(&names, &node);
-            }
+        let drawn = self.root.take();
+        let mut node = unshown.or(drawn)?;
+        let ghost_left = self.motion.advance(&mut node, now);
+        if let (true, Some(names)) = (other_tree || ghost_left, names) {
+            self.pointer = placed(&names, &node);
         }
         Some(node)
     }
 
     /// Records a frame that the backend did not take: the program does not hand its nodes over again, so the next frame
-    /// is made from them (`update`). Without a tree drawn, the frame becomes the tree drawn (`advance_nodes`).
+    /// is made from them (`update`). When `advance_nodes` has taken the drawn tree out, they take its place;
+    /// a surface that has shown no frame yet still has no drawn tree.
     pub(crate) fn not_shown(&mut self, node: Node) {
-        if self.root.is_none() {
+        if self.root.is_none() && self.list.is_some() {
             self.root = Some(node);
         } else {
             self.unshown = Some(node);
@@ -640,6 +637,30 @@ mod tests {
         let node = tree.update(hand("0", None, vec![hand("0[a]0", None, vec![])]));
         assert_eq!(node.children.len(), 1, "the tree has the nodes that were handed over");
         assert_eq!(tree.touched(), 1, "the text that is gone is touched");
+    }
+
+    #[test]
+    fn a_first_frame_that_was_not_shown_is_no_drawn_tree() {
+        let mut tree = RenderTree::new(false);
+        let node = tree.update(first_frame());
+        tree.not_shown(node);
+        assert!(tree.root().is_none(), "nothing was drawn yet");
+        let node = tree.advance_nodes(0).expect("the nodes of the frame that was not shown");
+        tree.not_shown(node);
+        assert!(tree.root().is_none(), "still nothing was drawn");
+    }
+
+    #[test]
+    fn the_pointer_follows_into_a_frame_that_was_not_shown() {
+        let mut tree = RenderTree::new(false);
+        let two = || vec![hand("0[a]0", Some(text("a")), vec![]), hand("0[b]0", Some(text("b")), vec![])];
+        shown(&mut tree, hand("0", Some(row()), two()));
+        let hovered = vec!["0".to_string(), "0/1".to_string()];
+        tree.set_pointer(Pointer { at: Some((1.0, 1.0)), hovered, pressed: None });
+        let node = tree.update(hand("0", None, vec![hand("0[b]0", None, vec![])]));
+        tree.not_shown(node);
+        tree.advance_nodes(0).expect("the nodes");
+        assert_eq!(tree.pointer().hovered, ["0", "0/0"], "b is the first child now");
     }
 
     #[test]
