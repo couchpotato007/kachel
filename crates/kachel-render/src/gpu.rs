@@ -41,7 +41,9 @@ fn no_adapter(error: impl std::fmt::Display) -> RenderError {
 ///   under; `color` is the shadow colour.
 /// - A gradient: `rect` is the rectangle, `params` the radius and the kind; `extra[0]` is the unit direction, the length
 ///   of the gradient line and whether there is a middle stop; `extra[1..4]` are the stops (from, middle, to) in
-///   premultiplied OKLab with the alpha in the fourth component.
+///   premultiplied OKLab with the alpha in the fourth component. `extra[2]` is the middle stop, or, when `extra[2][2]` is
+///   1, the range `[t0, t1]` of a segment of a gradient with more than three stops (M6-04): then `extra[1]` and `extra[3]`
+///   are the two stops of the segment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Quad {
     pub(crate) rect: [f32; 4],
@@ -132,6 +134,27 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                 let length = (w * dx).abs() + (h * dy).abs();
                 let from = stops.first().map_or([0; 4], |stop| stop.1);
                 let to = stops.last().map_or([0; 4], |stop| stop.1);
+                if stops.len() > 3 {
+                    // More than three stops (M6-04): one quad per segment, each over the whole rectangle and mixing its two
+                    // stops over its own range of the gradient line.
+                    for pair in stops.windows(2) {
+                        let (t0, t1) = (pair[0].0, pair[1].0);
+                        let quad = Quad {
+                            rect: [x * s, y * s, w * s, h * s],
+                            inner: [0.0; 4],
+                            params: [r * s, 0.0, 0.0, 2.0],
+                            color: [0.0; 4],
+                            extra: [
+                                [dx, dy, length * s, 0.0],
+                                premultiplied_oklab(pair[0].1),
+                                [t0, t1, 1.0, 0.0],
+                                premultiplied_oklab(pair[1].1),
+                            ],
+                        };
+                        quads(&mut steps).push(quad);
+                    }
+                    continue;
+                }
                 let via = (stops.len() == 3).then(|| stops[1].1);
                 let quad = Quad {
                     rect: [x * s, y * s, w * s, h * s],
@@ -900,6 +923,44 @@ mod tests {
             assert!(got.abs_diff(want) <= 2, "the midpoint {middle:?} is the OKLab mix of red and blue");
         }
         assert_eq!(middle[3], 255, "opaque stops give an opaque middle");
+    }
+
+    /// A gradient through five stops is one quad per segment, each over the whole rectangle, the first segment over
+    /// `[0, 0.25]` and the last over `[0.75, 1]` (M6-04).
+    #[test]
+    fn a_gradient_with_more_than_three_stops_is_one_quad_per_segment_over_the_whole_rectangle() {
+        let stops = [
+            (0.0, [255, 0, 0, 255]),
+            (0.25, [0, 255, 0, 255]),
+            (0.5, [0, 0, 255, 255]),
+            (0.75, [255, 255, 0, 255]),
+            (1.0, [0, 255, 255, 255]),
+        ];
+        let command =
+            Command::Gradient { rect: [0.0, 0.0, 20.0, 10.0], radius: 0.0, direction: 2, stops: stops.to_vec() };
+        let steps =
+            plan(&DrawList { width: 20, height: 10, scale: 1.0, background: [0, 0, 0, 0], commands: vec![command] });
+        let [Step::Quads(quads)] = steps.as_slice() else { panic!("one step of quads, got {steps:?}") };
+        assert_eq!(quads.len(), 4, "four segments for five stops");
+        for quad in quads {
+            assert_eq!(quad.rect, [0.0, 0.0, 20.0, 10.0], "each segment covers the whole rectangle");
+            assert_eq!(quad.extra[0][3], 0.0, "no middle stop");
+        }
+        assert_eq!(quads[0].extra[2], [0.0, 0.25, 1.0, 0.0]);
+        assert_eq!(quads[3].extra[2], [0.75, 1.0, 1.0, 0.0]);
+    }
+
+    /// A gradient through three stops is still one quad, with its middle stop.
+    #[test]
+    fn a_gradient_with_three_stops_is_still_one_quad_with_a_middle_stop() {
+        let stops = [(0.0, [255, 0, 0, 255]), (0.5, [0, 255, 0, 255]), (1.0, [0, 0, 255, 255])];
+        let command =
+            Command::Gradient { rect: [0.0, 0.0, 20.0, 10.0], radius: 0.0, direction: 2, stops: stops.to_vec() };
+        let steps =
+            plan(&DrawList { width: 20, height: 10, scale: 1.0, background: [0, 0, 0, 0], commands: vec![command] });
+        let [Step::Quads(quads)] = steps.as_slice() else { panic!("one step of quads, got {steps:?}") };
+        assert_eq!(quads.len(), 1, "one quad for three stops");
+        assert_eq!(quads[0].extra[0][3], 1.0, "the middle stop is set");
     }
 
     /// A shadow with no blur is a solid rectangle where the offset puts it, and nothing under its element: the same frame
