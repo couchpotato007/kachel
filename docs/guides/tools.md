@@ -53,3 +53,24 @@ that is not valid UTF-8 or cannot be read is `E0005`.
 ADR 0059): a program, or a directory whose subdirectories each have a `main`. It reports the compile time and the min
 and median of `--runs` runs (default 5). `--compile-only` times the compile alone, the way to time a program with a
 shell. No program at PATH is `E0021`. The benchmarks are in `bench/`, each with a C reference `ref.c`.
+
+## Frame times (`KACHEL_FRAME_LOG`, `scripts/panel-motion.sh`)
+
+`KACHEL_FRAME_LOG=FILE kachel run ...` appends one JSON line per frame that presents a surface (#126), to FILE (created if
+missing). The frame's `t` is the frame time in ms, `wall_us` and `cpu_us` cover the whole frame in microseconds (CPU time of
+the thread, apart from the wait on the compositor), and `surfaces` lists the surfaces presented in drawing order, each with
+its `layout` (`full` or `reused`, ADR 0064):
+
+```
+{"t":1234,"wall_us":812.4,"cpu_us":640.1,"surfaces":[{"name":"bar-DP-1","layout":"reused"},{"name":"panel-1","layout":"full"}]}
+```
+
+Without the variable nothing is timed. A file that cannot be written prints W0016 once and the run goes on without the log.
+Every generation of a hot reload writes to the same file.
+
+`scripts/panel-motion.sh KACHEL_BINARY [headless|wayland] [CYCLES] [-- RUN_ARGS...]` measures the calendar's slide: it runs
+`examples/bar`, opens and closes the calendar CYCLES times (default 40) with the pointer on it, and reads the frame log.
+`headless` (default) uses the fakes of `tests/golden/inspect/sample_bar` and a fake clock; `wayland` runs on the current
+`$WAYLAND_DISPLAY` with a real clock and also reports the shell's CPU percent. RUN_ARGS go to `kachel run`. The output has one
+line for the `slide` frames (those that present a panel) and one for `all` frames: count, median, p95 and max of `cpu_us` and
+`wall_us`, and the panel layouts that were `full` and `reused`. The script needs only bash, awk and sed.

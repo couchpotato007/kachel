@@ -5,20 +5,22 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 
 use kachel_ir::{Anchor, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest, Ty};
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, RenderError};
 use serde_json::{json, Value as Json};
 
+use crate::frame_log::{thread_cpu_us, FrameLog};
 use crate::inspect::{can_dismiss, follow, grabs, mark, CarriedWait, Inspector, KeyPress, Pointer};
 use crate::motion::{Motion, FRAME_MS};
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
 use crate::{
-    lay_out, layout, opt_length, paint, popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass, Node, Placement,
-    Position, Tree,
+    lay_out, layout, opt_length, paint, popup_size, same_popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass,
+    Node, Placement, Position, Tree,
 };
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
@@ -439,6 +441,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     /// Reduce Motion (#124): given to the `Motion` of each surface the shell opens. Set by `set_reduced_motion`, read once
     /// from the environment by the caller (`motion::reduced_from_env`).
     reduced_motion: bool,
+    /// The frame log of the run (#126), set by `log_frames`. None: no frame is timed.
+    frame_log: Option<FrameLog>,
 }
 
 /// A function that is given the panics of the inspector's requests.
@@ -448,6 +452,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Sets Reduce Motion (#124) for the surfaces opened from now on. The caller reads it once (`motion::reduced_from_env`).
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         self.reduced_motion = reduced;
+    }
+
+    /// Writes the frame log (`KACHEL_FRAME_LOG`, #126) to the file at `path`: one line per frame that presents a surface. A
+    /// file that cannot be opened prints W0016 and the run goes on without the log.
+    pub fn log_frames(&mut self, path: &Path) {
+        self.frame_log = FrameLog::open(path);
     }
 
     /// A shell of `program` on `runtime`, presented on `backend`. The runtime takes the surfaces of `shell.bar` from now on.
@@ -472,6 +482,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             released_after_frame: false,
             render_error: None,
             reduced_motion: false,
+            frame_log: None,
             frame_due: Rc::new(Cell::new(false)),
             popups_opened: 0,
             panels_opened: 0,
@@ -892,7 +903,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
             let motion = self.animate_child(existing, &mut request.node, now);
-            let (width, height) = popup_size(&request.node, &mut self.fonts, &mut self.measure);
+            // A frame that changes only paint values keeps the size of the last one (ADR 0064, #126).
+            let kept = existing.map(|at| &self.open[at]).and_then(|open| {
+                let (last, _) = open.last.as_ref()?;
+                same_popup_size(&request.node, last).then_some((open.desc.width, open.desc.height))
+            });
+            let (width, height) = kept.unwrap_or_else(|| popup_size(&request.node, &mut self.fonts, &mut self.measure));
             let (position, shown) = match request.node.kind {
                 Kind::Popup { placement, align, offset } => {
                     let at = positioner::place(request.anchor, (width, height), placement, align, offset, popup_area);
@@ -1154,7 +1170,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         open.desc.width = width;
         open.desc.height = height;
         let scale = open.desc.scale;
-        let pass = lay_out(&mut node, width, height, &mut self.fonts, &mut self.measure, None);
+        // The last layout is reused at the same size and scale, as a bar's is (ADR 0064, #126).
+        let same_size = open.laid_out_at == Some((width, height, scale));
+        let previous = open.last.as_ref().filter(|_| same_size).map(|(node, _)| node);
+        let pass = lay_out(&mut node, width, height, &mut self.fonts, &mut self.measure, previous);
         let requests = popups_of(&node, width, height);
         let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, [0, 0, 0, 0]) else {
             self.render_error.get_or_insert(RenderError::EmptyFrame {
@@ -1180,6 +1199,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
         }
         note_duplicate_ids(&mut self.warned_ids, &self.open[index].name, &node);
+        if let Some(log) = self.frame_log.as_mut() {
+            log.presented(&self.open[index].name, pass);
+        }
         let open = &mut self.open[index];
         open.frames += 1;
         open.show(node, list);
@@ -1208,7 +1230,22 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
+    /// One frame (ADR 0067). With a frame log (#126) the frame is timed, and its line is written after the timed part.
     pub(crate) fn frame(&mut self) {
+        let Some(log) = self.frame_log.as_mut() else {
+            return self.frame_body();
+        };
+        log.begin_frame();
+        let t = self.tree.runtime().frame_time_ms();
+        let (wall, cpu) = (Instant::now(), thread_cpu_us());
+        self.frame_body();
+        let (wall_us, cpu_us) = (wall.elapsed().as_secs_f64() * 1e6, thread_cpu_us() - cpu);
+        if self.frame_log.as_mut().is_some_and(|log| !log.finish_frame(t, wall_us, cpu_us)) {
+            self.frame_log = None;
+        }
+    }
+
+    fn frame_body(&mut self) {
         self.damage_animating();
         let now = self.tree.runtime().frame_time_ms();
         let mut animating = false;
@@ -1260,6 +1297,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 }
             }
             note_duplicate_ids(&mut self.warned_ids, &open.name, &node);
+            if let Some(log) = self.frame_log.as_mut() {
+                log.presented(&open.name, pass);
+            }
             open.frames += 1;
             let requests = popups_of(&node, width, height);
             let (id, origin, desc) = (open.id, open.origin, open.desc.clone());

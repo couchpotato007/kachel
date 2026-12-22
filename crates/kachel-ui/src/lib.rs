@@ -19,6 +19,7 @@ pub use shell::{
 };
 pub use tree::{StateError, Tree};
 
+mod frame_log;
 mod inspect;
 mod motion;
 pub use motion::reduced_from_env;
@@ -551,6 +552,13 @@ fn add(
             add_children(node, style, tree, fs, measure, surface)
         }
     }
+}
+
+/// Whether a popup or a panel has the size it had when `old` was laid out (#126): the same layout values and content, and the
+/// same explicit size, so `popup_size` would give the same answer.
+pub(crate) fn same_popup_size(node: &Node, old: &Node) -> bool {
+    let explicit = |node: &Node| (opt_length(&node.props, "width"), opt_length(&node.props, "height"));
+    explicit(node) == explicit(old) && same_layout(node, old)
 }
 
 /// The size a popup takes at its largest (#118): its node laid out at max-content, with its `width` and `height` props

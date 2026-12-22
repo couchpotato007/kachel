@@ -1,0 +1,2 @@
+$ inspect --socket {socket} clock.advance by=50
+advanced 50

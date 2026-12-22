@@ -52,3 +52,10 @@ before M5's animations (2026-12-20): a frame whose changes touch paint values on
 - Goldens: `tests/golden/inspect/paint_only_frames` shows a colour hover as `reused` and a padding hover and its leave as
   `full`. The other goldens that print the scene JSON gain the `layout` key (`full` for a first frame, `reused` for a
   colour hover) and nothing else.
+
+## Amendment (2026-12-22, #126, proposed by Claude): popups and panels reuse their layout too
+A popup and a panel are surfaces of their own (ADR 0072, 0073), but each of their frames was measured (`popup_size`) and laid
+out from scratch, so a slide that changes only `translate` and `opacity` ran taffy twice per frame. Now the shape test of
+point 2 applies to them: when the new tree has the layout values and the explicit `width` and `height` of the last one, the
+size is kept, and at the same size and scale the bounds are copied. Release, headless, on the devshell's machine (N100): a
+frame of the calendar's slide takes 1.29 ms instead of 1.61 ms (medians of three runs of 1120 frames).

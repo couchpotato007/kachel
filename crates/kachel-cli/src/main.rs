@@ -921,6 +921,10 @@ fn run_generation<B: SurfaceBackend>(
     let mut shell = Shell::new(&mut runtime, program, backend);
     // Reduce Motion (#124): read once, when this shell starts.
     shell.set_reduced_motion(kachel_ui::reduced_from_env());
+    // The frame log (#126): read once, when this shell starts. A hot reload starts a shell, which logs to the same file.
+    if let Some(path) = std::env::var_os("KACHEL_FRAME_LOG") {
+        shell.log_frames(std::path::Path::new(&path));
+    }
     if compiled_count.is_some() {
         // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this thread.
         shell.after_main_starts(kachel_ir::release_startup_memory);

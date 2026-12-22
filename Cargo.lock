@@ -959,6 +959,7 @@ dependencies = [
  "kachel-render",
  "kachel-rt",
  "kachel-sema",
+ "libc",
  "niri-ipc",
  "serde_json",
  "taffy",
