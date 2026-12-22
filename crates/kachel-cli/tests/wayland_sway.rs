@@ -1016,3 +1016,107 @@ fn popup_on(backend: &str) {
     drop(sway);
     let _ = fs::remove_dir_all(&base);
 }
+
+/// A bar whose button opens an on-demand panel with an `on_dismiss`, which counts its runs (#125).
+const DISMISS_SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
+
+component Bar({output})
+  state open = false
+  state dismissed = \"0\"
+  state runs = 0
+  Row {
+    Button { text = \"panel\", on_click = fn() open = not open end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+    if open then
+      Panel { position = TopRight, margin = 8px, keyboard = OnDemand,
+        on_dismiss = fn()
+          open = false
+          runs = runs + 1
+          dismissed = \"{runs}\"
+        end,
+        Button { text = \"x\", on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+#[test]
+fn a_panel_with_on_dismiss_closes_when_it_loses_the_focus_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        dismiss_on(backend);
+    }
+}
+
+/// The panel of `DISMISS_SHELL` on `backend` (#125): once it has the keyboard focus (sway gives it on a click into it), Escape
+/// dismisses it; a panel that has the focus and loses it to an exclusive surface of another client is dismissed; and a click on
+/// the bar's button dismisses it once, without opening it again.
+fn dismiss_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-d{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, DISMISS_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    let open = |pointer: &mut VirtualPointer, name: &str| {
+        click_at(pointer, bar_button_centre(&socket, 0));
+        wait_for("the panel to map", || try_surfaces(&socket).is_some_and(|s| s.get(name).is_some()));
+        click_at(pointer, KEYS_PANEL_CENTRE);
+    };
+    let dismissed = |count: &str, name: &str| {
+        wait_for(&format!("{name} to be dismissed"), || bar_state(&socket, "dismissed").as_deref() == Some(count));
+        wait_for("the panel to unmap", || try_surfaces(&socket).is_some_and(|s| s.get(name).is_none()));
+    };
+
+    open(&mut pointer, "panel-1");
+    type_keys(&sway, &["-k", "Escape"]);
+    dismissed("1", "panel-1");
+
+    // Another client takes the keyboard: a second shell whose panel is exclusive. The seat has a keyboard, and so a focus to
+    // lose, only while a `wtype` runs: this one sleeps through the step.
+    let keyboard = Process(
+        Command::new("wtype")
+            .args(["-s", "60000"])
+            .env("XDG_RUNTIME_DIR", &sway.dir)
+            .env("WAYLAND_DISPLAY", &sway.display)
+            .spawn()
+            .expect("wtype runs"),
+    );
+    sleep(Duration::from_millis(300));
+    open(&mut pointer, "panel-2");
+    // It has a directory of its own: a `.kl` file below `base` would reload the first shell.
+    let other = std::env::temp_dir().join(format!("kachel-sway-{}-e{backend}", std::process::id()));
+    fs::create_dir_all(&other).expect("a directory");
+    let taker = other.join("main.kl");
+    let program = DISMISS_SHELL
+        .replace("state open = false", "state open = true")
+        .replace("keyboard = OnDemand", "keyboard = Exclusive")
+        .replace("anchor = Top", "anchor = Bottom");
+    fs::write(&taker, program).expect("the other shell is written");
+    let (_, second) = run_shell(&sway, &other, backend, &taker);
+    dismissed("2", "panel-2");
+    drop(second);
+    drop(keyboard);
+    let _ = fs::remove_dir_all(&other);
+
+    open(&mut pointer, "panel-3");
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    dismissed("3", "panel-3");
+    sleep(Duration::from_millis(500));
+    assert_eq!(bar_flag(&socket, "open"), Some(false), "the click that dismissed the panel does not open it again");
+    assert_eq!(bar_state(&socket, "dismissed").as_deref(), Some("3"), "one click dismisses once");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
