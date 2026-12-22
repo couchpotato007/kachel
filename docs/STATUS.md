@@ -241,6 +241,8 @@ Progress on `m6-look-and-motion` (strictly one ticket after another; draft PR #1
 - #142 (M6-11) done in four steps: the look of a node is plain data (`Look`), the program's values are kept apart as `Facts`, `RenderTree` owns nodes, layout, motion,
   pointer and focus of a surface, and the program hands over the shape of the tree and the data of the changed nodes only (`Handed`). The frame log shows the touched `nodes`.
   Headless slide frame of the calendar: 0.76 ms before, 0.56 ms after (median, release).
+- #143 (M6-12) done: hover, press, focus and running motions are drawn from the render tree without the program (`Motion::advance`, the three reasons
+  for a frame in ADR 0078). Headless slide frame of the calendar: 0.75 ms before M6-11, 0.024 ms now (median, release). Next: #144 on niri.
 - #141 (M6-10) done in four steps: `Button`, `style`, `kachel/style`, `kachel/motion`, the folding of utilities and the transitions are removed;
   retired codes E0328, E0514, E0515, W0008. Sample bar (release, medians, before -> after): compile JIT 66.9 -> 46.2 ms, interpreter 22.9 -> 7.3 ms;
   reload JIT 28.5 -> 28 ms, interpreter 22.5 -> 7 ms; stripped binary 26.8 -> 26.5 MB.

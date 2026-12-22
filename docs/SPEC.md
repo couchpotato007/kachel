@@ -418,7 +418,8 @@ when layout or animation needs them.
 
 ### 10.4 Frame model
 Per frame, in order: source events and handlers → binding updates → layout → render. Layout and scene mutation during
-render are forbidden. Only surfaces with damage are rendered; an idle shell renders nothing.
+render are forbidden. Only surfaces with damage are rendered; an idle shell renders nothing. A hover, a press and a running
+motion are drawn from the render tree without the program (ADR 0078).
 
 ### 10.5 Rendering (M2)
 M2 renders on the CPU into `wl_shm` buffers, with the same rasterizer that `kachel render` uses headless, and with

@@ -61,7 +61,8 @@ missing). The frame's `t` is the frame time in ms, `wall_us` and `cpu_us` cover 
 the thread, apart from the wait on the compositor), and `present_us` is the part of `cpu_us` that the presents took (#128).
 `surfaces` lists the surfaces drawn in drawing order, each with its `layout` (`full` or `reused`, ADR 0064), whether it
 was `presented` (#128: a surface whose draw list did not change is not presented, and a frame that only skips is still logged)
-and its `nodes`: the number of nodes that the program changed, added or removed in the frame (0 for a frame that only moves):
+and its `nodes`: the number of nodes that the program changed, added or removed in the frame (0 for a frame that only moves).
+A surface that did not change and does not move is not drawn and not listed:
 
 ```
 {"t":1234,"wall_us":812.4,"cpu_us":640.1,"present_us":35.2,"surfaces":[{"name":"bar-DP-1","layout":"reused","presented":false,"nodes":0},{"name":"panel-1","layout":"full","presented":true,"nodes":3}]}

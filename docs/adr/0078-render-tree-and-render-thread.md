@@ -27,10 +27,33 @@ them and never waits for the program. The GPU only paints.
   identity, so that M7 can move the tree to a thread without changing its interface.
 - Incremental layout and damage rectangles stay deferred (ADR 0075), until a measurement on the render tree asks for them.
 - Headless runs stay deterministic: the render tree advances on the fake clock.
+- A surface is drawn for one of three reasons (#143):
+  1. **Program:** a binding of its tree changed. The program hands over the shape of the tree and the data of the changed nodes;
+     the render tree folds the styles, starts or keeps the runs, lays out and paints.
+  2. **Restyle:** the pointer, the press or the focus changed the look. The render tree does the same with the nodes it has; the
+     program is not asked. A hover without a handler never reaches the program.
+  3. **Motion:** only time has passed. The running values are moved in place: no fold, no copy, no program. The last layout is
+     reused when no layout value moved.
+- A surface that has none of the three is not drawn and has no entry in the frame log. A panel that slides in does not draw its
+  bar; the bar only follows the values its panel shows, because a panel that closes early leaves from them.
+- After an event handler has run, every surface gets a program frame: the handler may have written a state that no node shows, and
+  the inspector reads the states from the facts of that frame.
 
 ## Consequences
 - Folding (`style.rs`), motion state and the frame path of `kachel-ui` are rebuilt around the render tree.
 - Program and render tree hold the texts and props of the nodes twice; the memory budget covers this.
+
+## Measurement with the render tree, headless (M6-12, #143)
+`scripts/panel-motion.sh BIN headless 8` on the user's machine, release binaries, two runs each, 2026-12-22. 224 slide frames per
+run; the headless present costs nothing, so `cpu_us` is the work of the frame itself:
+
+| binary | cpu_us median | cpu_us p95 | cpu_us max |
+|--------|---------------|------------|------------|
+| before M6-11 (fb7137d) | 753 / 748 | 1061 / 998 | 1945 / 1922 |
+| after M6-12 (81c9738) | 24.4 / 24.4 | 303 / 300 | 1375 / 1374 |
+
+The slow frames that are left are program frames (opening and closing the panel). The bar is still drawn in every slide frame, as
+its date glides with the calendar until #144. The numbers on niri follow there.
 
 ## Measurement before the render tree (M6-00, #131)
 Three runs of `scripts/panel-motion.sh BIN wayland` (40 cycles each) on the user's niri (Intel Iris Xe), release binary at
