@@ -51,3 +51,5 @@ d9ef3f0 (contains #128), 2026-12-22. Medians of the three runs, slide frames (ab
 - Verdict (Claude): 5 % is reachable for a slide that moves one surface, once the render tree brings `build_us` near zero; it is
   not reachable while two surfaces present in every frame unless the presents get cheaper too. The budget goes back to the user
   (#131).
+- **Decided by the user (2026-12-22):** the budget stays 5 % CPU, for a slide that moves one surface. In the sample bar the date
+  therefore no longer glides with the calendar (M6-13, #144).
