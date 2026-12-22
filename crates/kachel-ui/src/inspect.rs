@@ -1410,6 +1410,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         self.reload.due.set(true);
         self.reload.run_due();
+        if self.reload.reloaded.is_some() {
+            // Measured when the new generation has started, after this answer: the values here are those of the reload before.
+            self.reload.ms = None;
+            self.reload.compiled = None;
+        }
         Ok(self.reload_status())
     }
 

@@ -48,7 +48,8 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   warnings, errors and panic reports on stderr). `--json` gives `seq`, `time` (the run's clock in ms), `stream`, `text`,
   and `next`: pass `next` as `since` next time to get only the new entries.
 - `reload`: checks the project now and installs the new generation when it has no errors, without waiting for the file
-  watcher's debounce. The answer is `reload.status` after the reload. With `--no-reload` the shell refuses it.
+  watcher's debounce. The answer is `reload.status` after the reload; its
+  `ms` and `compiled` are null, as they are measured when the new generation has started: ask `reload.status` for them. With `--no-reload` the shell refuses it.
   The socket stays open across a reload: a request sent meanwhile is answered by the new generation, and a parked `wait`
   goes on there.
 

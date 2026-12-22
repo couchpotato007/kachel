@@ -10,6 +10,7 @@
 
 use std::fs;
 use std::io::{self, BufRead, Write};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -246,7 +247,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "reload",
-        description: "Runs a hot reload now, even when no file changed. Answers the reload status after it; `ok` is false with the diagnostics when the project does not check.",
+        description: "Runs a hot reload now, even when no file changed. Answers the reload status, with the timing only in a later `reload_status`; `ok` is false with the diagnostics when the project does not check.",
         properties: no_props,
         required: &[],
     },
@@ -423,7 +424,8 @@ fn start_headless(options: &Headless) -> Result<HeadlessShell, ExitCode> {
     let mut shell = HeadlessShell { child, socket: socket.clone() };
     let deadline = Instant::now() + SHELL_START;
     loop {
-        if socket.exists() {
+        // The file is there a moment before the shell listens on it, so a connection is what counts.
+        if UnixStream::connect(&socket).is_ok() {
             return Ok(shell);
         }
         match shell.child.try_wait() {
