@@ -8,8 +8,9 @@ use std::rc::Rc;
 use kachel_ir::{text_of, to_json_value, Component, ElementKind, Owned, Panic, Program, Runtime, Ty};
 use kachel_render::{font_system, FontSystem, Measure, Painter};
 use serde_json::{json, Map, Value as Json};
-use style::Computed;
+use style::{Computed, Place};
 use taffy::prelude::*;
+use taffy::Position as TaffyPosition;
 
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use reload::{CarriedState, CarriedSurface, Carry, Check, QUIET_MS};
@@ -554,9 +555,50 @@ fn add(
         }
         Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } => {
             let style = container(&computed(node), FlexDirection::Column, root, surface);
-            add_children(node, style, tree, fs, measure, surface)
+            let children: Vec<NodeId> =
+                node.children.iter().map(|c| add(c, tree, fs, measure, surface, false)).collect();
+            // A placed child of a box is out of the flow (M6-02): taffy takes it out, and `place` sets its bounds.
+            if matches!(node.kind, Kind::Box) {
+                for (child, &id) in node.children.iter().zip(&children) {
+                    if placement(child).is_some() {
+                        let mut child_style = tree.style(id).expect("taffy style").clone();
+                        child_style.position = TaffyPosition::Absolute;
+                        tree.set_style(id, child_style).expect("taffy style");
+                    }
+                }
+            }
+            tree.new_with_children(style, &children).expect("taffy container")
         }
     }
+}
+
+/// The place and the offset of a child of a `Box`, when it is placed out of the flow (M6-02). A component is placed by its
+/// element.
+fn placement(node: &Node) -> Option<(Place, [f32; 2])> {
+    match node.kind {
+        Kind::Component { .. } => placement(&node.children[0]),
+        _ => {
+            let c = computed(node);
+            c.place.map(|place| (place, c.offset))
+        }
+    }
+}
+
+/// The absolute origin of a child of size `size` placed at `place` in the content box `content`, moved by `offset` (M6-02):
+/// the place is a corner, an edge's middle or the centre; `offset` moves it right and down.
+fn placed_origin(place: Place, content: Bounds, size: (f32, f32), offset: [f32; 2]) -> (f32, f32) {
+    let (w, h) = size;
+    let x = match place {
+        Place::TopLeft | Place::MiddleLeft | Place::BottomLeft => content.x,
+        Place::TopCenter | Place::Middle | Place::BottomCenter => content.x + (content.w - w) / 2.0,
+        Place::TopRight | Place::MiddleRight | Place::BottomRight => content.x + content.w - w,
+    };
+    let y = match place {
+        Place::TopLeft | Place::TopCenter | Place::TopRight => content.y,
+        Place::MiddleLeft | Place::Middle | Place::MiddleRight => content.y + (content.h - h) / 2.0,
+        Place::BottomLeft | Place::BottomCenter | Place::BottomRight => content.y + content.h - h,
+    };
+    (x + offset[0], y + offset[1])
 }
 
 /// Whether a popup or a panel has the size it had when `old` was laid out (#126): the same layout values and content, and the
@@ -666,9 +708,27 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32), 
         Kind::Popup { .. } | Kind::Panel { .. } if !top => node.bounds = Bounds::default(),
         _ => {
             node.bounds = Bounds { x, y, w: layout.size.width, h: layout.size.height };
+            let c = computed(node);
+            // The content box of a box: inside its border and padding. A placed child is put in it (M6-02).
+            let content = Bounds {
+                x: x + c.border[3] + c.padding[3],
+                y: y + c.border[0] + c.padding[0],
+                w: layout.size.width - c.border[1] - c.border[3] - c.padding[1] - c.padding[3],
+                h: layout.size.height - c.border[0] - c.border[2] - c.padding[0] - c.padding[2],
+            };
+            let is_box = matches!(node.kind, Kind::Box);
             let child_ids = tree.children(id).expect("taffy children");
             for (child, child_id) in node.children.iter_mut().zip(child_ids) {
-                place(child, tree, child_id, (x, y), false);
+                match placement(child) {
+                    Some((place_at, offset)) if is_box => {
+                        let size = tree.layout(child_id).expect("taffy layout").size;
+                        let loc = tree.layout(child_id).expect("taffy layout").location;
+                        let (ox, oy) = placed_origin(place_at, content, (size.width, size.height), offset);
+                        // `place` adds taffy's location to the origin it is given, so the origin is passed less it.
+                        place(child, tree, child_id, (ox - loc.x, oy - loc.y), false);
+                    }
+                    _ => place(child, tree, child_id, (x, y), false),
+                }
             }
         }
     }
@@ -973,6 +1033,21 @@ fn entry_json(entry: &style::Entry) -> Json {
     }
 }
 
+/// The name of a place as the scene shows it, in snake case.
+fn place_name(place: Place) -> &'static str {
+    match place {
+        Place::TopLeft => "top_left",
+        Place::TopCenter => "top_center",
+        Place::TopRight => "top_right",
+        Place::MiddleLeft => "middle_left",
+        Place::Middle => "middle",
+        Place::MiddleRight => "middle_right",
+        Place::BottomLeft => "bottom_left",
+        Place::BottomCenter => "bottom_center",
+        Place::BottomRight => "bottom_right",
+    }
+}
+
 /// The computed values as the scene shows them (ADR 0033): padding and margin as `[top, right, bottom, left]`, the
 /// background always, the flex factors, the sizes that are set, the `direction`, `gap`, `justify` and `items` of a flex
 /// container (`Row`, `Column`, `Box`) and the `color` of a text or a button.
@@ -980,6 +1055,10 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     let mut out = Map::new();
     out.insert("padding".into(), json!(c.padding));
     out.insert("margin".into(), json!(c.margin));
+    if let Some(place) = c.place {
+        out.insert("place".into(), json!(place_name(place)));
+        out.insert("offset".into(), json!(c.offset));
+    }
     let direction = match kind {
         Kind::Row => Some("row"),
         Kind::Column | Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } => Some("column"),
@@ -1339,5 +1418,28 @@ mod tests {
                 assert!(names.contains(label), "{element:?} reads `{label}`, which its props table lacks");
             }
         }
+    }
+
+    #[test]
+    fn a_placed_child_sits_at_each_of_the_nine_places_of_the_content_box() {
+        // A 10x10 child in a 100x50 content box at (10, 10): the x of a column, the y of a row.
+        let content = Bounds { x: 10.0, y: 10.0, w: 100.0, h: 50.0 };
+        let at = |place: Place| placed_origin(place, content, (10.0, 10.0), [0.0; 2]);
+        assert_eq!(at(Place::TopLeft), (10.0, 10.0));
+        assert_eq!(at(Place::TopCenter), (55.0, 10.0));
+        assert_eq!(at(Place::TopRight), (100.0, 10.0));
+        assert_eq!(at(Place::MiddleLeft), (10.0, 30.0));
+        assert_eq!(at(Place::Middle), (55.0, 30.0));
+        assert_eq!(at(Place::MiddleRight), (100.0, 30.0));
+        assert_eq!(at(Place::BottomLeft), (10.0, 50.0));
+        assert_eq!(at(Place::BottomCenter), (55.0, 50.0));
+        assert_eq!(at(Place::BottomRight), (100.0, 50.0));
+    }
+
+    #[test]
+    fn the_offset_moves_a_placed_child_right_and_down() {
+        let content = Bounds { x: 10.0, y: 10.0, w: 100.0, h: 50.0 };
+        assert_eq!(placed_origin(Place::BottomRight, content, (10.0, 10.0), [-2.0, 2.0]), (98.0, 52.0));
+        assert_eq!(placed_origin(Place::TopLeft, content, (10.0, 10.0), [40.0, 30.0]), (50.0, 40.0));
     }
 }

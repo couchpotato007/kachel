@@ -1,0 +1,6 @@
+main.kl:3:11: error[E0330]: `place` only works on a child of a `Box`
+  label at 3:11: the parent is a `Row`
+  note: a `Row` or `Column` lays its children out in a line; put the child in a `Box` to place it
+main.kl:5:26: error[E0330]: `x` only works on a child of a `Box`
+  label at 5:26: the parent is a `Row`
+  note: a `Row` or `Column` lays its children out in a line; put the child in a `Box` to place it

@@ -1185,6 +1185,29 @@ Corrected: a padding of 0px or more.
 ",
     },
     CodeInfo {
+        code: "E0330",
+        title: "`place`, `x` or `y` outside a `Box`",
+        explain: "\
+E0330: `place` only works on a child of a `Box`
+
+The props `place`, `x` and `y` place a child of a `Box` out of the flow. A `Row` or `Column` lays its children out in a
+line, so a child of one of them has no place to go: the checker refuses these props on a built-in child written directly
+in a `Row` or `Column`. The label names the parent. To place an element, put it in a `Box`.
+
+Wrong: `place` on a child of a `Row`.
+
+    component Chip()
+      Row { Box { place = TopRight, Text { text = \"x\" } } }
+    end
+
+Corrected: the placed child is in a `Box`.
+
+    component Chip()
+      Box { Box { place = TopRight, Text { text = \"x\" } } }
+    end
+",
+    },
+    CodeInfo {
         code: "E0310",
         title: "type does not support operator",
         explain: "\

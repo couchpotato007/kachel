@@ -2647,12 +2647,46 @@ impl<'a> Checker<'a> {
         Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
     }
 
+    /// E0330 (M6-02, ADR 0076): `place`, `x` and `y` work on a child of a `Box` only. A built-in element written as a child of
+    /// a `Row` or `Column` that sets one of them is an error on the prop.
+    fn placed_in_line(&mut self, child: &Expr, parent: &str) {
+        if !matches!(parent, "Row" | "Column") {
+            return;
+        }
+        let ExprKind::Element { qual: None, name, entries } = &child.kind else {
+            return;
+        };
+        let builtin = matches!(name.name.as_str(), "Text" | "Row" | "Column" | "Box" | "Button" | "Popup" | "Panel");
+        if !builtin || self.top_in(self.cur_file, &name.name).is_some() {
+            return;
+        }
+        for entry in entries {
+            let ElementEntry::Prop(field) = entry else {
+                continue;
+            };
+            let label = field.name.name.as_str();
+            if !matches!(label, "place" | "x" | "y") {
+                continue;
+            }
+            let span = field.name.span.clone();
+            self.push(
+                "E0330",
+                format!("`{label}` only works on a child of a `Box`"),
+                span.clone(),
+                vec![(span, format!("the parent is a `{parent}`"))],
+                vec!["a `Row` or `Column` lays its children out in a line; put the child in a `Box` to place it".into()],
+                vec![],
+            );
+        }
+    }
+
     /// An entry that is a child, or control flow that yields children (SPEC 10.1). `rule` says what the element allows;
     /// the expressions are checked in every case.
     fn child_entry(&mut self, entry: &ElementEntry, rule: ChildRule, elem: &str) {
         match entry {
             ElementEntry::Prop(_) => unreachable!("an element's own properties are handled by the element"),
             ElementEntry::Bare(child) | ElementEntry::Child(child) => {
+                self.placed_in_line(child, elem);
                 let t = self.expr(child);
                 match rule {
                     ChildRule::Unknown => {}

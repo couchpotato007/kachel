@@ -333,6 +333,21 @@ pub struct State {
     pub exiting: bool,
 }
 
+/// Where a child of a `Box` is placed out of the flow (M6-02, `place`): one of nine places of the Box's content box, in the
+/// order of the prelude's `Position`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    MiddleLeft,
+    Middle,
+    MiddleRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
 /// The main-axis alignment of a flex container (`s.justify_*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Justify {
@@ -498,6 +513,8 @@ pub const NONE: Computed = Computed {
     transition: NO_TRANSITION,
     shadow: None,
     gradient: None,
+    place: None,
+    offset: [0.0; 2],
 };
 
 /// The values an element has when neither it nor an ancestor sets them (the root defaults of the inherited fields): white
@@ -553,6 +570,10 @@ pub struct Computed {
     pub shadow: Option<ShadowSpec>,
     /// The linear gradient that replaces the background (ADR 0070). `None` when no `bg_linear_*` is written. Paint only.
     pub gradient: Option<Gradient>,
+    /// Where a child of a `Box` is placed out of the flow (M6-02, `place`, `x`, `y`); `None` when it is in the flow.
+    pub place: Option<Place>,
+    /// The `x` and `y` of a placed child, in logical pixels.
+    pub offset: [f32; 2],
 }
 
 impl Computed {
@@ -579,6 +600,8 @@ impl Computed {
             border,
             text_size,
             font_weight,
+            place,
+            offset,
             background: _,
             color: _,
             border_color: _,
@@ -608,6 +631,8 @@ impl Computed {
             && *border == other.border
             && *text_size == other.text_size
             && *font_weight == other.font_weight
+            && *place == other.place
+            && *offset == other.offset
     }
 }
 
@@ -1197,6 +1222,21 @@ fn cross_align(tag: u64) -> Align {
     }
 }
 
+/// The place of a `place` tag of the prelude's `Position`, in its order (`TopLeft` is 0, `BottomRight` is 8).
+fn place_of(tag: u64) -> Place {
+    match tag {
+        1 => Place::TopCenter,
+        2 => Place::TopRight,
+        3 => Place::MiddleLeft,
+        4 => Place::Middle,
+        5 => Place::MiddleRight,
+        6 => Place::BottomLeft,
+        7 => Place::BottomCenter,
+        8 => Place::BottomRight,
+        _ => Place::TopLeft,
+    }
+}
+
 /// The main axis of a `justify` tag of the prelude's `Align`: `Between` spreads the items, and `Stretch` acts as `Start`,
 /// as in CSS (`justify-content: stretch` packs the items at the start).
 fn justify_of(tag: u64) -> Justify {
@@ -1254,6 +1294,15 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         transition: NO_TRANSITION,
         shadow: None,
         gradient: None,
+        place: match enum_tag(props, "place") {
+            Some(tag) => Some(place_of(tag)),
+            // `x` or `y` alone place the child at the top left (M6-02).
+            None if crate::opt_length(props, "x").is_some() || crate::opt_length(props, "y").is_some() => {
+                Some(Place::TopLeft)
+            }
+            None => None,
+        },
+        offset: [crate::opt_length(props, "x").unwrap_or(0.0), crate::opt_length(props, "y").unwrap_or(0.0)],
     })
 }
 
@@ -1745,7 +1794,7 @@ mod tests {
     #[test]
     fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
         type Change = fn(&mut Computed);
-        let table: [(&str, Change, bool); 27] = [
+        let table: [(&str, Change, bool); 29] = [
             ("padding", |c| c.padding[2] = 3.0, true),
             ("margin", |c| c.margin[1] = 3.0, true),
             ("gap", |c| c.gap = 3.0, true),
@@ -1773,6 +1822,8 @@ mod tests {
             ("opacity", |c| c.opacity = 0.5, false),
             ("translate", |c| c.translate = [3.0, 0.0], false),
             ("scale", |c| c.scale = 0.5, false),
+            ("place", |c| c.place = Some(Place::Middle), true),
+            ("offset", |c| c.offset = [3.0, 0.0], true),
         ];
         for (name, change, is_layout) in table {
             let mut changed = NONE;

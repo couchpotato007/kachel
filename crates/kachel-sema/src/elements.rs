@@ -51,13 +51,16 @@ pub struct PropSpec {
 
 /// The props of `Text`, in declaration order. Every built-in element takes `id` last: an optional string that names the node for
 /// the inspector (#121); it changes neither layout nor paint.
-static TEXT_PROPS: [PropSpec; 7] = [
+static TEXT_PROPS: [PropSpec; 10] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "place", ty: PropTy::Enum("Position"), fill: PropFill::Optional },
+    PropSpec { name: "x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "y", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
@@ -103,12 +106,15 @@ pub const NAMED_LOOK_PROPS: &[&str] = &[
     "wrap",
     "radius",
     "paint",
+    "place",
+    "x",
+    "y",
 ];
 
 /// The props of `Row`, `Column` and `Box`, in declaration order. `on_click`, `padding`, `radius` and `paint` are the named
 /// properties of M6 (ADR 0076); they stand beside `style` only where `style` is not written (E0328). The spacing props
 /// (`padding_x` and the sides, `margin` and its family, `gap`) are named properties too.
-static CONTAINER_PROPS: [PropSpec; 34] = [
+static CONTAINER_PROPS: [PropSpec; 37] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
@@ -142,6 +148,9 @@ static CONTAINER_PROPS: [PropSpec; 34] = [
     PropSpec { name: "wrap", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
+    PropSpec { name: "place", ty: PropTy::Enum("Position"), fill: PropFill::Optional },
+    PropSpec { name: "x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "y", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
