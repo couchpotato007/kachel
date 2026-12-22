@@ -47,4 +47,9 @@ Calendar slide, N100, release, headless (presents cost nothing there), range of 
 
 In the sample bar no present is saved: the date in the bar glides for the same 200 ms as the calendar, so the bar does
 change in each of these frames. A bar that stands still beside an opening panel is not presented at all. On headless sway (lavapipe, one run)
-the presents are 1.39 ms of 3.16 ms per frame. The user's niri numbers are open.
+the presents are 1.39 ms of 3.16 ms per frame.
+
+On the user's niri (2026-12-22, three runs): median 1.98-2.27 ms per slide frame, p95 4.9-5.0 ms, 11.1-11.8 % CPU. These runs
+logged no `present_us` and no `presented`, so the binary was one from before #128: they repeat the numbers above and say nothing
+about this change. The user left it at that and leaves the topic for later; both thresholds stay exceeded on niri, and what
+the presents cost there is not known.

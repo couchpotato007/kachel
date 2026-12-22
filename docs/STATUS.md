@@ -205,7 +205,10 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   1.29 ms CPU a frame (1.61 ms before the reuse), p95 1.7 ms. The panel's own layout is about 0.02 ms of it; the
   passes that fold the styles and step the motion of both trees about 0.65 ms; the panel's content is folded in both.
   On niri (user): 2.2 ms a frame, 11.6 % CPU, over both thresholds, but not because of the layout: incremental taffy and
-  damage rectangles are deferred, and #128 (M5-19b) makes the frames of popups and panels cheaper. Next: #128, #127.
+  damage rectangles are deferred, and #128 (M5-19b) makes the frames of popups and panels cheaper.
+- #128 (M5-19b) done (ADR 0075 amendment): a surface whose draw list did not change is not presented; `present_us` and `presented`
+  in the frame log. Headless 1.29 -> 1.25 ms a frame; in the sample bar no present is saved, as its date glides with the
+  calendar. Not measured on niri (the user's runs used an older binary); the user leaves the topic for later. Next: #127.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top
