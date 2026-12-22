@@ -1,3 +1,0 @@
-component Bar()
-  Box { width = 10px ~ 3 }
-end

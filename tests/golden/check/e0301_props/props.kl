@@ -1,0 +1,58 @@
+-- E0301, hover: a `hover` block's padding takes a length, and a color is given.
+component C()
+  -- E0301: `padding` expects a Length, and `#ffffffff` is a Color
+  Box { hover = { padding = #ffffffff } }
+end
+
+-- E0301, on_hover: the handler gets a bool, and this one takes an int.
+component HoverHandler()
+  Column {
+    -- E0301: `on_hover` must be fn(bool), and this function is fn(int) -> int
+    on_hover = fn(n) n + 1 end,
+    Text { text = "bar" },
+  }
+end
+
+-- E0301, on_key: the handler returns a bool, and this one returns nothing.
+component KeyHandler()
+  Column {
+    -- E0301: `on_key` must return a bool, and this function returns ()
+    on_key = fn(k) print(k.name) end,
+    Text { text = "bar" },
+  }
+end
+
+-- E0301, panel: the keyboard prop takes a Keyboard value, not a string.
+component PanelKeyboard()
+  Box {
+    Panel {
+      -- E0301: `keyboard` expects a Keyboard, and `"on_demand"` is a string
+      keyboard = "on_demand",
+      Text { text = "panel" },
+    },
+  }
+end
+
+-- E0301, popup: the placement prop takes a Placement, not a string.
+component PopupPlacement()
+  Box {
+    Popup {
+      -- E0301: `placement` expects a Placement, and `"below"` is a string
+      placement = "below",
+      Text { text = "menu" },
+    },
+  }
+end
+
+-- E0301, shadow: the options of a Shadow are a record of lengths and a color, and this one is not complete.
+component ShadowOptions()
+  let o = {y = 4px}
+  -- E0301: `Shadow` takes all five fields, and `o` has only `y`
+  Box { paint = [Shadow(o)] }
+end
+
+-- E0301, tilde: a `~` takes a Motion, and a plain int is given.
+component TildeMotion()
+  -- E0301: the `~` after `10px` expects a Motion, and `3` is an int
+  Box { width = 10px ~ 3 }
+end
