@@ -2366,6 +2366,56 @@ end
         });
     }
 
+    /// A bar whose button removes a panel that has an `exiting` modifier, with a popup inside the panel. The panel leaves with
+    /// its content and its popup (#128).
+    const LEAVING_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  state open = true
+  Row {
+    Button { id = "toggle", text = "toggle", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, style = [s.w_px(80px), s.h_px(40px), s.transition_all, s.duration_200, s.exiting([s.opacity(0)])],
+        Text { text = "content" },
+        Popup { placement = Below, Text { text = "inner" } },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// A panel that leaves still shows its content and its popup while it leaves (#128): its surface keeps the content it
+    /// showed last, and the popup stays with it until the leaving has finished.
+    #[test]
+    fn a_leaving_panel_shows_its_content_and_its_popup_until_it_has_left() {
+        with_movable("leaving-panel", LEAVING_PROGRAM, |shell, queued| {
+            let bar = shell.open[0].id;
+            assert_eq!(shell.open.len(), 3, "the bar, the panel and its popup are open");
+            let at = buttons(&shell.open[0].last.as_ref().expect("a frame").0)[0];
+            click_centre(shell, queued, bar, at);
+            assert!(shell.open.len() >= 2, "the panel is still open while it leaves");
+            let panel =
+                shell.open.iter().find(|open| matches!(open.kind, SurfaceKind::Panel { .. })).expect("the panel");
+            assert!(
+                texts(&panel.last.as_ref().expect("a frame").0).contains(&"content".to_string()),
+                "the panel shows its content"
+            );
+            let mut steps = 0;
+            while shell.open.len() > 1 {
+                assert!(steps < 200, "the leaving panel closes");
+                shell.tree.runtime().advance(16).expect("a fake clock");
+                shell.frame();
+                steps += 1;
+            }
+            assert!(steps >= 5, "the panel leaves over several frames: {steps}");
+        });
+    }
+
     fn texts(node: &Node) -> Vec<String> {
         let mut out = Vec::new();
         if let Kind::Text { text } = &node.kind {

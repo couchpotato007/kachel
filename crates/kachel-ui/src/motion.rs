@@ -1080,8 +1080,10 @@ fn visit(
         visit(pass, child, child_color, child_inherit, false);
         let child = &node.children[at];
         if node_has_modifier(element_root(child), Some(ModifierKind::Exiting)) {
+            let mut leaving = child.clone();
+            clear_surface_content(&mut leaving);
             let last = LastNode {
-                node: child.clone(),
+                node: leaving,
                 parent: Rc::clone(&ident),
                 previous: node.children[..at].iter().rev().map(|before| Rc::clone(&before.ident)).collect(),
                 inherit: child_inherit,
@@ -1090,6 +1092,18 @@ fn visit(
         }
     }
     pass.next.insert(ident.to_string(), props);
+}
+
+/// Clears the children of the popups and panels in `node`, `node` itself included (#128). Their content is the last frame of
+/// their own surface, which a leaving one shows (`animate_child`): the copy of a leaving node does not need it.
+fn clear_surface_content(node: &mut Node) {
+    if node.kind.is_own_surface() {
+        node.children.clear();
+        return;
+    }
+    for child in &mut node.children {
+        clear_surface_content(child);
+    }
 }
 
 /// The run that a node glides in with (#112): the field goes from `from` (its `starting` value, held through the delay) to
