@@ -996,12 +996,12 @@ fn node_json(node: &Node) -> Json {
             // binding of the site (`$spring:`, `$tween:`, ADR 0068), read by the UI, not a prop of the element.
             // `id` (#121) is shown as the node's own `id`, not as a prop. An empty `paint` (M6, ADR 0076) is the default, which
             // is left out as the default `style` is, so the scenes of the programs that do not paint stay the same. The
-            // `hover` and `pressed` blocks (M6, ADR 0076) are shown under `modifiers`.
+            // `hover`, `pressed`, `starting` and `exiting` blocks (M6, ADR 0076; #139) are shown under `modifiers`.
             let has_id = node_id(node).is_some();
             for (label, value) in node.props.iter().filter(|(label, value)| {
                 let default_paint =
                     &**label == "paint" && matches!(value.info().ty(), Ty::Array(_)) && value.array_len() == 0;
-                let block = matches!(&**label, "hover" | "pressed");
+                let block = matches!(&**label, "hover" | "pressed" | "starting" | "exiting");
                 &**label != "style"
                     && !label.starts_with('$')
                     && !(has_id && &**label == "id")
@@ -1026,13 +1026,16 @@ fn node_json(node: &Node) -> Json {
         "hovered": node.hovered,
         "pressed": node.pressed,
     });
-    let modifiers: Vec<Json> = [("hover", node.hovered), ("pressed", node.pressed)]
-        .into_iter()
-        .filter_map(|(kind, active)| {
-            let (_, block) = node.props.iter().find(|(label, _)| &**label == kind)?;
-            Some(json!({"kind": kind, "active": active, "props": scene_value(block)}))
-        })
-        .collect();
+    // A `starting` block is active while a run of kind `starting` runs on the node, an `exiting` block on a ghost (#139).
+    let starting = node.animations.iter().any(|a| a.kind == "starting");
+    let modifiers: Vec<Json> =
+        [("hover", node.hovered), ("pressed", node.pressed), ("starting", starting), ("exiting", node.exiting)]
+            .into_iter()
+            .filter_map(|(kind, active)| {
+                let (_, block) = node.props.iter().find(|(label, _)| &**label == kind)?;
+                Some(json!({"kind": kind, "active": active, "props": scene_value(block)}))
+            })
+            .collect();
     if !modifiers.is_empty() {
         out["modifiers"] = Json::Array(modifiers);
     }

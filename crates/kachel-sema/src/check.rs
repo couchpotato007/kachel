@@ -2471,7 +2471,7 @@ impl<'a> Checker<'a> {
                 match found {
                     Some(k) if !set[k] && target.is_some() => {
                         set[k] = true;
-                        if matches!(prop_name.as_str(), "hover" | "pressed")
+                        if matches!(prop_name.as_str(), "hover" | "pressed" | "starting" | "exiting")
                             && !matches!(target, Some(ElementRef::Component(_)))
                         {
                             // A modifier block is checked entry by entry, not as one value of the prop's type (ADR 0076).
@@ -2607,7 +2607,8 @@ impl<'a> Checker<'a> {
 
     /// The props of a built-in element, in declaration order (SPEC 10.1), each with its type and how it is filled in
     /// when it is left out. Every element also takes `width` and `height`, which are optional.
-    /// A modifier block, `hover = {...}` or `pressed = {...}` (M6, ADR 0076): a record literal of the element's own properties.
+    /// A modifier block, `hover = {...}`, `pressed = {...}`, `starting = {...}` or `exiting = {...}` (M6, ADR 0076; #139): a
+    /// record literal of the element's own properties.
     /// Each entry is checked like the element's own property of that name: E0334 if the block may not hold it, E0306 if the
     /// element has no such prop, and E0333 if the value is not a literal block at all.
     fn modifier_block(

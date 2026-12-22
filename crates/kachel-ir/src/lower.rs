@@ -1202,9 +1202,9 @@ impl<'a> Lowerer<'a> {
         if let AKind::Motion { motion, .. } = &e.kind {
             return vec![(label(&format!("$motion:{name}")), &**motion)];
         }
-        // A `~` inside a modifier block (M6-07, ADR 0077): `$motion:hover:NAME` or `$motion:pressed:NAME` for its field,
-        // and the `~` arguments of its `paint` field (M6-07c).
-        if let (true, AKind::Record(fields)) = (matches!(name, "hover" | "pressed"), &e.kind) {
+        // A `~` inside a modifier block (M6-07, ADR 0077; #139): `$motion:hover:NAME`, `$motion:pressed:NAME`,
+        // `$motion:starting:NAME` or `$motion:exiting:NAME` for its field, and the `~` arguments of its `paint` field (M6-07c).
+        if let (true, AKind::Record(fields)) = (matches!(name, "hover" | "pressed" | "starting" | "exiting"), &e.kind) {
             return fields
                 .iter()
                 .flat_map(|f| {

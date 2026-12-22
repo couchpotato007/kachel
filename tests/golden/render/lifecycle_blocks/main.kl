@@ -1,0 +1,13 @@
+-- The lifecycle blocks are shown under `modifiers`, after `hover`; they do not change the frame they are not active in
+-- (M6, ADR 0076).
+component Blocks()
+  Row {
+    padding = 10px,
+    Box {
+      id = "b", width = 40px, height = 40px, opacity = 1.0, paint = [Fill(#3b82f6ff)],
+      hover = { opacity = 0.8 },
+      starting = { opacity = 0.0 },
+      exiting = { opacity = 0.0, translate_y = -8px },
+    },
+  }
+end

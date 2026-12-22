@@ -998,14 +998,18 @@ pub fn node_has_modifier(node: &Node, kind: Option<ModifierKind>) -> bool {
     has_modifier(&node_items(node), kind)
         || block("hover", ModifierKind::Hover)
         || block("pressed", ModifierKind::Pressed)
+        || block("starting", ModifierKind::Starting)
+        || block("exiting", ModifierKind::Exiting)
 }
 
 /// The props of a node in `state` (M6, ADR 0076): its own props with the fields of its `hover` block laid over them while
-/// it is hovered, then those of its `pressed` block while it is pressed, so `pressed` wins. A node without an active block
-/// borrows its props.
+/// it is hovered, then those of its `pressed` block while it is pressed, then those of its `starting` block while it is
+/// starting, then those of its `exiting` block while it exits; later wins. A node without an active block borrows its props.
 pub fn effective_props(props: &[(Rc<str>, Owned)], state: State) -> Cow<'_, [(Rc<str>, Owned)]> {
     let mut laid: Option<Vec<(Rc<str>, Owned)>> = None;
-    for (label, active) in [("hover", state.hovered), ("pressed", state.pressed)] {
+    for (label, active) in
+        [("hover", state.hovered), ("pressed", state.pressed), ("starting", state.starting), ("exiting", state.exiting)]
+    {
         if !active {
             continue;
         }
@@ -2049,5 +2053,44 @@ mod effective_tests {
         let laid = effective_props(&props, state(true, false));
         assert_eq!(crate::opt_length(&laid, "gap"), Some(3.0));
         assert!(matches!(effective_props(&props, state(false, false)), Cow::Borrowed(_)));
+    }
+
+    /// A `Float` value.
+    fn float(value: f64) -> Owned {
+        Owned::new(vec![value.to_bits()], type_info(&Ty::Float))
+    }
+
+    /// A block record whose fields are floats (`opacity`).
+    fn float_block(fields: &[(&str, f64)]) -> Owned {
+        let ty = Ty::Record(fields.iter().map(|(label, _)| (label.to_string(), Ty::Float)).collect(), None);
+        Owned::new(fields.iter().map(|(_, value)| value.to_bits()).collect(), type_info(&ty))
+    }
+
+    fn opacity_of(props: &[(Rc<str>, Owned)]) -> Option<f64> {
+        let (_, value) = props.iter().find(|(l, _)| &**l == "opacity")?;
+        match value.info().ty() {
+            Ty::Float => Some(f64::from_bits(value.words()[0])),
+            _ => None,
+        }
+    }
+
+    /// `starting` lays its values over the props while the node is starting, `exiting` while it exits; hover loses to
+    /// `starting` (order: hover, pressed, starting, exiting).
+    #[test]
+    fn lifecycle_blocks_apply_in_their_states() {
+        let props: Vec<(Rc<str>, Owned)> = vec![
+            ("opacity".into(), float(1.0)),
+            ("hover".into(), float_block(&[("opacity", 0.8)])),
+            ("starting".into(), float_block(&[("opacity", 0.0)])),
+            ("exiting".into(), float_block(&[("opacity", 0.5)])),
+        ];
+        let idle = State::default();
+        assert_eq!(opacity_of(&effective_props(&props, idle)), Some(1.0));
+        let starting = State { starting: true, ..State::default() };
+        assert_eq!(opacity_of(&effective_props(&props, starting)), Some(0.0));
+        let exiting = State { exiting: true, ..State::default() };
+        assert_eq!(opacity_of(&effective_props(&props, exiting)), Some(0.5));
+        let hovered_starting = State { hovered: true, starting: true, ..State::default() };
+        assert_eq!(opacity_of(&effective_props(&props, hovered_starting)), Some(0.0), "starting wins over hover");
     }
 }

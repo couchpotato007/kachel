@@ -1,0 +1,1 @@
+render main.kl --component Blocks --size 120x60 --out out.png

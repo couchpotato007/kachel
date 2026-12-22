@@ -1633,8 +1633,8 @@ pub enum Site {
     Prop(Rc<str>),
     /// A property named by a `$motion:` prop (M6): its name may stand for several fields (`prop_fields`).
     Named(Rc<str>),
-    /// The property of a modifier block (M6-07): `$motion:hover:NAME` or `$motion:pressed:NAME`. It drives its fields while
-    /// the block holds (`field_drivers`).
+    /// The property of a modifier block (M6-07, #139): `$motion:hover:NAME`, `$motion:pressed:NAME`, `$motion:starting:NAME` or
+    /// `$motion:exiting:NAME`. It drives its fields while the block holds (`field_drivers`).
     Modifier(ModifierKind, Rc<str>),
     /// An argument of a paint layer (M6-07c, ADR 0077): `$motion:paint[K].ARG`, or with `hover:` or `pressed:` before it.
     /// It drives the argument of layer `layer` while the stack runs (`paint_arg_drivers`).
@@ -1681,13 +1681,17 @@ pub fn drivers(props: &[(Rc<str>, Owned)]) -> Vec<(Site, Driver)> {
         .collect()
 }
 
-/// The site of a `$motion:` prop, without its prefix: `hover:` or `pressed:` for a modifier block, then a paint argument
+/// The site of a `$motion:` prop, without its prefix: `hover:`, `pressed:`, `starting:` or `exiting:` for a modifier block, then a paint argument
 /// (`paint[K].ARG`, M6-07c) or the name of a prop.
 fn motion_site(rest: &str) -> Site {
     let (modifier, name) = if let Some(name) = rest.strip_prefix("hover:") {
         (Some(ModifierKind::Hover), name)
     } else if let Some(name) = rest.strip_prefix("pressed:") {
         (Some(ModifierKind::Pressed), name)
+    } else if let Some(name) = rest.strip_prefix("starting:") {
+        (Some(ModifierKind::Starting), name)
+    } else if let Some(name) = rest.strip_prefix("exiting:") {
+        (Some(ModifierKind::Exiting), name)
     } else {
         (None, rest)
     };
