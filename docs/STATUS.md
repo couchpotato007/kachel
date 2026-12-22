@@ -194,7 +194,10 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   + 1; a reload to a program without a surface therefore keeps the run alive.
 - #124 (M5-17) done (ADR 0068 amendment): `KACHEL_REDUCED_MOTION=1`, read once at the start: colours and opacity run, every
   other field jumps, elements with a moving `starting`/`exiting` fade in place in 150 ms; scene key `reduced_motion`.
-  Next: #123 (work order written), then #125-#127.
+- #123 (M5-16) done, ADR 0074 (proposed): `kachel mcp`, an MCP server over stdio with one tool per inspector method; attached
+  to a running shell (looked up at every call) or `--headless PATH` (a child process that ends with the server). Written by
+  hand, both protocol eras. `reload` answers `ms` and `compiled` as null; `reload.status` has them.
+  Next: #125 (sample bar demo), then #126, #127.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   Escape closes the date panel; hovering the clock shows the seconds
