@@ -322,6 +322,24 @@ fn note_duplicate_ids(warned: &mut Vec<(String, String)>, surface: &str, root: &
     }
 }
 
+/// Presents `list` on `backend` (#128). With a frame log (#126) the CPU time of the calling thread in the present is added to the
+/// frame's line; without a log nothing is timed.
+fn present_timed<B: SurfaceBackend>(
+    backend: &mut B,
+    log: &mut Option<FrameLog>,
+    id: SurfaceId,
+    list: &DrawList,
+    fonts: &mut FontSystem,
+) -> Result<bool, RenderError> {
+    let Some(log) = log.as_mut() else {
+        return backend.present(id, list, fonts);
+    };
+    let cpu = thread_cpu_us();
+    let presented = backend.present(id, list, fonts);
+    log.add_present(thread_cpu_us() - cpu);
+    presented
+}
+
 /// An open surface of the shell: its id in the runtime and in the backend, its scope in the tree, what it was opened with,
 /// its frames so far, and its last frame.
 pub(crate) struct Open {
@@ -1186,7 +1204,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         paint(&node, &mut painter);
         let list = painter.finish();
         let id = self.open[index].id;
-        match self.backend.present(id, &list, &mut self.fonts) {
+        match present_timed(&mut self.backend, &mut self.frame_log, id, &list, &mut self.fonts) {
             Ok(true) => self.frame_presented = true,
             Ok(false) => {
                 let scope = self.open[index].scope;
@@ -1200,7 +1218,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         note_duplicate_ids(&mut self.warned_ids, &self.open[index].name, &node);
         if let Some(log) = self.frame_log.as_mut() {
-            log.presented(&self.open[index].name, pass);
+            log.drawn(&self.open[index].name, pass, true);
         }
         let open = &mut self.open[index];
         open.frames += 1;
@@ -1285,7 +1303,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             };
             paint(&node, &mut painter);
             let list = painter.finish();
-            match self.backend.present(open.id, &list, &mut self.fonts) {
+            match present_timed(&mut self.backend, &mut self.frame_log, open.id, &list, &mut self.fonts) {
                 Ok(true) => self.frame_presented = true,
                 Ok(false) => {
                     self.tree.damage(scope);
@@ -1298,7 +1316,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             note_duplicate_ids(&mut self.warned_ids, &open.name, &node);
             if let Some(log) = self.frame_log.as_mut() {
-                log.presented(&open.name, pass);
+                log.drawn(&open.name, pass, true);
             }
             open.frames += 1;
             let requests = popups_of(&node, width, height);

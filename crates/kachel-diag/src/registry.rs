@@ -2830,8 +2830,9 @@ Corrected: make the directory writable, or run without `KACHEL_PERF_MAP`.
         explain: "\
 W0016: cannot write the frame log
 
-With `KACHEL_FRAME_LOG=FILE`, `kachel run` appends one JSON line per frame that presents a surface: the time of the frame, its
-wall and CPU time in microseconds, and the surfaces it presented with their layout (#126). When the file cannot be opened or
+With `KACHEL_FRAME_LOG=FILE`, `kachel run` appends one JSON line per frame that draws a surface: the time of the frame, its
+wall and CPU time in microseconds, the CPU time of its presents (#128), and the surfaces it drew with their layout and whether
+they were presented (#126). When the file cannot be opened or
 written (its directory does not exist, the disk is full), the warning names the file and the cause, once per run. The run goes
 on, the output of the program is the same, and the exit code is not changed. The frames are then not logged.
 
