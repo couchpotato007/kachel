@@ -459,6 +459,9 @@ fn the_frame_log_counts_the_nodes_that_changed() {
         let shell =
             Shell::start_env(&dir, TICKING, backend, &["--fake", "time=clock.json"], &[("KACHEL_FRAME_LOG", log_path)]);
 
+        // The socket opens before the first frame is drawn. A request is answered after it, so its line is in the log then.
+        assert!(shell.inspect(&["tree"]).status.success(), "{backend}: the first frame is drawn");
+
         // The clock ticks: the text of the time is the one node that changed.
         let before = frame_lines(&log, backend).len();
         assert!(shell.inspect(&["clock.advance", "by=1000"]).status.success(), "{backend}: the clock advances");

@@ -965,8 +965,7 @@ type NodeProps = Vec<(Field, Prop)>;
 
 /// The runs of the drivers and lifecycle blocks of one surface, and its exits (#112, ADR 0069). The node identities are those of
 /// `Node::ident`. A node with an `exiting` modifier that is gone from a frame becomes a ghost in `ghosts`, which
-/// `step` puts
-/// back into the tree until its glide is done. The leaving nodes are read from the last tree (`step`).
+/// `step` puts back into the tree until its glide is done. The leaving nodes are read from the last tree (`step`).
 #[derive(Debug, Default)]
 pub struct Motion {
     nodes: HashMap<String, NodeProps>,
@@ -1048,8 +1047,7 @@ impl Motion {
     /// motion, else `Ease(150ms)` (M6-08). A node seen for the first time takes its values without animating, unless its style has a `starting`
     /// modifier (its glide in); a node that is not in `root` any more is forgotten, unless it has an `exiting` modifier:
     /// then it stays as a ghost (#112). `last` is the tree of the frame before, as the last `step` left it (with
-    /// its ghosts),
-    /// `None` before the first frame; the nodes that leave are read from it. Returns whether a run is still going.
+    /// its ghosts), `None` before the first frame; the nodes that leave are read from it. Returns whether a run is still going.
     pub fn step(&mut self, root: &mut Node, last: Option<&Node>, now_ms: i64) -> bool {
         // A ghost whose identity is back in the tree is dropped: the node starts from the values the ghost shows (ADR 0069).
         if !self.ghosts.is_empty() {
@@ -1116,12 +1114,9 @@ fn identities(node: &Node, out: &mut HashSet<String>) {
 }
 
 /// The nodes of the last tree that are gone from this frame and have an `exiting` block, while their parent is
-/// still there
-/// (#112). `node` is a node of the last tree and `next` holds the identities of this frame; `inherit` is what
-/// `node` is folded
-/// under. The nodes are found in tree order. A ghost has none, nor does a popup or a panel that is not the root:
-/// its content
-/// is its own surface's.
+/// still there (#112). `node` is a node of the last tree and `next` holds the identities of this frame; `inherit` is what
+/// `node` is folded under. The nodes are found in tree order. A ghost has none, nor does a popup or a panel that is not the
+/// root: its content is its own surface's.
 fn leaving(
     node: &Node,
     is_root: bool,

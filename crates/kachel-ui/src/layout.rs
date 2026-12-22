@@ -42,8 +42,6 @@ pub fn layout(
 ) -> (LayoutPass, Option<Laid>) {
     resolve(root, style::Inherit::default());
     // The motion runs before the layout (ADR 0068): an animated length is the shown one when the layout reads it.
-    // Its last
-    // tree is the one of the frame before (`motion`).
     if let Some((motion, last, now)) = motion {
         motion.step(root, last, now);
     }

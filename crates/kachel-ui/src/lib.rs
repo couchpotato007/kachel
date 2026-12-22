@@ -731,9 +731,8 @@ pub fn render<'a>(
         let mut motion = motion::Motion::new(reduced);
         let size = (width, height);
         let end = tree.runtime().now_ms() + at.unwrap_or(0);
-        // The first frame is the start: its values are first sights, which animate nothing. Each frame gets the
-        // tree of the
-        // frame before as its last tree (`frame_at`).
+        // The first frame is the start: its values are first sights, which animate nothing. Each later frame gets
+        // the tree of the frame before.
         root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, None, &mut facts, &mut panics);
         // The frames of the timers due before `end`, each at its own time.
         while let Some(due) = tree.runtime().next_due().filter(|due| *due <= end) {
@@ -774,8 +773,7 @@ const SETTLE_LIMIT_MS: i64 = 60_000;
 
 /// The frame of a render at the clock's time: the tree settled and snapshotted, laid out, and its animations stepped to
 /// the time (ADR 0067). `last` is the tree of the frame before, `None` for the first one. The panics of the
-/// callbacks that
-/// ran are kept in `panics`.
+/// callbacks that ran are kept in `panics`.
 fn frame_at(
     tree: &mut Tree<'_, '_>,
     motion: &mut motion::Motion,
