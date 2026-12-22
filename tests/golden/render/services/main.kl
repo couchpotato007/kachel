@@ -1,0 +1,30 @@
+-- Services with fake backends in their start state: the fake clock in a time zone (UTC 12:34 is 13:34 in Berlin), and the
+-- fake niri with two outputs, a workspace that has focus and one that does not. Both `--fake` flags go in one command.
+import "kachel/niri"
+import "std/array"
+import "std/time"
+
+component Clock({size = 32px})
+  Text { text = time.format(time.now(1s), "%H:%M:%S"), size = size, color = #ebcb8b }
+end
+
+-- The workspaces of one output: DP-1 has workspaces 1 and 2, DP-2 has 3, which the filter leaves out.
+component Workspaces({output})
+  Row { id = "workspaces", gap = 6px,
+    for ws in niri.workspaces |> array.filter(fn(w) w.output == output end) key ws.id do
+      Text {
+        text = "{ws.idx}",
+        on_click = fn() niri.focus_workspace(ws.id) end,
+        padding = 4px, radius = 4px, color = #ffffff, paint = [Fill(if ws.is_focused then #5e81ac else #333333 end)],
+      }
+    end,
+  }
+end
+
+pub component Main()
+  Box {
+    width = 300px, height = 60px,
+    Row { id = "clock_slot", place = TopLeft, x = 0px, y = 0px, Clock {} },
+    Row { id = "niri_slot", place = TopLeft, x = 0px, y = 30px, Workspaces { output = Some("DP-1") } },
+  }
+end
