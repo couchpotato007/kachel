@@ -213,9 +213,9 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   and `tween` on gradient stops jumped; on `s.shadow_color` they are E0327 now (ADR 0068); closed surfaces left entries in the
   shell; W0014 reworded; goldens for the panel on the focused output, `self_auto`, `flex_nowrap` and a panel's width spring.
   Suite 617 passed, 0 failed, 8 ignored.
-- The flake builds the `kachel` package with crane (ADR 0065 amendment, the user): evaluated only, not built yet.
-- **All M5 tickets are done** on `m5-motion-panels`. Open: the merge into `main`, the review of ADRs 0067-0074 by the user. Known
-  gaps are in the last comment on #106.
+- The flake builds the `kachel` package with crane (ADR 0065 amendment, the user); built by the user.
+- **M5 is done**: checked by the user on niri and merged into `main` (2026-12-22). Open: the review of ADRs 0067-0074 by the user.
+  Known gaps are in the comments on #106.
 - Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top
