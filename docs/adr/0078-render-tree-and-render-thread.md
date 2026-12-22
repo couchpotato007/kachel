@@ -31,3 +31,23 @@ them and never waits for the program. The GPU only paints.
 ## Consequences
 - Folding (`style.rs`), motion state and the frame path of `kachel-ui` are rebuilt around the render tree.
 - Program and render tree hold the texts and props of the nodes twice; the memory budget covers this.
+
+## Measurement before the render tree (M6-00, #131)
+Three runs of `scripts/panel-motion.sh BIN wayland` (40 cycles each) on the user's niri (Intel Iris Xe), release binary at
+d9ef3f0 (contains #128), 2026-12-22. Medians of the three runs, slide frames (about 1 050 per run):
+
+| run | cpu_us | present_us | build_us | bar presented / skipped | frames/s | cpu % |
+|-----|--------|------------|----------|-------------------------|----------|-------|
+| 1   | 1683   | 939        | 667      | 1042 / 8                | 45.2     | 11.59 |
+| 2   | 1598   | 936        | 585      | 1049 / 5                | 44.9     | 11.16 |
+| 3   | 1624   | 921        | 614      | 1037 / 2                | 44.1     | 10.83 |
+
+- The presents are about 57 % of a slide frame (0.93 of 1.62 ms); the rest of the frame (`build_us`) is about 0.62 ms.
+- The frames account for about 7.3 % of a core (1.62 ms at 45 frames a second); the other 3.9 % of the 11.2 % are spent between
+  frames, mostly answering the script's inspector requests (`find`, `click`, `pointer`), which a real pointer does not cause.
+- With `build_us` near zero the presents alone are 0.93 ms at 45 frames a second, about 4.2 %: the 5 % budget is reachable only
+  just, and only if little else runs. In the sample bar the bar is presented in almost every slide frame, because its date glides
+  with the calendar; a slide that only moves the panel presents one surface, about half of that (about 2.1 %).
+- Verdict (Claude): 5 % is reachable for a slide that moves one surface, once the render tree brings `build_us` near zero; it is
+  not reachable while two surfaces present in every frame unless the presents get cheaper too. The budget goes back to the user
+  (#131).
