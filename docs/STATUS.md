@@ -197,7 +197,7 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
 - #123 (M5-16) done, ADR 0074 (proposed): `kachel mcp`, an MCP server over stdio with one tool per inspector method; attached
   to a running shell (looked up at every call) or `--headless PATH` (a child process that ends with the server). Written by
   hand, both protocol eras. `reload` answers `ms` and `compiled` as null; `reload.status` has them.
-- #125 (M5-18) built, open until the user has checked it on niri: `on_dismiss` on `Panel` (ADR 0073 amendment), the calendar
+- #125 (M5-18) done, checked by the user on niri: `on_dismiss` on `Panel` (ADR 0073 amendment), the calendar
   panel of the sample bar, and a fix: popups and panels never showed their `starting`, `exiting` and transitions, as their
   layout folded the styles over the shown values; each now runs its own motion.
   Next: #126, #127.
