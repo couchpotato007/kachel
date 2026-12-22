@@ -2,3 +2,9 @@
 Saturday 19.12.2026 13:34:00 CET
 <invalid format>
 2026-12-19T13:34:00.000
+before the timer
+start: 13:34:00
+the 200 ms timer fired
+1: 13:34:01
+2: 13:34:02
+3: 13:34:03

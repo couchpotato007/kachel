@@ -1,0 +1,31 @@
+-- The clock and the timers under a fake clock (--fake time=): time.now and time.format with a time zone, a timer that
+-- fires after 200 ms, and a chain of timers in which each one starts in the callback of the previous one. The fake clock
+-- starts at 12:34:00 UTC, which is 13:34:00 in Europe/Berlin.
+import "std/time"
+
+fn now_text(): string
+  time.format(time.now(1s), "%H:%M:%S")
+end
+
+-- A chain: each tick prints the time and starts the next one a second later.
+fn tick(n: int)
+  print("{n}: {now_text()}")
+  if n < 3 then
+    time.after(1s, fn() tick(n + 1) end)
+  end
+end
+
+pub fn main()
+  -- show and format of a time: the ISO form, the names and the zone, and a format that does not exist.
+  let now = time.now(1s)
+  print(show(now))
+  print(time.format(now, "%A %d.%m.%Y %H:%M:%S %Z"))
+  print(time.format(now, "%Q"))
+  print(time.format(now, "%Y-%m-%dT%H:%M:%S%.3f"))
+
+  -- A timer of 200 ms and a chain of timers of 1 s.
+  print("before the timer")
+  time.after(200ms, fn() print("the 200 ms timer fired") end)
+  print("start: {now_text()}")
+  time.after(1s, fn() tick(1) end)
+end
