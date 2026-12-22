@@ -65,6 +65,8 @@ end
 - `place` puts a child of a `Box` at one of the nine places of the Box's content box, out of the flow; `x` and `y` move it right
   and down; `x` or `y` alone mean `TopLeft`. In a `Row` or `Column` they are E0330 where the checker sees them, and ignored
   otherwise (M6-02).
+- `size` is 0px or more and `weight` is clamped to 1 to 1000. Until M6-10 the scene's `inherited` list keeps the names
+  `text_size` and `font_weight` (M6-03).
 
 ## Alternatives
 - Keep the utilities and add properties for the common cases: two ways to say everything.

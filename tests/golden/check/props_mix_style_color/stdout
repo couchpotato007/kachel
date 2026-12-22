@@ -1,0 +1,4 @@
+main.kl:4:27: error[E0328]: an element mixes `style` with named properties
+  label at 4:27: a named property of this element
+  label at 4:9: `style` is set here
+  note: until M6 is done an element uses either the `style` list or named properties

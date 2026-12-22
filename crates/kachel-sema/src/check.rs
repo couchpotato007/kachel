@@ -2593,6 +2593,7 @@ impl<'a> Checker<'a> {
                     PropTy::Bool => Ty::Bool,
                     PropTy::Length => Ty::Length,
                     PropTy::Int => Ty::Int,
+                    PropTy::Color => Ty::Color,
                     PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),

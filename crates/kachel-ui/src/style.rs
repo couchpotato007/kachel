@@ -654,6 +654,7 @@ pub struct Entry {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Passed<T> {
     pub value: T,
+    /// Whether it was set by a utility or a named property (its own or one it inherited).
     pub utility: bool,
 }
 
@@ -877,13 +878,14 @@ impl Applied {
 
 /// Folds the utilities in order into `start` (later wins), and marks each entry that a later one fully overrides. The text
 /// color, text size and font weight are first taken from `parent` where the list does not write them (ADR 0033, point 8).
-pub fn fold(start: Computed, items: &[Item], parent: Inherit, state: State) -> Folded {
+/// `named` holds the fields written by named properties, from `named_text_bits`: they count as written too.
+pub fn fold(start: Computed, items: &[Item], parent: Inherit, state: State, named: u64) -> Folded {
     let mut leaves = Vec::new();
     flatten(items, state, true, &mut leaves);
     let masks: Vec<u64> = leaves.iter().map(|a| writes(a.spec.written)).collect();
     let overridden: Vec<bool> =
         (0..masks.len()).map(|i| masks[i] & !masks[i + 1..].iter().fold(0, |acc, m| acc | m) == 0).collect();
-    let written = masks.iter().fold(0, |acc, m| acc | m);
+    let written = masks.iter().fold(0, |acc, m| acc | m) | named;
     let mut computed = start;
     let mut inherited = Vec::new();
     if written & COLOR == 0 {
@@ -1201,6 +1203,28 @@ fn sides(props: &[(Rc<str>, Owned)], base: &str) -> [f32; 4] {
     [side("top", axis_y), side("right", axis_x), side("bottom", axis_y), side("left", axis_x)]
 }
 
+/// A `Color` prop as its RGBA bytes, if the element has it (M6-03).
+fn opt_color(props: &[(Rc<str>, Owned)], label: &str) -> Option<[u8; 4]> {
+    crate::prop(props, label)
+        .and_then(|value| matches!(value.info().ty(), Ty::Color).then(|| (value.words()[0] as u32).to_le_bytes()))
+}
+
+/// The text values a node sets with named properties (M6, ADR 0076): they count as written, so the parent's values do not
+/// replace them and the children inherit them.
+fn named_text_bits(props: &[(Rc<str>, Owned)]) -> u64 {
+    let mut bits = 0;
+    if crate::prop(props, "color").is_some() {
+        bits |= COLOR;
+    }
+    if crate::prop(props, "size").is_some() {
+        bits |= TEXT_SIZE;
+    }
+    if crate::prop(props, "weight").is_some() {
+        bits |= FONT_WEIGHT;
+    }
+    bits
+}
+
 /// The tag of an enum prop of the prelude (`Align`, the order of its variants), if the element has it.
 fn enum_tag(props: &[(Rc<str>, Owned)], label: &str) -> Option<u64> {
     crate::prop(props, label).map(Owned::tag)
@@ -1270,7 +1294,7 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         margin: if matches!(kind, Kind::Panel { .. }) { [0.0; 4] } else { sides(props, "margin") },
         gap: crate::opt_length(props, "gap").unwrap_or(0.0).max(0.0),
         background: [0; 4],
-        color: DEFAULT_COLOR,
+        color: opt_color(props, "color").unwrap_or(DEFAULT_COLOR),
         justify: enum_tag(props, "justify").map_or(Justify::Start, justify_of),
         items,
         align_self: enum_tag(props, "align_self").map(cross_align),
@@ -1286,8 +1310,8 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         border: [0.0; 4],
         border_color: None,
         radius: crate::opt_length(props, "radius").unwrap_or(0.0),
-        text_size: DEFAULT_TEXT_SIZE,
-        font_weight: DEFAULT_FONT_WEIGHT,
+        text_size: crate::opt_length(props, "size").map_or(DEFAULT_TEXT_SIZE, |size| size.max(0.0)),
+        font_weight: opt_int(props, "weight").map_or(DEFAULT_FONT_WEIGHT, |weight| weight.clamp(1, 1000)),
         opacity: 1.0,
         translate: [0.0; 2],
         scale: 1.0,
@@ -1316,7 +1340,7 @@ pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
 /// as the motion folds the values a node glides from and to.
 pub fn of_state(node: &Node, parent: Inherit, state: State) -> Option<Folded> {
     let start = start(&node.kind, &node.props)?;
-    Some(fold(start, &node_items(node), parent, state))
+    Some(fold(start, &node_items(node), parent, state, named_text_bits(&node.props)))
 }
 
 /// The `#rrggbbaa` text of a color.
@@ -1385,7 +1409,7 @@ mod tests {
 
     /// A fold with no parent.
     fn fold0(start: Computed, applied: &[Applied]) -> Folded {
-        fold(start, &utilities(applied), Inherit::default(), State::default())
+        fold(start, &utilities(applied), Inherit::default(), State::default(), 0)
     }
 
     fn utilities(applied: &[Applied]) -> Vec<Item> {
@@ -1402,7 +1426,7 @@ mod tests {
 
     /// A fold of a list with modifiers, in the given state.
     fn fold_with(items: &[Item], state: State) -> Folded {
-        fold(NONE, items, Inherit::default(), state)
+        fold(NONE, items, Inherit::default(), state, 0)
     }
 
     const HOVERED: State = State { hovered: true, pressed: false, starting: false, exiting: false };
@@ -1494,10 +1518,10 @@ mod tests {
     #[test]
     fn an_inactive_modifier_does_not_stop_inheritance() {
         let parent = fold_with(&[hover(utilities(&[app("fg", Value::Color([9, 9, 9, 9]))]))], State::default());
-        let child = fold(NONE, &[], parent.inherit, State::default());
+        let child = fold(NONE, &[], parent.inherit, State::default(), 0);
         assert_eq!(child.computed.color, DEFAULT_COLOR, "no color flows from an idle hover");
         let hovered = fold_with(&[hover(utilities(&[app("fg", Value::Color([9, 9, 9, 9]))]))], HOVERED);
-        let child = fold(NONE, &[], hovered.inherit, State::default());
+        let child = fold(NONE, &[], hovered.inherit, State::default(), 0);
         assert_eq!(child.computed.color, [9, 9, 9, 9]);
     }
 
@@ -1753,7 +1777,7 @@ mod tests {
         assert_eq!(parent.inherit.color, Passed { value: [1, 2, 3, 4], utility: true });
         assert_eq!(parent.inherit.text_size, Passed { value: 14.0, utility: true });
         assert_eq!(parent.inherit.font_weight, Passed { value: 400, utility: false }, "the parent sets no weight");
-        let child = fold(NONE, &[], parent.inherit, State::default());
+        let child = fold(NONE, &[], parent.inherit, State::default(), 0);
         assert_eq!(child.computed.color, [1, 2, 3, 4]);
         assert_eq!(child.computed.text_size, 14.0);
         assert_eq!(child.inherited, vec!["color", "text_size"]);
@@ -1762,7 +1786,7 @@ mod tests {
             Passed { value: 400, utility: false },
             "a child without a weight passes none on"
         );
-        let own = fold(NONE, &utilities(&[app("fg", Value::Color([5, 6, 7, 8]))]), parent.inherit, State::default());
+        let own = fold(NONE, &utilities(&[app("fg", Value::Color([5, 6, 7, 8]))]), parent.inherit, State::default(), 0);
         assert_eq!(own.computed.color, [5, 6, 7, 8]);
         assert_eq!(own.inherited, vec!["text_size"]);
     }
@@ -1772,7 +1796,7 @@ mod tests {
     fn a_root_default_is_passed_on_but_not_listed_as_inherited() {
         let parent = fold0(NONE, &[]);
         assert_eq!(parent.inherit, Inherit::default());
-        let child = fold(NONE, &[], parent.inherit, State::default());
+        let child = fold(NONE, &[], parent.inherit, State::default(), 0);
         assert_eq!(child.computed.color, [0xff, 0xff, 0xff, 0xff]);
         assert_eq!(child.computed.text_size, 14.0);
         assert!(child.inherited.is_empty());
@@ -1782,15 +1806,25 @@ mod tests {
     #[test]
     fn inherited_values_pass_on_down_the_tree() {
         let top = fold0(NONE, &[app("font_weight", Value::Int(700))]);
-        let middle = fold(NONE, &[], top.inherit, State::default());
+        let middle = fold(NONE, &[], top.inherit, State::default(), 0);
         assert_eq!(middle.inherited, vec!["font_weight"]);
-        let bottom = fold(NONE, &[], middle.inherit, State::default());
+        let bottom = fold(NONE, &[], middle.inherit, State::default(), 0);
         assert_eq!(bottom.computed.font_weight, 700);
         assert_eq!(bottom.inherited, vec!["font_weight"]);
     }
 
     /// Every computed field, with a change of it from `NONE` (the field alone differs), and whether it is a layout field
     /// (ADR 0064). The table lists the 23 fields of `Computed`; `layout_eq` names each one, so a new field is classified there.
+    #[test]
+    fn a_named_color_is_written_and_inherited() {
+        let start = Computed { color: [1, 2, 3, 4], ..NONE };
+        let parent = fold(start, &[], Inherit::default(), State::default(), COLOR);
+        assert_eq!(parent.inherit.color, Passed { value: [1, 2, 3, 4], utility: true });
+        let child = fold(NONE, &[], parent.inherit, State::default(), 0);
+        assert_eq!(child.computed.color, [1, 2, 3, 4]);
+        assert_eq!(child.inherited, vec!["color"]);
+    }
+
     #[test]
     fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
         type Change = fn(&mut Computed);
@@ -1888,7 +1922,7 @@ mod tests {
         wrapping.wrap = true;
         assert!(!NONE.layout_eq(&wrapping));
         let parent = fold0(NONE, &[unit("flex_wrap"), unit("self_end")]);
-        let child = fold(NONE, &[], parent.inherit, State::default());
+        let child = fold(NONE, &[], parent.inherit, State::default(), 0);
         assert!(!child.computed.wrap && child.computed.align_self.is_none());
     }
 
