@@ -500,13 +500,17 @@ and a golden test.
   `popup`, `parent`, `position` and `grab`; a bar carries `kind` `bar`. The replies of `click`, `pointer` and `key` carry
   `dismissed` (names, in call order) only when a popup was dismissed. On Wayland a popup is an `xdg_popup` (M5-12, #119);
   W0014 there only for a compositor without `xdg_wm_base`.
-- M5 (ADR 0073, #120): the element `Panel {position, margin, keyboard, exclusive_zone, width, height, style, on_hover, on_key}`:
+- M5 (ADR 0073, #120): the element `Panel {position, margin, keyboard, exclusive_zone, width, height, style, on_dismiss, on_hover, on_key}` (`on_dismiss`: #125):
   a surface of its own, open while it is rendered (`if open then Panel { ... } end`), on the output of the surface that holds
   it. `position` is the prelude enum `Position` (nine places, `TopCenter` default), `keyboard` the prelude enum `Keyboard`
   (`Never`, `OnDemand` default, `Exclusive`), `margin` and `exclusive_zone` lengths (`0px` default: no space reserved). On
   Wayland a layer-shell surface; a changed panel moves in place. The scene of a panel surface carries `kind` `panel`,
   `parent`, `output`, `position`, `keyboard` and `exclusive_zone`. The panel is not `shell.panel`: a function called in `main`
   cannot see the state of a click (ADR 0073).
+- M5 (ADR 0073 amendment, #125): the prop `on_dismiss` (`fn()`) on `Panel`, beside `on_key`, as on `Popup`. It runs once when
+  the panel is dismissed: a press or `click` on another surface of the shell (the press is consumed), an `Escape` that no
+  `on_key` handled, or the keyboard focus leaving the panel for a surface that is not the panel or its descendants. A
+  leaving panel is never dismissed. The inspector's `dismissed` reply covers the press and the Escape.
 - M5 (ADR 0070, #113): the box shadows `s.shadow_none` to `s.shadow_2xl` (Tailwind v4 layers, `s.shadow_color`), the linear
   gradients `s.bg_linear_to_*` with the stops `s.from`, `s.via` and `s.to` (mixed in premultiplied OKLab), and the transition
   group `shadow` (`s.transition_shadow`; `transition` and `transition_all` cover it). Paint only. `computed` carries `shadow`

@@ -82,3 +82,32 @@ opens it lives in the clock's component. A panel therefore has to be an element 
   placement describes the niri placement too, given the anchors.
 - A panel is a surface, so a screenshot, a click and a key work on it with the inspector's methods unchanged.
 - The sway test checks the top right placement, the zero reserved space and the unmapping on close with real pixels.
+
+## Amendment (2026-12-22, M5-18, #125, decided by Claude, for review)
+
+The panel takes the prop `on_dismiss` (`fn()`), the same as a popup's (ADR 0072, point 9). It runs once per cause, as its
+own transaction, when a panel that has it is dismissed:
+
+1. a press or a `click` on another surface of the shell, that is not the panel nor one of its popups: the press is
+   consumed, as a press outside a popup is (`dismissed` in the reply);
+2. an `Escape` that no `on_key` of the panel handled;
+3. the keyboard focus leaves the panel for a surface that is neither the panel nor one of its descendants.
+
+A panel that is leaving (its root is `exiting`) is never dismissed and never consumes a press. A panel without `on_dismiss`
+behaves as before.
+
+Why the focus and not a grab or a full-screen catcher: a layer surface gets no event for a click elsewhere, but niri gives
+an `OnDemand` layer surface the keyboard focus when it is mapped and takes it away when anything else is clicked. The
+backend reports the keyboard enter and leave as `BackendEvent::Focus`; the shell applies the last focus event of a batch
+after the other events, so a press on the bar in the same batch dismisses the panel before the focus is looked at. A
+full-screen catcher would take the pointer from the whole output and is not a layer-shell feature; a grab is only a popup's
+(ADR 0072 point 9).
+
+Limits, which the calendar of the sample bar lives with:
+
+- `Exclusive` keeps the keyboard focus on niri, so no focus change is seen: only Escape and a press on the shell's own
+  surfaces dismiss it.
+- `Never` has no keyboard focus and no Escape: it is dismissed by a press on the shell's own surfaces only.
+- On sway an `OnDemand` panel has no focus until it is clicked, so a focus loss before the first click does nothing.
+- Anything that takes the focus closes the panel too, for example a workspace switch by key.
+
