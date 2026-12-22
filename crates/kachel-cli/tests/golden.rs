@@ -9,6 +9,9 @@
 //! oracle, against the same expected files. The expected `stderr` of such a run may hold W0011 (the JIT refused a construct
 //! and the run fell back to the interpreter, ADR 0059, point 2): the interpreter does not print it, so those lines are left
 //! out of the comparison. The interpreter pass only compares; blessing never runs it, so it never writes its output.
+//!
+//! A case may have a `stdin` file (ADR 0074): it is piped to the command, which then sees its end. The MCP server cases
+//! (`mcp`) use it for their requests; an `mcp --headless` case with a `stdin` file takes part in the interpreter pass too.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,10 +21,10 @@ use std::time::{Duration, Instant};
 const GOLDEN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
 
 /// Applied to stdout and stderr before comparing, on both sides. It masks the timings of the JSON outputs: the number after
-/// `"duration_ms": ` (`kachel test --json`), or after `"compile_ms": `, `"min": ` and `"median": ` (`kachel bench --json`),
-/// or after `"ms": ` (`reload.status`) becomes 0.
+/// `"duration_ms": ` (`kachel test --json`), or after `"compile_ms": `, `"min": ` and `"median": ` (`kachel bench --json`)
+/// becomes 0.
 fn normalize(output: &str) -> String {
-    const KEYS: &[&str] = &["\"duration_ms\":", "\"compile_ms\":", "\"ms\":", "\"min\":", "\"median\":"];
+    const KEYS: &[&str] = &["\"duration_ms\":", "\"compile_ms\":", "\"min\":", "\"median\":"];
     let mut out = String::with_capacity(output.len());
     let mut rest = output;
     while let Some((at, key)) = KEYS.iter().filter_map(|key| rest.find(key).map(|at| (at, *key))).min() {
@@ -30,10 +33,7 @@ fn normalize(output: &str) -> String {
         // The spacing after the colon stays as it is (pretty or compact JSON).
         let value = tail.trim_start_matches(' ');
         out.push_str(&tail[..tail.len() - value.len()]);
-        // A time that was not measured (`null`) stays as it is.
-        if value.starts_with(|c: char| c.is_ascii_digit()) {
-            out.push('0');
-        }
+        out.push('0');
         rest = value.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
     }
     out.push_str(rest);
@@ -225,7 +225,11 @@ fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
     if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
         return run_steps(dir, &args.join(" "), &steps);
     }
-    let output = case_command(dir, &args).output().expect("kachel runs");
+    let mut command = case_command(dir, &args);
+    if let Ok(stdin) = fs::File::open(dir.join("stdin")) {
+        command.stdin(Stdio::from(stdin));
+    }
+    let output = command.output().expect("kachel runs");
     Actual {
         stdout: normalize(&String::from_utf8_lossy(&output.stdout)),
         stderr: normalize(&String::from_utf8_lossy(&output.stderr)),
@@ -347,9 +351,13 @@ fn has_interp_pass(dir: &Path) -> bool {
     let Ok(cmd) = fs::read_to_string(dir.join("cmd")) else {
         return false;
     };
-    matches!(cmd.split_whitespace().next(), Some("run" | "test" | "render"))
-        && !dir.join("env").exists()
-        && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
+    // An `mcp --headless` case runs its program in a child shell, so it has the same two backends (ADR 0074).
+    let runs_program = match cmd.split_whitespace().next() {
+        Some("run" | "test" | "render") => true,
+        Some("mcp") => cmd.split_whitespace().any(|word| word == "--headless") && dir.join("stdin").exists(),
+        _ => false,
+    };
+    runs_program && !dir.join("env").exists() && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
 }
 
 /// The bytes now in the case directory of each named artifact (`None` for a missing file).

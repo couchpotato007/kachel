@@ -14,6 +14,6 @@ clicked 0/0
 $ inspect --socket {socket} state.get path=Bar
 state count = 1
 $ inspect --socket {socket} --json reload
-{"generation":3,"pending":false,"ok":true,"diagnostics":[],"ms":0,"compiled":0}
+{"generation":3,"pending":false,"ok":true,"diagnostics":[],"ms":null,"compiled":null}
 $ inspect --socket {socket} state.get path=Bar
 state count = 1

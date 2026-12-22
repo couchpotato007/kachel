@@ -1,1 +1,1 @@
-run --backend=jit --headless --inspect-socket {socket} --fake time=clock.json main.kl
+run --headless --inspect-socket {socket} --fake time=clock.json main.kl

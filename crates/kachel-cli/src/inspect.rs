@@ -15,9 +15,9 @@ use serde_json::{json, Map, Value as Json};
 const USAGE: &str = "usage: kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n";
 
 /// A failure of the client: its diagnostic code and message (E0011 to E0013, or the code the shell gave).
-struct Failure {
-    code: String,
-    message: String,
+pub(crate) struct Failure {
+    pub(crate) code: String,
+    pub(crate) message: String,
 }
 
 fn fail(code: &str, message: String) -> Failure {
@@ -119,7 +119,7 @@ fn print_json(value: &impl Serialize) {
 
 /// The socket to talk to: the one named, the one of the process `pid`, or the only one in the socket directory (E0011 if
 /// there is none, E0012 if there are several).
-fn resolve_socket(socket: Option<PathBuf>, pid: Option<u32>) -> Result<PathBuf, Failure> {
+pub(crate) fn resolve_socket(socket: Option<PathBuf>, pid: Option<u32>) -> Result<PathBuf, Failure> {
     if let Some(path) = socket {
         return Ok(path);
     }
@@ -172,7 +172,7 @@ fn live_sockets(dir: &Path) -> Vec<PathBuf> {
 
 /// Sends the request on the socket and reads the answer line, within 30 s and `patience` ms more (a `wait` answers after its
 /// timeout, #122). A socket that does not answer is E0013.
-fn call(path: &Path, request: &Json, patience: u64) -> Result<Json, Failure> {
+pub(crate) fn call(path: &Path, request: &Json, patience: u64) -> Result<Json, Failure> {
     let refused = |e: std::io::Error| fail("E0013", format!("cannot talk to {}: {e}", path.display()));
     let mut stream = UnixStream::connect(path).map_err(refused)?;
     stream.set_read_timeout(Some(Duration::from_secs(30) + Duration::from_millis(patience))).map_err(refused)?;

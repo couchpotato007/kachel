@@ -1,0 +1,29 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A bar with a button `go` that toggles a box which glides in (200 ms, `starting`), a 16 px dot for a screenshot, and
+-- a line in the log on each click. The ids are for `find` (#123).
+component Bar({output})
+  state open = false
+  state clicks = 0
+  Column { style = [s.p(1), s.gap_px(4px)],
+    Button {
+      text = "go",
+      id = "go",
+      on_click = fn()
+        open = not open
+        clicks = clicks + 1
+        print("clicked {clicks}")
+      end,
+    },
+    if open then
+      Box { id = "panel", style = [s.p(2), s.bg(s.slate_700), s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_y(-2)])] },
+    end,
+    Box { id = "dot", style = [s.bg(s.slate_700)], width = 16px, height = 16px },
+  }
+end
+
+pub fn main()
+  print("starting")
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

@@ -118,7 +118,8 @@ pointer. Scene nodes carry `hovered` and `pressed`.
    `next`: the last `seq` answered, or `since` itself when none came (the `next` to pass next time; 0 at the start).
 4. **`reload`** runs a hot reload now, as the watcher does after its debounce, even when no file changed. The project is
    checked; on success the new generation is installed and the loop stops after the answer, so the driver runs the new
-   program. The answer is `reload.status` after the reload (`ok` false with the diagnostics when the reload failed, and the
+   program. The answer is `reload.status` after the reload, with `ms` and `compiled` null, as they are measured only
+   when the new generation has started (`ok` false with the diagnostics when the reload failed, and the
    running version stays). A shell that does not reload (`--no-reload`) answers an invalid request.
 5. **The inspector lives across a reload.** The socket, the connections waiting in its backlog, the requests not yet
    answered and the parked waits (with the time they waited so far) go on to the new generation: the socket file is never

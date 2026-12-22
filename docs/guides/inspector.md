@@ -48,7 +48,8 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   warnings, errors and panic reports on stderr). `--json` gives `seq`, `time` (the run's clock in ms), `stream`, `text`,
   and `next`: pass `next` as `since` next time to get only the new entries.
 - `reload`: checks the project now and installs the new generation when it has no errors, without waiting for the file
-  watcher's debounce. The answer is `reload.status` after the reload. With `--no-reload` the shell refuses it.
+  watcher's debounce. The answer is `reload.status` after the reload; its
+  `ms` and `compiled` are null, as they are measured when the new generation has started: ask `reload.status` for them. With `--no-reload` the shell refuses it.
   The socket stays open across a reload: a request sent meanwhile is answered by the new generation, and a parked `wait`
   goes on there.
 
@@ -88,3 +89,29 @@ inspect click surface=bar-DP-1 node=0/0/0 revision=4
 
 On a refused click (E0034), call `find` again and retry with the revision it reports. The sample bar has ids: the clock is
 `clock`, the workspace buttons are `ws-N`, so `kachel inspect find id=clock` finds the clock.
+
+## MCP server (`kachel mcp`, ADR 0074)
+
+`kachel mcp` serves the inspector to an MCP client over stdio. Each inspector method is a tool of the same name, with the
+same arguments; a `.` in a method's name is a `_` in its tool name: `state_get`, `clock_advance`, `reload_status`,
+`fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `key`,
+`clock_advance`, `wait`, `logs`, `reload`, `reload_status` and `fake_log`. A `screenshot` comes back as a PNG image.
+
+Two modes:
+
+- **Attached**: `kachel mcp` finds the only running shell, `kachel mcp --attach PID` the shell of that pid, and
+  `kachel mcp --socket PATH` a socket. The shell is looked up at every call, so the server can start before the shell does.
+- **Headless**: `kachel mcp --headless PATH [--backend=jit|interp] [--fake SERVICE=FILE]... [--fake-log FILE] [--no-reload]`
+  starts the program as a shell of its own and stops it when the client closes the connection.
+
+Setup for a client (Claude Code), once per project:
+
+```sh
+claude mcp add kachel -- kachel mcp
+claude mcp add kachel-headless -- kachel mcp --headless main.kl --fake time=clock.json
+```
+
+The workflow is the one of the sections above: `find` the node, `click` it with the `revision` that `find` returned, `wait`,
+then `screenshot`. A failed tool call is `isError` with the diagnostic as JSON: `code` and `message`, and with E0034 the
+current `revision`. E0011 means no shell (or none where the server looks), E0012 several shells (name one with `--attach`).
+A protocol error (an unknown tool, a bad version) is an error of the JSON-RPC message, not of the tool.

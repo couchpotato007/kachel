@@ -747,6 +747,10 @@ fn reload_runs_at_once_without_the_debounce(backend: &str) {
     let answer = shell.call("reload", json!({}));
     assert_eq!(answer["generation"], 2, "the reload ran: {answer}");
     assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["ms"], Json::Null, "not measured yet: {answer}");
+    assert!(shell.status()["ms"].as_u64().is_some(), "measured once the new generation runs");
+    let again = shell.call("reload", json!({}));
+    assert_eq!(again["ms"], Json::Null, "never the time of the reload before: {again}");
     shell.wait_for(|| shell.texts() == vec!["after".to_string()], "the new generation shows the edit");
 }
 

@@ -850,6 +850,7 @@ dependencies = [
  "kachel-syntax",
  "kachel-ui",
  "kachel-wayland",
+ "libc",
  "niri-ipc",
  "serde",
  "serde_json",
