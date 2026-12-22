@@ -1,0 +1,3 @@
+component C()
+  Text { text = "a", hover = { weight = 700 ~ Smooth } }
+end

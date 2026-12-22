@@ -2462,23 +2462,12 @@ impl<'a> Checker<'a> {
                             && !matches!(target, Some(ElementRef::Component(_)))
                         {
                             // A modifier block is checked entry by entry, not as one value of the prop's type (ADR 0076).
-                            self.modifier_block(&prop_name, &elem_name, value, &expected);
+                            self.modifier_block(&prop_name, &elem_name, value, &expected, builtin_target);
                         } else if let (ExprKind::Motion { value: inner, motion }, Some(builtin)) =
                             (&value.kind, builtin_target)
                         {
                             // `prop = value ~ motion` on a built-in element (M6, ADR 0077).
-                            let glides = elements::element_props(builtin)
-                                .iter()
-                                .find(|s| s.name == prop_name)
-                                .is_some_and(|s| {
-                                    matches!(
-                                        s.ty,
-                                        elements::PropTy::Length
-                                            | elements::PropTy::Float
-                                            | elements::PropTy::Color
-                                            | elements::PropTy::Paints
-                                    )
-                                });
+                            let glides = prop_glides(builtin, &prop_name);
                             let ty = expected[k].1.clone();
                             self.motion_prop(&prop_name, &ty, value, inner, motion, glides);
                         } else {
@@ -2608,7 +2597,14 @@ impl<'a> Checker<'a> {
     /// A modifier block, `hover = {...}` or `pressed = {...}` (M6, ADR 0076): a record literal of the element's own properties.
     /// Each entry is checked like the element's own property of that name: E0334 if the block may not hold it, E0306 if the
     /// element has no such prop, and E0333 if the value is not a literal block at all.
-    fn modifier_block(&mut self, prop_name: &str, elem_name: &str, value: &Expr, expected: &[(String, Ty, PropFill)]) {
+    fn modifier_block(
+        &mut self,
+        prop_name: &str,
+        elem_name: &str,
+        value: &Expr,
+        expected: &[(String, Ty, PropFill)],
+        builtin: Option<ElementRef>,
+    ) {
         let ExprKind::Record(fields) = &value.kind else {
             self.push(
                 "E0333",
@@ -2644,10 +2640,16 @@ impl<'a> Checker<'a> {
             }
             match expected.iter().find(|(n, _, _)| n.as_str() == name) {
                 Some((_, ty, _)) => {
-                    let t = self.expr(&f.value);
-                    let reason = Reason { span: f.value.span.clone(), origin: None, desc: value_desc(&f.value) };
-                    self.unify(ty, &t, &reason);
-                    self.literal_checks(name, &f.value);
+                    if let (ExprKind::Motion { value: inner, motion }, Some(builtin)) = (&f.value.kind, builtin) {
+                        // `name = value ~ motion` in a block (M6-07, ADR 0077): checked as the element's own `~` is.
+                        let glides = prop_glides(builtin, name);
+                        self.motion_prop(name, ty, &f.value, inner, motion, glides);
+                    } else {
+                        let t = self.expr(&f.value);
+                        let reason = Reason { span: f.value.span.clone(), origin: None, desc: value_desc(&f.value) };
+                        self.unify(ty, &t, &reason);
+                        self.literal_checks(name, &f.value);
+                    }
                     pairs.push((name.to_string(), ty.clone()));
                 }
                 None => {
@@ -6191,6 +6193,17 @@ fn is_float_outside_unit(value: &Expr) -> bool {
 }
 
 /// Whether a spacing value is a negative length literal: `-4px`, or a length written below zero.
+/// Whether the prop `prop_name` of the built-in element `builtin` glides (M6, ADR 0077): a length, a float, a color or a
+/// paint stack. Other props change at once.
+fn prop_glides(builtin: ElementRef, prop_name: &str) -> bool {
+    elements::element_props(builtin).iter().find(|s| s.name == prop_name).is_some_and(|s| {
+        matches!(
+            s.ty,
+            elements::PropTy::Length | elements::PropTy::Float | elements::PropTy::Color | elements::PropTy::Paints
+        )
+    })
+}
+
 fn is_negative_length(value: &Expr) -> bool {
     match &value.kind {
         ExprKind::Unary { op: UnOp::Neg, operand, .. } => matches!(operand.kind, ExprKind::Length(_)),

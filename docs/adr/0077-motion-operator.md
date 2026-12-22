@@ -33,6 +33,7 @@ the lifecycle modifiers, which need a transition beside them. What moves and how
   value without a motion jumps everywhere else.
 - The first value never animates; a changed target keeps the shown value, and a spring its velocity (ADR 0068).
 - A `Delay` holds the shown value, then runs its motion; delays add up. `padding ~ m` drives the four sides (M6-06).
+- A `~` inside `hover` or `pressed` drives its property while the block holds; leaving the block runs the base motion (M6-07).
 
 ## Alternatives
 - A block `animate = { width = bouncy }` beside the properties, as in Slint: two places to read for one value.

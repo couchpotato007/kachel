@@ -947,15 +947,19 @@ fn find_mut<'n>(node: &'n mut Node, ident: &str) -> Option<&'n mut Node> {
     node.children.iter_mut().find_map(|child| find_mut(child, ident))
 }
 
-/// The driver of each field of a node: the drivers of its props, and of the utilities of its style that a site names
-/// (ADR 0068). The first driver of a field wins.
+/// The driver of each field of a node that applies now: the drivers of its props, and of the utilities of its style that a
+/// site names (ADR 0068). The first driver of a field wins. A modifier block that holds wins for its fields (M6-07): while
+/// the node is hovered, the `hover` drivers replace the base ones of their fields, and while it is pressed the `pressed`
+/// ones replace those in turn. So entering runs the block's motion and leaving runs the base motion.
 fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
+    let all = drivers(&node.props);
     let mut out: Vec<(Field, Driver)> = Vec::new();
-    for (site, driver) in drivers(&node.props) {
+    for (site, driver) in &all {
         let fields: Vec<Field> = match site {
-            Site::Prop(name) => field_named(&name).into_iter().collect(),
-            Site::Named(name) => prop_fields(&name),
-            Site::StyleItem(k) => match crate::style::node_items(node).get(k) {
+            Site::Prop(name) => field_named(name).into_iter().collect(),
+            Site::Named(name) => prop_fields(name),
+            Site::Modifier(..) => continue,
+            Site::StyleItem(k) => match crate::style::node_items(node).get(*k) {
                 Some(crate::style::Item::Utility(a)) => {
                     crate::style::field_names(a.spec.written).into_iter().filter_map(field_named).collect()
                 }
@@ -964,8 +968,29 @@ fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
         };
         for field in fields {
             if !out.iter().any(|(f, _)| *f == field) {
-                out.push((field, driver));
+                out.push((field, *driver));
             }
+        }
+    }
+    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+        if !holds {
+            continue;
+        }
+        let mut block: Vec<(Field, Driver)> = Vec::new();
+        for (site, driver) in &all {
+            let Site::Modifier(k, name) = site else { continue };
+            if *k != kind {
+                continue;
+            }
+            for field in prop_fields(name) {
+                if !block.iter().any(|(f, _)| *f == field) {
+                    block.push((field, *driver));
+                }
+            }
+        }
+        for (field, driver) in block {
+            out.retain(|(f, _)| *f != field);
+            out.push((field, driver));
         }
     }
     out
@@ -1215,6 +1240,9 @@ pub enum Site {
     Prop(Rc<str>),
     /// A property named by a `$motion:` prop (M6): its name may stand for several fields (`prop_fields`).
     Named(Rc<str>),
+    /// The property of a modifier block (M6-07): `$motion:hover:NAME` or `$motion:pressed:NAME`. It drives its fields while
+    /// the block holds (`field_drivers`).
+    Modifier(ModifierKind, Rc<str>),
     StyleItem(usize),
 }
 
@@ -1243,6 +1271,10 @@ pub fn drivers(props: &[(Rc<str>, Owned)]) -> Vec<(Site, Driver)> {
         .filter_map(|(label, value)| {
             if let Some(rest) = label.strip_prefix("$spring:") {
                 Some((site(rest)?, spring(value)))
+            } else if let Some(name) = label.strip_prefix("$motion:hover:") {
+                Some((Site::Modifier(ModifierKind::Hover, Rc::from(name)), motion_driver(value)))
+            } else if let Some(name) = label.strip_prefix("$motion:pressed:") {
+                Some((Site::Modifier(ModifierKind::Pressed, Rc::from(name)), motion_driver(value)))
             } else if let Some(name) = label.strip_prefix("$motion:") {
                 Some((Site::Named(Rc::from(name)), motion_driver(value)))
             } else {
@@ -1885,6 +1917,54 @@ mod driver_tests {
         assert_eq!(prop_fields("translate_x"), vec![Field::TranslateX]);
         assert_eq!(prop_fields("width"), vec![Field::Width]);
         assert_eq!(prop_fields("paint"), Vec::new(), "a paint jumps for now (M6-07)");
+    }
+
+    /// A box with the props `props`, hovered and pressed as given. It has no style and no children.
+    fn boxed(props: Vec<(Rc<str>, Owned)>, hovered: bool, pressed: bool) -> Node {
+        Node {
+            kind: crate::Kind::Box,
+            props,
+            deps: Vec::new(),
+            children: Vec::new(),
+            bounds: crate::Bounds::default(),
+            painted: crate::Bounds::default(),
+            paint_scale: 1.0,
+            hovered,
+            pressed,
+            focused: false,
+            paint: Vec::new(),
+            folded: None,
+            animations: Vec::new(),
+            ident: Rc::from("0"),
+            exiting: false,
+        }
+    }
+
+    #[test]
+    fn a_block_that_holds_drives_its_field_over_the_base_motion() {
+        let props = vec![
+            (label("$motion:color"), curve(4, 300)),
+            (label("$motion:hover:color"), curve(4, 50)),
+            (label("$motion:pressed:color"), curve(8, 10)),
+        ];
+        let color_driver =
+            |node: &Node| field_drivers(node).into_iter().find(|(f, _)| *f == Field::Color).map(|(_, d)| d);
+        let tween = |duration_ms: i64, easing: Easing| Some(Driver::Tween { duration_ms, easing, delay_ms: 0 });
+        assert_eq!(
+            color_driver(&boxed(props.clone(), false, false)),
+            tween(300, Easing::Default),
+            "idle: the base motion"
+        );
+        assert_eq!(
+            color_driver(&boxed(props.clone(), true, false)),
+            tween(50, Easing::Default),
+            "hovered: the hover block"
+        );
+        assert_eq!(
+            color_driver(&boxed(props.clone(), true, true)),
+            tween(10, Easing::Linear),
+            "pressed wins over hover"
+        );
     }
 }
 
