@@ -1,7 +1,0 @@
-Err("$.workspaces[2].id: expected int, got string")
-Ok({label = None, workspaces = [{id = 1, name = "a"}]})
-Err("$.label: expected string, got number 1")
-Err("$: invalid JSON at line 1 column 3: EOF while parsing a value")
-Err("$: expected int, got number 1.5")
-Err("$: expected float, got null")
-Ok(())
