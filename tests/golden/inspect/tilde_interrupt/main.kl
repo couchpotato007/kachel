@@ -1,0 +1,26 @@
+import "kachel/shell"
+
+-- Three boxes that glide when they are clicked: a curve, a delayed curve and a spring (M6, ADR 0077).
+component Bar({output})
+  state open = false
+  Row {
+    padding = 4px, gap = 4px,
+    Box {
+      id = "curve", height = 10px, paint = [Fill(#3b82f6ff)],
+      width = if open then 200px else 100px end ~ Linear(200ms),
+      on_click = fn() open = not open end,
+    },
+    Box {
+      id = "late", height = 10px, paint = [Fill(#22c55eff)],
+      width = if open then 200px else 100px end ~ Delay(100ms, Linear(200ms)),
+    },
+    Box {
+      id = "spring", height = 10px, paint = [Fill(#ef4444ff)],
+      width = if open then 200px else 100px end ~ Bouncy,
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {output = "HEADLESS-1"})
+end

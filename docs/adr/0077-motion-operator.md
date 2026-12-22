@@ -32,6 +32,7 @@ the lifecycle modifiers, which need a transition beside them. What moves and how
 - **`starting` and `exiting` without any motion** use `Ease(150ms)`, because without a glide they would show nothing. A changed
   value without a motion jumps everywhere else.
 - The first value never animates; a changed target keeps the shown value, and a spring its velocity (ADR 0068).
+- A `Delay` holds the shown value, then runs its motion; delays add up. `padding ~ m` drives the four sides (M6-06).
 
 ## Alternatives
 - A block `animate = { width = bouncy }` beside the properties, as in Slint: two places to read for one value.

@@ -954,6 +954,7 @@ fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
     for (site, driver) in drivers(&node.props) {
         let fields: Vec<Field> = match site {
             Site::Prop(name) => field_named(&name).into_iter().collect(),
+            Site::Named(name) => prop_fields(&name),
             Site::StyleItem(k) => match crate::style::node_items(node).get(k) {
                 Some(crate::style::Item::Utility(a)) => {
                     crate::style::field_names(a.spec.written).into_iter().filter_map(field_named).collect()
@@ -1161,7 +1162,7 @@ fn animate(
 fn start(previous: &Prop, target: Value, t: Transition, drive: Option<Driver>, now: i64, field: Field) -> Option<Run> {
     let from = previous.shown(now);
     match drive {
-        Some(Driver::Spring { duration_ms, bounce }) => {
+        Some(Driver::Spring { duration_ms, bounce, delay_ms }) => {
             if duration_ms <= 0 {
                 return None;
             }
@@ -1175,7 +1176,7 @@ fn start(previous: &Prop, target: Value, t: Transition, drive: Option<Driver>, n
                 goal,
                 x0,
                 v0,
-                start_ms: now,
+                start_ms: now + delay_ms,
                 duration_ms,
                 bounce,
                 colour: field.is_color(),
@@ -1183,9 +1184,13 @@ fn start(previous: &Prop, target: Value, t: Transition, drive: Option<Driver>, n
                 to: target,
             }))
         }
-        Some(Driver::Tween { duration_ms, easing }) => {
-            (duration_ms > 0).then_some(Run::Tween(Tween { from, to: target, start_ms: now, duration_ms, easing }))
-        }
+        Some(Driver::Tween { duration_ms, easing, delay_ms }) => (duration_ms > 0).then_some(Run::Tween(Tween {
+            from,
+            to: target,
+            start_ms: now + delay_ms,
+            duration_ms,
+            easing,
+        })),
         None => {
             // A driver that disappears jumps: no transition starts from its run.
             if matches!(previous.run, Some(Run::Spring(_)) | Some(Run::Tween(_))) {
@@ -1206,15 +1211,27 @@ fn start(previous: &Prop, target: Value, t: Transition, drive: Option<Driver>, n
 /// Where an animation runs: a prop of the element, or the utility at an index of its `style` list (ADR 0068).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Site {
+    /// A prop of a scene field, by its name (`$spring:` and `$tween:`).
     Prop(Rc<str>),
+    /// A property named by a `$motion:` prop (M6): its name may stand for several fields (`prop_fields`).
+    Named(Rc<str>),
     StyleItem(usize),
 }
 
 /// What drives an animation: a spring, or a tween along an easing curve, with the parameters of its record (SPEC 13).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Driver {
-    Spring { duration_ms: i64, bounce: f64 },
-    Tween { duration_ms: i64, easing: Easing },
+    /// `delay_ms` is the time the run waits after its start (M6, `Delay`): the field holds its shown value until then.
+    Spring {
+        duration_ms: i64,
+        bounce: f64,
+        delay_ms: i64,
+    },
+    Tween {
+        duration_ms: i64,
+        easing: Easing,
+        delay_ms: i64,
+    },
 }
 
 /// The animations of an element: each `$spring:` or `$tween:` prop that the lowering made (ADR 0068), with its site and
@@ -1226,12 +1243,80 @@ pub fn drivers(props: &[(Rc<str>, Owned)]) -> Vec<(Site, Driver)> {
         .filter_map(|(label, value)| {
             if let Some(rest) = label.strip_prefix("$spring:") {
                 Some((site(rest)?, spring(value)))
+            } else if let Some(name) = label.strip_prefix("$motion:") {
+                Some((Site::Named(Rc::from(name)), motion_driver(value)))
             } else {
                 let rest = label.strip_prefix("$tween:")?;
                 Some((site(rest)?, tween(value)))
             }
         })
         .collect()
+}
+
+/// The driver of a prelude `Motion` (M6, ADR 0077): the presets of ADR 0068, a spring of its own, a curve, or a motion after
+/// a delay (the delays add up).
+fn motion_driver(value: &Owned) -> Driver {
+    let spring_preset = |bounce: f64| Driver::Spring { duration_ms: 500, bounce, delay_ms: 0 };
+    match value.tag() {
+        0 => spring_preset(0.0),
+        1 => spring_preset(0.15),
+        2 => spring_preset(0.3),
+        3 => spring(&value.payload()[0]),
+        tag => {
+            let parts = value.payload();
+            let curve = |easing: Easing| Driver::Tween { duration_ms: payload_ms(&parts[0]), easing, delay_ms: 0 };
+            match tag {
+                4 => curve(Easing::Default),
+                5 => curve(Easing::In),
+                6 => curve(Easing::Out),
+                7 => curve(Easing::InOut),
+                8 => curve(Easing::Linear),
+                _ => {
+                    // `Delay(d, m)`: the motion of `m`, after `d` more.
+                    let delay = payload_ms(&parts[0]);
+                    let inner = motion_driver(&parts[1]);
+                    match inner {
+                        Driver::Spring { duration_ms, bounce, delay_ms } => {
+                            Driver::Spring { duration_ms, bounce, delay_ms: delay_ms + delay }
+                        }
+                        Driver::Tween { duration_ms, easing, delay_ms } => {
+                            Driver::Tween { duration_ms, easing, delay_ms: delay_ms + delay }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A `Duration` value in ms; a negative one is 0.
+fn payload_ms(duration: &Owned) -> i64 {
+    (duration.words()[0] as i64).max(0)
+}
+
+/// The fields a named property drives (M6): `padding` its four sides, `padding_x` left and right, `size` the text size, ...
+/// A name that is no field drives none, so a paint (M6-07) jumps.
+fn prop_fields(name: &str) -> Vec<Field> {
+    let sides = |prefix: &str, top: Field, right: Field, bottom: Field, left: Field| match name {
+        n if n == prefix => vec![top, right, bottom, left],
+        n if n == format!("{prefix}_x") => vec![right, left],
+        n if n == format!("{prefix}_y") => vec![top, bottom],
+        _ => Vec::new(),
+    };
+    let four = sides("padding", Field::PaddingTop, Field::PaddingRight, Field::PaddingBottom, Field::PaddingLeft);
+    if !four.is_empty() {
+        return four;
+    }
+    let four = sides("margin", Field::MarginTop, Field::MarginRight, Field::MarginBottom, Field::MarginLeft);
+    if !four.is_empty() {
+        return four;
+    }
+    match name {
+        "size" => vec![Field::TextSize],
+        "translate_x" => vec![Field::TranslateX],
+        "translate_y" => vec![Field::TranslateY],
+        _ => field_named(name).into_iter().collect(),
+    }
 }
 
 /// The site of an animation prop: `style:K` is the utility at index `K`, anything else is the prop of that name.
@@ -1244,12 +1329,16 @@ fn site(rest: &str) -> Option<Site> {
 
 /// The driver of a `Spring` record. A bounce outside `0.0..=0.99` is clamped.
 fn spring(record: &Owned) -> Driver {
-    Driver::Spring { duration_ms: duration_ms(record), bounce: float(&record.field("bounce")).clamp(0.0, 0.99) }
+    Driver::Spring {
+        duration_ms: duration_ms(record),
+        bounce: float(&record.field("bounce")).clamp(0.0, 0.99),
+        delay_ms: 0,
+    }
 }
 
 /// The driver of a `Tween` record.
 fn tween(record: &Owned) -> Driver {
-    Driver::Tween { duration_ms: duration_ms(record), easing: easing(&record.field("easing")) }
+    Driver::Tween { duration_ms: duration_ms(record), easing: easing(&record.field("easing")), delay_ms: 0 }
 }
 
 /// The `duration` field of a `Spring` or `Tween` record, in ms; a negative one is 0.
@@ -1601,7 +1690,8 @@ mod tests {
 mod driver_tests {
     use super::*;
     use kachel_ir::Ty;
-    use kachel_rt::typeinfo::type_info;
+    use kachel_rt::build::variant;
+    use kachel_rt::typeinfo::{install_enums, type_info, EnumDecl};
 
     /// A `Spring` value: the record `{bounce: float, duration: Duration}`, its fields in label order.
     fn spring_record(duration_ms: i64, bounce: f64) -> Owned {
@@ -1624,7 +1714,7 @@ mod driver_tests {
         let props = vec![(label("$spring:width"), spring_record(500, 0.15))];
         assert_eq!(
             drivers(&props),
-            vec![(Site::Prop(label("width")), Driver::Spring { duration_ms: 500, bounce: 0.15 })]
+            vec![(Site::Prop(label("width")), Driver::Spring { duration_ms: 500, bounce: 0.15, delay_ms: 0 })]
         );
     }
 
@@ -1633,7 +1723,7 @@ mod driver_tests {
         let props = vec![(label("$tween:style:2"), tween_record(200))];
         assert_eq!(
             drivers(&props),
-            vec![(Site::StyleItem(2), Driver::Tween { duration_ms: 200, easing: Easing::Default })]
+            vec![(Site::StyleItem(2), Driver::Tween { duration_ms: 200, easing: Easing::Default, delay_ms: 0 })]
         );
     }
 
@@ -1646,8 +1736,8 @@ mod driver_tests {
         assert_eq!(
             drivers(&props),
             vec![
-                (Site::Prop(label("width")), Driver::Spring { duration_ms: 0, bounce: 0.99 }),
-                (Site::Prop(label("height")), Driver::Spring { duration_ms: 300, bounce: 0.0 }),
+                (Site::Prop(label("width")), Driver::Spring { duration_ms: 0, bounce: 0.99, delay_ms: 0 }),
+                (Site::Prop(label("height")), Driver::Spring { duration_ms: 300, bounce: 0.0, delay_ms: 0 }),
             ]
         );
     }
@@ -1661,13 +1751,148 @@ mod driver_tests {
         ];
         assert_eq!(drivers(&props), Vec::new());
     }
+
+    /// The id of the test's `Motion` enum: any id that no other test installs.
+    const MOTION_ENUM: usize = 77;
+
+    /// A value of the prelude enum `Motion` (ADR 0077) with tag `tag`, its payload parts and their words.
+    fn motion_value(tag: u64, parts: Vec<(Ty, Vec<bool>)>, words: Vec<u64>) -> Owned {
+        install_enums(&[EnumDecl {
+            id: MOTION_ENUM,
+            variants: [
+                "Smooth",
+                "Snappy",
+                "Bouncy",
+                "Spring",
+                "Ease",
+                "EaseIn",
+                "EaseOut",
+                "EaseInOut",
+                "Linear",
+                "Delay",
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name.to_string(), i))
+            .collect(),
+        }]);
+        let info = type_info(&motion_ty());
+        Owned::new(variant(info, tag, parts, &words), info)
+    }
+
+    fn motion_ty() -> Ty {
+        Ty::Enum { id: MOTION_ENUM, name: "Motion".to_string(), args: Vec::new() }
+    }
+
+    /// A preset of `Motion` (a fieldless variant).
+    fn preset(tag: u64) -> Owned {
+        motion_value(tag, Vec::new(), Vec::new())
+    }
+
+    /// `Ease`, `Linear` and the other curves: a `Duration` payload in ms.
+    fn curve(tag: u64, duration_ms: u64) -> Owned {
+        motion_value(tag, vec![(Ty::Duration, vec![false])], vec![duration_ms])
+    }
+
+    /// `Spring({duration, bounce})`: the record of its payload, its fields in label order.
+    fn spring_motion(duration_ms: u64, bounce: f64) -> Owned {
+        let record = Ty::Record(vec![("bounce".into(), Ty::Float), ("duration".into(), Ty::Duration)], None);
+        motion_value(3, vec![(record, vec![false, false])], vec![bounce.to_bits(), duration_ms])
+    }
+
+    /// `Delay(duration, motion)`: the inner motion is shared into the variant object.
+    fn delay(duration_ms: u64, inner: Owned) -> Owned {
+        let inner_word = inner.clone().into_words()[0];
+        motion_value(9, vec![(Ty::Duration, vec![false]), (motion_ty(), vec![true])], vec![duration_ms, inner_word])
+    }
+
+    #[test]
+    fn the_presets_are_springs_of_adr_0068() {
+        let props =
+            vec![(label("$motion:a"), preset(0)), (label("$motion:b"), preset(1)), (label("$motion:c"), preset(2))];
+        assert_eq!(
+            drivers(&props),
+            vec![
+                (Site::Named(label("a")), Driver::Spring { duration_ms: 500, bounce: 0.0, delay_ms: 0 }),
+                (Site::Named(label("b")), Driver::Spring { duration_ms: 500, bounce: 0.15, delay_ms: 0 }),
+                (Site::Named(label("c")), Driver::Spring { duration_ms: 500, bounce: 0.3, delay_ms: 0 }),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_motion_spring_record_is_a_spring_of_its_duration_and_bounce() {
+        let props = vec![(label("$motion:width"), spring_motion(300, 2.0))];
+        assert_eq!(
+            drivers(&props),
+            vec![(Site::Named(label("width")), Driver::Spring { duration_ms: 300, bounce: 0.99, delay_ms: 0 })]
+        );
+    }
+
+    #[test]
+    fn a_linear_curve_is_a_tween_with_its_duration() {
+        let props = vec![(label("$motion:padding"), curve(8, 200))];
+        assert_eq!(
+            drivers(&props),
+            vec![(
+                Site::Named(label("padding")),
+                Driver::Tween { duration_ms: 200, easing: Easing::Linear, delay_ms: 0 }
+            )]
+        );
+    }
+
+    #[test]
+    fn delays_add_up_and_hold_the_motion_they_wrap() {
+        let props = vec![
+            (label("$motion:width"), delay(100, curve(4, 50))),
+            (label("$motion:height"), delay(100, delay(50, curve(8, 200)))),
+        ];
+        assert_eq!(
+            drivers(&props),
+            vec![
+                (
+                    Site::Named(label("width")),
+                    Driver::Tween { duration_ms: 50, easing: Easing::Default, delay_ms: 100 }
+                ),
+                (
+                    Site::Named(label("height")),
+                    Driver::Tween { duration_ms: 200, easing: Easing::Linear, delay_ms: 150 }
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_delayed_spring_motion_keeps_its_delay() {
+        let props = vec![(label("$motion:width"), delay(100, spring_motion(500, 0.0)))];
+        assert_eq!(
+            drivers(&props),
+            vec![(Site::Named(label("width")), Driver::Spring { duration_ms: 500, bounce: 0.0, delay_ms: 100 })]
+        );
+    }
+
+    #[test]
+    fn a_motion_names_the_fields_of_its_property() {
+        assert_eq!(
+            prop_fields("padding"),
+            vec![Field::PaddingTop, Field::PaddingRight, Field::PaddingBottom, Field::PaddingLeft]
+        );
+        assert_eq!(prop_fields("padding_x"), vec![Field::PaddingRight, Field::PaddingLeft]);
+        assert_eq!(prop_fields("padding_y"), vec![Field::PaddingTop, Field::PaddingBottom]);
+        assert_eq!(prop_fields("padding_top"), vec![Field::PaddingTop]);
+        assert_eq!(prop_fields("margin_x"), vec![Field::MarginRight, Field::MarginLeft]);
+        assert_eq!(prop_fields("size"), vec![Field::TextSize]);
+        assert_eq!(prop_fields("translate_x"), vec![Field::TranslateX]);
+        assert_eq!(prop_fields("width"), vec![Field::Width]);
+        assert_eq!(prop_fields("paint"), Vec::new(), "a paint jumps for now (M6-07)");
+    }
 }
 
 #[cfg(test)]
 mod spring_tests {
     use super::*;
 
-    const SPRING: Driver = Driver::Spring { duration_ms: 500, bounce: 0.3 };
+    const SPRING: Driver = Driver::Spring { duration_ms: 500, bounce: 0.3, delay_ms: 0 };
     const NO_TRANSITION: Transition = Transition { groups: 0, duration_ms: 0, easing: Easing::Default, delay_ms: 0 };
 
     /// One frame of `field` at `now`: the state `before` moves towards `target` under `drive`.
@@ -1705,6 +1930,18 @@ mod spring_tests {
     }
 
     #[test]
+    fn a_delayed_spring_shows_its_from_value_with_no_velocity_until_it_starts() {
+        let delayed = Driver::Spring { duration_ms: 500, bounce: 0.3, delay_ms: 100 };
+        let before = Prop { target: Value::Length(40.0), run: None };
+        let p = frame(before, Value::Length(200.0), delayed, Field::Width, 0);
+        assert_eq!(length(&p, 0), 40.0);
+        assert_eq!(length(&p, 99), 40.0, "held through the delay");
+        let (_, velocity) = spring_of(&p).at(99);
+        assert!(velocity.iter().all(|v| v.abs() < 1e-9), "no velocity before the start: {velocity:?}");
+        assert!(length(&p, 200) > 40.0, "the spring runs after its delay");
+    }
+
+    #[test]
     fn a_spring_overshoots_and_settles_exactly_on_its_target() {
         let (p, largest) = drive_to(Value::Length(0.0), Value::Length(100.0), SPRING, Field::Width, 3000);
         assert!(largest > 100.0, "bounce 0.3 overshoots the target: {largest}");
@@ -1714,7 +1951,7 @@ mod spring_tests {
 
     #[test]
     fn a_spring_without_bounce_never_overshoots() {
-        let flat = Driver::Spring { duration_ms: 500, bounce: 0.0 };
+        let flat = Driver::Spring { duration_ms: 500, bounce: 0.0, delay_ms: 0 };
         let (_, largest) = drive_to(Value::Length(0.0), Value::Length(100.0), flat, Field::Width, 3000);
         assert!(largest <= 100.0 + 1e-4, "critically damped: {largest}");
     }
@@ -1761,7 +1998,7 @@ mod spring_tests {
 
     #[test]
     fn a_tween_is_halfway_at_half_its_duration_with_a_linear_curve() {
-        let linear = Driver::Tween { duration_ms: 200, easing: Easing::Linear };
+        let linear = Driver::Tween { duration_ms: 200, easing: Easing::Linear, delay_ms: 0 };
         let start = Prop { target: Value::Length(0.0), run: None };
         let p = frame(start, Value::Length(100.0), linear, Field::Width, 0);
         assert_eq!(p.shown(100), Value::Length(50.0));
