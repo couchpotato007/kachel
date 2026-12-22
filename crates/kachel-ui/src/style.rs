@@ -1167,7 +1167,8 @@ fn applied_one(value: &Owned) -> Option<Applied> {
 /// The start values of an element, before the utilities of its `style` list: nothing is padded, margined, backgrounded or
 /// rounded, the flex factors are the defaults of taffy (grow 0, shrink 1), the sizes are the `width` and `height` props,
 /// and the inherited values are the root defaults (the parent's values are folded in later). A `Row` centers its children
-/// across its cross axis, the other elements start them.
+/// across its cross axis, the other elements start them. The named props `padding` (all four sides) and `radius` (M6,
+/// ADR 0076) start the values they name; an absent prop leaves the start as it was.
 fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
     let items = match kind {
         Kind::Row => Align::Center,
@@ -1175,7 +1176,7 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         _ => Align::Start,
     };
     Some(Computed {
-        padding: [0.0; 4],
+        padding: crate::opt_length(props, "padding").map_or([0.0; 4], |p| [p; 4]),
         margin: [0.0; 4],
         gap: 0.0,
         background: [0; 4],
@@ -1194,7 +1195,7 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         max_height: None,
         border: [0.0; 4],
         border_color: None,
-        radius: 0.0,
+        radius: crate::opt_length(props, "radius").unwrap_or(0.0),
         text_size: DEFAULT_TEXT_SIZE,
         font_weight: DEFAULT_FONT_WEIGHT,
         opacity: 1.0,

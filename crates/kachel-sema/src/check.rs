@@ -2412,6 +2412,9 @@ impl<'a> Checker<'a> {
         };
         let elem_name = name.name.clone();
         let mut set = vec![false; expected.len()];
+        // E0328 (ADR 0076, until M6 is done): an element writes `style` or the named look properties, not both.
+        let mut style_span: Option<Range<usize>> = None;
+        let mut named_span: Option<Range<usize>> = None;
         for entry in entries {
             // A property: `name = value`, or a bare name that is a prop of the element (SPEC 10.1).
             let prop = match entry {
@@ -2436,6 +2439,13 @@ impl<'a> Checker<'a> {
                             &t,
                             &Reason { span: value.span.clone(), origin: None, desc: value_desc(value) },
                         );
+                        if prop_name == "style" {
+                            style_span.get_or_insert(prop_span.clone());
+                        } else if matches!(prop_name.as_str(), "padding" | "radius" | "paint")
+                            && !matches!(target, Some(ElementRef::Component(_)))
+                        {
+                            named_span.get_or_insert(prop_span.clone());
+                        }
                         if prop_name == "id" && matches!(target, Some(t) if !matches!(t, ElementRef::Component(_))) {
                             self.element_id(value);
                         }
@@ -2443,17 +2453,31 @@ impl<'a> Checker<'a> {
                     _ => {
                         self.expr(value);
                         if target.is_some() {
-                            let message = if found.is_some() {
-                                format!("prop `{prop_name}` is set twice")
+                            if found.is_some() {
+                                self.error(
+                                    "E0306",
+                                    format!("prop `{prop_name}` is set twice"),
+                                    prop_span.clone(),
+                                    vec![(prop_span, "not a prop of this element".into())],
+                                );
                             } else {
-                                format!("`{elem_name}` has no prop `{prop_name}`")
-                            };
-                            self.error(
-                                "E0306",
-                                message,
-                                prop_span.clone(),
-                                vec![(prop_span, "not a prop of this element".into())],
-                            );
+                                // A typo's hint: the prop of this element with the closest name, as a note and a fix.
+                                let names = expected.iter().map(|(n, _, _)| n.as_str());
+                                let hint = elements::closest_name(&prop_name, names).map(str::to_string);
+                                let notes = hint.iter().map(|h| format!("did you mean `{h}`?")).collect();
+                                let fixes = hint
+                                    .iter()
+                                    .map(|h| (format!("rename the prop to `{h}`"), prop_span.clone(), h.clone()))
+                                    .collect();
+                                self.push(
+                                    "E0306",
+                                    format!("`{elem_name}` has no prop `{prop_name}`"),
+                                    prop_span.clone(),
+                                    vec![(prop_span, "not a prop of this element".into())],
+                                    notes,
+                                    fixes,
+                                );
+                            }
                         }
                     }
                 }
@@ -2461,6 +2485,16 @@ impl<'a> Checker<'a> {
             }
             // A child, or control flow that yields children.
             self.child_entry(entry, rule, &elem_name);
+        }
+        if let (Some(style), Some(named)) = (style_span, named_span) {
+            self.push(
+                "E0328",
+                "an element mixes `style` with named properties".into(),
+                named.clone(),
+                vec![(named, "a named property of this element".into()), (style, "`style` is set here".into())],
+                vec!["until M6 is done an element uses either the `style` list or named properties".into()],
+                vec![],
+            );
         }
         if target.is_some() {
             for (k, (prop, _, fill)) in expected.iter().enumerate() {
@@ -2549,6 +2583,10 @@ impl<'a> Checker<'a> {
                     PropTy::Enum(name) => {
                         let en = self.prelude_enum(name).expect("the prelude declares the enum of a built-in prop");
                         Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
+                    }
+                    PropTy::Paints => {
+                        let en = self.prelude_enum("Paint").expect("the prelude declares `Paint`");
+                        Ty::Array(Box::new(Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }))
                     }
                 };
                 let fill = match spec.fill {

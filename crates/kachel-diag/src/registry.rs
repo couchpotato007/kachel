@@ -1138,6 +1138,30 @@ Corrected: the call is the value of the `width` prop.
 ",
     },
     CodeInfo {
+        code: "E0328",
+        title: "element mixes style with named properties",
+        explain: "\
+E0328: an element mixes `style` with named properties
+
+Until M6 is done, an element uses either the `style` list or the named look properties `padding`, `radius` and `paint`
+(ADR 0076). An element that writes both is refused, and the label shows the named property and the `style` entry. The
+properties `on_click`, `width`, `height` and `id` may stand beside `style`. Once M6 is done, `style` is gone and the
+rule with it.
+
+Wrong: `padding` is written beside `style`.
+
+    component Chip()
+      Box { style = [s.bg(s.slate_700)], padding = 4px }
+    end
+
+Corrected: the look is written in the named properties only.
+
+    component Chip()
+      Box { paint = [Fill(#334155)], padding = 4px }
+    end
+",
+    },
+    CodeInfo {
         code: "E0310",
         title: "type does not support operator",
         explain: "\

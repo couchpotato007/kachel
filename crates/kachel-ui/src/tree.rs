@@ -13,6 +13,7 @@ use kachel_ir::{
     ElementOrRegion, ElementValue, JsonSchema, NodeId, Owned, Panic, Program, Region, Runtime, Session,
 };
 
+use crate::paint;
 use crate::{builtin_kind, Bounds, Kind, Node, Scope as NodeScope};
 
 /// An index of the arena of entries.
@@ -1003,6 +1004,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 out.push(Node {
                     kind: builtin_kind(*kind, &values),
                     deps: self.deps_of(props, names),
+                    paint: paint::of_props(&values),
                     props: values,
                     children: kids,
                     bounds: Bounds::default(),
@@ -1049,6 +1051,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     hovered: false,
                     pressed: false,
                     focused: false,
+                    paint: Vec::new(),
                     folded: None,
                     animations: Vec::new(),
                     ident: Rc::from(ident),
@@ -1075,6 +1078,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     hovered: false,
                     pressed: false,
                     focused: false,
+                    paint: Vec::new(),
                     folded: None,
                     animations: Vec::new(),
                     ident: Rc::from(ident),

@@ -23,6 +23,8 @@ mod frame_log;
 mod inspect;
 mod motion;
 pub use motion::reduced_from_env;
+mod paint;
+use paint::PaintItem;
 mod positioner;
 mod reload;
 mod shell;
@@ -145,6 +147,8 @@ pub struct Node {
     /// The node is the focused node of its surface (#115): the last click that reached a node with `on_key` set it.
     /// Set by `mark`, before `layout`.
     pub(crate) focused: bool,
+    /// The paint stack of the node, from its `paint` prop, painted from the first to the last in its box (M6, ADR 0076).
+    pub(crate) paint: Vec<PaintItem>,
     /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an error).
     pub(crate) folded: Option<style::Folded>,
     /// The transitions running on the node in this frame (ADR 0067), set by `Motion::step`. Empty when none runs.
@@ -721,8 +725,8 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
     }
 }
 
-/// Paints the box of `node`: its shadows, then its background (a linear gradient replaces the colour), then its border
-/// (ADR 0070). The shadows are drawn last layer first, so the first layer is on top, as in CSS. A transparent background
+/// Paints the box of `node`: its shadows, then its background (a linear gradient replaces the colour), then its paint stack
+/// (M6, ADR 0076), then its border (ADR 0070). The shadows are drawn last layer first, so the first layer is on top, as in CSS. A transparent background
 /// is not filled.
 fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
     let b = node.painted;
@@ -743,6 +747,11 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
         painter.gradient(rect, c.radius * s, gradient.direction, &stops);
     } else if c.background[3] > 0 {
         painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(c.background, opacity));
+    }
+    for item in &node.paint {
+        match *item {
+            PaintItem::Fill(color) => painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(color, opacity)),
+        }
     }
     draw_border(node, painter, c, opacity);
 }
@@ -882,13 +891,14 @@ fn node_json(node: &Node) -> Json {
         _ => {
             // `style` is shown as the node's `style` and `computed` (ADR 0033), not as a prop. A `$` prop is an animation
             // binding of the site (`$spring:`, `$tween:`, ADR 0068), read by the UI, not a prop of the element.
-            // `id` (#121) is shown as the node's own `id`, not as a prop.
+            // `id` (#121) is shown as the node's own `id`, not as a prop. An empty `paint` (M6, ADR 0076) is the default, which
+            // is left out as the default `style` is, so the scenes of the programs that do not paint stay the same.
             let has_id = node_id(node).is_some();
-            for (label, value) in node
-                .props
-                .iter()
-                .filter(|(label, _)| &**label != "style" && !label.starts_with('$') && !(has_id && &**label == "id"))
-            {
+            for (label, value) in node.props.iter().filter(|(label, value)| {
+                let default_paint =
+                    &**label == "paint" && matches!(value.info().ty(), Ty::Array(_)) && value.array_len() == 0;
+                &**label != "style" && !label.starts_with('$') && !(has_id && &**label == "id") && !default_paint
+            }) {
                 props.insert(label.to_string(), scene_value(value));
             }
         }
@@ -1262,6 +1272,7 @@ mod tests {
             hovered: false,
             pressed: false,
             focused: false,
+            paint: Vec::new(),
             folded: Some(folded),
             animations: Vec::new(),
             ident: Rc::from("0"),

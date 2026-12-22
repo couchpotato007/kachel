@@ -1,0 +1,22 @@
+import "kachel/shell"
+
+-- A box with `on_click` and no button: its handler counts the clicks in the state of the bar (ADR 0076, point 9).
+component Card({output})
+  state clicks = 0
+  Column {
+    Box {
+      width = 120px,
+      height = 40px,
+      padding = 8px,
+      paint = [Fill(#334155ff)],
+      on_click = fn()
+        clicks = clicks + 1
+      end,
+      Text { text = "clicks {clicks}" },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Card {output = "HEADLESS-1"})
+end

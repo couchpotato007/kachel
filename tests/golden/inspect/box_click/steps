@@ -1,0 +1,8 @@
+# A click on a box with `on_click` (no button) runs its handler: the count shows in the state and in the tree.
+inspect --socket {socket} tree
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=20 action=move
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+inspect --socket {socket} state.get path=Card
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave

@@ -1,7 +1,7 @@
 -- The prelude: visible in every package without an import (SPEC 8, ADR 0014).
 
 --- The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async`, `Anchor`, `Placement`,
---- `Position` and `Keyboard`.
+--- `Position`, `Keyboard` and `Paint`.
 
 --- An optional value: `Some(a)` holds one, `None` holds none.
 pub enum Option[a]
@@ -60,4 +60,11 @@ pub enum Keyboard
   Never
   OnDemand
   Exclusive
+end
+
+--- One paint of an element's box, in a `paint` list (M6, ADR 0076): `Fill(c)` fills the box with the color `c`. The list is
+--- painted from the first paint to the last, so a later paint is on top of an earlier one. The order of the variants is
+--- fixed: the UI reads them by tag.
+pub enum Paint
+  Fill(Color)
 end

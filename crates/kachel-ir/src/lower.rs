@@ -1295,6 +1295,10 @@ impl<'a> Lowerer<'a> {
                         let (_, global) = self.enums.prelude_enum(name);
                         Ty::Enum { id: global, name: name.into(), args: Vec::new() }
                     }
+                    PropTy::Paints => {
+                        let (_, global) = self.enums.prelude_enum("Paint");
+                        Ty::Array(Box::new(Ty::Enum { id: global, name: "Paint".into(), args: Vec::new() }))
+                    }
                 };
                 let fill = match spec.fill {
                     PropFill::Required => Fill::Required,

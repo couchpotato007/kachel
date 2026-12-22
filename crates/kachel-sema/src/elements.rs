@@ -19,6 +19,8 @@ pub enum PropTy {
     Styles,
     /// A prelude enum by name (`Placement`, `Align`), a value of it (#118).
     Enum(&'static str),
+    /// `[Paint]`: the paint stack of an element's box, a list of the prelude enum `Paint` (M6, ADR 0076).
+    Paints,
 }
 
 /// How a prop is filled in when it is left out (SPEC 10.1). A value is the default of the prop.
@@ -70,13 +72,18 @@ static BUTTON_PROPS: [PropSpec; 9] = [
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
-/// The props of `Row`, `Column` and `Box`, in declaration order.
-static CONTAINER_PROPS: [PropSpec; 6] = [
+/// The props of `Row`, `Column` and `Box`, in declaration order. `on_click`, `padding`, `radius` and `paint` are the named
+/// properties of M6 (ADR 0076); they stand beside `style` only where `style` is not written (E0328).
+static CONTAINER_PROPS: [PropSpec; 10] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
@@ -134,4 +141,67 @@ pub fn key_record_ty() -> Ty {
         })
         .collect();
     Ty::Record(fields, None)
+}
+
+/// The candidate closest to `name` by the optimal-string-alignment distance (Damerau-Levenshtein with adjacent swaps), if
+/// it is within two edits and fewer than the length of `name`: a typo's hint (E0306). Ties go to the first candidate.
+pub fn closest_name<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let mut best: Option<(usize, &'a str)> = None;
+    for candidate in candidates {
+        let distance = osa_distance(name, candidate);
+        if distance <= 2 && distance < name.chars().count() && best.is_none_or(|(d, _)| distance < d) {
+            best = Some((distance, candidate));
+        }
+    }
+    best.map(|(_, candidate)| candidate)
+}
+
+/// The optimal-string-alignment distance between two strings, in characters.
+fn osa_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for j in 0..=b.len() {
+        d[0][j] = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typo_finds_the_closest_prop_within_two_edits() {
+        let props = ["on_key", "padding", "radius", "paint", "style", "id"];
+        assert_eq!(closest_name("padin", props), Some("padding"));
+        assert_eq!(closest_name("paddnig", props), Some("padding"));
+        assert_eq!(closest_name("raidus", props), Some("radius"));
+        assert_eq!(closest_name("pain", props), Some("paint"));
+    }
+
+    #[test]
+    fn a_name_far_from_every_prop_has_no_hint() {
+        let props = ["on_key", "padding", "radius", "paint", "style", "id"];
+        assert_eq!(closest_name("bogus", props), None);
+        assert_eq!(closest_name("margin", props), None);
+        assert_eq!(closest_name("x", props), None, "one letter is not a hint for any prop");
+    }
+
+    #[test]
+    fn the_closest_of_several_candidates_wins() {
+        assert_eq!(closest_name("widht", ["width", "height", "with"]), Some("width"));
+    }
 }
