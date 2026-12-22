@@ -1,0 +1,52 @@
+# sizes: width and height; min_width and max_width decide when the box is wider than its width, and max_height caps the 160px
+# height. The column stacks the boxes with gap 8.
+out.json #sz_width bounds = {"x": 0, "y": 0, "w": 48, "h": 16}
+out.json #sz_min_w bounds = {"x": 0, "y": 42, "w": 80, "h": 16}
+out.json #sz_min_w2 bounds = {"x": 0, "y": 66, "w": 50, "h": 6}
+out.json #sz_max_w bounds = {"x": 0, "y": 80, "w": 32, "h": 16}
+out.json #sz_max_w2 bounds = {"x": 0, "y": 104, "w": 20, "h": 16}
+out.json #sz_min_h bounds = {"x": 0, "y": 128, "w": 32, "h": 48}
+out.json #sz_max_h bounds = {"x": 0, "y": 184, "w": 32, "h": 24}
+# padding: the padded box is its child plus the padding on each side; align Start keeps the tops level.
+out.json #sp_all bounds = {"x": 208, "y": 12, "w": 18, "h": 18}
+out.json #sp_all computed.padding = [4, 4, 4, 4]
+out.json #sp_xy bounds = {"x": 234, "y": 12, "w": 26, "h": 18}
+out.json #sp_sides bounds = {"x": 268, "y": 12, "w": 34, "h": 26}
+out.json #sp_sides computed.padding = [12, 8, 4, 16]
+# margin_left 12 moves the box past the gap.
+out.json #sp_margin bounds = {"x": 322, "y": 12, "w": 10, "h": 10}
+# margins: a margin is space around the box, so it moves the box and the next one; the row's gap comes on top.
+out.json #mg_all bounds = {"x": 4, "y": 244, "w": 32, "h": 24}
+out.json #mg_all computed.margin = [4, 4, 4, 4]
+out.json #mg_x bounds = {"x": 52, "y": 240, "w": 32, "h": 24}
+out.json #mg_y bounds = {"x": 96, "y": 248, "w": 32, "h": 24}
+out.json #mg_right bounds = {"x": 132, "y": 240, "w": 32, "h": 24}
+out.json #mg_bottom bounds = {"x": 180, "y": 240, "w": 32, "h": 24}
+# precedence: padding_left 2 beats padding_x 6 beats padding 10 on the left, right and top; margin_top 4 beats margin 8 on top.
+out.json #pa computed.padding = [10, 6, 10, 2]
+out.json #pa bounds = {"x": 0, "y": 320, "w": 13, "h": 25}
+out.json #pb computed.margin = [4, 8, 8, 8]
+out.json #pb bounds = {"x": 29, "y": 324, "w": 5, "h": 5}
+out.json #pc computed.padding = [12, 0, 12, 0]
+out.json #pc computed.margin = [0, 3, 0, 3]
+out.json #pc bounds = {"x": 53, "y": 320, "w": 5, "h": 29}
+# one axis: padding_x adds to the width only, padding_y to the height only.
+out.json #px_x bounds = {"x": 407, "y": 7, "w": 11, "h": 5}
+out.json #px_y bounds = {"x": 407, "y": 17, "w": 5, "h": 23}
+# a border is a paint and takes no room; padding does.
+out.json #bd_auto bounds = {"x": 300, "y": 300, "w": 10, "h": 10}
+out.json #bd_pad bounds = {"x": 300, "y": 340, "w": 32, "h": 24}
+out.json #bd_pad computed.padding = [0, 1, 0, 0]
+# text boxes: the tag's box is its padding around the line; align_self End puts it at the bottom of the row's content
+# (80px high, padding 10px). Its width is the text's, so these two values are the one font check of this case.
+out.json #tag bounds = {"x": 310, "y": 139, "w": 36, "h": 31}
+out.json #tag computed.padding = [8, 8, 8, 8]
+out.json #tag props.paint = [{"Fill": "#3b4252ff"}]
+out.json #tag computed.radius = 6
+out.json #plain bounds.y = 110
+# text padding: a Text takes its padding per side; padding_top with padding_left gives the other sides 0.
+# Regression: a text with padding and a border draws its line inside them (merge of #118); the position of the line is checked
+# on the PNG of render/text, which holds the same Text.
+out.json #p2 computed.padding = [8, 8, 8, 8]
+out.json #pl4 computed.padding = [4, 0, 0, 16]
+out.json #bordered computed.padding = [8, 8, 8, 8]

@@ -1,8 +1,0 @@
--- A text with its own padding, radius and paint, placed at the end of its row's cross axis (M6, SPEC 10.7).
-component Tag()
-  Row {
-    padding = 10px, height = 80px, align = Start,
-    Text { id = "tag", text = "tag", size = 12px, padding = 8px, radius = 6px, paint = [Fill(#3b4252ff)], align_self = End },
-    Text { id = "plain", text = "plain", size = 12px, margin_left = 6px },
-  }
-end
