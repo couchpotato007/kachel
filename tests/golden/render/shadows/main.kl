@@ -1,16 +1,37 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- Every shadow step on a light background, and a coloured one (#113, ADR 0070): white boxes with the enough room around them
 -- for the blur.
 component Shadows()
-  Row { style = [s.p(8), s.gap(8), s.bg(s.slate_100), s.items_center],
-    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_2xs] },
-    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_xs] },
-    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_sm] },
-    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_md] },
-    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_lg] },
-    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_xl] },
-    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_2xl] },
-    Box { style = [s.w(20), s.h(20), s.bg(s.white), s.rounded_lg, s.shadow_lg, s.shadow_color(#2563eb80)] },
+  Row { padding = 32px, gap = 32px, align = Center, paint = [Fill(p.slate_100)],
+    Box { width = 80px, height = 80px, radius = 8px, paint = [Shadow({y = 1px, color = #0000000d}), Fill(p.white)] },
+    Box {
+      width = 80px, height = 80px, radius = 8px,
+      paint = [Shadow({y = 1px, blur = 2px, color = #0000000d}), Fill(p.white)],
+    },
+    Box {
+      width = 80px, height = 80px, radius = 8px,
+      paint = [Shadow({y = 1px, blur = 2px, spread = -1px, color = #0000001a}), Shadow({y = 1px, blur = 3px, color = #0000001a}), Fill(p.white)],
+    },
+    Box {
+      width = 80px, height = 80px, radius = 8px,
+      paint = [Shadow({y = 2px, blur = 4px, spread = -2px, color = #0000001a}), Shadow({y = 4px, blur = 6px, spread = -1px, color = #0000001a}), Fill(p.white)],
+    },
+    Box {
+      width = 80px, height = 80px, radius = 8px,
+      paint = [Shadow({y = 4px, blur = 6px, spread = -4px, color = #0000001a}), Shadow({y = 10px, blur = 15px, spread = -3px, color = #0000001a}), Fill(p.white)],
+    },
+    Box {
+      width = 80px, height = 80px, radius = 8px,
+      paint = [Shadow({y = 8px, blur = 10px, spread = -6px, color = #0000001a}), Shadow({y = 20px, blur = 25px, spread = -5px, color = #0000001a}), Fill(p.white)],
+    },
+    Box {
+      width = 80px, height = 80px, radius = 8px,
+      paint = [Shadow({y = 25px, blur = 50px, spread = -12px, color = #00000040}), Fill(p.white)],
+    },
+    Box {
+      width = 80px, height = 80px, radius = 8px,
+      paint = [Shadow({y = 4px, blur = 6px, spread = -4px, color = #2563eb80}), Shadow({y = 10px, blur = 15px, spread = -3px, color = #2563eb80}), Fill(p.white)],
+    },
   }
 end

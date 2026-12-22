@@ -1,7 +1,9 @@
-import "kachel/style" as s
 import "std/time"
 
 -- A box whose colour changes at each second: the change at 1000 ms starts a 500 ms transition.
 component Fade()
-  Box { style = [s.p(4), s.transition_colors, s.duration_500, s.ease_linear, s.bg(if time.format(time.now(1s), "%S") == "00" then #333333 else #5e81ac end)] }
+  Box {
+    padding = 16px,
+    paint = [Fill(if time.format(time.now(1s), "%S") == "00" then #333333 else #5e81ac end)] ~ Linear(500ms),
+  }
 end

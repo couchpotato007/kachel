@@ -1,15 +1,13 @@
-import "kachel/style" as s
-
 component Label({text = "default", color = #00ff00, size = 20px})
-  Text { text, style = [s.fg(color), s.text_px(size)] }
+  Text { text, color = color, size = size }
 end
 
 component Pair({left, right = "r"}: {left: string, right: string})
-  Row { style = [s.gap(1)], Label { text = left }, Label { text = right, color = #ff8800 } }
+  Row { gap = 4px, Label { text = left }, Label { text = right, color = #ff8800 } }
 end
 
 fn wrap(e: Element): Element
-  Row { style = [s.p_px(2px)], e }
+  Row { padding = 2px, e }
 end
 
 pub component Main()

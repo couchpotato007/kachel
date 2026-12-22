@@ -38,6 +38,7 @@
               "h": 20.0
             },
             "props": {
+              "size": 16.0,
               "text": "DP-1"
             },
             "children": [],
@@ -48,12 +49,7 @@
             },
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "text_base",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 0.0,

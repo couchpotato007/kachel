@@ -1,11 +1,11 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 -- A Text with padding and a border draws its line inside them, in its content box (found at the merge of #118: the line
 -- was drawn at the outer corner).
 component Bar()
-  Row { style = [s.gap(2), s.p(1)],
-    Text { text = "p2", style = [s.bg(s.slate_700), s.p(2)] },
-    Text { text = "pl4 pt1", style = [s.bg(s.slate_700), s.pl(4), s.pt(1)] },
-    Text { text = "border", style = [s.bg(s.slate_700), s.border_4, s.border_color(s.sky_400), s.p(1)] },
+  Row { padding = 4px, gap = 8px,
+    Text { text = "p2", padding = 8px, paint = [Fill(p.slate_700)] },
+    Text { text = "pl4 pt1", padding_top = 4px, padding_left = 16px, paint = [Fill(p.slate_700)] },
+    Text { text = "border", padding = 8px, paint = [Fill(p.slate_700), Border(4px, p.sky_400)] },
   }
 end

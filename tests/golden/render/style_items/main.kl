@@ -1,18 +1,18 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Items()
-  Column { style = [s.gap(2), s.p(2)],
-    Row { style = [s.h(26), s.items_start, s.bg(s.slate_200)],
-      Box { style = [s.w(8), s.h(8), s.bg(s.red_500)] },
-      Box { style = [s.w(8), s.h(4), s.bg(s.blue_500)] },
+  Column { padding = 8px, gap = 8px,
+    Row { height = 104px, align = Start, paint = [Fill(p.slate_200)],
+      Box { width = 32px, height = 32px, paint = [Fill(p.red_500)] },
+      Box { width = 32px, height = 16px, paint = [Fill(p.blue_500)] },
     },
-    Row { style = [s.h(26), s.items_center, s.bg(s.slate_200)],
-      Box { style = [s.w(8), s.h(8), s.bg(s.red_500)] },
-      Box { style = [s.w(8), s.h(4), s.bg(s.blue_500)] },
+    Row { height = 104px, align = Center, paint = [Fill(p.slate_200)],
+      Box { width = 32px, height = 32px, paint = [Fill(p.red_500)] },
+      Box { width = 32px, height = 16px, paint = [Fill(p.blue_500)] },
     },
-    Row { style = [s.h(26), s.items_end, s.bg(s.slate_200)],
-      Box { style = [s.w(8), s.h(8), s.bg(s.red_500)] },
-      Box { style = [s.w(8), s.h(4), s.bg(s.blue_500)] },
+    Row { height = 104px, align = End, paint = [Fill(p.slate_200)],
+      Box { width = 32px, height = 32px, paint = [Fill(p.red_500)] },
+      Box { width = 32px, height = 16px, paint = [Fill(p.blue_500)] },
     },
   }
 end

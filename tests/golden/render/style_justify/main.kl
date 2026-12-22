@@ -1,10 +1,10 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Justify()
-  Column { style = [s.gap(2), s.p(2)],
-    Row { style = [s.w(60), s.justify_start, s.bg(s.slate_200)], Text { text = "start" } },
-    Row { style = [s.w(60), s.justify_center, s.bg(s.slate_200)], Text { text = "center" } },
-    Row { style = [s.w(60), s.justify_end, s.bg(s.slate_200)], Text { text = "end" } },
-    Row { style = [s.w(60), s.justify_between, s.bg(s.slate_200)], Text { text = "a" }, Text { text = "b" } },
+  Column { padding = 8px, gap = 8px,
+    Row { width = 240px, justify = Start, paint = [Fill(p.slate_200)], Text { text = "start" } },
+    Row { width = 240px, justify = Center, paint = [Fill(p.slate_200)], Text { text = "center" } },
+    Row { width = 240px, justify = End, paint = [Fill(p.slate_200)], Text { text = "end" } },
+    Row { width = 240px, justify = Between, paint = [Fill(p.slate_200)], Text { text = "a" }, Text { text = "b" } },
   }
 end

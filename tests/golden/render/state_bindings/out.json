@@ -26,7 +26,9 @@
           "w": 200.0,
           "h": 120.0
         },
-        "props": {},
+        "props": {
+          "gap": 4.0
+        },
         "children": [
           {
             "type": "Badge",
@@ -248,7 +250,7 @@
             }
           },
           {
-            "type": "Button",
+            "type": "Text",
             "component": false,
             "bounds": {
               "x": 0.0,
@@ -257,32 +259,22 @@
               "h": 26.0
             },
             "props": {
-              "active": false,
+              "color": "#ffffffff",
               "on_click": true,
+              "padding": 4.0,
+              "paint": [
+                {
+                  "Fill": "#333333ff"
+                }
+              ],
+              "radius": 4.0,
               "text": "+"
             },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "p(1)",
-                "overridden": false
-              },
-              {
-                "utility": "rounded_sm",
-                "overridden": false
-              },
-              {
-                "utility": "bg(#333333ff)",
-                "overridden": false
-              },
-              {
-                "utility": "fg(#ffffffff)",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 4.0,
@@ -296,7 +288,7 @@
                 0.0,
                 0.0
               ],
-              "background": "#333333ff",
+              "background": "#00000000",
               "border": [
                 0.0,
                 0.0,
@@ -318,12 +310,7 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [
-          {
-            "utility": "gap(1)",
-            "overridden": false
-          }
-        ],
+        "style": [],
         "computed": {
           "padding": [
             0.0,

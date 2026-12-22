@@ -1,18 +1,21 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Margins()
-  Box { style = [s.p(2), s.bg(s.slate_900)],
-    Row { style = [s.gap(1)],
-      Box { style = [s.m(1), s.w(8), s.h(6), s.bg(s.blue_500)] },
-      Box { style = [s.mx(2), s.w(8), s.h(6), s.bg(s.red_500)] },
-      Box { style = [s.my(2), s.w(8), s.h(6), s.bg(s.emerald_500)] },
-      Box { style = [s.mr(3), s.w(8), s.h(6), s.bg(s.amber_400)] },
-      Box { style = [s.mb(3), s.w(8), s.h(6), s.bg(s.sky_400)] },
+  Box { padding = 8px, paint = [Fill(p.slate_900)],
+    Row { gap = 4px,
+      Box { margin = 4px, width = 32px, height = 24px, paint = [Fill(p.blue_500)] },
+      Box { margin_x = 8px, width = 32px, height = 24px, paint = [Fill(p.red_500)] },
+      Box { margin_y = 8px, width = 32px, height = 24px, paint = [Fill(p.emerald_500)] },
+      Box { margin_right = 12px, width = 32px, height = 24px, paint = [Fill(p.amber_400)] },
+      Box { margin_bottom = 12px, width = 32px, height = 24px, paint = [Fill(p.sky_400)] },
     },
-    Row { style = [s.gap(1), s.mt(1), s.w(20), s.h(8), s.bg(s.slate_700)],
-      Box { style = [s.shrink, s.w(16), s.h(8), s.bg(s.violet_500)] },
-      Box { style = [s.shrink_0, s.w(8), s.h(8), s.bg(s.pink_500)] },
+    Row { margin_top = 4px, gap = 4px, width = 80px, height = 32px, paint = [Fill(p.slate_700)],
+      Box { shrink = 1, width = 64px, height = 32px, paint = [Fill(p.violet_500)] },
+      Box { shrink = 0, width = 32px, height = 32px, paint = [Fill(p.pink_500)] },
     },
-    Box { style = [s.mt(1), s.border_r, s.border_color(s.white), s.w(8), s.h(6), s.bg(s.blue_500)] },
+    Box {
+      padding_right = 1px, margin_top = 4px, width = 32px, height = 24px,
+      paint = [Fill(p.blue_500), BorderRight(1px, p.white)],
+    },
   }
 end

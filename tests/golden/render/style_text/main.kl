@@ -1,14 +1,14 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Sizes()
-  Column { style = [s.p(2), s.gap(1), s.bg(s.slate_900), s.fg(s.slate_100)],
-    Text { text = "text_xs 12px", style = [s.text_xs] },
-    Text { text = "text_sm 14px", style = [s.text_sm] },
-    Text { text = "text_base 16px", style = [s.text_base] },
-    Text { text = "text_lg 18px", style = [s.text_lg] },
-    Text { text = "text_xl 20px", style = [s.text_xl] },
-    Text { text = "text_2xl 24px", style = [s.text_2xl] },
-    Text { text = "text_3xl 30px", style = [s.text_3xl] },
-    Text { text = "text_px 9px", style = [s.text_px(9px)] },
+  Column { padding = 8px, gap = 4px, color = p.slate_100, paint = [Fill(p.slate_900)],
+    Text { text = "text_xs 12px", size = 12px },
+    Text { text = "text_sm 14px", size = 14px },
+    Text { text = "text_base 16px", size = 16px },
+    Text { text = "text_lg 18px", size = 18px },
+    Text { text = "text_xl 20px", size = 20px },
+    Text { text = "text_2xl 24px", size = 24px },
+    Text { text = "text_3xl 30px", size = 30px },
+    Text { text = "text_px 9px", size = 9px },
   }
 end

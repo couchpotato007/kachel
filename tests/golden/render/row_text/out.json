@@ -26,7 +26,9 @@
           "w": 200.0,
           "h": 40.0
         },
-        "props": {},
+        "props": {
+          "gap": 6.0
+        },
         "children": [
           {
             "type": "Text",
@@ -86,6 +88,7 @@
               "h": 18.0
             },
             "props": {
+              "color": "#ff0000ff",
               "text": "world"
             },
             "children": [],
@@ -96,12 +99,7 @@
             },
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "fg(#ff0000ff)",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 0.0,
@@ -137,12 +135,7 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [
-          {
-            "utility": "gap_px(6px)",
-            "overridden": false
-          }
-        ],
+        "style": [],
         "computed": {
           "padding": [
             0.0,

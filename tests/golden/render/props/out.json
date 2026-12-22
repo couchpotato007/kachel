@@ -29,12 +29,16 @@
           "h": 30.0
         },
         "props": {
+          "color": "#ff8800ff",
+          "size": 24.0,
           "text": "Hi"
         },
         "children": [],
         "bindings": {
-          "style": [
-            "prop Label.color",
+          "color": [
+            "prop Label.color"
+          ],
+          "size": [
             "prop Label.size"
           ],
           "text": [
@@ -43,16 +47,7 @@
         },
         "hovered": false,
         "pressed": false,
-        "style": [
-          {
-            "utility": "fg(#ff8800ff)",
-            "overridden": false
-          },
-          {
-            "utility": "text_2xl",
-            "overridden": false
-          }
-        ],
+        "style": [],
         "computed": {
           "padding": [
             0.0,

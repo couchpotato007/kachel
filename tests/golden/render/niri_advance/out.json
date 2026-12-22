@@ -26,10 +26,12 @@
           "w": 200.0,
           "h": 40.0
         },
-        "props": {},
+        "props": {
+          "gap": 6.0
+        },
         "children": [
           {
-            "type": "Button",
+            "type": "Text",
             "component": false,
             "bounds": {
               "x": 0.0,
@@ -38,32 +40,22 @@
               "h": 26.0
             },
             "props": {
-              "active": false,
+              "color": "#ffffffff",
               "on_click": true,
+              "padding": 4.0,
+              "paint": [
+                {
+                  "Fill": "#333333ff"
+                }
+              ],
+              "radius": 4.0,
               "text": "1"
             },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "p(1)",
-                "overridden": false
-              },
-              {
-                "utility": "rounded_sm",
-                "overridden": false
-              },
-              {
-                "utility": "bg(#333333ff)",
-                "overridden": false
-              },
-              {
-                "utility": "fg(#ffffffff)",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 4.0,
@@ -77,7 +69,7 @@
                 0.0,
                 0.0
               ],
-              "background": "#333333ff",
+              "background": "#00000000",
               "border": [
                 0.0,
                 0.0,
@@ -96,7 +88,7 @@
             }
           },
           {
-            "type": "Button",
+            "type": "Text",
             "component": false,
             "bounds": {
               "x": 23.0,
@@ -105,32 +97,22 @@
               "h": 26.0
             },
             "props": {
-              "active": true,
+              "color": "#ffffffff",
               "on_click": true,
+              "padding": 4.0,
+              "paint": [
+                {
+                  "Fill": "#5e81acff"
+                }
+              ],
+              "radius": 4.0,
               "text": "2"
             },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "p(1)",
-                "overridden": false
-              },
-              {
-                "utility": "rounded_sm",
-                "overridden": false
-              },
-              {
-                "utility": "bg(#5e81acff)",
-                "overridden": false
-              },
-              {
-                "utility": "fg(#ffffffff)",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 4.0,
@@ -144,7 +126,7 @@
                 0.0,
                 0.0
               ],
-              "background": "#5e81acff",
+              "background": "#00000000",
               "border": [
                 0.0,
                 0.0,
@@ -166,12 +148,7 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [
-          {
-            "utility": "gap_px(6px)",
-            "overridden": false
-          }
-        ],
+        "style": [],
         "computed": {
           "padding": [
             0.0,

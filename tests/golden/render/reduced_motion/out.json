@@ -24,10 +24,21 @@
           "w": 40.0,
           "h": 40.0
         },
-        "props": {},
+        "props": {
+          "padding": 16.0,
+          "paint": [
+            {
+              "Fill": "#5e81acff"
+            }
+          ],
+          "translate_y": 8.0
+        },
         "children": [],
         "bindings": {
-          "style": [
+          "paint": [
+            "source time.now(1s)"
+          ],
+          "translate_y": [
             "source time.now(1s)"
           ]
         },
@@ -39,32 +50,7 @@
           "w": 40.0,
           "h": 40.0
         },
-        "style": [
-          {
-            "utility": "p(4)",
-            "overridden": false
-          },
-          {
-            "utility": "transition_all",
-            "overridden": false
-          },
-          {
-            "utility": "duration_500",
-            "overridden": false
-          },
-          {
-            "utility": "ease_linear",
-            "overridden": false
-          },
-          {
-            "utility": "translate_y(2)",
-            "overridden": false
-          },
-          {
-            "utility": "bg(#5e81acff)",
-            "overridden": false
-          }
-        ],
+        "style": [],
         "computed": {
           "padding": [
             16.0,
@@ -79,7 +65,7 @@
             0.0
           ],
           "gap": 0.0,
-          "background": "#445161ff",
+          "background": "#00000000",
           "border": [
             0.0,
             0.0,
@@ -95,17 +81,6 @@
             "0px",
             "8px"
           ],
-          "transition": {
-            "groups": [
-              "colors",
-              "opacity",
-              "shadow",
-              "transform",
-              "layout"
-            ],
-            "duration": "500ms",
-            "easing": "linear"
-          },
           "inherited": [],
           "grow": 0.0,
           "shrink": 1.0,
@@ -113,15 +88,25 @@
           "justify": "start",
           "items": "start"
         },
-        "animations": [
+        "paint_shown": [
           {
-            "property": "background",
-            "from": "#333333ff",
-            "to": "#5e81acff",
-            "progress": 0.4,
-            "kind": "transition"
+            "layer": {
+              "Fill": "#333333ff"
+            },
+            "alpha": 0.6000000238418579
+          },
+          {
+            "layer": {
+              "Fill": "#5e81acff"
+            },
+            "alpha": 0.4000000059604645
           }
-        ]
+        ],
+        "paint_run": {
+          "mode": "fade",
+          "progress": 0.4,
+          "kind": "tween"
+        }
       }
     ],
     "bindings": {},

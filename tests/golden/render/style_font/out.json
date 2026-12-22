@@ -24,7 +24,17 @@
           "w": 420.0,
           "h": 160.0
         },
-        "props": {},
+        "props": {
+          "color": "#f1f5f9ff",
+          "gap": 4.0,
+          "padding": 8.0,
+          "paint": [
+            {
+              "Fill": "#0f172aff"
+            }
+          ],
+          "size": 18.0
+        },
         "children": [
           {
             "type": "Text",
@@ -36,18 +46,14 @@
               "h": 23.0
             },
             "props": {
-              "text": "font_normal 400: Kachel 12:34"
+              "text": "font_normal 400: Kachel 12:34",
+              "weight": 400
             },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "font_normal",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 0.0,
@@ -92,18 +98,14 @@
               "h": 22.0
             },
             "props": {
-              "text": "font_medium 500: Kachel 12:34"
+              "text": "font_medium 500: Kachel 12:34",
+              "weight": 500
             },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "font_medium",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 0.0,
@@ -148,18 +150,14 @@
               "h": 23.0
             },
             "props": {
-              "text": "font_semibold 600: Kachel 12:34"
+              "text": "font_semibold 600: Kachel 12:34",
+              "weight": 600
             },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "font_semibold",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 0.0,
@@ -204,18 +202,14 @@
               "h": 22.0
             },
             "props": {
-              "text": "font_bold 700: Kachel 12:34"
+              "text": "font_bold 700: Kachel 12:34",
+              "weight": 700
             },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "font_bold",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 0.0,
@@ -260,18 +254,14 @@
               "h": 23.0
             },
             "props": {
-              "text": "font_weight(550): Kachel 12:34"
+              "text": "font_weight(550): Kachel 12:34",
+              "weight": 550
             },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "font_weight(550)",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 0.0,
@@ -310,28 +300,7 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [
-          {
-            "utility": "p(2)",
-            "overridden": false
-          },
-          {
-            "utility": "gap(1)",
-            "overridden": false
-          },
-          {
-            "utility": "bg(#0f172aff)",
-            "overridden": false
-          },
-          {
-            "utility": "fg(#f1f5f9ff)",
-            "overridden": false
-          },
-          {
-            "utility": "text_lg",
-            "overridden": false
-          }
-        ],
+        "style": [],
         "computed": {
           "padding": [
             8.0,
@@ -346,7 +315,7 @@
             0.0
           ],
           "gap": 4.0,
-          "background": "#0f172aff",
+          "background": "#00000000",
           "border": [
             0.0,
             0.0,

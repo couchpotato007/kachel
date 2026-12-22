@@ -1,11 +1,11 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Fonts()
-  Column { style = [s.p(2), s.gap(1), s.bg(s.slate_900), s.fg(s.slate_100), s.text_lg],
-    Text { text = "font_normal 400: Kachel 12:34", style = [s.font_normal] },
-    Text { text = "font_medium 500: Kachel 12:34", style = [s.font_medium] },
-    Text { text = "font_semibold 600: Kachel 12:34", style = [s.font_semibold] },
-    Text { text = "font_bold 700: Kachel 12:34", style = [s.font_bold] },
-    Text { text = "font_weight(550): Kachel 12:34", style = [s.font_weight(550)] },
+  Column { padding = 8px, gap = 4px, color = p.slate_100, size = 18px, paint = [Fill(p.slate_900)],
+    Text { text = "font_normal 400: Kachel 12:34", weight = 400 },
+    Text { text = "font_medium 500: Kachel 12:34", weight = 500 },
+    Text { text = "font_semibold 600: Kachel 12:34", weight = 600 },
+    Text { text = "font_bold 700: Kachel 12:34", weight = 700 },
+    Text { text = "font_weight(550): Kachel 12:34", weight = 550 },
   }
 end

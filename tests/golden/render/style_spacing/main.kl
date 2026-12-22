@@ -1,12 +1,15 @@
-import "kachel/style" as s
+import "kachel/palette" as p
 
 component Spacing()
-  Box { style = [s.p(2), s.bg(s.slate_800)],
-    Row { style = [s.gap(2), s.mt(1)],
-      Box { style = [s.p(1), s.bg(s.blue_500)], Text { text = "p1" } },
-      Box { style = [s.px(2), s.py(1), s.bg(s.red_500)], Text { text = "px py" } },
-      Box { style = [s.pt(3), s.pr(2), s.pb(1), s.pl(4), s.bg(s.emerald_500)], Text { text = "sides" } },
-      Box { style = [s.ml(3), s.bg(s.amber_400)], Text { text = "ml" } },
+  Box { padding = 8px, paint = [Fill(p.slate_800)],
+    Row { margin_top = 4px, gap = 8px,
+      Box { padding = 4px, paint = [Fill(p.blue_500)], Text { text = "p1" } },
+      Box { padding_x = 8px, padding_y = 4px, paint = [Fill(p.red_500)], Text { text = "px py" } },
+      Box {
+        padding_top = 12px, padding_right = 8px, padding_bottom = 4px, padding_left = 16px,
+        paint = [Fill(p.emerald_500)], Text { text = "sides" },
+      },
+      Box { margin_left = 12px, paint = [Fill(p.amber_400)], Text { text = "ml" } },
     },
   }
 end

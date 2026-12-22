@@ -24,7 +24,18 @@
           "w": 240.0,
           "h": 120.0
         },
-        "props": {},
+        "props": {
+          "color": "#38bdf8ff",
+          "gap": 4.0,
+          "padding": 8.0,
+          "paint": [
+            {
+              "Fill": "#0f172aff"
+            }
+          ],
+          "size": 14.0,
+          "weight": 700
+        },
         "children": [
           {
             "type": "Text",
@@ -88,18 +99,14 @@
               "h": 17.0
             },
             "props": {
+              "color": "#f59e0bff",
               "text": "overrides fg"
             },
             "children": [],
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "fg(#f59e0bff)",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 0.0,
@@ -143,7 +150,9 @@
               "w": 158.0,
               "h": 26.0
             },
-            "props": {},
+            "props": {
+              "padding": 4.0
+            },
             "children": [
               {
                 "type": "Text",
@@ -201,12 +210,7 @@
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [
-              {
-                "utility": "p(1)",
-                "overridden": false
-              }
-            ],
+            "style": [],
             "computed": {
               "padding": [
                 4.0,
@@ -249,32 +253,7 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [
-          {
-            "utility": "fg(#38bdf8ff)",
-            "overridden": false
-          },
-          {
-            "utility": "text_sm",
-            "overridden": false
-          },
-          {
-            "utility": "font_bold",
-            "overridden": false
-          },
-          {
-            "utility": "p(2)",
-            "overridden": false
-          },
-          {
-            "utility": "gap(1)",
-            "overridden": false
-          },
-          {
-            "utility": "bg(#0f172aff)",
-            "overridden": false
-          }
-        ],
+        "style": [],
         "computed": {
           "padding": [
             8.0,
@@ -289,7 +268,7 @@
             0.0
           ],
           "gap": 4.0,
-          "background": "#0f172aff",
+          "background": "#00000000",
           "border": [
             0.0,
             0.0,
