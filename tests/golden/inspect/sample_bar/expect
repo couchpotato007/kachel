@@ -1,0 +1,80 @@
+# The paths below reach the nodes of one bar by their position: the ids of the workspaces and the clock are the same on both bars,
+# so a selector by id would find two of them. DP-1 workspace 1 is `surfaces.bar-DP-1.root.children[0].children[0].children[0].children[0].children[0]`; its clock is `surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0]`.
+
+# At rest: DP-1 has workspace 1 (focused, 32 px wide) and workspace 2 (20 px, at x 42); the clock shows 10:00 at the right edge.
+step:start . surfaces.bar-DP-1.root.children[0].children[0].children[0].children[0].children[0].bounds.w = 32
+step:start #ws-2 bounds = {"x": 42, "y": 2, "w": 20, "h": 26}
+step:start . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].props.text = "10:00"
+step:start . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].bounds.x = 1876
+# HDMI-A-1 workspace 1 has an urgent window: the red dot (`urgent-1`, unique to that bar) starts from a scale of 0.
+step:start #urgent-1 bounds = {"x": 16, "y": 4, "w": 6, "h": 6}
+step:start #urgent-1 animations[0].kind = "starting"
+step:start . surfaces.bar-HDMI-A-1.root.children[0].children[1].children[0].children[0].props.text = "10:00"
+
+# Hover: the pointer over workspace 2 makes it hovered, and its hover paint fades in over 300 ms: 100 ms in, the fade is a third
+# of the way (progress 0.333); after 300 ms it has settled.
+step:hover_in . hovered = ["0", "0/0", "0/0/0", "0/0/0/0", "0/0/0/0/1", "0/0/0/0/1/0", "0/0/0/0/1/0/0"]
+step:hover_100_tree #ws-2 modifiers[0].active = true
+step:hover_100_tree #ws-2 animations[0].property = "paint[2].color"
+step:hover_100_tree #ws-2 animations[0].progress = 0.333
+step:hover_300_tree #ws-2 animations = absent
+step:hover_300_tree #ws-2 hovered = true
+
+# Pressed: the button shrinks to 0.95 of its size, about its centre (20 px become 19 px, so it moves 0.5 px right).
+step:press_down . pressed = "0/0/0/0/1/0"
+step:press_tree #ws-2 modifiers[1].active = true
+step:press_tree #ws-2 painted.w = 19
+step:press_tree #ws-2 painted.x = 42.5
+step:press_tree #ws-2 painted.h = 24.7
+step:press_leave . hovered = []
+
+# Click (the reply is text, so the spring shows the click): workspace 2 is focused, so it springs wider (min_width, Bouncy) and workspace 1 springs narrower: 100 ms in, both springs
+# are on their way (their widths are not yet at the end values, 32 and 20).
+step:click_tree #ws-2 animations[0].kind = "spring"
+step:click_tree #ws-2 animations[0].property = "min_width"
+step:click_tree . surfaces.bar-DP-1.root.children[0].children[0].children[0].children[0].children[0].animations[0].kind = "spring"
+
+# niri got the request for workspace 2 (id 2).
+step:focus_log . . = [{"FocusWorkspace": {"reference": {"Id": 2}}}]
+
+# A minute later the clock shows 10:01, and the focus has moved to workspace 2 (32 px), workspace 1 is 20 px and settled.
+step:minute_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].props.text = "10:01"
+step:minute_tree #ws-2 bounds.w = 32
+step:minute_tree #ws-2 animations = absent
+step:minute_tree . surfaces.bar-DP-1.root.children[0].children[0].children[0].children[0].children[0].bounds.w = 20
+step:urgent_tree #urgent-1 animations = absent
+step:urgent_tree #urgent-1 bounds.w = 6
+
+# A click on the clock shows the calendar: its panel is at the top right of the output (1684 + 236 = 1920), and 200 ms of its
+# slide: 100 ms in, the starting run is half-way.
+step:cal_mid . surfaces.panel-1.position = {"x": 1684, "y": 0}
+step:cal_mid . surfaces.panel-1.root.animations[0].kind = "starting"
+step:cal_mid . surfaces.panel-1.root.animations[0].progress = 0.5
+step:cal_mid #calendar-title props.text = "December 2026"
+step:cal_tree . surfaces.panel-1.root.animations = absent
+step:cal_tree #calendar-title props.text = "December 2026"
+
+# Escape on the calendar closes it through its on_dismiss; the date beside the clock goes with it, and the clock is the first
+# child of its row again.
+step:esc_tree . surfaces.panel-1 = absent
+step:esc_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].props.text = "10:01"
+step:esc_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].id = "clock"
+
+# Reopen the calendar, then a press on workspace 2: the calendar is dismissed by the press and the press is consumed, so the
+# calendar is gone, nothing is pressed or clicked on the workspace, and niri got no second request.
+step:ws2_down . pressed = null
+step:ws2_up . clicked = null
+step:ws2_log . . = [{"FocusWorkspace": {"reference": {"Id": 2}}}]
+step:ws2_tree . surfaces.panel-1 = absent
+step:ws2_tree #ws-2 bounds.w = 32
+
+# The pointer over the clock: the clock is hovered and its text shows the seconds (10:01:01 after 1.136 s of the fake clock), in
+# its own bounds (63 px, right-aligned: 1920 - 4 - 63 = 1853). The long date is a tooltip below the clock's row (y 24), slid
+# left to the output's right edge (1727 + 193 = 1920). A tooltip does not grab.
+step:clock_move . hovered = ["0", "0/0", "0/0/1", "0/0/1/0", "0/0/1/0/0"]
+step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].props.text = "10:01:01"
+step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].hovered = true
+step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].bounds = {"x": 1853, "y": 6, "w": 63, "h": 18}
+step:tooltip_tree . surfaces.popup-1.parent = "bar-DP-1"
+step:tooltip_tree . surfaces.popup-1.position = {"x": 1727, "y": 24}
+step:tooltip_tree . surfaces.popup-1.grab = false

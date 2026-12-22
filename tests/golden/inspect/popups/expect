@@ -1,0 +1,34 @@
+# Placement (band 0): a Below popup sits under its box, at the box's bottom (y 21 + 18 = 39), centred on the box and clamped
+# to the left edge of the output (its box is too far left for its width).
+step:start . surfaces.popup-1.position = {"x": 0, "y": 39}
+step:start . surfaces.popup-1.parent = "bar-HEADLESS-1"
+# An Above popup on the top edge has no room above, so it flips below its box (y 39), centred on the box at x 45 (43 wide).
+step:start . surfaces.popup-2.position = {"x": 37, "y": 39}
+# Left and Right: beside the box, vertically centred on it (y 13 = 21 + 9 - 17).
+step:start . surfaces.popup-3.position = {"x": 49, "y": 13}
+step:start . surfaces.popup-4.position = {"x": 144, "y": 13}
+
+# Alignment (band 1): a Below popup with an offset of 4 px sits under its box (y 99 + 4 = 103). Start aligns on the box's
+# left edge (x 4), Center on its middle (box at 37, 45 wide: 59.5 - 30.5 = 29), End on its right edge (box at 82, 26 wide: 108 - 42 = 66).
+step:start . surfaces.popup-5.position = {"x": 4, "y": 103}
+step:start . surfaces.popup-6.position = {"x": 29, "y": 103}
+step:start . surfaces.popup-7.position = {"x": 66, "y": 103}
+
+# Nesting (band 2): the outer popup is below its box; the inner popup is parented to the outer one, and placed Right of the
+# inner box (x 44 = the box's right edge) and centred on it vertically (y -4 = (26 - 34) / 2, in the outer popup's space).
+step:start . surfaces.popup-8.position = {"x": 0.5, "y": 159}
+step:start . surfaces.popup-9.parent = "popup-8"
+step:start . surfaces.popup-9.position = {"x": 44, "y": -4}
+
+# Sliding (band 3): centred under a box at the right edge (its centre at 1881.5), a 150 px popup would leave the output, so it
+# slides left until its right edge is on the output's edge (1920): x 1770.
+step:start . surfaces.popup-10.position = {"x": 1770, "y": 219}
+
+# Toggle (band 4): the popup exists only while the state is open. Its box is clamped to the left edge as above.
+step:menu_open . surfaces.popup-12.position = {"x": 0, "y": 279}
+step:menu_open . surfaces.popup-12.size.w = 95
+step:menu_closed . surfaces.popup-12 = absent
+
+# A button inside a popup (band 5): its click runs the handler on the bar's state, and the bar shows it.
+step:inside . surfaces.bar-HEADLESS-1.root.state.taps = "x"
+step:inside #taps props.text = "x"

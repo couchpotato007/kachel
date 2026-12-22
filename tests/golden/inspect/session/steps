@@ -1,0 +1,21 @@
+# The first tree: a bar per output with its name and its clicks, the workspaces of the output, the clock, and the duplicate id.
+first: inspect --socket {socket} --json tree
+# The state of the bar is set and read; a click on the second workspace of DP-1 counts and asks niri to focus it.
+state_set: inspect --socket {socket} state.set path=Bar name=clicks value=5
+state_get: inspect --socket {socket} --json state.get path=Bar
+state_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+click_ws: inspect --socket {socket} click surface=bar-DP-1 node=0/0/2
+click_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+focus_log: inspect --socket {socket} --json fake.log service=niri
+# The clock moves with the fake clock.
+tick: inspect --socket {socket} clock.advance by=1000
+tick_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+shot: inspect --socket {socket} screenshot surface=bar-DP-1 --out shot.png
+# The log: what `main` printed, the warning, and what the click printed; `since` gives the entries after a sequence number.
+logs_all: inspect --socket {socket} --json logs
+logs_since: inspect --socket {socket} --json logs since=2
+logs_none: inspect --socket {socket} --json logs since=99
+# A reload keeps the state of the bar; a click with the revision read before the reload is refused (E0034).
+reload: inspect --socket {socket} --json reload
+reload_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+stale_click: ! inspect --socket {socket} --json click surface=bar-DP-1 node=0/0/1 revision=1

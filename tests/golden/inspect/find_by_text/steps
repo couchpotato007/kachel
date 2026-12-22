@@ -1,2 +1,0 @@
-# `find` by text: a part of the text prop, case sensitive.
-inspect --socket {socket} find text=clo

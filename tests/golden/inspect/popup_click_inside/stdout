@@ -1,4 +1,0 @@
-$ inspect --socket {socket} click surface=popup-1 node=0/0/0
-clicked 0/0/0
-$ inspect --socket {socket} state.get path=Bar
-state taps = "x"

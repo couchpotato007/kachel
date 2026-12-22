@@ -1,0 +1,15 @@
+# `find` by id: the node that has the id, with its path for `click`.
+by_id: inspect --socket {socket} --json find id=go
+# `find` by text: a part of the text prop, case sensitive: the element with the id `clock` and the plain text `clock`.
+by_text: inspect --socket {socket} --json find text=clo
+# `find` by type: every Text of the surfaces, in tree order (the row of four, then the two items).
+by_type: inspect --socket {socket} --json find type=Text
+# Two criteria: both must match, so only the element with the id `clock` and the text `clock`.
+combined: inspect --socket {socket} --json find id=clock text=clock
+# No match: the reply has no matches.
+none: inspect --socket {socket} --json find id=missing
+# Two elements with one id at run time: `find` gives both, and the tree gives the surface its warning.
+dup_find: inspect --socket {socket} --json find id=row
+dup_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The scene shows an id on the node that has one; the text without an id shows none.
+scene: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

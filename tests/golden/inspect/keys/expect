@@ -1,0 +1,23 @@
+# Focus: before a click the key starts at the root and nothing is focused, so nothing handles it.
+step:key_none . handled_by = null
+step:key_none . focused = null
+
+# The click focuses the box (`0/0/0`, the nearest ancestor with `on_key`). The Column has seen no key yet; the click set `last`.
+step:click_tree . surfaces.bar-HEADLESS-1.root.state.column_keys = 1
+step:click_tree . surfaces.bar-HEADLESS-1.root.state.last = "clicked"
+
+# Bubbling: Down is handled by the focused box, so the Column does not see it and its count stays.
+step:key_down . handled_by = "0/0/0"
+step:key_down . focused = "0/0/0"
+
+# Bubbling: Escape is not handled by the box, so it goes up to the Column (`0/0`), which handles it.
+step:key_escape . handled_by = "0/0"
+step:key_escape . focused = "0/0/0"
+
+# Modifiers: an unhandled key with ctrl reaches the Column, which sees `ctrl` and the key name.
+step:key_ctrl . handled_by = null
+step:key_ctrl . focused = "0/0/0"
+step:end_tree . surfaces.bar-HEADLESS-1.root.state.column_keys = 3
+step:end_tree . surfaces.bar-HEADLESS-1.root.state.column_ctrl = true
+step:end_tree . surfaces.bar-HEADLESS-1.root.state.box_keys = 1
+step:end_tree . surfaces.bar-HEADLESS-1.root.state.last = "x"

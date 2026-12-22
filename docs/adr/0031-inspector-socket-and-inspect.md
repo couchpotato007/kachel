@@ -63,7 +63,7 @@ exist; this ADR fixes what the socket adds to them.
 - The diagnostic codes E0011 (no socket), E0012 (several sockets), E0013 (the socket does not answer), E0014 (`time.advance`
   without a fake clock) and E0015 (the socket cannot be opened) are new. Each has an explain text and a golden case under
   `tests/golden/inspect/`.
-- The golden harness has a case kind with a `steps` file (`tests/golden/inspect/shell_session`): `cmd` starts the shell in
+- The golden harness has a case kind with a `steps` file (`tests/golden/inspect/session`): `cmd` starts the shell in
   the background with `{socket}` for its socket; each step line is a `kachel` command with `{socket}`; the transcript is
   compared, and the shell is killed at the end, also on failure. A step that is expected to fail starts with `! ` (the
   harness strips it before running): a step without it fails the case on a non-zero exit or an `error[` line, and a

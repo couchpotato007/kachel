@@ -1,2 +1,0 @@
-# panel_popup_named (M6-02): padding, radius and paint on a panel and its popup, a popup at least 80px wide.
-inspect --socket {socket} --json tree

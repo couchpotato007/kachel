@@ -1,3 +1,0 @@
-$ inspect --socket {socket} find surface=bar-HEADLESS-1
-error[E0025]: `find` needs `type`, `text` or `id`
-exit 1

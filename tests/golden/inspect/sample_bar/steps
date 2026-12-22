@@ -1,51 +1,51 @@
-# The two bars of the fake niri, then the pointer over workspace 2 of DP-1: its hover fade is mid-way 100 ms in and settled
-# after 300 ms; then a click on it, which focuses it and its button springs wider (100 ms in, the spring is on its way); a minute
-# later the clock shows 10:01.
-inspect --socket {socket} tree
-inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1.png
-inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=move
-advance 100ms
-inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-hover-mid.png
-advance 200ms
-inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-hover.png
-inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=down
-advance 300ms
-inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-pressed.png
-inspect --socket {socket} pointer surface=bar-DP-1 action=leave
-inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/1/0
-advance 100ms
-inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-spring.png
-inspect --socket {socket} fake.log service=niri
-inspect --socket {socket} clock.advance by=60000
-# Workspace 1 of HDMI-A-1 has an urgent window: a red dot in the corner of its button.
-inspect --socket {socket} screenshot surface=bar-HDMI-A-1 --out bar-HDMI-A-1.png
-inspect --socket {socket} tree surface=bar-DP-1
-# A click on the clock shows the date beside it and opens the calendar under it (#125): the calendar slides in (100 ms in it is
-# mid-way), then settles. Its surface is screenshotted and its tree shows the title and the grid.
-inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0
-advance 100ms
-inspect --socket {socket} --json tree surface=panel-1
-inspect --socket {socket} screenshot surface=panel-1 --out bar-DP-1-panel-mid.png
-settle
-inspect --socket {socket} screenshot surface=panel-1 --out bar-DP-1-panel.png
-inspect --socket {socket} tree surface=panel-1
-# Escape on the calendar closes it through its on_dismiss, and the date beside the clock goes with it, without a motion of its own (ADR 0078).
-inspect --socket {socket} --json key surface=panel-1 key=Escape
-settle
-inspect --socket {socket} tree
-# The clock opens the calendar again. A press on workspace 2 is another surface's press: it closes the calendar and is consumed,
-# so the workspace is not focused: fake.log keeps one focus request, the click on the workspace above, and no second one.
-inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0
-settle
-inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=down
-inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=up
-inspect --socket {socket} fake.log service=niri
-settle
-inspect --socket {socket} tree
-# The pointer over the clock (#117): the clock's row is hovered, so its button shows the seconds, and the long date is a tooltip
-# below it (#118): the popup surface is screenshotted. Then the pointer leaves.
-inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/1/0/0 action=move
-advance 300ms
-inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1-clock-hover.png
-inspect --socket {socket} screenshot surface=popup-1 --out bar-DP-1-tooltip.png
-inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+# The two bars of the fake niri, at rest: the workspaces of DP-1 (1 focused, 2 not), the clock, and HDMI-A-1 with its urgent dot.
+start: inspect --socket {socket} --json tree
+rest_shot: inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1.png
+# The pointer over workspace 2 of DP-1: its hover paint fades; 100 ms in it is a third of the way, 300 ms in it has settled.
+hover_in: inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=move
+hover_100: advance 100ms
+hover_100_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+hover_300: advance 200ms
+hover_300_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+# Pressed: the button shrinks to 0.95 of its size over 300 ms.
+press_down: inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=down
+press_300: advance 300ms
+press_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+press_leave: inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+# A click focuses workspace 2: its button springs wider (100 ms in, the spring is on its way), and niri gets the request.
+click_ws2: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/1/0
+click_100: advance 100ms
+click_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+focus_log: inspect --socket {socket} --json fake.log service=niri
+# A minute later the clock shows 10:01. HDMI-A-1 keeps its urgent dot.
+minute: inspect --socket {socket} clock.advance by=60000
+minute_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+urgent_tree: inspect --socket {socket} --json tree surface=bar-HDMI-A-1
+# A click on the clock shows the date beside it and opens the calendar under it (#125): the calendar slides in, 100 ms in it is
+# half-way; then it settles and its surface is screenshotted.
+cal_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0
+cal_100: advance 100ms
+cal_mid: inspect --socket {socket} --json tree surface=panel-1
+cal_settle: settle
+cal_shot: inspect --socket {socket} screenshot surface=panel-1 --out bar-DP-1-panel.png
+cal_tree: inspect --socket {socket} --json tree surface=panel-1
+# Escape on the calendar closes it through its on_dismiss, and the date beside the clock goes with it.
+esc_key: inspect --socket {socket} --json key surface=panel-1 key=Escape
+esc_settle: settle
+esc_tree: inspect --socket {socket} --json tree
+# The clock opens the calendar again. A press on workspace 2 is another surface's press: it closes the calendar and is
+# consumed, so the workspace is not focused: fake.log keeps one focus request, the click on the workspace above.
+reopen_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0
+reopen_settle: settle
+ws2_down: inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=down
+ws2_up: inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=up
+ws2_log: inspect --socket {socket} --json fake.log service=niri
+ws2_settle: settle
+ws2_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+# The pointer over the clock: the clock's row is hovered, so its text shows the seconds, and the long date is a tooltip
+# below it (#118). Then the pointer leaves.
+clock_move: inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/1/0/0 action=move
+clock_300: advance 300ms
+clock_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+tooltip_tree: inspect --socket {socket} --json tree surface=popup-1
+leave: inspect --socket {socket} pointer surface=bar-DP-1 action=leave

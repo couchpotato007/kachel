@@ -1,2 +1,0 @@
-$ inspect --socket {socket} --json logs
-{"entries":[{"seq":1,"time":1797674400000,"stream":"err","text":"warning[W0015]: duplicate element id `row` on `bar-HEADLESS-1` at 0/0/0, 0/0/1"}],"next":1}

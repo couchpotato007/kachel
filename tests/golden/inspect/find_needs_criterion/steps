@@ -1,2 +1,0 @@
-# `find` without `type`, `text` or `id` is an invalid request (exit 1, the message names the criteria).
-! inspect --socket {socket} find surface=bar-HEADLESS-1

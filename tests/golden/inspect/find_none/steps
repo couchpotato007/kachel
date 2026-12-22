@@ -1,2 +1,0 @@
-# `find` with no match: the reply is empty.
-inspect --socket {socket} find id=missing
