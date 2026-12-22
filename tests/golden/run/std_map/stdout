@@ -1,16 +1,16 @@
-Some(1)
-None
-0
-2
-true
-2
-["a", "b"]
-[1, 2]
-[("a", 1), ("b", 2)]
-[("a", 1), ("b", 2), ("c", 3)]
-[("a", 10), ("b", 2), ("c", 3)]
-[("a", 10), ("c", 3)]
-[("a", 10), ("c", 4)]
-[("a", 10), ("c", 3), ("z", 100)]
-0
-[]
+map.get(m, "a") = Some(1)
+map.get(m, "z") = None
+map.get_or(m, "z", 0) = 0
+map.get_or(m, "b", 0) = 2
+map.has(m, "b") = true
+map.len(m) = 2
+map.keys(m) = ["a", "b"]
+map.values(m) = [1, 2]
+map.entries(m) = [("a", 1), ("b", 2)]
+map.entries(m2) = [("a", 1), ("b", 2), ("c", 3)]
+map.entries(m3) = [("a", 10), ("b", 2), ("c", 3)]
+map.entries(m4) = [("a", 10), ("c", 3)]
+map.entries(map.update(m4, "c", bump)) = [("a", 10), ("c", 4)]
+map.entries(map.update(m4, "z", bump)) = [("a", 10), ("c", 3), ("z", 100)]
+map.len(e) = 0
+map.entries(e) = []

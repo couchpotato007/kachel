@@ -1,27 +1,27 @@
-8px
-1.5px
--2px
-100px
-200ms
-2s
-1500ms
-0ms
-#ff8800
-#ff880080
-#ff8800
-6px
-6.5px
-500ms
-500ms
-84ms
-2.5px
--1500ms
-8.0
-200.0
-7.0
-true
-true
-true
-2px
-true
-false
+show(gap) = 8px
+show(thin) = 1.5px
+show(margin) = -2px
+show(1e2px) = 100px
+show(fast) = 200ms
+show(slow) = 2s
+show(half) = 1500ms
+show(none) = 0ms
+show(accent) = #ff8800
+show(overlay) = #ff880080
+show(#FF8800) = #ff8800
+show(2px * 3px) = 6px
+show(gap - thin) = 6.5px
+show(fast + 300ms) = 500ms
+show(slow - half) = 500ms
+show(ms(42) * ms(2)) = 84ms
+show(px(2.5)) = 2.5px
+show(ms(-1500)) = -1500ms
+show(float(gap)) = 8.0
+show(float(fast)) = 200.0
+show(float(7)) = 7.0
+show(8px < 9px) = true
+show(200ms == 0.2s) = true
+show(2s > 1500ms) = true
+show(min(3px, 2px)) = 2px
+show(accent == #ff8800ff) = true
+show(overlay == accent) = false
