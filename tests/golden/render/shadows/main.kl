@@ -5,7 +5,7 @@ import "kachel/palette" as p
 
 component Shadows()
   Box {
-    width = 900px, height = 200px,
+    width = 900px, height = 200px, paint = [Fill(p.slate_100)],
 
     -- Every shadow step on a light background, and a coloured one, on white boxes with enough room around them for the
     -- blur. Regression: shadow steps on a light background and a coloured one (#113, ADR 0070).

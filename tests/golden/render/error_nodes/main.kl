@@ -1,7 +1,7 @@
 -- Errors inside components: a runtime panic in a component becomes an Error node in its place, and the siblings still lay
 -- out. Each section is one placed child of the root. Three kinds of panic: a division by zero, a duplicate key of a `for`,
--- and `time.after` called in a binding. A state written in a binding is not here: see the report (a nested component
--- crashes the renderer, kachel-ir "a live node").
+-- and `time.after` called in a binding. A state written in a binding is in
+-- render/state_written_in_binding until #163 is fixed.
 import "std/time"
 
 -- A division by zero in a Text: the Text becomes an Error node, and the Texts beside it are drawn.

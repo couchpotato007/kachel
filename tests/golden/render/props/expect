@@ -4,7 +4,7 @@ out.json #label props.size = 24
 out.json #label props.color = "#ff8800ff"
 out.json #label computed.color = "#ff8800ff"
 out.json #label computed.text_size = 24
-# The scene is 160x30 at scale 2 (the flags --size and --scale). The background flag (#202020) draws the PNG only: it is not
-# in the scene and is no longer checked here.
+# The scene is 160x30 at scale 2 (the flags --size and --scale). The background flag (#202020) is not
+# in the scene: this case keeps its PNG for it.
 out.json . size = {"w": 160, "h": 30}
 out.json . scale = 2

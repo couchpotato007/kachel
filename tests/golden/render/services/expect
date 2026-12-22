@@ -3,11 +3,10 @@ out.json #clock_slot children[0].children[0].props.text = "13:34:00"
 out.json #clock_slot children[0].children[0].props.size = 32
 out.json #clock_slot children[0].children[0].props.color = "#ebcb8bff"
 # The fake niri in its start state: workspace 1 of DP-1 has focus (#5e81ac), workspace 2 does not (#333333). Each is
-# clickable. The DP-2 workspace is filtered out by its output: the row is 40px wide (two 17px items and a gap of 6px),
-# where three items would make it 63.
+# clickable. The DP-2 workspace is filtered out by its output: there is no third item.
 out.json #workspaces children[0].props.text = "1"
 out.json #workspaces children[0].props.paint = [{"Fill": "#5e81acff"}]
 out.json #workspaces children[0].props.on_click = true
 out.json #workspaces children[1].props.text = "2"
 out.json #workspaces children[1].props.paint = [{"Fill": "#333333ff"}]
-out.json #workspaces bounds.w = 40
+out.json #workspaces children[2] = absent
