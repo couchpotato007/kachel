@@ -42,7 +42,7 @@ fn range_of(r: Range[int]): int
   0
 end
 
--- E0315: `Option` takes 1 type argument, and `Option[int, int]` gives 2 (the type_arguments variant)
+-- E0315: `Option` takes 1 type argument, and `Option[int, int]` gives 2 (a second use of the same error)
 fn first_of(o: Option[int, int]): int
   0
 end

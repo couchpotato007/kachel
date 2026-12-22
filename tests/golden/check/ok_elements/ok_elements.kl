@@ -1,4 +1,4 @@
--- Section component_ok: a component with defaults, a destructured record parameter and a pub root.
+-- Section components: a component with defaults, a destructured record parameter and a pub root.
 component Label({text = "default", color = #00ff00, size = 20px})
   Text { text, color = color, size = size }
 end
@@ -15,12 +15,12 @@ pub component Main()
   wrap(Pair { left = "a" })
 end
 
--- Section hover_block_ok: a hover block with paint, color and padding, and a pressed block.
+-- Section hover blocks: a hover block with paint, color and padding, and a pressed block.
 component HoverOk()
   Box { padding = 4px, hover = { paint = [Fill(#316ac5ff)], color = #ffffffff, padding = 6px }, pressed = { scale = 0.97 }, Text { text = "x" } }
 end
 
--- Section lifecycle_blocks_ok: starting and exiting blocks, on a Box and on a Text.
+-- Section lifecycle blocks: starting and exiting blocks, on a Box and on a Text.
 component LifecycleOk({open})
   Box {
     opacity = 1.0, translate_y = 0px,
@@ -30,7 +30,7 @@ component LifecycleOk({open})
   }
 end
 
--- Section on_hover_ok: a handler that takes the hover flag.
+-- Section on_hover: a handler that takes the hover flag.
 component OnHoverOk()
   Column {
     on_hover = fn(h) print(h) end,
@@ -38,7 +38,7 @@ component OnHoverOk()
   }
 end
 
--- Section on_key_ok: a handler that returns a bool.
+-- Section on_key: a handler that returns a bool.
 component OnKeyOk()
   Column {
     on_key = fn(k) k.name == "Escape" and not k.ctrl end,
@@ -46,7 +46,7 @@ component OnKeyOk()
   }
 end
 
--- Section panel_ok: a Panel with position, margin, keyboard, exclusive zone and a key handler.
+-- Section panel: a Panel with position, margin, keyboard, exclusive zone and a key handler.
 component PanelOk()
   Box {
     Panel {
@@ -60,7 +60,7 @@ component PanelOk()
   }
 end
 
--- Section popup_ok: a Popup with placement, alignment, offset and a dismiss handler.
+-- Section popup: a Popup with placement, alignment, offset and a dismiss handler.
 component PopupOk()
   Box {
     Popup {
@@ -73,7 +73,7 @@ component PopupOk()
   }
 end
 
--- Section reactive_ok: state and derived in a component, written in a closure.
+-- Section reactive state: state and derived in a component, written in a closure.
 component Counter()
   state count = 0
   derived twice = count * 2
@@ -83,22 +83,22 @@ component Counter()
   Text { text = "x" }
 end
 
--- Section text_box_props_ok: the props of Text, with a click handler, padding, margin, sizes and a hover paint.
+-- Section text props: the props of Text, with a click handler, padding, margin, sizes and a hover paint.
 component TextBoxOk()
   Text { text = "x", on_click = fn() end, padding_x = 4px, margin = 2px, min_width = 20px, grow = 1, radius = 3px, paint = [Fill(#000000ff)] ~ Smooth, hover = { paint = [Fill(#ffffffff)] } }
 end
 
--- Section tilde_in_block: a motion on a value in a hover block and in a pressed block.
+-- Section motion in blocks: a motion on a value in a hover block and in a pressed block.
 component TildeInBlock()
   Box { hover = { width = 10px ~ Snappy, opacity = 0.5 ~ Ease(100ms) }, pressed = { scale = 0.9 ~ Bouncy } }
 end
 
--- Section tilde_ok: motions on an if-expression, an opacity and a colour with a delay, and a paint.
+-- Section motion on values: motions on an if-expression, an opacity and a colour with a delay, and a paint.
 component TildeOk({open})
   Box { width = if open then 200px else 100px end ~ Bouncy, opacity = 0.5 ~ Ease(150ms), color = #ffffffff ~ Delay(50ms, Linear(100ms)), paint = [Fill(#000000ff)] ~ Smooth }
 end
 
--- Section tilde_paint_args_ok: motions on the arguments of paint layers, and on the paint list.
+-- Section motion on paint: motions on the arguments of paint layers, and on the paint list.
 component TildePaintArgs({open})
   Box { width = 100px, paint = [Fill(#000000ff ~ Smooth), BorderLeft(2px ~ Bouncy, #ffffffff ~ Ease(100ms))] ~ Ease(200ms) }
 end
