@@ -2461,9 +2461,9 @@ Corrected: make the directory readable, or move it out of the project.
     },
     CodeInfo {
         code: "W0014",
-        title: "a surface cannot be opened on the backend yet",
+        title: "the backend cannot open a surface",
         explain: "\
-W0014: a surface cannot be opened on the backend yet
+W0014: the backend cannot open a surface
 
 A `Popup` (#118) and a `Panel` (#120) are shown as surfaces of their own. The backend that presents the shell may refuse
 to open one: the Wayland backend refuses a popup only when the compositor has no `xdg_wm_base` (#119; panels are layer
