@@ -35,7 +35,7 @@ step:ghost_exit #ghost computed.opacity = 0.2244
 step:ghost_exit #ghost animations[0].kind = "exiting"
 step:ghost_exit #ghost animations[0].progress = 0.5
 # Back in the tree with the identity of the ghost: the run starts from the opacity the ghost shows, as a `starting`
-# run (ADR 0077, M6-08: the node returns with its starting motion; the step name `transition` of the old case is out of date).
+# run (ADR 0077: the node returns with its starting motion).
 step:ghost_back #ghost animations[0].kind = "starting"
 step:ghost_back #ghost animations[0].progress = 0.0
 step:ghost_back #ghost computed.opacity = 0.2244

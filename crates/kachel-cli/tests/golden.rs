@@ -529,7 +529,6 @@ mod tests {
         assert!(failures.contains("two steps are named `a`"), "{failures}");
     }
 
-    /// A step fails on a non-zero exit or on an `error[` line of either stream, and only then.
     const SCENE: &str = r#"{"size": {"w": 1}, "root": {"type": "Bar", "bounds": {"x": 0}, "children": []}}"#;
 
     fn printed(stdout: &str, steps: &[(Option<&str>, &str)]) -> Actual {
@@ -571,6 +570,7 @@ mod tests {
         assert!(scene_problems(&theme, &steps, &[], true).is_empty());
     }
 
+    /// A step fails on a non-zero exit or on an `error[` line of either stream, and only then.
     #[test]
     fn a_step_fails_on_exit_or_on_an_error_line() {
         assert!(!step_failed(true, "tree\n"));

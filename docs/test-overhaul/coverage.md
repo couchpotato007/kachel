@@ -3,6 +3,11 @@
 | | Commit | Covered lines of `crates/*/src` | Cases | Suite (2 cores) |
 |---|---|---|---|---|
 | Before | `3a890b2` | 35,587 of 37,816 (94.11 %) | 655 | 1 min 42 s |
+| After | `test-overhaul` (#162) | 35,596 of 37,816 (94.13 %) | 343 | 1 min 21 s |
+
+**No line that was covered before is uncovered now**, and no line was removed: the overhaul changed one comment under
+`crates/*/src`. The first comparison found 25 lost lines, which the mapping had missed: the text output of `inspect find`,
+`logs` and `fake.log` (now `inspect/text_format`) and a click on an element that is leaving (now in `inspect/lifecycle`).
 
 `coverage-before.txt` lists the covered lines of each file. To repeat the measurement (about 4 minutes, no change of the build
 or the flake), check the commit out, copy this directory into it and run in the root:
