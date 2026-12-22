@@ -113,7 +113,7 @@ kept as written unless a point below says "Deviation".
 21. **Interpolated units.** `"{()}"` shows as `()` on the JIT, as on the interpreter. The JIT used to hit an `unreachable!`
     here. `run/string_escapes` passes.
 22. **The list.** `jit_unsupported.txt` went from 101 to 92 case lines: `run/closure_capture`, `run/higher_order`,
-    `run/lambda_local_var`, `run/lambda_panic`, `run/pipe_parenthesised_call`, `run/tail_closure_deep`,
+    `run/lambda_local_var`, `run/lambda_panic`, `run/pipe_parenthesised_call`, `run/tail_calls`,
     `run/builtin_value_words`, `run/num_default` and `run/string_escapes` pass on the JIT. The rest are blocked by records,
     arrays, tuples, enums, `Option`, maps, standard library natives, `for` loops and shell components, and by point 20.
 

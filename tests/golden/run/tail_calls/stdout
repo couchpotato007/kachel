@@ -1,0 +1,9 @@
+if, 100000 deep: 0
+match, 100000 deep: 0
+block, 100000 deep: 0
+return of a call, 100000 deep: 0
+loop with return, 100000 deep: 0
+local closure, 100000 deep: 0
+pipe, 100000 deep: 0
+two functions, 100000 deep, even: true, odd of 100001: true
+not a tail call, 10000 deep: 10000

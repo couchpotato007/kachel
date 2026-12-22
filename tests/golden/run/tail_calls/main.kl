@@ -1,0 +1,80 @@
+-- Tail calls and recursion depth: each call below recurses 100000 deep through a tail call, in every form that
+-- the JIT turns into a jump (if, match, a block, return, a loop with return, a local closure, a pipe, two functions),
+-- and one non-tail call 10000 deep, which keeps its frames. Each program prints a labelled line.
+
+-- A tail call in an if.
+fn countdown_if(n: int): int
+  if n == 0 then 0 else countdown_if(n - 1) end
+end
+
+-- A tail call in a match arm.
+fn countdown_match(n: int): int
+  match n
+    0 => 0
+    _ => countdown_match(n - 1)
+  end
+end
+
+-- A tail call as the last expression of a block, after a let.
+fn block_tail(n: int): int
+  if n == 0 then
+    0
+  else
+    let m = n - 1
+    block_tail(m)
+  end
+end
+
+-- A tail call as the value of return.
+fn return_down(n: int): int
+  if n == 0 then
+    return 0
+  end
+  let m = n - 1
+  return return_down(m)
+end
+
+-- A tail call after a loop that returns from inside it.
+fn in_loop(n: int): int
+  while n > 0 do
+    return in_loop(n - 1)
+  end
+  n
+end
+
+-- A tail call through a local closure that calls the enclosing function.
+fn count_with(n: int): int
+  let again = fn(k) count_with(k) end
+  if n == 0 then 0 else again(n - 1) end
+end
+
+-- A tail call written as a pipe.
+fn countdown_pipe(n: int): int
+  if n == 0 then 0 else n - 1 |> countdown_pipe() end
+end
+
+-- Two functions that call each other in tail position.
+fn is_even(n: int): bool
+  if n == 0 then true else is_odd(n - 1) end
+end
+
+fn is_odd(n: int): bool
+  if n == 0 then false else is_even(n - 1) end
+end
+
+-- A call that is not a tail call: every frame stays, 10000 of them.
+fn count(n: int): int
+  if n == 0 then 0 else 1 + count(n - 1) end
+end
+
+pub fn main()
+  print("if, 100000 deep: {countdown_if(100000)}")
+  print("match, 100000 deep: {countdown_match(100000)}")
+  print("block, 100000 deep: {block_tail(100000)}")
+  print("return of a call, 100000 deep: {return_down(100000)}")
+  print("loop with return, 100000 deep: {in_loop(100000)}")
+  print("local closure, 100000 deep: {count_with(100000)}")
+  print("pipe, 100000 deep: {countdown_pipe(100000)}")
+  print("two functions, 100000 deep, even: {is_even(100000)}, odd of 100001: {is_odd(100001)}")
+  print("not a tail call, 10000 deep: {count(10000)}")
+end
