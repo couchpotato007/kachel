@@ -34,7 +34,7 @@ removed cases are the twelve M1 goldens of the ticket and three `test` goldens (
    `crates/kachel-cli/tests/language_md.rs` lists the blocks the JIT does not run yet, each with its reason. An entry
    that matches no run block fails the test. Three entries now: the polymorphic recursion of `wrap` (pending user
    decision, ADR 0044) and the json and re blocks (M2). The list must be empty when M3-19 and M3-20 are done.
-9. **Polymorphic recursion** stays refused by mono (ADR 0044). `run/polymorphic_recursion_annotated` stays in
+9. **Polymorphic recursion** stays refused by mono (ADR 0044). `run/dynamic_calls` stays in
    `jit_unsupported.txt` under a comment that names the pending decision.
 
 ## Deviations

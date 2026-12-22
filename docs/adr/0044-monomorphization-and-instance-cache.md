@@ -42,7 +42,7 @@ section) makes the mono IR and compiles it; Part B (closures and the cache) gets
 10. **Polymorphic recursion (Claude).** A call whose type arguments nest deeper than 32 levels makes infinitely many
     instances (`fn wrap(n: int, x: a)` calls `wrap(n - 1, (x, n))`). Monomorphization stops there and marks the program
     `refused` with the call's location. The JIT reports it as E0017 "the polymorphic recursion of `NAME`"; the
-    interpreter, which only ever sees the depth of the run, still runs it (`run/polymorphic_recursion_annotated` stays in
+    interpreter, which only ever sees the depth of the run, still runs it (`run/dynamic_calls` stays in
     `jit_unsupported.txt`). Compiling such a program would need a boxed fallback, which is not planned for M3.
 11. **The list.** `run/export_polymorphic`, `run/polymorphic_id` and `run/std_math` pass on the JIT and left
     `jit_unsupported.txt` (104 → 101 case lines). The other M1-04 and M1-08 cases in the list are blocked by tuples,
