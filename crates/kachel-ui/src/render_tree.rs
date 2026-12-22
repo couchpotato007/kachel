@@ -1,6 +1,6 @@
-//! The pointer and the node paths of a render tree (ADR 0078): the paths of the nodes under the pointer and under the
-//! focus, and the walks that answer a pointer or a key with node identities. A node path is the index path from the
-//! surface root (`0/2/1`). The functions hold no program value: a handler is taken from the facts by the caller (#142).
+//! The render tree of one surface (ADR 0078): plain data between the program's tree and the renderer, with the layout, the
+//! motion and the pointer state of the surface, and the walks that answer a pointer or a key with node paths. A node path
+//! is the index path from the surface root (`0/2/1`). It holds no program value: the shell takes a handler from the facts.
 
 use std::sync::Arc;
 
@@ -31,7 +31,8 @@ pub(crate) struct RenderTree {
 pub(crate) struct Drawn {
     pub(crate) node: Node,
     pub(crate) list: DrawList,
-    pub(crate) laid: Laid,
+    /// The new layout, `None` when the last one was reused and still holds (ADR 0064).
+    pub(crate) laid: Option<Laid>,
     pub(crate) pass: LayoutPass,
     /// The width, height and scale the frame was laid out and painted at.
     pub(crate) size: (f32, f32, f32),
@@ -186,7 +187,9 @@ impl RenderTree {
         }
         self.root = Some(drawn.node);
         self.list = Some(drawn.list);
-        self.laid = drawn.laid;
+        if let Some(laid) = drawn.laid {
+            self.laid = laid;
+        }
         self.pass = drawn.pass;
     }
 }

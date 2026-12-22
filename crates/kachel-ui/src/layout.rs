@@ -28,7 +28,7 @@ impl LayoutPass {
 ///
 /// `laid` is the last layout of the same surface. It is reused at the same size, when the nodes lay out the same
 /// (`Laid::reuse`, ADR 0064): the bounds are copied and taffy does not run (`Reused`). Otherwise taffy lays the tree
-/// out (`Full`). The layout that is kept is returned with the pass, so the caller stores it once the frame is shown.
+/// out (`Full`) and the new layout is returned with the pass: the caller stores it once the frame is shown.
 ///
 /// `motion` is the motion of the surface and the frame time (ADR 0067): it runs after `resolve` and before the reuse
 /// check, so that the values it shows are the ones laid out.
@@ -39,7 +39,7 @@ pub fn layout(
     measure: &mut Measure,
     laid: &Laid,
     motion: Option<(&mut motion::Motion, i64)>,
-) -> (LayoutPass, Laid) {
+) -> (LayoutPass, Option<Laid>) {
     resolve(root, style::Inherit::default());
     // The motion runs before the layout (ADR 0068): an animated length is the shown one when the layout reads it.
     if let Some((motion, now)) = motion {
@@ -56,10 +56,10 @@ pub(crate) fn lay_out(
     fs: &mut FontSystem,
     measure: &mut Measure,
     laid: &Laid,
-) -> (LayoutPass, Laid) {
+) -> (LayoutPass, Option<Laid>) {
     if laid.reuse(root, size) {
         set_painted(root, (1.0, 0.0, 0.0));
-        return (LayoutPass::Reused, laid.clone());
+        return (LayoutPass::Reused, None);
     }
     let (width, height, _) = size;
     let mut tree: TaffyTree<()> = TaffyTree::new();
@@ -81,7 +81,7 @@ pub(crate) fn lay_out(
     .expect("taffy layout");
     place(root, &tree, top, (0.0, 0.0), true);
     set_painted(root, (1.0, 0.0, 0.0));
-    (LayoutPass::Full, Laid::of(root, size))
+    (LayoutPass::Full, Some(Laid::of(root, size)))
 }
 
 /// Sets the painted box and the paint scale of every node, top-down (#111, paint-only transforms). A node scales about the
@@ -129,7 +129,7 @@ struct LaidNode {
 
 /// The kind of a node as layout compares it: the text of a `Text`, the component and code of an error node, and nothing
 /// else of the other kinds (ADR 0064).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 enum LaidKind {
     Text(String),
     Row,
@@ -153,6 +153,23 @@ impl LaidKind {
             Kind::Panel { .. } => LaidKind::Panel,
             Kind::Component { .. } => LaidKind::Component,
             Kind::Error { component, code, .. } => LaidKind::Error { component: component.clone(), code },
+        }
+    }
+
+    /// Whether this is the layout kind of `node`, compared without a copy of its text.
+    fn is_of(&self, node: &Node) -> bool {
+        match (self, &node.kind) {
+            (LaidKind::Text(old), Kind::Text { text }) => old == text,
+            (LaidKind::Error { component: old, code: old_code }, Kind::Error { component, code, .. }) => {
+                old == component && old_code == code
+            }
+            (LaidKind::Row, Kind::Row)
+            | (LaidKind::Column, Kind::Column)
+            | (LaidKind::Box, Kind::Box)
+            | (LaidKind::Popup, Kind::Popup { .. })
+            | (LaidKind::Panel, Kind::Panel { .. })
+            | (LaidKind::Component, Kind::Component { .. }) => true,
+            _ => false,
         }
     }
 }
@@ -212,7 +229,7 @@ fn same_nodes(node: &Node, laid: &[LaidNode], next: &mut usize) -> bool {
         (None, None) => true,
         _ => false,
     };
-    if LaidKind::of(node) != old.kind || !same_style || node.children.len() != old.children {
+    if !old.kind.is_of(node) || !same_style || node.children.len() != old.children {
         return false;
     }
     *next += 1;
