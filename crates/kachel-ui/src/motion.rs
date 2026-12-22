@@ -13,7 +13,7 @@ use kachel_ir::Ty;
 
 use crate::paint::{self, PaintItem};
 use crate::style::node_has_modifier;
-use crate::style::{self, Computed, Easing, ModifierKind, ShadowLayer, ShadowSpec, State, Transition, UTILITIES};
+use crate::style::{self, Computed, Easing, ModifierKind, ShadowLayer, ShadowSpec, State, Transition};
 use crate::{Kind, Node, Owned};
 
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
@@ -969,7 +969,7 @@ fn start_stack(
 fn paint_driver(node: &Node) -> Option<Driver> {
     let all = drivers(&node.props);
     let mut driver = all.iter().find_map(|(site, d)| match site {
-        Site::Prop(name) | Site::Named(name) if &**name == "paint" => Some(*d),
+        Site::Named(name) if &**name == "paint" => Some(*d),
         _ => None,
     });
     for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
@@ -1460,8 +1460,7 @@ fn find_mut<'n>(node: &'n mut Node, ident: &str) -> Option<&'n mut Node> {
     node.children.iter_mut().find_map(|child| find_mut(child, ident))
 }
 
-/// The driver of each field of a node that applies now: the drivers of its props, and of the utilities of its style that a
-/// site names (ADR 0068). The first driver of a field wins. A modifier block that holds wins for its fields (M6-07): while
+/// The driver of each field of a node that applies now: the drivers of its props (ADR 0068). The first driver of a field wins. A modifier block that holds wins for its fields (M6-07): while
 /// the node is hovered, the `hover` drivers replace the base ones of their fields, and while it is pressed the `pressed`
 /// ones replace those in turn. So entering runs the block's motion and leaving runs the base motion.
 fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
@@ -1469,15 +1468,8 @@ fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
     let mut out: Vec<(Field, Driver)> = Vec::new();
     for (site, driver) in &all {
         let fields: Vec<Field> = match site {
-            Site::Prop(name) => field_named(name).into_iter().collect(),
             Site::Named(name) => prop_fields(name),
             Site::Modifier(..) | Site::PaintArg { .. } => continue,
-            Site::StyleItem(k) => match crate::style::node_items(node).get(*k) {
-                Some(crate::style::Item::Utility(a)) => {
-                    crate::style::field_names(a.spec.written).into_iter().filter_map(field_named).collect()
-                }
-                _ => Vec::new(),
-            },
         };
         for field in fields {
             if !out.iter().any(|(f, _)| *f == field) {
@@ -1850,11 +1842,9 @@ fn start(previous: &Prop, target: Value, t: Transition, drive: Option<Driver>, n
     }
 }
 
-/// Where an animation runs: a prop of the element, or the utility at an index of its `style` list (ADR 0068).
+/// Where an animation runs: the property named by a `$motion:` prop, a modifier block's property or a paint argument (ADR 0068).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Site {
-    /// A prop of a scene field, by its name (`$spring:` and `$tween:`).
-    Prop(Rc<str>),
     /// A property named by a `$motion:` prop (M6): its name may stand for several fields (`prop_fields`).
     Named(Rc<str>),
     /// The property of a modifier block (M6-07, #139): `$motion:hover:NAME`, `$motion:pressed:NAME`, `$motion:starting:NAME` or
@@ -1862,12 +1852,7 @@ pub enum Site {
     Modifier(ModifierKind, Rc<str>),
     /// An argument of a paint layer (M6-07c, ADR 0077): `$motion:paint[K].ARG`, or with `hover:` or `pressed:` before it.
     /// It drives the argument of layer `layer` while the stack runs (`paint_arg_drivers`).
-    PaintArg {
-        layer: usize,
-        arg: Rc<str>,
-        modifier: Option<ModifierKind>,
-    },
-    StyleItem(usize),
+    PaintArg { layer: usize, arg: Rc<str>, modifier: Option<ModifierKind> },
 }
 
 /// What drives an animation: a spring, or a tween along an easing curve, with the parameters of its record (SPEC 13).
@@ -1886,21 +1871,14 @@ pub enum Driver {
     },
 }
 
-/// The animations of an element: each `$spring:` or `$tween:` prop that the lowering made (ADR 0068), with its site and
-/// the parameters of its record. A prop of another name is not an animation, and neither is a prop whose index is not a
-/// number.
+/// The animations of an element: each `$motion:` prop that the lowering made (ADR 0068, ADR 0077), with its site and the
+/// driver of its motion. A prop of another name is not an animation.
 pub fn drivers(props: &[(Rc<str>, Owned)]) -> Vec<(Site, Driver)> {
     props
         .iter()
         .filter_map(|(label, value)| {
-            if let Some(rest) = label.strip_prefix("$spring:") {
-                Some((site(rest)?, spring(value)))
-            } else if let Some(rest) = label.strip_prefix("$motion:") {
-                Some((motion_site(rest), motion_driver(value)))
-            } else {
-                let rest = label.strip_prefix("$tween:")?;
-                Some((site(rest)?, tween(value)))
-            }
+            let rest = label.strip_prefix("$motion:")?;
+            Some((motion_site(rest), motion_driver(value)))
         })
         .collect()
 }
@@ -2000,14 +1978,6 @@ fn prop_fields(name: &str) -> Vec<Field> {
     }
 }
 
-/// The site of an animation prop: `style:K` is the utility at index `K`, anything else is the prop of that name.
-fn site(rest: &str) -> Option<Site> {
-    match rest.strip_prefix("style:") {
-        Some(index) => index.parse().ok().map(Site::StyleItem),
-        None => Some(Site::Prop(Rc::from(rest))),
-    }
-}
-
 /// The driver of a `Spring` record. A bounce outside `0.0..=0.99` is clamped.
 fn spring(record: &Owned) -> Driver {
     Driver::Spring {
@@ -2015,11 +1985,6 @@ fn spring(record: &Owned) -> Driver {
         bounce: float(&record.field("bounce")).clamp(0.0, 0.99),
         delay_ms: 0,
     }
-}
-
-/// The driver of a `Tween` record.
-fn tween(record: &Owned) -> Driver {
-    Driver::Tween { duration_ms: duration_ms(record), easing: easing(&record.field("easing")), delay_ms: 0 }
 }
 
 /// The `duration` field of a `Spring` or `Tween` record, in ms; a negative one is 0.
@@ -2030,17 +1995,6 @@ fn duration_ms(record: &Owned) -> i64 {
 /// A `float` (or `Length`) value: its bits.
 fn float(value: &Owned) -> f64 {
     f64::from_bits(value.words()[0])
-}
-
-/// The easing of a `Style` value: the number of the `ease` utility (`ease_out` is 2). Any other value is the default curve.
-fn easing(style: &Owned) -> Easing {
-    match UTILITIES.get(style.tag() as usize) {
-        Some(spec) if spec.variant == "Ease" => match style.payload().into_iter().next() {
-            Some(n) => Easing::from_int(n.words()[0] as i64),
-            None => Easing::Default,
-        },
-        _ => Easing::Default,
-    }
 }
 
 #[cfg(test)]
@@ -2057,8 +2011,7 @@ mod tests {
     /// A box whose background is `background` and whose transition is `transition`, with no children.
     fn node(background: [u8; 4], transition: Transition) -> Node {
         let computed = Computed { background, transition, ..style::NONE };
-        let folded =
-            style::Folded { entries: Vec::new(), computed, inherited: Vec::new(), inherit: style::Inherit::default() };
+        let folded = style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() };
         Node {
             kind: Kind::Box,
             props: Vec::new(),
@@ -2318,31 +2271,6 @@ mod tests {
         assert!(control.step(&mut n, 0), "the same change runs with Reduce Motion off");
     }
 
-    /// Reduce Motion (#124): a width driven by a spring jumps to its target, and no spring runs (the control runs one).
-    #[test]
-    fn reduced_a_width_spring_jumps() {
-        use kachel_ir::Ty;
-        use kachel_rt::typeinfo::type_info;
-        let ty = Ty::Record(vec![("bounce".into(), Ty::Float), ("duration".into(), Ty::Duration)], None);
-        let spring = Owned::new(vec![0.0f64.to_bits(), 300u64], type_info(&ty));
-        let driven = |width: f32| {
-            let mut c = style::NONE;
-            c.width = Some(width);
-            let mut n = with_computed(c);
-            n.props = vec![(Rc::from("$spring:width"), spring.clone())];
-            n
-        };
-        let mut motion = Motion::new(true);
-        motion.step(&mut driven(100.0), 0);
-        let mut n = driven(200.0);
-        assert!(!motion.step(&mut n, 0), "no spring under Reduce Motion");
-        assert_eq!(n.folded.as_ref().expect("a built-in node").computed.width, Some(200.0));
-        assert!(n.animations.is_empty());
-        let mut control = Motion::new(false);
-        control.step(&mut driven(100.0), 0);
-        assert!(control.step(&mut driven(200.0), 0), "the spring runs with Reduce Motion off");
-    }
-
     /// Reduce Motion (#124): a colour transition still runs for its full duration, half-way at 100 ms of 200.
     #[test]
     fn reduced_a_colour_transition_still_runs() {
@@ -2382,56 +2310,49 @@ mod driver_tests {
         Owned::new(vec![bounce.to_bits(), duration_ms as u64], type_info(&ty))
     }
 
-    /// A `Tween`-shaped record whose `easing` holds a word that is no `Style` tag: the default curve.
-    fn tween_record(duration_ms: i64) -> Owned {
-        let ty = Ty::Record(vec![("duration".into(), Ty::Duration), ("easing".into(), Ty::Int)], None);
-        Owned::new(vec![duration_ms as u64, u64::MAX], type_info(&ty))
-    }
-
     fn label(name: &str) -> Rc<str> {
         Rc::from(name)
     }
 
+    /// Reduce Motion (#124): a width driven by a spring jumps to its target, and no spring runs (the control runs one).
     #[test]
-    fn a_spring_prop_is_a_driver_of_its_prop() {
-        let props = vec![(label("$spring:width"), spring_record(500, 0.15))];
-        assert_eq!(
-            drivers(&props),
-            vec![(Site::Prop(label("width")), Driver::Spring { duration_ms: 500, bounce: 0.15, delay_ms: 0 })]
-        );
-    }
-
-    #[test]
-    fn a_style_index_is_the_site_of_a_tween() {
-        let props = vec![(label("$tween:style:2"), tween_record(200))];
-        assert_eq!(
-            drivers(&props),
-            vec![(Site::StyleItem(2), Driver::Tween { duration_ms: 200, easing: Easing::Default, delay_ms: 0 })]
-        );
+    fn reduced_a_width_spring_jumps() {
+        let driven = |width: f32| {
+            let mut c = style::NONE;
+            c.width = Some(width);
+            let mut n = boxed(vec![(label("$motion:width"), spring_motion(300, 0.0))], false, false);
+            n.folded = Some(style::Folded { computed: c, inherited: Vec::new(), inherit: style::Inherit::default() });
+            n
+        };
+        let mut motion = Motion::new(true);
+        motion.step(&mut driven(100.0), 0);
+        let mut n = driven(200.0);
+        assert!(!motion.step(&mut n, 0), "no spring under Reduce Motion");
+        assert_eq!(n.folded.as_ref().expect("a built-in node").computed.width, Some(200.0));
+        assert!(n.animations.is_empty());
+        let mut control = Motion::new(false);
+        control.step(&mut driven(100.0), 0);
+        assert!(control.step(&mut driven(200.0), 0), "the spring runs with Reduce Motion off");
     }
 
     #[test]
     fn a_negative_duration_is_zero_and_the_bounce_is_clamped() {
         let props = vec![
-            (label("$spring:width"), spring_record(-40, 2.0)),
-            (label("$spring:height"), spring_record(300, -1.0)),
+            (label("$motion:width"), spring_motion(-40, 2.0)),
+            (label("$motion:height"), spring_motion(300, -1.0)),
         ];
         assert_eq!(
             drivers(&props),
             vec![
-                (Site::Prop(label("width")), Driver::Spring { duration_ms: 0, bounce: 0.99, delay_ms: 0 }),
-                (Site::Prop(label("height")), Driver::Spring { duration_ms: 300, bounce: 0.0, delay_ms: 0 }),
+                (Site::Named(label("width")), Driver::Spring { duration_ms: 0, bounce: 0.99, delay_ms: 0 }),
+                (Site::Named(label("height")), Driver::Spring { duration_ms: 300, bounce: 0.0, delay_ms: 0 }),
             ]
         );
     }
 
     #[test]
-    fn other_props_and_bad_indexes_are_no_animation() {
-        let props = vec![
-            (label("width"), spring_record(500, 0.0)),
-            (label("$spring:style:x"), spring_record(500, 0.0)),
-            (label("$unknown:width"), spring_record(500, 0.0)),
-        ];
+    fn other_props_are_no_animation() {
+        let props = vec![(label("width"), spring_record(500, 0.0)), (label("$unknown:width"), spring_record(500, 0.0))];
         assert_eq!(drivers(&props), Vec::new());
     }
 
@@ -2478,9 +2399,9 @@ mod driver_tests {
     }
 
     /// `Spring({duration, bounce})`: the record of its payload, its fields in label order.
-    fn spring_motion(duration_ms: u64, bounce: f64) -> Owned {
+    fn spring_motion(duration_ms: i64, bounce: f64) -> Owned {
         let record = Ty::Record(vec![("bounce".into(), Ty::Float), ("duration".into(), Ty::Duration)], None);
-        motion_value(3, vec![(record, vec![false, false])], vec![bounce.to_bits(), duration_ms])
+        motion_value(3, vec![(record, vec![false, false])], vec![bounce.to_bits(), duration_ms as u64])
     }
 
     /// `Delay(duration, motion)`: the inner motion is shared into the variant object.
@@ -2756,15 +2677,6 @@ mod spring_tests {
         assert!(q.run.is_none());
         assert_eq!(q.shown(100), Value::Length(50.0));
         assert!(out.is_empty());
-    }
-
-    #[test]
-    fn a_utility_names_the_fields_it_writes() {
-        use crate::style::field_names;
-        assert_eq!(field_names("bg"), vec!["background"]);
-        assert_eq!(field_names("mx"), vec!["margin_right", "margin_left"]);
-        assert_eq!(field_names("w"), vec!["width"]);
-        assert!(field_names("grow").is_empty());
     }
 }
 

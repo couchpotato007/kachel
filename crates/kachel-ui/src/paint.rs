@@ -1,5 +1,5 @@
 //! The paint stack of an element's box (M6, ADR 0076): the `paint` prop, a list of the prelude enum `Paint`. It is read by
-//! tag, as `Style` is (`style.rs`). The paints are drawn in the box from the first to the last; they take no room in the
+//! tag, as the other prelude enums are. The paints are drawn in the box from the first to the last; they take no room in the
 //! layout.
 
 use std::rc::Rc;
@@ -115,7 +115,7 @@ fn color(value: &Owned) -> [u8; 4] {
     (value.words()[0] as u32).to_le_bytes()
 }
 
-/// One `Paint` value, read by its tag. The payloads are read as `Style` reads its values: a `Length` is its float bits, a
+/// One `Paint` value, read by its tag. The payloads are read as the other prelude values are: a `Length` is its float bits, a
 /// `Color` its word, a `Direction` its tag, a list its elements, a record its fields.
 fn paint_one(value: &Owned) -> Option<PaintItem> {
     let payload = value.payload();

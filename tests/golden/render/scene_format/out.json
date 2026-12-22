@@ -63,7 +63,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     0.0,
@@ -99,7 +98,6 @@
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [],
             "computed": {
               "padding": [
                 8.0,
@@ -140,7 +138,6 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [],
         "computed": {
           "padding": [
             0.0,

@@ -85,7 +85,6 @@
                     "bindings": {},
                     "hovered": false,
                     "pressed": false,
-                    "style": [],
                     "computed": {
                       "padding": [
                         0.0,
@@ -123,7 +122,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     5.0,
@@ -196,7 +194,6 @@
                     "bindings": {},
                     "hovered": false,
                     "pressed": false,
-                    "style": [],
                     "computed": {
                       "padding": [
                         0.0,
@@ -234,7 +231,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     6.0,
@@ -307,7 +303,6 @@
                     "bindings": {},
                     "hovered": false,
                     "pressed": false,
-                    "style": [],
                     "computed": {
                       "padding": [
                         0.0,
@@ -345,7 +340,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     8.0,
@@ -418,7 +412,6 @@
                     "bindings": {},
                     "hovered": false,
                     "pressed": false,
-                    "style": [],
                     "computed": {
                       "padding": [
                         0.0,
@@ -456,7 +449,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     12.0,
@@ -495,7 +487,6 @@
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [],
             "computed": {
               "padding": [
                 0.0,
@@ -589,7 +580,6 @@
                     "bindings": {},
                     "hovered": false,
                     "pressed": false,
-                    "style": [],
                     "computed": {
                       "padding": [
                         0.0,
@@ -625,7 +615,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     5.0,
@@ -697,7 +686,6 @@
                     "bindings": {},
                     "hovered": false,
                     "pressed": false,
-                    "style": [],
                     "computed": {
                       "padding": [
                         0.0,
@@ -733,7 +721,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     5.0,
@@ -814,7 +801,6 @@
                     "bindings": {},
                     "hovered": false,
                     "pressed": false,
-                    "style": [],
                     "computed": {
                       "padding": [
                         0.0,
@@ -850,7 +836,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     4.0,
@@ -889,7 +874,6 @@
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [],
             "computed": {
               "padding": [
                 0.0,
@@ -975,7 +959,6 @@
                     "bindings": {},
                     "hovered": false,
                     "pressed": false,
-                    "style": [],
                     "computed": {
                       "padding": [
                         0.0,
@@ -1013,7 +996,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     9.0,
@@ -1078,7 +1060,6 @@
                     "bindings": {},
                     "hovered": false,
                     "pressed": false,
-                    "style": [],
                     "computed": {
                       "padding": [
                         0.0,
@@ -1116,7 +1097,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     4.0,
@@ -1180,7 +1160,6 @@
                     "bindings": {},
                     "hovered": false,
                     "pressed": false,
-                    "style": [],
                     "computed": {
                       "padding": [
                         0.0,
@@ -1216,7 +1195,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     4.0,
@@ -1255,7 +1233,6 @@
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [],
             "computed": {
               "padding": [
                 0.0,
@@ -1329,7 +1306,6 @@
                 "bindings": {},
                 "hovered": false,
                 "pressed": false,
-                "style": [],
                 "computed": {
                   "padding": [
                     0.0,
@@ -1367,7 +1343,6 @@
             "bindings": {},
             "hovered": false,
             "pressed": false,
-            "style": [],
             "computed": {
               "padding": [
                 10.0,
@@ -1406,7 +1381,6 @@
         "bindings": {},
         "hovered": false,
         "pressed": false,
-        "style": [],
         "computed": {
           "padding": [
             8.0,

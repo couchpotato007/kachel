@@ -44,8 +44,8 @@ pub struct Scope {
     pub derived: Vec<(Rc<str>, Owned)>,
 }
 
-/// How the children of a flex container line up across its cross axis (`items`, the `style` utilities `items_*`), and how
-/// one child lines up on its own (`align_self`, the `self_*` utilities; `Stretch` is only written there).
+/// How the children of a flex container line up across its cross axis (`items`), and how
+/// one child lines up on its own (`align_self`; `Stretch` is only written there).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
     Start,
@@ -85,7 +85,7 @@ pub enum Keyboard {
     Exclusive,
 }
 
-/// What a node of the instance tree is. The look of an element is its `style` (ADR 0033), not a field here.
+/// What a node of the instance tree is. The look of an element is its computed values (ADR 0033), not a field here.
 #[derive(Debug, Clone)]
 pub enum Kind {
     /// `Text`: one line of text.
@@ -975,10 +975,10 @@ fn node_json(node: &Node) -> Json {
             props.insert("at".into(), json!(at));
         }
         _ => {
-            // `style` is shown as the node's `style` and `computed` (ADR 0033), not as a prop. A `$` prop is an animation
-            // binding of the site (`$spring:`, `$tween:`, ADR 0068), read by the UI, not a prop of the element.
+            // The computed values are shown as the node's `computed` (ADR 0033), not as a prop. A `$` prop is a motion binding
+            // of the site (`$motion:`, ADR 0068), read by the UI, not a prop of the element.
             // `id` (#121) is shown as the node's own `id`, not as a prop. An empty `paint` (M6, ADR 0076) is the default, which
-            // is left out as the default `style` is, so the scenes of the programs that do not paint stay the same. The
+            // is left out, so the scenes of the programs that do not paint stay the same. The
             // `hover`, `pressed`, `starting` and `exiting` blocks (M6, ADR 0076; #139) are shown under `modifiers`.
             let has_id = node_id(node).is_some();
             for (label, value) in node.props.iter().filter(|(label, value)| {
@@ -1034,8 +1034,6 @@ fn node_json(node: &Node) -> Json {
     }
     if let Some(folded) = &node.folded {
         let object = out.as_object_mut().expect("the node is an object");
-        let utilities: Vec<Json> = folded.entries.iter().map(entry_json).collect();
-        object.insert("style".into(), Json::Array(utilities));
         object.insert("computed".into(), computed_json(&node.kind, &folded.computed, &folded.inherited));
     }
     if let Some(id) = node_id(node) {
@@ -1071,20 +1069,6 @@ fn node_json(node: &Node) -> Json {
         object.insert("animations".into(), Json::Array(animations));
     }
     out
-}
-
-/// One entry of a `style` list as the scene shows it (ADR 0062, ADR 0033 point 5): a utility with its written form, or a
-/// modifier with whether it applies and its own entries.
-fn entry_json(entry: &style::Entry) -> Json {
-    match entry.active {
-        None => json!({"utility": entry.written, "overridden": entry.overridden}),
-        Some(active) => json!({
-            "utility": entry.written,
-            "active": active,
-            "styles": entry.styles.iter().map(entry_json).collect::<Vec<Json>>(),
-            "overridden": entry.overridden,
-        }),
-    }
 }
 
 /// The name of a place as the scene shows it, in snake case.
@@ -1389,12 +1373,7 @@ mod tests {
 
     /// A box with the layout bounds `b` and the computed values `c`, and no children.
     fn boxed(b: Bounds, c: Computed) -> Node {
-        let folded = style::Folded {
-            entries: Vec::new(),
-            computed: c,
-            inherited: Vec::new(),
-            inherit: style::Inherit::default(),
-        };
+        let folded = style::Folded { computed: c, inherited: Vec::new(), inherit: style::Inherit::default() };
         Node {
             kind: Kind::Box,
             props: Vec::new(),
