@@ -1373,7 +1373,19 @@ impl<'a> Lowerer<'a> {
             }
             AKind::Element { entries, .. } => self.element(e, entries),
             AKind::Record(fields) => {
-                ExprKind::Record(fields.iter().map(|f| (label(&f.name.name), self.expr(&f.value))).collect())
+                let mut written: Vec<(Rc<str>, Expr)> =
+                    fields.iter().map(|f| (label(&f.name.name), self.expr(&f.value))).collect();
+                // The options a literal leaves out take their defaults (M6, ADR 0076); the record's type has them all.
+                if let Some(filled) = self.model.filled.get(&e.id) {
+                    for (name, default) in filled {
+                        let (ty, kind) = match default {
+                            elements::OptionDefault::Length(v) => (Ty::Length, ExprKind::Length(*v)),
+                            elements::OptionDefault::Color(c) => (Ty::Color, ExprKind::Color(*c)),
+                        };
+                        written.push((label(name), Expr { ty, span: self.span(&e.span), kind }));
+                    }
+                }
+                ExprKind::Record(written)
             }
             AKind::RecordUpdate { base, fields } => ExprKind::RecordUpdate {
                 base: Box::new(self.expr(base)),

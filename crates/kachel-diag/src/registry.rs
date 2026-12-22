@@ -1230,6 +1230,30 @@ Corrected: an opacity from 0.0 to 1.0.
 ",
     },
     CodeInfo {
+        code: "E0332",
+        title: "an options record has no such field",
+        explain: "\
+E0332: an options record has no such field
+
+A record literal written directly as the argument of `Shadow` may leave fields out; the missing ones take their defaults
+(`x`, `y`, `blur`, `spread` are 0px, `color` is #00000040). A field `Shadow` does not have is refused, and the label
+shows the name. The options are x, y, blur, spread and color. A record that is not a literal (a variable) must have
+every field.
+
+Wrong: `Shadow({blurr = 8px})`, a misspelt option.
+
+    component Card()
+      Box { paint = [Shadow({blurr = 8px})] }
+    end
+
+Corrected: the option `blur`.
+
+    component Card()
+      Box { paint = [Shadow({blur = 8px})] }
+    end
+",
+    },
+    CodeInfo {
         code: "E0310",
         title: "type does not support operator",
         explain: "\

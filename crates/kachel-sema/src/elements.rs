@@ -268,6 +268,32 @@ pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
     }
 }
 
+/// The default of a field of an options record (M6, ADR 0076).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OptionDefault {
+    Length(f64),
+    Color([u8; 4]),
+}
+
+/// The options records of the prelude: a record literal written directly as the argument of one of these variants may
+/// leave fields out, which get these defaults (M6, ADR 0076). Unknown fields are E0332.
+pub static OPTIONS: &[(&str, &str, &[(&str, OptionDefault)])] = &[(
+    "Paint",
+    "Shadow",
+    &[
+        ("x", OptionDefault::Length(0.0)),
+        ("y", OptionDefault::Length(0.0)),
+        ("blur", OptionDefault::Length(0.0)),
+        ("spread", OptionDefault::Length(0.0)),
+        ("color", OptionDefault::Color([0, 0, 0, 0x40])),
+    ],
+)];
+
+/// The options of the variant `variant` of the prelude enum `enum_name`, in table order, if it takes options (M6, ADR 0076).
+pub fn options_of(enum_name: &str, variant: &str) -> Option<&'static [(&'static str, OptionDefault)]> {
+    OPTIONS.iter().find(|(e, v, _)| *e == enum_name && *v == variant).map(|(_, _, fields)| *fields)
+}
+
 /// The record a key handler takes (#115): the xkb key name, the text it produces and the modifier flags. The labels are
 /// sorted, as every record type is.
 pub fn key_record_ty() -> Ty {

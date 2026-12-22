@@ -729,6 +729,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         int_lits: Vec::new(),
         own_enums: Vec::new(),
         prelude: input.prelude,
+        filled: HashMap::new(),
         style: input.style,
         sigs: HashMap::from([(BOOL, vec![("false".to_string(), 0), ("true".to_string(), 0)])]),
         type_env: Vec::new(),
@@ -782,7 +783,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     let intrinsic_tys = c.intrinsic_schemes.iter().map(|s| c.zonk(&s.ty)).collect();
     let export = c.export();
     let texts = c.texts(input.asts, &export.enums);
-    let model = Model { types, res: c.res.clone(), init_order, texts, json, components, states, state_types };
+    let filled = std::mem::take(&mut c.filled);
+    let model = Model { types, res: c.res.clone(), init_order, texts, json, components, states, state_types, filled };
     PackageOut {
         diags: c.diags,
         model,
@@ -1168,6 +1170,8 @@ struct Checker<'a> {
     own_enums: Vec<EnumExport>,
     /// The index in `exports` of the prelude.
     prelude: Option<usize>,
+    /// Per options record literal (its node id): the defaults it leaves out (M6, ADR 0076).
+    filled: HashMap<NodeId, Vec<(String, elements::OptionDefault)>>,
     /// The index in `exports` of `kachel/style`.
     style: Option<usize>,
     /// The constructors of every enum a pattern has named, by global id (for exhaustiveness).
@@ -4148,6 +4152,70 @@ impl<'a> Checker<'a> {
         t
     }
 
+    /// The options of a call's callee when it is a variant of a prelude enum that takes options (M6, ADR 0076): the variant's
+    /// name and its options.
+    fn options_callee(&self, callee: &Expr) -> Option<(String, &'static [(&'static str, elements::OptionDefault)])> {
+        let Some(Res::Variant { enum_id, tag }) = self.res[callee.id.0 as usize].clone() else { return None };
+        let en = self.prelude_export()?.enums.iter().find(|e| e.global == enum_id)?;
+        let variant = en.variants.get(tag)?;
+        let options = elements::options_of(&en.name, &variant.name)?;
+        Some((variant.name.clone(), options))
+    }
+
+    /// A record literal written directly as the argument of an options variant (M6, ADR 0076). The fields it leaves out get
+    /// their defaults, recorded in `filled`; a field the options do not have is E0332 and is not part of the type.
+    fn options_literal(
+        &mut self,
+        e: &Expr,
+        variant: &str,
+        fields: &[FieldInit],
+        options: &[(&str, elements::OptionDefault)],
+    ) -> Ty {
+        let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
+        self.check_duplicates(&names, "a record literal");
+        let option_names: Vec<&str> = options.iter().map(|(n, _)| *n).collect();
+        let mut pairs = Vec::new();
+        for f in fields {
+            let vt = self.expr(&f.value);
+            if !option_names.contains(&f.name.name.as_str()) {
+                let list = option_names.join(", ");
+                let notes = vec![format!("the options are {list}")];
+                let close = elements::closest_name(&f.name.name, option_names.iter().copied());
+                let notes = notes.into_iter().chain(close.map(|c| format!("did you mean `{c}`?"))).collect();
+                self.push(
+                    "E0332",
+                    format!("`{variant}` has no option `{}`", f.name.name),
+                    f.name.span.clone(),
+                    vec![(f.name.span.clone(), "not an option".into())],
+                    notes,
+                    vec![],
+                );
+                continue;
+            }
+            let v = self.fresh();
+            let reason = Reason { span: f.name.span.start..f.value.span.end, origin: None, desc: "this field" };
+            self.unify(&v, &vt, &reason);
+            pairs.push((f.name.name.clone(), v));
+        }
+        let mut filled = Vec::new();
+        for (name, default) in options {
+            if fields.iter().any(|f| f.name.name == *name) {
+                continue;
+            }
+            let ty = match default {
+                elements::OptionDefault::Length(_) => Ty::Length,
+                elements::OptionDefault::Color(_) => Ty::Color,
+            };
+            pairs.push((name.to_string(), ty));
+            filled.push((name.to_string(), *default));
+        }
+        self.filled.insert(e.id, filled);
+        let record = record_of(pairs);
+        let t = self.fresh();
+        self.unify(&t, &record, &Reason { span: e.span.clone(), origin: None, desc: "this record" });
+        t
+    }
+
     /// `{base with x = v}`: the fields must exist in `base` and keep their types (E0312, E0314). The result
     /// has the type of `base`.
     fn record_update(&mut self, base: &Expr, fields: &[FieldInit]) -> Ty {
@@ -4462,7 +4530,16 @@ impl<'a> Checker<'a> {
         let saved = self.calling.replace((e.id, callee.id));
         let callee_ty = self.expr(callee);
         self.calling = saved;
-        let arg_tys: Vec<Ty> = args.iter().map(|a| self.expr(a)).collect();
+        let options = self.options_callee(callee);
+        let arg_tys: Vec<Ty> = match (options, args) {
+            (Some((variant, options)), [arg]) if matches!(arg.kind, ExprKind::Record(_)) => {
+                let ExprKind::Record(fields) = &arg.kind else { unreachable!("matched above") };
+                let ty = self.options_literal(arg, &variant, fields, options);
+                self.types[arg.id.0 as usize] = Some(ty.clone());
+                vec![ty]
+            }
+            _ => args.iter().map(|a| self.expr(a)).collect(),
+        };
         let origins: Option<Vec<(Range<usize>, &'static str)>> = match &self.res[callee.id.0 as usize] {
             Some(Res::Item(g)) if *g >= self.base && *g - self.base < self.items.len() => {
                 match self.items[*g - self.base] {

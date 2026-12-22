@@ -71,6 +71,7 @@ end
   Transforms are paint only, as in M5 (M6-03).
 - A `Gradient` with one color fills the box with it, with none paints nothing. `Direction` maps to the eight directions of ADR 0070
   (`Up` is `to_t`). Paints are drawn in stack order; a shadow is not painted under its box (M6-04).
+- The defaults of `Shadow`'s options are `x = 0px, y = 0px, blur = 0px, spread = 0px, color = #00000040`; an unknown option is E0332 (M6-04).
 
 ## Alternatives
 - Keep the utilities and add properties for the common cases: two ways to say everything.

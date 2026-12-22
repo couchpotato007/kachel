@@ -137,7 +137,7 @@ impl Builtin {
 /// The result of inference for one package. `types` and `res` are indexed by the package-wide node
 /// ids (expressions and blocks have a type; `res` is set for names). Entries for nodes that have no
 /// type are `Ty::Unit`. `init_order` holds the global ids of the top-level lets in initialisation order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Model {
     pub types: Vec<Ty>,
     pub res: Vec<Option<Res>>,
@@ -154,6 +154,9 @@ pub struct Model {
     /// Per `state` declaration: its type as the checker prints it. A hot reload keeps a state only if this is unchanged
     /// (ADR 0034).
     pub state_types: HashMap<NodeId, String>,
+    /// Per options record literal (its node id): the fields it leaves out and their defaults, in the order of
+    /// `elements::OPTIONS` (M6, ADR 0076). Lowering adds them.
+    pub filled: HashMap<NodeId, Vec<(String, elements::OptionDefault)>>,
 }
 
 /// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry
