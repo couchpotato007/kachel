@@ -9,6 +9,8 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use kachel_ir::Ty;
+
 use crate::paint::{self, PaintItem};
 use crate::style::node_has_modifier;
 use crate::style::{self, Computed, Easing, ModifierKind, ShadowLayer, ShadowSpec, State, Transition, UTILITIES};
@@ -778,10 +780,15 @@ fn arg_values(from: &PaintItem, to: &PaintItem, arg: &str) -> Option<(Value, Val
 pub(crate) struct StackProp {
     target: Vec<PaintItem>,
     run: Option<StackRun>,
+    /// The run was started by a `starting` or `exiting` block, or by a return (M6-08); it goes on without a driver.
+    lifecycle: bool,
+    /// The run is a ghost's: the stack of an `exiting` block (M6-08).
+    exit: bool,
 }
 
 /// The stack of a node at `now` (M6-07). The first sight takes the target. A changed target starts a run under the drivers
-/// (`start_stack`); a run that is done is dropped; without a driver the stack jumps.
+/// (`start_stack`); a run that is done is dropped; without a driver the stack jumps. A lifecycle run goes on while its target
+/// holds, whatever the driver (M6-08).
 fn stack_frame(
     prev: Option<&StackProp>,
     target: Vec<PaintItem>,
@@ -791,15 +798,76 @@ fn stack_frame(
     reduced: bool,
 ) -> StackProp {
     let Some(prev) = prev else {
-        return StackProp { target, run: None };
+        return StackProp { target, run: None, lifecycle: false, exit: false };
     };
-    let run = if prev.target != target {
-        start_stack(prev, &target, driver, args, now, reduced)
+    let (run, lifecycle) = if prev.target != target {
+        (start_stack(prev, &target, driver, args, now, reduced), false)
+    } else if prev.lifecycle {
+        (prev.run.clone(), true)
     } else {
-        prev.run.clone().and_then(|run| run.kept(driver, args))
+        (prev.run.clone().and_then(|run| run.kept(driver, args)), false)
     };
     let run = run.filter(|run| !run.done(now));
-    StackProp { target, run }
+    StackProp { target, run, lifecycle, exit: false }
+}
+
+/// The stack of a node at `now` (M6-07, M6-08). A node seen for the first time whose `starting` block has a `paint` entry runs
+/// from the `starting` stack to its own; a node that returns from its ghost (`exit`) runs from what the ghost shows to its own
+/// stack under the `starting` driver. Otherwise `stack_frame`.
+fn node_stack(
+    prev: Option<&StackProp>,
+    node: &Node,
+    target: Vec<PaintItem>,
+    args: &[ArgDriver],
+    now: i64,
+    reduced: bool,
+) -> StackProp {
+    let lifecycle = |from: &StackProp, kind: ModifierKind| {
+        let driver = Some(lifecycle_paint_driver(node, kind));
+        let run = start_stack(from, &target, driver, args, now, reduced).filter(|run| !run.done(now));
+        StackProp { target: target.clone(), run, lifecycle: true, exit: false }
+    };
+    match prev {
+        None if block_has_paint(node, "starting") => {
+            let starting = block_paint(
+                &node.props,
+                State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false },
+            );
+            let from = StackProp { target: starting, run: None, lifecycle: false, exit: false };
+            lifecycle(&from, ModifierKind::Starting)
+        }
+        Some(prev) if prev.exit && prev.target != target => lifecycle(prev, ModifierKind::Starting),
+        _ => stack_frame(prev, target, paint_driver(node), args, now, reduced),
+    }
+}
+
+/// Whether the block `label` (`starting` or `exiting`) of a node has a `paint` entry (M6-08).
+fn block_has_paint(node: &Node, label: &str) -> bool {
+    node.props.iter().any(|(l, block)| {
+        &**l == label
+            && match block.info().ty() {
+                Ty::Record(fields, _) => fields.iter().any(|(name, _)| name == "paint"),
+                _ => false,
+            }
+    })
+}
+
+/// The paint stack of the props `props` in `state` (M6-08): `effective_props` with the blocks that the state holds.
+fn block_paint(props: &[(Rc<str>, Owned)], state: State) -> Vec<PaintItem> {
+    paint::of_props(&style::effective_props(props, state))
+}
+
+/// The driver of the paint stack of a lifecycle block `kind` (M6-08, ADR 0077): the block's own `paint` motion, else the
+/// node's `paint` driver, else `LIFECYCLE_DEFAULT`.
+fn lifecycle_paint_driver(node: &Node, kind: ModifierKind) -> Driver {
+    drivers(&node.props)
+        .iter()
+        .find_map(|(site, driver)| match site {
+            Site::Modifier(k, name) if *k == kind && &**name == "paint" => Some(*driver),
+            _ => None,
+        })
+        .or_else(|| paint_driver(node))
+        .unwrap_or(LIFECYCLE_DEFAULT)
 }
 
 /// The clock of a driver from `now` (M6-07): a spring (a tween of 0 to 1 under Reduce Motion, with an `ease`), or a tween.
@@ -1082,6 +1150,9 @@ struct Ghost {
     parent: Rc<str>,
     previous: Vec<Rc<str>>,
     props: NodeProps,
+    /// The paint stack of the ghost's root, from what it showed to the `exiting` stack (M6-08), if its `exiting` block has a
+    /// `paint` entry.
+    stack: Option<StackProp>,
 }
 
 /// The state of one frame of a surface, which `visit` reads and writes.
@@ -1125,6 +1196,10 @@ impl Motion {
             let (back, gone): (Vec<Ghost>, Vec<Ghost>) =
                 std::mem::take(&mut self.ghosts).into_iter().partition(|ghost| idents.contains(&*ghost.node.ident));
             for ghost in back {
+                // The stack of the ghost goes back with it, so that `visit` sees it leave the ghost (M6-08).
+                if let Some(stack) = ghost.stack {
+                    self.stacks.insert(element_root(&ghost.node).ident.to_string(), stack);
+                }
                 self.nodes.insert(ghost.node.ident.to_string(), ghost.props);
             }
             self.ghosts = gone;
@@ -1147,7 +1222,8 @@ impl Motion {
             if next.contains_key(&ident) || !next.contains_key(&*last.parent) {
                 continue;
             }
-            if let Some(ghost) = ghost_of(last, now_ms, self.reduced) {
+            let key = element_root(&last.node).ident.to_string();
+            if let Some(ghost) = ghost_of(last, now_ms, self.reduced, self.stacks.get(&key)) {
                 self.ghosts.push(ghost);
             }
         }
@@ -1192,7 +1268,7 @@ fn identities(node: &Node, out: &mut HashSet<String>) {
 /// The ghost of a node that left (#112): its subtree, frozen as it was shown, and the runs of its root from the values it
 /// showed to its `exiting` values. A field that its transition covers glides; another one jumps. A node with no field to
 /// glide has no ghost (it is gone at once).
-fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
+fn ghost_of(last: LastNode, now: i64, reduced: bool, last_stack: Option<&StackProp>) -> Option<Ghost> {
     let state = State { hovered: false, pressed: false, starting: false, exiting: true };
     // A component has no style: the element its body builds is the one that glides out (a component's `if` branch).
     let exiting = style::of_state(element_root(&last.node), last.inherit, state)?;
@@ -1211,6 +1287,22 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
     } else {
         Vec::new()
     };
+    // A lifecycle block's paint (M6-08): the stack runs from what the node showed to the `exiting` stack, under the `exiting`
+    // driver. Computed before the node is moved.
+    let stack = block_has_paint(element_root(&last.node), "exiting").then(|| {
+        let root = element_root(&last.node);
+        let target = block_paint(&root.props, State { hovered: false, pressed: false, starting: false, exiting: true });
+        let from = last_stack.cloned().unwrap_or_else(|| StackProp {
+            target: crate::paint_of(root).into_owned(),
+            run: None,
+            lifecycle: false,
+            exit: false,
+        });
+        let driver = Some(lifecycle_paint_driver(root, ModifierKind::Exiting));
+        let run =
+            start_stack(&from, &target, driver, &paint_arg_drivers(root), now, reduced).filter(|run| !run.done(now));
+        StackProp { target, run, lifecycle: true, exit: true }
+    });
     let mut node = last.node;
     let folded = element_root_mut(&mut node).folded.as_mut()?;
     let t = folded.computed.transition;
@@ -1262,17 +1354,18 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
         });
         props.push((Field::Opacity, Prop { target: Value::Length(0.0), run: Some(run) }));
     }
-    if props.is_empty() {
+    if props.is_empty() && stack.is_none() {
         return None;
     }
     node.hovered = false;
     node.pressed = false;
     node.exiting = true;
     node.animations = Vec::new();
-    // A ghost does not run its paint stack any more: it shows the stack it is built with (M6-07).
+    // A ghost does not run its paint stack any more: it shows the stack it is built with (M6-07). A ghost with an `exiting`
+    // paint entry shows its stack instead (M6-08, in `advance`).
     node.paint_shown = None;
     node.paint_run = None;
-    Some(Ghost { node, parent: last.parent, previous: last.previous, props })
+    Some(Ghost { node, parent: last.parent, previous: last.previous, props, stack })
 }
 
 /// The element a node paints as: the node itself, or for a component (which has no style) the element its body builds.
@@ -1302,7 +1395,8 @@ fn advance(ghost: &mut Ghost, now: i64) -> bool {
         }
         field.set(&mut folded.computed, prop.shown(now));
     }
-    element_root_mut(&mut ghost.node).animations = ghost
+    let root = element_root_mut(&mut ghost.node);
+    root.animations = ghost
         .props
         .iter()
         .filter_map(|(field, prop)| {
@@ -1316,7 +1410,22 @@ fn advance(ghost: &mut Ghost, now: i64) -> bool {
             })
         })
         .collect();
-    ghost.props.iter().any(|(_, prop)| prop.run.is_some())
+    // The paint stack of the ghost (M6-08): it shows the layers of its run, else its `exiting` stack.
+    let mut stack_running = false;
+    if let Some(stack) = ghost.stack.as_mut() {
+        if stack.run.as_ref().is_some_and(|run| run.done(now)) {
+            stack.run = None;
+        }
+        match &stack.run {
+            Some(run) => {
+                show_run(root, run, now);
+                root.animations.extend(run.arg_animations(now));
+                stack_running = true;
+            }
+            None => root.paint_shown = Some(stack.target.iter().map(|item| (item.clone(), 1.0)).collect()),
+        }
+    }
+    stack_running || ghost.props.iter().any(|(_, prop)| prop.run.is_some())
 }
 
 /// Puts a copy of a ghost back into the tree where it was: after the nearest of its previous siblings that is still there,
@@ -1435,7 +1544,7 @@ fn visit(
     let arg_drivers = paint_arg_drivers(node);
     let stack = node.folded.is_some().then(|| {
         let target = crate::paint_of(node).into_owned();
-        stack_frame(pass.prev_stacks.get(&*ident), target, paint_driver(node), &arg_drivers, now, reduced)
+        node_stack(pass.prev_stacks.get(&*ident), node, target, &arg_drivers, now, reduced)
     });
     node.paint_shown = None;
     node.paint_run = None;
@@ -1527,13 +1636,7 @@ fn visit(
             pass.running = true;
         }
         if let Some(run) = &stack.run {
-            node.paint_shown = Some(run.shown(now));
-            let clock = run.scene_clock();
-            node.paint_run = Some(PaintRun {
-                mode: run.mode_name(),
-                progress: (clock.progress(now) * 1000.0).round() / 1000.0,
-                kind: clock.kind(),
-            });
+            show_run(node, run, now);
             animations.extend(run.arg_animations(now));
         }
         pass.next_stacks.insert(ident.to_string(), stack);
@@ -1560,6 +1663,17 @@ fn visit(
         }
     }
     pass.next.insert(ident.to_string(), props);
+}
+
+/// Shows the layers of a stack run at `now` on `node`: its `paint_shown` and its `paint_run` (M6-07).
+fn show_run(node: &mut Node, run: &StackRun, now: i64) {
+    node.paint_shown = Some(run.shown(now));
+    let clock = run.scene_clock();
+    node.paint_run = Some(PaintRun {
+        mode: run.mode_name(),
+        progress: (clock.progress(now) * 1000.0).round() / 1000.0,
+        kind: clock.kind(),
+    });
 }
 
 /// Clears the children of the popups and panels in `node`, `node` itself included (#128). Their content is the last frame of

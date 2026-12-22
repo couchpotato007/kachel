@@ -33,6 +33,8 @@ the lifecycle modifiers, which need a transition beside them. What moves and how
   value without a motion jumps everywhere else.
 - The first value never animates; a changed target keeps the shown value, and a spring its velocity (ADR 0068).
 - A `Delay` holds the shown value, then runs its motion; delays add up. `padding ~ m` drives the four sides (M6-06).
+- A `paint` entry of `starting` or `exiting` runs the stack like any change of it (glide or cross-fade), with the block's motion,
+  else the `paint` motion, else `Ease(150ms)` (M6-08).
 - A `~` inside `hover` or `pressed` drives its property while the block holds; leaving the block runs the base motion (M6-07).
 - A stack with the same kinds in the same order glides layer by layer; any other change cross-fades from the shown layers;
   an interruption starts from what is shown (M6-07).
