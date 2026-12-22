@@ -1,0 +1,3 @@
+component C({open})
+  Box { width = 100px, paint = [Fill(#000000ff ~ Smooth), BorderLeft(2px ~ Bouncy, #ffffffff ~ Ease(100ms))] ~ Ease(200ms) }
+end

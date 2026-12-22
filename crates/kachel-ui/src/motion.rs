@@ -5,6 +5,7 @@
 //!
 //! Colours are interpolated in OKLab, premultiplied by alpha (Björn Ottosson's matrices, sRGB transfer functions).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -249,10 +250,10 @@ pub enum Value {
 impl Value {
     /// The value as the scene shows it: `#rrggbbaa` for a colour, `12.5px` for a length, `0.5` for the opacity and `1` for
     /// the scale (plain numbers).
-    pub fn text(self, field: Field) -> String {
+    pub fn text(self, field: Option<Field>) -> String {
         match self {
             Value::Color(color) => crate::style::hex(color),
-            Value::Length(x) if matches!(field, Field::Opacity | Field::Scale) => x.to_string(),
+            Value::Length(x) if matches!(field, Some(Field::Opacity | Field::Scale)) => x.to_string(),
             Value::Length(x) => format!("{x}px"),
             Value::Shadow(None) => "none".to_string(),
             Value::Shadow(Some(shadow)) => shadow
@@ -278,8 +279,9 @@ impl Value {
 /// between, how far it is (a fraction of its duration) and its kind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Animation {
-    pub field: Field,
-    pub property: &'static str,
+    /// The field the run is on; `None` for an argument of a paint (M6-07c), whose property is `paint[K].ARG`.
+    pub field: Option<Field>,
+    pub property: Cow<'static, str>,
     pub from: Value,
     pub to: Value,
     pub progress: f64,
@@ -629,22 +631,31 @@ impl Clock {
     }
 }
 
-/// A run of the paint stack of a node (M6-07): its mode and its clock.
+/// A run of the paint stack of a node (M6-07, M6-07c): its mode, the clock of the stack's driver (none when only arguments
+/// glide), and the clock of each argument of a layer that glides under its own driver (`args`, layer, name, clock).
 #[derive(Debug, Clone, PartialEq)]
 struct StackRun {
     mode: StackMode,
-    clock: Clock,
+    clock: Option<Clock>,
+    args: Vec<(usize, Rc<str>, Clock)>,
 }
+
+/// The driver of an argument of a paint layer (M6-07c): the layer, the argument's name and its driver.
+type ArgDriver = (usize, Rc<str>, Driver);
 
 impl StackRun {
     /// The layers shown at `now`, each with its alpha. A glide shows the interpolated stack at full alpha; a fade shows the
     /// `from` layers at `a * (1 - p)` and the `to` layers at `p`, with `p` clamped to 0..=1. Layers of alpha 0 are left out.
     fn shown(&self, now: i64) -> Vec<(PaintItem, f32)> {
-        let p = self.clock.progress(now);
         match &self.mode {
-            StackMode::Glide { from, to } => paint::glide(from, to, p).into_iter().map(|item| (item, 1.0)).collect(),
+            StackMode::Glide { from, to } => from
+                .iter()
+                .zip(to)
+                .enumerate()
+                .map(|(layer, (f, t))| (self.glide_layer(layer, f, t, now), 1.0))
+                .collect(),
             StackMode::Fade { from, to } => {
-                let q = p.clamp(0.0, 1.0) as f32;
+                let q = self.clock.map_or(1.0, |clock| clock.progress(now)).clamp(0.0, 1.0) as f32;
                 from.iter()
                     .map(|(item, alpha)| (item.clone(), alpha * (1.0 - q)))
                     .chain(to.iter().map(|item| (item.clone(), q)))
@@ -654,11 +665,111 @@ impl StackRun {
         }
     }
 
+    /// The clock of an argument `arg` of `layer`: its own, else the stack's. None when no clock runs for it.
+    fn arg_clock(&self, layer: usize, arg: &str) -> Option<Clock> {
+        let own = self.args.iter().find(|(l, a, _)| *l == layer && &**a == arg).map(|(_, _, clock)| *clock);
+        own.or(self.clock)
+    }
+
+    /// One layer of a glide at `now` (M6-07c): a fill's color and a border's width and color each have their own progress;
+    /// the other layers have the stack's. The two sides have the same kind (`paint::same_shape`).
+    fn glide_layer(&self, layer: usize, from: &PaintItem, to: &PaintItem, now: i64) -> PaintItem {
+        let one = |arg: &str| {
+            let p = self.arg_clock(layer, arg).map_or(1.0, |clock| clock.progress(now));
+            paint::glide(std::slice::from_ref(from), std::slice::from_ref(to), p).remove(0)
+        };
+        match from {
+            PaintItem::Fill(_) => one("color"),
+            PaintItem::Border { .. } => {
+                let (PaintItem::Border { widths, .. }, PaintItem::Border { color, .. }) = (one("width"), one("color"))
+                else {
+                    unreachable!("a border glides to a border");
+                };
+                PaintItem::Border { widths, color }
+            }
+            _ => one(""),
+        }
+    }
+
+    /// The clock the scene shows: the stack's, else the first argument's (a run has one of them).
+    fn scene_clock(&self) -> Clock {
+        self.clock.or_else(|| self.args.first().map(|(_, _, clock)| *clock)).expect("a run has a clock")
+    }
+
+    /// Whether every clock of the run has ended.
+    fn done(&self, now: i64) -> bool {
+        self.clock.map_or(true, |clock| clock.done(now)) && self.args.iter().all(|(_, _, clock)| clock.done(now))
+    }
+
     fn mode_name(&self) -> &'static str {
         match self.mode {
             StackMode::Glide { .. } => "glide",
             StackMode::Fade { .. } => "fade",
         }
+    }
+
+    /// The animations of the arguments that glide (M6-07c): `paint[K].color` or `paint[K].width` of each layer whose value
+    /// changes and whose clock runs (its own driver, else the stack's), from the value the layer has at the start of the
+    /// glide to its target, with the progress and the kind of that clock.
+    fn arg_animations(&self, now: i64) -> Vec<Animation> {
+        let StackMode::Glide { from, to } = &self.mode else { return Vec::new() };
+        let mut out = Vec::new();
+        for (layer, (f, t)) in from.iter().zip(to).enumerate() {
+            for arg in gliding_args(f) {
+                let Some((from_value, to_value)) = arg_values(f, t, arg) else { continue };
+                if from_value == to_value {
+                    continue;
+                }
+                let Some(clock) = self.arg_clock(layer, arg) else { continue };
+                out.push(Animation {
+                    field: None,
+                    property: Cow::Owned(format!("paint[{layer}].{arg}")),
+                    from: from_value,
+                    to: to_value,
+                    progress: clock.progress(now),
+                    kind: clock.kind(),
+                });
+            }
+        }
+        out
+    }
+
+    /// The run with the drivers it has now (`stack_frame`): a fade needs the stack's driver, a glide keeps the stack's clock
+    /// only while there is one, and keeps the arguments whose drivers are still there. None when no clock is left.
+    fn kept(mut self, driver: Option<Driver>, args: &[ArgDriver]) -> Option<StackRun> {
+        if driver.is_none() {
+            if matches!(self.mode, StackMode::Fade { .. }) {
+                return None;
+            }
+            self.clock = None;
+        }
+        self.args.retain(|(layer, arg, _)| args.iter().any(|(l, a, _)| l == layer && a == arg));
+        (self.clock.is_some() || !self.args.is_empty()).then_some(self)
+    }
+}
+
+/// The arguments of a layer that glide (M6-07c, `elements::PAINT_ARGS`): a fill's color, a border's width and color.
+fn gliding_args(item: &PaintItem) -> &'static [&'static str] {
+    match item {
+        PaintItem::Fill(_) => &["color"],
+        PaintItem::Border { .. } => &["width", "color"],
+        PaintItem::Gradient { .. } | PaintItem::Shadow { .. } => &[],
+    }
+}
+
+/// The values of an argument of a layer that glides, from `from` to `to`: a fill's color, a border's color, or a border's
+/// width (the largest of its four sides). None for another argument.
+fn arg_values(from: &PaintItem, to: &PaintItem, arg: &str) -> Option<(Value, Value)> {
+    let widest = |widths: &[f32; 4]| widths.iter().copied().fold(0.0, f32::max);
+    match (from, to, arg) {
+        (PaintItem::Fill(c), PaintItem::Fill(d), "color") => Some((Value::Color(*c), Value::Color(*d))),
+        (PaintItem::Border { color: c, .. }, PaintItem::Border { color: d, .. }, "color") => {
+            Some((Value::Color(*c), Value::Color(*d)))
+        }
+        (PaintItem::Border { widths: w, .. }, PaintItem::Border { widths: v, .. }, "width") => {
+            Some((Value::Length(widest(w)), Value::Length(widest(v))))
+        }
+        _ => None,
     }
 }
 
@@ -669,32 +780,31 @@ pub(crate) struct StackProp {
     run: Option<StackRun>,
 }
 
-/// The stack of a node at `now` (M6-07). The first sight takes the target. A changed target starts a run under the driver
+/// The stack of a node at `now` (M6-07). The first sight takes the target. A changed target starts a run under the drivers
 /// (`start_stack`); a run that is done is dropped; without a driver the stack jumps.
 fn stack_frame(
     prev: Option<&StackProp>,
     target: Vec<PaintItem>,
     driver: Option<Driver>,
+    args: &[ArgDriver],
     now: i64,
     reduced: bool,
 ) -> StackProp {
     let Some(prev) = prev else {
         return StackProp { target, run: None };
     };
-    let run = match driver {
-        None => None,
-        Some(drive) if prev.target != target => start_stack(prev, &target, drive, now, reduced),
-        Some(_) => prev.run.clone(),
+    let run = if prev.target != target {
+        start_stack(prev, &target, driver, args, now, reduced)
+    } else {
+        prev.run.clone().and_then(|run| run.kept(driver, args))
     };
-    let run = run.filter(|run| !run.clock.done(now));
+    let run = run.filter(|run| !run.done(now));
     StackProp { target, run }
 }
 
-/// The run that a changed target starts (M6-07), from what is shown at `now`. The shown stack glides when it is one plain
-/// stack (no fade running) of the same shape as the target, else it cross-fades from the shown layers. Under Reduce Motion
-/// (#124) it always cross-fades, over the driver's duration (a spring's period, with an `ease`). No run starts for a zero
-/// duration.
-fn start_stack(prev: &StackProp, target: &[PaintItem], drive: Driver, now: i64, reduced: bool) -> Option<StackRun> {
+/// The clock of a driver from `now` (M6-07): a spring (a tween of 0 to 1 under Reduce Motion, with an `ease`), or a tween.
+/// None for a zero duration.
+fn clock_of(drive: Driver, now: i64, reduced: bool) -> Option<Clock> {
     let (duration_ms, delay_ms) = match drive {
         Driver::Spring { duration_ms, delay_ms, .. } | Driver::Tween { duration_ms, delay_ms, .. } => {
             (duration_ms, delay_ms)
@@ -703,7 +813,7 @@ fn start_stack(prev: &StackProp, target: &[PaintItem], drive: Driver, now: i64, 
     if duration_ms <= 0 {
         return None;
     }
-    let clock = match drive {
+    Some(match drive {
         Driver::Spring { bounce, .. } if !reduced => Clock::Spring(Spring {
             goal: [0.0; 4],
             x0: [1.0, 0.0, 0.0, 0.0],
@@ -729,19 +839,51 @@ fn start_stack(prev: &StackProp, target: &[PaintItem], drive: Driver, now: i64, 
             duration_ms,
             easing: Easing::Default,
         }),
-    };
+    })
+}
+
+/// The run that a changed target starts (M6-07), from what is shown at `now`. The shown stack glides when it is one plain
+/// stack (no fade running) of the same shape as the target, and it is not Reduce Motion (#124); a glide runs under the
+/// stack's driver and the drivers of its arguments, and needs one of them. Otherwise the shown layers cross-fade under the
+/// stack's driver (the arguments' drivers do not apply), and without a stack driver the change jumps.
+fn start_stack(
+    prev: &StackProp,
+    target: &[PaintItem],
+    driver: Option<Driver>,
+    args: &[ArgDriver],
+    now: i64,
+    reduced: bool,
+) -> Option<StackRun> {
+    let stack_clock = driver.and_then(|drive| clock_of(drive, now, reduced));
     let shown: Vec<(PaintItem, f32)> = match &prev.run {
         Some(run) => run.shown(now),
         None => prev.target.iter().map(|item| (item.clone(), 1.0)).collect(),
     };
     let plain = prev.run.as_ref().map_or(true, |run| matches!(run.mode, StackMode::Glide { .. }));
     let items: Vec<PaintItem> = shown.iter().map(|(item, _)| item.clone()).collect();
-    let mode = if !reduced && plain && paint::same_shape(&items, target) {
-        StackMode::Glide { from: items, to: target.to_vec() }
-    } else {
-        StackMode::Fade { from: shown.into_iter().filter(|(_, alpha)| *alpha > 0.0).collect(), to: target.to_vec() }
-    };
-    Some(StackRun { mode, clock })
+    if !reduced && plain && paint::same_shape(&items, target) {
+        let arg_clocks: Vec<(usize, Rc<str>, Clock)> = args
+            .iter()
+            .filter_map(|(layer, arg, drive)| Some((*layer, Rc::clone(arg), clock_of(*drive, now, reduced)?)))
+            .collect();
+        if stack_clock.is_none() && arg_clocks.is_empty() {
+            return None;
+        }
+        return Some(StackRun {
+            mode: StackMode::Glide { from: items, to: target.to_vec() },
+            clock: stack_clock,
+            args: arg_clocks,
+        });
+    }
+    let clock = stack_clock?;
+    Some(StackRun {
+        mode: StackMode::Fade {
+            from: shown.into_iter().filter(|(_, alpha)| *alpha > 0.0).collect(),
+            to: target.to_vec(),
+        },
+        clock: Some(clock),
+        args: Vec::new(),
+    })
 }
 
 /// The driver of the paint stack of a node (M6-07): the `paint` motion, overridden by the `paint` motion of a `hover` or
@@ -765,6 +907,37 @@ fn paint_driver(node: &Node) -> Option<Driver> {
         }
     }
     driver
+}
+
+/// The drivers of the arguments of the paint layers of a node (M6-07c): the `paint[K].ARG` motions, where a `hover` or
+/// `pressed` block's motion for an argument wins while the block holds.
+fn paint_arg_drivers(node: &Node) -> Vec<ArgDriver> {
+    fn put(out: &mut Vec<ArgDriver>, layer: usize, arg: &Rc<str>, driver: Driver) {
+        match out.iter_mut().find(|(l, a, _)| *l == layer && a == arg) {
+            Some(entry) => entry.2 = driver,
+            None => out.push((layer, Rc::clone(arg), driver)),
+        }
+    }
+    let all = drivers(&node.props);
+    let mut out: Vec<ArgDriver> = Vec::new();
+    for (site, driver) in &all {
+        if let Site::PaintArg { layer, arg, modifier: None } = site {
+            put(&mut out, *layer, arg, *driver);
+        }
+    }
+    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+        if !holds {
+            continue;
+        }
+        for (site, driver) in &all {
+            if let Site::PaintArg { layer, arg, modifier: Some(k) } = site {
+                if *k == kind {
+                    put(&mut out, *layer, arg, *driver);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The run of a field: a transition of a colour (`Transition`), a tween or a spring of a driver (ADR 0068). `Enter` and
@@ -1109,8 +1282,8 @@ fn advance(ghost: &mut Ghost, now: i64) -> bool {
         .iter()
         .filter_map(|(field, prop)| {
             prop.run.map(|run| Animation {
-                field: *field,
-                property: field.name(),
+                field: Some(*field),
+                property: Cow::Borrowed(field.name()),
                 from: run.start_value(),
                 to: run.target_value(),
                 progress: run.progress(now),
@@ -1154,7 +1327,7 @@ fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
         let fields: Vec<Field> = match site {
             Site::Prop(name) => field_named(name).into_iter().collect(),
             Site::Named(name) => prop_fields(name),
-            Site::Modifier(..) => continue,
+            Site::Modifier(..) | Site::PaintArg { .. } => continue,
             Site::StyleItem(k) => match crate::style::node_items(node).get(*k) {
                 Some(crate::style::Item::Utility(a)) => {
                     crate::style::field_names(a.spec.written).into_iter().filter_map(field_named).collect()
@@ -1231,9 +1404,10 @@ fn visit(
     let mut child_inherit = parent_inherit;
     let reduced = pass.reduced;
     // The paint stack of the node (M6-07): its target, which is what `paint_of` draws, and its run.
+    let arg_drivers = paint_arg_drivers(node);
     let stack = node.folded.is_some().then(|| {
         let target = crate::paint_of(node).into_owned();
-        stack_frame(pass.prev_stacks.get(&*ident), target, paint_driver(node), now, reduced)
+        stack_frame(pass.prev_stacks.get(&*ident), target, paint_driver(node), &arg_drivers, now, reduced)
     });
     node.paint_shown = None;
     node.paint_run = None;
@@ -1305,11 +1479,13 @@ fn visit(
         }
         if let Some(run) = &stack.run {
             node.paint_shown = Some(run.shown(now));
+            let clock = run.scene_clock();
             node.paint_run = Some(PaintRun {
                 mode: run.mode_name(),
-                progress: (run.clock.progress(now) * 1000.0).round() / 1000.0,
-                kind: run.clock.kind(),
+                progress: (clock.progress(now) * 1000.0).round() / 1000.0,
+                kind: clock.kind(),
             });
+            animations.extend(run.arg_animations(now));
         }
         pass.next_stacks.insert(ident.to_string(), stack);
     }
@@ -1354,8 +1530,8 @@ fn clear_surface_content(node: &mut Node) {
 fn enter(from: Value, to: Value, t: Transition, now: i64, field: Field, out: &mut Vec<Animation>) -> Prop {
     let run = Run::Enter(Tween { from, to, start_ms: now + t.delay_ms, duration_ms: t.duration_ms, easing: t.easing });
     out.push(Animation {
-        field,
-        property: field.name(),
+        field: Some(field),
+        property: Cow::Borrowed(field.name()),
         from: run.start_value(),
         to: run.target_value(),
         progress: run.progress(now),
@@ -1389,8 +1565,8 @@ fn animate(
     let run = run.filter(|run| !run.done(now));
     if let Some(run) = run {
         out.push(Animation {
-            field,
-            property: field.name(),
+            field: Some(field),
+            property: Cow::Borrowed(field.name()),
             from: run.start_value(),
             to: run.target_value(),
             progress: run.progress(now),
@@ -1460,6 +1636,13 @@ pub enum Site {
     /// The property of a modifier block (M6-07): `$motion:hover:NAME` or `$motion:pressed:NAME`. It drives its fields while
     /// the block holds (`field_drivers`).
     Modifier(ModifierKind, Rc<str>),
+    /// An argument of a paint layer (M6-07c, ADR 0077): `$motion:paint[K].ARG`, or with `hover:` or `pressed:` before it.
+    /// It drives the argument of layer `layer` while the stack runs (`paint_arg_drivers`).
+    PaintArg {
+        layer: usize,
+        arg: Rc<str>,
+        modifier: Option<ModifierKind>,
+    },
     StyleItem(usize),
 }
 
@@ -1488,18 +1671,39 @@ pub fn drivers(props: &[(Rc<str>, Owned)]) -> Vec<(Site, Driver)> {
         .filter_map(|(label, value)| {
             if let Some(rest) = label.strip_prefix("$spring:") {
                 Some((site(rest)?, spring(value)))
-            } else if let Some(name) = label.strip_prefix("$motion:hover:") {
-                Some((Site::Modifier(ModifierKind::Hover, Rc::from(name)), motion_driver(value)))
-            } else if let Some(name) = label.strip_prefix("$motion:pressed:") {
-                Some((Site::Modifier(ModifierKind::Pressed, Rc::from(name)), motion_driver(value)))
-            } else if let Some(name) = label.strip_prefix("$motion:") {
-                Some((Site::Named(Rc::from(name)), motion_driver(value)))
+            } else if let Some(rest) = label.strip_prefix("$motion:") {
+                Some((motion_site(rest), motion_driver(value)))
             } else {
                 let rest = label.strip_prefix("$tween:")?;
                 Some((site(rest)?, tween(value)))
             }
         })
         .collect()
+}
+
+/// The site of a `$motion:` prop, without its prefix: `hover:` or `pressed:` for a modifier block, then a paint argument
+/// (`paint[K].ARG`, M6-07c) or the name of a prop.
+fn motion_site(rest: &str) -> Site {
+    let (modifier, name) = if let Some(name) = rest.strip_prefix("hover:") {
+        (Some(ModifierKind::Hover), name)
+    } else if let Some(name) = rest.strip_prefix("pressed:") {
+        (Some(ModifierKind::Pressed), name)
+    } else {
+        (None, rest)
+    };
+    if let Some((layer, arg)) = paint_arg_name(name) {
+        return Site::PaintArg { layer, arg: Rc::from(arg), modifier };
+    }
+    match modifier {
+        Some(kind) => Site::Modifier(kind, Rc::from(name)),
+        None => Site::Named(Rc::from(name)),
+    }
+}
+
+/// The layer and the argument of a paint argument's name, `paint[K].ARG` (M6-07c).
+fn paint_arg_name(name: &str) -> Option<(usize, &str)> {
+    let (layer, arg) = name.strip_prefix("paint[")?.split_once("].")?;
+    Some((layer.parse().ok()?, arg))
 }
 
 /// The driver of a prelude `Motion` (M6, ADR 0077): the presets of ADR 0068, a spring of its own, a curve, or a motion after
@@ -2356,7 +2560,7 @@ mod stack_tests {
 
     /// The stack of a frame at `now` towards `target`, from `prev` (no run is started at the first sight).
     fn frame(prev: Option<&StackProp>, target: Vec<PaintItem>, now: i64) -> StackProp {
-        stack_frame(prev, target, linear(), now, false)
+        stack_frame(prev, target, linear(), &[], now, false)
     }
 
     /// A glide halfway between two borders is the middle width (M6-07).
@@ -2400,11 +2604,36 @@ mod stack_tests {
     /// Under Reduce Motion (#124) a change of a stack that would glide cross-fades instead, over the same duration.
     #[test]
     fn reduced_motion_cross_fades_a_stack_that_would_glide() {
-        let first = stack_frame(None, vec![border(2.0, BLACK)], linear(), 0, true);
-        let second = stack_frame(Some(&first), vec![border(6.0, WHITE)], linear(), 0, true);
+        let first = stack_frame(None, vec![border(2.0, BLACK)], linear(), &[], 0, true);
+        let second = stack_frame(Some(&first), vec![border(6.0, WHITE)], linear(), &[], 0, true);
         let run = second.run.as_ref().expect("a fade runs");
         assert_eq!(run.mode_name(), "fade");
         let alphas: Vec<f32> = run.shown(100).iter().map(|(_, alpha)| *alpha).collect();
         assert_eq!(alphas, [0.5, 0.5]);
+    }
+
+    /// A fill with its own motion in a stack that glides (M6-07c): `[Fill(red ~ Linear 100), Border(2px)] ~ Linear 400` to
+    /// `[Fill(blue), Border(6px)]`. At 50 ms the fill is halfway on its own 100 ms and the border is 2.5px on the stack's
+    /// 400 ms; at 100 ms the fill is blue and the border 3px. The running arguments are listed as `paint[0].color`, and
+    /// `paint[1].width` (on the stack's motion).
+    #[test]
+    fn an_argument_glides_under_its_own_driver() {
+        let stack = Some(Driver::Tween { duration_ms: 400, easing: Easing::Linear, delay_ms: 0 });
+        let fill = Driver::Tween { duration_ms: 100, easing: Easing::Linear, delay_ms: 0 };
+        let args: Vec<ArgDriver> = vec![(0, Rc::from("color"), fill)];
+        let first = stack_frame(None, vec![PaintItem::Fill(RED), border(2.0, WHITE)], stack, &args, 0, false);
+        let second = stack_frame(Some(&first), vec![PaintItem::Fill(BLUE), border(6.0, WHITE)], stack, &args, 0, false);
+        let run = second.run.as_ref().expect("a glide runs");
+        assert_eq!(run.mode_name(), "glide");
+
+        let at_50 = run.shown(50);
+        assert_eq!(at_50[0].0, PaintItem::Fill(mix(RED, BLUE, 0.5)), "the fill is halfway on its own motion");
+        assert_eq!(at_50[1].0, border(2.5, WHITE), "the border is an eighth of the way on the stack's motion");
+        let listed: Vec<String> = run.arg_animations(50).iter().map(|a| a.property.to_string()).collect();
+        assert_eq!(listed, ["paint[0].color", "paint[1].width"], "the border's width runs on the stack's motion");
+
+        let at_100 = run.shown(100);
+        assert_eq!(at_100[0].0, PaintItem::Fill(BLUE), "the fill has arrived");
+        assert_eq!(at_100[1].0, border(3.0, WHITE));
     }
 }

@@ -708,6 +708,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         ambiguous: Vec::new(),
         body_ids: Vec::new(),
         unresolved_pattern: false,
+        motion_args: std::collections::HashSet::new(),
+        paint_items: std::collections::HashSet::new(),
         top: HashMap::new(),
         local: HashMap::new(),
         imports: input.imports.clone(),
@@ -1125,6 +1127,11 @@ struct Checker<'a> {
     body_ids: Vec<(String, Range<usize>)>,
     /// Set when a variant pattern did not resolve, until the match that owns it reads it.
     unresolved_pattern: bool,
+    /// The `~` nodes that stand on a gliding argument of a paint (M6-07c, ADR 0077), by node id: the one place a `~` is
+    /// allowed inside a call. Filled when the call of a paint item is typed (`mark_paint_call_args`).
+    motion_args: std::collections::HashSet<u32>,
+    /// The calls that are items of the list of a `paint` prop (M6-07c), by node id, marked before the list is typed.
+    paint_items: std::collections::HashSet<u32>,
     /// Top-level names of the package: the non-local items and the intrinsics, and the first `local` item of each
     /// name. The `local` items of each file are in `local`.
     top: HashMap<String, Top>,
@@ -2312,10 +2319,13 @@ impl<'a> Checker<'a> {
             ExprKind::Element { qual, name, entries } => self.element(e, qual.as_ref(), name, entries),
             // `~` is only the value of an element's property (M6, ADR 0077), handled in `element`. Anywhere else it is
             // E0327; both sides are typed, and the node has the type of `value`, so no second error follows.
+            ExprKind::Motion { value, motion } if self.motion_args.contains(&e.id.0) => {
+                self.paint_arg_motion(value, motion)
+            }
             ExprKind::Motion { value, motion } => {
                 self.push(
                     "E0327",
-                    "`~` animates a property of an element only".into(),
+                    "`~` animates a property of an element or an argument of a paint".into(),
                     e.span.clone(),
                     vec![(e.span.clone(), "not the value of an element's property".into())],
                     vec!["write it at the property: `Box { width = w ~ Bouncy }`".into()],
@@ -2454,6 +2464,9 @@ impl<'a> Checker<'a> {
                 _ => None,
             };
             if let Some((prop_name, prop_span, value)) = prop {
+                if prop_name == "paint" && builtin_target.is_some() {
+                    self.mark_paint_args(value);
+                }
                 let found = expected.iter().position(|(n, _, _)| *n == prop_name);
                 match found {
                     Some(k) if !set[k] && target.is_some() => {
@@ -2640,6 +2653,9 @@ impl<'a> Checker<'a> {
             }
             match expected.iter().find(|(n, _, _)| n.as_str() == name) {
                 Some((_, ty, _)) => {
+                    if name == "paint" && builtin.is_some() {
+                        self.mark_paint_args(&f.value);
+                    }
                     if let (ExprKind::Motion { value: inner, motion }, Some(builtin)) = (&f.value.kind, builtin) {
                         // `name = value ~ motion` in a block (M6-07, ADR 0077): checked as the element's own `~` is.
                         let glides = prop_glides(builtin, name);
@@ -2691,6 +2707,70 @@ impl<'a> Checker<'a> {
     fn motion_ty(&self) -> Ty {
         let en = self.prelude_enum("Motion").expect("the prelude declares `Motion`");
         Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
+    }
+
+    /// Marks the `~` nodes on the gliding arguments of the paints of a `paint` value (M6-07c, ADR 0077): the value itself, or
+    /// its inner value under a `~`, is a list literal, and each item that is a call of a variant of `Paint` marks its
+    /// `~` arguments at the positions `elements::PAINT_ARGS` lists. Other `~` stay E0327.
+    fn mark_paint_args(&mut self, value: &Expr) {
+        let list = match &value.kind {
+            ExprKind::Motion { value: inner, .. } => &**inner,
+            _ => value,
+        };
+        let ExprKind::Array(items) = &list.kind else { return };
+        for item in items {
+            if matches!(item.kind, ExprKind::Call { .. }) {
+                self.paint_items.insert(item.id.0);
+            }
+        }
+    }
+
+    /// Marks the `~` arguments of a paint item at the gliding positions (`mark_paint_args`). Called once the callee is typed,
+    /// since its resolution is what says which variant it is.
+    fn mark_paint_call_args(&mut self, callee: &Expr, args: &[Expr]) {
+        let Some(gliding) = self.paint_glides(callee) else { return };
+        for (k, arg) in args.iter().enumerate() {
+            if k < gliding.len() && matches!(arg.kind, ExprKind::Motion { .. }) {
+                self.motion_args.insert(arg.id.0);
+            }
+        }
+    }
+
+    /// The gliding argument names of a variant of the prelude's `Paint`, by position, if `callee` is one (`PAINT_ARGS`).
+    fn paint_glides(&self, callee: &Expr) -> Option<&'static [&'static str]> {
+        let Some(Res::Variant { enum_id, tag }) = self.res[callee.id.0 as usize].clone() else { return None };
+        let en = self.prelude_export()?.enums.iter().find(|e| e.global == enum_id)?;
+        if en.name != "Paint" {
+            return None;
+        }
+        let variant = en.variants.get(tag)?;
+        elements::PAINT_ARGS.iter().find(|(n, _)| *n == variant.name).map(|(_, args)| *args)
+    }
+
+    /// A `~` on a gliding argument of a paint (M6-07c, ADR 0077): the value has the argument's type, the motion is a
+    /// `Motion`, and the whole expression has the type of the value, so the variant's own check still applies. A chained
+    /// `a ~ b ~ c` is E0327 (`~` does not chain), as for a prop.
+    fn paint_arg_motion(&mut self, value: &Expr, motion: &Expr) -> Ty {
+        let mut animated = value;
+        if let ExprKind::Motion { value: inner, motion: m2 } = &value.kind {
+            self.push(
+                "E0327",
+                "`~` does not chain".into(),
+                value.span.clone(),
+                vec![(value.span.clone(), "a second `~`".into())],
+                vec!["write one motion: `Fill(c ~ Smooth)`".into()],
+                vec![],
+            );
+            let mt = self.expr(m2);
+            let motion_ty = self.motion_ty();
+            self.unify(&motion_ty, &mt, &Reason { span: m2.span.clone(), origin: None, desc: "a motion" });
+            animated = inner;
+        }
+        let vt = self.expr(animated);
+        let mt = self.expr(motion);
+        let motion_ty = self.motion_ty();
+        self.unify(&motion_ty, &mt, &Reason { span: motion.span.clone(), origin: None, desc: "a motion" });
+        vt
     }
 
     /// `prop = value ~ motion` on a built-in element (M6, ADR 0077): the value has the prop's type and the motion is a
@@ -4694,6 +4774,9 @@ impl<'a> Checker<'a> {
         let saved = self.calling.replace((e.id, callee.id));
         let callee_ty = self.expr(callee);
         self.calling = saved;
+        if self.paint_items.contains(&e.id.0) {
+            self.mark_paint_call_args(callee, args);
+        }
         let options = self.options_callee(callee);
         let arg_tys: Vec<Ty> = match (options, args) {
             (Some((variant, options)), [arg]) if matches!(arg.kind, ExprKind::Record(_)) => {

@@ -36,6 +36,8 @@ the lifecycle modifiers, which need a transition beside them. What moves and how
 - A `~` inside `hover` or `pressed` drives its property while the block holds; leaving the block runs the base motion (M6-07).
 - A stack with the same kinds in the same order glides layer by layer; any other change cross-fades from the shown layers;
   an interruption starts from what is shown (M6-07).
+- The arguments that glide are `Fill`'s color and a border's width and color; their motion wins in a glide, a cross-fade uses
+  the stack's (M6-07c).
 
 ## Alternatives
 - A block `animate = { width = bouncy }` beside the properties, as in Slint: two places to read for one value.

@@ -1131,6 +1131,40 @@ impl<'a> Lowerer<'a> {
         ExprKind::Element { kind, props, children }
     }
 
+    /// The motions of the gliding arguments of the paints of a `paint` value (M6-07c, ADR 0077): for item K of the list
+    /// literal (or of its inner value under a `~`), an argument ARG that is a `~` of a call of a `Paint` variant gives
+    /// `$motion:{prefix}paint[K].ARG` with its motion. `prefix` is `hover:` or `pressed:` inside a modifier block.
+    fn paint_arg_props<'e>(&self, prefix: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+        let list = match &e.kind {
+            AKind::Motion { value, .. } => &**value,
+            _ => e,
+        };
+        let AKind::Array(items) = &list.kind else { return Vec::new() };
+        let mut out = Vec::new();
+        for (k, item) in items.iter().enumerate() {
+            let AKind::Call { callee, args } = &item.kind else { continue };
+            let Some(names) = self.paint_args_of(callee) else { continue };
+            for (arg, arg_name) in args.iter().zip(names) {
+                if let AKind::Motion { motion, .. } = &arg.kind {
+                    out.push((label(&format!("$motion:{prefix}paint[{k}].{arg_name}")), &**motion));
+                }
+            }
+        }
+        out
+    }
+
+    /// The gliding arguments of a variant of the prelude's `Paint`, by position (`elements::PAINT_ARGS`), if `callee` is one.
+    fn paint_args_of(&self, callee: &AExpr) -> Option<&'static [&'static str]> {
+        let Some(Res::Variant { enum_id, tag }) = self.model.res[callee.id.0 as usize].clone() else { return None };
+        let (paint, _) = self.enums.prelude_enum("Paint");
+        let idx = *self.enums.index.get(&enum_id)?;
+        if idx != paint {
+            return None;
+        }
+        let variant = self.enums.names[idx].get(tag)?;
+        elements::PAINT_ARGS.iter().find(|(n, _)| *n == variant.as_str()).map(|(_, args)| *args)
+    }
+
     /// The record of an animation, if `e` is a call of `spring` or `tween` of `kachel/motion` (ADR 0068): the prefix of its
     /// prop name (`$spring:` or `$tween:`) and the second argument, the `Spring` or `Tween` record.
     fn motion_record<'e>(&self, e: &'e AExpr) -> Option<(&'static str, &'e AExpr)> {
@@ -1154,19 +1188,34 @@ impl<'a> Lowerer<'a> {
     /// and `$spring:style:K` or `$tween:style:K` for the utility at index `K` of a `style` list whose argument is a call.
     /// Each has the record of its call as its value.
     fn animated_props<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+        let mut out = self.animated_prop_of(name, e);
+        // A `~` on a gliding argument of a paint (M6-07c, ADR 0077): `$motion:paint[K].ARG`.
+        if name == "paint" {
+            out.extend(self.paint_arg_props("", e));
+        }
+        out
+    }
+
+    /// The motion props of `e` as the value of the prop `name`, without the paint arguments (`animated_props`).
+    fn animated_prop_of<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
         // `value ~ motion` (M6, ADR 0077): the motion is the prop `$motion:NAME`; the value is the prop itself.
         if let AKind::Motion { motion, .. } = &e.kind {
             return vec![(label(&format!("$motion:{name}")), &**motion)];
         }
-        // A `~` inside a modifier block (M6-07, ADR 0077): `$motion:hover:NAME` or `$motion:pressed:NAME` for its field.
+        // A `~` inside a modifier block (M6-07, ADR 0077): `$motion:hover:NAME` or `$motion:pressed:NAME` for its field,
+        // and the `~` arguments of its `paint` field (M6-07c).
         if let (true, AKind::Record(fields)) = (matches!(name, "hover" | "pressed"), &e.kind) {
             return fields
                 .iter()
-                .filter_map(|f| match &f.value.kind {
-                    AKind::Motion { motion, .. } => {
-                        Some((label(&format!("$motion:{name}:{}", f.name.name)), &**motion))
+                .flat_map(|f| {
+                    let mut found = Vec::new();
+                    if let AKind::Motion { motion, .. } = &f.value.kind {
+                        found.push((label(&format!("$motion:{name}:{}", f.name.name)), &**motion));
                     }
-                    _ => None,
+                    if f.name.name == "paint" {
+                        found.extend(self.paint_arg_props(&format!("{name}:"), &f.value));
+                    }
+                    found
                 })
                 .collect();
         }

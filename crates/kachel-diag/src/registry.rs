@@ -1137,8 +1137,10 @@ Corrected: the call is the value of the `width` prop.
     end
 
 `value ~ motion` (ADR 0077) is refused with this code, too, unless it is the whole value of a property of a built-in
-element: the property glides to each new value. Anywhere else (a function, a `let`, a `derived`, a component's prop) the
-message is \"`~` animates a property of an element only\", and `~` does not chain: write one motion.
+element: the property glides to each new value. A `~` on a gliding argument of a paint (`Fill`'s color, a border's width
+and color) is refused with this code, too. Anywhere else (a function, a `let`, a `derived`, a component's prop, another
+argument of a paint) the message is \"`~` animates a property of an element or an argument of a paint\", and `~` does not
+chain: write one motion.
 
 Wrong: the `~` is the result of a function, not a property.
 

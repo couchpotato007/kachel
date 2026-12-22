@@ -94,6 +94,17 @@ static BUTTON_PROPS: [PropSpec; 9] = [
 ];
 
 /// The named properties of M6 that may not stand beside `style` on this branch (E0328).
+/// The arguments of the variants of `Paint` that glide (M6-07c, ADR 0077): by position, the name of each argument; every
+/// listed argument takes a `~`. A `~` on any other argument is E0327.
+pub static PAINT_ARGS: &[(&str, &[&str])] = &[
+    ("Fill", &["color"]),
+    ("Border", &["width", "color"]),
+    ("BorderTop", &["width", "color"]),
+    ("BorderRight", &["width", "color"]),
+    ("BorderBottom", &["width", "color"]),
+    ("BorderLeft", &["width", "color"]),
+];
+
 pub const NAMED_LOOK_PROPS: &[&str] = &[
     "padding",
     "padding_x",
