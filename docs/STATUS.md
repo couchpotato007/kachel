@@ -236,6 +236,8 @@ Progress on `m6-look-and-motion` (strictly one ticket after another; draft PR #1
   one surface (ADR 0078), so the sample bar's date stops gliding with the calendar in #144.
 - #132 (M6-01) done: `on_click`, `padding`, `radius`, `paint = [Fill(c)]` on `Row`/`Column`/`Box`, prelude `Paint`, E0328
   (`style` beside a named look property, until M6-10), E0306 names the closest prop.
+- Tests are faster (9666f32): golden cases in parallel, dependencies at opt-level 2, mold; whole suite about 100 s on 8 cores.
+- #133 (M6-02) in four steps; step a (spacing, E0329) merged. Handoff for the next session: `.agent-notes/HANDOFF.md`.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".
