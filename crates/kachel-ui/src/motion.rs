@@ -972,6 +972,9 @@ pub struct Motion {
     stacks: HashMap<String, StackProp>,
     ghosts: Vec<Ghost>,
     running: bool,
+    /// A popup or a panel below the root of the surface has a run: its own surface runs it, so `running` is not set
+    /// (#128).
+    child_runs: bool,
     /// Reduce Motion (#124): the geometry jumps, and the colours and the opacity still run.
     reduced: bool,
 }
@@ -1023,6 +1026,7 @@ struct Pass<'a> {
     next: HashMap<String, NodeProps>,
     next_stacks: HashMap<String, StackProp>,
     running: bool,
+    child_runs: bool,
     reduced: bool,
 }
 
@@ -1040,6 +1044,16 @@ impl Motion {
     /// Whether a run was still going after the last `step`.
     pub fn is_running(&self) -> bool {
         self.running
+    }
+
+    /// Whether a popup or a panel below the root has a run after the last `step` or `advance` (#128).
+    pub(crate) fn has_child_runs(&self) -> bool {
+        self.child_runs
+    }
+
+    /// Whether a ghost (a node that left) is still in the tree after the last `step` or `advance`.
+    pub(crate) fn has_ghosts(&self) -> bool {
+        !self.ghosts.is_empty()
     }
 
     /// Writes the values shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the runs
@@ -1071,10 +1085,11 @@ impl Motion {
             next: HashMap::new(),
             next_stacks: HashMap::new(),
             running: false,
+            child_runs: false,
             reduced: self.reduced,
         };
         visit(&mut pass, root, None, style::Inherit::default(), true);
-        let Pass { next, next_stacks, mut running, .. } = pass;
+        let Pass { next, next_stacks, mut running, child_runs, .. } = pass;
         // The nodes of the last tree that are gone now, whose parent is still there, become ghosts (in tree order).
         let mut left = Vec::new();
         if let Some(last) = last {
@@ -1089,7 +1104,7 @@ impl Motion {
         // A ghost whose parent is gone is dropped; the others go on, and are put back into the tree.
         let mut ghosts = Vec::new();
         for mut ghost in std::mem::take(&mut self.ghosts) {
-            if next.contains_key(&*ghost.parent) && advance(&mut ghost, now_ms) {
+            if next.contains_key(&*ghost.parent) && advance_ghost(&mut ghost, now_ms) {
                 ghosts.push(ghost);
             }
         }
@@ -1101,8 +1116,163 @@ impl Motion {
         self.stacks = next_stacks;
         self.ghosts = ghosts;
         self.running = running;
+        self.child_runs = child_runs;
         running
     }
+
+    /// Moves the runs of the surface to `now_ms` in place (ADR 0078), when nothing but time has changed since the last
+    /// `step` or `advance`: no style is folded, no node is copied and no run starts. The result is the tree that `step`
+    /// would give. Returns whether a ghost was taken out: the indices of its siblings have changed then.
+    pub(crate) fn advance(&mut self, root: &mut Node, now_ms: i64) -> bool {
+        let mut walk = Walk {
+            nodes: &mut self.nodes,
+            stacks: &mut self.stacks,
+            ghosts: &mut self.ghosts,
+            now: now_ms,
+            running: false,
+            child_runs: false,
+            ghost_left: false,
+        };
+        walk.node(root, None, true);
+        let Walk { running, child_runs, ghost_left, .. } = walk;
+        self.running = running;
+        self.child_runs = child_runs;
+        ghost_left
+    }
+}
+
+/// The state of one `Motion::advance` walk: the runs of the surface, moved to `now`, and what the walk finds.
+struct Walk<'a> {
+    nodes: &'a mut HashMap<String, NodeProps>,
+    stacks: &'a mut HashMap<String, StackProp>,
+    ghosts: &'a mut Vec<Ghost>,
+    now: i64,
+    running: bool,
+    child_runs: bool,
+    /// A ghost was taken out of the tree in this walk.
+    ghost_left: bool,
+}
+
+impl Walk<'_> {
+    /// One node of the tree, with its children (`Motion::advance`). `parent_color` is the shown colour of the parent
+    /// when it changed in this walk, else None. A popup or a panel that is not the root is not walked below: its runs
+    /// are its
+    /// own surface's (#128), and it only counts for `child_runs`.
+    fn node(&mut self, node: &mut Node, parent_color: Option<[u8; 4]>, is_root: bool) {
+        let ident = Arc::clone(&node.ident);
+        let own_surface = node.data.kind.is_own_surface() && !is_root;
+        let color_before = node.folded.as_ref().map(|folded| folded.computed.color);
+        // An inherited colour is the parent's shown colour (`visit`): it runs nothing of its own.
+        if let Some(folded) = node.folded.as_mut() {
+            if let (Some(color), true) = (parent_color, folded.inherited.contains(&"color")) {
+                folded.computed.color = color;
+                let color_prop =
+                    self.nodes.get_mut(&*ident).and_then(|props| props.iter_mut().find(|(f, _)| *f == Field::Color));
+                if let Some((_, prop)) = color_prop {
+                    prop.target = Value::Color(color);
+                }
+            }
+        }
+        if node.moving {
+            let mut animations = Vec::new();
+            if let (Some(props), Some(folded)) = (self.nodes.get_mut(&*ident), node.folded.as_mut()) {
+                for (field, prop) in props.iter_mut() {
+                    show_prop(prop, *field, &mut folded.computed, self.now, &mut animations);
+                }
+            }
+            if let Some(stack) = self.stacks.get_mut(&*ident) {
+                if stack.run.as_ref().is_some_and(|run| run.done(self.now)) {
+                    stack.run = None;
+                }
+                match &stack.run {
+                    Some(run) => {
+                        show_run(node, run, self.now);
+                        animations.extend(run.arg_animations(self.now));
+                    }
+                    None => {
+                        node.paint_shown = None;
+                        node.paint_run = None;
+                    }
+                }
+            }
+            node.animations = animations;
+            let props_run = self.nodes.get(&*ident).is_some_and(|props| props.iter().any(|(_, p)| p.run.is_some()));
+            let stack_run = self.stacks.get(&*ident).is_some_and(|stack| stack.run.is_some());
+            node.moving = props_run || stack_run;
+        }
+        if own_surface {
+            self.child_runs |= node.moving;
+            return;
+        }
+        self.running |= node.moving;
+        // The colour the children inherit: the new shown one when this walk changed it, else none (they keep theirs).
+        let child_color = match (&node.folded, color_before) {
+            (Some(folded), Some(before)) if folded.computed.color != before => Some(folded.computed.color),
+            (Some(_), _) => None,
+            (None, _) => parent_color,
+        };
+        let mut index = 0;
+        while index < node.children.len() {
+            if node.children[index].exiting {
+                if self.ghost(&mut node.children[index]) {
+                    index += 1;
+                } else {
+                    node.children.remove(index);
+                }
+            } else {
+                self.node(&mut node.children[index], child_color, false);
+                index += 1;
+            }
+        }
+    }
+
+    /// Moves the ghost of a child that is leaving (`exiting`) and copies its shown values into the child. Returns false
+    /// when the ghost is gone: the child is then taken out of the tree. A child without a ghost entry is left as it is.
+    fn ghost(&mut self, child: &mut Node) -> bool {
+        let Some(position) = self.ghosts.iter().position(|ghost| ghost.node.ident == child.ident) else {
+            return true;
+        };
+        let ghost = &mut self.ghosts[position];
+        if !advance_ghost(ghost, self.now) {
+            self.ghosts.remove(position);
+            self.ghost_left = true;
+            return false;
+        }
+        let root = element_root(&ghost.node);
+        let (folded, animations) = (root.folded.clone(), root.animations.clone());
+        let (paint_shown, paint_run) = (root.paint_shown.clone(), root.paint_run.clone());
+        let shown = element_root_mut(child);
+        shown.folded = folded;
+        shown.animations = animations;
+        shown.paint_shown = paint_shown;
+        shown.paint_run = paint_run;
+        self.running = true;
+        true
+    }
+}
+
+/// Moves one field of a node to `now` (`Motion::advance`): a run that is done is dropped and the field takes its
+/// target;
+/// a run still going sets the field to the value it shows, and lists its animation in `out` as `animate` does. A field
+/// without a run is left as it is.
+fn show_prop(prop: &mut Prop, field: Field, computed: &mut Computed, now: i64, out: &mut Vec<Animation>) {
+    let Some(run) = prop.run else {
+        return;
+    };
+    if run.done(now) {
+        prop.run = None;
+        field.set(computed, prop.target);
+        return;
+    }
+    field.set(computed, run.shown(now));
+    out.push(Animation {
+        field: Some(field),
+        property: Cow::Borrowed(field.name()),
+        from: run.start_value(),
+        to: run.target_value(),
+        progress: run.progress(now),
+        kind: run.kind(),
+    });
 }
 
 /// The identities of the nodes of `node` and below.
@@ -1250,7 +1420,7 @@ fn element_root_mut(node: &mut Node) -> &mut Node {
 }
 
 /// Moves the runs of a ghost to `now` and writes the values they show into its root (#112). Returns whether a run is left.
-fn advance(ghost: &mut Ghost, now: i64) -> bool {
+fn advance_ghost(ghost: &mut Ghost, now: i64) -> bool {
     let Some(folded) = element_root_mut(&mut ghost.node).folded.as_mut() else {
         return false;
     };
@@ -1480,6 +1650,8 @@ fn visit(
         child_color = Some(c.color);
         child_inherit = folded.inherit;
     }
+    // A run of the node (its fields or its paint stack), which `Motion::advance` looks at (`moving`).
+    let moving = props.iter().any(|(_, p)| p.run.is_some()) || stack.as_ref().is_some_and(|stack| stack.run.is_some());
     if let Some(stack) = stack {
         if !own_surface && stack.run.is_some() {
             pass.running = true;
@@ -1491,7 +1663,9 @@ fn visit(
         pass.next_stacks.insert(ident.to_string(), stack);
     }
     node.animations = animations;
+    node.moving = moving;
     if own_surface {
+        pass.child_runs |= moving;
         pass.next.insert(ident.to_string(), props);
         return;
     }
@@ -2388,5 +2562,301 @@ mod stack_tests {
         let at_100 = run.shown(100);
         assert_eq!(at_100[0].0, PaintItem::Fill(BLUE), "the fill has arrived");
         assert_eq!(at_100[1].0, border(3.0, WHITE));
+    }
+}
+
+#[cfg(test)]
+mod advance_tests {
+    use super::*;
+    use crate::look::{Look, Plain, Site};
+    use crate::{Handlers, Keyboard, NodeData, Position};
+
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    /// The times the nodes are compared at: a run of 200 ms, up to and past its end.
+    const TIMES: &[i64] = &[0, 16, 50, 100, 199, 200, 216];
+
+    /// What `Motion::advance` answered at one time, next to what `step` shows then.
+    struct Seen {
+        ghost_left: bool,
+        running: bool,
+        child_runs: bool,
+    }
+
+    /// A tween of `duration_ms` with `Ease`, without a delay.
+    fn tween(duration_ms: i64) -> Driver {
+        Driver::Tween { duration_ms, easing: Easing::Default, delay_ms: 0 }
+    }
+
+    /// A spring of `duration_ms` with a bounce of 0.3, without a delay.
+    fn spring(duration_ms: i64) -> Driver {
+        Driver::Spring { duration_ms, bounce: 0.3, delay_ms: 0 }
+    }
+
+    /// An element of `kind` with the look `look`, the folded values `computed` (inheriting `inherited`) and the
+    /// children.
+    fn element(
+        ident: &str,
+        kind: Kind,
+        look: Look,
+        computed: Computed,
+        inherited: Vec<&'static str>,
+        children: Vec<Node>,
+    ) -> Node {
+        let data = Arc::new(NodeData { kind, look, id: None, handlers: Handlers::default() });
+        let mut node = Node::new(Arc::from(ident), data, children);
+        node.folded = Some(style::Folded { computed, inherited, inherit: style::Inherit::default() });
+        node
+    }
+
+    /// A component, which has no style of its own: its only child is the element it returns.
+    fn component(ident: &str, children: Vec<Node>) -> Node {
+        let kind = Kind::Component { component: "c".to_string() };
+        let data = Arc::new(NodeData { kind, look: Look::default(), id: None, handlers: Handlers::default() });
+        Node::new(Arc::from(ident), data, children)
+    }
+
+    /// A look with the props `props`, the motions `motions` and the modifier blocks `blocks`.
+    fn look(
+        props: Vec<(&'static str, Plain)>,
+        motions: Vec<(Site, Driver)>,
+        blocks: Vec<(ModifierKind, Vec<(&'static str, Plain)>)>,
+    ) -> Look {
+        Look { props, blocks, motions }
+    }
+
+    /// Asserts that the node `stepped` (by `step`) and the node `advanced` (by `advance`) show the same at `at`, and
+    /// so do their children.
+    fn same_nodes(stepped: &Node, advanced: &Node, at: &str) {
+        assert_eq!(stepped.ident, advanced.ident, "{at}: the identity");
+        assert_eq!(
+            stepped.folded.as_ref().map(|f| f.computed),
+            advanced.folded.as_ref().map(|f| f.computed),
+            "{at}: the computed values of {}",
+            stepped.ident
+        );
+        assert_eq!(stepped.animations, advanced.animations, "{at}: the animations of {}", stepped.ident);
+        assert_eq!(stepped.paint_shown, advanced.paint_shown, "{at}: the paint shown of {}", stepped.ident);
+        assert_eq!(stepped.paint_run, advanced.paint_run, "{at}: the paint run of {}", stepped.ident);
+        assert_eq!(stepped.exiting, advanced.exiting, "{at}: exiting of {}", stepped.ident);
+        assert_eq!(stepped.moving, advanced.moving, "{at}: moving of {}", stepped.ident);
+        assert_eq!(stepped.children.len(), advanced.children.len(), "{at}: the children of {}", stepped.ident);
+        for (i, (x, y)) in stepped.children.iter().zip(&advanced.children).enumerate() {
+            same_nodes(x, y, &format!("{at}/{i}"));
+        }
+    }
+
+    /// Steps one motion and advances another over the frames of `frames`, and asserts after each time that both show
+    /// the same. `frames(t)` is the tree the program builds at `t`: it is the tree before the change for `t < 0`, and
+    /// the tree after it from 0 on. The frames before the change and the change itself are stepped by both. Each of
+    /// `times` then goes on by `step` (the fresh tree of `frames`) on one motion and by `advance` (the tree it has) on
+    /// the other. Returns what `advance` answered at each time.
+    fn same_as_step(frames: impl Fn(i64) -> Node, times: &[i64]) -> Vec<Seen> {
+        let mut stepper = Motion::new(false);
+        let mut advancer = Motion::new(false);
+        let mut stepped = frames(-1);
+        stepper.step(&mut stepped, None, -1);
+        let mut advanced = frames(-1);
+        advancer.step(&mut advanced, None, -1);
+        let mut next = frames(0);
+        stepper.step(&mut next, Some(&stepped), 0);
+        stepped = next;
+        let mut next = frames(0);
+        advancer.step(&mut next, Some(&advanced), 0);
+        advanced = next;
+        same_nodes(&stepped, &advanced, "0");
+        let mut seen = Vec::new();
+        for &now in times {
+            let mut next = frames(now);
+            stepper.step(&mut next, Some(&stepped), now);
+            stepped = next;
+            let ghost_left = advancer.advance(&mut advanced, now);
+            same_nodes(&stepped, &advanced, &format!("at {now}"));
+            assert_eq!(stepper.is_running(), advancer.is_running(), "running at {now}");
+            assert_eq!(stepper.has_child_runs(), advancer.has_child_runs(), "child runs at {now}");
+            seen.push(Seen { ghost_left, running: advancer.is_running(), child_runs: advancer.has_child_runs() });
+        }
+        seen
+    }
+
+    #[test]
+    fn advance_shows_what_step_shows_for_a_tween() {
+        let frame = |now: i64| {
+            let (opacity, padding) = if now < 0 { (1.0, 0.0) } else { (0.5, 8.0) };
+            let mut c = style::NONE;
+            c.opacity = opacity;
+            c.padding = [padding; 4];
+            let motions = vec![(Site::Named("opacity"), tween(200)), (Site::Named("padding"), tween(200))];
+            element("0", Kind::Box, look(Vec::new(), motions, Vec::new()), c, Vec::new(), Vec::new())
+        };
+        let seen = same_as_step(frame, TIMES);
+        assert!(seen[1].running, "the glide runs at 16 ms");
+        assert!(!seen[6].running, "the glide is over at 216 ms");
+    }
+
+    #[test]
+    fn advance_shows_what_step_shows_for_a_spring() {
+        let frame = |now: i64| {
+            let mut c = style::NONE;
+            c.width = Some(if now < 0 { 100.0 } else { 200.0 });
+            let motions = vec![(Site::Named("width"), spring(300))];
+            element("0", Kind::Box, look(Vec::new(), motions, Vec::new()), c, Vec::new(), Vec::new())
+        };
+        let times: Vec<i64> = (0..=1200).step_by(16).collect();
+        let seen = same_as_step(frame, &times);
+        assert!(seen[1].running, "the spring runs at 16 ms");
+        assert!(!seen.last().expect("a time").running, "the spring has settled by 1200 ms");
+    }
+
+    #[test]
+    fn advance_shows_what_step_shows_for_an_inherited_color() {
+        let frame = |now: i64| {
+            let color = if now < 0 { RED } else { BLUE };
+            let mut c = style::NONE;
+            c.color = color;
+            let motions = vec![(Site::Named("color"), tween(200))];
+            let mut text = style::NONE;
+            text.color = color;
+            let label = Kind::Text { text: "x".to_string() };
+            let text = element("0/0/0", label, Look::default(), text, vec!["color"], Vec::new());
+            let boxed = element(
+                "0",
+                Kind::Box,
+                look(Vec::new(), motions, Vec::new()),
+                c,
+                Vec::new(),
+                vec![component("0/0", vec![text])],
+            );
+            boxed
+        };
+        let seen = same_as_step(frame, TIMES);
+        assert!(seen[1].running, "the colour glides at 16 ms");
+    }
+
+    #[test]
+    fn advance_shows_what_step_shows_for_a_paint_stack() {
+        let frame = |now: i64| {
+            let before = now < 0;
+            let paint = |from: Vec<PaintItem>, to: Vec<PaintItem>| Plain::Paint(if before { from } else { to });
+            let glide = element(
+                "0/0",
+                Kind::Box,
+                look(
+                    vec![(
+                        "paint",
+                        paint(
+                            vec![PaintItem::Border { widths: [2.0; 4], color: BLACK }],
+                            vec![PaintItem::Border { widths: [6.0; 4], color: WHITE }],
+                        ),
+                    )],
+                    vec![(Site::Named("paint"), tween(200))],
+                    Vec::new(),
+                ),
+                style::NONE,
+                Vec::new(),
+                Vec::new(),
+            );
+            let fade = element(
+                "0/1",
+                Kind::Box,
+                look(
+                    vec![(
+                        "paint",
+                        paint(
+                            vec![PaintItem::Fill(RED)],
+                            vec![PaintItem::Fill(BLUE), PaintItem::Border { widths: [1.0; 4], color: WHITE }],
+                        ),
+                    )],
+                    vec![(Site::Named("paint"), tween(200))],
+                    Vec::new(),
+                ),
+                style::NONE,
+                Vec::new(),
+                Vec::new(),
+            );
+            let argument = element(
+                "0/2",
+                Kind::Box,
+                look(
+                    vec![(
+                        "paint",
+                        paint(
+                            vec![PaintItem::Fill(RED), PaintItem::Border { widths: [2.0; 4], color: WHITE }],
+                            vec![PaintItem::Fill(BLUE), PaintItem::Border { widths: [6.0; 4], color: WHITE }],
+                        ),
+                    )],
+                    vec![
+                        (Site::Named("paint"), tween(400)),
+                        (Site::PaintArg { layer: 0, arg: "color", modifier: None }, tween(100)),
+                    ],
+                    Vec::new(),
+                ),
+                style::NONE,
+                Vec::new(),
+                Vec::new(),
+            );
+            element("0", Kind::Row, Look::default(), style::NONE, Vec::new(), vec![glide, fade, argument])
+        };
+        let seen = same_as_step(frame, TIMES);
+        assert!(seen[1].running, "the stacks run at 16 ms");
+    }
+
+    #[test]
+    fn advance_shows_what_step_shows_for_a_ghost() {
+        let frame = |now: i64| {
+            let stayer = element("0/0", Kind::Box, Look::default(), style::NONE, Vec::new(), Vec::new());
+            let mut children = vec![stayer];
+            if now < 0 {
+                let exit_opacity = vec![(ModifierKind::Exiting, vec![("opacity", Plain::Float(0.5))])];
+                children.push(element(
+                    "0/1",
+                    Kind::Box,
+                    look(Vec::new(), Vec::new(), exit_opacity),
+                    style::NONE,
+                    Vec::new(),
+                    Vec::new(),
+                ));
+                let paint = vec![("paint", Plain::Paint(vec![PaintItem::Fill(RED)]))];
+                let exit_paint =
+                    vec![(ModifierKind::Exiting, vec![("paint", Plain::Paint(vec![PaintItem::Fill(BLUE)]))])];
+                children.push(element(
+                    "0/2",
+                    Kind::Box,
+                    look(paint, Vec::new(), exit_paint),
+                    style::NONE,
+                    Vec::new(),
+                    Vec::new(),
+                ));
+            }
+            element("0", Kind::Row, Look::default(), style::NONE, Vec::new(), children)
+        };
+        let seen = same_as_step(frame, TIMES);
+        let left: Vec<bool> = seen.iter().map(|s| s.ghost_left).collect();
+        assert_eq!(left, [false, false, false, false, true, false, false], "the ghosts go at their end, once");
+    }
+
+    #[test]
+    fn advance_shows_what_step_shows_for_a_panel_inside_a_bar() {
+        let frame = |now: i64| {
+            let mut c = style::NONE;
+            c.opacity = if now < 0 { 1.0 } else { 0.5 };
+            let motions = vec![(Site::Named("opacity"), tween(200))];
+            let kind = Kind::Panel {
+                position: Position::TopLeft,
+                margin: 0.0,
+                keyboard: Keyboard::Never,
+                exclusive_zone: 0.0,
+            };
+            let panel = element("0/1", kind, look(Vec::new(), motions, Vec::new()), c, Vec::new(), Vec::new());
+            let bar_child = element("0/0", Kind::Box, Look::default(), style::NONE, Vec::new(), Vec::new());
+            element("0", Kind::Row, Look::default(), style::NONE, Vec::new(), vec![bar_child, panel])
+        };
+        let seen = same_as_step(frame, TIMES);
+        assert!(seen.iter().all(|s| !s.running), "the bar has no run of its own");
+        assert!(seen[1].child_runs && seen[3].child_runs, "the panel runs its own surface's run");
+        assert!(!seen[5].child_runs, "the panel has settled at 200 ms");
     }
 }

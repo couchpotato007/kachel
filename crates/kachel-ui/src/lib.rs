@@ -185,6 +185,8 @@ pub struct Node {
     pub(crate) paint_shown: Option<Vec<(PaintItem, f32)>>,
     /// The run of the paint stack, as the scene shows it (M6-07): its mode, progress and driver kind. `None` when no run runs.
     pub(crate) paint_run: Option<motion::PaintRun>,
+    /// A run of the motion is going on the node: `Motion::advance` looks at it. Set by `visit`.
+    pub(crate) moving: bool,
 }
 
 impl Node {
@@ -206,6 +208,7 @@ impl Node {
             exiting: false,
             paint_shown: None,
             paint_run: None,
+            moving: false,
         }
     }
 }

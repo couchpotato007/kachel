@@ -216,10 +216,38 @@ impl RenderTree {
         !self.motion.is_running() && self.laid.is_at(drawn.size) && self.list.as_ref() == Some(&drawn.list)
     }
 
+    /// Takes the nodes out to move their runs in place with `Motion::advance` (ADR 0078): the frame that was not shown,
+    /// else the one drawn last. The drawn tree is dropped with the frame that was not shown, which it is the older root
+    /// of. When a ghost goes, the pointer is named by identity before the walk and placed in the tree after it, as its
+    /// paths shift then. The caller gives the nodes back with `show` or `not_shown`.
+    pub(crate) fn advance_nodes(&mut self, now: i64) -> Option<Node> {
+        let names = match &self.root {
+            Some(old) if self.motion.has_ghosts() => Some(named(&self.pointer, old)),
+            _ => None,
+        };
+        let mut node = match self.unshown.take() {
+            Some(node) => {
+                self.root = None;
+                node
+            }
+            None => self.root.take()?,
+        };
+        if self.motion.advance(&mut node, now) {
+            if let Some(names) = names {
+                self.pointer = placed(&names, &node);
+            }
+        }
+        Some(node)
+    }
+
     /// Records a frame that the backend did not take: the program does not hand its nodes over again, so the next frame
-    /// is made from them (`update`).
+    /// is made from them (`update`). Without a tree drawn, the frame becomes the tree drawn (`advance_nodes`).
     pub(crate) fn not_shown(&mut self, node: Node) {
-        self.unshown = Some(node);
+        if self.root.is_none() {
+            self.root = Some(node);
+        } else {
+            self.unshown = Some(node);
+        }
     }
 
     /// Records a frame that was shown, and moves the paths of the pointer to its tree (#125).
@@ -428,11 +456,34 @@ pub(crate) fn has(paths: &[String], path: &str) -> bool {
 /// The pointer with its paths, which are paths of `old`, as paths of `new` (#125): a sibling that comes or leaves moves
 /// the index of a node, and its identity stays. A node that is not in `new` is left out.
 pub(crate) fn follow(pointer: &Pointer, old: &Node, new: &Node) -> Pointer {
-    let moved = |path: &String| path_of(new, &node_at(old, path)?.ident, "0");
-    Pointer {
+    placed(&named(pointer, old), new)
+}
+
+/// A pointer whose paths are replaced by the identities of the nodes behind them (`named`).
+struct NamedPointer {
+    at: Option<(f32, f32)>,
+    hovered: Vec<Arc<str>>,
+    pressed: Option<Arc<str>>,
+}
+
+/// The identities of the nodes that the paths of `pointer` point at in `old`. A path that is not in `old` is left out.
+fn named(pointer: &Pointer, old: &Node) -> NamedPointer {
+    let identity = |path: &String| node_at(old, path).map(|node| Arc::clone(&node.ident));
+    NamedPointer {
         at: pointer.at,
-        hovered: pointer.hovered.iter().filter_map(moved).collect(),
-        pressed: pointer.pressed.as_ref().and_then(moved),
+        hovered: pointer.hovered.iter().filter_map(identity).collect(),
+        pressed: pointer.pressed.as_ref().and_then(identity),
+    }
+}
+
+/// The pointer of the identities in `names`, with the paths they have in `new` (`follow`). An identity that is not in
+/// `new` is left out.
+fn placed(names: &NamedPointer, new: &Node) -> Pointer {
+    let path = |ident: &Arc<str>| path_of(new, ident, "0");
+    Pointer {
+        at: names.at,
+        hovered: names.hovered.iter().filter_map(path).collect(),
+        pressed: names.pressed.as_ref().and_then(path),
     }
 }
 
