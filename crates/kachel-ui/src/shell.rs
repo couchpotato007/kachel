@@ -19,8 +19,8 @@ use crate::motion::{Motion, FRAME_MS};
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
 use crate::{
-    lay_out, layout, opt_length, paint, popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass, Node, Placement,
-    Position, Tree,
+    lay_out, layout, opt_length, paint, popup_size, same_popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass,
+    Node, Placement, Position, Tree,
 };
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
@@ -903,7 +903,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
             let motion = self.animate_child(existing, &mut request.node, now);
-            let (width, height) = popup_size(&request.node, &mut self.fonts, &mut self.measure);
+            // A frame that changes only paint values keeps the size of the last one (ADR 0064, #126).
+            let kept = existing.map(|at| &self.open[at]).and_then(|open| {
+                let (last, _) = open.last.as_ref()?;
+                same_popup_size(&request.node, last).then_some((open.desc.width, open.desc.height))
+            });
+            let (width, height) = kept.unwrap_or_else(|| popup_size(&request.node, &mut self.fonts, &mut self.measure));
             let (position, shown) = match request.node.kind {
                 Kind::Popup { placement, align, offset } => {
                     let at = positioner::place(request.anchor, (width, height), placement, align, offset, popup_area);
@@ -1165,7 +1170,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         open.desc.width = width;
         open.desc.height = height;
         let scale = open.desc.scale;
-        let pass = lay_out(&mut node, width, height, &mut self.fonts, &mut self.measure, None);
+        // The last layout is reused at the same size and scale, as a bar's is (ADR 0064, #126).
+        let same_size = open.laid_out_at == Some((width, height, scale));
+        let previous = open.last.as_ref().filter(|_| same_size).map(|(node, _)| node);
+        let pass = lay_out(&mut node, width, height, &mut self.fonts, &mut self.measure, previous);
         let requests = popups_of(&node, width, height);
         let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, [0, 0, 0, 0]) else {
             self.render_error.get_or_insert(RenderError::EmptyFrame {
