@@ -238,6 +238,7 @@ Progress on `m6-look-and-motion` (strictly one ticket after another; draft PR #1
   (`style` beside a named look property, until M6-10), E0306 names the closest prop.
 - Tests are faster (9666f32): golden cases in parallel, dependencies at opt-level 2, mold; whole suite about 100 s on 8 cores.
 - #149 (inserted before #134, at the user's request) done: golden cases check named values with `expect` files (ADR 0080); `render/scene_format` is the one full scene snapshot.
+- #137 (M6-06) done: the operator `~` (prelude `Motion`, E0327 elsewhere, E0335), driven by the M5 runs with delays.
 - #136 (M6-05) done: `hover`/`pressed` blocks (E0333, E0334), applied as effective props; scene `modifiers`.
 - #135 (M6-04) done: `Gradient` (any number of stops), `Border*`, `Shadow` with options defaults (E0332), prelude `Direction`.
 - #134 (M6-03) done: `color`, `size`, `weight` inherited (`fold` takes the fields named props write), `opacity`, `translate_*`, `scale`, E0331.
