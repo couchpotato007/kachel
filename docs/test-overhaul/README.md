@@ -15,6 +15,7 @@ checks targeted values with `expect`, and the guard in `golden.rs` refuses a who
 |---|---|
 | scene JSON of `render` | `render/scene_format` |
 | `inspect tree`, outline and `--json` | `inspect/tree_format` |
+| text of `inspect find`, `logs` and `fake.log` | `inspect/text_format` |
 | `check --json` | `check/json_format` |
 | `annotate --dry-run --json` | `check/annotate_format` |
 | panic as JSON (`run --json`) | `run/panic_format` |

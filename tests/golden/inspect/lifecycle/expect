@@ -58,6 +58,10 @@ step:b_100 #item computed.opacity = 0.5
 step:b_100 #item bounds.x = 48
 step:b_100 #item animations[0].kind = "exiting"
 step:b_100 #after_b bounds.x = 92
+# Its translate has no motion of its own, so it takes the default Ease(150ms): 9.2 of 10 px below its place 103 at 100 ms. A
+# click there reaches no handler, though the box has an `on_click`.
+step:b_100 #item painted.y = 112.2078
+step:b_ghost_click . clicked = null
 step:b_back_50 #item exiting = absent
 step:b_back_50 #item computed.opacity = 0.75
 step:b_back_50 #item animations[0].kind = "starting"

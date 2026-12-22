@@ -1,0 +1,9 @@
+$ inspect --socket {socket} find type=Text
+bar-DP-1 0/0/0 Text id="focus" text="focus 2"
+bar-DP-1 0/0/1 Text text="DP-1"
+$ inspect --socket {socket} logs
+out: the bar starts
+$ inspect --socket {socket} click surface=bar-DP-1 node=0/0/0
+clicked 0/0/0
+$ inspect --socket {socket} fake.log service=niri
+{"FocusWorkspace":{"reference":{"Id":2}}}
