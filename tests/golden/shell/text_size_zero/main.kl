@@ -1,9 +1,14 @@
 import "kachel/shell"
+
+-- Text of size 0px is laid out and painted at 1px (ADR 0023): the text layout needs a line height above zero. The texts are in
+-- a Row, so that their bounds are those of the laid out text; the one of 1px is there to compare.
 component Bar()
-  Text { text = "zero", size = 0px }
+  Row {
+    Text { text = "zero", size = 0px, id = "zero" },
+    Text { text = "zero", size = 1px, id = "one" },
+  }
 end
 
--- Text of size 0px is laid out and painted at 1px (ADR 0023).
 pub fn main()
   shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
 end

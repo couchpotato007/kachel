@@ -21,6 +21,8 @@
 //! A line of a `steps` file is `COMMAND`, `! COMMAND` (it must fail) or either with a name before it (`NAME: ! COMMAND`), which
 //! an expectation addresses as `step:NAME`.
 //!
+//! A case whose name does not end in `_format` must not keep a whole scene (ADR 0080, `scene_problems`).
+//!
 //! `GOLDEN_FILTER=TEXT` runs only the cases whose path below `tests/golden/` contains TEXT.
 
 use std::fs;
@@ -30,6 +32,8 @@ use std::time::{Duration, Instant};
 
 #[path = "golden/expect.rs"]
 mod expect;
+#[path = "golden/scene.rs"]
+mod scene;
 use expect::{Expectation, Target};
 
 const GOLDEN_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
@@ -311,11 +315,7 @@ fn expect_problems(case: &Path, actual: &Actual, expectations: &[Expectation]) -
                 Target::Stdout => {
                     serde_json::from_str(&actual.stdout).map_err(|err| format!("stdout is not JSON: {err}"))
                 }
-                Target::Step(n) => match actual.step_outputs.get(n - 1) {
-                    Some((_, text)) => serde_json::from_str(text).map_err(|err| format!("step:{n} is not JSON: {err}")),
-                    None => Err(format!("step:{n} does not exist: the case ran {} step(s)", actual.step_outputs.len())),
-                },
-                Target::Named(name) => match actual.step_outputs.iter().find(|(step, _)| step.as_ref() == Some(name)) {
+                Target::Step(name) => match actual.step_outputs.iter().find(|(step, _)| step.as_ref() == Some(name)) {
                     Some((_, text)) => {
                         serde_json::from_str(text).map_err(|err| format!("step:{name} is not JSON: {err}"))
                     }
@@ -351,7 +351,42 @@ fn remove_targets(case: &Path, expectations: &[Expectation], artifacts: &[(Strin
 
 /// Whether the expectations check the stdout of the command or of a step: then the stdout is not compared whole.
 fn stdout_is_targeted(expectations: &[Expectation]) -> bool {
-    expectations.iter().any(|e| matches!(e.target, Target::Stdout | Target::Step(_) | Target::Named(_)))
+    expectations.iter().any(|e| matches!(e.target, Target::Stdout | Target::Step(_)))
+}
+
+/// The guard of ADR 0080: a case keeps a whole scene only when its name ends in `_format`. Looked at is what the case keeps:
+/// its JSON artifacts, and its stdout or the output of its steps when no expectation targets them.
+fn scene_problems(case: &Path, actual: &Actual, artifacts: &[String], stdout_targeted: bool) -> Vec<String> {
+    let name = case.file_name().unwrap_or_default().to_string_lossy();
+    if name.ends_with("_format") {
+        return Vec::new();
+    }
+    let mut places = Vec::new();
+    for file in artifacts.iter().filter(|file| file.ends_with(".json")) {
+        if fs::read_to_string(case.join(file)).is_ok_and(|text| scene::holds_scene(&text)) {
+            places.push(format!("the artifact {file}"));
+        }
+    }
+    if !stdout_targeted {
+        if actual.step_outputs.is_empty() && scene::holds_scene(&actual.stdout) {
+            places.push("its stdout".to_string());
+        }
+        for (at, (step, text)) in actual.step_outputs.iter().enumerate() {
+            if scene::holds_scene(text) {
+                let step = step.as_ref().map_or_else(|| format!("step {}", at + 1), |step| format!("step `{step}`"));
+                places.push(format!("the output of {step}"));
+            }
+        }
+    }
+    places
+        .into_iter()
+        .map(|place| {
+            format!(
+                "  case `{name}` keeps a whole scene in {place}: only a `*_format` case does (ADR 0080). Check the values that \
+                 show the behaviour in an `expect` file."
+            )
+        })
+        .collect()
 }
 
 fn read_expected(dir: &Path, name: &str, default: &str) -> String {
@@ -419,7 +454,7 @@ fn write_expected(dir: &Path, actual: &Actual, stdout_targeted: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_case, exit_file_wanted, parse_step, step_failed, step_mismatch, Step};
+    use super::{check_case, exit_file_wanted, parse_step, scene_problems, step_failed, step_mismatch, Actual, Step};
     use std::path::PathBuf;
 
     /// A `!` prefix marks a step that is expected to fail, a `NAME: ` before it names the step; the command has neither.
@@ -495,6 +530,47 @@ mod tests {
     }
 
     /// A step fails on a non-zero exit or on an `error[` line of either stream, and only then.
+    const SCENE: &str = r#"{"size": {"w": 1}, "root": {"type": "Bar", "bounds": {"x": 0}, "children": []}}"#;
+
+    fn printed(stdout: &str, steps: &[(Option<&str>, &str)]) -> Actual {
+        Actual {
+            stdout: stdout.to_string(),
+            stderr: String::new(),
+            exit: "0".to_string(),
+            step_problems: Vec::new(),
+            step_outputs: steps.iter().map(|(name, text)| (name.map(str::to_string), text.to_string())).collect(),
+        }
+    }
+
+    /// The guard (ADR 0080) refuses a whole scene in each of the three places and names the case, the place and the rule; a
+    /// `*_format` case may keep it.
+    #[test]
+    fn a_whole_scene_is_kept_only_in_a_format_case() {
+        let theme = case_dir("guard_theme", &[("out.json", SCENE)]);
+        let format = case_dir("guard_format", &[("out.json", SCENE)]);
+        let artifacts = ["out.json".to_string()];
+        let nothing = printed("", &[]);
+        let stdout = printed(SCENE, &[]);
+        let steps = printed(SCENE, &[(None, "clicked"), (Some("open"), SCENE), (None, SCENE)]);
+        let refused = |actual: &Actual, artifacts: &[String]| scene_problems(&theme, actual, artifacts, false);
+
+        let in_artifact = refused(&nothing, &artifacts);
+        assert_eq!(in_artifact.len(), 1);
+        for part in ["guard_theme", "the artifact out.json", "`*_format`", "ADR 0080"] {
+            assert!(in_artifact[0].contains(part), "{part}: {}", in_artifact[0]);
+        }
+        assert!(refused(&stdout, &[])[0].contains("in its stdout"));
+        let in_steps = refused(&steps, &[]);
+        assert_eq!(in_steps.len(), 2);
+        assert!(in_steps[0].contains("the output of step `open`") && in_steps[1].contains("the output of step 3"));
+
+        for actual in [&nothing, &stdout, &steps] {
+            assert!(scene_problems(&format, actual, &artifacts, false).is_empty());
+        }
+        // Expectations on the stdout or a step: the case keeps no output.
+        assert!(scene_problems(&theme, &steps, &[], true).is_empty());
+    }
+
     #[test]
     fn a_step_fails_on_exit_or_on_an_error_line() {
         assert!(!step_failed(true, "tree\n"));
@@ -668,6 +744,12 @@ fn check_case(case: &Path, name: &str, update: bool) -> Vec<String> {
                 problems.join("\n")
             ));
         }
+    }
+    // Also when blessing: a whole scene must not come back that way.
+    let names: Vec<String> = artifacts.iter().map(|(file, _)| file.clone()).collect();
+    let scenes = scene_problems(case, &actual, &names, targeted);
+    if !scenes.is_empty() {
+        failures.push(format!("case {name}\n{}", scenes.join("\n")));
     }
     // The targeted JSON files are the command's output, read above and not kept in the case (ADR 0080).
     remove_targets(case, &expectations, &artifacts);

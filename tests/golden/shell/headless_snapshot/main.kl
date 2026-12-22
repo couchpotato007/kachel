@@ -9,9 +9,9 @@ end
 -- One bar per output: its name, then a marker for each workspace of the output (ADR 0030).
 component Bar({output})
   Row {
-    Text { text = output, size = 16px },
+    Text { text = output, size = 16px, id = "name" },
     for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
-      Text { text = mark(ws.is_focused) }
+      Text { text = mark(ws.is_focused), id = "ws_{ws.id}" }
     end,
   }
 end

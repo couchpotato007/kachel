@@ -1,0 +1,7 @@
+# The write of `n` in the binding of `d` is refused: the root of the scene is the component `Bad`, and in place of its Text it
+# shows an Error node. The node names the code, the component, the place of the binding and the message.
+out.json . root.children[0].type = "Error"
+out.json . root.children[0].props.code = "E0510"
+out.json . root.children[0].props.component = "Bad"
+out.json . root.children[0].props.at = "main.kl:3:19"
+out.json . root.children[0].props.message = "state `n` is written in a binding or derived value, computed at 4:3"

@@ -1,0 +1,21 @@
+# Each output has a bar of its own, laid out at the output's logical size: DP-1 is 1920 px wide at scale 1, HDMI-A-1 is 2560 px
+# wide at scale 2. Their PNGs are written beside the JSON; only the HDMI-A-1 one is kept, for its text at scale 2.
+out/bar-DP-1.json . size = {"w": 1920, "h": 30}
+out/bar-DP-1.json . scale = 1.0
+out/bar-HDMI-A-1.json . size = {"w": 2560, "h": 30}
+out/bar-HDMI-A-1.json . scale = 2.0
+
+# The first node of the row is the name of the output; a marker follows it for each workspace of the output: `*` for the
+# focused one, `-` for the others. The workspaces of the other output are not in the bar.
+out/bar-DP-1.json #name props.text = "DP-1"
+out/bar-DP-1.json #ws_1 props.text = "*"
+out/bar-DP-1.json #ws_1 bounds.x = 38
+out/bar-DP-1.json #ws_2 props.text = "-"
+out/bar-DP-1.json #ws_2 bounds.x = 45
+out/bar-DP-1.json #ws_3 . = absent
+
+out/bar-HDMI-A-1.json #name props.text = "HDMI-A-1"
+out/bar-HDMI-A-1.json #ws_3 props.text = "-"
+out/bar-HDMI-A-1.json #ws_3 bounds.x = 75
+out/bar-HDMI-A-1.json #ws_1 . = absent
+out/bar-HDMI-A-1.json #ws_2 . = absent
