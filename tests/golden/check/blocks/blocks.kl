@@ -1,0 +1,37 @@
+-- Section E0333: a modifier that is not a block.
+component HoverNotBlock()
+  let look = {color = #ffffffff}
+  -- E0333: `hover` takes a block of properties, and `look` is a value, not a block
+  Box { hover = look }
+end
+
+-- Section E0334: a property in a modifier block that is not allowed there.
+component HoverHandler()
+  -- E0334: `on_click` is a handler, and handlers are not allowed in `hover`
+  Box { hover = { on_click = fn() end } }
+end
+
+component HoverId()
+  -- E0334: `id` is not allowed in `hover`
+  Box { hover = { id = "x" } }
+end
+
+component HoverNested()
+  -- E0334: `pressed` is a modifier, and a modifier cannot hold another in `hover`
+  Box { hover = { pressed = { scale = 0.9 } } }
+end
+
+component HoverPlace()
+  -- E0334: `place` is not allowed in `hover`, here on an inner Box
+  Box { Box { hover = { place = TopRight } } }
+end
+
+component HoverText()
+  -- E0334: `text` is not allowed in `hover`
+  Text { text = "a", hover = { text = "b" } }
+end
+
+component Lifecycle()
+  -- E0334 twice on one line: `hover` is not allowed in `starting`, and `on_click` not in `exiting`
+  Box { starting = { hover = { opacity = 0.5 } }, exiting = { on_click = fn() end } }
+end

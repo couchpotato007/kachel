@@ -1,3 +1,0 @@
-component C()
-  Box { starting = { hover = { opacity = 0.5 } }, exiting = { on_click = fn() end } }
-end

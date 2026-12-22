@@ -1,4 +1,0 @@
-component C()
-  let look = {color = #ffffffff}
-  Box { hover = look }
-end

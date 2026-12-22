@@ -1,3 +1,0 @@
-main.kl:2:32: error[E0334]: `text` cannot change in a modifier
-  label at 2:32: not allowed in `hover`
-  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed
