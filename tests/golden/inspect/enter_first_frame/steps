@@ -1,6 +1,0 @@
-# {socket} is the socket of the shell (ADR 0031). The first tree of the surface already has the starting run (kind starting,
-# progress 0); 100 ms later it is half-way.
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-advance 100ms
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-settle

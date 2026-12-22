@@ -1,0 +1,60 @@
+# Named steps: each name is a moment. The sections are toggled one after the other, each with its own clicks.
+first: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+first_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+# `if`: the box is built on the click frame and starts from its `starting` values.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
+if_first: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+if_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+if_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `exiting` of an element in an `if`: the ghost stays where it is and fades out.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/0
+exit_first: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+exit_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The ghost takes no pointer input: the pointer over its box does not hover it.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=42 y=34 action=move
+exit_hit: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+exit_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `exiting` of a component.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2/0
+comp_first: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+comp_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The same for a ghost of a component.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=50 y=52 action=move
+comp_hit: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+comp_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Two elements that enter together: one with a plain starting fade, one with its own motion.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/3/0
+advance 50ms
+a_50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 50ms
+a_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+a_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# An element that leaves beside `after_b`, and comes back while it is leaving.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4/0
+advance 100ms
+b_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4/0
+advance 50ms
+b_back_50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+b_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Paint of an entering and a leaving node: the border grows from nothing; the leaving fill is red.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/5/0
+advance 100ms
+c_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+c_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/5/0
+advance 100ms
+c_out_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+c_out_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

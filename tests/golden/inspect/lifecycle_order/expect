@@ -1,0 +1,68 @@
+# The order of the leaving children (ADR 0069, #125): a Row's children keep their places while they leave, so the
+# x of each node follows from the widths of the texts (a 9 px, b 8 px, c 8 px, gap 4 px, padding 4 px).
+step:start #a_t bounds.x = 4
+step:start #b_t bounds.x = 17
+step:start #c_t bounds.x = 29
+step:start #last bounds.x = 41
+
+# `a` leaves: it stays at its place (x 4) while it fades, and `last` does not move into its place.
+step:a_off_100 #a_t exiting = true
+step:a_off_100 #a_t computed.opacity = 0.2244
+step:a_off_100 #a_t animations[0].progress = 0.5
+step:a_off_100 #b_t bounds.x = 17
+step:a_off_100 #last bounds.x = 41
+
+# `b` and `c` leave while `a` is still leaving: the order stays a, b, c, last (the x of each ghost is unchanged),
+# and at 50 ms more the three runs are at 0.75 (a) and 0.25 (b, c) of their 200 ms.
+step:bc_off_50 #a_t animations[0].progress = 0.75
+step:bc_off_50 #b_t exiting = true
+step:bc_off_50 #b_t bounds.x = 17
+step:bc_off_50 #c_t bounds.x = 29
+step:bc_off_50 #c_t animations[0].progress = 0.25
+step:bc_off_50 #last bounds.x = 41
+
+# Settled: only `last` is left, at the start of the row.
+step:all_gone #a_t . = absent
+step:all_gone #b_t . = absent
+step:all_gone #c_t . = absent
+step:all_gone #last bounds.x = 4
+
+# A press on `last` brings `a` back at index 0; the press on `last` (now at index 1) makes it leave again. The ghost
+# keeps index 0, so `last` is at x 17 (the width of the ghost `a` and its gap).
+step:a_back_leaves_100 #a_t exiting = true
+step:a_back_leaves_100 #a_t bounds.x = 4
+step:a_back_leaves_100 #last bounds.x = 17
+step:final #a_t . = absent
+step:final #last bounds.x = 4
+
+# Keyed `for` (#112): reordering keeps every identity, so no item has a motion, and the rows change order only.
+step:reorder #k3 bounds.y = 112
+step:reorder #k1 bounds.y = 133
+step:reorder #k2 bounds.y = 155
+step:reorder #k3 animations = absent
+step:reorder #k1 animations = absent
+step:reorder #k2 animations = absent
+
+# Removing 2 leaves a ghost in its place (the last row, y 155) that fades out; then it is gone.
+step:remove_100 #k2 exiting = true
+step:remove_100 #k2 computed.opacity = 0.2244
+step:remove_100 #k2 bounds.y = 155
+step:remove_end #k2 . = absent
+step:remove_end #k1 bounds.y = 133
+
+# Adding 4 glides it in from opacity 0 at the end of the list, and it ends with no run.
+step:add #k4 bounds.y = 155
+step:add #k4 computed.opacity = 0.0
+step:add #k4 animations[0].kind = "starting"
+step:add_end #k4 animations = absent
+step:add_end #k4 computed.opacity = 1.0
+
+# Regression: a node that leaves does not clash with a node with the same id (#121, #125). Both `p` exist: the
+# ghost (a Box, exiting) first, then the Text. The tree has no warnings and no duplicate-id warning.
+step:dup_first . warnings = absent
+step:dup_find . matches[0].exiting = true
+step:dup_find . matches[0].path = "0/0/3/1"
+step:dup_find . matches[1].type = "Text"
+step:dup_find . matches[1].path = "0/0/3/2"
+step:dup_end . warnings = absent
+step:dup_end #p type = "Text"

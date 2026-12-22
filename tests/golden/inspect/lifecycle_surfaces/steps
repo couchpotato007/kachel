@@ -1,0 +1,54 @@
+# Named steps: each name is a moment. Every tree is the tree of all surfaces, so the expectations address nodes by id.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 100ms
+a_in: inspect --socket {socket} --json tree surface=panel-2
+settle
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 100ms
+a_out: inspect --socket {socket} --json tree surface=panel-2
+settle
+a_end: inspect --socket {socket} --json tree
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1
+settle
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1
+advance 75ms
+b_out: inspect --socket {socket} --json tree surface=popup-1
+settle
+b_end: inspect --socket {socket} --json tree
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2
+advance 100ms
+c_in: inspect --socket {socket} --json tree surface=panel-3
+settle
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2
+advance 100ms
+c_out: inspect --socket {socket} --json tree surface=panel-3
+settle
+c_end: inspect --socket {socket} --json tree
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/3
+advance 100ms
+d_100: inspect --socket {socket} --json tree surface=panel-4
+settle
+d_end: inspect --socket {socket} --json tree surface=panel-4
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4
+advance 100ms
+e_in: inspect --socket {socket} --json tree surface=panel-5
+settle
+# The item of the menu: a hover runs its colour along Ease(200ms).
+inspect --socket {socket} pointer surface=panel-5 node=0/0/0 action=move
+advance 100ms
+e_hover_100: inspect --socket {socket} --json tree surface=panel-5
+settle
+e_hover_end: inspect --socket {socket} --json tree surface=panel-5
+# A click on the item opens the hint popup, which fades in.
+inspect --socket {socket} click surface=panel-5 node=0/0/0
+advance 100ms
+e_hint_100: inspect --socket {socket} --json tree surface=popup-2
+settle
+e_hint_end: inspect --socket {socket} --json tree surface=popup-2
+# The toggle closes the menu: its panel stays while it leaves, then it is gone.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4
+advance 100ms
+e_out: inspect --socket {socket} --json tree surface=panel-5
+settle
+e_end: inspect --socket {socket} --json tree
+e_find: inspect --socket {socket} --json find id=item

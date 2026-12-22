@@ -1,0 +1,63 @@
+# A panel that opens with a `starting` run: from 100 px to 0 px over its Linear(200ms), half-way at 100 ms (ADR 0069).
+step:a_in #panel_a animations[0].kind = "starting"
+step:a_in #panel_a animations[0].from = "100px"
+step:a_in #panel_a animations[0].to = "0px"
+step:a_in #panel_a animations[0].progress = 0.5
+
+# Leaving: the panel stays as a ghost (surface `panel-2` is kept), moves 100 px, and its paint turns red in a glide
+# with the default Ease(150ms), progress 0.667 at 100 ms (#145: a leaving element's paint moves too).
+step:a_out #panel_a exiting = true
+step:a_out #panel_a animations[0].kind = "exiting"
+step:a_out #panel_a animations[0].to = "100px"
+step:a_out #panel_a animations[0].progress = 0.5
+step:a_out #panel_a animations[1].property = "paint[0].color"
+step:a_out #panel_a animations[1].progress = 0.667
+step:a_end #panel_a . = absent
+
+# A popup that leaves: half-way at 75 ms of its 150 ms run, the opacity and its paint both leave (#145).
+step:b_out #popup_b exiting = true
+step:b_out #popup_b animations[0].kind = "exiting"
+step:b_out #popup_b animations[0].progress = 0.5
+step:b_out #popup_b animations[1].progress = 0.5
+step:b_end #popup_b . = absent
+
+# A panel with a `starting` opacity and translate: both runs start on its first frame, half-way at 100 ms.
+step:c_in #panel_c animations[0].kind = "starting"
+step:c_in #panel_c animations[0].progress = 0.5
+step:c_in #panel_c animations[1].property = "translate_y"
+step:c_in #panel_c animations[1].kind = "starting"
+step:c_out #panel_c exiting = true
+step:c_out #panel_c animations[0].kind = "exiting"
+step:c_out #panel_c animations[0].progress = 0.5
+step:c_end #panel_c . = absent
+
+# Width spring (Bouncy): a change of the size is a spring run from 40 px, at progress 0.2 at 100 ms (the value of the
+# old snapshot `spring_width`), and it settles at 200 px. The panel's surface is a new one: `panel-4` (no change of id).
+step:d_100 #panel_d animations[0].kind = "spring"
+step:d_100 #panel_d animations[0].from = "40px"
+step:d_100 #panel_d animations[0].to = "200px"
+step:d_100 #panel_d animations[0].progress = 0.2
+step:d_end #panel_d animations = absent
+step:d_end #panel_d bounds.w = 200
+
+# The menu panel opens with its own opacity starting run (half-way at 100 ms).
+step:e_in #menu animations[0].kind = "starting"
+step:e_in #menu animations[0].progress = 0.5
+
+# The hover of the item: its colour runs along Ease(200ms), half-way at 100 ms, and has no run when settled.
+step:e_hover_100 #item animations[0].kind = "tween"
+step:e_hover_100 #item animations[0].progress = 0.5
+step:e_hover_end #item animations = absent
+
+# The click opens the hint popup: it starts from opacity 0 (a starting run, half-way at 100 ms).
+step:e_hint_100 #hint animations[0].kind = "starting"
+step:e_hint_100 #hint animations[0].progress = 0.5
+step:e_hint_end #hint animations = absent
+
+# The menu leaves: its ghost has the exit run, half-way at 100 ms.
+step:e_out #menu exiting = true
+step:e_out #menu animations[0].kind = "exiting"
+step:e_out #menu animations[0].progress = 0.5
+step:e_end #menu . = absent
+step:e_end #hint . = absent
+step:e_find . matches = []
