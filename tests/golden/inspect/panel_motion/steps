@@ -1,0 +1,22 @@
+# Each `advance 100ms` stops half-way through a run of 200 ms: `computed` has the value shown, between its start and its target.
+# The panel fades in.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 100ms
+inspect --socket {socket} --json tree surface=panel-1
+settle
+# The button of the panel fades on hover.
+inspect --socket {socket} pointer surface=panel-1 node=0/0/0 action=move
+advance 100ms
+inspect --socket {socket} --json tree surface=panel-1
+settle
+# The popup in the panel fades in.
+inspect --socket {socket} click surface=panel-1 node=0/0/0
+advance 100ms
+inspect --socket {socket} --json tree surface=popup-1
+settle
+# The panel fades out (`exiting`), its button still white as it was shown; then it is gone.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 100ms
+inspect --socket {socket} --json tree surface=panel-1
+settle
+inspect --socket {socket} --json find id=item

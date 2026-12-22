@@ -17,8 +17,8 @@ use crate::motion::{Motion, FRAME_MS};
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
 use crate::{
-    layout, opt_length, paint, popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass, Node, Placement, Position,
-    Tree,
+    lay_out, layout, opt_length, paint, popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass, Node, Placement,
+    Position, Tree,
 };
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
@@ -863,12 +863,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 Bounds { x: origin.0, y: origin.1, w: size.0, h: size.1 },
             ),
         };
+        let now = self.tree.runtime().frame_time_ms();
         let mut seen: Vec<Rc<str>> = Vec::new();
-        for request in requests {
+        for mut request in requests {
             seen.push(request.ident.clone());
             if self.skipped_popups.iter().any(|(p, i)| *p == parent && *i == request.ident) {
                 continue;
             }
+            let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
+            let motion = self.animate_child(existing, &mut request.node, now);
             let (width, height) = popup_size(&request.node, &mut self.fonts, &mut self.measure);
             let (position, shown) = match request.node.kind {
                 Kind::Popup { placement, align, offset } => {
@@ -891,7 +894,6 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 }
                 _ => unreachable!("a popup request is a popup or a panel node"),
             };
-            let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
             let index = match existing {
                 Some(at) => {
                     let open = &self.open[at];
@@ -934,6 +936,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 None => self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown),
             };
             if let Some(index) = index {
+                self.open[index].motion = motion;
                 self.draw_popup(index, request.node, (width, height));
             }
         }
@@ -947,6 +950,32 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.close_popup(id);
         }
         self.skipped_popups.retain(|(p, i)| *p != parent || seen.contains(i));
+    }
+
+    /// Folds the styles of a popup or a panel and runs its own motion at `now` (#125), before its size is taken: `node` then
+    /// has the values it shows. The motion is the one of the open surface at `existing`, or a new one, and is given back to
+    /// be stored in the surface, which may be closed and opened again. A child that is leaving is a ghost of its parent's
+    /// motion: it keeps the content it showed last, and its root takes the values of the ghost.
+    fn animate_child(&mut self, existing: Option<usize>, node: &mut Node, now: i64) -> Motion {
+        let Some(open) = existing.map(|at| &mut self.open[at]) else {
+            let mut motion = Motion::new(self.reduced_motion);
+            crate::resolve(node, crate::style::Inherit::default());
+            motion.step(node, now);
+            return motion;
+        };
+        let mut motion = std::mem::take(&mut open.motion);
+        if let (true, Some((last, _))) = (node.exiting, &open.last) {
+            let mut shown = last.clone();
+            shown.folded = node.folded.take();
+            shown.animations = std::mem::take(&mut node.animations);
+            shown.exiting = true;
+            *node = shown;
+        } else {
+            mark(node, "0", &open.pointer, open.focus.as_deref());
+            crate::resolve(node, crate::style::Inherit::default());
+            motion.step(node, now);
+        }
+        motion
     }
 
     /// Opens the surface of a popup or a panel of `parent` at `position` with `size` (#118, #120): a popup at the parent's
@@ -1105,9 +1134,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         open.desc.width = width;
         open.desc.height = height;
         let scale = open.desc.scale;
-        let focus = open.focus.clone();
-        mark(&mut node, "0", &open.pointer, focus.as_deref());
-        let pass = layout(&mut node, width, height, &mut self.fonts, &mut self.measure, None, None);
+        let pass = lay_out(&mut node, width, height, &mut self.fonts, &mut self.measure, None);
         let requests = popups_of(&node, width, height);
         let Some(mut painter) = Painter::new(&mut self.fonts, width as u32, height as u32, scale, [0, 0, 0, 0]) else {
             self.render_error.get_or_insert(RenderError::EmptyFrame {
@@ -1216,7 +1243,6 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             note_duplicate_ids(&mut self.warned_ids, &open.name, &node);
             open.frames += 1;
-            animating |= open.motion.is_running();
             let requests = popups_of(&node, width, height);
             let (id, origin, desc) = (open.id, open.origin, open.desc.clone());
             open.last = Some((node, list));
@@ -1225,6 +1251,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.pass = pass;
             // The popups of the surface are drawn after it, whenever it is drawn (#118).
             self.sync_popups(id, desc, origin, requests);
+            // Its popups and panels share its scope, and have their own motion (#125).
+            animating |= self.open.iter().any(|open| open.scope == scope && open.motion.is_running());
         }
         // A paced backend answers each frame with a callback (`frame_callback`): no timer is needed (ADR 0032).
         if animating && !self.backend.paces_frames() {
@@ -1259,16 +1287,27 @@ pub(crate) fn dismiss_handler(node: &Node) -> Option<Owned> {
 /// The popups of a laid-out surface of `width` x `height`, in tree order.
 fn popups_of(node: &Node, width: f32, height: f32) -> Vec<PopupRequest> {
     let mut out = Vec::new();
-    popups_in(node, None, Bounds { x: 0.0, y: 0.0, w: width, h: height }, true, &mut out);
+    popups_in(node, None, Bounds { x: 0.0, y: 0.0, w: width, h: height }, true, node.exiting, &mut out);
     out
 }
 
 /// The popups below `node` (#118), appended to `out`. A popup is not walked into: its content is its own surface. `anchor`
 /// is the painted bounds of the nearest ancestor that is not a component, or `surface` when there is none. `root` is true
-/// for the root of the surface, which is never a popup request.
-fn popups_in(node: &Node, anchor: Option<Bounds>, surface: Bounds, root: bool, out: &mut Vec<PopupRequest>) {
+/// for the root of the surface, which is never a popup request. A popup below a leaving node is leaving too (`exiting`): the
+/// ghost may be the component that builds it (#125).
+fn popups_in(
+    node: &Node,
+    anchor: Option<Bounds>,
+    surface: Bounds,
+    root: bool,
+    exiting: bool,
+    out: &mut Vec<PopupRequest>,
+) {
+    let exiting = exiting || node.exiting;
     if node.kind.is_own_surface() && !root {
-        out.push(PopupRequest { ident: node.ident.clone(), anchor: anchor.unwrap_or(surface), node: node.clone() });
+        let mut child = node.clone();
+        child.exiting = exiting;
+        out.push(PopupRequest { ident: node.ident.clone(), anchor: anchor.unwrap_or(surface), node: child });
         return;
     }
     let below = match node.kind {
@@ -1276,7 +1315,7 @@ fn popups_in(node: &Node, anchor: Option<Bounds>, surface: Bounds, root: bool, o
         _ => Some(node.painted),
     };
     for child in &node.children {
-        popups_in(child, below, surface, false, out);
+        popups_in(child, below, surface, false, exiting, out);
     }
 }
 
