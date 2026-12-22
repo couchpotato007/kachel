@@ -1,0 +1,13 @@
+# Row 1: justify Between, align End, the second box align_self Start.
+out.json #r1a bounds = {"x": 0, "y": 30, "w": 20, "h": 10}
+out.json #r1b bounds = {"x": 140, "y": 0, "w": 20, "h": 20}
+out.json #r1c bounds = {"x": 280, "y": 10, "w": 20, "h": 30}
+# Row 2: grow 1 and 2 share what the third box (shrink 0, min_width 60px) leaves.
+out.json #r2a bounds.w = 80
+out.json #r2b bounds.w = 160
+out.json #r2c bounds.x = 240
+out.json #r2c bounds.w = 60
+# Row 3: wrap; the third box goes to a second line and max_height wins over height.
+out.json #r3a bounds = {"x": 0, "y": 68, "w": 40, "h": 10}
+out.json #r3b bounds = {"x": 44, "y": 68, "w": 40, "h": 14}
+out.json #r3c bounds = {"x": 0, "y": 86, "w": 40, "h": 6}

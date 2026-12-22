@@ -4,13 +4,13 @@ component AlignDefaults()
     gap = 4px,
     Row {
       width = 200px, height = 40px, paint = [Fill(#1e293bff)],
-      Box { width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
-      Box { width = 30px, height = 30px, paint = [Fill(#22c55eff)] },
+      Box { id = "ra", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "rb", width = 30px, height = 30px, paint = [Fill(#22c55eff)] },
     },
     Column {
       width = 200px, height = 60px, paint = [Fill(#334155ff)],
-      Box { width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
-      Box { width = 30px, height = 20px, paint = [Fill(#ef4444ff)] },
+      Box { id = "ca", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "cb", width = 30px, height = 20px, paint = [Fill(#ef4444ff)] },
     },
   }
 end

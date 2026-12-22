@@ -1,0 +1,8 @@
+# A side wins over its axis, which wins over the base; margins move the siblings.
+out.json #a computed.padding = [10, 6, 10, 2]
+out.json #a bounds = {"x": 0, "y": 21, "w": 17, "h": 38}
+out.json #b computed.margin = [4, 8, 8, 8]
+out.json #b bounds.x = 33
+out.json #c computed.padding = [12, 0, 12, 0]
+out.json #c computed.margin = [0, 3, 0, 3]
+out.json #c bounds.x = 60
