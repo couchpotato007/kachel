@@ -14,7 +14,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use calloop::channel::{self, Sender};
 use calloop::timer::{TimeoutAction, Timer};
@@ -146,13 +146,21 @@ pub(crate) type Queue = VecDeque<(Option<u64>, Action)>;
 struct Pending {
     action: Action,
     token: Option<RegistrationToken>,
+    /// The time the timer is due, in the clock of `Sched::now_ms` (#122).
+    due: i64,
 }
+
+/// The name of the timer that wakes the loop while an inspector `wait` is parked (#122). It is not a timer of the program, so
+/// `Runtime::next_timer_due` leaves it out.
+pub(crate) const WAIT_WAKE: &str = "inspector.wait";
 
 /// The state of the loop that the signals of the program need: the clock, the timers, and the queue of timers that are due.
 pub(crate) struct Sched {
     fake: Option<Fake>,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
     now: i64,
+    /// When the scheduler was made: the origin of `frame_time_ms` on a real clock (ADR 0032).
+    started: Instant,
     pub(crate) handle: LoopHandle<'static, ()>,
     /// The events that are due, in order: the id of a timer (None for a process event), and the action. Filled by the
     /// calloop callbacks (real time), by the fake clock, and by the channel of the processes.
@@ -245,6 +253,7 @@ impl Sched {
             surfaces: Surfaces::default(),
             panics: Vec::new(),
             scripted_due: BTreeMap::new(),
+            started: Instant::now(),
         }
     }
 
@@ -299,6 +308,15 @@ impl Sched {
         }
     }
 
+    /// The frame time in ms (ADR 0032): the virtual time of a fake clock, else the milliseconds of a monotonic clock since
+    /// the scheduler was made. Unlike `now_ms` it never jumps with the wall clock.
+    fn frame_time_ms(&self) -> i64 {
+        match self.fake {
+            Some(_) => self.now,
+            None => i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX),
+        }
+    }
+
     /// The zone of `time.format`: the one of the fake clock (UTC if it names none), else the one of `TZ` (UTC if none).
     pub(crate) fn zone(&self) -> Option<Tz> {
         match &self.fake {
@@ -329,7 +347,7 @@ impl Sched {
             self.heap.push(Reverse((due, id)));
             None
         };
-        self.pending.insert(id, Pending { action, token });
+        self.pending.insert(id, Pending { action, token, due });
         id
     }
 
@@ -570,6 +588,7 @@ impl<'a> Runtime<'a> {
         for event in scripted {
             sched.schedule_scripted(event);
         }
+        crate::log::set_time(sched.now_ms());
         let sched = Rc::new(RefCell::new(sched));
         crate::words::install(program);
         let state = SessionState::new(Rc::clone(&sched));
@@ -637,6 +656,7 @@ impl<'a> Runtime<'a> {
 
     /// The part of an iteration after the wait: the ready events are handled, then the signals are flushed.
     fn iterate(&mut self) {
+        crate::log::set_time(self.sched.borrow().now_ms());
         self.handle_ready();
         let changed = self.session.flush();
         if self.keep_changed {
@@ -666,7 +686,53 @@ impl<'a> Runtime<'a> {
         Ok(())
     }
 
-    /// Fake time (`time.advance`, ADR 0031): moves the virtual clock forward by `ms`. The events that are ready are
+    /// The current time in ms: the virtual time of a fake clock, else the real time (ADR 0067).
+    pub fn now_ms(&self) -> i64 {
+        self.sched.borrow().now_ms()
+    }
+
+    /// The frame time in ms, the clock of motion (ADR 0032): the fake time, or a monotonic time from the runtime's start.
+    pub fn frame_time_ms(&self) -> i64 {
+        self.sched.borrow().frame_time_ms()
+    }
+
+    /// Calls `callback` once, `after_ms` from now, for the next frame of an animation (ADR 0067). A request that is still
+    /// waiting is replaced, so a surface gets one frame per request however many ask for it.
+    pub fn request_frame(&mut self, after_ms: i64, callback: Rc<dyn Fn()>) {
+        self.sched.borrow_mut().debounce("frame", after_ms, callback);
+    }
+
+    /// The due time of the earliest timer of the program that is pending, on either clock (#122). The timer that wakes a parked
+    /// inspector `wait` does not count. None without a timer.
+    pub fn next_timer_due(&self) -> Option<i64> {
+        let sched = self.sched.borrow();
+        sched
+            .pending
+            .values()
+            .filter(|p| !matches!(&p.action, Action::Host { name, .. } if *name == WAIT_WAKE))
+            .map(|p| p.due)
+            .min()
+    }
+
+    /// Wakes the loop after `delay` ms, so that a parked inspector `wait` is checked again (#122). A wake still waiting is
+    /// replaced, so one wake is pending at a time.
+    pub fn wake_for_wait(&mut self, delay: i64) {
+        self.sched.borrow_mut().debounce(WAIT_WAKE, delay, Rc::new(|| {}));
+    }
+
+    /// Whether the clock is fake (ADR 0031): it moves only with `advance`.
+    pub fn is_fake(&self) -> bool {
+        self.sched.borrow().fake.is_some()
+    }
+
+    /// The due time of the earliest pending timer of a fake clock (ADR 0067). None on a real clock, or without a timer.
+    pub fn next_due(&self) -> Option<i64> {
+        let sched = self.sched.borrow();
+        sched.fake.as_ref()?;
+        sched.heap.iter().filter(|Reverse((_, id))| sched.pending.contains_key(id)).map(|Reverse((due, _))| *due).min()
+    }
+
+    /// Fake time (`clock.advance`, ADR 0031): moves the virtual clock forward by `ms`. The events that are ready are
     /// handled, and the timers due on the way run in order, as the loop runs them. Only a fake clock can be advanced.
     pub fn advance(&mut self, ms: i64) -> Result<(), String> {
         let target = {
@@ -792,6 +858,12 @@ impl<'a> Runtime<'a> {
         self.sched.borrow_mut().connected = true;
     }
 
+    /// The logical size of the output `name` in pixels, if it is listed (#118): a popup's bounds are the output's.
+    pub fn output_size(&self, name: &str) -> Option<(f32, f32)> {
+        let (width, height, _) = self.sched.borrow().niri.output_geometry(name)?;
+        Some((width as f32, height as f32))
+    }
+
     /// Sets the outputs from a backend that knows them itself (the Wayland display, ADR 0032). The answers of niri for the
     /// outputs are ignored from now on. The `each_output` callbacks run for the outputs that are new, and the surfaces of
     /// the outputs that are gone are closed.
@@ -905,9 +977,9 @@ impl<'a> Runtime<'a> {
                 self.session.refresh_niri();
                 self.session.check_outputs();
             }
-            Answer::Outputs(Err(message)) => eprintln!("warning[W0004]: niri: {message}"),
+            Answer::Outputs(Err(message)) => crate::logged_eprintln!("warning[W0004]: niri: {message}"),
             Answer::Action(Ok(())) => {}
-            Answer::Action(Err(message)) => eprintln!("warning[W0005]: niri: {message}"),
+            Answer::Action(Err(message)) => crate::logged_eprintln!("warning[W0005]: niri: {message}"),
         }
     }
 
@@ -1039,6 +1111,17 @@ mod tests {
         let mut runtime = Runtime::new(&program, &mut out, fake(0, 60_000)).expect("a runtime");
         runtime.run_loop();
         assert_eq!(runtime.sched.borrow().pending.len(), 0);
+    }
+
+    #[test]
+    fn the_frame_time_of_a_real_clock_is_monotonic_and_starts_near_zero() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+        let first = runtime.frame_time_ms();
+        let second = runtime.frame_time_ms();
+        assert!((0..1_000).contains(&first), "the first frame time is near 0, got {first}");
+        assert!(second >= first, "the frame time never goes back: {first} then {second}");
     }
 
     #[test]

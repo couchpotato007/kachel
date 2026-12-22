@@ -2,19 +2,26 @@
 //! the pointer (ADR 0032). The handlers only record what happened; the shell applies it between two iterations of the loop
 //! (`BackendEvent`, `SurfaceBackend::take_events`).
 
-use kachel_ui::{BackendEvent, PointerAction, SurfaceId};
+use kachel_ui::{Align, BackendEvent, Placement, PointerAction, PopupDesc, SurfaceId};
 use niri_ipc::{LogicalOutput, Output};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputInfo, OutputState};
+use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
+    Anchor, ConstraintAdjustment, Gravity,
+};
+use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers};
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
+use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 use std::collections::BTreeMap;
-use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_surface};
+use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
 use wayland_client::{Connection, QueueHandle};
+use xkbcommon::xkb;
 
 /// `BTN_LEFT` of linux/input-event-codes.h: the button that clicks (ADR 0032).
 const BTN_LEFT: u32 = 0x110;
@@ -26,12 +33,23 @@ pub(crate) struct GpuSurface {
     pub(crate) format: wgpu::TextureFormat,
 }
 
-/// A bar: a layer surface on an output, with the state of its frames.
+/// What a surface of the backend is (ADR 0032, ADR 0073, #119): a layer surface (a bar or a panel) on an output, or an
+/// `xdg_popup` of another surface.
+pub(crate) enum Role {
+    Layer(LayerSurface),
+    /// The popup, and whether it holds a grab: its parent is grabbed too, and the seat's serial was there when it opened.
+    Popup {
+        popup: Popup,
+        grabbed: bool,
+    },
+}
+
+/// A surface of the backend with the state of its frames. The name is historical: it holds a bar, a panel or a popup.
 pub(crate) struct Bar {
-    /// The GPU surface, if the bar is drawn by the GPU. It is the first field: it is dropped before the layer surface.
+    /// The GPU surface, if the bar is drawn by the GPU. It is the first field: it is dropped before the role's surface.
     pub(crate) gpu: Option<GpuSurface>,
     pub(crate) id: SurfaceId,
-    pub(crate) layer: LayerSurface,
+    pub(crate) role: Role,
     /// The logical size: the size the bar was asked for, until the compositor configures it.
     pub(crate) size: (f32, f32),
     /// The compositor has configured the surface, so it may be drawn.
@@ -49,10 +67,42 @@ pub(crate) struct App {
     pub(crate) seat_state: SeatState,
     pub(crate) compositor: CompositorState,
     pub(crate) layer_shell: LayerShell,
+    /// The `xdg_wm_base` of the compositor, if it has one: popups need it (#119).
+    pub(crate) xdg_wm_base: Option<XdgWmBase>,
+    /// The seat, for the grab of a popup (#119).
+    pub(crate) seat: Option<wl_seat::WlSeat>,
+    /// The serial of the last left-button press or key press: a popup takes its grab with it (#119).
+    pub(crate) input_serial: Option<u32>,
     pub(crate) pointer: Option<wl_pointer::WlPointer>,
+    /// The keyboard of the seat, with the keymap the compositor sends (ADR 0071, #116).
+    pub(crate) keyboard: Option<wl_keyboard::WlKeyboard>,
+    /// The bar that has the keyboard focus: the layer surface the compositor entered last (#116).
+    pub(crate) focus: Option<SurfaceId>,
+    /// The modifiers of the keyboard, as the compositor last reported them.
+    pub(crate) modifiers: Modifiers,
     pub(crate) bars: Vec<Bar>,
     /// What the handlers saw since the last `take_events`, in order.
     pub(crate) events: Vec<BackendEvent>,
+}
+
+impl Bar {
+    /// The `wl_surface` of the surface, whatever its role.
+    pub(crate) fn wl_surface(&self) -> &wl_surface::WlSurface {
+        match &self.role {
+            Role::Layer(layer) => layer.wl_surface(),
+            Role::Popup { popup, .. } => popup.wl_surface(),
+        }
+    }
+
+    /// Whether the surface is the layer surface `layer`.
+    fn is_layer(&self, layer: &LayerSurface) -> bool {
+        matches!(&self.role, Role::Layer(own) if own.wl_surface() == layer.wl_surface())
+    }
+
+    /// Whether the surface is the popup `popup`.
+    pub(crate) fn is_popup(&self, popup: &Popup) -> bool {
+        matches!(&self.role, Role::Popup { popup: own, .. } if own == popup)
+    }
 }
 
 impl App {
@@ -148,8 +198,11 @@ impl CompositorHandler for App {
     }
 
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
-        if let Some(bar) = self.bars.iter_mut().find(|bar| bar.layer.wl_surface() == surface) {
+        if let Some(bar) = self.bars.iter_mut().find(|bar| bar.wl_surface() == surface) {
             bar.frame_pending = false;
+            // The compositor is ready for the next frame of the bar: the frame clock of its animations (ADR 0032).
+            let id = bar.id;
+            self.events.push(BackendEvent::Frame(id));
         }
     }
 
@@ -193,7 +246,7 @@ impl OutputHandler for App {
 impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         // The compositor removed the bar (its output is gone). The shell closes it when the output leaves the outputs.
-        if let Some(bar) = self.bars.iter_mut().find(|bar| bar.layer.wl_surface() == layer.wl_surface()) {
+        if let Some(bar) = self.bars.iter_mut().find(|bar| bar.is_layer(layer)) {
             bar.closed = true;
         }
     }
@@ -207,7 +260,7 @@ impl LayerShellHandler for App {
         _: u32,
     ) {
         // A zero size means the bar may pick it; the size it was asked for is kept then (the width of its output, the height).
-        let Some(bar) = self.bars.iter_mut().find(|bar| bar.layer.wl_surface() == layer.wl_surface()) else {
+        let Some(bar) = self.bars.iter_mut().find(|bar| bar.is_layer(layer)) else {
             return;
         };
         let (w, h) = configure.new_size;
@@ -226,7 +279,9 @@ impl SeatHandler for App {
         &mut self.seat_state
     }
 
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.seat = Some(seat);
+    }
 
     fn new_capability(
         &mut self,
@@ -235,8 +290,16 @@ impl SeatHandler for App {
         seat: wl_seat::WlSeat,
         capability: Capability,
     ) {
+        // The seat of a popup's grab (#119). The seat bound at the start gets no `new_seat`, so it is taken here too.
+        if self.seat.is_none() {
+            self.seat = Some(seat.clone());
+        }
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
+        }
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            // The keymap is the one the compositor sends: the user's layout (ADR 0071).
+            self.keyboard = self.seat_state.get_keyboard(qh, &seat, None).ok();
         }
     }
 
@@ -245,6 +308,12 @@ impl SeatHandler for App {
             if let Some(pointer) = self.pointer.take() {
                 pointer.release();
             }
+        }
+        if capability == Capability::Keyboard {
+            if let Some(keyboard) = self.keyboard.take() {
+                keyboard.release();
+            }
+            self.focus = None;
         }
     }
 
@@ -261,6 +330,11 @@ impl PointerHandler for App {
     ) {
         // In order: the shell applies them in this order (ADR 0032). Other buttons and axis events are ignored.
         for event in events {
+            if let PointerEventKind::Press { button, serial, .. } = &event.kind {
+                if *button == BTN_LEFT {
+                    self.input_serial = Some(*serial);
+                }
+            }
             let action = match &event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => PointerAction::Move,
                 PointerEventKind::Press { button, .. } if *button == BTN_LEFT => PointerAction::Down,
@@ -268,7 +342,7 @@ impl PointerHandler for App {
                 PointerEventKind::Leave { .. } => PointerAction::Leave,
                 _ => continue,
             };
-            if let Some(bar) = self.bars.iter().find(|bar| bar.layer.wl_surface() == &event.surface) {
+            if let Some(bar) = self.bars.iter().find(|bar| bar.wl_surface() == &event.surface) {
                 self.events.push(BackendEvent::Pointer {
                     surface: bar.id,
                     action,
@@ -278,6 +352,162 @@ impl PointerHandler for App {
             }
         }
     }
+}
+
+impl App {
+    /// The shell id of the bar whose layer surface is `surface`, if it is one.
+    fn bar_id(&self, surface: &wl_surface::WlSurface) -> Option<SurfaceId> {
+        self.bars.iter().find(|bar| bar.wl_surface() == surface).map(|bar| bar.id)
+    }
+}
+
+impl KeyboardHandler for App {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+        // The keyboard focus goes to the surface the compositor entered, a bar or a panel of the shell; another surface takes
+        // none (#125).
+        self.focus = self.bar_id(surface);
+        self.events.push(BackendEvent::Focus(self.focus));
+    }
+
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        self.focus = None;
+        self.events.push(BackendEvent::Focus(None));
+    }
+
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        serial: u32,
+        event: KeyEvent,
+    ) {
+        // The serial of the key is the one a popup grabs with (#119).
+        self.input_serial = Some(serial);
+        // The key goes to the focused surface; a key without a focused bar is dropped. Releases and repeats are ignored
+        // (no repeat in M5, ADR 0032 amendment).
+        let Some(surface) = self.focus else {
+            return;
+        };
+        self.events.push(BackendEvent::Key {
+            surface,
+            name: xkb::keysym_get_name(event.keysym),
+            text: event.utf8.unwrap_or_default(),
+            ctrl: self.modifiers.ctrl,
+            alt: self.modifiers.alt,
+            shift: self.modifiers.shift,
+            super_: self.modifiers.logo,
+        });
+    }
+
+    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
+
+    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {
+    }
+
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        modifiers: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
+        self.modifiers = modifiers;
+    }
+}
+
+impl PopupHandler for App {
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup, config: PopupConfigure) {
+        // The compositor placed the popup at `config.position`, in its parent's coordinates (#119).
+        let Some(bar) = self.bars.iter_mut().find(|bar| bar.is_popup(popup)) else {
+            return;
+        };
+        bar.configured = true;
+        let id = bar.id;
+        let (x, y) = config.position;
+        self.events.push(BackendEvent::PopupPlaced { surface: id, x: x as f32, y: y as f32 });
+    }
+
+    fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        // The compositor dismissed the popup: it is not drawn again, and the shell runs its dismissal (#119).
+        let Some(bar) = self.bars.iter_mut().find(|bar| bar.is_popup(popup)) else {
+            return;
+        };
+        bar.closed = true;
+        let id = bar.id;
+        self.events.push(BackendEvent::PopupDone(id));
+    }
+}
+
+/// The positioner of a popup (#119, ADR 0072 point 5): the anchor, the gravity and the constraint adjustment for `popup`,
+/// from the table of the placements. `Stretch` is aligned as `Start`. The gap is not an offset: see `anchor_rect`.
+pub(crate) fn positioner_params(popup: &PopupDesc) -> (Anchor, Gravity, ConstraintAdjustment) {
+    use ConstraintAdjustment as C;
+    // The anchor and the gravity of a placement, for its start, centre and end aligns.
+    let (start, center, end) = match popup.placement {
+        Placement::Below => (
+            (Anchor::BottomLeft, Gravity::BottomRight),
+            (Anchor::Bottom, Gravity::Bottom),
+            (Anchor::BottomRight, Gravity::BottomLeft),
+        ),
+        Placement::Above => {
+            ((Anchor::TopLeft, Gravity::TopRight), (Anchor::Top, Gravity::Top), (Anchor::TopRight, Gravity::TopLeft))
+        }
+        Placement::Right => (
+            (Anchor::TopRight, Gravity::BottomRight),
+            (Anchor::Right, Gravity::Right),
+            (Anchor::BottomRight, Gravity::TopRight),
+        ),
+        Placement::Left => (
+            (Anchor::TopLeft, Gravity::BottomLeft),
+            (Anchor::Left, Gravity::Left),
+            (Anchor::BottomLeft, Gravity::TopLeft),
+        ),
+    };
+    let (anchor, gravity) = match popup.align {
+        Align::Start | Align::Stretch => start,
+        Align::Center => center,
+        Align::End => end,
+    };
+    let adjustment = match popup.placement {
+        Placement::Below | Placement::Above => C::FlipY | C::SlideX,
+        Placement::Right | Placement::Left => C::FlipX | C::SlideY,
+    };
+    (anchor, gravity, adjustment)
+}
+
+/// The anchor rectangle of a popup, in its parent's coordinates (#119, ADR 0072 point 5): the anchor, rounded, and grown by
+/// the gap `offset` on both sides of the main axis (up and down for Below and Above, left and right otherwise), at least
+/// 1 by 1. The gap is in the rectangle and not in an offset of the positioner: a flip inverts the anchor and the gravity and
+/// keeps the offset as it is (sway does), so an offset would put the gap on the wrong side of a flipped popup.
+pub(crate) fn anchor_rect(popup: &PopupDesc) -> (i32, i32, i32, i32) {
+    let a = popup.anchor;
+    let o = popup.offset.round() as i32;
+    let (x, y, w, h) = (a.x.round() as i32, a.y.round() as i32, a.w.round() as i32, a.h.round() as i32);
+    let (x, y, w, h) = match popup.placement {
+        Placement::Below | Placement::Above => (x, y - o, w, h + 2 * o),
+        Placement::Left | Placement::Right => (x - o, y, w + 2 * o, h),
+    };
+    (x, y, w.max(1), h.max(1))
 }
 
 impl ProvidesRegistryState for App {
@@ -290,3 +520,75 @@ impl ProvidesRegistryState for App {
 
 delegate_registry!(App);
 smithay_client_toolkit::delegate_dispatch2!(App);
+
+#[cfg(test)]
+mod tests {
+    use super::{anchor_rect, positioner_params};
+    use kachel_ui::{Align, Bounds, Placement, PopupDesc, SurfaceId};
+    use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
+        Anchor, ConstraintAdjustment as C, Gravity,
+    };
+
+    fn popup(placement: Placement, align: Align) -> PopupDesc {
+        PopupDesc {
+            parent: SurfaceId(1),
+            x: 0.0,
+            y: 0.0,
+            grab: false,
+            anchor: Bounds::default(),
+            placement,
+            align,
+            offset: 4.0,
+        }
+    }
+
+    /// The twelve rows of the table of ADR 0072 (#119): each placement with each align.
+    #[test]
+    fn the_positioner_of_each_placement_and_align_is_the_table() {
+        let rows = [
+            (Placement::Below, Align::Start, Anchor::BottomLeft, Gravity::BottomRight, C::FlipY | C::SlideX),
+            (Placement::Below, Align::Center, Anchor::Bottom, Gravity::Bottom, C::FlipY | C::SlideX),
+            (Placement::Below, Align::End, Anchor::BottomRight, Gravity::BottomLeft, C::FlipY | C::SlideX),
+            (Placement::Above, Align::Start, Anchor::TopLeft, Gravity::TopRight, C::FlipY | C::SlideX),
+            (Placement::Above, Align::Center, Anchor::Top, Gravity::Top, C::FlipY | C::SlideX),
+            (Placement::Above, Align::End, Anchor::TopRight, Gravity::TopLeft, C::FlipY | C::SlideX),
+            (Placement::Right, Align::Start, Anchor::TopRight, Gravity::BottomRight, C::FlipX | C::SlideY),
+            (Placement::Right, Align::Center, Anchor::Right, Gravity::Right, C::FlipX | C::SlideY),
+            (Placement::Right, Align::End, Anchor::BottomRight, Gravity::TopRight, C::FlipX | C::SlideY),
+            (Placement::Left, Align::Start, Anchor::TopLeft, Gravity::BottomLeft, C::FlipX | C::SlideY),
+            (Placement::Left, Align::Center, Anchor::Left, Gravity::Left, C::FlipX | C::SlideY),
+            (Placement::Left, Align::End, Anchor::BottomLeft, Gravity::TopLeft, C::FlipX | C::SlideY),
+        ];
+        for (placement, align, anchor, gravity, adjustment) in rows {
+            assert_eq!(
+                positioner_params(&popup(placement, align)),
+                (anchor, gravity, adjustment),
+                "{placement:?} {align:?}"
+            );
+        }
+    }
+
+    /// The gap is grown into the anchor rectangle on both sides of the main axis, so a flipped popup keeps it (#119).
+    #[test]
+    fn the_gap_is_in_the_anchor_rectangle_on_both_sides_of_the_main_axis() {
+        let anchored = |placement| PopupDesc {
+            anchor: Bounds { x: 2.0, y: 2.0, w: 48.0, h: 26.0 },
+            offset: 4.0,
+            ..popup(placement, Align::Center)
+        };
+        assert_eq!(anchor_rect(&anchored(Placement::Below)), (2, -2, 48, 34));
+        assert_eq!(anchor_rect(&anchored(Placement::Above)), (2, -2, 48, 34));
+        assert_eq!(anchor_rect(&anchored(Placement::Right)), (-2, 2, 56, 26));
+        assert_eq!(anchor_rect(&anchored(Placement::Left)), (-2, 2, 56, 26));
+        let none = PopupDesc { offset: 0.0, ..anchored(Placement::Below) };
+        assert_eq!(anchor_rect(&none), (2, 2, 48, 26), "no gap: the anchor itself");
+    }
+
+    #[test]
+    fn stretch_is_aligned_as_start() {
+        assert_eq!(
+            positioner_params(&popup(Placement::Below, Align::Stretch)),
+            positioner_params(&popup(Placement::Below, Align::Start))
+        );
+    }
+}

@@ -1,0 +1,18 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A button at the right edge of the output, with a popup centred under it: the popup would leave the output, so it slides
+-- left until its right edge is on the output's edge.
+component Bar({output})
+  Row { style = [s.p(1)],
+    Box { width = 1860px },
+    Box {
+      Button { text = "edge" },
+      Popup { placement = Below, align = Center, Text { text = "a popup that slides", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

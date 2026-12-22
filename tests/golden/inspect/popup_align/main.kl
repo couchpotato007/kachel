@@ -1,0 +1,24 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- Three popups below their buttons on a top bar, aligned Start, Center and End, each 4 px below its Box.
+component Bar({output})
+  Row { style = [s.p(1)],
+    Box {
+      Button { text = "start" },
+      Popup { placement = Below, align = Start, offset = 4px, Text { text = "start", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+    },
+    Box {
+      Button { text = "center" },
+      Popup { placement = Below, align = Center, offset = 4px, Text { text = "center", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+    },
+    Box {
+      Button { text = "end" },
+      Popup { placement = Below, align = End, offset = 4px, Text { text = "end", style = [s.bg(s.slate_700), s.p(2), s.rounded] } },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

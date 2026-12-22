@@ -9,9 +9,12 @@ kachel-ir = { path = "../kachel-ir" }
 kachel-render = { path = "../kachel-render" }
 kachel-ui = { path = "../kachel-ui" }
 niri-ipc = "26.4.0"
-# Without the default features: keyboard support (xkbcommon) needs a system library, and the backend uses the pointer only.
-smithay-client-toolkit = { version = "0.21.1", default-features = false }
+# Without the default features; the xkbcommon feature (keyboard input, ADR 0032 amendment, #116) needs libxkbcommon from the
+# devshell and the kachel package.
+smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["xkbcommon"] }
 wayland-client = "0.31"
 # client_system: the connection's wl_display is shared with wgpu (ADR 0063). libwayland comes from the devshell.
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wgpu = "30"
+# The keysym names of the keyboard (#116): the same crate smithay-client-toolkit uses, for `keysym_get_name`.
+xkbcommon = "0.8"

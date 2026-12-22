@@ -1,0 +1,7 @@
+# popup_dismiss_outside (#118): an outside click dismisses a grabbing popup and is consumed; the next click runs on_click.
+inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0/0
+inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/1
+inspect --socket {socket} state.get path=Bar
+inspect --socket {socket} tree
+inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/1
+inspect --socket {socket} state.get path=Bar

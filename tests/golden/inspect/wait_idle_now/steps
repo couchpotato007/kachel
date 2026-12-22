@@ -1,0 +1,2 @@
+# {socket} is the socket of the shell (ADR 0031). The shell is idle from the start, so `wait` answers `waited` 0.
+inspect --socket {socket} --json wait

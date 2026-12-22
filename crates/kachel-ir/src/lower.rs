@@ -99,8 +99,9 @@ pub fn lower(analysis: &Analysis) -> Program {
         }
     }
 
+    let motion = motion_ids(analysis);
     for (index, pkg) in analysis.packages.iter().enumerate() {
-        lower_package(pkg, &global_of, &enums, &props, &mut program);
+        lower_package(pkg, &global_of, &enums, &props, motion, &mut program);
         if Some(index) == analysis.root {
             program.main = find_main(pkg);
         }
@@ -266,11 +267,33 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
     table
 }
 
+/// The global ids of `spring` and `tween` of `kachel/motion` (ADR 0068), if the package is loaded. They are found by the
+/// item names of that package, and a call is recognised by the resolution of its callee.
+fn motion_ids(analysis: &Analysis) -> Option<(usize, usize)> {
+    let pkg = analysis.packages.iter().find(|p| p.name == kachel_std::MOTION_PATH)?;
+    let (mut spring, mut tween) = (None, None);
+    let mut g = pkg.item_base;
+    for file in &pkg.files {
+        for item in &file.file.items {
+            if let Item::Fn(f) = item {
+                match f.name.name.as_str() {
+                    "spring" => spring = Some(g),
+                    "tween" => tween = Some(g),
+                    _ => {}
+                }
+            }
+            g += 1;
+        }
+    }
+    Some((spring?, tween?))
+}
+
 fn lower_package(
     pkg: &CheckedPackage,
     global_of: &[Option<usize>],
     enums: &EnumTable,
     props: &PropTable,
+    motion: Option<(usize, usize)>,
     program: &mut Program,
 ) {
     let mut g = pkg.item_base;
@@ -292,6 +315,7 @@ fn lower_package(
                 functions: &mut program.functions,
                 signal_ids: HashSet::new(),
                 props_param: None,
+                motion,
             };
             let mut function = match item {
                 Item::Fn(f) => lowerer.function_item(f),
@@ -317,6 +341,7 @@ fn lower_package(
                             functions: &mut program.functions,
                             signal_ids: HashSet::new(),
                             props_param: None,
+                            motion,
                         };
                         let mut default_fn = lowerer.default_item(value);
                         default_fn.name = qualified(&pkg.name, &format!("{}.{}", f.name.name, prop.name.name));
@@ -345,6 +370,7 @@ fn lower_package(
                 functions: &mut program.functions,
                 signal_ids: HashSet::new(),
                 props_param: None,
+                motion,
             };
             let mut body = lowerer.test_body(test);
             body.name = qualified(&pkg.name, &body.name);
@@ -458,6 +484,8 @@ struct Lowerer<'a> {
     /// The binding of the props record of the component being lowered (ADR 0036, "Interpreter (M3-08)", G6): its fields
     /// hold the signal of each prop, so reads of it have those types (see `expr_ty`).
     props_param: Option<NodeId>,
+    /// The global ids of `spring` and `tween` of `kachel/motion`, if the package is loaded (see `motion_ids`).
+    motion: Option<(usize, usize)>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -1068,6 +1096,8 @@ impl<'a> Lowerer<'a> {
                     ElementRef::Column => ElementKind::Column,
                     ElementRef::Box => ElementKind::Box,
                     ElementRef::Button => ElementKind::Button,
+                    ElementRef::Popup => ElementKind::Popup,
+                    ElementRef::Panel => ElementKind::Panel,
                     ElementRef::Component(_) => unreachable!("a component is handled above"),
                 };
                 let mut props = Vec::new();
@@ -1080,8 +1110,17 @@ impl<'a> Lowerer<'a> {
                         (None, Fill::Required) => unreachable!("sema reports a missing required prop (E0305)"),
                     };
                     if let Some(src) = src {
+                        // The animations of the prop are props of their own, named by the prop (ADR 0068).
+                        let animations = match &src {
+                            Src::Ast(e) => self.animated_props(name, e),
+                            Src::Lit(..) => Vec::new(),
+                        };
                         let value = self.prop_binding(src, span);
                         props.push((label(name), value));
+                        for (animation, record) in animations {
+                            let value = self.prop_binding(Src::Ast(record), span);
+                            props.push((animation, value));
+                        }
                     }
                 }
                 (kind, props)
@@ -1090,6 +1129,50 @@ impl<'a> Lowerer<'a> {
         };
         props.sort_by(|a, b| a.0.cmp(&b.0));
         ExprKind::Element { kind, props, children }
+    }
+
+    /// The record of an animation, if `e` is a call of `spring` or `tween` of `kachel/motion` (ADR 0068): the prefix of its
+    /// prop name (`$spring:` or `$tween:`) and the second argument, the `Spring` or `Tween` record.
+    fn motion_record<'e>(&self, e: &'e AExpr) -> Option<(&'static str, &'e AExpr)> {
+        let (spring, tween) = self.motion?;
+        let AKind::Call { callee, args } = &e.kind else { return None };
+        let id = match &self.model.res[callee.id.0 as usize] {
+            Some(Res::Item(id)) => *id,
+            _ => return None,
+        };
+        let prefix = if id == spring {
+            "$spring:"
+        } else if id == tween {
+            "$tween:"
+        } else {
+            return None;
+        };
+        Some((prefix, args.get(1)?))
+    }
+
+    /// The animation props of a built-in prop given by `e`: `$spring:NAME` or `$tween:NAME` for a call as the whole value,
+    /// and `$spring:style:K` or `$tween:style:K` for the utility at index `K` of a `style` list whose argument is a call.
+    /// Each has the record of its call as its value.
+    fn animated_props<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+        if name != "style" {
+            return self
+                .motion_record(e)
+                .map(|(prefix, record)| (label(&format!("{prefix}{name}")), record))
+                .into_iter()
+                .collect();
+        }
+        let AKind::Array(items) = &e.kind else { return Vec::new() };
+        let mut out = Vec::new();
+        for (k, item) in items.iter().enumerate() {
+            if let AKind::Call { args, .. } = &item.kind {
+                for arg in args {
+                    if let Some((prefix, record)) = self.motion_record(arg) {
+                        out.push((label(&format!("{prefix}style:{k}")), record));
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// A child of an element: an element expression, or control flow, which is a region (SPEC 10.2). Not a property.
@@ -1206,12 +1289,31 @@ impl<'a> Lowerer<'a> {
                     PropTy::Length => Ty::Length,
                     PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
+                    PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
+                    PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::Enum(name) => {
+                        let (_, global) = self.enums.prelude_enum(name);
+                        Ty::Enum { id: global, name: name.into(), args: Vec::new() }
+                    }
                 };
                 let fill = match spec.fill {
                     PropFill::Required => Fill::Required,
                     PropFill::Optional => Fill::Optional,
                     PropFill::Bool(b) => Fill::Default(ExprKind::Bool(b)),
                     PropFill::EmptyArray => Fill::Default(ExprKind::Array(Vec::new())),
+                    PropFill::Pixels(px) => Fill::Default(ExprKind::Length(px)),
+                    PropFill::Variant(variant) => {
+                        // A variant of a prelude enum without payload (#118): its tag is its position in the enum.
+                        let PropTy::Enum(name) = spec.ty else {
+                            unreachable!("a variant default is the value of an enum prop");
+                        };
+                        let (enum_id, _) = self.enums.prelude_enum(name);
+                        let tag = self.enums.names[enum_id]
+                            .iter()
+                            .position(|v| v == variant)
+                            .expect("the prelude enum has the default variant");
+                        Fill::Default(ExprKind::Variant { enum_id, tag, args: Vec::new() })
+                    }
                 };
                 (spec.name, ty, fill)
             })

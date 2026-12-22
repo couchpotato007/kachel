@@ -1,34 +1,63 @@
+import "kachel/motion"
 import "kachel/niri"
 import "kachel/style" as s
 import "std/array"
 import "std/time"
 
--- The look of a workspace button, of the button under the pointer, and of the focused one.
-let normal = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)])]
-let focused = array.concat(normal, [s.bg(#5e81ac)])
-
--- The workspaces of one output as buttons; a click focuses the workspace. The focused one is painted in the accent color.
+-- The workspaces of one output as buttons; a click focuses the workspace. The focused one is painted in the accent color,
+-- and it springs wider (`motion.spring`, ADR 0068): 32px against 20px, so a click shows the spring.
 component Workspaces({output})
   Row { style = [s.gap_px(6px)],
     for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
       Button {
-        text = "{ws.idx}",
+        text = "{ws.idx}", id = "ws-{ws.idx}",
         active = ws.is_focused,
         on_click = fn() niri.focus_workspace(ws.id) end,
-        style = if ws.is_focused then focused else normal end,
+        style = [s.p(1), s.rounded_sm, s.bg(if ws.is_focused then #5e81ac else #333333 end), s.fg(#ffffff), s.transition_all, s.duration_300, s.hover([s.bg(if ws.is_focused then #5e81ac else #4c566a end)]), s.pressed([s.scale_95]), if ws.is_focused then s.shadow_sm else s.shadow_none end, s.min_w_px(motion.spring(if ws.is_focused then 32px else 20px end, motion.bouncy))],
       },
     end,
   }
 end
 
--- The current time, updated every second.
+-- The date beside the clock: it glides in from the left and out to it (`starting` and `exiting`, #112).
+component Date({color})
+  Text { text = time.format(time.now(1s), "%a %d %b"), style = [s.fg(color), s.self_end, s.text_xs, s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_x(2)]), s.exiting([s.opacity(0), s.translate_x(2)])] }
+end
+
+-- The long date in a tooltip below the clock while the pointer is over it (#118): a popup without on_dismiss, so it does
+-- not grab. It anchors to the clock's Row, the nearest element around it.
+component LongDate()
+  Popup { placement = Below,
+    Text { text = time.format(time.now(1s), "%A, %d %B %Y"), style = [s.bg(#3b4252), s.p(2), s.rounded_md, s.shadow_md, s.text_xs] },
+  }
+end
+
+-- The current time, updated every second. A click shows the date beside it and the calendar under it (#125); what closes the
+-- calendar hides the date too. Escape on the row, which takes keys once a click has focused it, does the same (#115). While
+-- the pointer is over the clock it shows the seconds too (#117).
 component Clock({format = "%H:%M", color = #ffffff})
-  Text { text = time.format(time.now(1s), format), style = [s.fg(color)] }
+  state show_date = false
+  state hovering = false
+  Row { style = [s.gap_px(6px), s.items_center],
+    on_key = fn(k)
+      if k.name == "Escape" then
+        show_date = false
+        true
+      else
+        false
+      end
+    end,
+    on_hover = fn(h) hovering = h end,
+    if show_date then Date { color = color } end,
+    Button { id = "clock", text = time.format(time.now(1s), if hovering then "%H:%M:%S" else format end), on_click = fn() show_date = not show_date end, style = [s.fg(color)] },
+    if hovering then LongDate {} end,
+    if show_date then Calendar { close = fn() show_date = false end } end,
+  }
 end
 
 -- The bar of one output: workspaces on the left, the clock on the right.
 component Bar({output})
-  Row { style = [s.p(1), s.bg(#2e3440), s.justify_between, s.items_center],
+  Row { style = [s.p(1), s.bg_linear_to_r, s.from(#2e3440), s.to(#3b4252), s.justify_between, s.items_center],
     Workspaces { output = output },
     Clock {},
   }

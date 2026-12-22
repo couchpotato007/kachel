@@ -1,0 +1,5 @@
+type Shape2 = Missing
+
+pub fn main()
+  print(1)
+end

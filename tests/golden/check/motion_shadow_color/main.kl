@@ -1,0 +1,7 @@
+import "kachel/motion"
+import "kachel/style" as s
+
+-- A tween on the shadow colour is refused: no driver can name the shadow (ADR 0070, #127).
+component Bar()
+  Box { style = [s.shadow_lg, s.shadow_color(motion.tween(s.sky_500, {duration = 200ms, easing = s.ease_out}))] }
+end

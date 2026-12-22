@@ -1,0 +1,2 @@
+# popup_slide (#118): a centred popup under a button at the right edge slides left into the output.
+inspect --socket {socket} --json tree

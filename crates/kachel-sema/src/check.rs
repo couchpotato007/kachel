@@ -209,6 +209,8 @@ pub(crate) struct PackageIn<'a> {
     pub prelude: Option<usize>,
     /// The index in `exports` of `kachel/style`, whose `Style` is the type of the `style` property (ADR 0033).
     pub style: Option<usize>,
+    /// The index in `exports` of `kachel/motion` (ADR 0068): its `spring` and `tween` are restricted to their sites (E0327).
+    pub motion: Option<usize>,
     /// The global id of the package's first item.
     pub base: usize,
     pub intrinsics: &'a [IntrinsicIn],
@@ -704,6 +706,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         level: 0,
         diags: Vec::new(),
         ambiguous: Vec::new(),
+        body_ids: Vec::new(),
         unresolved_pattern: false,
         top: HashMap::new(),
         local: HashMap::new(),
@@ -763,6 +766,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
             c.check_test(f, test);
         }
     }
+    c.check_motion_sites(input.asts, input.motion);
     let json = c.json_schemas();
     let components = c.component_schemas();
     let states = c.state_schemas();
@@ -1115,6 +1119,8 @@ struct Checker<'a> {
     diags: Vec<Diagnostic>,
     /// The E0317 diagnostics found so far. They are reported only if the package has no error (ADR 0015).
     ambiguous: Vec<Diagnostic>,
+    /// The `id` literals of the built-in elements of the component body being checked, with their spans (W0015, #121).
+    body_ids: Vec<(String, Range<usize>)>,
     /// Set when a variant pattern did not resolve, until the match that owns it reads it.
     unresolved_pattern: bool,
     /// Top-level names of the package: the non-local items and the intrinsics, and the first `local` item of each
@@ -1940,6 +1946,7 @@ impl<'a> Checker<'a> {
             match &items[i] {
                 Item::Fn(f) => {
                     let before = self.subst.len();
+                    self.body_ids.clear();
                     self.check_fn(i, f);
                     if is_main(f) {
                         self.default_nums_from(before);
@@ -2335,6 +2342,8 @@ impl<'a> Checker<'a> {
                     "Column" => Some(ElementRef::Column),
                     "Box" => Some(ElementRef::Box),
                     "Button" => Some(ElementRef::Button),
+                    "Popup" => Some(ElementRef::Popup),
+                    "Panel" => Some(ElementRef::Panel),
                     _ => None,
                 },
             },
@@ -2381,7 +2390,9 @@ impl<'a> Checker<'a> {
             }
             Some(builtin) => {
                 let rule = match builtin {
-                    ElementRef::Row | ElementRef::Column | ElementRef::Box => ChildRule::Allowed,
+                    ElementRef::Row | ElementRef::Column | ElementRef::Box | ElementRef::Popup | ElementRef::Panel => {
+                        ChildRule::Allowed
+                    }
                     _ => ChildRule::Refused,
                 };
                 (self.builtin_props(builtin), rule)
@@ -2425,6 +2436,9 @@ impl<'a> Checker<'a> {
                             &t,
                             &Reason { span: value.span.clone(), origin: None, desc: value_desc(value) },
                         );
+                        if prop_name == "id" && matches!(target, Some(t) if !matches!(t, ElementRef::Component(_))) {
+                            self.element_id(value);
+                        }
                     }
                     _ => {
                         self.expr(value);
@@ -2530,15 +2544,45 @@ impl<'a> Checker<'a> {
                     PropTy::Length => Ty::Length,
                     PropTy::Styles => Ty::Array(Box::new(self.style_ty())),
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
+                    PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
+                    PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::Enum(name) => {
+                        let en = self.prelude_enum(name).expect("the prelude declares the enum of a built-in prop");
+                        Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
+                    }
                 };
                 let fill = match spec.fill {
                     Fill::Required => PropFill::Required,
                     Fill::Optional => PropFill::Optional,
-                    Fill::Bool(_) | Fill::EmptyArray => PropFill::Default,
+                    Fill::Bool(_) | Fill::EmptyArray | Fill::Variant(_) | Fill::Pixels(_) => PropFill::Default,
                 };
                 (spec.name.to_string(), ty, fill)
             })
             .collect()
+    }
+
+    /// The `id` prop of a built-in element (#121). A literal id that an element of the same component body already has gives
+    /// W0015 at this id, with the first one as a second label. Ids that are not literals are not compared.
+    fn element_id(&mut self, value: &Expr) {
+        let ExprKind::Str(parts) = &value.kind else { return };
+        let mut id = String::new();
+        for part in parts {
+            match part {
+                StrPart::Text(text) => id.push_str(text),
+                StrPart::Expr(_) => return,
+            }
+        }
+        if let Some((_, first)) = self.body_ids.iter().find(|(known, _)| *known == id) {
+            let first = first.clone();
+            self.warn(
+                "W0015",
+                format!("duplicate element id `{id}`"),
+                value.span.clone(),
+                vec![(value.span.clone(), "this id is already used".into()), (first, "the first use".into())],
+            );
+        } else {
+            self.body_ids.push((id, value.span.clone()));
+        }
     }
 
     /// The type `Style` of `kachel/style`: one utility, the item of the `style` property (ADR 0033).
@@ -5616,6 +5660,31 @@ impl<'a> Checker<'a> {
     fn show(&self, t: &Ty) -> String {
         let (mut texts, wh) = self.render(&[t]);
         format!("{}{wh}", texts.remove(0))
+    }
+
+    /// The site rule of `spring` and `tween` (E0327, ADR 0068), on the zonked types of the package. Nothing is checked
+    /// unless the package imports `kachel/motion`: the calls exist only then.
+    fn check_motion_sites(&mut self, asts: &[File], motion: Option<usize>) {
+        let exports = self.exports;
+        let Some(motion) = motion.and_then(|m| exports[m].as_ref()) else { return };
+        let (Some(spring), Some(tween)) = (motion.names.get("spring"), motion.names.get("tween")) else { return };
+        let style = self
+            .style
+            .and_then(|s| exports[s].as_ref())
+            .map(|e| e.names.values().map(|n| n.global).collect())
+            .unwrap_or_default();
+        let shadow_color =
+            self.style.and_then(|s| exports[s].as_ref()).and_then(|e| e.names.get("shadow_color")).map(|n| n.global);
+        let globals = crate::motion::Globals { spring: spring.global, tween: tween.global, style, shadow_color };
+        let types: Vec<Option<Ty>> = self.types.iter().map(|t| t.as_ref().map(|t| self.zonk(t))).collect();
+        let findings = crate::motion::check(asts, &self.res, &types, &globals);
+        let saved = self.cur_file;
+        for f in findings {
+            self.cur_file = f.file;
+            let labels = vec![(f.span.clone(), f.label)];
+            self.push("E0327", f.message, f.span, labels, f.notes, vec![]);
+        }
+        self.cur_file = saved;
     }
 
     fn error(&mut self, code: &'static str, message: String, span: Range<usize>, labels: Vec<(Range<usize>, String)>) {

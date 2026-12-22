@@ -1,0 +1,1 @@
+mcp --attach 1 --headless main.kl

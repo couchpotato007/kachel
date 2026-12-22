@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28","2025-11-25","2025-06-18"],"requested":"2024-11-05"}}}
+{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"the request has no `io.modelcontextprotocol/clientCapabilities`"}}

@@ -1,0 +1,3 @@
+# popup_click_inside (#118): a click on a button in a popup runs its on_click; the bar shows the state.
+inspect --socket {socket} click surface=popup-1 node=0/0/0
+inspect --socket {socket} state.get path=Bar

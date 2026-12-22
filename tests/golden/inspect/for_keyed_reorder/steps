@@ -1,0 +1,15 @@
+# {socket} is the socket of the shell (ADR 0031). The first glides are settled first. Reordering keeps every identity: the
+# tree has no `animations`. Removing 2 leaves a ghost that fades out; adding 4 glides it in.
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1
+advance 100ms
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1

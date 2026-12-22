@@ -19,10 +19,12 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod bench;
+mod guides;
 mod inspect;
 mod leak;
+mod mcp;
 
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n       kachel doc [PKG[.NAME]] [--json]\n";
+const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel mcp [--attach PID | --socket PATH] | kachel mcp --headless PATH [--backend=jit|interp] [--fake SERVICE=FILE]... [--fake-log FILE] [--no-reload]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS | --at DURATION] [--settle] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n       kachel doc [PKG[.NAME] | guides | guide NAME] [--json]\n";
 
 fn main() -> ExitCode {
     let code = dispatch();
@@ -51,11 +53,12 @@ fn dispatch() -> ExitCode {
         Some("query") => query_command(&args[1..]),
         Some("doc") => doc_command(&args[1..]),
         Some("inspect") => inspect::inspect_command(&args[1..]),
+        Some("mcp") => mcp::mcp_command(&args[1..]),
         _ => usage_error(),
     }
 }
 
-fn usage_error() -> ExitCode {
+pub(crate) fn usage_error() -> ExitCode {
     eprint!("error[E0024]: malformed command line\n{USAGE}");
     ExitCode::from(2)
 }
@@ -371,9 +374,9 @@ fn default_backend(flag: Option<Backend>) -> (Backend, bool) {
 fn fallback_warning(error: kachel_jit::JitError, json: bool) {
     let report = fallback_report(error);
     if json {
-        eprintln!("{}", report_to_json(&report));
+        kachel_ir::logged_eprintln!("{}", report_to_json(&report));
     } else {
-        eprint!("{}", report_to_text(&report));
+        kachel_ir::logged_eprint!("{}", report_to_text(&report));
     }
 }
 
@@ -524,7 +527,7 @@ fn print_mismatch(mismatch: &Mismatch, files_checked: usize, json: bool) {
         println!("{}", to_json_line(&out));
     } else {
         let report = Report { diagnostics: vec![mismatch.diagnostic.clone()], files_checked };
-        eprint!("{}", report_to_text(&report));
+        kachel_ir::logged_eprint!("{}", report_to_text(&report));
     }
 }
 
@@ -853,7 +856,7 @@ fn run_shell<B: SurfaceBackend>(
                 refused += count;
                 program = next;
                 backend = next_backend;
-                carry = Some(next_carry);
+                carry = Some(*next_carry);
                 fakes = *next_fakes;
             }
         }
@@ -864,7 +867,7 @@ fn run_shell<B: SurfaceBackend>(
 /// the new program on the same backend, with what this one kept and its fakes.
 enum Generation<B> {
     Done(RunEnd),
-    Reloaded { program: Program, backend: B, carry: Carry, fakes: Box<Fakes>, panics: Vec<Panic>, refused: usize },
+    Reloaded { program: Program, backend: B, carry: Box<Carry>, fakes: Box<Fakes>, panics: Vec<Panic>, refused: usize },
 }
 
 /// Runs one generation of the program: its runtime and shell, from `main` until the loop ends or the project is reloaded.
@@ -916,6 +919,12 @@ fn run_generation<B: SurfaceBackend>(
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     let mut shell = Shell::new(&mut runtime, program, backend);
+    // Reduce Motion (#124): read once, when this shell starts.
+    shell.set_reduced_motion(kachel_ui::reduced_from_env());
+    // The frame log (#126): read once, when this shell starts. A hot reload starts a shell, which logs to the same file.
+    if let Some(path) = std::env::var_os("KACHEL_FRAME_LOG") {
+        shell.log_frames(std::path::Path::new(&path));
+    }
     if compiled_count.is_some() {
         // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this thread.
         shell.after_main_starts(kachel_ir::release_startup_memory);
@@ -947,7 +956,7 @@ fn run_generation<B: SurfaceBackend>(
         return Generation::Reloaded {
             program: next,
             backend,
-            carry,
+            carry: Box::new(carry),
             fakes: Box::new(Fakes { clock, niri }),
             panics,
             refused,
@@ -1101,8 +1110,9 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
 }
 
 /// `kachel render PATH --component Name [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH
-/// --out x.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS] [--json]`
-/// (SPEC 11.2, ADR 0022): analyses the project like `run`, renders the component `Name` of its root package headless,
+/// --out x.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS | --at DURATION]
+/// [--settle] [--json]` (SPEC 11.2, ADR 0022, ADR 0067): `--at` renders the frame at a fake time (`150ms`, `2s`), its
+/// transitions as they run; `--settle` runs the transitions until they end; `--advance MS` is `--at MSms`. Analyses the project like `run`, renders the component `Name` of its root package headless,
 /// writes the PNG to `x.png` and the scene JSON to `x.json`. `--props` defaults to `{}`, `--background` to `#000000`.
 /// `--backend` picks the evaluator of the runtime (ADR 0049, default `interp`); `both` renders on each and compares them
 /// (ADR 0040). The render runs on one thread, whose stack depends on the backend (`render_stack`).
@@ -1116,6 +1126,9 @@ fn render_command(args: &[String]) -> ExitCode {
     let mut fakes = Vec::new();
     let mut fake_log = None;
     let mut advance = None;
+    let mut at = None;
+    let mut bad_at = None;
+    let mut settle = false;
     let mut size = None;
     let mut out = None;
     let mut scale = 1.0_f32;
@@ -1148,6 +1161,14 @@ fn render_command(args: &[String]) -> ExitCode {
                 Some(ms) if ms >= 0 => advance = Some(ms),
                 _ => return usage_error(),
             },
+            "--at" => match value() {
+                Some(text) => match parse_duration(&text) {
+                    Some(ms) => at = Some(ms),
+                    None => bad_at = Some(text),
+                },
+                None => return usage_error(),
+            },
+            "--settle" => settle = true,
             "--state" => match value().as_deref().and_then(parse_state) {
                 Some(state) => states.push(state),
                 None => return usage_error(),
@@ -1178,6 +1199,16 @@ fn render_command(args: &[String]) -> ExitCode {
     let path = path.to_string();
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
+    if let Some(text) = bad_at {
+        let message = format!("`--at` takes a duration such as `150ms` or `2s`, not `{text}`");
+        report.diagnostics.push(driver_error("E0010", message, &path));
+        print_report(&report, json);
+        return ExitCode::from(1);
+    }
+    // `--advance MS` is `--at MSms`; `--at` and `--settle` need a fake clock, which starts at 0.
+    let at = at.or(advance);
+    let clock_ms = if at.is_none() && settle { Some(0) } else { at };
+    let advance = clock_ms;
     let (backend, fallback) = default_backend(backend);
     let mut analysis = match analyse(&[path.as_str()], &mut report) {
         Ok(analysis) => analysis,
@@ -1190,7 +1221,6 @@ fn render_command(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    let advance_run = advance.is_some();
     let request = RenderRequest {
         path,
         component,
@@ -1203,7 +1233,8 @@ fn render_command(args: &[String]) -> ExitCode {
         fakes,
         fake_log,
         advance,
-        run: advance_run,
+        at,
+        settle,
     };
     on_stack(render_stack(backend), move || render_run(analysis, request, backend, fallback, json, report))
 }
@@ -1230,9 +1261,21 @@ struct RenderRequest {
     background: [u8; 4],
     fakes: Vec<String>,
     fake_log: Option<String>,
+    /// The fake clock's start is 0 and it stops at this time when given (`--advance`, `--at`, `--settle`).
     advance: Option<i64>,
-    /// Whether the event loop runs before the snapshot (`--advance`).
-    run: bool,
+    /// The time the frame is rendered at, after the start (`--at`, `--advance`).
+    at: Option<i64>,
+    /// Whether the transitions run until they settle (`--settle`).
+    settle: bool,
+}
+
+/// A duration of the command line: `150ms` or `2s`, never negative. Anything else is None.
+fn parse_duration(text: &str) -> Option<i64> {
+    let ms = match text.strip_suffix("ms") {
+        Some(number) => number.parse::<i64>().ok()?,
+        None => text.strip_suffix('s')?.parse::<i64>().ok()?.checked_mul(1000)?,
+    };
+    (ms >= 0).then_some(ms)
 }
 
 /// A `--state PATH.NAME=JSON` value: the path of the instance (its component, then `/` and the child names), the name of
@@ -1414,7 +1457,13 @@ fn render_once(
         Ok(fakes) => fakes,
         Err(diagnostic) => return RenderOutcome::Driver(vec![*diagnostic]),
     };
-    let options = kachel_ui::Options { scale: request.scale, background: request.background, run: request.run };
+    let options = kachel_ui::Options {
+        scale: request.scale,
+        background: request.background,
+        at: request.at,
+        settle: request.settle,
+        reduced: kachel_ui::reduced_from_env(),
+    };
     let (clock, niri) = (fakes.clock, fakes.niri);
     let rendered = match compiled {
         None => kachel_ui::render(
@@ -1451,6 +1500,14 @@ fn render_once(
         Err(kachel_ui::RenderError::State(e)) => {
             RenderOutcome::Driver(vec![driver_error(e.code, e.message, &request.path)])
         }
+        Err(kachel_ui::RenderError::Clock(message)) => {
+            RenderOutcome::Driver(vec![driver_error("E0014", message, &request.path)])
+        }
+        Err(kachel_ui::RenderError::Settle) => RenderOutcome::Driver(vec![driver_error(
+            "E0032",
+            "the animations did not settle within 60 s".into(),
+            &request.path,
+        )]),
     }
 }
 
@@ -1980,7 +2037,7 @@ struct PanicLine<'a> {
 }
 
 fn print_panic(panic: &Panic, json: bool) {
-    eprint!("{}", panic_text(panic, json));
+    kachel_ir::logged_eprint!("{}", panic_text(panic, json));
 }
 
 /// A panic as `kachel run` writes it to stderr: one JSON line, or the message and the frames (with line breaks).
@@ -2293,17 +2350,74 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
     })
 }
 
-/// `kachel doc [PKG[.NAME]] [--json]` (ADR 0061): the reference of the embedded packages, built on their doc comments.
-/// Without an argument it lists the packages with the first sentence of their doc; `PKG` prints the package doc and
-/// every `pub` item (its signature and doc); `PKG.NAME` prints that item. Unknown packages and items are E0027.
+/// `kachel doc [PKG[.NAME] | guides | guide NAME] [--json]` (ADR 0061): the reference of the embedded packages, built on
+/// their doc comments, and the feature guides of `docs/guides/`. Without an argument it lists the packages with the first
+/// sentence of their doc; `PKG` prints the package doc and every `pub` item (its signature and doc); `PKG.NAME` prints
+/// that item. `guides` lists the guides, `guide NAME` prints one. Unknown packages and items are E0027, unknown guides E0031.
 fn doc_command(args: &[String]) -> ExitCode {
     let Some((json, operands)) = split_flags(args) else {
         return usage_error();
     };
     match operands.as_slice() {
         [] => doc_list(json),
+        ["guides"] => guides_list(json),
+        ["guide", name] => guide_show(name, json),
+        ["guide"] => usage_error(),
         [target] => doc_target(target, json),
         _ => usage_error(),
+    }
+}
+
+/// The first paragraph after the `# Title` line of a guide, as one sentence (see `summary_of`).
+fn guide_summary(text: &str) -> String {
+    let body = text.split_once('\n').map_or("", |(_, rest)| rest);
+    let paragraph = body.trim_start().split("\n\n").next().unwrap_or("");
+    summary_of(paragraph)
+}
+
+#[derive(Serialize)]
+struct GuideSummary {
+    name: String,
+    summary: String,
+}
+
+#[derive(Serialize)]
+struct GuideList {
+    guides: Vec<GuideSummary>,
+}
+
+/// `kachel doc guides`: one line per guide, `NAME  SUMMARY`, in the order of `guides::GUIDES`.
+fn guides_list(json: bool) -> ExitCode {
+    let guides: Vec<GuideSummary> = guides::GUIDES
+        .iter()
+        .map(|(name, text)| GuideSummary { name: name.to_string(), summary: guide_summary(text) })
+        .collect();
+    let width = guides.iter().map(|g| g.name.len()).max().unwrap_or(0) + 2;
+    print_answer(&GuideList { guides }, json, |out| {
+        out.guides.iter().map(|g| format!("{:<width$}{}\n", g.name, g.summary)).collect()
+    })
+}
+
+#[derive(Serialize)]
+struct GuideText<'a> {
+    name: &'a str,
+    summary: String,
+    text: &'a str,
+}
+
+/// `kachel doc guide NAME [--json]`: the Markdown of the guide as embedded. An unknown name is E0031.
+fn guide_show(name: &str, json: bool) -> ExitCode {
+    match guides::GUIDES.iter().find(|(guide, _)| *guide == name) {
+        Some((guide, text)) => {
+            let answer = GuideText { name: guide, summary: guide_summary(text), text };
+            print_answer(&answer, json, |a| a.text.to_string())
+        }
+        None => {
+            let names: Vec<&str> = guides::GUIDES.iter().map(|(guide, _)| *guide).collect();
+            let mut diagnostic = query_error("E0031", "no such guide for kachel doc".into(), name);
+            diagnostic.notes.push(format!("the guides are: {}", names.join(", ")));
+            query_failed(vec![diagnostic], json)
+        }
     }
 }
 

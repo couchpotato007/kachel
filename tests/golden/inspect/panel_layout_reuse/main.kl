@@ -1,0 +1,22 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- A panel sized by its content, with a button that changes only its colour on hover, one that changes the panel's text, and one
+-- that sets the panel's `width` (#126, ADR 0064).
+component Menu()
+  state long = false
+  state wide = false
+  Panel { position = TopLeft, width = if wide then 300px else 200px end, style = [s.p(1)],
+    Button { id = "long", text = "long", on_click = fn() long = not long end, style = [s.hover([s.bg(#ffffff)])] },
+    Button { id = "wide", text = "wide", on_click = fn() wide = not wide end },
+    Text { text = if long then "a\nb\nc" else "a" end, style = [if long then s.p(4) else s.p(0) end] },
+  }
+end
+
+component Bar({output})
+  Row { Text { text = "bar" }, Menu {} }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end

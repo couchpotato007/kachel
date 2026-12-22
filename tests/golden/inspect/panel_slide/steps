@@ -1,0 +1,11 @@
+# panel_slide (#120): opening starts the `starting` run on the panel's first frame (panel-1 is there, half-way after 100 ms).
+# Closing keeps the panel as a ghost (exiting: true) until its exit is done; after `settle` it is gone.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
+advance 100ms
+inspect --socket {socket} --json tree surface=panel-1
+settle
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
+advance 100ms
+inspect --socket {socket} --json tree surface=panel-1
+settle
+inspect --socket {socket} --json tree

@@ -41,6 +41,8 @@ const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     ("W0012", "crates/kachel-jit/src/lower.rs"),
     // The perf map cannot be written when `/tmp` is not writable or the disk is full.
     ("W0013", "crates/kachel-jit/src/lower.rs"),
+    // The backend refuses a popup: only a Wayland compositor without xdg_wm_base does (#119), and the headless one opens them all.
+    ("W0014", "crates/kachel-ui/src/shell.rs"),
 ];
 
 #[test]
@@ -81,6 +83,8 @@ const CODED_ELSEWHERE: &[(&str, &str)] = &[
     ("crates/kachel-cli/src/main.rs", "panic_text(panic, json)"),
     // The leak check's message already starts with E0026 (`leak_message`).
     ("crates/kachel-cli/src/main.rs", "eprintln!(\"{message}\")"),
+    // The sink of the run log writes the text its callers give (`stderr_text`); each caller is checked at its own call.
+    ("crates/kachel-ir/src/log.rs", "eprint!(\"{text}\")"),
     // The inspector prints the code the server or the client gave (`failure.code`, or the code in `error.data.code`).
     ("crates/kachel-cli/src/inspect.rs", "failure.code"),
     ("crates/kachel-cli/src/inspect.rs", "error[{code}]"),

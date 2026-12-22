@@ -1,0 +1,3 @@
+$ inspect --socket {socket} wait timeout=200
+error[E0035]: the shell did not become idle within 200 ms
+exit 1

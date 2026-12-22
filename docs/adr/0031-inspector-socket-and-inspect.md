@@ -75,3 +75,53 @@ exist; this ADR fixes what the socket adds to them.
 surface (SPEC 11.4, ADR 0033 point 5) and returns the hovered paths, the pressed path and the clicked path. `up` over the
 pressed node runs its handler as `click` does. `click` stays: a press and release on its target that does not move the
 pointer. Scene nodes carry `hovered` and `pressed`.
+
+## Amendment (2026-12-21, M5-14, #121, decided by Claude, for review)
+1. **Element `id`.** Every built-in element takes `id: str`, optional. The scene JSON shows `"id"` on a node that has one;
+   it changes neither layout nor paint.
+2. **W0015 duplicate element id.** `check` warns when two built-in elements of one component body have the same literal
+   id, with both places. At runtime a surface whose tree has two nodes with one id is reported once per run and surface on
+   stderr; `tree` gives that surface a `warnings` key (`code`, `id`, the `paths` of the nodes, in the node path form of
+   decision 4 above). An exiting node and its subtree do not count (an element that leaves while its successor with the
+   same id enters is no mistake). The run goes on.
+3. **`find {surface?, type?, text?, id?}`.** At least one of `type`, `text`, `id` is required (else an invalid-params
+   error). `type` is the node type as the scene writes it, `text` is a part of the `text` prop (case sensitive), `id` is
+   equal. The result is `{"matches": [{surface, path, type, id?, text?}], "revision"}` in the order of the surfaces, then
+   tree order.
+4. **Revisions.** `tree` and `find` report `revision`, which starts at 1. It changes when the structure of the tree
+   changes: an element appears, leaves (starts to exit) or is removed when its exit settled, a `for` is reordered, a
+   surface opens or closes, a reload installs a new generation. It does not change for a text, a style, a prop value or a
+   size, so a ticking clock or a click that only changes a text keeps it. The shell compares a hash of the structure (per
+   open surface its id, name and tree: per node its ident, type, id, exiting flag and child count) before each request.
+   Why the structure and not the writes: with a clock (`time.now(1s)`) every tick writes state, so a revision counted by
+   writes was stale after a second, and an agent could never click with one. The node path is what an action names, and it
+   is valid while the structure it was read from is the same.
+5. **E0034.** `click`, `pointer` and `key` accept `revision`. When it is not the current revision, the action is not
+   performed, and the error's data carries `code` E0034 and the current `revision`. Without `revision` nothing is checked.
+
+## Amendment (2026-12-21, M5-15, #122, decided by Claude, for review)
+1. **`clock.advance` replaces `time.advance`.** `clock.advance {by}` (ms, was `ms`) or `clock.advance {settle: true}` moves the
+   fake clock as decision 3 above says; the behaviour is unchanged. `time.advance` is removed without an alias (M5 is not
+   released). On a real clock it is still refused: E0014 is reused for this refusal, and its title is now "clock.advance
+   needs a fake clock". The ticket asked for a new code; E0014 already is exactly this refusal.
+2. **`wait {timeout?}`** (ms, default 5000) answers `{"waited": ms}` once the shell is idle: no surface's motion runs, and no
+   timer of the program is due within a frame. On a fake clock it steps frames of `FRAME_MS` (the timers due on the way
+   run) until idle; `waited` is the fake time that passed. On a real clock the request is parked: the loop answers it when
+   the shell is idle, or when the real `timeout` has passed. A parked wait does not hold back other requests, and while a
+   wait is parked the loop wakes once per frame; with none parked the loop is not woken. After `timeout` without idle the
+   answer is E0035 ("the shell did not become idle within N ms"). `kachel inspect` waits for an answer for its 30 s plus a
+   numeric `timeout`, so a long wait is not cut off as E0013.
+3. **`logs {since?}`.** The run keeps a ring of the last 1000 log entries, `{seq, time, stream, text}`: `seq` counts from 1,
+   `time` is the run's clock in ms, `stream` is `out` (what the program prints) or `err` (every warning, error and panic
+   report of the runtime, the shell and the reload that goes to stderr). All of them are written through one module
+   (`kachel-ir` `log`), and the text written is unchanged. `logs since=N` gives the entries with `seq` greater than N, and
+   `next`: the last `seq` answered, or `since` itself when none came (the `next` to pass next time; 0 at the start).
+4. **`reload`** runs a hot reload now, as the watcher does after its debounce, even when no file changed. The project is
+   checked; on success the new generation is installed and the loop stops after the answer, so the driver runs the new
+   program. The answer is `reload.status` after the reload, with `ms` and `compiled` null, as they are measured only
+   when the new generation has started (`ok` false with the diagnostics when the reload failed, and the
+   running version stays). A shell that does not reload (`--no-reload`) answers an invalid request.
+5. **The inspector lives across a reload.** The socket, the connections waiting in its backlog, the requests not yet
+   answered and the parked waits (with the time they waited so far) go on to the new generation: the socket file is never
+   missing in between, and is removed only when the run ends. The new generation answers once its surfaces have their
+   first frame, and it starts with the old revision + 1, so a revision read before the reload is refused (E0034).

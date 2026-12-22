@@ -1,0 +1,28 @@
+import "kachel/shell"
+import "kachel/style" as s
+import "kachel/motion"
+
+-- A panel whose width springs between 40px and 200px with the `bouncy` preset (ADR 0068, #127). The panel is a
+-- surface: a change of its size closes it and opens it again (ADR 0073, decision 10), so the spring goes on in the new one.
+component Menu()
+  state wide = false
+  Panel { position = TopRight, margin = 4px,
+    width = motion.spring((if wide then 200px else 40px end), motion.bouncy),
+    style = [s.bg(s.slate_700), s.p(4)],
+    Box {
+      Button { text = "w", on_click = fn() wide = not wide end },
+    },
+  }
+end
+
+component Bar({output})
+  state open = false
+  Row { style = [s.p(1)],
+    Button { text = "menu", on_click = fn() open = not open end },
+    if open then Menu {} end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

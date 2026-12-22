@@ -81,3 +81,47 @@ cursor shape is the compositor's default. Other buttons and axis events are igno
 The backend presents the draw list, not a rendered frame, and with `KACHEL_RENDERER=gpu` it draws each bar onto a wgpu
 surface on the connection's `wl_display`. libwayland is needed for that path (`wayland-backend` with `client_system`). The
 decisions are in ADR 0063. The CPU path still uses the `wl_shm` buffer described above.
+
+## Amendment (2026-12-21, M5-02, decided by Claude, for review)
+Status: proposed (decided by Claude, for review).
+On Wayland the frame clock of an animation is the frame callback of its surface, not a timer. `BackendEvent::Frame(id)`
+reports a callback of a surface, and `SurfaceBackend::paces_frames` is true there, so the shell asks for no timer for the
+next frame (`request_frame`, ADR 0067). A callback draws the surface again only while its transition runs. The callback
+is requested before every present, so one callback arrives after the last frame of an animation; then the shell damages
+nothing and no further frame or callback follows. Each surface follows its own callbacks, so outputs with different
+refresh rates each draw at their own rate, all sampled on the one `Runtime::frame_time_ms`: the milliseconds of a
+monotonic clock from the runtime's start, which a wall-clock jump does not move. Without pacing (headless) the 16 ms timer
+of ADR 0067 and the fake clock are unchanged.
+
+## Amendment (2026-12-21, M5-13, decided by Claude, for review)
+Status: proposed (decided by Claude, for review).
+A panel (ADR 0073) is a layer-shell surface on its output, in the same list as the bars: `open` anchors it by its position,
+`set_margin` sets the margin on the anchored edges, `set_size` its size, `set_exclusive_zone` its zone (0 by default), and
+`set_keyboard_interactivity` its keyboard mode. A changed panel is moved in place by `SurfaceBackend::resize` (Wayland
+applies the requests and commits, and the configure brings the size); a bar is still reopened. The configure of a surface is
+awaited before it is presented (`ready`), so the layer surface never gets a buffer before its first configure.
+
+## Amendment (2026-12-21, M5-09, #116, decided by Claude, for review)
+Status: proposed (decided by Claude, for review).
+The Wayland backend takes the keyboard (ADR 0071). The seat's `wl_keyboard` is got with sctk's xkbcommon support, so the keymap is the one the compositor sends (the user's layout). `enter` records the bar whose layer surface has the focus and `leave` clears it. A `press_key` becomes `BackendEvent::Key` for the focused surface: `name` is the xkb keysym name (`Escape`, `Down`, `a`), `text` the utf8 the key produces (empty if none), and the modifiers (ctrl, alt, shift, super for the logo key) from `update_modifiers`. The shell delivers it on the same path as the inspector's `key` request (the focused node, the bubble, and `Escape` that dismisses a popup with an `on_dismiss`), then settles and draws as after a click. Releases and key repeat are ignored: M5 has no repeat. The keyboard focus is the layer-shell keyboard mode of the surface (ADR 0073): a bar never has it; an `Exclusive` panel has it while open; an `OnDemand` panel has it after a click into it; a `Never` panel has none. The build needs libxkbcommon: the smithay-client-toolkit `xkbcommon` feature, and the `xkbcommon` crate for the keysym names; the devshell has libxkbcommon and pkg-config, the `kachel` package has libxkbcommon as a build input, and the run path already had it. The devshell has `wtype`, which the sway test types keys with (`wtype -s 500`: the keyboard stays on the seat for 500 ms, as the client needs it to see the keyboard capability in time).
+
+## Amendment (2026-12-21, M5-12, #119, decided by Claude, for review)
+Status: proposed (decided by Claude, for review).
+A popup (ADR 0072) is an `xdg_popup` of its parent: the layer surface of its bar or panel, or the xdg_popup of the popup it is in.
+Its `xdg_positioner` takes the anchor and the gravity from the placement and the align (the table of the work order, unit-tested
+in `kachel-wayland`), with the constraint adjustment FlipY and SlideX for Below and Above, FlipX and SlideY for Left and Right.
+The gap is not an offset of the positioner: it is grown into the anchor rectangle on both sides of the main axis. A flip inverts
+the anchor and the gravity and keeps the offset as given (sway does), so an offset would put the gap on the wrong side of the
+flipped popup; the rectangle keeps it on both sides, as the headless positioner does.
+The compositor's position is the one of the popup's configure, reported as `BackendEvent::PopupPlaced`; the shell reports it and
+does not open the popup again. A popup with `on_dismiss` takes a grab (`xdg_popup.grab`) before its first commit, with the serial
+of the last left-button press or key press of the backend, when its parent is grabbed too (a layer surface is; a popup is when
+it grabbed). Without such a serial it has no grab. The compositor's `popup_done` is `BackendEvent::PopupDone`: the shell runs the
+dismissal of the popup and its grabbing descendants, deepest first, as a press outside does (one code path); a popup whose node
+is still requested is opened again at the next sync. A changed popup is moved with `xdg_popup.reposition` when the
+`xdg_wm_base` is version 3 or later, with its new positioner and a token, and it is drawn again after the configure of the
+reposition; otherwise it is closed and opened again. W0014 is for a compositor without `xdg_wm_base`.
+Keys: sway gives a popup of a layer surface no keyboard focus, so a backend key of a surface goes to its most recently opened
+grabbing popup (its descendants included) instead. The inspector's `key` is not routed. The sway test of the popups checks the
+flip, the keys through a panel with an exclusive keyboard, and both dismissals. Measured on sway: the flipped popup's gap holds
+with the rectangle, and with an offset it did not.

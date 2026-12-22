@@ -1,0 +1,33 @@
+import "kachel/shell"
+import "kachel/style" as s
+
+-- Escape dismisses a menu popup that is not handled. The second popup handles Escape in its content (on_key returns
+-- true), so Escape does not dismiss it.
+component Bar({output})
+  state menu = false
+  state keep = false
+  Row { style = [s.p(1)],
+    Box {
+      Button { text = "menu", on_click = fn() menu = true end },
+      if menu then
+        Popup { placement = Below, on_dismiss = fn() menu = false end,
+          Text { text = "menu", style = [s.bg(s.slate_700), s.p(2), s.rounded] },
+        },
+      end,
+    },
+    Box {
+      Button { text = "keep", on_click = fn() keep = true end },
+      if keep then
+        Popup { placement = Below, on_dismiss = fn() keep = false end,
+          Box { on_key = fn(k) k.name == "Escape" end,
+            Text { text = "keep", style = [s.bg(s.slate_700), s.p(2), s.rounded] },
+          },
+        },
+      end,
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

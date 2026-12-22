@@ -9,6 +9,9 @@
 //! oracle, against the same expected files. The expected `stderr` of such a run may hold W0011 (the JIT refused a construct
 //! and the run fell back to the interpreter, ADR 0059, point 2): the interpreter does not print it, so those lines are left
 //! out of the comparison. The interpreter pass only compares; blessing never runs it, so it never writes its output.
+//!
+//! A case may have a `stdin` file (ADR 0074): it is piped to the command, which then sees its end. The MCP server cases
+//! (`mcp`) use it for their requests; an `mcp --headless` case with a `stdin` file takes part in the interpreter pass too.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -55,6 +58,30 @@ fn parse_step(line: &str) -> (bool, &str) {
         Some(rest) => (true, rest.trim_start()),
         None => (false, trimmed),
     }
+}
+
+/// The `kachel inspect` line that a step line runs. `advance DURATION` (`100ms`, `2s`) is `clock.advance by=N`, and `settle`
+/// is `clock.advance settle=true` (ADR 0067), and `key ARGS` is `key ARGS` of the inspector (#115); any other line is run as
+/// it is written.
+fn step_command(command: &str) -> String {
+    if let Some(duration) = command.strip_prefix("advance ") {
+        let duration = duration.trim();
+        let ms = match duration.strip_suffix("ms") {
+            Some(ms) => ms.parse::<i64>().expect("a duration in ms"),
+            None => {
+                duration.strip_suffix('s').expect("a duration in ms or s").parse::<i64>().expect("a duration in s")
+                    * 1000
+            }
+        };
+        return format!("inspect --socket {{socket}} clock.advance by={ms}");
+    }
+    if command == "settle" {
+        return "inspect --socket {socket} clock.advance settle=true".to_string();
+    }
+    if let Some(args) = command.strip_prefix("key ") {
+        return format!("inspect --socket {{socket}} key {}", args.trim());
+    }
+    command.to_string()
 }
 
 /// Whether a step failed: a non-zero exit, or an error (`error[`) printed on either stream.
@@ -162,7 +189,8 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let mut step_problems = Vec::new();
     for line in steps.lines().filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#')) {
         let (expect_failure, command) = parse_step(line);
-        let args: Vec<String> = substitute(command).split_whitespace().map(str::to_string).collect();
+        let run = step_command(command);
+        let args: Vec<String> = substitute(&run).split_whitespace().map(str::to_string).collect();
         let output = case_command(dir, &args).output().expect("kachel runs");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -190,14 +218,18 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
 fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
     let cmd =
         fs::read_to_string(dir.join("cmd")).unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
-    if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
-        return run_steps(dir, &cmd, &steps);
-    }
     let mut args: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
     if let Some(flag) = backend {
         args.insert(1, flag.to_string());
     }
-    let output = case_command(dir, &args).output().expect("kachel runs");
+    if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
+        return run_steps(dir, &args.join(" "), &steps);
+    }
+    let mut command = case_command(dir, &args);
+    if let Ok(stdin) = fs::File::open(dir.join("stdin")) {
+        command.stdin(Stdio::from(stdin));
+    }
+    let output = command.output().expect("kachel runs");
     Actual {
         stdout: normalize(&String::from_utf8_lossy(&output.stdout)),
         stderr: normalize(&String::from_utf8_lossy(&output.stderr)),
@@ -277,8 +309,8 @@ mod tests {
     fn a_bang_prefix_marks_an_expected_failure() {
         assert_eq!(parse_step("inspect --socket {socket} tree"), (false, "inspect --socket {socket} tree"));
         assert_eq!(
-            parse_step("  ! inspect --socket {socket} time.advance ms=10  "),
-            (true, "inspect --socket {socket} time.advance ms=10")
+            parse_step("  ! inspect --socket {socket} clock.advance by=10  "),
+            (true, "inspect --socket {socket} clock.advance by=10")
         );
     }
 
@@ -311,17 +343,21 @@ mod tests {
     }
 }
 
-/// Whether a case takes part in the interpreter pass: it runs `run`, `test` or `render`, it has no `steps` file, it names no
-/// backend itself (the cases that test the JIT's own diagnostics), and it has no `env` file (the cases that set the JIT's
-/// test-only fault switch, which would make the JIT differ on purpose).
+/// Whether a case takes part in the interpreter pass: it runs `run`, `test` or `render`, it names no backend itself (the
+/// cases that test the JIT's own diagnostics), and it has no `env` file (the cases that set the JIT's test-only fault
+/// switch, which would make the JIT differ on purpose). A case with `steps` takes part too (ADR 0067): its shell runs on
+/// the interpreter and its steps must give the same output.
 fn has_interp_pass(dir: &Path) -> bool {
     let Ok(cmd) = fs::read_to_string(dir.join("cmd")) else {
         return false;
     };
-    matches!(cmd.split_whitespace().next(), Some("run" | "test" | "render"))
-        && !dir.join("steps").exists()
-        && !dir.join("env").exists()
-        && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
+    // An `mcp --headless` case runs its program in a child shell, so it has the same two backends (ADR 0074).
+    let runs_program = match cmd.split_whitespace().next() {
+        Some("run" | "test" | "render") => true,
+        Some("mcp") => cmd.split_whitespace().any(|word| word == "--headless") && dir.join("stdin").exists(),
+        _ => false,
+    };
+    runs_program && !dir.join("env").exists() && !cmd.split_whitespace().any(|word| word.starts_with("--backend"))
 }
 
 /// The bytes now in the case directory of each named artifact (`None` for a missing file).
@@ -417,8 +453,22 @@ fn golden_cases() {
     );
 }
 
-/// A case whose command writes files (`--out` in its `cmd`) and whose expected exit code is 0 must list them in an
-/// `artifacts` file: otherwise its PNG and JSON files are never compared (the M4-05 defect).
+/// The files a case writes with `--out`, in its `cmd` or in a step (#125): `--out NAME` or `--out=NAME`.
+fn written_files(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut out = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        if *word == "--out" {
+            out.extend(words.get(at + 1).map(|name| name.to_string()));
+        } else if let Some(name) = word.strip_prefix("--out=") {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// A case whose command or steps write files (`--out`) and whose expected exit code is 0 must list every one of them in an
+/// `artifacts` file: otherwise its PNG and JSON files are never compared (the M4-05 defect, #125).
 #[test]
 fn cases_that_write_files_list_them_as_artifacts() {
     let mut cases = Vec::new();
@@ -426,16 +476,31 @@ fn cases_that_write_files_list_them_as_artifacts() {
     let mut missing = Vec::new();
     for case in &cases {
         let cmd = fs::read_to_string(case.join("cmd")).unwrap_or_default();
-        let writes = cmd.split_whitespace().any(|word| word == "--out" || word.starts_with("--out="));
+        let steps = fs::read_to_string(case.join("steps")).unwrap_or_default();
         let expected_exit = read_expected(case, "exit", "0");
-        if writes && expected_exit.trim() == "0" && !case.join("artifacts").is_file() {
-            missing.push(case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string());
+        if expected_exit.trim() != "0" {
+            continue;
+        }
+        let listed = fs::read_to_string(case.join("artifacts")).unwrap_or_default();
+        let listed: Vec<&str> = listed.split_whitespace().collect();
+        let name = case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string();
+        let writes = written_files(&cmd).into_iter().chain(written_files(&steps));
+        let unlisted: Vec<String> = writes.filter(|file| !listed.contains(&file.as_str())).collect();
+        if !unlisted.is_empty() {
+            missing.push(format!("{name}: {}", unlisted.join(", ")));
         }
     }
     assert!(
         missing.is_empty(),
-        "{} case(s) write files with --out but have no `artifacts` file listing them:\n  {}",
+        "{} case(s) write files with --out that their `artifacts` file does not list:\n  {}",
         missing.len(),
         missing.join("\n  ")
     );
+}
+
+#[test]
+fn written_files_reads_both_forms_of_out() {
+    assert_eq!(written_files("inspect screenshot surface=x --out a.png"), vec!["a.png".to_string()]);
+    assert_eq!(written_files("run --out=b.json main.kl"), vec!["b.json".to_string()]);
+    assert!(written_files("inspect tree").is_empty());
 }

@@ -81,19 +81,21 @@ impl Sched {
     /// it gives E0016 (W0008 before ADR 0032). Returns whether it was queued.
     pub(crate) fn open_surface(&mut self, output: &str, anchor: Anchor, height: f64, root: Owned) -> bool {
         if height < 1.0 {
-            eprintln!("warning[W0009]: shell.bar: height {height}px is less than 1px; the bar is not opened");
+            crate::logged_eprintln!(
+                "warning[W0009]: shell.bar: height {height}px is less than 1px; the bar is not opened"
+            );
             return false;
         }
         self.niri_start();
         let Some((width, _height, scale)) = self.niri.output_geometry(output) else {
             let known = self.niri.output_names().join(", ");
-            eprintln!(
+            crate::logged_eprintln!(
                 "warning[W0007]: shell.bar: there is no output `{output}` (outputs: {known}); the bar is not opened"
             );
             return false;
         };
         if !self.surfaces.enabled {
-            eprintln!(
+            crate::logged_eprintln!(
                 "error[E0016]: shell.bar: this run has no surface backend (use --headless); the bar is not opened"
             );
             return false;

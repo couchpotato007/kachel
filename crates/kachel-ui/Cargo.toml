@@ -9,7 +9,9 @@ kachel-ir = { path = "../kachel-ir" }
 kachel-render = { path = "../kachel-render" }
 niri-ipc = "26.4"
 serde_json = { version = "1", features = ["preserve_order"] }
+libc = "0.2"
 taffy = "0.17"
 
 [dev-dependencies]
+kachel-rt = { path = "../kachel-rt" }
 kachel-sema = { path = "../kachel-sema" }

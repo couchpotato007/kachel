@@ -1,0 +1,18 @@
+import "kachel/shell"
+
+-- The program prints in `main` and in a click handler: both lines are in the log as `out` entries (#122).
+component Bar({output})
+  state clicks = 0
+  Button {
+    text = "go",
+    on_click = fn()
+      clicks = clicks + 1
+      print("clicked {clicks}")
+    end,
+  }
+end
+
+pub fn main()
+  print("starting")
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

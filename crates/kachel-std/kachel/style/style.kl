@@ -61,8 +61,30 @@ pub enum Style
   TextSize(Length)
   FontWeight(int)
   Opacity(int)
+  Transition(int)
+  TransitionDuration(Duration)
+  Ease(int)
+  TranslateX(Size)
+  TranslateY(Size)
+  Scale(int)
+  TransitionDelay(Duration)
+  Shadow(int)
+  ShadowColor(Color)
+  BgLinear(int)
+  GradientFrom(Color)
+  GradientVia(Color)
+  GradientTo(Color)
+  SelfAuto
+  SelfStart
+  SelfCenter
+  SelfEnd
+  SelfStretch
+  FlexWrap
+  FlexNowrap
   Hover([Style])
   Pressed([Style])
+  Starting([Style])
+  Exiting([Style])
 end
 
 -- The step of the scale, checked by the native (E0514 for a negative step).
@@ -251,6 +273,27 @@ pub let items_center: Style = ItemsCenter
 
 --- Children at the end of the cross axis.
 pub let items_end: Style = ItemsEnd
+
+--- The child is aligned by its container's `items` (the default; it clears a `self_*` written before).
+pub let self_auto: Style = SelfAuto
+
+--- This child at the start of the cross axis, whatever its container's `items` say.
+pub let self_start: Style = SelfStart
+
+--- This child centered on the cross axis, whatever its container's `items` say.
+pub let self_center: Style = SelfCenter
+
+--- This child at the end of the cross axis, whatever its container's `items` say.
+pub let self_end: Style = SelfEnd
+
+--- This child fills the cross axis of its container, unless it has its own height or width there.
+pub let self_stretch: Style = SelfStretch
+
+--- A `Row`, `Column` or `Box` breaks its children onto a new line when they do not fit; the gap applies between the lines.
+pub let flex_wrap: Style = FlexWrap
+
+--- A `Row`, `Column` or `Box` keeps its children on one line (the default); the last of `flex_wrap` and `flex_nowrap` holds.
+pub let flex_nowrap: Style = FlexNowrap
 
 --- The child takes the free space of its container on the main axis (flex-grow 1). A `Box` with `grow` is a spacer.
 pub let grow: Style = Grow
@@ -489,6 +532,239 @@ pub fn opacity(n: int): Style
   Opacity(percent(n))
 end
 
+-- The transition groups are a bit set (ADR 0067, ADR 0033 amendment of #111): bit 1 is the colours, 2 the opacity, 4
+-- the shadow (M5-06), 8 the transform (translate and scale), 16 the layout (every length). Later wins, as in Tailwind.
+
+--- Animates the background, text and border colours when they change: 150ms and the default curve (Tailwind v4's
+--- `cubic-bezier(0.4, 0, 0.2, 1)`) unless `duration_*` or `ease_*` is written too.
+pub let transition_colors: Style = Transition(1)
+
+--- Animates the opacity when it changes (the groups of the transition are its bits; see `transition_colors`).
+pub let transition_opacity: Style = Transition(2)
+
+--- The transition of the box shadow (#113, ADR 0070): `s.transition_shadow, s.duration_200`, with `s.shadow_lg` on hover.
+pub let transition_shadow: Style = Transition(4)
+
+--- Animates the colours, the opacity and the shadow (the transition of a hover that changes the look, Tailwind's default).
+pub let transition: Style = Transition(7)
+
+--- Animates the translate and the scale when they change: paint only, so the layout is reused.
+pub let transition_transform: Style = Transition(8)
+
+--- Animates every value that changes: the colours, the opacity, the transform and the lengths of the layout (sizes,
+--- spacing, borders, radius, text size). A frame of it runs a full layout (ADR 0064), so use it for what needs one.
+pub let transition_all: Style = Transition(31)
+
+--- No transition: a change jumps to its new value.
+pub let transition_none: Style = Transition(0)
+
+--- The duration of the transition, in milliseconds: `s.duration(200ms)`. A negative duration is taken as 0ms.
+pub fn duration(d: Duration): Style
+  TransitionDuration(d)
+end
+
+--- A transition of 75ms.
+pub let duration_75: Style = TransitionDuration(75ms)
+
+--- A transition of 100ms.
+pub let duration_100: Style = TransitionDuration(100ms)
+
+--- A transition of 150ms (the default).
+pub let duration_150: Style = TransitionDuration(150ms)
+
+--- A transition of 200ms.
+pub let duration_200: Style = TransitionDuration(200ms)
+
+--- A transition of 300ms.
+pub let duration_300: Style = TransitionDuration(300ms)
+
+--- A transition of 500ms.
+pub let duration_500: Style = TransitionDuration(500ms)
+
+--- A transition of 700ms.
+pub let duration_700: Style = TransitionDuration(700ms)
+
+--- A transition of 1000ms.
+pub let duration_1000: Style = TransitionDuration(1000ms)
+
+--- A transition at a constant speed.
+pub let ease_linear: Style = Ease(0)
+
+--- A transition that starts slowly.
+pub let ease_in: Style = Ease(1)
+
+--- A transition that ends slowly.
+pub let ease_out: Style = Ease(2)
+
+--- A transition that starts and ends slowly.
+pub let ease_in_out: Style = Ease(3)
+
+--- The delay before a transition starts, in milliseconds: `s.delay(100ms)`. A negative delay is taken as 0ms.
+pub fn delay(d: Duration): Style
+  TransitionDelay(d)
+end
+
+--- No delay: the transition starts at once (the default).
+pub let delay_0: Style = TransitionDelay(0ms)
+
+--- A delay of 75ms.
+pub let delay_75: Style = TransitionDelay(75ms)
+
+--- A delay of 100ms.
+pub let delay_100: Style = TransitionDelay(100ms)
+
+--- A delay of 150ms.
+pub let delay_150: Style = TransitionDelay(150ms)
+
+--- A delay of 200ms.
+pub let delay_200: Style = TransitionDelay(200ms)
+
+--- A delay of 300ms.
+pub let delay_300: Style = TransitionDelay(300ms)
+
+--- A delay of 500ms.
+pub let delay_500: Style = TransitionDelay(500ms)
+
+--- A delay of 700ms.
+pub let delay_700: Style = TransitionDelay(700ms)
+
+--- A delay of 1000ms.
+pub let delay_1000: Style = TransitionDelay(1000ms)
+
+--- The translate of the element along x, in steps of the 4px scale: `s.translate_x(2)` moves it 8px right. A negative step
+--- moves it left (a direction, so no E0514). Paint only: the layout does not move, and hit testing follows the painted box.
+pub fn translate_x(n: int): Style
+  TranslateX(Steps(n))
+end
+
+--- The translate of the element along x, as a free length: `s.translate_x_px(8px)`.
+pub fn translate_x_px(l: Length): Style
+  TranslateX(Pixels(l))
+end
+
+--- The translate of the element along y, in steps of the 4px scale: `s.translate_y(-1)` moves it 4px up. Paint only.
+pub fn translate_y(n: int): Style
+  TranslateY(Steps(n))
+end
+
+--- The translate of the element along y, as a free length: `s.translate_y_px(-2px)`. Paint only.
+pub fn translate_y_px(l: Length): Style
+  TranslateY(Pixels(l))
+end
+
+--- The scale of the element in percent, about its centre: `s.scale(95)` is 95%. A negative percent is taken as 0.
+--- Paint only, like the translate.
+pub fn scale(percent: int): Style
+  if percent < 0 then
+    Scale(0)
+  else
+    Scale(percent)
+  end
+end
+
+--- The scale 0%: the element is not painted.
+pub let scale_0: Style = Scale(0)
+
+--- The scale 50%.
+pub let scale_50: Style = Scale(50)
+
+--- The scale 75%.
+pub let scale_75: Style = Scale(75)
+
+--- The scale 90%.
+pub let scale_90: Style = Scale(90)
+
+--- The scale 95%.
+pub let scale_95: Style = Scale(95)
+
+--- The scale 100%: the element as laid out (the default).
+pub let scale_100: Style = Scale(100)
+
+--- The scale 105%.
+pub let scale_105: Style = Scale(105)
+
+--- The scale 110%.
+pub let scale_110: Style = Scale(110)
+
+--- The scale 125%.
+pub let scale_125: Style = Scale(125)
+
+--- The scale 150%.
+pub let scale_150: Style = Scale(150)
+
+--- A shadow of the element, Tailwind v4 (#113, ADR 0070): `s.shadow_none` is none, `s.shadow_2xs` to `s.shadow_2xl` the steps.
+--- The shadow is drawn outside the element's box, under its background. Write `s.shadow_color` after the shadow it colours.
+pub let shadow_none: Style = Shadow(0)
+
+--- The smallest shadow: 1px down, 5% black.
+pub let shadow_2xs: Style = Shadow(1)
+
+--- A small shadow: 1px down, 2px blur, 5% black.
+pub let shadow_xs: Style = Shadow(2)
+
+--- A small shadow: 1px down, 3px blur, 10% black, in two layers.
+pub let shadow_sm: Style = Shadow(3)
+
+--- The same as `shadow_sm`.
+pub let shadow: Style = Shadow(3)
+
+--- A medium shadow: 4px down, 6px blur, 10% black, in two layers.
+pub let shadow_md: Style = Shadow(4)
+
+--- A large shadow: 10px down, 15px blur, 10% black, in two layers.
+pub let shadow_lg: Style = Shadow(5)
+
+--- An extra large shadow: 20px down, 25px blur, 10% black, in two layers.
+pub let shadow_xl: Style = Shadow(6)
+
+--- The largest shadow: 25px down, 50px blur, 25% black.
+pub let shadow_2xl: Style = Shadow(7)
+
+--- The colour of every layer of the element's shadow, wherever it is written in the list: `s.shadow_color(#2563eb80)` for a soft blue one (#113).
+pub fn shadow_color(c: Color): Style
+  ShadowColor(c)
+end
+
+--- A linear gradient of the background towards the top, with the stops `from`, `via` and `to` (#113, ADR 0070).
+--- The stops may be written before or after it: `s.bg_linear_to_r, s.from(#0ea5e9), s.to(#7c3aed)`. A missing stop is transparent.
+pub let bg_linear_to_t: Style = BgLinear(0)
+
+--- A linear gradient towards the top right (see `bg_linear_to_t`).
+pub let bg_linear_to_tr: Style = BgLinear(1)
+
+--- A linear gradient towards the right (see `bg_linear_to_t`).
+pub let bg_linear_to_r: Style = BgLinear(2)
+
+--- A linear gradient towards the bottom right (see `bg_linear_to_t`).
+pub let bg_linear_to_br: Style = BgLinear(3)
+
+--- A linear gradient towards the bottom (see `bg_linear_to_t`).
+pub let bg_linear_to_b: Style = BgLinear(4)
+
+--- A linear gradient towards the bottom left (see `bg_linear_to_t`).
+pub let bg_linear_to_bl: Style = BgLinear(5)
+
+--- A linear gradient towards the left (see `bg_linear_to_t`).
+pub let bg_linear_to_l: Style = BgLinear(6)
+
+--- A linear gradient towards the top left (see `bg_linear_to_t`).
+pub let bg_linear_to_tl: Style = BgLinear(7)
+
+--- The first colour of the gradient, at 0%.
+pub fn from(c: Color): Style
+  GradientFrom(c)
+end
+
+--- The middle colour of the gradient, at 50%: only when written.
+pub fn via(c: Color): Style
+  GradientVia(c)
+end
+
+--- The last colour of the gradient, at 100%.
+pub fn to(c: Color): Style
+  GradientTo(c)
+end
+
 --- The utilities of `styles` while the pointer is over the element (ADR 0033, point 5): `s.hover([s.bg(s.slate_500)])`.
 --- They are folded in place, later still wins; nothing is written while the element is not hovered. Program code cannot
 --- read the state.
@@ -499,6 +775,20 @@ end
 --- The utilities of `styles` while the element is pressed: from a press on it until the release or the pointer leaves.
 pub fn pressed(styles: [Style]): Style
   Pressed(styles)
+end
+
+--- The values an element glides FROM when it appears, e.g. `s.starting([s.opacity(0), s.translate_y(-2)])` (#112, ADR 0069).
+--- They are the values of the element's transition: the group, duration, easing and delay of `transition_*` cover them.
+--- A value the transition does not cover jumps to its normal value. Nothing is written in a normal frame.
+pub fn starting(styles: [Style]): Style
+  Starting(styles)
+end
+
+--- The values an element glides TO while it leaves (#112, ADR 0069), with the transition of the element. The element stays
+--- in the layout until the glide is done, takes no pointer input meanwhile, and is then removed. Nothing is written in a
+--- normal frame.
+pub fn exiting(styles: [Style]): Style
+  Exiting(styles)
 end
 
 -- The palette: Tailwind CSS v3.4.17 colors (hex values from its `colors.js`). Generated, see the M4-04 notes.

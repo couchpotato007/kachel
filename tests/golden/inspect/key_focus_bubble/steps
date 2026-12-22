@@ -1,0 +1,10 @@
+# The inspector's key method (#115). Before any click nothing is focused, so a key starts at the root: only the Column sees
+# it. The click on the Button focuses the Box (the nearest ancestor with on_key). A key then starts in the Box: Down is
+# handled there, Escape bubbles up to the Column, and a key nobody handles reports a null handled_by.
+key surface=bar-HEADLESS-1 key=a
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
+inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+key surface=bar-HEADLESS-1 key=Down
+key surface=bar-HEADLESS-1 key=Escape
+key surface=bar-HEADLESS-1 key=x mods=ctrl text=x
+inspect --socket {socket} state.get path=Bar

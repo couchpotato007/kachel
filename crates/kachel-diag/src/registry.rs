@@ -259,12 +259,12 @@ Corrected: ask a shell that runs, or start one.
     },
     CodeInfo {
         code: "E0014",
-        title: "time.advance needs a fake clock",
+        title: "clock.advance needs a fake clock",
         explain: "\
 E0014: the clock is not fake
 
-`time.advance` moves the virtual clock of the shell (ADR 0031). A real clock cannot be moved, so the shell must run with a
-fake clock, which does not move on its own while an inspector is open.
+`clock.advance` moves the virtual clock of the shell (ADR 0031, renamed from `time.advance` in #122). A real clock cannot be
+moved, so the shell must run with a fake clock, which does not move on its own while an inspector is open.
 
 Wrong: the shell has no fake clock.
 
@@ -1103,6 +1103,37 @@ Corrected: the write is in a closure, which runs when it is called.
       state count = 0
       let bump = fn() count += 1 end
       Text { text = \"{count}\" }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0327",
+        title: "spring or tween outside an animated site",
+        explain: "\
+E0327: `spring` and `tween` animate an element prop or a style utility argument only
+
+`motion.spring(target, m)` and `motion.tween(target, t)` are the identity in program code: the UI animates the value
+at the site where the call stands, and only there (ADR 0068). A site is either the whole value of a `Length` prop
+(`width`, `height`) of a built-in element (Text, Row, Column, Box, Button, Popup, Panel), or a direct argument of a
+`kachel/style` utility in the `style` list of a built-in element. The animated value is a `Length`, a `float` or a `Color`:
+a `string` or a record cannot animate, and the message names the type. The label shows the call. The shadow is not
+animated by a call: a `spring` or `tween` in `s.shadow_color` is refused, and `s.transition_shadow` fades it instead.
+
+Wrong: the call is the value of a `derived` binding, not of a prop.
+
+    import \"kachel/motion\"
+    component Bar()
+      let x = 10px
+      derived w = motion.spring(x, motion.smooth)
+      Box { width = w }
+    end
+
+Corrected: the call is the value of the `width` prop.
+
+    import \"kachel/motion\"
+    component Bar()
+      let x = 10px
+      Box { width = motion.spring(x, motion.smooth) }
     end
 ",
     },
@@ -2429,6 +2460,94 @@ Corrected: make the directory readable, or move it out of the project.
 ",
     },
     CodeInfo {
+        code: "W0014",
+        title: "the backend cannot open a surface",
+        explain: "\
+W0014: the backend cannot open a surface
+
+A `Popup` (#118) and a `Panel` (#120) are shown as surfaces of their own. The backend that presents the shell may refuse
+to open one: the Wayland backend refuses a popup only when the compositor has no `xdg_wm_base` (#119; panels are layer
+surfaces there). The warning names the kind (`popup` or `panel`) and the popup or panel, and the reason, once for each one that the backend refuses
+while its node is in the tree. It is skipped, and its parent is not affected: the run goes on, and the exit code is not
+changed. A refused popup or panel is not a refused bar (E0016).
+
+Wrong: a `Popup` in a shell that runs on a backend without popup surfaces.
+
+    shell.bar({output = \"DP-1\", anchor = Top, height = 30px}, Bar {})
+
+Corrected: on a backend that cannot show popups, use the headless backend, or keep the content in the bar.
+",
+    },
+    CodeInfo {
+        code: "W0015",
+        title: "duplicate element id",
+        explain: "\
+W0015: duplicate element id `ID`
+
+The `id` prop (#121) names an element for the inspector: `find id=ID` and an agent's `click` address the node by it, so
+an id must be unique in its surface. A built-in element with the same literal id as another one in its component body is
+reported by `check`, with both places. At runtime a surface whose tree has two nodes with one id is reported once per run
+on stderr, and `tree` shows it in the surface's `warnings` (the code, the id and the paths of the nodes). The run goes on,
+and the exit code does not change. An element that is leaving (its exit runs, `exiting`) and its subtree do not count, so an
+id can pass from one element to the next. The ids of a `for` that depend on the item are unique: `ws-{idx}` is one id per item.
+
+Wrong: two buttons with the same id.
+
+    Button { text = \"ok\", id = \"ok\" }
+    Button { text = \"cancel\", id = \"ok\" }
+
+Corrected: give each one its own id.
+
+    Button { text = \"ok\", id = \"ok\" }
+    Button { text = \"cancel\", id = \"cancel\" }
+",
+    },
+    CodeInfo {
+        code: "E0034",
+        title: "the tree changed since the revision",
+        explain: "\
+E0034: the tree changed since revision N
+
+`tree` and `find` report a `revision` (#121): it changes when the structure of the tree changes (an element appears or
+leaves, a `for` is reordered, a surface opens or closes, a reload installs new code), so that a node path may name another
+node. Text, style, prop values and sizes do not change it: a clock that ticks keeps it. An action that names the revision
+it was decided on (`click`, `pointer` or `key` with
+`revision=N`) is refused when the revision is not the current one: the action is not performed, and the error's data
+carries the current `revision`. Without `revision` the action runs as before.
+
+Call `tree` or `find` again, look at the node you want, and retry the action with the new revision.
+
+Wrong: a click on a node read before an element was added or removed, with the old revision.
+
+    inspect click surface=bar-DP-1 node=0/0/2 revision=3
+
+Corrected: read the tree again and use its revision.
+
+    inspect --json find id=ok
+    inspect click surface=bar-DP-1 node=0/0/2 revision=4
+",
+    },
+    CodeInfo {
+        code: "E0035",
+        title: "the shell did not become idle within the timeout",
+        explain: "\
+E0035: the shell did not become idle within N ms
+
+`wait` answers once the shell is idle: no surface's motion runs, and no timer of the program is due within a frame (#122).
+A timer that repeats every few milliseconds, or an animation that never ends, keeps the shell busy. The inspector gives up
+after `timeout` (5000 ms by default) and reports E0035; the shell is not changed.
+
+Wrong: a `time.every` that ticks every 10 ms, so that the shell is never idle, and a `wait` with the default timeout.
+
+    inspect wait
+
+Corrected: stop the loop, or wait for a fixed time instead with `clock.advance by=N`, and raise the timeout only when the
+animation really is long.
+
+    inspect wait timeout=10000
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\
@@ -2631,6 +2750,50 @@ Corrected: run it inside the devshell, for example `nix develop -c cargo run -p 
 Installing the libraries system-wide also works.",
     },
     CodeInfo {
+        code: "E0031",
+        title: "no such guide for kachel doc",
+        explain: "\
+E0031: no such guide for kachel doc
+
+`kachel doc guide NAME` prints one feature guide. NAME is the name of a guide as `kachel doc guides` lists them: `styles`,
+`motion`, `surfaces`, `services`, `inspector` or `tools`. The command stops with exit code 1 when NAME is none of them,
+and the note lists the names.
+
+Wrong: `kachel doc guide motions` (the guide is called `motion`).
+
+Corrected: `kachel doc guide motion`. `kachel doc guides` lists the guides with a one-line summary each.
+",
+    },
+    CodeInfo {
+        code: "E0032",
+        title: "the animations did not settle within 60 s",
+        explain: "\
+E0032: the animations did not settle within 60 s
+
+`clock.advance` with `settle: true` steps the frames of the shell until no transition runs (ADR 0067). A transition ends
+within its duration, so this stops only when something keeps a colour changing: a value that a timer changes every few
+milliseconds under a transition. The inspector stops after 60 s of fake time and reports E0032; the shell is not changed.
+
+Wrong: a state that changes every 100 ms under a 200 ms colour transition, so that a transition always runs.
+
+Corrected: change the value less often than the transition ends, or give the element no transition.
+",
+    },
+    CodeInfo {
+        code: "E0033",
+        title: "unknown key modifier",
+        explain: "\
+E0033: unknown key modifier `NAME`; the modifiers are ctrl, alt, shift, super
+
+The inspector's `key` method takes `mods` as a comma list of modifiers (#115): `ctrl`, `alt`, `shift` and `super`. Another
+name is an error, and no key is delivered. The keys themselves are not checked: `key` is any xkb keysym name.
+
+Wrong: `kachel inspect key surface=bar-DP-1 key=Escape mods=hyper`.
+
+Corrected: `kachel inspect key surface=bar-DP-1 key=Escape mods=super`.
+",
+    },
+    CodeInfo {
         code: "W0012",
         title: "the aarch64 cross check failed",
         explain: "\
@@ -2660,6 +2823,23 @@ show the compiled functions without names.
 Wrong: `/tmp` is not writable for the user who runs `KACHEL_PERF_MAP=1 kachel run main.kl`.
 
 Corrected: make the directory writable, or run without `KACHEL_PERF_MAP`.
+",
+    },
+    CodeInfo {
+        code: "W0016",
+        title: "cannot write the frame log",
+        explain: "\
+W0016: cannot write the frame log
+
+With `KACHEL_FRAME_LOG=FILE`, `kachel run` appends one JSON line per frame that draws a surface: the time of the frame, its
+wall and CPU time in microseconds, the CPU time of its presents (#128), and the surfaces it drew with their layout and whether
+they were presented (#126). When the file cannot be opened or
+written (its directory does not exist, the disk is full), the warning names the file and the cause, once per run. The run goes
+on, the output of the program is the same, and the exit code is not changed. The frames are then not logged.
+
+Wrong: `KACHEL_FRAME_LOG=missing-dir/frames.jsonl kachel run main.kl` when `missing-dir` does not exist.
+
+Corrected: create the directory, or give a file in a directory that exists.
 ",
     },
 ];

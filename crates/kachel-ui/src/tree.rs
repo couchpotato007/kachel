@@ -972,7 +972,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         let paths = self.paths();
         let names = self.signal_names(&paths);
         let mut out = Vec::new();
-        self.nodes(self.scopes[surface].root, &paths, &names, &mut out);
+        self.nodes(self.scopes[surface].root, &paths, &names, "0", &mut out);
         out.pop().expect("a surface has one root node")
     }
 
@@ -981,11 +981,14 @@ impl<'s, 'a> Tree<'s, 'a> {
         let paths = self.paths();
         let names = self.signal_names(&paths);
         let mut out = Vec::new();
-        self.nodes(self.root, &paths, &names, &mut out);
+        self.nodes(self.root, &paths, &names, "0", &mut out);
         out.pop().expect("the root is one node")
     }
 
-    fn nodes(&self, idx: Idx, paths: &[String], names: &HashMap<NodeId, String>, out: &mut Vec<Node>) {
+    /// The nodes of the entry at `idx` into `out`. `ident` is the identity of the entry (#112): the identity of its parent,
+    /// `/` and its index among the entries of the parent. A region has no node of its own: its groups' children are its
+    /// nodes, with the identities `ident[key]j` (the key of the group shown, `j` the index of the child in the group).
+    fn nodes(&self, idx: Idx, paths: &[String], names: &HashMap<NodeId, String>, ident: &str, out: &mut Vec<Node>) {
         match &self.entries[idx] {
             Entry::Free => {}
             Entry::Element { kind, props, children, .. } => {
@@ -994,8 +997,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                     .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or_else(|_| owned_unit())))
                     .collect();
                 let mut kids = Vec::new();
-                for child in children {
-                    self.nodes(*child, paths, names, &mut kids);
+                for (i, child) in children.iter().enumerate() {
+                    self.nodes(*child, paths, names, &format!("{ident}/{i}"), &mut kids);
                 }
                 out.push(Node {
                     kind: builtin_kind(*kind, &values),
@@ -1003,9 +1006,15 @@ impl<'s, 'a> Tree<'s, 'a> {
                     props: values,
                     children: kids,
                     bounds: Bounds::default(),
+                    painted: Bounds::default(),
+                    paint_scale: 1.0,
                     hovered: false,
                     pressed: false,
+                    focused: false,
                     folded: None,
+                    animations: Vec::new(),
+                    ident: Rc::from(ident),
+                    exiting: false,
                 });
             }
             Entry::Instance { scope } => {
@@ -1026,7 +1035,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 let state = signals(false);
                 let derived = signals(true);
                 let mut kids = Vec::new();
-                self.nodes(data.root, paths, names, &mut kids);
+                self.nodes(data.root, paths, names, &format!("{ident}/0"), &mut kids);
                 out.push(Node {
                     kind: Kind::Component {
                         scope: NodeScope { id: *scope, component: data.component.clone(), path, state, derived },
@@ -1035,15 +1044,22 @@ impl<'s, 'a> Tree<'s, 'a> {
                     props: values,
                     children: kids,
                     bounds: Bounds::default(),
+                    painted: Bounds::default(),
+                    paint_scale: 1.0,
                     hovered: false,
                     pressed: false,
+                    focused: false,
                     folded: None,
+                    animations: Vec::new(),
+                    ident: Rc::from(ident),
+                    exiting: false,
                 });
             }
             Entry::Region { groups, .. } => {
                 for group in groups {
-                    for child in &group.children {
-                        self.nodes(*child, paths, names, out);
+                    let shown = self.session_ref().show(&group.key);
+                    for (j, child) in group.children.iter().enumerate() {
+                        self.nodes(*child, paths, names, &format!("{ident}[{shown}]{j}"), out);
                     }
                 }
             }
@@ -1054,9 +1070,15 @@ impl<'s, 'a> Tree<'s, 'a> {
                     props: Vec::new(),
                     children: Vec::new(),
                     bounds: Bounds::default(),
+                    painted: Bounds::default(),
+                    paint_scale: 1.0,
                     hovered: false,
                     pressed: false,
+                    focused: false,
                     folded: None,
+                    animations: Vec::new(),
+                    ident: Rc::from(ident),
+                    exiting: false,
                 });
             }
         }
@@ -1475,5 +1497,61 @@ end
         let (state, _) = tree.state_of("Host").expect("the instance is at its path");
         let (_, rows) = state.iter().find(|(name, _)| &**name == "rows").expect("rows is a state");
         assert_eq!(to_json_value(rows), serde_json::json!([{"id": 1, "v": 10}, {"id": 2, "v": 99}]));
+    }
+
+    /// The texts of a snapshot with the identity of their node, in paint order.
+    fn texts(node: &Node, out: &mut Vec<(String, String)>) {
+        if let Kind::Text { text } = &node.kind {
+            out.push((text.clone(), node.ident.to_string()));
+        }
+        for child in &node.children {
+            texts(child, out);
+        }
+    }
+
+    /// The identities of the `Text` nodes of the tree (#112).
+    fn text_idents(tree: &Tree) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        texts(&tree.snapshot(), &mut out);
+        out
+    }
+
+    /// The identity of the text `text` in a list of `texts`.
+    fn ident_of(list: &[(String, String)], text: &str) -> String {
+        list.iter().find(|(t, _)| t == text).map(|(_, ident)| ident.clone()).expect("the text is in the tree")
+    }
+
+    /// An `if` before a sibling, and a keyed `for` after it (#112).
+    const IDENTITY_PROGRAM: &str = r#"component Host()
+  state extra = false
+  state items = [1, 2, 3]
+  Column {
+    if extra then Text { text = "extra" } end,
+    Text { text = "sibling" },
+    for n in items key n do
+      Text { text = show(n) }
+    end,
+  }
+end
+"#;
+
+    /// Toggling the `if` keeps the identity of the sibling, and reordering the keyed `for` keeps the identity of each item
+    /// (#112): the identity of a region's node is its entry index, then the key and the index in the group.
+    #[test]
+    fn a_toggled_if_and_a_reordered_for_keep_the_identities_of_their_nodes() {
+        let program = lowered("identities", IDENTITY_PROGRAM);
+        let ((before, toggled, reordered), _) = with_host(&program, |tree| {
+            let before = text_idents(tree);
+            tree.set_state("Host", "extra", "true").expect("the state is set");
+            let toggled = text_idents(tree);
+            tree.set_state("Host", "items", "[3,1,2]").expect("the state is set");
+            let reordered = text_idents(tree);
+            (before, toggled, reordered)
+        });
+        assert_eq!(ident_of(&before, "sibling"), ident_of(&toggled, "sibling"), "the if keeps the sibling's identity");
+        for text in ["1", "2", "3"] {
+            assert_eq!(ident_of(&toggled, text), ident_of(&reordered, text), "a keyed item keeps its identity: {text}");
+        }
+        assert_ne!(ident_of(&before, "1"), ident_of(&before, "2"), "two items have two identities");
     }
 }

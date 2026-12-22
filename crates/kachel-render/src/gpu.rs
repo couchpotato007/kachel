@@ -32,14 +32,23 @@ fn no_adapter(error: impl std::fmt::Display) -> RenderError {
     }
 }
 
-/// One rectangle or border in device pixels, as the vertex data of the quad pipeline. `params` is the outer radius, the
-/// radius of the hole, whether there is a hole (1.0 for a border with an inner area) and an unused value.
+/// One rectangle, border, shadow or gradient in device pixels, as the vertex data of the quad pipeline. `params.w` is the
+/// kind: 0 for a rectangle or border, 1 for a shadow, 2 for a gradient (ADR 0070).
+/// - A rectangle or border: `params` is the outer radius, the radius of the hole, whether there is a hole (1.0 for a
+///   border with an inner area) and the kind; `inner` is the hole.
+/// - A shadow: `rect` is the quad, `inner` the shadow rectangle, `params` the radius of the shadow rectangle, its blur
+///   sigma, the radius of the element and the kind; `extra[0]` is the element rectangle, which the shadow is not painted
+///   under; `color` is the shadow colour.
+/// - A gradient: `rect` is the rectangle, `params` the radius and the kind; `extra[0]` is the unit direction, the length
+///   of the gradient line and whether there is a middle stop; `extra[1..4]` are the stops (from, middle, to) in
+///   premultiplied OKLab with the alpha in the fourth component.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Quad {
     pub(crate) rect: [f32; 4],
     pub(crate) inner: [f32; 4],
     pub(crate) params: [f32; 4],
     pub(crate) color: [f32; 4],
+    pub(crate) extra: [[f32; 4]; 4],
 }
 
 /// One line of text in device pixels: its text, its top left corner, its font size and line height, its weight and colour.
@@ -75,6 +84,7 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                     inner: [0.0; 4],
                     params: [r * s, 0.0, 0.0, 0.0],
                     color: unit(*color),
+                    extra: [[0.0; 4]; 4],
                 };
                 quads(&mut steps).push(quad);
             }
@@ -94,6 +104,46 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                     inner,
                     params: [r * s, inner_r, has_hole, 0.0],
                     color: unit(*color),
+                    extra: [[0.0; 4]; 4],
+                };
+                quads(&mut steps).push(quad);
+            }
+            Command::Shadow { rect: [x, y, w, h], radius, x: ox, y: oy, blur, spread, color } => {
+                let blur = blur.max(0.0);
+                let (sw, sh) = ((w + 2.0 * spread).max(0.0), (h + 2.0 * spread).max(0.0));
+                let (sx, sy) = (x + ox - spread, y + oy - spread);
+                let shadow_r = (radius + spread).clamp(0.0, (sw.min(sh) / 2.0).max(0.0));
+                let element_r = radius.clamp(0.0, (w.min(*h) / 2.0).max(0.0));
+                // The quad covers the blur: 1.5 sigma on each side is 3 sigma of the Gaussian (ADR 0070).
+                let e = 1.5 * blur * s;
+                let quad = Quad {
+                    rect: [sx * s - e, sy * s - e, sw * s + 2.0 * e, sh * s + 2.0 * e],
+                    inner: [sx * s, sy * s, sw * s, sh * s],
+                    params: [shadow_r * s, blur * s / 2.0, element_r * s, 1.0],
+                    color: unit(*color),
+                    extra: [[x * s, y * s, w * s, h * s], [0.0; 4], [0.0; 4], [0.0; 4]],
+                };
+                quads(&mut steps).push(quad);
+            }
+            Command::Gradient { rect: [x, y, w, h], radius, direction, stops } => {
+                let r = radius.clamp(0.0, (w.min(*h) / 2.0).max(0.0));
+                let [dx, dy] = direction_vector(*direction, *w, *h);
+                // The gradient line in device pixels: the projection of the rectangle on the direction (CSS).
+                let length = (w * dx).abs() + (h * dy).abs();
+                let from = stops.first().map_or([0; 4], |stop| stop.1);
+                let to = stops.last().map_or([0; 4], |stop| stop.1);
+                let via = (stops.len() == 3).then(|| stops[1].1);
+                let quad = Quad {
+                    rect: [x * s, y * s, w * s, h * s],
+                    inner: [0.0; 4],
+                    params: [r * s, 0.0, 0.0, 2.0],
+                    color: [0.0; 4],
+                    extra: [
+                        [dx, dy, length * s, f32::from(u8::from(via.is_some()))],
+                        premultiplied_oklab(from),
+                        premultiplied_oklab(via.unwrap_or([0; 4])),
+                        premultiplied_oklab(to),
+                    ],
                 };
                 quads(&mut steps).push(quad);
             }
@@ -119,6 +169,57 @@ fn unit(c: [u8; 4]) -> [f32; 4] {
     c.map(|v| f32::from(v) / 255.0)
 }
 
+/// The unit direction of a gradient (ADR 0070): the sides are the axes (0 up, clockwise, to 7 up-left), and a corner
+/// points at the corner: `(sx * h, sy * w)` normalized, so the 50% line runs through the two other corners (CSS).
+fn direction_vector(direction: u8, w: f32, h: f32) -> [f32; 2] {
+    let (sx, sy): (f32, f32) = match direction % 8 {
+        0 => (0.0, -1.0),
+        1 => (1.0, -1.0),
+        2 => (1.0, 0.0),
+        3 => (1.0, 1.0),
+        4 => (0.0, 1.0),
+        5 => (-1.0, 1.0),
+        6 => (-1.0, 0.0),
+        _ => (-1.0, -1.0),
+    };
+    if sx == 0.0 || sy == 0.0 {
+        return [sx, sy];
+    }
+    let (vx, vy) = (sx * h, sy * w);
+    let n = (vx * vx + vy * vy).sqrt();
+    if n > 0.0 {
+        [vx / n, vy / n]
+    } else {
+        [sx / 2f32.sqrt(), sy / 2f32.sqrt()]
+    }
+}
+
+/// The sRGB transfer function decoded to linear light (for the OKLab conversion of a stop).
+fn srgb_decode(c: f64) -> f64 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// A colour (straight RGBA) as the premultiplied OKLab stop of a gradient: `[L, a, b, alpha]` with the Lab components
+/// multiplied by the alpha, so a transparent stop mixes as nothing (ADR 0070). The shader inverts it. The conversion runs in
+/// `f64` and rounds once to `f32`.
+fn premultiplied_oklab(c: [u8; 4]) -> [f32; 4] {
+    let alpha = f64::from(c[3]) / 255.0;
+    let [r, g, b] = [c[0], c[1], c[2]].map(|v| srgb_decode(f64::from(v) / 255.0));
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+    let lab = [
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    ];
+    [(lab[0] * alpha) as f32, (lab[1] * alpha) as f32, (lab[2] * alpha) as f32, alpha as f32]
+}
+
 fn quads(steps: &mut Vec<Step>) -> &mut Vec<Quad> {
     if !matches!(steps.last(), Some(Step::Quads(_))) {
         steps.push(Step::Quads(Vec::new()));
@@ -139,11 +240,16 @@ fn texts(steps: &mut Vec<Step>) -> &mut Vec<TextRun> {
     }
 }
 
-/// The vertex bytes of quads: each quad is its four vectors, one after the other, as native-endian f32.
+/// The bytes of one quad in the vertex buffer: eight vectors of four native-endian f32 (ADR 0070).
+const QUAD_STRIDE: u64 = 128;
+
+/// The vertex bytes of quads: each quad is its eight vectors, one after the other, as native-endian f32.
 fn quad_bytes(quads: &[Quad]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(quads.len() * 64);
+    let mut bytes = Vec::with_capacity(quads.len() * QUAD_STRIDE as usize);
     for quad in quads {
-        for vector in [quad.rect, quad.inner, quad.params, quad.color] {
+        for vector in
+            [quad.rect, quad.inner, quad.params, quad.color, quad.extra[0], quad.extra[1], quad.extra[2], quad.extra[3]]
+        {
             for v in vector {
                 bytes.extend_from_slice(&v.to_ne_bytes());
             }
@@ -201,9 +307,12 @@ impl Target {
         cache: &Cache,
         format: wgpu::TextureFormat,
     ) -> Target {
-        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4];
+        let attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4,
+            4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
+        ];
         let vertex_layout = wgpu::VertexBufferLayout {
-            array_stride: 64,
+            array_stride: QUAD_STRIDE,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &attributes,
         };
@@ -617,6 +726,7 @@ mod tests {
                 inner: [2.0, 2.0, 16.0, 16.0],
                 params: [4.0, 2.0, 1.0, 0.0],
                 color: [1.0, 0.0, 0.0, 1.0],
+                extra: [[0.0; 4]; 4],
             }])]
         );
     }
@@ -762,5 +872,81 @@ mod tests {
         readback.unmap();
         bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|px| px.swap(0, 2));
         assert_eq!(bgra, offscreen.pixels, "the surface shows the pixels of the offscreen render");
+    }
+
+    /// The pixel at (`x`, `y`) of a frame, as RGBA.
+    fn pixel(frame: &Frame, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * frame.width + x) * 4) as usize;
+        frame.pixels[i..i + 4].try_into().expect("four bytes")
+    }
+
+    /// A linear gradient to the right from red to blue runs from red on the left to blue on the right, and its middle
+    /// pixel is the OKLab midpoint of the two colours (the value of a reference computed once: 140, 83, 162), within 2
+    /// LSB (ADR 0070).
+    #[test]
+    fn a_gradient_to_the_right_runs_from_its_first_stop_to_its_last() {
+        crate::use_lavapipe();
+        let mut fs = crate::font_system();
+        let mut painter = crate::paint::Painter::new(&mut fs, 21, 4, 1.0, [0, 0, 0, 0]).expect("a surface");
+        painter.gradient([0.0, 0.0, 21.0, 4.0], 0.0, 2, &[(0.0, [255, 0, 0, 255]), (1.0, [0, 0, 255, 255])]);
+        let list = painter.finish();
+        let mut gpu = Gpu::new().expect("lavapipe renders");
+        let frame = gpu.render(&list, &mut fs).expect("a frame renders");
+
+        let (left, middle, right) = (pixel(&frame, 0, 2), pixel(&frame, 10, 2), pixel(&frame, 20, 2));
+        assert!(left[0] > 200 && left[2] < 40, "red on the left: {left:?}");
+        assert!(right[2] > 200 && right[0] < 40, "blue on the right: {right:?}");
+        for (got, want) in middle[..3].iter().zip([140u8, 83, 162]) {
+            assert!(got.abs_diff(want) <= 2, "the midpoint {middle:?} is the OKLab mix of red and blue");
+        }
+        assert_eq!(middle[3], 255, "opaque stops give an opaque middle");
+    }
+
+    /// A shadow with no blur is a solid rectangle where the offset puts it, and nothing under its element: the same frame
+    /// as a rectangle at the shadow's place, and an empty frame when the shadow is under the element (ADR 0070).
+    #[test]
+    fn a_shadow_without_blur_is_its_rectangle_outside_the_element_and_nothing_under_it() {
+        crate::use_lavapipe();
+        let mut fs = crate::font_system();
+        let red = [255, 0, 0, 255];
+        let mut gpu = Gpu::new().expect("lavapipe renders");
+
+        let mut painter = crate::paint::Painter::new(&mut fs, 40, 20, 1.0, [0, 0, 0, 0]).expect("a surface");
+        painter.shadow([0.0, 0.0, 10.0, 10.0], 0.0, [20.0, 0.0], 0.0, 0.0, red);
+        let shadow = gpu.render(&painter.finish(), &mut fs).expect("a frame renders");
+
+        let mut painter = crate::paint::Painter::new(&mut fs, 40, 20, 1.0, [0, 0, 0, 0]).expect("a surface");
+        painter.rect(20.0, 0.0, 10.0, 10.0, 0.0, red);
+        let rect = gpu.render(&painter.finish(), &mut fs).expect("a frame renders");
+        assert_eq!(shadow.pixels, rect.pixels, "the shadow is the rectangle at its offset");
+        assert_eq!(pixel(&shadow, 25, 5), red, "the shadow is painted outside the element");
+
+        let mut painter = crate::paint::Painter::new(&mut fs, 40, 20, 1.0, [0, 0, 0, 0]).expect("a surface");
+        painter.shadow([0.0, 0.0, 10.0, 10.0], 0.0, [0.0, 0.0], 0.0, 0.0, red);
+        let under = gpu.render(&painter.finish(), &mut fs).expect("a frame renders");
+        assert!(under.pixels.iter().all(|&v| v == 0), "no shadow under its element");
+    }
+
+    /// A list with a shadow, a gradient and a border draws the same bytes twice (ADR 0060, ADR 0070).
+    #[test]
+    fn shadows_and_gradients_render_byte_identically() {
+        crate::use_lavapipe();
+        let mut fs = crate::font_system();
+        let mut gpu = Gpu::new().expect("lavapipe renders");
+        let draw = |gpu: &mut Gpu, fs: &mut FontSystem| {
+            let mut painter = crate::paint::Painter::new(fs, 64, 48, 1.0, [15, 23, 42, 255]).expect("a surface");
+            painter.shadow([8.0, 8.0, 24.0, 24.0], 4.0, [0.0, 4.0], 6.0, -1.0, [0, 0, 0, 26]);
+            painter.gradient(
+                [36.0, 8.0, 20.0, 24.0],
+                4.0,
+                4,
+                &[(0.0, [14, 165, 233, 255]), (0.5, [255, 255, 255, 255]), (1.0, [124, 58, 237, 255])],
+            );
+            painter.border([36.0, 8.0, 20.0, 24.0], 4.0, [1.0; 4], [255, 255, 255, 128]);
+            gpu.render(&painter.finish(), fs).expect("a frame renders").pixels
+        };
+        let first = draw(&mut gpu, &mut fs);
+        let second = draw(&mut gpu, &mut fs);
+        assert_eq!(first, second, "two renders of one list are the same bytes");
     }
 }

@@ -1,0 +1,2 @@
+# {socket} is the socket of the shell (ADR 0031). A shell started with `--no-reload` has no project to reload: `reload` is refused.
+! inspect --socket {socket} reload

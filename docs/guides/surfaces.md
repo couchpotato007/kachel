@@ -1,0 +1,209 @@
+# Surfaces
+
+Bars on the outputs of a shell, and the `--headless` mode that renders them offscreen.
+
+## Shells: `shell.bar` and `--headless`
+
+`import "kachel/shell"` opens surfaces (SPEC 10.6, ADR 0030). `Anchor` is a prelude enum: `Top` or `Bottom`.
+- An open surface keeps the run alive; a finite run needs `--fake time=FILE` with `until`. Without a Wayland display
+  `shell.bar` gives `E0016` and no bar, and the run exits with code 1.
+- `kachel run DIR` shows the bars on `$WAYLAND_DISPLAY` (layer-shell, ADR 0032); a click runs its `on_click`. The
+  bar is drawn on a GPU surface of the same display (ADR 0063).
+  `kachel run --headless [--snapshot DIR]` renders offscreen: without niri there is one output, `HEADLESS-1`, 1920 by
+  1080, and `--snapshot DIR` writes `bar-OUTPUT.png` and `.json` at the end.
+- A bar outside the devshell needs the `kachel` package: `nix build .#kachel`, then `result/bin/kachel run DIR`. Without
+  libwayland or libvulkan the run stops with `E0030` (ADR 0065). On a display kachel loads only the Vulkan drivers of the
+  machine's GPU unless a `VK_*` driver variable is set (ADR 0066).
+- A surface is rendered only when a binding in its tree changed or it opens: an idle shell renders nothing.
+
+## Hover
+
+`on_hover` is a prop of every element (`Text`, `Button`, `Row`, `Column`, `Box`): a function `fn(h) -> ()` that is called
+with `true` when the pointer enters the node and with `false` when it leaves (#117). Use it for tooltips and for effects
+the `hover` style cannot express.
+
+```kachel check
+import "kachel/style" as s
+
+component Tip()
+  state hot = false
+  Row { style = [s.p(1)],
+    on_hover = fn(h) hot = h end,
+    Text { text = if hot then "over the row" else "" end },
+  }
+end
+```
+
+- Order: when the pointer moves, the nodes it left are called with `false`, deepest first, and then the nodes it entered
+  are called with `true`, from the root down. A node the pointer stays over is not called. A node that is leaving gets no
+  call.
+- There is no readable hovered signal: a handler cannot ask whether the pointer is over its node. It sees the changes, so
+  it writes its own state from them.
+- A panic in a handler is reported and undoes its state writes, as a click does. The other calls of the same move still
+  run, and the first error goes back to the client.
+- The headless inspector's `pointer` and the pointer of a Wayland bar fire the same handlers in the same order.
+
+## Keyboard
+
+`on_key` is a prop of every element (`Text`, `Button`, `Row`, `Column`, `Box`): a function `fn(k) -> bool` that returns
+`true` when it handled the key (ADR 0071). The record `k` has `name`, the xkb keysym name (`Escape`, `Down`, `a`), `text`,
+what the key produces, and the flags `ctrl`, `alt`, `shift` and `super` (the logo key).
+
+```kachel check
+import "kachel/style" as s
+
+component Panel()
+  state open = true
+  Column { style = [s.p(2)],
+    on_key = fn(k)
+      if k.name == "Escape" and open then
+        open = false
+        true
+      else
+        false
+      end
+    end,
+    Button { text = "close", on_click = fn() open = false end },
+  }
+end
+```
+
+- Focus: a click sets the focused node to its nearest ancestor-or-self with `on_key`, or to the surface root when none has
+  one. A key starts at the focused node and bubbles up through its ancestors, and each `on_key` on the way is called until
+  one returns `true`. With nothing focused a key starts at the surface's root element.
+- A panic in a handler stops the bubble and undoes its state writes, as a click does. A leaving node gets no key.
+- There is no text field, no Tab traversal and no IME. `kachel inspect key` sends a key headless (see the inspector guide).
+- Keys on Wayland need keyboard focus, which the compositor gives (#116, ADR 0032 amendment). A bar never has it, so its
+  `on_key` gets no keys there. A panel has it by its `keyboard` mode: `Exclusive` at once while open, `OnDemand` after a
+  click into it, `Never` not at all. A popup has no keyboard focus of its own: a key of its parent goes to the popup that
+  grabs (see Popups), so a menu that takes keys sits in a panel with `keyboard` `OnDemand` or `Exclusive`, not in a bar. The
+  focused surface gets the keys as the keyboard sends them: the layout of the user's keymap, no key repeat (M5).
+
+## Popups
+
+`Popup { ... }` (#118, ADR 0072) shows its children as a surface of its own, next to its parent element. It takes no room
+in its parent's flow, and its own surface gets the input of the popup, not the bar's.
+
+- Props, with their defaults: `placement` is `Below` (`Below`, `Above`, `Left`, `Right`), `align` is `Center` (`Start`,
+  `Center`, `End`), `offset` is `0px` (the gap between the anchor and the popup, on the placement's axis), `on_dismiss`
+  (below), and `on_hover`, `on_key`, `style`, `width` and `height` as on the other elements. `width` and `height` win over
+  the size of the content.
+- The anchor is the nearest ancestor that is not a component. A `Button` has no children, so to attach a popup to a
+  button, wrap both in a `Box`.
+- The size is the content at its largest (max-content). A popup that would leave its output flips to the opposite side of
+  its anchor, then slides along the other axis to stay inside (the rules of `xdg_positioner`).
+- A `Popup` inside the content of another popup is parented to it. Each popup is named `popup-N`, counted from 1 per run.
+
+```kachel check
+import "kachel/style" as s
+
+component Info()
+  state hot = false
+  Box {
+    on_hover = fn(h) hot = h end,
+    Text { text = "info" },
+    if hot then
+      Popup { placement = Right, offset = 4px,
+        Text { text = "a tooltip", style = [s.p(1)] },
+      },
+    end,
+  }
+end
+```
+
+A popup with `on_dismiss` is a menu: it grabs. A click or a pointer press on another surface, or an unhandled `Escape` on
+the popup itself, calls `on_dismiss` once and makes the press consumed: the element under it gets no hover, press or
+`on_click`. A popup without `on_dismiss` (a tooltip) never grabs and is never dismissed by a click.
+
+```kachel check
+import "kachel/style" as s
+
+component Menu()
+  state open = false
+  Box {
+    Button { text = "menu", on_click = fn() open = not open end },
+    if open then
+      Popup { placement = Below, on_dismiss = fn() open = false end,
+        Text { text = "menu", style = [s.p(2), s.bg(s.slate_700)] },
+      },
+    end,
+  }
+end
+```
+
+- Nested menus: a click on the outer menu dismisses only the inner one. A click on the bar dismisses both, the inner first:
+  a popup's children are dismissed before it.
+- In the inspector each popup is a surface named `popup-N`, with `kind` `popup`, the name of its `parent`, its `position`
+  in the parent's coordinates and `grab` (`true` only with `on_dismiss`). The `click`, `pointer` and `key` replies carry
+  `dismissed` (the names, in call order) when a popup was dismissed. The inspector guide has the methods.
+- On Wayland (#119) a popup is an `xdg_popup` of the bar or panel it is in, placed by an `xdg_positioner`: below its
+  anchor, flipped above (or to the side) when it would leave the output, and slid along the edge. The gap is kept on both
+  sides of the flip. The position the compositor chose is the one the inspector reports; the headless backend computes the
+  same rules itself.
+- A grab needs an input serial. A popup with `on_dismiss` takes the grab with the serial of the last click or key press of
+  its surface, so the popup must be opened by an input that was there. A popup opened from a timer, before any press, has no
+  grab: it is shown, and no outside click dismisses it.
+- An outside click on another client's surface dismisses a grabbing popup, as the compositor reports it: its `on_dismiss`
+  runs as a press outside does. A press on the bar outside the popup dismisses it too, and that press is consumed.
+- The keys of a grabbing popup: sway gives no keyboard focus to a popup of a layer surface, so the backend's keys of a
+  surface go to its most recently opened grabbing popup (its `on_key` first, then Escape dismisses it). The inspector's
+  `key` names its surface and is not routed.
+- A popup on a compositor without `xdg_wm_base` is refused with W0014, and the run goes on without it. The headless backend
+  shows popups in full.
+
+## Panels
+
+`Panel { ... }` (#120, ADR 0073) shows its children as a surface of its own: on Wayland a layer-shell surface on the output
+of the surface that holds it, over the bars. It is open while it is rendered, so `if open then Panel { ... } end` opens it
+and removing it closes it. A `Panel` takes no room in its parent's flow, like a popup.
+
+- Props, with their defaults: `position` is `TopCenter`, one of the nine places of the prelude enum `Position` (`TopLeft`,
+  `TopCenter`, `TopRight`, `MiddleLeft`, `Middle`, `MiddleRight`, `BottomLeft`, `BottomCenter`, `BottomRight`). `margin` is
+  `0px`, the gap to the edges the panel sits on. `keyboard` is `OnDemand`, the prelude enum `Keyboard`: `Never`, `OnDemand`
+  (the panel takes the keyboard when it is clicked) or `Exclusive` (always, while open). `exclusive_zone` is `0px`: the
+  space the panel reserves at its edge, none by default, so no window is moved. `width` and `height` set the size; without
+  them the panel is as large as its content (max-content). `on_dismiss` (`fn()`, optional) runs once when the panel is
+  dismissed: a press on another surface of the shell, an `Escape` that no `on_key` handled, or the keyboard focus leaving
+  the panel for a surface that is not the panel or one of its descendants (#125, ADR 0073). A panel without it stays open
+  until its `if` closes it. `style`, `on_hover` and `on_key` are the props of the other elements.
+- Per output: a panel belongs to the surface that holds it. A shell with one bar per output gets one panel per output,
+  each on its own output.
+- Headless the panel is placed by the rules of `position` and `margin`; on Wayland the compositor places the layer surface
+  with the same anchors. A changed position, size, margin, zone or keyboard mode moves the panel in place on Wayland and is
+  drawn again headless (its surface is closed and opened again there).
+- Keyboard: the mode is set on the layer surface. Keys reach a panel on Wayland once the keyboard focus is delivered (#116);
+  headless, `kachel inspect key` sends them as for a bar. On Wayland the keyboard enter and leave tell the shell which
+  surface has the focus (#125), which is how `on_dismiss` sees a focus loss.
+- Lifecycle: `starting` runs when the panel opens, and a removed panel keeps its surface until its `exiting` style has
+  settled.
+- The surface is as large as the panel and cuts off what is painted outside it. For a shadow or a slide, give the panel a
+  clear padding and put the card with the background and the shadow inside it, as `examples/bar/calendar.kl` does.
+- A `Popup` inside a panel is a surface of the panel (`popup-N`, parented to it).
+- Each panel is named `panel-N`, counted from 1 per run. Its scene has `kind` `panel`, `parent`, `output`, `position` (the
+  top left corner on its output), `keyboard` and `exclusive_zone`.
+
+```kachel check
+import "kachel/style" as s
+
+component Calendar()
+  state open = false
+  Row {
+    Button { text = "calendar", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 8px, keyboard = OnDemand,
+        on_dismiss = fn() open = false end,
+        style = [s.bg(s.slate_700), s.p(3), s.rounded_lg, s.shadow_lg, s.starting([s.opacity(0)]), s.exiting([s.opacity(0)]), s.transition_all, s.duration_200],
+        Text { text = "calendar" },
+      },
+    end,
+  }
+end
+```
+
+The button opens the panel at the top right. Escape closes it, and so does a press on the button or on any other surface of
+the shell, or the keyboard focus leaving the panel (`on_dismiss`, #125). The sample shell's calendar
+(`examples/bar/calendar.kl`) is the same kind of panel: a grid of the month, closed the same way.
+
+The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
+`kachel check examples/bar` is clean.
+Reference: `kachel doc kachel/shell`.

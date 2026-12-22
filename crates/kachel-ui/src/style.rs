@@ -19,6 +19,8 @@ pub enum Payload {
     Color,
     /// A `Length` in logical pixels, not on the 4px scale (`s.border_px(3px)`).
     Length,
+    /// A `Duration` in milliseconds (`s.duration(200ms)`), a negative one read as 0.
+    Duration,
     /// An `int` (`s.font_weight(500)`, `s.opacity(50)`).
     Int,
     /// No payload: the utility is a constant of the package (`s.grow`, `s.justify_between`).
@@ -129,8 +131,122 @@ pub const UTILITIES: &[Spec] = &[
         named: &[("font_normal", 400.0), ("font_medium", 500.0), ("font_semibold", 600.0), ("font_bold", 700.0)],
     },
     Spec { variant: "Opacity", written: "opacity", payload: Payload::Int, named: &[] },
+    Spec {
+        variant: "Transition",
+        written: "transition",
+        payload: Payload::Int,
+        named: &[
+            ("transition_colors", 1.0),
+            ("transition_opacity", 2.0),
+            ("transition_shadow", 4.0),
+            ("transition", 7.0),
+            ("transition_transform", 8.0),
+            ("transition_all", 31.0),
+            ("transition_none", 0.0),
+        ],
+    },
+    Spec {
+        variant: "TransitionDuration",
+        written: "duration",
+        payload: Payload::Duration,
+        named: &[
+            ("duration_75", 75.0),
+            ("duration_100", 100.0),
+            ("duration_150", 150.0),
+            ("duration_200", 200.0),
+            ("duration_300", 300.0),
+            ("duration_500", 500.0),
+            ("duration_700", 700.0),
+            ("duration_1000", 1000.0),
+        ],
+    },
+    Spec {
+        variant: "Ease",
+        written: "ease",
+        payload: Payload::Int,
+        named: &[("ease_linear", 0.0), ("ease_in", 1.0), ("ease_out", 2.0), ("ease_in_out", 3.0)],
+    },
+    Spec { variant: "TranslateX", written: "translate_x", payload: Payload::Size, named: &[] },
+    Spec { variant: "TranslateY", written: "translate_y", payload: Payload::Size, named: &[] },
+    Spec {
+        variant: "Scale",
+        written: "scale",
+        payload: Payload::Int,
+        named: &[
+            ("scale_0", 0.0),
+            ("scale_50", 50.0),
+            ("scale_75", 75.0),
+            ("scale_90", 90.0),
+            ("scale_95", 95.0),
+            ("scale_100", 100.0),
+            ("scale_105", 105.0),
+            ("scale_110", 110.0),
+            ("scale_125", 125.0),
+            ("scale_150", 150.0),
+        ],
+    },
+    Spec {
+        variant: "TransitionDelay",
+        written: "delay",
+        payload: Payload::Duration,
+        named: &[
+            ("delay_0", 0.0),
+            ("delay_75", 75.0),
+            ("delay_100", 100.0),
+            ("delay_150", 150.0),
+            ("delay_200", 200.0),
+            ("delay_300", 300.0),
+            ("delay_500", 500.0),
+            ("delay_700", 700.0),
+            ("delay_1000", 1000.0),
+        ],
+    },
+    Spec {
+        variant: "Shadow",
+        written: "shadow",
+        payload: Payload::Int,
+        named: &[
+            ("shadow_none", 0.0),
+            ("shadow_2xs", 1.0),
+            ("shadow_xs", 2.0),
+            ("shadow_sm", 3.0),
+            ("shadow", 3.0),
+            ("shadow_md", 4.0),
+            ("shadow_lg", 5.0),
+            ("shadow_xl", 6.0),
+            ("shadow_2xl", 7.0),
+        ],
+    },
+    Spec { variant: "ShadowColor", written: "shadow_color", payload: Payload::Color, named: &[] },
+    Spec {
+        variant: "BgLinear",
+        written: "bg_linear",
+        payload: Payload::Int,
+        named: &[
+            ("bg_linear_to_t", 0.0),
+            ("bg_linear_to_tr", 1.0),
+            ("bg_linear_to_r", 2.0),
+            ("bg_linear_to_br", 3.0),
+            ("bg_linear_to_b", 4.0),
+            ("bg_linear_to_bl", 5.0),
+            ("bg_linear_to_l", 6.0),
+            ("bg_linear_to_tl", 7.0),
+        ],
+    },
+    Spec { variant: "GradientFrom", written: "from", payload: Payload::Color, named: &[] },
+    Spec { variant: "GradientVia", written: "via", payload: Payload::Color, named: &[] },
+    Spec { variant: "GradientTo", written: "to", payload: Payload::Color, named: &[] },
+    Spec { variant: "SelfAuto", written: "self_auto", payload: Payload::None, named: &[] },
+    Spec { variant: "SelfStart", written: "self_start", payload: Payload::None, named: &[] },
+    Spec { variant: "SelfCenter", written: "self_center", payload: Payload::None, named: &[] },
+    Spec { variant: "SelfEnd", written: "self_end", payload: Payload::None, named: &[] },
+    Spec { variant: "SelfStretch", written: "self_stretch", payload: Payload::None, named: &[] },
+    Spec { variant: "FlexWrap", written: "flex_wrap", payload: Payload::None, named: &[] },
+    Spec { variant: "FlexNowrap", written: "flex_nowrap", payload: Payload::None, named: &[] },
     Spec { variant: "Hover", written: "hover", payload: Payload::Styles, named: &[] },
     Spec { variant: "Pressed", written: "pressed", payload: Payload::Styles, named: &[] },
+    Spec { variant: "Starting", written: "starting", payload: Payload::Styles, named: &[] },
+    Spec { variant: "Exiting", written: "exiting", payload: Payload::Styles, named: &[] },
 ];
 
 /// The value of a utility: a step of the 4px scale, a free length in logical pixels, a color, an int (a font weight, a
@@ -169,6 +285,10 @@ pub struct Modifier {
 pub enum ModifierKind {
     Hover,
     Pressed,
+    /// The values an element glides from when it appears (#112): applied only in the fold of a first frame (`State::starting`).
+    Starting,
+    /// The values an element glides to while it leaves (#112): applied only in the fold of a ghost (`State::exiting`).
+    Exiting,
 }
 
 impl ModifierKind {
@@ -177,6 +297,8 @@ impl ModifierKind {
         match self {
             ModifierKind::Hover => "Hover",
             ModifierKind::Pressed => "Pressed",
+            ModifierKind::Starting => "Starting",
+            ModifierKind::Exiting => "Exiting",
         }
     }
 
@@ -184,6 +306,8 @@ impl ModifierKind {
         match self {
             ModifierKind::Hover => "hover",
             ModifierKind::Pressed => "pressed",
+            ModifierKind::Starting => "starting",
+            ModifierKind::Exiting => "exiting",
         }
     }
 
@@ -192,6 +316,8 @@ impl ModifierKind {
         match self {
             ModifierKind::Hover => state.hovered,
             ModifierKind::Pressed => state.pressed,
+            ModifierKind::Starting => state.starting,
+            ModifierKind::Exiting => state.exiting,
         }
     }
 }
@@ -201,6 +327,10 @@ impl ModifierKind {
 pub struct State {
     pub hovered: bool,
     pub pressed: bool,
+    /// The first frame of a node that appears: its `starting` values are folded in (#112, ADR 0069).
+    pub starting: bool,
+    /// A ghost that leaves: its `exiting` values are folded in (#112, ADR 0069).
+    pub exiting: bool,
 }
 
 /// The main-axis alignment of a flex container (`s.justify_*`).
@@ -212,6 +342,131 @@ pub enum Justify {
     Between,
 }
 
+/// The easing curve of a transition (`s.ease_out`). `Default` is the curve of Tailwind v4 (`cubic-bezier(0.4, 0, 0.2, 1)`),
+/// the one a transition has when no `ease_*` is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Easing {
+    Default,
+    Linear,
+    In,
+    Out,
+    InOut,
+}
+
+impl Easing {
+    /// The easing of the `ease` utility's number (`ease_linear` is 0, `ease_in_out` is 3); other numbers are `Default`.
+    pub(crate) fn from_int(n: i64) -> Easing {
+        match n {
+            0 => Easing::Linear,
+            1 => Easing::In,
+            2 => Easing::Out,
+            3 => Easing::InOut,
+            _ => Easing::Default,
+        }
+    }
+
+    /// The name the scene shows.
+    pub fn name(self) -> &'static str {
+        match self {
+            Easing::Default => "default",
+            Easing::Linear => "linear",
+            Easing::In => "ease_in",
+            Easing::Out => "ease_out",
+            Easing::InOut => "ease_in_out",
+        }
+    }
+
+    /// The control points `[x1, y1, x2, y2]` of the cubic bezier of the curve, or `None` for a linear curve.
+    pub fn bezier(self) -> Option<[f32; 4]> {
+        match self {
+            Easing::Default | Easing::InOut => Some([0.4, 0.0, 0.2, 1.0]),
+            Easing::In => Some([0.4, 0.0, 1.0, 1.0]),
+            Easing::Out => Some([0.0, 0.0, 0.2, 1.0]),
+            Easing::Linear => None,
+        }
+    }
+}
+
+/// The transition of an element (ADR 0067): the groups of properties that animate when they change (a bit set; bit 1 is
+/// the colours), the duration in milliseconds and the easing. Not inherited; paint only.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transition {
+    pub groups: u32,
+    pub duration_ms: i64,
+    pub easing: Easing,
+    /// The delay before the transition starts, in milliseconds (`s.delay_100`); 0 when none is written.
+    pub delay_ms: i64,
+}
+
+/// One layer of a box shadow (ADR 0070): its offset `x` and `y`, its blur radius and spread in logical pixels, and its
+/// colour (straight RGBA). Paint only, and not inherited.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowLayer {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: [u8; 4],
+}
+
+/// The layers of a box shadow, the first on top (CSS order). A shadow has one or two layers: `layers[..count]` are its
+/// layers, the rest is unused.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowSpec {
+    pub layers: [ShadowLayer; 2],
+    pub count: usize,
+}
+
+impl ShadowSpec {
+    /// The layers of the shadow, the first on top.
+    pub fn list(&self) -> &[ShadowLayer] {
+        &self.layers[..self.count]
+    }
+}
+
+/// A linear gradient of the background (ADR 0070): its direction (`bg_linear_to_*`, see `direction_name`), its colour
+/// stops at 0%, 50% (only when `via` is written) and 100%. A missing stop is transparent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gradient {
+    pub direction: u8,
+    pub from: [u8; 4],
+    pub via: Option<[u8; 4]>,
+    pub to: [u8; 4],
+}
+
+/// The name of a gradient direction as the scene shows it (`to_r` for `bg_linear_to_r`).
+pub fn direction_name(direction: u8) -> &'static str {
+    const NAMES: [&str; 8] = ["to_t", "to_tr", "to_r", "to_br", "to_b", "to_bl", "to_l", "to_tl"];
+    NAMES[usize::from(direction % 8)]
+}
+
+/// The layers of the shadow `n` (`Shadow(n)`), or none for `shadow_none`. The values are Tailwind v4's (ADR 0070): the
+/// colour is black with the alpha of the layer.
+fn shadow_layers(n: i64) -> Option<ShadowSpec> {
+    const A05: u8 = 13;
+    const A10: u8 = 26;
+    const A25: u8 = 64;
+    let raw: &[(f32, f32, f32, f32, u8)] = match n {
+        1 => &[(0.0, 1.0, 0.0, 0.0, A05)],
+        2 => &[(0.0, 1.0, 2.0, 0.0, A05)],
+        3 => &[(0.0, 1.0, 3.0, 0.0, A10), (0.0, 1.0, 2.0, -1.0, A10)],
+        4 => &[(0.0, 4.0, 6.0, -1.0, A10), (0.0, 2.0, 4.0, -2.0, A10)],
+        5 => &[(0.0, 10.0, 15.0, -3.0, A10), (0.0, 4.0, 6.0, -4.0, A10)],
+        6 => &[(0.0, 20.0, 25.0, -5.0, A10), (0.0, 8.0, 10.0, -6.0, A10)],
+        7 => &[(0.0, 25.0, 50.0, -12.0, A25)],
+        _ => return None,
+    };
+    let zero = ShadowLayer { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: [0; 4] };
+    let mut layers = [zero; 2];
+    for (layer, &(x, y, blur, spread, alpha)) in layers.iter_mut().zip(raw) {
+        *layer = ShadowLayer { x, y, blur, spread, color: [0, 0, 0, alpha] };
+    }
+    Some(ShadowSpec { layers, count: raw.len() })
+}
+
+/// The transition of an element that writes none: no group, 150ms, the default curve.
+const NO_TRANSITION: Transition = Transition { groups: 0, duration_ms: 150, easing: Easing::Default, delay_ms: 0 };
+
 /// The computed values of an element with no style: nothing is padded, margined or colored, and it is not sized. The
 /// flex factors are the defaults of taffy (no grow, shrink 1), which is what an element without a style gets.
 pub const NONE: Computed = Computed {
@@ -222,6 +477,8 @@ pub const NONE: Computed = Computed {
     color: DEFAULT_COLOR,
     justify: Justify::Start,
     items: Align::Start,
+    align_self: None,
+    wrap: false,
     grow: 0.0,
     shrink: 1.0,
     width: None,
@@ -236,6 +493,11 @@ pub const NONE: Computed = Computed {
     text_size: DEFAULT_TEXT_SIZE,
     font_weight: DEFAULT_FONT_WEIGHT,
     opacity: 1.0,
+    translate: [0.0; 2],
+    scale: 1.0,
+    transition: NO_TRANSITION,
+    shadow: None,
+    gradient: None,
 };
 
 /// The values an element has when neither it nor an ancestor sets them (the root defaults of the inherited fields): white
@@ -256,6 +518,10 @@ pub struct Computed {
     pub color: [u8; 4],
     pub justify: Justify,
     pub items: Align,
+    /// The cross-axis alignment of this child on its own (`self_*`); `None` is auto, the container's `items` (M5-07).
+    pub align_self: Option<Align>,
+    /// Whether a flex container breaks its children onto a new line (`flex_wrap`); not inherited (M5-07).
+    pub wrap: bool,
     pub grow: f32,
     pub shrink: f32,
     pub width: Option<f32>,
@@ -276,11 +542,22 @@ pub struct Computed {
     pub font_weight: i64,
     /// The opacity of the element and everything it paints, from 0 to 1.
     pub opacity: f32,
+    /// The translate of the element as `[x, y]` in logical pixels, applied after the scale (`s.translate_x(2)`). Paint
+    /// only, and not inherited: the layout does not move, the painted box does (ADR 0033, the M5 amendment).
+    pub translate: [f32; 2],
+    /// The scale of the element, about its own centre: 1 is as laid out. Paint only, and not inherited.
+    pub scale: f32,
+    /// The transition of the colours and their duration and easing (ADR 0067). Paint only, and not inherited.
+    pub transition: Transition,
+    /// The box shadow (ADR 0070): its layers, the first on top. `None` for `shadow_none` or when none is written. Paint only.
+    pub shadow: Option<ShadowSpec>,
+    /// The linear gradient that replaces the background (ADR 0070). `None` when no `bg_linear_*` is written. Paint only.
+    pub gradient: Option<Gradient>,
 }
 
 impl Computed {
     /// Whether `self` and `other` lay out the same (ADR 0064): every layout field is equal. The paint fields (`background`,
-    /// `color`, `border_color`, `radius`, `opacity`) do not change the layout, so two values that differ only in them give
+    /// `color`, `border_color`, `radius`, `opacity`, `translate`, `scale`) do not change the layout, so two values that differ only in them give
     /// the same boxes. The destructuring names every field, so a new field does not compile until it is classified here.
     pub fn layout_eq(&self, other: &Computed) -> bool {
         let Computed {
@@ -289,6 +566,8 @@ impl Computed {
             gap,
             justify,
             items,
+            align_self,
+            wrap,
             grow,
             shrink,
             width,
@@ -305,12 +584,19 @@ impl Computed {
             border_color: _,
             radius: _,
             opacity: _,
+            translate: _,
+            scale: _,
+            transition: _,
+            shadow: _,
+            gradient: _,
         } = self;
         *padding == other.padding
             && *margin == other.margin
             && *gap == other.gap
             && *justify == other.justify
             && *items == other.items
+            && *align_self == other.align_self
+            && *wrap == other.wrap
             && *grow == other.grow
             && *shrink == other.shrink
             && *width == other.width
@@ -379,39 +665,54 @@ pub struct Folded {
 // The fields a utility writes, as bits: the padding sides (top, right, bottom, left), the margin sides in the same order
 // shifted by four, then the gap, the background, the color, the main-axis and cross-axis alignment, the grow and shrink
 // factors, and the width, height and their minimum and maximum. The M4-06 fields follow (the borders, the radius, the
-// text size, the font weight, the opacity).
-const SIDE_TOP: u32 = 1;
-const SIDE_RIGHT: u32 = 2;
-const SIDE_BOTTOM: u32 = 4;
-const SIDE_LEFT: u32 = 8;
-const MARGIN_SHIFT: u32 = 4;
-const GAP: u32 = 1 << 8;
-const BACKGROUND: u32 = 1 << 9;
-const COLOR: u32 = 1 << 10;
-const JUSTIFY: u32 = 1 << 11;
-const ITEMS: u32 = 1 << 12;
-const GROW: u32 = 1 << 13;
-const SHRINK: u32 = 1 << 14;
-const WIDTH: u32 = 1 << 15;
-const HEIGHT: u32 = 1 << 16;
-const MIN_WIDTH: u32 = 1 << 17;
-const MIN_HEIGHT: u32 = 1 << 18;
-const MAX_WIDTH: u32 = 1 << 19;
-const MAX_HEIGHT: u32 = 1 << 20;
-const BORDER_TOP: u32 = 1 << 21;
-const BORDER_RIGHT: u32 = 1 << 22;
-const BORDER_BOTTOM: u32 = 1 << 23;
-const BORDER_LEFT: u32 = 1 << 24;
-const BORDER_COLOR: u32 = 1 << 25;
-const RADIUS: u32 = 1 << 26;
-const TEXT_SIZE: u32 = 1 << 27;
-const FONT_WEIGHT: u32 = 1 << 28;
-const OPACITY: u32 = 1 << 29;
+// text size, the font weight, the opacity), then the transition groups, duration and easing.
+const SIDE_TOP: u64 = 1;
+const SIDE_RIGHT: u64 = 2;
+const SIDE_BOTTOM: u64 = 4;
+const SIDE_LEFT: u64 = 8;
+const MARGIN_SHIFT: u64 = 4;
+const GAP: u64 = 1 << 8;
+const BACKGROUND: u64 = 1 << 9;
+const COLOR: u64 = 1 << 10;
+const JUSTIFY: u64 = 1 << 11;
+const ITEMS: u64 = 1 << 12;
+const GROW: u64 = 1 << 13;
+const SHRINK: u64 = 1 << 14;
+const WIDTH: u64 = 1 << 15;
+const HEIGHT: u64 = 1 << 16;
+const MIN_WIDTH: u64 = 1 << 17;
+const MIN_HEIGHT: u64 = 1 << 18;
+const MAX_WIDTH: u64 = 1 << 19;
+const MAX_HEIGHT: u64 = 1 << 20;
+const BORDER_TOP: u64 = 1 << 21;
+const BORDER_RIGHT: u64 = 1 << 22;
+const BORDER_BOTTOM: u64 = 1 << 23;
+const BORDER_LEFT: u64 = 1 << 24;
+const BORDER_COLOR: u64 = 1 << 25;
+const RADIUS: u64 = 1 << 26;
+const TEXT_SIZE: u64 = 1 << 27;
+const FONT_WEIGHT: u64 = 1 << 28;
+const OPACITY: u64 = 1 << 29;
+const TRANSITION_GROUPS: u64 = 1 << 30;
+const TRANSITION_DURATION: u64 = 1 << 31;
+const TRANSITION_EASE: u64 = 1 << 32;
+const TRANSLATE_X: u64 = 1 << 33;
+const TRANSLATE_Y: u64 = 1 << 34;
+const SCALE: u64 = 1 << 35;
+const TRANSITION_DELAY: u64 = 1 << 36;
+const SHADOW: u64 = 1 << 37;
+const SHADOW_COLOR: u64 = 1 << 38;
+const BG_LINEAR: u64 = 1 << 39;
+const GRADIENT_FROM: u64 = 1 << 40;
+const GRADIENT_VIA: u64 = 1 << 41;
+const GRADIENT_TO: u64 = 1 << 42;
+const ALIGN_SELF: u64 = 1 << 43;
+const WRAP: u64 = 1 << 44;
 
 /// The fields a utility writes, by its written name: `p` all sides, `px` left and right, `pt` the top, and likewise for
 /// the margin `m*`; `gap`, `bg` and `fg`; the alignments, grow and shrink; the sizes; the borders (`border` all sides,
-/// `border_x` left and right, `border_t` the top, ...); `border_color`; `rounded`; `text`; `font_weight`; `opacity`.
-fn writes(written: &str) -> u32 {
+/// `border_x` left and right, `border_t` the top, ...); `border_color`; `rounded`; `text`; `font_weight`; `opacity`; `transition`, `duration`, `ease`.
+fn writes(written: &str) -> u64 {
     match written {
         "gap" => GAP,
         "bg" => BACKGROUND,
@@ -438,6 +739,21 @@ fn writes(written: &str) -> u32 {
         "text" => TEXT_SIZE,
         "font_weight" => FONT_WEIGHT,
         "opacity" => OPACITY,
+        "transition" => TRANSITION_GROUPS,
+        "duration" => TRANSITION_DURATION,
+        "ease" => TRANSITION_EASE,
+        "translate_x" => TRANSLATE_X,
+        "translate_y" => TRANSLATE_Y,
+        "scale" => SCALE,
+        "delay" => TRANSITION_DELAY,
+        "shadow" => SHADOW,
+        "shadow_color" => SHADOW_COLOR,
+        "bg_linear" => BG_LINEAR,
+        "from" => GRADIENT_FROM,
+        "via" => GRADIENT_VIA,
+        "to" => GRADIENT_TO,
+        "self_auto" | "self_start" | "self_center" | "self_end" | "self_stretch" => ALIGN_SELF,
+        "flex_wrap" | "flex_nowrap" => WRAP,
         _ => {
             let (shift, sides) = match written.as_bytes().first() {
                 Some(b'p') => (0, &written[1..]),
@@ -457,6 +773,46 @@ fn writes(written: &str) -> u32 {
             bits << shift
         }
     }
+}
+
+/// The names of the animatable fields a utility writes, as `computed_json` names them with the sides suffixed (ADR 0068).
+/// A utility that writes none of them (a flex factor, an alignment, a transition setting) has none.
+pub(crate) fn field_names(written: &str) -> Vec<&'static str> {
+    const FIELDS: [(u64, &str); 31] = [
+        (SIDE_TOP, "padding_top"),
+        (SIDE_RIGHT, "padding_right"),
+        (SIDE_BOTTOM, "padding_bottom"),
+        (SIDE_LEFT, "padding_left"),
+        (SIDE_TOP << MARGIN_SHIFT, "margin_top"),
+        (SIDE_RIGHT << MARGIN_SHIFT, "margin_right"),
+        (SIDE_BOTTOM << MARGIN_SHIFT, "margin_bottom"),
+        (SIDE_LEFT << MARGIN_SHIFT, "margin_left"),
+        (GAP, "gap"),
+        (BACKGROUND, "background"),
+        (COLOR, "color"),
+        (WIDTH, "width"),
+        (HEIGHT, "height"),
+        (MIN_WIDTH, "min_width"),
+        (MIN_HEIGHT, "min_height"),
+        (MAX_WIDTH, "max_width"),
+        (MAX_HEIGHT, "max_height"),
+        (BORDER_TOP, "border_top"),
+        (BORDER_RIGHT, "border_right"),
+        (BORDER_BOTTOM, "border_bottom"),
+        (BORDER_LEFT, "border_left"),
+        (BORDER_COLOR, "border_color"),
+        (RADIUS, "radius"),
+        (TEXT_SIZE, "text_size"),
+        (OPACITY, "opacity"),
+        (TRANSLATE_X, "translate_x"),
+        (TRANSLATE_Y, "translate_y"),
+        (SCALE, "scale"),
+        (GRADIENT_FROM, "gradient_from"),
+        (GRADIENT_VIA, "gradient_via"),
+        (GRADIENT_TO, "gradient_to"),
+    ];
+    let mask = writes(written);
+    FIELDS.iter().filter(|(bit, _)| mask & bit != 0).map(|(_, name)| *name).collect()
 }
 
 /// The named constant of a utility with the value `x`, if the package has one (the first in its order).
@@ -499,7 +855,7 @@ impl Applied {
 pub fn fold(start: Computed, items: &[Item], parent: Inherit, state: State) -> Folded {
     let mut leaves = Vec::new();
     flatten(items, state, true, &mut leaves);
-    let masks: Vec<u32> = leaves.iter().map(|a| writes(a.spec.written)).collect();
+    let masks: Vec<u64> = leaves.iter().map(|a| writes(a.spec.written)).collect();
     let overridden: Vec<bool> =
         (0..masks.len()).map(|i| masks[i] & !masks[i + 1..].iter().fold(0, |acc, m| acc | m) == 0).collect();
     let written = masks.iter().fold(0, |acc, m| acc | m);
@@ -523,12 +879,18 @@ pub fn fold(start: Computed, items: &[Item], parent: Inherit, state: State) -> F
             inherited.push("font_weight");
         }
     }
-    for a in leaves {
+    // The shadow colour and the gradient stops colour the shadow or gradient of the element wherever they are written, as
+    // Tailwind's variables do: they are applied after every other utility (ADR 0070).
+    let colours_a_layer = |a: &&Applied| matches!(a.spec.written, "shadow_color" | "from" | "via" | "to");
+    for a in leaves.iter().filter(|a| !colours_a_layer(a)) {
+        apply(&mut computed, a);
+    }
+    for a in leaves.iter().filter(|a| colours_a_layer(a)) {
         apply(&mut computed, a);
     }
     let mut next = 0;
     let entries = entries_of(items, state, true, &overridden, &mut next);
-    let passes = |bit: u32, name: &'static str| written & bit != 0 || inherited.contains(&name);
+    let passes = |bit: u64, name: &'static str| written & bit != 0 || inherited.contains(&name);
     let inherit = Inherit {
         color: Passed { value: computed.color, utility: passes(COLOR, "color") },
         text_size: Passed { value: computed.text_size, utility: passes(TEXT_SIZE, "text_size") },
@@ -610,6 +972,28 @@ fn apply(c: &mut Computed, a: &Applied) {
     let mask = writes(a.spec.written);
     match a.value {
         Value::Color(color) => {
+            if mask & SHADOW_COLOR != 0 {
+                if let Some(shadow) = c.shadow.as_mut() {
+                    for layer in &mut shadow.layers[..shadow.count] {
+                        layer.color = color;
+                    }
+                }
+            }
+            if mask & GRADIENT_FROM != 0 {
+                if let Some(gradient) = c.gradient.as_mut() {
+                    gradient.from = color;
+                }
+            }
+            if mask & GRADIENT_VIA != 0 {
+                if let Some(gradient) = c.gradient.as_mut() {
+                    gradient.via = Some(color);
+                }
+            }
+            if mask & GRADIENT_TO != 0 {
+                if let Some(gradient) = c.gradient.as_mut() {
+                    gradient.to = color;
+                }
+            }
             if mask & BACKGROUND != 0 {
                 c.background = color;
             }
@@ -628,6 +1012,13 @@ fn apply(c: &mut Computed, a: &Applied) {
             "items_start" => c.items = Align::Start,
             "items_center" => c.items = Align::Center,
             "items_end" => c.items = Align::End,
+            "self_auto" => c.align_self = None,
+            "self_start" => c.align_self = Some(Align::Start),
+            "self_center" => c.align_self = Some(Align::Center),
+            "self_end" => c.align_self = Some(Align::End),
+            "self_stretch" => c.align_self = Some(Align::Stretch),
+            "flex_wrap" => c.wrap = true,
+            "flex_nowrap" => c.wrap = false,
             "grow" => c.grow = 1.0,
             "grow_0" => c.grow = 0.0,
             "shrink" => c.shrink = 1.0,
@@ -635,15 +1026,46 @@ fn apply(c: &mut Computed, a: &Applied) {
             other => unreachable!("`{other}` is not a constant utility"),
         },
         Value::Int(n) => {
+            if mask & SHADOW != 0 {
+                c.shadow = shadow_layers(n);
+            }
+            if mask & BG_LINEAR != 0 {
+                let direction = n as u8;
+                c.gradient = Some(match c.gradient {
+                    Some(gradient) => Gradient { direction, ..gradient },
+                    None => Gradient { direction, from: [0; 4], via: None, to: [0; 4] },
+                });
+            }
+            if mask & TRANSITION_DELAY != 0 {
+                c.transition.delay_ms = n;
+            }
             if mask & OPACITY != 0 {
                 c.opacity = (n as f32 / 100.0).clamp(0.0, 1.0);
             }
             if mask & FONT_WEIGHT != 0 {
                 c.font_weight = n;
             }
+            if mask & TRANSITION_GROUPS != 0 {
+                c.transition.groups = n as u32;
+            }
+            if mask & TRANSITION_DURATION != 0 {
+                c.transition.duration_ms = n;
+            }
+            if mask & TRANSITION_EASE != 0 {
+                c.transition.easing = Easing::from_int(n);
+            }
+            if mask & SCALE != 0 {
+                c.scale = (n as f32 / 100.0).max(0.0);
+            }
         }
         Value::Steps(_) | Value::Pixels(_) => {
             let amount = a.amount();
+            if mask & TRANSLATE_X != 0 {
+                c.translate[0] = amount;
+            }
+            if mask & TRANSLATE_Y != 0 {
+                c.translate[1] = amount;
+            }
             if mask & GAP != 0 {
                 c.gap = amount;
             }
@@ -708,6 +1130,8 @@ fn item_one(value: &Owned) -> Option<Item> {
         let kind = match spec.written {
             "hover" => ModifierKind::Hover,
             "pressed" => ModifierKind::Pressed,
+            "starting" => ModifierKind::Starting,
+            "exiting" => ModifierKind::Exiting,
             _ => return None,
         };
         let list = value.payload().into_iter().next()?;
@@ -735,6 +1159,7 @@ fn applied_one(value: &Owned) -> Option<Applied> {
         Payload::Color => Value::Color((arg.words()[0] as u32).to_le_bytes()),
         Payload::Length => Value::Pixels(f64::from_bits(arg.words()[0]) as f32),
         Payload::Int => Value::Int(arg.words()[0] as i64),
+        Payload::Duration => Value::Int((arg.words()[0] as i64).max(0)),
     };
     Some(Applied { spec, value })
 }
@@ -757,6 +1182,8 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         color: DEFAULT_COLOR,
         justify: Justify::Start,
         items,
+        align_self: None,
+        wrap: false,
         grow: 0.0,
         shrink: 1.0,
         width: crate::opt_length(props, "width"),
@@ -771,13 +1198,24 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         text_size: DEFAULT_TEXT_SIZE,
         font_weight: DEFAULT_FONT_WEIGHT,
         opacity: 1.0,
+        translate: [0.0; 2],
+        scale: 1.0,
+        transition: NO_TRANSITION,
+        shadow: None,
+        gradient: None,
     })
 }
 
 /// The folded style of a built-in element under `parent`, or `None` for a component and an error node, which have none.
 pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
+    let state = State { hovered: node.hovered, pressed: node.pressed, starting: false, exiting: false };
+    of_state(node, parent, state)
+}
+
+/// The folded style of a built-in element under `parent` in `state` (#112): `of` with a state that is not the node's own,
+/// as the motion folds the values a node glides from and to.
+pub fn of_state(node: &Node, parent: Inherit, state: State) -> Option<Folded> {
     let start = start(&node.kind, &node.props)?;
-    let state = State { hovered: node.hovered, pressed: node.pressed };
     Some(fold(start, &node_items(node), parent, state))
 }
 
@@ -822,6 +1260,11 @@ mod tests {
 
     /// The table has the variants of `Style` in order, and every one of its written names is a function of the package, or
     /// a function with the `_px` suffix (`text` is `text_px(l)`, and its named constants are constants of the package).
+    /// A variant whose values are all named constants (`Transition`, `Ease`) has no function: its written name is never
+    /// shown, and no number reaches the public API.
+    /// The variants that are built only from their named constants.
+    const NAMED_ONLY: &[&str] = &["Transition", "Ease", "BgLinear"];
+
     #[test]
     fn table_matches_the_style_enum_and_its_functions() {
         let (variants, functions) = source_variants_and_functions();
@@ -829,7 +1272,8 @@ mod tests {
         assert_eq!(table, variants, "the table must list the variants of `Style` in order");
         for spec in UTILITIES {
             assert!(
-                functions.iter().any(|f| f == spec.written || *f == format!("{}_px", spec.written)),
+                functions.iter().any(|f| f == spec.written || *f == format!("{}_px", spec.written))
+                    || NAMED_ONLY.contains(&spec.variant),
                 "`{}` is not a function of kachel/style",
                 spec.written
             );
@@ -861,8 +1305,8 @@ mod tests {
         fold(NONE, items, Inherit::default(), state)
     }
 
-    const HOVERED: State = State { hovered: true, pressed: false };
-    const PRESSED: State = State { hovered: true, pressed: true };
+    const HOVERED: State = State { hovered: true, pressed: false, starting: false, exiting: false };
+    const PRESSED: State = State { hovered: true, pressed: true, starting: false, exiting: false };
 
     /// `hover` writes its utilities while the node is hovered, and nothing otherwise; the entry is listed either way, with
     /// `active` telling which.
@@ -914,11 +1358,35 @@ mod tests {
     #[test]
     fn a_modifier_inside_an_inactive_one_does_not_apply() {
         let items = [hover(vec![pressed(utilities(&[app("gap", steps(2))]))])];
-        let f = fold_with(&items, State { hovered: false, pressed: true });
+        let f = fold_with(&items, State { hovered: false, pressed: true, starting: false, exiting: false });
         assert_eq!(f.computed.gap, 0.0);
         assert_eq!(f.entries[0].active, Some(false));
         assert_eq!(f.entries[0].styles[0].active, Some(false));
         assert!(!f.entries[0].styles[0].styles[0].overridden);
+    }
+
+    fn starting(styles: Vec<Item>) -> Item {
+        Item::Modifier(Modifier { kind: ModifierKind::Starting, styles })
+    }
+
+    fn exiting(styles: Vec<Item>) -> Item {
+        Item::Modifier(Modifier { kind: ModifierKind::Exiting, styles })
+    }
+
+    /// `starting` and `exiting` write nothing in a normal fold, and each applies only in its own state (#112).
+    #[test]
+    fn starting_and_exiting_apply_only_in_their_state() {
+        let items = [starting(utilities(&[app("p", steps(3))])), exiting(utilities(&[app("p", steps(5))]))];
+        let idle = fold_with(&items, State::default());
+        assert_eq!(
+            idle.computed.padding,
+            fold_with(&[], State::default()).computed.padding,
+            "nothing in a normal fold"
+        );
+        let from = fold_with(&items, State { starting: true, ..State::default() });
+        assert_eq!(from.computed.padding, [12.0; 4], "the starting values");
+        let to = fold_with(&items, State { exiting: true, ..State::default() });
+        assert_eq!(to.computed.padding, [20.0; 4], "the exiting values");
     }
 
     /// The inherited color of a parent counts only the utilities that apply: an idle `hover(fg)` does not stop the child
@@ -931,6 +1399,97 @@ mod tests {
         let hovered = fold_with(&[hover(utilities(&[app("fg", Value::Color([9, 9, 9, 9]))]))], HOVERED);
         let child = fold(NONE, &[], hovered.inherit, State::default());
         assert_eq!(child.computed.color, [9, 9, 9, 9]);
+    }
+
+    /// The translate, scale and delay utilities fold into the computed values and the transition; a negative step is a
+    /// direction (`translate_x(-1)` moves left), a negative scale is 0 and a negative delay is 0ms (`delay_0`). The
+    /// transition groups are named as written (`transition_transform` for 8).
+    #[test]
+    fn translate_scale_and_delay_fold_into_the_computed_values() {
+        let f = fold0(
+            EMPTY,
+            &[
+                app("translate_x", steps(-1)),
+                app("translate_y", Value::Pixels(7.0)),
+                app("scale", Value::Int(95)),
+                app("delay", Value::Int(100)),
+            ],
+        );
+        assert_eq!(f.computed.translate, [-4.0, 7.0]);
+        assert!((f.computed.scale - 0.95).abs() < 1e-6);
+        assert_eq!(f.computed.transition.delay_ms, 100);
+        assert_eq!(f.entries[0].written, "translate_x(-1)");
+        assert_eq!(f.entries[1].written, "translate_y_px(7px)");
+        assert_eq!(f.entries[2].written, "scale_95");
+        assert_eq!(f.entries[3].written, "delay_100");
+        assert_eq!(fold0(EMPTY, &[app("scale", Value::Int(-3))]).computed.scale, 0.0);
+        assert_eq!(fold0(EMPTY, &[app("delay", Value::Int(0))]).entries[0].written, "delay_0");
+        assert_eq!(fold0(EMPTY, &[app("transition", Value::Int(8))]).entries[0].written, "transition_transform");
+        assert_eq!(fold0(EMPTY, &[app("transition", Value::Int(31))]).entries[0].written, "transition_all");
+    }
+
+    /// `transition_colors`, `duration_200` and `ease_out` fold into one transition; the scene names them as written. An
+    /// element with none has no transition: no group, 150ms and the default curve.
+    #[test]
+    fn transition_utilities_fold_into_the_transition() {
+        let f = fold0(
+            EMPTY,
+            &[app("transition", Value::Int(1)), app("duration", Value::Int(200)), app("ease", Value::Int(2))],
+        );
+        assert_eq!(f.computed.transition, Transition { groups: 1, duration_ms: 200, easing: Easing::Out, delay_ms: 0 });
+        assert_eq!(f.entries[0].written, "transition_colors");
+        assert_eq!(f.entries[1].written, "duration_200");
+        assert_eq!(f.entries[2].written, "ease_out");
+        assert_eq!(fold0(EMPTY, &[]).computed.transition, NO_TRANSITION);
+        assert_eq!(NO_TRANSITION.duration_ms, 150);
+        assert_eq!(NO_TRANSITION.easing.bezier(), Some([0.4, 0.0, 0.2, 1.0]));
+    }
+
+    /// A shadow step folds into its layers, from the Tailwind v4 values; `shadow_none` is no shadow.
+    #[test]
+    fn shadow_steps_fold_into_their_layers() {
+        let f = fold0(NONE, &[app("shadow", Value::Int(4))]);
+        let shadow = f.computed.shadow.expect("shadow_md has layers");
+        assert_eq!(shadow.count, 2);
+        assert_eq!(
+            shadow.list()[0],
+            ShadowLayer { x: 0.0, y: 4.0, blur: 6.0, spread: -1.0, color: [0, 0, 0, 26] },
+            "the first layer of shadow_md"
+        );
+        assert_eq!(shadow.list()[1].blur, 4.0);
+        assert_eq!(fold0(NONE, &[app("shadow", Value::Int(7))]).computed.shadow.map(|s| s.count), Some(1));
+        assert_eq!(fold0(NONE, &[app("shadow", Value::Int(0))]).computed.shadow, None, "shadow_none");
+    }
+
+    /// `shadow_color` replaces the colour of every layer of the shadow before it.
+    #[test]
+    fn shadow_color_colours_every_layer_before_it() {
+        let f = fold0(NONE, &[app("shadow", Value::Int(5)), app("shadow_color", Value::Color([37, 99, 235, 128]))]);
+        let shadow = f.computed.shadow.expect("a shadow");
+        assert!(shadow.list().iter().all(|layer| layer.color == [37, 99, 235, 128]));
+    }
+
+    /// `bg_linear_*` sets the direction; the stops follow it, and a missing stop is transparent.
+    #[test]
+    fn gradient_stops_fold_after_their_direction() {
+        let red = [255, 0, 0, 255];
+        let blue = [0, 0, 255, 255];
+        let f = fold0(
+            NONE,
+            &[app("bg_linear", Value::Int(2)), app("from", Value::Color(red)), app("to", Value::Color(blue))],
+        );
+        assert_eq!(f.computed.gradient, Some(Gradient { direction: 2, from: red, via: None, to: blue }));
+        let via = fold0(
+            NONE,
+            &[app("bg_linear", Value::Int(4)), app("from", Value::Color(red)), app("via", Value::Color(blue))],
+        );
+        assert_eq!(
+            via.computed.gradient,
+            Some(Gradient { direction: 4, from: red, via: Some(blue), to: [0; 4] }),
+            "the missing `to` is transparent"
+        );
+        assert_eq!(direction_name(2), "to_r");
+        assert_eq!(direction_name(7), "to_tl");
     }
 
     fn steps(n: i64) -> Value {
@@ -1131,11 +1690,11 @@ mod tests {
     }
 
     /// Every computed field, with a change of it from `NONE` (the field alone differs), and whether it is a layout field
-    /// (ADR 0064). The table lists the 21 fields of `Computed`; `layout_eq` names each one, so a new field is classified there.
+    /// (ADR 0064). The table lists the 23 fields of `Computed`; `layout_eq` names each one, so a new field is classified there.
     #[test]
     fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
         type Change = fn(&mut Computed);
-        let table: [(&str, Change, bool); 21] = [
+        let table: [(&str, Change, bool); 27] = [
             ("padding", |c| c.padding[2] = 3.0, true),
             ("margin", |c| c.margin[1] = 3.0, true),
             ("gap", |c| c.gap = 3.0, true),
@@ -1143,6 +1702,8 @@ mod tests {
             ("color", |c| c.color = [1, 2, 3, 4], false),
             ("justify", |c| c.justify = Justify::End, true),
             ("items", |c| c.items = Align::End, true),
+            ("align_self", |c| c.align_self = Some(Align::Start), true),
+            ("wrap", |c| c.wrap = true, true),
             ("grow", |c| c.grow = 2.0, true),
             ("shrink", |c| c.shrink = 0.0, true),
             ("width", |c| c.width = Some(30.0), true),
@@ -1156,7 +1717,11 @@ mod tests {
             ("radius", |c| c.radius = 4.0, false),
             ("text_size", |c| c.text_size = 20.0, true),
             ("font_weight", |c| c.font_weight = 700, true),
+            ("shadow", |c| c.shadow = shadow_layers(3), false),
+            ("gradient", |c| c.gradient = Some(Gradient { direction: 2, from: [1; 4], via: None, to: [2; 4] }), false),
             ("opacity", |c| c.opacity = 0.5, false),
+            ("translate", |c| c.translate = [3.0, 0.0], false),
+            ("scale", |c| c.scale = 0.5, false),
         ];
         for (name, change, is_layout) in table {
             let mut changed = NONE;
@@ -1169,6 +1734,86 @@ mod tests {
                 !is_layout
             );
             assert!(NONE.layout_eq(&NONE), "`{name}`: a value lays out like itself");
+        }
+    }
+    #[test]
+    fn shadow_colour_and_stops_apply_wherever_they_are_written() {
+        let blue = [37, 99, 235, 128];
+        let before = fold0(NONE, &[app("shadow_color", Value::Color(blue)), app("shadow", Value::Int(5))]);
+        let after = fold0(NONE, &[app("shadow", Value::Int(5)), app("shadow_color", Value::Color(blue))]);
+        assert_eq!(before.computed.shadow, after.computed.shadow);
+        let red = [255, 0, 0, 255];
+        let first = fold0(NONE, &[app("from", Value::Color(red)), app("bg_linear", Value::Int(2))]);
+        let last = fold0(NONE, &[app("bg_linear", Value::Int(2)), app("from", Value::Color(red))]);
+        assert_eq!(first.computed.gradient, last.computed.gradient);
+    }
+
+    /// `self_*` aligns the child on its own, and `self_auto` gives the choice back to the container (none is set): the
+    /// last one written is the one that holds.
+    #[test]
+    fn self_utilities_set_the_child_alignment_and_the_last_one_holds() {
+        let f = fold0(NONE, &[unit("self_center")]);
+        assert_eq!(f.computed.align_self, Some(Align::Center));
+        assert_eq!(f.entries[0].written, "self_center");
+        let auto = fold0(NONE, &[unit("self_start"), unit("self_auto")]);
+        assert_eq!(auto.computed.align_self, None);
+        assert_eq!(auto.entries.iter().map(|e| e.overridden).collect::<Vec<_>>(), vec![true, false]);
+        let stretch = fold0(NONE, &[unit("self_end"), unit("self_stretch")]);
+        assert_eq!(stretch.computed.align_self, Some(Align::Stretch));
+        assert_eq!(fold0(NONE, &[]).computed.align_self, None, "a child is auto by default");
+    }
+
+    /// `flex_wrap` lets the line break; `flex_nowrap` writes it back, and the last one holds.
+    #[test]
+    fn flex_wrap_and_flex_nowrap_set_the_wrap_and_the_last_one_holds() {
+        assert!(!fold0(NONE, &[]).computed.wrap, "a container does not wrap by default");
+        let f = fold0(NONE, &[unit("flex_wrap")]);
+        assert!(f.computed.wrap);
+        assert_eq!(f.entries[0].written, "flex_wrap");
+        let back = fold0(NONE, &[unit("flex_wrap"), unit("flex_nowrap")]);
+        assert!(!back.computed.wrap);
+        assert_eq!(back.entries.iter().map(|e| e.overridden).collect::<Vec<_>>(), vec![true, false]);
+    }
+
+    /// The fields of the table below are the layout fields `align_self` and `wrap` (ADR 0064): a change of either lays
+    /// the boxes out again. They are not inherited.
+    #[test]
+    fn self_and_wrap_are_layout_fields_that_are_not_inherited() {
+        let mut aligned = NONE;
+        aligned.align_self = Some(Align::End);
+        assert!(!NONE.layout_eq(&aligned));
+        let mut wrapping = NONE;
+        wrapping.wrap = true;
+        assert!(!NONE.layout_eq(&wrapping));
+        let parent = fold0(NONE, &[unit("flex_wrap"), unit("self_end")]);
+        let child = fold(NONE, &[], parent.inherit, State::default());
+        assert!(!child.computed.wrap && child.computed.align_self.is_none());
+    }
+
+    /// `self_*` and `flex_wrap` write their own bits, so a later one overrides an earlier one only for the same bit.
+    #[test]
+    fn writes_names_the_bits_of_the_new_utilities() {
+        assert_eq!(writes("self_center"), writes("self_auto"));
+        assert_ne!(writes("self_center"), writes("items_center"));
+        assert_eq!(writes("flex_wrap"), writes("flex_nowrap"));
+        assert_ne!(writes("flex_wrap"), writes("gap"));
+    }
+
+    /// Every animatable field of the motion module is named by at least one utility of the table, so a driver on a
+    /// utility can reach it (#127). The shadow is the one exception: no driver names it (ADR 0070).
+    #[test]
+    fn every_animatable_field_is_named_by_a_utility() {
+        // The modifiers (`hover`, `pressed`, ...) are lists, not utilities: `writes` has no bits for them.
+        let named: std::collections::HashSet<&str> = UTILITIES
+            .iter()
+            .filter(|s| !matches!(s.payload, Payload::Styles))
+            .flat_map(|s| field_names(s.written))
+            .collect();
+        for field in crate::motion::Field::ALL {
+            if field == crate::motion::Field::Shadow {
+                continue;
+            }
+            assert!(named.contains(field.name()), "no utility of the table names the field `{}`", field.name());
         }
     }
 }

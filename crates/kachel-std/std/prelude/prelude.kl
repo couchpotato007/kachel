@@ -1,6 +1,7 @@
 -- The prelude: visible in every package without an import (SPEC 8, ADR 0014).
 
---- The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async` and `Anchor`.
+--- The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async`, `Anchor`, `Placement`,
+--- `Position` and `Keyboard`.
 
 --- An optional value: `Some(a)` holds one, `None` holds none.
 pub enum Option[a]
@@ -21,6 +22,14 @@ pub enum Align
   End
 end
 
+--- Where a popup sits next to its parent element: `Below`, `Above`, `Left` or `Right` of it (#118).
+pub enum Placement
+  Below
+  Above
+  Left
+  Right
+end
+
 --- The value of a source that is not known yet (SPEC 9.2, ADR 0025): `Pending` until the result arrives, then `Done`.
 pub enum Async[a]
   Pending
@@ -31,4 +40,24 @@ end
 pub enum Anchor
   Top
   Bottom
+end
+
+--- Where a panel sits on its output: one of nine places, in the corners, the middles of the edges and the centre (#120).
+pub enum Position
+  TopLeft
+  TopCenter
+  TopRight
+  MiddleLeft
+  Middle
+  MiddleRight
+  BottomLeft
+  BottomCenter
+  BottomRight
+end
+
+--- How a panel takes the keyboard (#120): `Never`, `OnDemand` (when it is clicked) or `Exclusive` (always, while open).
+pub enum Keyboard
+  Never
+  OnDemand
+  Exclusive
 end

@@ -34,11 +34,19 @@ impl Shell {
 
     /// As `start`, with extra arguments for `kachel run` (before the program).
     fn start_with(dir: &Path, program: &str, backend: &str, extra: &[&str]) -> Shell {
+        Shell::start_env(dir, program, backend, extra, &[])
+    }
+
+    /// As `start_with`, with the variables `env` set. `KACHEL_FRAME_LOG` is removed first, so a test sees it only when it
+    /// sets it (#126).
+    fn start_env(dir: &Path, program: &str, backend: &str, extra: &[&str], env: &[(&str, &str)]) -> Shell {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         let socket = dir.join("s.sock");
         let err = dir.join("shell.err");
         let child = common::kachel()
             .current_dir(dir)
+            .env_remove("KACHEL_FRAME_LOG")
+            .envs(env.iter().copied())
             .args(["run", "--headless", "--inspect-socket"])
             .arg(&socket)
             .arg(flag(backend))
@@ -204,7 +212,7 @@ fn a_timer_that_writes_the_state_of_a_removed_component_does_not_crash() {
         assert!(clicked.status.success(), "{backend}: {}", stderr_of(&clicked));
         let hidden = shell.inspect(&["state.set", "path=Host", "name=show", "value=false"]);
         assert!(hidden.status.success(), "{backend}: {}", stderr_of(&hidden));
-        let advanced = shell.inspect(&["time.advance", "ms=1000"]);
+        let advanced = shell.inspect(&["clock.advance", "by=1000"]);
         assert!(advanced.status.success(), "{backend}: {}", stderr_of(&advanced));
 
         let tree = shell.inspect(&["tree"]);
@@ -237,5 +245,194 @@ fn a_component_below_an_element_root_of_a_bar_has_a_path() {
         let state = shell.inspect(&["state.get", "path=Counter"]);
         assert!(state.status.success(), "{backend}: the component has a path: {}", stderr_of(&state));
         assert!(stdout(&state).contains("state count = 3"), "{backend}: {}", stdout(&state));
+    }
+}
+
+/// A button that fades to its hover colour over 200 ms (ADR 0067), for a `wait` on a real clock (#122).
+const HOVER_FADE: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  Button { text = "fade", style = [s.p(2), s.transition_colors, s.duration_200, s.bg(s.slate_700), s.hover([s.bg(s.sky_500)])] }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A clock text read every 10 ms: a timer is always due, so the shell never becomes idle on a real clock either (#122).
+const LOOPING_CLOCK: &str = r#"import "kachel/shell"
+import "std/time"
+
+component Bar({output})
+  Text { text = time.format(time.now(10ms), "%3f") }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+#[test]
+fn a_wait_on_a_real_clock_answers_once_the_transition_has_ended() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("wait-real-{backend}"));
+        let shell = Shell::start(&dir, HOVER_FADE, backend);
+        let hovered = shell.inspect(&["pointer", "surface=bar-HEADLESS-1", "x=20", "y=20", "action=move"]);
+        assert!(hovered.status.success(), "{backend}: {}", stderr_of(&hovered));
+
+        let started = Instant::now();
+        let waited = shell.inspect(&["--json", "wait"]);
+        let elapsed = started.elapsed();
+        assert!(waited.status.success(), "{backend}: {}", stderr_of(&waited));
+        assert!(elapsed < Duration::from_secs(2), "{backend}: the wait answers within 2 s, took {elapsed:?}");
+
+        let tree = stdout(&shell.inspect(&["--json", "tree", "surface=bar-HEADLESS-1"]));
+        assert!(!tree.contains("\"animations\""), "{backend}: nothing animates after the wait: {tree}");
+    }
+}
+
+#[test]
+fn a_wait_on_a_real_clock_gives_up_with_e0035_after_its_timeout() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("wait-busy-{backend}"));
+        let shell = Shell::start(&dir, LOOPING_CLOCK, backend);
+
+        let started = Instant::now();
+        let waited = shell.inspect(&["wait", "timeout=300"]);
+        let elapsed = started.elapsed();
+        assert!(!waited.status.success(), "{backend}: a busy shell does not become idle");
+        assert!(stderr_of(&waited).contains("E0035"), "{backend}: {}", stderr_of(&waited));
+        assert!(elapsed < Duration::from_secs(5), "{backend}: the wait gives up near its timeout, took {elapsed:?}");
+
+        // A request on another connection is answered while a wait is parked (#122): the wait is not run in the loop.
+        let socket = shell.socket.clone();
+        let parked = std::thread::spawn(move || {
+            common::kachel()
+                .arg("inspect")
+                .arg("--socket")
+                .arg(&socket)
+                .args(["wait", "timeout=1500"])
+                .output()
+                .expect("kachel inspect runs")
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        let tree = shell.inspect(&["tree"]);
+        assert!(tree.status.success(), "{backend}: {}", stderr_of(&tree));
+        assert!(started.elapsed() < Duration::from_secs(1), "{backend}: the tree is answered while the wait is parked");
+        let parked = parked.join().expect("the parked wait returns");
+        assert!(stderr_of(&parked).contains("E0035"), "{backend}: {}", stderr_of(&parked));
+    }
+}
+
+/// The clock of a headless shell that does not move by itself: `clock.advance` moves it (ADR 0031).
+const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:05Z"}"#;
+
+/// A button that opens a panel which slides in and out (#120): the program of the frame log test (#126).
+const SLIDING_PANEL: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  state open = false
+  Row { style = [s.p(1)],
+    Box {
+      Button { text = "panel", on_click = fn() open = not open end },
+    },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        style = [s.bg(s.slate_700), s.p(4), s.transition_all, s.duration_200,
+          s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
+        Text { text = "sliding" } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// The lines of the frame log at `log`, each parsed as JSON (#126).
+fn frame_lines(log: &Path, backend: &str) -> Vec<serde_json::Value> {
+    let text = fs::read_to_string(log).unwrap_or_default();
+    text.lines()
+        .map(|line| {
+            serde_json::from_str(line).unwrap_or_else(|e| panic!("{backend}: a frame line is JSON ({e}): {line}"))
+        })
+        .collect()
+}
+
+/// Whether a frame line presented the surface `name` (#126).
+fn presents(line: &serde_json::Value, name: &str) -> bool {
+    line["surfaces"].as_array().is_some_and(|surfaces| surfaces.iter().any(|surface| surface["name"] == name))
+}
+
+#[test]
+fn the_frame_log_names_the_sliding_panel_and_adds_no_line_while_nothing_moves() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("flog-{backend}"));
+        fs::write(dir.join("clock.json"), CLOCK).expect("the clock file is written");
+        let log = dir.join("frames.jsonl");
+        let log_path = log.to_str().expect("a UTF-8 path");
+        let shell = Shell::start_env(
+            &dir,
+            SLIDING_PANEL,
+            backend,
+            &["--fake", "time=clock.json"],
+            &[("KACHEL_FRAME_LOG", log_path)],
+        );
+
+        let clicked = shell.inspect(&["click", "surface=bar-HEADLESS-1", "node=0/0/0/0"]);
+        assert!(clicked.status.success(), "{backend}: {}", stderr_of(&clicked));
+        let advanced = shell.inspect(&["clock.advance", "by=100"]);
+        assert!(advanced.status.success(), "{backend}: {}", stderr_of(&advanced));
+
+        let lines = frame_lines(&log, backend);
+        assert!(!lines.is_empty(), "{backend}: the slide writes frames to the log");
+        for line in &lines {
+            assert!(line["t"].is_i64(), "{backend}: t is an integer: {line}");
+            assert!(line["wall_us"].is_f64() && line["cpu_us"].is_f64(), "{backend}: the timings are numbers: {line}");
+            assert!(line["surfaces"].is_array(), "{backend}: surfaces is a list: {line}");
+            let (present, cpu) = (line["present_us"].as_f64(), line["cpu_us"].as_f64());
+            assert!(
+                present.is_some_and(|p| p >= 0.0 && p <= cpu.unwrap_or(0.0)),
+                "{backend}: present_us is part of cpu_us: {line}"
+            );
+            for surface in line["surfaces"].as_array().into_iter().flatten() {
+                assert!(
+                    surface["presented"].is_boolean(),
+                    "{backend}: each surface says whether it was presented: {line}"
+                );
+            }
+        }
+        assert!(lines.iter().any(|line| presents(line, "panel-1")), "{backend}: a frame of the slide names panel-1");
+
+        // Let the slide end: then nothing animates, and a second advance writes no line.
+        assert!(shell.inspect(&["clock.advance", "by=1000"]).status.success(), "{backend}: the clock advances");
+        let settled = frame_lines(&log, backend).len();
+        assert!(shell.inspect(&["clock.advance", "by=1000"]).status.success(), "{backend}: the clock advances");
+        assert_eq!(
+            frame_lines(&log, backend).len(),
+            settled,
+            "{backend}: an advance with nothing animating adds no line"
+        );
+    }
+}
+
+#[test]
+fn without_the_variable_no_frame_log_is_written() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("flog-off-{backend}"));
+        fs::write(dir.join("clock.json"), CLOCK).expect("the clock file is written");
+        let shell = Shell::start_with(&dir, SLIDING_PANEL, backend, &["--fake", "time=clock.json"]);
+
+        let clicked = shell.inspect(&["click", "surface=bar-HEADLESS-1", "node=0/0/0/0"]);
+        assert!(clicked.status.success(), "{backend}: {}", stderr_of(&clicked));
+        assert!(shell.inspect(&["clock.advance", "by=100"]).status.success(), "{backend}: the clock advances");
+
+        assert!(!dir.join("frames.jsonl").exists(), "{backend}: no frame log without KACHEL_FRAME_LOG");
+        assert!(!shell.stderr().contains("W0016"), "{backend}: no W0016 without the variable: {}", shell.stderr());
     }
 }

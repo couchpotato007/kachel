@@ -1,0 +1,4 @@
+# A click that adds an element changes the structure: the revision goes from 1 to 2.
+inspect --socket {socket} --json find id=go
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+inspect --socket {socket} --json find id=go

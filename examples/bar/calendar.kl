@@ -1,0 +1,138 @@
+import "kachel/style" as s
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+
+--- The empty cells before day 1 of a month, 0 to 6, counted from Monday. `day` is the day of the month of a date and
+--- `weekday` its weekday (1 = Monday, 7 = Sunday): the weekday of day 1 follows from the two.
+fn lead(day: int, weekday: int): int
+  ((weekday - day) % 7 + 7) % 7
+end
+
+--- The number of days in `month` (1 to 12) of `year`: February has 29 days in a leap year. A year is a leap year when it is
+--- divisible by 4, except the years divisible by 100 that are not divisible by 400.
+fn days_in(year: int, month: int): int
+  if month == 2 then
+    if (year % 4 == 0 and year % 100 != 0) or year % 400 == 0 then 29 else 28 end
+  else
+    if month == 4 or month == 6 or month == 9 or month == 11 then 30 else 31 end
+  end
+end
+
+--- The rows of a month's grid: `lead` empty cells (0), then the days 1 to `days`, cut into rows of seven cells. The last
+--- row is padded with empty cells. A month has 4 to 6 rows.
+fn weeks(lead: int, days: int): [[int]]
+  var cells: [int] = []
+  for _ in range(0, lead) do
+    cells = append(cells, 0)
+  end
+  for day in range(1, days + 1) do
+    cells = append(cells, day)
+  end
+  while len(cells) % 7 != 0 do
+    cells = append(cells, 0)
+  end
+  var rows: [[int]] = []
+  for r in range(0, len(cells) / 7) do
+    let at = r * 7
+    rows = append(rows, [cells[at], cells[at + 1], cells[at + 2], cells[at + 3], cells[at + 4], cells[at + 5], cells[at + 6]])
+  end
+  rows
+end
+
+--- A part of a time as an int: `fmt` is a `time.format` directive such as `%Y`, read as a decimal number.
+fn part(now: Time, fmt: string): int
+  option.unwrap_or(str.parse_int(time.format(now, fmt)), 0)
+end
+
+--- A calendar panel under the clock (#125): the month of today in a grid, today highlighted. `close` runs from its
+--- `on_dismiss`: Escape, a press outside the panel, or a focus that leaves it closes the calendar.
+component Calendar({close})
+  derived now = time.now(60s)
+  derived year = part(now, "%Y")
+  derived month = part(now, "%m")
+  derived day = part(now, "%d")
+  derived weekday = part(now, "%u")
+  derived rows = weeks(lead(day, weekday), days_in(year, month))
+  -- The surface of a panel is as large as the panel and cuts off what is painted outside: the panel is a clear margin around
+  -- the card, wide enough for the card's shadow and for its slide.
+  Panel { position = TopRight, keyboard = OnDemand, on_dismiss = close,
+    style = [s.pt(2), s.pr(2), s.pb(10), s.pl(6), s.transition_all, s.duration_200, s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
+    Column { style = [s.gap_px(2px), s.bg_linear_to_b, s.from(#3b4252), s.to(#2e3440), s.rounded_lg, s.shadow_xl, s.p(3)],
+      Text { text = time.format(now, "%B %Y"), id = "calendar-title", style = [s.font_bold, s.text_sm, s.fg(#eceff4), s.self_center] },
+      Row { style = [s.gap_px(2px)],
+        for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] key name do
+          Box { style = [s.w_px(24px), s.h_px(18px), s.justify_center, s.items_center],
+            Text { text = name, style = [s.text_xs, s.fg(#81a1c1)] },
+          },
+        end,
+      },
+      for row in rows key row do
+        Row { style = [s.gap_px(2px)],
+          for at in range(0, 7) key at do
+            if row[at] == 0 then
+              Box { style = [s.w_px(24px), s.h_px(18px)] }
+            else
+              Box { id = "day-{row[at]}", style = [s.w_px(24px), s.h_px(18px), s.justify_center, s.items_center, s.rounded_md, s.transition_colors, s.duration_150, if row[at] == day then s.bg(#5e81ac) else s.bg(#00000000) end, s.hover([s.bg(#4c566a)])],
+                Text { text = "{row[at]}", style = [s.text_xs, s.fg(#eceff4)] },
+              }
+            end
+          end,
+        },
+      end,
+    },
+  }
+end
+
+test "lead: 2026-12-19 is a Saturday, so December 2026 starts with one empty cell"
+  assert(lead(19, 6) == 1)
+end
+
+test "lead: February 2027 starts on a Monday"
+  assert(lead(1, 1) == 0)
+end
+
+test "lead: May 2027 starts on a Saturday, with five empty cells"
+  assert(lead(1, 6) == 5)
+end
+
+test "days_in: December has 31 days"
+  assert(days_in(2026, 12) == 31)
+end
+
+test "days_in: February 2027 has 28 days"
+  assert(days_in(2027, 2) == 28)
+end
+
+test "days_in: February 2028 has 29 days"
+  assert(days_in(2028, 2) == 29)
+end
+
+test "days_in: 1900 is no leap year"
+  assert(days_in(1900, 2) == 28)
+end
+
+test "days_in: 2000 is a leap year"
+  assert(days_in(2000, 2) == 29)
+end
+
+test "weeks: December 2026 has five rows"
+  assert(len(weeks(lead(19, 6), days_in(2026, 12))) == 5)
+end
+
+test "weeks: February 2027 has four rows"
+  assert(len(weeks(lead(1, 1), days_in(2027, 2))) == 4)
+end
+
+test "weeks: May 2027 has six rows"
+  assert(len(weeks(lead(1, 6), days_in(2027, 5))) == 6)
+end
+
+test "weeks: the first row of December 2026 is one empty cell and six days"
+  assert(weeks(1, 31)[0] == [0, 1, 2, 3, 4, 5, 6])
+end
+
+test "weeks: the last row is padded with empty cells"
+  assert(weeks(1, 31)[4] == [28, 29, 30, 31, 0, 0, 0])
+end

@@ -1,0 +1,15 @@
+$ inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0
+{"clicked":"0/0/0"}
+$ inspect --socket {socket} state.get path=Bar
+state taps = 1
+$ inspect --socket {socket} tree
+surface bar-HEADLESS-1
+  Bar [0.0,0.0 1920.0x60.0]
+    Row [0.0,0.0 1920.0x60.0]
+      Button [4.0,21.0 23.0x18.0] text="tap"
+      Text [27.0,21.0 9.0x18.0] text="1"
+      Panel [0.0,0.0 0.0x0.0]
+        Text [0.0,0.0 0.0x0.0] text="panel"
+surface panel-1
+  Panel [0.0,0.0 39.0x18.0]
+    Text [0.0,0.0 39.0x18.0] text="panel"

@@ -3,7 +3,9 @@
 //! answers each request after it has settled and rendered, so an answer shows the frame that follows the request.
 
 use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -12,13 +14,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use kachel_diag::report_to_json;
-use kachel_ir::{Owned, Panic, Runtime, Ty, ROOT_OWNER};
+use kachel_ir::{owned_bool, owned_record, owned_str, Owned, Panic, Runtime, Ty, ROOT_OWNER};
 use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
-use crate::shell::{frame_of, Open, PointerAction, SurfaceBackend, SurfaceId};
+use crate::motion::FRAME_MS;
+use crate::shell::{dismiss_handler, frame_of, Open, PointerAction, SurfaceBackend, SurfaceId, SurfaceKind};
 use crate::style::{self, ModifierKind};
-use crate::{named_values, scene, Bounds, Node, Shell, StateError};
+use crate::{kind_of, named_values, node_id, node_text, scene, Bounds, Keyboard, Kind, Node, Shell, StateError};
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -26,6 +29,10 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 /// The code of an error the shell reports with a diagnostic in `data` (the state errors, a panic, E0014).
 const APP_ERROR: i64 = -32000;
+/// The fake time after which `clock.advance {settle: true}` gives up (E0032).
+const SETTLE_LIMIT_MS: i64 = 60_000;
+/// The `timeout` of `wait` when it has none, in ms (#122).
+const WAIT_DEFAULT_MS: i64 = 5_000;
 
 /// A request that arrived: the connection to answer on, and the line that was sent.
 pub(crate) struct Request {
@@ -33,20 +40,132 @@ pub(crate) struct Request {
     line: String,
 }
 
+/// A `wait` on a real clock that is not idle yet (#122): its connection, its request id, the frame time it started at, and its
+/// timeout. It is answered from the loop, when the shell is idle or the timeout has passed.
+pub(crate) struct Parked {
+    stream: UnixStream,
+    id: Json,
+    started: i64,
+    timeout: i64,
+}
+
+/// What a request comes to: an answer at once, or a `wait` to park until the shell is idle.
+enum Begun {
+    Answer(Json),
+    Park { id: Json, timeout: i64 },
+}
+
+/// The structure of a tree for the revision (#121): per node in pre-order its `ident`, its type, its id, whether it exits, and
+/// its number of children, so that trees of another shape do not give the same sequence.
+fn shape_of(node: &Node, hasher: &mut impl Hasher) {
+    node.ident.hash(hasher);
+    kind_of(node).0.hash(hasher);
+    node_id(node).hash(hasher);
+    node.exiting.hash(hasher);
+    node.children.len().hash(hasher);
+    for child in &node.children {
+        shape_of(child, hasher);
+    }
+}
+
+/// The criteria of `find` (#121): each one that is given must match.
+struct Criteria<'c> {
+    kind: Option<&'c str>,
+    text: Option<&'c str>,
+    id: Option<&'c str>,
+}
+
+impl Criteria<'_> {
+    /// Adds to `found` the nodes of the tree at `node` (at `path`) that match, in tree order.
+    fn search(&self, node: &Node, path: &str, surface: &str, found: &mut Vec<Json>) {
+        let (kind, _) = kind_of(node);
+        let id = node_id(node);
+        let text = node_text(node);
+        let matches = self.kind.is_none_or(|wanted| wanted == kind)
+            && self.text.is_none_or(|part| text.as_deref().is_some_and(|t| t.contains(part)))
+            && self.id.is_none_or(|wanted| id.as_deref() == Some(wanted));
+        if matches {
+            let mut entry = json!({"surface": surface, "path": path, "type": kind});
+            if node.exiting {
+                entry["exiting"] = json!(true);
+            }
+            if let Some(id) = &id {
+                entry["id"] = json!(id);
+            }
+            if let Some(text) = &text {
+                entry["text"] = json!(text);
+            }
+            found.push(entry);
+        }
+        for (i, child) in node.children.iter().enumerate() {
+            self.search(child, &format!("{path}/{i}"), surface, found);
+        }
+    }
+}
+
 /// The inspector socket of a shell (ADR 0031). It keeps the run alive while it is open. The socket file is removed when the
-/// inspector is dropped.
+/// inspector is dropped, unless it was carried on to the next generation (#122).
 pub struct Inspector {
-    path: PathBuf,
+    file: SocketFile,
     requests: Rc<RefCell<Vec<Request>>>,
+    /// A clone of the listener, kept for the next generation (#122): the loop's source owns the other one.
+    kept: UnixListener,
+    hold_clock: bool,
+}
+
+/// The file of the inspector's socket, removed when it is dropped. It moves with the inspector from one generation to the
+/// next (#122), so it is removed when the run ends, also when a carried inspector is never resumed.
+struct SocketFile(PathBuf);
+
+impl Drop for SocketFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The inspector of a generation that a reload hands on (#122): its socket, its requests not yet answered, and its parked
+/// waits. The socket stays open between two generations, so a connection made in between waits in its backlog.
+pub struct CarriedInspector {
+    file: SocketFile,
+    listener: UnixListener,
+    hold_clock: bool,
+    requests: Vec<Request>,
+    pub(crate) waits: Vec<CarriedWait>,
+}
+
+/// A `wait` parked on a real clock, carried to the next generation (#122): its connection, its request id, its timeout, and the
+/// ms it has waited so far (the frame time starts anew with each runtime).
+pub struct CarriedWait {
+    stream: UnixStream,
+    id: Json,
+    waited: i64,
+    timeout: i64,
 }
 
 impl Inspector {
     /// Binds the socket at `path` (a stale file there is replaced) and watches it on the loop of `runtime`. With `hold_clock`
-    /// a fake clock moves only with `time.advance` (ADR 0031).
+    /// a fake clock moves only with `clock.advance` (ADR 0031).
     pub(crate) fn open(path: PathBuf, runtime: &mut Runtime<'_>, hold_clock: bool) -> Result<Inspector, String> {
         let _ = fs::remove_file(&path);
         let listener = UnixListener::bind(&path).map_err(|e| format!("cannot open the inspector socket ({e})"))?;
-        let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+        Self::watch_listener(SocketFile(path), listener, runtime, hold_clock, Rc::default())
+    }
+
+    /// Takes over the inspector of the previous generation (#122): its listener is watched by `runtime` at once, and its
+    /// requests are queued as they were. The socket file is not touched.
+    pub(crate) fn adopt(carried: CarriedInspector, runtime: &mut Runtime<'_>) -> Result<Inspector, String> {
+        let requests = Rc::new(RefCell::new(carried.requests));
+        Self::watch_listener(carried.file, carried.listener, runtime, carried.hold_clock, requests)
+    }
+
+    fn watch_listener(
+        file: SocketFile,
+        listener: UnixListener,
+        runtime: &mut Runtime<'_>,
+        hold_clock: bool,
+        requests: Rc<RefCell<Vec<Request>>>,
+    ) -> Result<Inspector, String> {
+        let kept = listener.try_clone().map_err(|e| format!("cannot open the inspector socket ({e})"))?;
         let queue = Rc::clone(&requests);
         runtime
             .watch_listener(listener, hold_clock, move |listener: &UnixListener| {
@@ -66,18 +185,37 @@ impl Inspector {
                 }
             })
             .map_err(|e| format!("cannot watch the inspector socket ({e})"))?;
-        Ok(Inspector { path, requests })
+        Ok(Inspector { file, requests, kept, hold_clock })
     }
 
     /// The requests that arrived since the last call, in order.
     pub(crate) fn take(&self) -> Vec<Request> {
         std::mem::take(&mut self.requests.borrow_mut())
     }
+
+    /// Puts back requests that were taken but not answered: the next generation answers them (#122).
+    fn put_back(&self, unanswered: impl Iterator<Item = Request>) {
+        self.requests.borrow_mut().splice(0..0, unanswered);
+    }
+
+    /// Gives the inspector to the next generation (#122), with the parked waits of the shell.
+    pub(crate) fn into_carry(self, waits: Vec<CarriedWait>) -> CarriedInspector {
+        let requests = std::mem::take(&mut *self.requests.borrow_mut());
+        CarriedInspector { file: self.file, listener: self.kept, hold_clock: self.hold_clock, requests, waits }
+    }
 }
 
-impl Drop for Inspector {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+impl Parked {
+    /// The parked wait as the next generation takes it (#122): the ms it has waited at `now` (the frame time of this runtime).
+    pub(crate) fn carry(self, now: i64) -> CarriedWait {
+        CarriedWait { stream: self.stream, id: self.id, waited: now - self.started, timeout: self.timeout }
+    }
+}
+
+impl CarriedWait {
+    /// The parked wait in the next generation: it has waited `waited` ms already, at the frame time `now` of its runtime.
+    pub(crate) fn adopt(self, now: i64) -> Parked {
+        Parked { stream: self.stream, id: self.id, started: now - self.waited, timeout: self.timeout }
     }
 }
 
@@ -166,8 +304,11 @@ pub fn unbase64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// What a key press did on a surface: the path of the node that handled it, the focused path, and the popup it dismissed (#118).
+type KeyOutcome = (Option<String>, Option<String>, Option<String>);
+
 /// A failed request: its JSON-RPC code, a message, and the data (a diagnostic has `code` and `message` there).
-struct RpcError {
+pub(crate) struct RpcError {
     code: i64,
     message: String,
     data: Option<Json>,
@@ -180,6 +321,23 @@ fn invalid(message: impl Into<String>) -> RpcError {
 /// An error that carries a diagnostic code (E0006, E0007, E0008, E0010, E0014).
 fn diagnostic(code: &str, message: String) -> RpcError {
     RpcError { code: APP_ERROR, data: Some(json!({"code": code, "message": message})), message }
+}
+
+/// The `timeout` of a `wait` in ms: `WAIT_DEFAULT_MS` when it is absent, never negative (#122).
+fn wait_timeout(params: &Json) -> Result<i64, RpcError> {
+    if params.get("timeout").is_none() {
+        return Ok(WAIT_DEFAULT_MS);
+    }
+    let timeout = int_param(params, "timeout")?;
+    if timeout < 0 {
+        return Err(invalid("`timeout` must not be negative"));
+    }
+    Ok(timeout)
+}
+
+/// The E0035 of a `wait` that did not see the shell idle within `timeout` ms (#122).
+fn not_idle(timeout: i64) -> RpcError {
+    diagnostic("E0035", format!("the shell did not become idle within {timeout} ms"))
 }
 
 fn state_error(error: StateError) -> RpcError {
@@ -244,10 +402,96 @@ fn handler(node: &Node) -> Option<Owned> {
         .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
 }
 
+/// The `on_hover` handler of a node, if the element has one (#117).
+fn hover_handler(node: &Node) -> Option<Owned> {
+    node.props
+        .iter()
+        .find(|(label, _)| &**label == "on_hover")
+        .map(|(_, value)| value.clone())
+        .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
+}
+
+/// Whether `node` at `path` is a popup or a panel inside its surface (#118, #120). It is out of its parent's flow and gets no
+/// input there; the root of its own surface (path `0`) is an input node of that surface.
+fn is_popup_below_root(node: &Node, path: &str) -> bool {
+    path != "0" && node.kind.is_own_surface()
+}
+
+/// The name of a keyboard mode in the scene (#120): `never`, `on_demand` or `exclusive`.
+fn keyboard_name(keyboard: Keyboard) -> &'static str {
+    match keyboard {
+        Keyboard::Never => "never",
+        Keyboard::OnDemand => "on_demand",
+        Keyboard::Exclusive => "exclusive",
+    }
+}
+
+/// The `kind` of an open surface in `tree` (#118, #120): `bar`, or `popup` or `panel` with the name of its `parent` and its
+/// `position`. A panel also has its `output`, `keyboard` and `exclusive_zone`.
+fn surface_kind(map: &mut Map<String, Json>, open: &Open, all: &[Open]) {
+    match &open.kind {
+        SurfaceKind::Bar => {
+            map.insert("kind".into(), json!("bar"));
+        }
+        SurfaceKind::Popup { parent, position, .. } => {
+            let parent =
+                all.iter().find(|other| other.id == *parent).map(|other| other.name.clone()).unwrap_or_default();
+            map.insert("kind".into(), json!("popup"));
+            map.insert("parent".into(), json!(parent));
+            map.insert("position".into(), json!({"x": position.0, "y": position.1}));
+            map.insert("grab".into(), json!(grabs(open)));
+        }
+        SurfaceKind::Panel { parent, position, .. } => {
+            let parent =
+                all.iter().find(|other| other.id == *parent).map(|other| other.name.clone()).unwrap_or_default();
+            map.insert("kind".into(), json!("panel"));
+            map.insert("parent".into(), json!(parent));
+            map.insert("output".into(), json!(open.desc.output));
+            map.insert("position".into(), json!({"x": position.0, "y": position.1}));
+            if let Some(panel) = &open.desc.panel {
+                map.insert("keyboard".into(), json!(keyboard_name(panel.keyboard)));
+                map.insert("exclusive_zone".into(), json!(panel.exclusive_zone));
+            }
+        }
+    }
+}
+
+/// Whether an open surface is a popup that grabs (#118): it has an `on_dismiss`, so an outside press or `Escape` dismisses it.
+pub(crate) fn grabs(open: &Open) -> bool {
+    matches!(open.kind, SurfaceKind::Popup { .. }) && open.desc.popup.as_ref().is_some_and(|popup| popup.grab)
+}
+
+/// Whether an open surface can be dismissed by a press outside, `Escape` or lost focus (#125, ADR 0073): a grabbing popup, or
+/// a panel with an `on_dismiss`. A surface whose root is leaving is never dismissed.
+pub(crate) fn can_dismiss(open: &Open) -> bool {
+    let Some((node, _)) = open.last.as_ref() else {
+        return false;
+    };
+    if node.exiting {
+        return false;
+    }
+    match open.kind {
+        SurfaceKind::Popup { .. } => grabs(open),
+        SurfaceKind::Panel { .. } => dismiss_handler(node).is_some(),
+        SurfaceKind::Bar => false,
+    }
+}
+
+/// Adds `dismissed` to a reply when a press dismissed popups (#118): the names in call order, nothing when there are none.
+fn with_dismissed(mut reply: Json, dismissed: Vec<String>) -> Json {
+    if !dismissed.is_empty() {
+        reply["dismissed"] = json!(dismissed);
+    }
+    reply
+}
+
 /// The topmost node at (x, y) that has a handler, as its index path. Paint order is the tree's pre-order, so the last match
 /// is the topmost one (ADR 0031).
 fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Owned)>) {
-    let b = node.bounds;
+    if node.exiting || is_popup_below_root(node, path) {
+        return;
+    }
+    let b = node.painted;
     if let Some(value) = handler(node) {
         if x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h {
             *found = Some((path.to_string(), value));
@@ -274,7 +518,10 @@ fn contains(b: Bounds, x: f32, y: f32) -> bool {
 
 /// The topmost node at (x, y), of any kind, as its index path: the last one in paint order (pre-order), as `hit` walks.
 fn topmost(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<String>) {
-    if contains(node.bounds, x, y) {
+    if node.exiting || is_popup_below_root(node, path) {
+        return;
+    }
+    if contains(node.painted, x, y) {
         *found = Some(path.to_string());
     }
     for (i, child) in node.children.iter().enumerate() {
@@ -318,13 +565,108 @@ fn has(paths: &[String], path: &str) -> bool {
     paths.iter().any(|p| p == path)
 }
 
-/// Sets the hovered and pressed flags of a snapshot from the pointer of its surface, before layout reads them.
-pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer) {
+/// The pointer with its paths, which are paths of `old`, as paths of `new` (#125): a sibling that comes or leaves moves the
+/// index of a node, and its identity stays. A node that is not in `new` is left out.
+pub(crate) fn follow(pointer: &Pointer, old: &Node, new: &Node) -> Pointer {
+    let moved = |path: &String| path_of(new, &node_at(old, path).ok()?.ident, "0");
+    Pointer {
+        at: pointer.at,
+        hovered: pointer.hovered.iter().filter_map(moved).collect(),
+        pressed: pointer.pressed.as_ref().and_then(moved),
+    }
+}
+
+/// The index path of the node with the identity `ident` in `node`, which is at `path`, and below.
+fn path_of(node: &Node, ident: &str, path: &str) -> Option<String> {
+    if &*node.ident == ident {
+        return Some(path.to_string());
+    }
+    node.children.iter().enumerate().find_map(|(i, child)| path_of(child, ident, &format!("{path}/{i}")))
+}
+
+/// Sets the hovered, pressed and focused flags of a snapshot from the pointer and the focus of its surface, before layout
+/// reads them.
+pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer, focus: Option<&str>) {
     node.hovered = has(&pointer.hovered, path);
     node.pressed = pointer.pressed.as_deref() == Some(path);
+    node.focused = focus == Some(&*node.ident);
     for (i, child) in node.children.iter_mut().enumerate() {
-        mark(child, &format!("{path}/{i}"), pointer);
+        mark(child, &format!("{path}/{i}"), pointer, focus);
     }
+}
+
+/// The key handler of a node: its `on_key`, if the element has one (#115).
+fn key_handler(node: &Node) -> Option<Owned> {
+    node.props
+        .iter()
+        .find(|(label, _)| &**label == "on_key")
+        .map(|(_, value)| value.clone())
+        .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
+}
+
+/// The focus a click at `path` sets (#115): the identity of the nearest ancestor-or-self of that node with `on_key`, or
+/// None (the surface root).
+fn focus_from(root: &Node, path: &str) -> Option<Rc<str>> {
+    chain(path).into_iter().rev().find_map(|p| {
+        node_at(root, &p)
+            .ok()
+            .filter(|node| !node.exiting && key_handler(node).is_some())
+            .map(|node| node.ident.clone())
+    })
+}
+
+/// The focus a click at (x, y) sets (#115): from the topmost node there. None outside the surface.
+fn focus_at(root: &Node, x: f32, y: f32) -> Option<Rc<str>> {
+    let mut found = None;
+    topmost(root, "0", x, y, &mut found);
+    found.and_then(|path| focus_from(root, &path))
+}
+
+/// The path of the surface's root element (#115): the root node, or below it the first node that is not a component. A
+/// component is a wrapper, with no element of its own, so a key with no focus starts at the element the bar draws first.
+fn root_element(root: &Node) -> String {
+    let mut path = "0".to_string();
+    let mut node = root;
+    while let (Kind::Component { .. }, Some(first)) = (&node.kind, node.children.first()) {
+        node = first;
+        path.push_str("/0");
+    }
+    path
+}
+
+/// The index path of the node with the identity `ident`, if it is in the tree and not leaving (#115).
+fn path_of_ident(node: &Node, path: &str, ident: &str) -> Option<String> {
+    if node.exiting || is_popup_below_root(node, path) {
+        return None;
+    }
+    if &*node.ident == ident {
+        return Some(path.to_string());
+    }
+    node.children.iter().enumerate().find_map(|(i, child)| path_of_ident(child, &format!("{path}/{i}"), ident))
+}
+
+/// A key press as the `on_key` handlers get it (#115): the xkb key name, the text it produces and the modifiers. `logo`
+/// is the `super` modifier.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KeyPress {
+    pub(crate) name: String,
+    pub(crate) text: String,
+    pub(crate) ctrl: bool,
+    pub(crate) alt: bool,
+    pub(crate) shift: bool,
+    pub(crate) logo: bool,
+}
+
+/// The record a key handler takes (#115): its labels are sorted, as the record type of `on_key` is.
+fn key_record(press: &KeyPress) -> Owned {
+    owned_record(vec![
+        (Rc::from("alt"), owned_bool(press.alt)),
+        (Rc::from("ctrl"), owned_bool(press.ctrl)),
+        (Rc::from("name"), owned_str(&press.name)),
+        (Rc::from("shift"), owned_bool(press.shift)),
+        (Rc::from("super"), owned_bool(press.logo)),
+        (Rc::from("text"), owned_str(&press.text)),
+    ])
 }
 
 /// Whether a change from `before` to `after` restyles the nodes: a node whose hovered or pressed state changes and whose
@@ -343,7 +685,7 @@ fn restyles(node: &Node, path: &str, before: &Pointer, after: &Pointer) -> bool 
 fn pointer_position(params: &Json, root: &Node, action: PointerAction) -> Result<Option<(f32, f32)>, RpcError> {
     if let Some(path) = params.get("node") {
         let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
-        let b = node_at(root, path)?.bounds;
+        let b = node_at(root, path)?.painted;
         return Ok(Some((b.x + b.w / 2.0, b.y + b.h / 2.0)));
     }
     if params.get("x").is_some() || params.get("y").is_some() || action == PointerAction::Move {
@@ -354,37 +696,144 @@ fn pointer_position(params: &Json, root: &Node, action: PointerAction) -> Result
 
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Answers the requests that arrived since the last iteration (ADR 0031). Each request runs; then the shell settles and
-    /// renders, as after an event, and only then the answer is sent.
+    /// renders, as after an event, and only then the answer is sent. A `wait` on a real clock that is not idle is parked, and
+    /// answered by `serve_parked` (#122). After a reload, nothing is answered until the new generation has drawn its surfaces,
+    /// and what follows a `reload` is left for the next generation.
     pub(crate) fn serve_inspector(&mut self) {
+        if self.awaits_first_frame {
+            return;
+        }
         let requests = match &self.inspector {
             Some(inspector) => inspector.take(),
             None => return,
         };
-        for Request { stream, line } in requests {
-            let answer = self.answer(&line);
-            self.tree.settle();
-            self.frame();
-            reply(stream, &answer);
+        let mut requests = requests.into_iter();
+        for Request { stream, line } in requests.by_ref() {
+            match self.begin(&line) {
+                Begun::Answer(answer) => self.answer_on(stream, &answer),
+                Begun::Park { id, timeout } => {
+                    let started = self.tree.runtime().frame_time_ms();
+                    self.parked.push(Parked { stream, id, started, timeout });
+                }
+            }
+            if self.reload.reloaded.is_some() {
+                break;
+            }
+        }
+        if self.reload.reloaded.is_some() {
+            if let Some(inspector) = &self.inspector {
+                inspector.put_back(requests);
+            }
+            return;
+        }
+        self.serve_parked();
+    }
+
+    /// Settles and renders the tree as after an event, then sends `answer` on `stream`.
+    fn answer_on(&mut self, stream: UnixStream, answer: &Json) {
+        self.tree.settle();
+        self.frame();
+        reply(stream, answer);
+    }
+
+    /// Answers the parked `wait`s (#122): one whose shell is idle gets `waited` (the real time it took), one whose timeout has
+    /// passed gets E0035. The others stay parked, and the loop is woken to check them again within a frame: nothing is parked
+    /// while no `wait` is waiting, so the loop is not woken then.
+    fn serve_parked(&mut self) {
+        if self.parked.is_empty() {
+            return;
+        }
+        let now = self.tree.runtime().frame_time_ms();
+        for parked in std::mem::take(&mut self.parked) {
+            let waited = now - parked.started;
+            if self.is_idle() {
+                self.answer_on(parked.stream, &response(parked.id, Ok(json!({"waited": waited}))));
+            } else if waited >= parked.timeout {
+                self.answer_on(parked.stream, &response(parked.id, Err(not_idle(parked.timeout))));
+            } else {
+                self.parked.push(parked);
+            }
+        }
+        if !self.parked.is_empty() {
+            self.tree.runtime().wake_for_wait(FRAME_MS);
         }
     }
 
-    /// The answer to one request line: a JSON-RPC response, with the same id as the request.
-    fn answer(&mut self, line: &str) -> Json {
+    /// Reads a request and runs it, unless it is a `wait` on a real clock that is not idle: that one is parked (#122).
+    fn begin(&mut self, line: &str) -> Begun {
+        self.sync_revision();
         let request: Json = match serde_json::from_str(line) {
             Ok(request) => request,
             Err(e) => {
                 let error = RpcError { code: PARSE_ERROR, message: format!("parse error: {e}"), data: None };
-                return response(Json::Null, Err(error));
+                return Begun::Answer(response(Json::Null, Err(error)));
             }
         };
         let id = request.get("id").cloned().unwrap_or(Json::Null);
         let Some(method) = request.get("method").and_then(Json::as_str) else {
             let error = RpcError { code: INVALID_REQUEST, message: "a request needs a `method`".into(), data: None };
-            return response(id, Err(error));
+            return Begun::Answer(response(id, Err(error)));
         };
         let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+        if method == "wait" && !self.tree.runtime().is_fake() {
+            return match wait_timeout(&params) {
+                Err(error) => Begun::Answer(response(id, Err(error))),
+                Ok(_) if self.is_idle() => Begun::Answer(response(id, Ok(json!({"waited": 0})))),
+                Ok(timeout) => Begun::Park { id, timeout },
+            };
+        }
         let outcome = self.call(method, &params);
-        response(id, outcome)
+        Begun::Answer(response(id, outcome))
+    }
+
+    /// Whether the shell is idle (#122): no surface's motion runs, and no timer of the program is due within `FRAME_MS`.
+    fn is_idle(&mut self) -> bool {
+        if self.open.iter().any(|open| open.motion.is_running()) {
+            return false;
+        }
+        let runtime = self.tree.runtime();
+        let now = runtime.now_ms();
+        runtime.next_timer_due().is_none_or(|due| due > now + FRAME_MS)
+    }
+
+    /// Brings the revision up to date (#121). It changes when the structure of the tree changes: an element appears or
+    /// leaves, a `for` is reordered, a surface opens or closes, a reload installs new code. A text, a style, a prop value
+    /// or a size does not change it. Synced before each request, so a request and its answer see the same revision.
+    fn sync_revision(&mut self) {
+        let shape = self.shape_hash();
+        if matches!(self.revision_seen, Some(seen) if seen != shape) {
+            self.revision += 1;
+        }
+        self.revision_seen = Some(shape);
+    }
+
+    /// The hash of the structure the revision follows (#121): the reload generation and, per open surface in order, its id,
+    /// its name and the shape of its last tree.
+    fn shape_hash(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.reload.generation.hash(&mut hasher);
+        for open in &self.open {
+            (open.id, &open.name, open.last.is_some()).hash(&mut hasher);
+            if let Some((node, _)) = &open.last {
+                shape_of(node, &mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    /// The `revision` an action names (#121): when it is not the current one, the action is not performed and the error
+    /// carries the current revision (E0034). Without `revision` nothing is checked.
+    fn check_revision(&self, params: &Json) -> Result<(), RpcError> {
+        let Some(given) = params.get("revision") else {
+            return Ok(());
+        };
+        let given = given.as_u64().ok_or_else(|| invalid("`revision` must be a whole number"))?;
+        if given == self.revision {
+            return Ok(());
+        }
+        let message = format!("the tree changed since revision {given}");
+        let data = json!({"code": "E0034", "message": message, "revision": self.revision});
+        Err(RpcError { code: APP_ERROR, message, data: Some(data) })
     }
 
     fn call(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
@@ -394,20 +843,17 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "state.set" => self.state_set(params),
             "screenshot" => self.screenshot(params),
             "click" => self.click(params),
+            "find" => self.find(params),
+            "key" => self.key(params),
             "pointer" => self.pointer(params),
-            "time.advance" => self.time_advance(params),
+            "clock.advance" => self.clock_advance(params),
+            "wait" => self.wait_fake(params),
             "fake.log" => self.fake_log(params),
+            "logs" => self.logs(params),
+            "reload" => self.reload_now(),
             "reload.status" => Ok(self.reload_status()),
             _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
         }
-    }
-
-    /// The open surface named `name` (`bar-OUTPUT`).
-    fn open_named(&self, name: &str) -> Result<&Open, RpcError> {
-        self.open
-            .iter()
-            .find(|open| format!("bar-{}", open.desc.output) == name)
-            .ok_or_else(|| invalid(format!("no open surface `{name}`")))
     }
 
     /// `tree {surface?}`: the scene of each open surface, or of the one named (ADR 0031).
@@ -418,14 +864,23 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let Some((node, _)) = &open.last else {
                 continue;
             };
-            let name = format!("bar-{}", open.desc.output);
+            let name = open.name.clone();
             match only {
                 Some(only) if only != name => {}
                 _ => {
                     let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
+                    crate::mark_reduced_motion(&mut scene, open.motion.reduced());
                     if let Json::Object(map) = &mut scene {
                         map.insert("frames".into(), json!(open.frames));
                         map.insert("layout".into(), json!(open.pass.name()));
+                        surface_kind(map, open, &self.open);
+                        let warnings: Vec<Json> = crate::duplicate_ids(node)
+                            .into_iter()
+                            .map(|(id, paths)| json!({"code": "W0015", "id": id, "paths": paths}))
+                            .collect();
+                        if !warnings.is_empty() {
+                            map.insert("warnings".into(), json!(warnings));
+                        }
                     }
                     surfaces.insert(name, scene);
                 }
@@ -436,7 +891,42 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 return Err(invalid(format!("no open surface `{only}`")));
             }
         }
-        Ok(json!({"generation": self.reload.generation, "surfaces": surfaces}))
+        Ok(json!({"generation": self.reload.generation, "revision": self.revision, "surfaces": surfaces}))
+    }
+
+    /// `find {surface?, type?, text?, id?}` (#121): the nodes of the open surfaces, or of `surface`, that match every
+    /// criterion given. `type` is the node type as the scene writes it, `text` is a part of the node's `text` prop (case
+    /// sensitive), `id` is the node's id. The matches are in the order of the surfaces, then in tree order. At least one
+    /// criterion is needed.
+    fn find(&self, params: &Json) -> Result<Json, RpcError> {
+        let optional = |key: &str| -> Result<Option<&str>, RpcError> {
+            match params.get(key) {
+                Some(value) => value.as_str().map(Some).ok_or_else(|| invalid(format!("`{key}` must be a string"))),
+                None => Ok(None),
+            }
+        };
+        let (kind, text, id) = (optional("type")?, optional("text")?, optional("id")?);
+        if kind.is_none() && text.is_none() && id.is_none() {
+            return Err(invalid("`find` needs `type`, `text` or `id`"));
+        }
+        let only = optional("surface")?;
+        if let Some(only) = only {
+            if !self.open.iter().any(|open| open.name == only && open.last.is_some()) {
+                return Err(invalid(format!("no open surface `{only}`")));
+            }
+        }
+        let criteria = Criteria { kind, text, id };
+        let mut matches = Vec::new();
+        for open in &self.open {
+            let Some((node, _)) = &open.last else {
+                continue;
+            };
+            if only.is_some_and(|only| only != open.name) {
+                continue;
+            }
+            criteria.search(node, "0", &open.name, &mut matches);
+        }
+        Ok(json!({"matches": matches, "revision": self.revision}))
     }
 
     /// `reload.status`: the generation, whether changes wait for the reload, whether the last reload had no errors, the
@@ -498,7 +988,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             None => frame.clone(),
             Some(path) => {
                 let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
-                let b = node_at(root, path)?.bounds;
+                let b = node_at(root, path)?.painted;
                 let pixel = |v: f32| (v * scale).round().max(0.0) as u32;
                 crop(frame, pixel(b.x), pixel(b.y), pixel(b.w), pixel(b.h))
                     .ok_or_else(|| invalid(format!("the node `{path}` has no area on the surface")))?
@@ -528,12 +1018,21 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         index: usize,
         action: PointerAction,
         at: Option<(f32, f32)>,
-    ) -> Result<(Pointer, Option<String>), RpcError> {
+    ) -> Result<(Pointer, Option<String>, Vec<String>), RpcError> {
         let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
         let before = self.open[index].pointer.clone();
+        if action == PointerAction::Down {
+            // A press outside a grabbing popup dismisses it and is consumed, as a Wayland grab does (#118).
+            let (dismissed, dismissal) = self.dismiss_outside(index);
+            dismissal?;
+            if !dismissed.is_empty() {
+                return Ok((before, None, dismissed));
+            }
+        }
         let mut pointer = before.clone();
         let mut clicked = None;
         let mut handler_to_run = None;
+        let mut focus_to_set = None;
         match action {
             PointerAction::Leave => pointer = Pointer::default(),
             PointerAction::Move | PointerAction::Down | PointerAction::Up => {
@@ -546,7 +1045,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     PointerAction::Up => {
                         if let Some(path) = pointer.pressed.take() {
                             if let (Ok(node), Some((x, y))) = (node_at(&root, &path), pointer.at) {
-                                if contains(node.bounds, x, y) {
+                                if contains(node.painted, x, y) {
+                                    focus_to_set = Some(focus_at(&root, x, y));
                                     if let Some(value) = handler(node) {
                                         handler_to_run = Some(value);
                                         clicked = Some(path);
@@ -559,34 +1059,72 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 }
             }
         }
+        if let Some(focus) = focus_to_set {
+            self.set_focus(index, focus);
+        }
         let scope = self.open[index].scope;
         if restyles(&root, "0", &before, &pointer) {
             self.tree.damage(scope);
         }
         self.open[index].pointer = pointer.clone();
-        if let Some(value) = handler_to_run {
-            self.run_handler(&value)?;
+        let hover = self.run_hover(&root, &before.hovered, &pointer.hovered);
+        let clicking = match handler_to_run {
+            Some(value) => self.run_handler(&value),
+            None => Ok(()),
+        };
+        hover?;
+        clicking?;
+        Ok((pointer, clicked, Vec::new()))
+    }
+
+    /// Calls the `on_hover` handlers for a change of the hovered paths (#117): the nodes the pointer left are called with
+    /// `false`, deepest first, then the nodes it entered are called with `true`, from the root down. Each call is a
+    /// transaction (`run_closure`); a panic does not stop the other calls, and the first error is returned. A path that is
+    /// not in `root`, or a node that is exiting, is skipped.
+    fn run_hover(&mut self, root: &Node, before: &[String], after: &[String]) -> Result<(), RpcError> {
+        let left = before.iter().rev().filter(|path| !has(after, path)).map(|path| (path.clone(), false));
+        let entered = after.iter().filter(|path| !has(before, path)).map(|path| (path.clone(), true));
+        let calls: Vec<(String, bool)> = left.chain(entered).collect();
+        let mut first = Ok(());
+        for (path, hovered) in calls {
+            let handler = node_at(root, &path).ok().filter(|node| !node.exiting).and_then(hover_handler);
+            let Some(value) = handler else {
+                continue;
+            };
+            if let Err(error) = self.run_closure(&value, vec![owned_bool(hovered)]) {
+                if first.is_ok() {
+                    first = Err(error);
+                }
+            }
         }
-        Ok((pointer, clicked))
+        first
     }
 
     /// `click {surface, x, y}` or `{surface, node}`: runs the handler of the topmost node at the point, or of the node
     /// (ADR 0031). The result is the index path of the node whose handler ran, or null.
     fn click(&mut self, params: &Json) -> Result<Json, RpcError> {
-        let open = self.open_named(str_param(params, "surface")?)?;
-        let root = open.last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
-        let target = match params.get("node") {
+        self.check_revision(params)?;
+        let index = self.open_index(str_param(params, "surface")?)?;
+        let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
+        let (dismissed, dismissal) = self.dismiss_outside(index);
+        dismissal?;
+        if !dismissed.is_empty() {
+            return Ok(with_dismissed(json!({"clicked": null}), dismissed));
+        }
+        let (target, focus) = match params.get("node") {
             Some(path) => {
                 let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
-                handler(node_at(&root, path)?).map(|value| (path.to_string(), value))
+                let target = handler(node_at(&root, path)?).map(|value| (path.to_string(), value));
+                (target, focus_from(&root, path))
             }
             None => {
                 let (x, y) = (num_param(params, "x")?, num_param(params, "y")?);
                 let mut found = None;
                 hit(&root, "0", x as f32, y as f32, &mut found);
-                found
+                (found, focus_at(&root, x as f32, y as f32))
             }
         };
+        self.set_focus(index, focus);
         let Some((path, value)) = target else {
             return Ok(json!({"clicked": null}));
         };
@@ -594,10 +1132,70 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Ok(json!({"clicked": path}))
     }
 
+    /// `key {surface, key, text?, mods?}` (#115): delivers a key press to the surface, as the keyboard would (see
+    /// `deliver_key`). `key` is the xkb keysym name (`Escape`, `Down`, `a`); `text` is what the key produces (default empty);
+    /// `mods` is a comma list of `ctrl`, `alt`, `shift` and `super` (E0033 for another name). The result is the path of the
+    /// node that handled the key (null when none did) and the path of the focused node (null for the surface root).
+    fn key(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
+        let index = self.open_index(str_param(params, "surface")?)?;
+        let name = str_param(params, "key")?;
+        if name.is_empty() {
+            return Err(invalid("`key` must not be empty"));
+        }
+        let text = match params.get("text") {
+            Some(text) => text.as_str().ok_or_else(|| invalid("`text` must be a string"))?,
+            None => "",
+        };
+        let mut press = KeyPress { name: name.to_string(), text: text.to_string(), ..KeyPress::default() };
+        if let Some(mods) = params.get("mods") {
+            let mods = mods.as_str().ok_or_else(|| invalid("`mods` must be a string"))?;
+            for modifier in mods.split(',').map(str::trim).filter(|m| !m.is_empty()) {
+                match modifier {
+                    "ctrl" => press.ctrl = true,
+                    "alt" => press.alt = true,
+                    "shift" => press.shift = true,
+                    "super" => press.logo = true,
+                    other => {
+                        return Err(diagnostic(
+                            "E0033",
+                            format!("unknown key modifier `{other}`; the modifiers are ctrl, alt, shift, super"),
+                        ))
+                    }
+                }
+            }
+        }
+        let (handled_by, focused, dismissed) = self.key_press(index, &press)?;
+        let mut reply = json!({"handled_by": handled_by, "focused": focused});
+        if let Some(dismissed) = dismissed {
+            reply["dismissed"] = json!(dismissed);
+        }
+        Ok(reply)
+    }
+
+    /// A key press of the keyboard focus of the backend on the open surface `id` (#116, ADR 0071): the same as a `key`
+    /// request, and as the shell applies it between two iterations of the loop. A surface that is not open does nothing; a
+    /// panic in a handler is reported and the run goes on.
+    pub(crate) fn key_event(&mut self, id: SurfaceId, press: &KeyPress) {
+        let Some(index) = self.open.iter().position(|open| open.id == id) else {
+            return;
+        };
+        let _ = self.key_press(index, press);
+    }
+
+    /// Delivers `press` to the open surface at `index` (#115, #118): `deliver_key`, then `Escape` that no handler took
+    /// dismisses a popup with an `on_dismiss`. The result is the handling path, the focused path and the dismissed popup.
+    fn key_press(&mut self, index: usize, press: &KeyPress) -> Result<KeyOutcome, RpcError> {
+        let (handled_by, focused) = self.deliver_key(index, press)?;
+        let dismissed = if handled_by.is_none() && press.name == "Escape" { self.dismiss_escape(index)? } else { None };
+        Ok((handled_by, focused, dismissed))
+    }
+
     /// `pointer {surface, x, y | node, action}` with `action` `move`, `down`, `up` or `leave` (SPEC 11.4, ADR 0033 point 5):
     /// drives the hover and pressed state of the surface. `down` presses the node `pointer_position` names; `up` over the
     /// pressed node runs its handler, as `click` does. The result is the hovered paths, the pressed path and the clicked path.
     fn pointer(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
         let index = self.open_index(str_param(params, "surface")?)?;
         let action = str_param(params, "action")?;
         if !matches!(action, "move" | "down" | "up" | "leave") {
@@ -617,30 +1215,130 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 pointer_position(params, &root, action)?
             }
         };
-        let (pointer, clicked) = self.drive_pointer(index, action, at)?;
-        Ok(json!({"hovered": pointer.hovered, "pressed": pointer.pressed, "clicked": clicked}))
+        let (pointer, clicked, dismissed) = self.drive_pointer(index, action, at)?;
+        let reply = json!({"hovered": pointer.hovered, "pressed": pointer.pressed, "clicked": clicked});
+        Ok(with_dismissed(reply, dismissed))
+    }
+
+    /// The surfaces from `id` up to its root, `id` first (#118).
+    pub(crate) fn ancestry(&self, id: SurfaceId) -> Vec<SurfaceId> {
+        let mut chain = vec![id];
+        loop {
+            let parent = self.open.iter().find(|open| open.id == *chain.last().expect("the chain has an id"));
+            match parent.map(|open| &open.kind) {
+                Some(SurfaceKind::Popup { parent, .. } | SurfaceKind::Panel { parent, .. }) => chain.push(*parent),
+                _ => return chain,
+            }
+        }
+    }
+
+    /// An outside press on the surface at `index` (#118): every open popup that grabs, and is neither that surface nor one
+    /// of its ancestors, is dismissed, the deepest first (a popup's children before it). Each `on_dismiss` runs once; a panic
+    /// does not stop the others. Returns the names of the dismissed popups in call order, and the first error.
+    fn dismiss_outside(&mut self, index: usize) -> (Vec<String>, Result<(), RpcError>) {
+        let ancestors = self.ancestry(self.open[index].id);
+        let candidates: Vec<usize> = self
+            .open
+            .iter()
+            .enumerate()
+            .filter(|(_, open)| can_dismiss(open) && !ancestors.contains(&open.id))
+            .map(|(at, _)| at)
+            .collect();
+        self.dismiss(candidates)
+    }
+
+    /// Runs the dismissal of the open popups at `candidates` (indices of `open`) (#118, #119): the deepest first, each
+    /// `on_dismiss` once and as its own transaction. A panic does not stop the others. Shared by a press outside and by the
+    /// compositor's `popup_done`. Returns the names of the dismissed popups in call order, and the first error.
+    pub(crate) fn dismiss(&mut self, candidates: Vec<usize>) -> (Vec<String>, Result<(), RpcError>) {
+        let mut candidates: Vec<(usize, usize)> =
+            candidates.into_iter().map(|at| (self.ancestry(self.open[at].id).len(), at)).collect();
+        candidates.sort_by_key(|&(depth, _)| std::cmp::Reverse(depth));
+        let mut dismissed = Vec::new();
+        let mut first = Ok(());
+        for (_, at) in candidates {
+            let Some(value) = self.open[at].last.as_ref().and_then(|(node, _)| dismiss_handler(node)) else {
+                continue;
+            };
+            dismissed.push(self.open[at].name.clone());
+            if let Err(error) = self.run_closure(&value, Vec::new()) {
+                if first.is_ok() {
+                    first = Err(error);
+                }
+            }
+        }
+        (dismissed, first)
+    }
+
+    /// `Escape` that no handler took on the surface at `index` (#118): a popup with an `on_dismiss` runs it. Returns the name
+    /// of the popup dismissed, or None.
+    fn dismiss_escape(&mut self, index: usize) -> Result<Option<String>, RpcError> {
+        if !can_dismiss(&self.open[index]) {
+            return Ok(None);
+        }
+        let Some(value) = self.open[index].last.as_ref().and_then(|(node, _)| dismiss_handler(node)) else {
+            return Ok(None);
+        };
+        let name = self.open[index].name.clone();
+        self.run_closure(&value, Vec::new())?;
+        Ok(Some(name))
     }
 
     /// The index of the open surface named `name` in `open` (`bar-OUTPUT`).
     fn open_index(&self, name: &str) -> Result<usize, RpcError> {
-        self.open
-            .iter()
-            .position(|open| format!("bar-{}", open.desc.output) == name)
-            .ok_or_else(|| invalid(format!("no open surface `{name}`")))
+        self.open.iter().position(|open| open.name == name).ok_or_else(|| invalid(format!("no open surface `{name}`")))
+    }
+
+    /// Sets the focus of the open surface at `index` (#115). A change damages the surface, so its next frame shows it.
+    fn set_focus(&mut self, index: usize, focus: Option<Rc<str>>) {
+        if self.open[index].focus != focus {
+            self.open[index].focus = focus;
+            let scope = self.open[index].scope;
+            self.tree.damage(scope);
+        }
+    }
+
+    /// Delivers a key to the open surface at `index` (#115): it starts at the focused node, or at the root when none is
+    /// focused, and bubbles to the root. Each node on the way that has `on_key` is called with the record; `true` stops
+    /// the bubble. A panic stops it too (it is an error). Leaving nodes are skipped. The result is the path of the node
+    /// that handled the key and the path of the focused node.
+    fn deliver_key(&mut self, index: usize, press: &KeyPress) -> Result<(Option<String>, Option<String>), RpcError> {
+        let root = self.open[index].last.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?.0.clone();
+        let focused = self.open[index].focus.as_deref().and_then(|ident| path_of_ident(&root, "0", ident));
+        let start = focused.clone().unwrap_or_else(|| root_element(&root));
+        for path in chain(&start).into_iter().rev() {
+            let node = node_at(&root, &path)?;
+            if node.exiting {
+                continue;
+            }
+            let Some(value) = key_handler(node) else {
+                continue;
+            };
+            let handled = self.run_closure(&value, vec![key_record(press)])?;
+            if handled.words()[0] != 0 {
+                return Ok((Some(path), focused));
+            }
+        }
+        Ok((None, focused))
     }
 
     /// Runs a handler as a transaction (ADR 0009, ADR 0031): if it panics, its writes to state are undone, the panic is
     /// reported, and the error goes back to the client. Actions it has already made are not undone.
     fn run_handler(&mut self, value: &Owned) -> Result<(), RpcError> {
+        self.run_closure(value, Vec::new()).map(|_| ())
+    }
+
+    /// Runs a closure with `args` as a transaction, as `run_handler` does, and returns its result (#115).
+    fn run_closure(&mut self, value: &Owned, args: Vec<Owned>) -> Result<Owned, RpcError> {
         // Where the handler is written, for the stack of a panic: found through the session's evaluator (a JIT closure is not
         // a function index of the program, ADR 0049).
         let session = self.tree.runtime().session();
         let span = session.body_span(value).expect("a handler is a closure or a function");
         session.begin_writes();
-        match session.call_closure(ROOT_OWNER, value, Vec::new(), span) {
-            Ok(_) => {
+        match session.call_closure(ROOT_OWNER, value, args, span) {
+            Ok(result) => {
                 session.commit_writes();
-                Ok(())
+                Ok(result)
             }
             Err(panic) => {
                 session.rollback_writes();
@@ -656,21 +1354,121 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
-    /// `time.advance {ms}`: moves the fake clock forward by `ms`, running the timers due on the way (ADR 0031).
-    fn time_advance(&mut self, params: &Json) -> Result<Json, RpcError> {
-        let ms = int_param(params, "ms")?;
-        if ms < 0 {
-            return Err(invalid("`ms` must not be negative"));
+    /// `clock.advance {by}` or `clock.advance {settle: true}` (ADR 0031, ADR 0067; renamed from `time.advance` in #122). `by` moves the fake clock forward in frames:
+    /// each timer due on the way runs, then the tree is settled and a frame drawn, so a state change inside the span starts
+    /// its transition at its own time. `settle` steps frames of `FRAME_MS` while a transition runs, and stops with E0032
+    /// after `SETTLE_LIMIT_MS`. The reply is the fake time that passed.
+    fn clock_advance(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let by = params.get("by");
+        let settle = params.get("settle");
+        let advanced = match (by, settle) {
+            (Some(_), None) => {
+                let by = int_param(params, "by")?;
+                if by < 0 {
+                    return Err(invalid("`by` must not be negative"));
+                }
+                self.advance_frames(by)?;
+                by
+            }
+            (None, Some(Json::Bool(true))) => self.settle_transitions()?,
+            _ => return Err(invalid("`clock.advance` takes `by` or `settle: true`, one of them")),
+        };
+        Ok(json!({"advanced": advanced}))
+    }
+
+    /// `wait {timeout?}` on a fake clock (#122): steps frames of `FRAME_MS` (the timers due on the way run) until the shell is
+    /// idle. The reply is the fake time that passed; E0035 once `timeout` of fake time has passed without it.
+    fn wait_fake(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let timeout = wait_timeout(params)?;
+        let start = self.tree.runtime().now_ms();
+        loop {
+            let elapsed = self.tree.runtime().now_ms() - start;
+            if self.is_idle() {
+                return Ok(json!({"waited": elapsed}));
+            }
+            if elapsed >= timeout {
+                return Err(not_idle(timeout));
+            }
+            self.advance_frames(FRAME_MS.min(timeout - elapsed))?;
         }
+    }
+
+    /// Moves the fake clock forward by `by` ms in frames (see `clock_advance`).
+    fn advance_frames(&mut self, ms: i64) -> Result<(), RpcError> {
+        let target = self.tree.runtime().now_ms().saturating_add(ms);
+        while let Some(due) = self.tree.runtime().next_due().filter(|due| *due <= target) {
+            self.move_clock(due)?;
+            self.tree.settle();
+            self.frame();
+        }
+        self.move_clock(target)?;
+        // A frame at the target itself, so that the transitions show their state at this time (the frames of the ticks
+        // come every FRAME_MS, and the target is not always one of them).
+        self.frame_due.set(true);
+        self.tree.settle();
+        self.frame();
+        Ok(())
+    }
+
+    /// Steps frames until no transition runs: the fake time that passed. E0032 after `SETTLE_LIMIT_MS`.
+    fn settle_transitions(&mut self) -> Result<i64, RpcError> {
+        let start = self.tree.runtime().now_ms();
+        while self.open.iter().any(|open| open.motion.is_running()) {
+            if self.tree.runtime().now_ms() - start >= SETTLE_LIMIT_MS {
+                return Err(diagnostic("E0032", "the animations did not settle within 60 s".into()));
+            }
+            self.advance_frames(FRAME_MS)?;
+        }
+        Ok(self.tree.runtime().now_ms() - start)
+    }
+
+    /// Moves the fake clock to `time` (running the timers due on the way) and reports the panics of the callbacks.
+    fn move_clock(&mut self, time: i64) -> Result<(), RpcError> {
         let runtime = self.tree.runtime();
-        if let Err(message) = runtime.advance(ms) {
+        let delta = time - runtime.now_ms();
+        if let Err(message) = runtime.advance(delta) {
             return Err(diagnostic("E0014", message));
         }
-        let panics = runtime.take_panics();
+        let panics = self.tree.runtime().take_panics();
         for panic in &panics {
             self.report(panic);
         }
-        Ok(json!({"advanced": ms}))
+        Ok(())
+    }
+
+    /// `reload` (#122): runs a hot reload now, as the watcher does once the edits have settled, even when no file changed. The
+    /// project is checked; with no errors the new generation is installed, and the loop stops after this answer, so that the
+    /// driver runs the new program. The answer is `reload.status` after the reload. A shell that does not reload refuses it.
+    fn reload_now(&mut self) -> Result<Json, RpcError> {
+        if self.reload.check.is_none() {
+            return Err(RpcError { code: INVALID_REQUEST, message: "this shell does not reload".into(), data: None });
+        }
+        self.reload.due.set(true);
+        self.reload.run_due();
+        if self.reload.reloaded.is_some() {
+            // Measured when the new generation has started, after this answer: the values here are those of the reload before.
+            self.reload.ms = None;
+            self.reload.compiled = None;
+        }
+        Ok(self.reload_status())
+    }
+
+    /// `logs {since?}` (#122): the entries of the log whose `seq` is greater than `since` (all when it is absent), in order,
+    /// and `next`, the `since` to pass next time: the last `seq` answered, or `since` itself when none came.
+    fn logs(&self, params: &Json) -> Result<Json, RpcError> {
+        let since = match params.get("since") {
+            None => 0,
+            Some(value) => value.as_u64().ok_or_else(|| invalid("`since` must be a whole number"))?,
+        };
+        let entries = kachel_ir::log::entries_since(since);
+        let next = entries.last().map_or(since, |entry| entry.seq);
+        let entries: Vec<Json> = entries
+            .iter()
+            .map(|entry| {
+                json!({"seq": entry.seq, "time": entry.time, "stream": entry.stream.name(), "text": entry.text})
+            })
+            .collect();
+        Ok(json!({"entries": entries, "next": next}))
     }
 
     /// `fake.log {service}`: the actions the fake of the service recorded so far, as an array (ADR 0031).

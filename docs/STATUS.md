@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-21
+Last update: 2026-12-22
 
 ## Where we are
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
@@ -144,6 +144,82 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   pages out the executable's clean `r--p` mappings; the user's idle VmRSS on niri is 23.8 MB with a user-owned binary.
   A binary in the Nix store (`nix build .#kachel`) stays at about 40 MB: the kernel does not page out files the process
   cannot write; those pages are reclaimable cache (ADR 0058 amendment, accepted by the user).
+
+## M5 specified
+M5 "Motion and panels" was settled with the user in a grilling session (2026-12-21): spec issue #106 (milestone M5),
+tickets #107–#127 (M5-00 to M5-20, native "blocked by" dependencies); integration branch `m5-motion-panels` from `main`. `kachel serve`, the LSP and theming from
+the wallpaper moved to a new M6 "Editor and theming"; later milestones moved by one (SPEC 13). Decisions: guides in
+`kachel doc` first (LANGUAGE.md down to 800 lines), one frame clock, style transitions plus `spring`/`tween`,
+`starting`/`exiting`, `translate`/`scale`, shadows, linear gradients, `self_*`, `flex_wrap`, keyboard without a text
+field, `on_hover`, `Popup`, `shell.panel`, inspector `find`/`id`/revisions/`key`/`clock`/`wait`/`logs`/`reload`,
+`kachel mcp`, Reduce Motion; incremental frames only if the demo panel's 60 Hz slide takes over 2 ms a frame or 5 % CPU.
+New glossary terms: animated binding, frame clock, panel, popup, revision, transition.
+Progress on `m5-motion-panels` (strictly one ticket after another; work orders in `/home/dev/.cache/kachel-m5-notes/`):
+- #107 (M5-00) done: `kachel doc guides`, `kachel doc guide NAME [--json]`, E0031; guides in `docs/guides/` (styles,
+  motion, surfaces, services, inspector, tools) embedded in the binary, their blocks checked on both backends;
+  LANGUAGE.md 790 lines (budget 800, ADR 0061 amendment).
+- #108 (M5-01) done, ADR 0067 (proposed): `transition_colors`, `duration_*`, `ease_*`; OKLab transitions per node path
+  (`kachel-ui/src/motion.rs`); a 16 ms fake-time frame tick only while animating; scene `animations`; inspector
+  `time.advance ms=|settle=true` (E0032), steps `advance`/`settle`; `render --at`/`--settle`; golden steps cases run on
+  both backends. `motion` guide written.
+- #109 (M5-02) done: on Wayland the frame callbacks are the frame clock (`BackendEvent::Frame`, `paces_frames`, ADR 0032
+  amendment); motion uses the monotonic `Runtime::frame_time_ms`. Headless sway: a 300 ms fade draws ~20 frames, then none.
+- #110 (M5-03) done, ADR 0068 (proposed): `kachel/motion` with `spring`/`tween` (identity in code; sites checked by
+  E0327, lowered to hidden `$spring:`/`$tween:` props), analytic springs and tweens per field before the layout.
+- #111 (M5-04) done, ADR 0033 amendment: `translate_*`, `scale_*` (paint-only, painted bounds for paint and hit testing),
+  groups `transition`/`_opacity`/`_transform`/`_all`/`_none`, `delay_*`.
+- #112 (M5-05) done, ADR 0069 (proposed): stable node idents; `starting`/`exiting` with ghosts that keep their place and
+  take no input; keyed `for` items keep their identity.
+- #113 (M5-06) done, ADR 0070 (proposed): Tailwind v4 shadows (erf blur on the GPU), linear gradients in OKLab,
+  `transition_shadow`.
+- #114 (M5-07) done: `self_*`, `flex_wrap` (ADR 0033 amendment).
+- #115 (M5-08) done, ADR 0071 (proposed): `on_key` with focus by click and bubbling; inspector `key`, E0033.
+- #117 (M5-10) done: `on_hover` (ADR 0033 amendment). #116 (keyboard on Wayland) moves after #120: bars take no keyboard
+  focus, so its sway test needs a panel.
+- #118 (M5-11) done, ADR 0072 (proposed): `Popup` headless (positioner with flip and slide, `popup-N` surfaces, grabs
+  only with `on_dismiss`, outside click and Escape). Wayland popups follow in #119 (W0014 until then).
+- #120 (M5-13) done, ADR 0073 (proposed): panels are the `Panel` element (not `shell.panel`), layer surfaces on Wayland.
+- #116 (M5-09) done: keys on Wayland (xkbcommon), focus per panel mode; the release build embeds the guides again.
+- #119 (M5-12) done (ADR 0032 and 0072 amendments): popups are xdg_popups of the layer surface (or the outer popup),
+  placed by xdg_positioner; the gap is part of the anchor rectangle (sway keeps an offset on a flip), the compositor's
+  position (configure) is what the inspector reports, grabs with the serial of the last press or key, popup_done runs the
+  shared dismissal, reposition on xdg_wm_base v3. Sway gives a popup of a layer surface no keyboard focus, so backend keys
+  go to the newest grabbing popup of the focused surface. Sway test: flip above a bottom bar, keys in a popup of an
+  Exclusive panel, dismissal by a desktop click and by a bar click. Work orders for #121, #122, #124 are written.
+- #121 (M5-14) done (ADR 0031 amendment): `id` on every element, W0015 for duplicates (check and runtime), inspector `find`,
+  `revision` in `tree`/`find` and E0034 for a stale action. The revision counts changes of the tree's structure, not state
+  writes: a ticking clock would make every revision stale. The sample bar has the ids `clock` and `ws-N`.
+- #122 (M5-15) done (ADR 0031 amendment): inspector `clock.advance` (was `time.advance`), `wait` (E0035), `logs` (ring of
+  1000 lines), `reload`. The inspector lives across a reload: same socket, requests and parked waits carried on, revision
+  + 1; a reload to a program without a surface therefore keeps the run alive.
+- #124 (M5-17) done (ADR 0068 amendment): `KACHEL_REDUCED_MOTION=1`, read once at the start: colours and opacity run, every
+  other field jumps, elements with a moving `starting`/`exiting` fade in place in 150 ms; scene key `reduced_motion`.
+- #123 (M5-16) done, ADR 0074 (proposed): `kachel mcp`, an MCP server over stdio with one tool per inspector method; attached
+  to a running shell (looked up at every call) or `--headless PATH` (a child process that ends with the server). Written by
+  hand, both protocol eras. `reload` answers `ms` and `compiled` as null; `reload.status` has them.
+- #125 (M5-18) done, checked by the user on niri: `on_dismiss` on `Panel` (ADR 0073 amendment), the calendar
+  panel of the sample bar, and a fix: popups and panels never showed their `starting`, `exiting` and transitions, as their
+  layout folded the styles over the shown values; each now runs its own motion.
+- #126 (M5-19) done, ADR 0075 (decided by the user): `KACHEL_FRAME_LOG=FILE` (W0016) and `scripts/panel-motion.sh BIN [headless|wayland]`; popups and
+  panels reuse the layout of a paint-only frame (ADR 0064 amendment). Calendar slide, headless, release, N100: median
+  1.29 ms CPU a frame (1.61 ms before the reuse), p95 1.7 ms. The panel's own layout is about 0.02 ms of it; the
+  passes that fold the styles and step the motion of both trees about 0.65 ms; the panel's content is folded in both.
+  On niri (user): 2.2 ms a frame, 11.6 % CPU, over both thresholds, but not because of the layout: incremental taffy and
+  damage rectangles are deferred, and #128 (M5-19b) makes the frames of popups and panels cheaper.
+- #128 (M5-19b) done (ADR 0075 amendment): a surface whose draw list did not change is not presented; `present_us` and `presented`
+  in the frame log. Headless 1.29 -> 1.25 ms a frame; in the sample bar no present is saved, as its date glides with the
+  calendar. Not measured on niri (the user's runs used an older binary); the user leaves the topic for later.
+- #127 (M5-20) done: read-only review (Haiku, `/home/dev/.cache/kachel-m5-notes/review-m5.md`), checked by Claude. Fixed: `spring`
+  and `tween` on gradient stops jumped; on `s.shadow_color` they are E0327 now (ADR 0068); closed surfaces left entries in the
+  shell; W0014 reworded; goldens for the panel on the focused output, `self_auto`, `flex_nowrap` and a panel's width spring.
+  Suite 617 passed, 0 failed, 8 ignored.
+- The flake builds the `kachel` package with crane (ADR 0065 amendment, the user); built by the user.
+- **M5 is done**: checked by the user on niri and merged into `main` (2026-12-22). Open: the review of ADRs 0067-0074 by the user.
+  Known gaps are in the comments on #106.
+- Sample bar demos (the user tests each ticket on niri): workspace buttons fade on hover, press in (`scale_95`); the focused
+  one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
+  hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top
+  right, which Escape, a click elsewhere or a second click on the clock closes.
 
 ## M3 done
 M3 "Speed" is done on `m3-speed` (spec #34, tickets #51–#84; #85, the 2× speed goal, is later). Details below under "Next".

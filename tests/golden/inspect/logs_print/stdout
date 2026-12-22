@@ -1,0 +1,5 @@
+$ inspect --socket {socket} click surface=bar-HEADLESS-1 x=1 y=1
+clicked 0/0
+$ inspect --socket {socket} logs
+out: starting
+out: clicked 1

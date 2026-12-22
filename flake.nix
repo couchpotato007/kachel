@@ -7,9 +7,10 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    crane.url = "github:ipetkov/crane";
   };
 
-  outputs = { self, nixpkgs, rust-overlay }:
+  outputs = { self, nixpkgs, rust-overlay, crane }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system:
@@ -24,30 +25,35 @@
       toolchain = pkgs: pkgs.rust-bin.stable.latest.default;
       # The `kachel` binary (`nix build .#kachel`). A run path lets it find the run-time libraries outside the devshell,
       # without `LD_LIBRARY_PATH`, which would leak into the processes the shell spawns. The tests run in the devshell
-      # (they need lavapipe and sway), so `doCheck` is off.
+      # (they need lavapipe and sway), so `doCheck` is off. crane builds the dependencies as a derivation of their own, which
+      # is kept until Cargo.lock, a Cargo.toml or the toolchain changes: a change in crates/ compiles only the kachel crates.
       kachel = pkgs:
         let
-          rustPlatform = pkgs.makeRustPlatform {
-            cargo = toolchain pkgs;
-            rustc = toolchain pkgs;
+          craneLib = (crane.mkLib pkgs).overrideToolchain toolchain;
+          common = {
+            pname = "kachel";
+            version = "0.1.0";
+            # Only what the build reads: the workspace manifests, the crates (the bundled fonts and shaders are in crates/) and
+            # the feature guides that `kachel doc` embeds (ADR 0061).
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ./docs/guides ];
+            };
+            cargoExtraArgs = "--locked -p kachel-cli";
+            strictDeps = true;
+            doCheck = false;
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            # libxkbcommon for the keyboard input of the Wayland backend (#116).
+            buildInputs = [ pkgs.libxkbcommon ];
           };
         in
-        rustPlatform.buildRustPackage {
-          pname = "kachel";
-          version = "0.1.0";
-          # Only what the build reads: the workspace manifests and the crates (the bundled fonts and shaders are in crates/).
-          src = pkgs.lib.fileset.toSource {
-            root = ./.;
-            fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ];
-          };
-          cargoLock.lockFile = ./Cargo.lock;
-          cargoBuildFlags = [ "-p" "kachel-cli" ];
-          doCheck = false;
-          nativeBuildInputs = [ pkgs.patchelf ];
+        craneLib.buildPackage (common // {
+          cargoArtifacts = craneLib.buildDepsOnly common;
+          nativeBuildInputs = common.nativeBuildInputs ++ [ pkgs.patchelf ];
           postFixup = ''
             patchelf --add-rpath ${runtimeLibraries pkgs} $out/bin/kachel
           '';
-        };
+        });
     in
     {
       devShells = forAllSystems (pkgs: {
@@ -64,6 +70,11 @@
             # Vulkan loader and tools for the wgpu renderer (ADR 0037); vulkaninfo checks the ICD below.
             pkgs.vulkan-loader
             pkgs.vulkan-tools
+            # Keyboard input on Wayland (ADR 0032 amendment, #116): libxkbcommon for the build (the xkbcommon feature of
+            # smithay-client-toolkit, found through pkg-config), and wtype, which the sway test types keys with.
+            pkgs.libxkbcommon
+            pkgs.pkg-config
+            pkgs.wtype
           ];
           # wgpu dlopens libvulkan and libwayland at run time.
           LD_LIBRARY_PATH = runtimeLibraries pkgs;

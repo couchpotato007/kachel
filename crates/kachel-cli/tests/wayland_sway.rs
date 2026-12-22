@@ -40,6 +40,7 @@ import \"kachel/style\" as s
 -- One bar per output: its name and the clicks of its button.
 component Bar({output})
   state clicks = 0
+  state hot = false
   Row { style = [s.gap_px(6px)],
     Text { text = \"{output} {clicks}\", style = [s.text_px(16px)] },
     Button {
@@ -47,6 +48,7 @@ component Bar({output})
       on_click = fn()
         clicks = clicks + 1
       end,
+      on_hover = fn(h) hot = h end,
       style = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)]), s.pressed([s.bg(#64748b)])],
     },
   }
@@ -311,6 +313,11 @@ fn bar_text(surfaces: &Json, bar: &str) -> Option<String> {
 }
 
 /// The `hovered` and `pressed` flags of the Button of `bar-HEADLESS-1`, as the inspector shows them; None while not drawn.
+/// The `hot` state of the test bar, which its button's `on_hover` sets (#117), or None while the inspector cannot answer.
+fn hot_state(socket: &Path) -> Option<bool> {
+    try_inspect(socket, &["state.get", "path=Bar"])?["state"]["hot"].as_bool()
+}
+
 fn button_state(socket: &Path) -> Option<(bool, bool)> {
     let surfaces = try_surfaces(socket)?;
     let button = find_node(&surfaces["bar-HEADLESS-1"]["root"], "Button")?;
@@ -365,16 +372,9 @@ fn lavapipe_icd() -> String {
     std::env::var("KACHEL_LAVAPIPE_ICD").expect("the devshell sets KACHEL_LAVAPIPE_ICD for the sway scenario")
 }
 
-/// The scenario of the test on `backend` (ADR 0049): its own sway, and its own shell on that sway's display. The bars are
-/// drawn on the GPU presenting on the Wayland surface (ADR 0063), on lavapipe (`KACHEL_LAVAPIPE_ICD`, the devshell).
-fn bars_on_each_output(backend: &str) {
-    let base = std::env::temp_dir().join(format!("kachel-sway-{}-{backend}", std::process::id()));
-    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wayland-sway");
-    fs::create_dir_all(&out).expect("the output directory is created");
-    let sway = Sway::start(&base.join("run"));
-    let shell = base.join("main.kl");
-    fs::write(&shell, SHELL).expect("the shell is written");
-
+/// Runs `shell` with `kachel run` on the display of `sway`, its inspector socket in `base`, and waits until its first bar
+/// (HEADLESS-1) is drawn. The process is killed when the returned guard is dropped; the socket is returned with it.
+fn run_shell(sway: &Sway, base: &Path, backend: &str, shell: &Path) -> (PathBuf, Process) {
     // The shell runs on the display; the inspector socket opens with its first bar.
     let socket = base.join("inspect.sock");
     let mut command = Command::new(KACHEL);
@@ -383,7 +383,7 @@ fn bars_on_each_output(backend: &str) {
         .arg(flag(backend))
         .arg("--inspect-socket")
         .arg(&socket)
-        .arg(&shell)
+        .arg(shell)
         .env("XDG_RUNTIME_DIR", &sway.dir)
         .env("WAYLAND_DISPLAY", &sway.display)
         .env_remove("NIRI_SOCKET")
@@ -398,6 +398,89 @@ fn bars_on_each_output(backend: &str) {
     wait_for("the bar of HEADLESS-1 to be drawn", || {
         try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
     });
+    (socket, kachel)
+}
+
+/// A bar whose button fades to its hover colour in 300 ms (`transition_colors`, ADR 0067).
+const FADE_SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
+
+component Bar({output})
+  Row { style = [s.gap_px(6px)],
+    Text { text = \"{output}\", style = [s.text_px(16px)] },
+    Button {
+      text = \"+\",
+      style = [s.p(1), s.rounded_sm, s.transition_colors, s.duration_300, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)])],
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+#[test]
+fn a_hover_transition_draws_frames_until_it_settles_on_sway() {
+    for tool in ["sway", "grim", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        hover_transition_on(backend);
+    }
+}
+
+/// A hover that starts a 300 ms fade draws frames while it runs, one per frame callback of the surface (ADR 0032), and none
+/// once it has settled: the frame count rises by more than 3 within 2 s, and does not move over the second after that.
+fn hover_transition_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-fade-{}-{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, FADE_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+
+    let tree = surfaces(&socket);
+    let button = find_node(&tree["bar-HEADLESS-1"]["root"], "Button").expect("the bar has a button");
+    let (x, y) = (
+        button["bounds"]["x"].as_f64().expect("x") + button["bounds"]["w"].as_f64().expect("w") / 2.0,
+        button["bounds"]["y"].as_f64().expect("y") + button["bounds"]["h"].as_f64().expect("h") / 2.0,
+    );
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    pointer.move_to(x as u32, y as u32, OUTPUT_SIZE);
+    wait_for("the button to be hovered", || button_state(&socket) == Some((true, false)));
+    let before = bar_frames(&surfaces(&socket), "bar-HEADLESS-1").expect("the bar has a frame count");
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while bar_frames(&surfaces(&socket), "bar-HEADLESS-1").expect("the frame count") <= before + 3 {
+        assert!(Instant::now() < deadline, "the fade draws more than 3 frames within 2 s of the hover (from {before})");
+        sleep(Duration::from_millis(50));
+    }
+    // Settled: one second for the 300 ms fade to end, then one more second with no frame.
+    sleep(Duration::from_secs(1));
+    let settled = bar_frames(&surfaces(&socket), "bar-HEADLESS-1");
+    sleep(Duration::from_secs(1));
+    let after = bar_frames(&surfaces(&socket), "bar-HEADLESS-1");
+    eprintln!("{backend}: the fade drew frames {before} -> {settled:?}, then {after:?} one second later");
+    assert_eq!(after, settled, "no frame once the fade has settled");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// The scenario of the test on `backend` (ADR 0049): its own sway, and its own shell on that sway's display. The bars are
+/// drawn on the GPU presenting on the Wayland surface (ADR 0063), on lavapipe (`KACHEL_LAVAPIPE_ICD`, the devshell).
+fn bars_on_each_output(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-{backend}", std::process::id()));
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wayland-sway");
+    fs::create_dir_all(&out).expect("the output directory is created");
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
 
     // The bar is at the top of the output, and the desktop shows below it (grim, ADR 0032).
     let shot = base.join("shot.ppm");
@@ -433,6 +516,8 @@ fn bars_on_each_output(backend: &str) {
     sleep(Duration::from_millis(300));
     // Over the button it is hovered (ADR 0033), not pressed.
     wait_for("the button to be hovered", || button_state(&socket) == Some((true, false)));
+    // The enter reached the button's on_hover (#117): the bar's state says so.
+    wait_for("the on_hover of the button to be called with true", || hot_state(&socket) == Some(true));
     // A press presses it; its release unpresses it and runs its on_click, which the bar shows (ADR 0032).
     pointer.press();
     wait_for("the button to be pressed", || button_state(&socket) == Some((true, true)));
@@ -448,6 +533,7 @@ fn bars_on_each_output(backend: &str) {
     // Off the bar is a leave: nothing is hovered or pressed any more.
     pointer.move_to(400, 300, OUTPUT_SIZE);
     wait_for("the button to be left", || button_state(&socket) == Some((false, false)));
+    wait_for("the on_hover of the button to be called with false", || hot_state(&socket) == Some(false));
     assert_eq!(surfaces(&socket)["bar-HEADLESS-1"]["root"]["hovered"], false, "the bar itself is not hovered either");
 
     // A created output gets a bar; unplugging it closes the bar and leaves the other one (SPEC 10.6).
@@ -460,6 +546,575 @@ fn bars_on_each_output(backend: &str) {
         try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-2").is_none())
     });
     assert!(surfaces(&socket).get("bar-HEADLESS-1").is_some(), "the bar of HEADLESS-1 stays open");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A bar with a button that toggles a panel (ADR 0073): the panel is a solid magenta box at the top right, 8 px in.
+const PANEL_SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
+
+-- One bar per output: its name, and a button that toggles the panel (ADR 0073).
+component Bar({output})
+  state open = false
+  state hot = false
+  Row { style = [s.gap_px(6px)],
+    Text { text = \"{output}\", style = [s.text_px(16px)] },
+    Button {
+      text = \"panel\",
+      on_click = fn() open = not open end,
+      on_hover = fn(h) hot = h end,
+      style = [s.p(1), s.rounded_sm, s.bg(#333333), s.fg(#ffffff), s.hover([s.bg(#4c566a)]), s.pressed([s.bg(#64748b)])],
+    },
+    if open then
+      Panel { position = TopRight, margin = 8px, style = [s.bg(#ff00ff), s.w_px(100px), s.h_px(50px)] },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+/// The colour of the panel of `PANEL_SHELL`.
+const MAGENTA: [u8; 3] = [0xff, 0x00, 0xff];
+
+#[test]
+fn a_panel_maps_on_open_and_unmaps_on_close_on_sway() {
+    for tool in ["sway", "grim", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        panel_on(backend);
+    }
+}
+
+/// The focused workspace's rectangle, as sway reports it (`get_workspaces`).
+fn workspace_rect(sway: &Sway) -> Json {
+    let workspaces: Json =
+        serde_json::from_str(&sway.msg(&["-t", "get_workspaces"])).expect("sway lists its workspaces");
+    workspaces
+        .as_array()
+        .expect("a list of workspaces")
+        .iter()
+        .find(|ws| ws["focused"] == true)
+        .expect("a focused workspace")["rect"]
+        .clone()
+}
+
+/// The box (x0, y0, x1, y1), inclusive, of the magenta pixels of a screenshot of HEADLESS-1; None when there are none.
+fn magenta_box(sway: &Sway, file: &Path) -> Option<(usize, usize, usize, usize)> {
+    sway.grim("HEADLESS-1", "ppm", file);
+    let bytes = fs::read(file).expect("the screenshot is read");
+    let (width, height, data) = read_ppm(&bytes);
+    let mut found: Option<(usize, usize, usize, usize)> = None;
+    for y in 0..height {
+        for x in 0..width {
+            if pixel(data, width, x, y) == MAGENTA {
+                found = Some(match found {
+                    None => (x, y, x, y),
+                    Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+                });
+            }
+        }
+    }
+    found
+}
+
+/// The panel of `PANEL_SHELL` on `backend`: a click on its button maps the panel as a `panel` surface, drawn at the top
+/// right, 8 px in and below the bar; the workspace keeps its rectangle (no space reserved); a second click unmaps it (#120).
+fn panel_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-p{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, PANEL_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let shot = base.join("panel.ppm");
+    // The bar is on the screenshot before the pointer is used, as in the bar test: its first frame is shown then.
+    wait_for("the bar to be on the screenshot", || {
+        sway.grim("HEADLESS-1", "ppm", &shot);
+        let bytes = fs::read(&shot).expect("the screenshot is read");
+        let (width, _, data) = read_ppm(&bytes);
+        pixel(data, width, 2, 2) == [0, 0, 0]
+    });
+    let desktop = workspace_rect(&sway);
+
+    // Before the click: no panel, and nothing magenta on the output.
+    assert!(surfaces(&socket).get("panel-1").is_none(), "there is no panel before the click");
+    assert_eq!(magenta_box(&sway, &shot), None, "no panel is drawn before the click");
+
+    // The click on the button (hover, press, release, as in the bar test) opens the panel.
+    let tree = surfaces(&socket);
+    let button = find_node(&tree["bar-HEADLESS-1"]["root"], "Button").expect("the bar has a button");
+    let (x, y) = (
+        button["bounds"]["x"].as_f64().expect("x") + button["bounds"]["w"].as_f64().expect("w") / 2.0,
+        button["bounds"]["y"].as_f64().expect("y") + button["bounds"]["h"].as_f64().expect("h") / 2.0,
+    );
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    pointer.move_to(x as u32, y as u32, OUTPUT_SIZE);
+    // The pointer enters the bar before the button is pressed: the press needs the enter to be handled first.
+    sleep(Duration::from_millis(300));
+    wait_for("the button to be hovered", || button_state(&socket) == Some((true, false)));
+    pointer.press();
+    wait_for("the button to be pressed", || button_state(&socket) == Some((true, true)));
+    pointer.release();
+    wait_for("the panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_some()));
+    assert_eq!(surfaces(&socket)["panel-1"]["kind"], "panel", "the panel is a panel surface");
+    wait_for("the panel to be drawn", || magenta_box(&sway, &shot).is_some());
+    let (x0, y0, x1, y1) = magenta_box(&sway, &shot).expect("the panel is drawn");
+    eprintln!("{backend}: the panel is drawn at x {x0}..={x1}, y {y0}..={y1}");
+    assert_eq!((x1 - x0 + 1, y1 - y0 + 1), (100, 50), "the panel is 100 by 50 px");
+    assert_eq!(x1, 800 - 8 - 1, "the panel is 8 px in from the right edge");
+    assert_eq!(y0, 30 + 8, "the panel is 8 px below the bar");
+    assert_eq!(workspace_rect(&sway), desktop, "the panel reserves no space");
+
+    // A second click unmaps it: the surface is gone, and nothing magenta is left.
+    wait_for("the button to be hovered again", || button_state(&socket) == Some((true, false)));
+    pointer.press();
+    wait_for("the button to be pressed again", || button_state(&socket) == Some((true, true)));
+    pointer.release();
+    wait_for("the panel to unmap", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_none()));
+    wait_for("the panel to leave the screenshot", || magenta_box(&sway, &shot).is_none());
+    assert_eq!(workspace_rect(&sway), desktop, "the workspace is the same after the panel closed");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A bar with one toggle button per keyboard mode (#116). Each button opens a panel with that `keyboard` mode, whose
+/// `on_key` records the last key (`seen_*`) and the text it produced (`typed_*`) in the state of the bar. The panel's button
+/// is the click target that gives an on-demand panel the focus.
+const KEYS_SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
+
+component Bar({output})
+  state open_exclusive = false
+  state open_on_demand = false
+  state open_never = false
+  state seen_exclusive = \"none\"
+  state typed_exclusive = \"\"
+  state seen_on_demand = \"none\"
+  state typed_on_demand = \"\"
+  state seen_never = \"none\"
+  state typed_never = \"\"
+  Row { style = [s.gap_px(6px)],
+    Button { text = \"exclusive\", on_click = fn() open_exclusive = not open_exclusive end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+    Button { text = \"on demand\", on_click = fn() open_on_demand = not open_on_demand end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+    Button { text = \"never\", on_click = fn() open_never = not open_never end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+    if open_exclusive then
+      Panel { position = TopRight, margin = 8px, keyboard = Exclusive,
+        on_key = fn(k)
+          seen_exclusive = k.name
+          typed_exclusive = k.text
+          true
+        end,
+        Button { text = seen_exclusive, on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+      },
+    end,
+    if open_on_demand then
+      Panel { position = TopRight, margin = 8px, keyboard = OnDemand,
+        on_key = fn(k)
+          seen_on_demand = k.name
+          typed_on_demand = k.text
+          true
+        end,
+        Button { text = seen_on_demand, on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+      },
+    end,
+    if open_never then
+      Panel { position = TopRight, margin = 8px, keyboard = Never,
+        on_key = fn(k)
+          seen_never = k.name
+          typed_never = k.text
+          true
+        end,
+        Button { text = seen_never, on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+#[test]
+fn keyboard_focus_follows_the_keyboard_mode_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        keys_on(backend);
+    }
+}
+
+/// The buttons of a scene, depth first.
+fn buttons<'j>(node: &'j Json, out: &mut Vec<&'j Json>) {
+    if node["type"] == "Button" {
+        out.push(node);
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        buttons(child, out);
+    }
+}
+
+/// The centre of the `index`-th button of `bar-HEADLESS-1`, in output coordinates (the bar is at the top).
+fn bar_button_centre(socket: &Path, index: usize) -> (u32, u32) {
+    let tree = surfaces(socket);
+    let mut found = Vec::new();
+    buttons(&tree["bar-HEADLESS-1"]["root"], &mut found);
+    let button = found[index];
+    let x = button["bounds"]["x"].as_f64().expect("x") + button["bounds"]["w"].as_f64().expect("w") / 2.0;
+    let y = button["bounds"]["y"].as_f64().expect("y") + button["bounds"]["h"].as_f64().expect("h") / 2.0;
+    (x as u32, y as u32)
+}
+
+/// A click at `at` on the output: a move, a pause for the enter, then press and release.
+fn click_at(pointer: &mut VirtualPointer, at: (u32, u32)) {
+    pointer.move_to(at.0, at.1, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.release();
+}
+
+/// The centre of the panel of `KEYS_SHELL` at the top right: 160 by 50 px, 8 px in from the right edge and 8 px below the
+/// bar (30 px), on the output of 800 px.
+const KEYS_PANEL_CENTRE: (u32, u32) = (800 - 8 - 80, 30 + 8 + 25);
+
+/// The state `key` of the bar of `KEYS_SHELL`, as text; None while the inspector cannot answer.
+fn bar_state(socket: &Path, key: &str) -> Option<String> {
+    try_inspect(socket, &["state.get", "path=Bar"])?["state"][key].as_str().map(str::to_string)
+}
+
+/// `wtype` with `args` on the display of `sway`, within ten seconds. `-s 500` makes wtype wait 500 ms (its virtual keyboard
+/// stays on the seat); without it the client got no keys in the test, as the keyboard was gone before the client saw it.
+fn type_keys(sway: &Sway, args: &[&str]) {
+    let status = Command::new("timeout")
+        .arg("10")
+        .arg("wtype")
+        .args(["-s", "500"])
+        .args(args)
+        .env("XDG_RUNTIME_DIR", &sway.dir)
+        .env("WAYLAND_DISPLAY", &sway.display)
+        .status()
+        .expect("wtype runs");
+    assert!(status.success(), "wtype {args:?} failed");
+}
+
+/// The keyboard focus per keyboard mode of a panel (#116, ADR 0071) on `backend`: an exclusive panel takes the keys
+/// without a click; an on-demand one takes them after a click into it; a never one takes none, even after a click.
+fn keys_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-k{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, KEYS_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+
+    // Exclusive: the panel takes the keys without a click; the layout gives `a` as name and text.
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the exclusive panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_some()));
+    type_keys(&sway, &["-k", "Down"]);
+    wait_for("the exclusive panel to get Down", || bar_state(&socket, "seen_exclusive").as_deref() == Some("Down"));
+    type_keys(&sway, &["a"]);
+    wait_for("the exclusive panel to get a", || bar_state(&socket, "seen_exclusive").as_deref() == Some("a"));
+    assert_eq!(bar_state(&socket, "typed_exclusive").as_deref(), Some("a"), "the text of a is a");
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the exclusive panel to unmap", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_none()));
+
+    // On demand: after a click into the panel, Down reaches it.
+    click_at(&mut pointer, bar_button_centre(&socket, 1));
+    wait_for("the on-demand panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-2").is_some()));
+    click_at(&mut pointer, KEYS_PANEL_CENTRE);
+    type_keys(&sway, &["-k", "Down"]);
+    wait_for("the on-demand panel to get Down after a click", || {
+        bar_state(&socket, "seen_on_demand").as_deref() == Some("Down")
+    });
+    click_at(&mut pointer, bar_button_centre(&socket, 1));
+    wait_for("the on-demand panel to unmap", || try_surfaces(&socket).is_some_and(|s| s.get("panel-2").is_none()));
+
+    // Never: a click into the panel gives it no keys; Down does not reach it.
+    click_at(&mut pointer, bar_button_centre(&socket, 2));
+    wait_for("the never panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-3").is_some()));
+    click_at(&mut pointer, KEYS_PANEL_CENTRE);
+    type_keys(&sway, &["-k", "Down"]);
+    sleep(Duration::from_millis(500));
+    assert_eq!(bar_state(&socket, "seen_never").as_deref(), Some("none"), "a never panel gets no keys");
+    click_at(&mut pointer, bar_button_centre(&socket, 2));
+    wait_for("the never panel to unmap", || try_surfaces(&socket).is_some_and(|s| s.get("panel-3").is_none()));
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A bar at the bottom of each output with a button that opens a popup (#119). The popup is 80 by 40 px, magenta, placed below
+/// the button: at the bottom edge of the output it flips above the bar. Its `on_dismiss` closes it and its `on_key` records
+/// the last key, which the bar's text shows. A second button opens a panel with an exclusive keyboard, whose button opens a
+/// popup with the same `on_key`: a popup of a layer surface gets no keyboard focus from sway, so its keys go through the panel.
+const POPUP_SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
+
+component Bar({output})
+  state open = false
+  state keys_open = false
+  state keys_menu = false
+  state last = \"none\"
+  Row { style = [s.gap_px(6px)],
+    Box {
+      Button { text = \"menu\", on_click = fn() open = true end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+      if open then
+        Popup { placement = Below, offset = 4px,
+          on_dismiss = fn()
+            open = false
+          end,
+          on_key = fn(k)
+            last = k.name
+            true
+          end,
+          style = [s.bg(#ff00ff), s.w_px(80px), s.h_px(40px)] },
+      end,
+    },
+    Button { text = \"keys\", on_click = fn() keys_open = not keys_open end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+    Text { text = last, style = [s.text_px(16px)] },
+    if keys_open then
+      Panel { position = TopRight, margin = 8px, keyboard = Exclusive,
+        Box {
+          Button { text = \"menu\", on_click = fn() keys_menu = true end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+          if keys_menu then
+            Popup { placement = Below, offset = 4px,
+              on_dismiss = fn()
+                keys_menu = false
+              end,
+              on_key = fn(k)
+                last = k.name
+                true
+              end,
+              style = [s.bg(#ff00ff), s.w_px(80px), s.h_px(40px)] },
+          end,
+        },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Bottom, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+#[test]
+fn a_popup_flips_takes_keys_and_is_dismissed_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        popup_on(backend);
+    }
+}
+
+/// The boolean state `key` of the bar of `POPUP_SHELL`; None while the inspector cannot answer.
+fn bar_flag(socket: &Path, key: &str) -> Option<bool> {
+    try_inspect(socket, &["state.get", "path=Bar"])?["state"][key].as_bool()
+}
+
+/// The popup of `POPUP_SHELL` on `backend` (#119): a click on its button opens it as a popup surface of the bar, flipped above
+/// the bar and drawn 4 px above it; an outside click on the desktop dismisses it (popup_done); a click on the bar outside the
+/// popup dismisses it too (ADR 0072 point 9); and the keys of a panel with an exclusive keyboard reach the popup in the panel.
+fn popup_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-o{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, POPUP_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let shot = base.join("popup.ppm");
+    // The bar is at the bottom of the 600 px output: its top is at 570.
+    const BAR_TOP: usize = 570;
+    wait_for("the bar to be on the screenshot", || {
+        sway.grim("HEADLESS-1", "ppm", &shot);
+        let bytes = fs::read(&shot).expect("the screenshot is read");
+        let (width, height, data) = read_ppm(&bytes);
+        height == 600 && pixel(data, width, 2, 599) == [0, 0, 0]
+    });
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    // `bar_button_centre` is relative to the bar, which is at the bottom here: its top is the output's y 570.
+    let (menu_x, menu_y) = bar_button_centre(&socket, 0);
+    let menu = (menu_x, menu_y + BAR_TOP as u32);
+
+    // The click on the button opens the popup, which is a popup surface of the bar, flipped above it.
+    assert!(surfaces(&socket).get("popup-1").is_none(), "there is no popup before the click");
+    click_at(&mut pointer, menu);
+    wait_for("the popup to map", || try_surfaces(&socket).is_some_and(|s| s.get("popup-1").is_some()));
+    let tree = surfaces(&socket);
+    assert_eq!(tree["popup-1"]["kind"], "popup", "the popup is a popup surface");
+    assert_eq!(tree["popup-1"]["parent"], "bar-HEADLESS-1", "the parent of the popup is the bar");
+    // The button is at y 2 of the bar (scene), so the flipped popup sits 4 px above its top: y = 2 - (4 + 40) = -42.
+    assert_eq!(
+        tree["popup-1"]["position"]["y"].as_f64(),
+        Some(-42.0),
+        "Below at the bottom edge flips above: y = 2 - (4 + 40)"
+    );
+    let mut boxed = None;
+    wait_for("the popup to be drawn", || {
+        boxed = magenta_box(&sway, &shot);
+        boxed.is_some()
+    });
+    let (x0, y0, x1, y1) = boxed.expect("the popup is drawn");
+    eprintln!("{backend}: the popup is drawn at x {x0}..={x1}, y {y0}..={y1}");
+    assert_eq!((x1 - x0 + 1, y1 - y0 + 1), (80, 40), "the popup is 80 by 40 px");
+    assert_eq!(y1 + 1 + 4, BAR_TOP + 2, "the popup's bottom is 4 px above the button's top (the bar's y 2)");
+
+    // An outside click on the desktop (no surface there) dismisses the popup: sway sends popup_done.
+    click_at(&mut pointer, (400, 300));
+    wait_for("the popup to close on an outside click", || bar_flag(&socket, "open") == Some(false));
+    wait_for("the popup to be gone", || try_surfaces(&socket).is_some_and(|s| s.get("popup-1").is_none()));
+
+    // Opened again, a click on the bar's own text (outside the popup) dismisses it.
+    click_at(&mut pointer, menu);
+    wait_for("the popup to map again", || try_surfaces(&socket).is_some_and(|s| s.get("popup-2").is_some()));
+    let text = find_node(&surfaces(&socket)["bar-HEADLESS-1"]["root"], "Text").expect("the bar has its text").clone();
+    let at = (
+        text["bounds"]["x"].as_f64().expect("x") + text["bounds"]["w"].as_f64().expect("w") / 2.0,
+        text["bounds"]["y"].as_f64().expect("y") + text["bounds"]["h"].as_f64().expect("h") / 2.0,
+    );
+    click_at(&mut pointer, (at.0 as u32, at.1 as u32 + BAR_TOP as u32));
+    wait_for("the popup to close on a click on the bar", || bar_flag(&socket, "open") == Some(false));
+    wait_for("the second popup to be gone", || try_surfaces(&socket).is_some_and(|s| s.get("popup-2").is_none()));
+
+    // The keys: the keyboard is on the exclusive panel, and the popup in it takes them through its panel (#119).
+    let (keys_x, keys_y) = bar_button_centre(&socket, 1);
+    click_at(&mut pointer, (keys_x, keys_y + BAR_TOP as u32));
+    wait_for("the panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_some()));
+    let panel = surfaces(&socket)["panel-1"].clone();
+    let button = find_node(&panel["root"], "Button").expect("the panel has its button").clone();
+    let px = panel["position"]["x"].as_f64().expect("x")
+        + button["bounds"]["x"].as_f64().expect("x")
+        + button["bounds"]["w"].as_f64().expect("w") / 2.0;
+    let py = panel["position"]["y"].as_f64().expect("y")
+        + button["bounds"]["y"].as_f64().expect("y")
+        + button["bounds"]["h"].as_f64().expect("h") / 2.0;
+    click_at(&mut pointer, (px as u32, py as u32));
+    wait_for("the popup in the panel to map", || try_surfaces(&socket).is_some_and(|s| s.get("popup-3").is_some()));
+    type_keys(&sway, &["-k", "Down"]);
+    wait_for("the popup in the panel to get Down", || bar_state(&socket, "last").as_deref() == Some("Down"));
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A bar whose button opens an on-demand panel with an `on_dismiss`, which counts its runs (#125).
+const DISMISS_SHELL: &str = "import \"kachel/shell\"
+import \"kachel/style\" as s
+
+component Bar({output})
+  state open = false
+  state dismissed = \"0\"
+  state runs = 0
+  Row {
+    Button { text = \"panel\", on_click = fn() open = not open end, style = [s.p(1), s.bg(#333333), s.fg(#ffffff)] },
+    if open then
+      Panel { position = TopRight, margin = 8px, keyboard = OnDemand,
+        on_dismiss = fn()
+          open = false
+          runs = runs + 1
+          dismissed = \"{runs}\"
+        end,
+        Button { text = \"x\", on_click = fn() end, style = [s.w_px(160px), s.h_px(50px), s.bg(#333333), s.fg(#ffffff)] },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+#[test]
+fn a_panel_with_on_dismiss_closes_when_it_loses_the_focus_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        dismiss_on(backend);
+    }
+}
+
+/// The panel of `DISMISS_SHELL` on `backend` (#125): once it has the keyboard focus (sway gives it on a click into it), Escape
+/// dismisses it; a panel that has the focus and loses it to an exclusive surface of another client is dismissed; and a click on
+/// the bar's button dismisses it once, without opening it again.
+fn dismiss_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-d{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, DISMISS_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    let open = |pointer: &mut VirtualPointer, name: &str| {
+        click_at(pointer, bar_button_centre(&socket, 0));
+        wait_for("the panel to map", || try_surfaces(&socket).is_some_and(|s| s.get(name).is_some()));
+        click_at(pointer, KEYS_PANEL_CENTRE);
+    };
+    let dismissed = |count: &str, name: &str| {
+        wait_for(&format!("{name} to be dismissed"), || bar_state(&socket, "dismissed").as_deref() == Some(count));
+        wait_for("the panel to unmap", || try_surfaces(&socket).is_some_and(|s| s.get(name).is_none()));
+    };
+
+    open(&mut pointer, "panel-1");
+    type_keys(&sway, &["-k", "Escape"]);
+    dismissed("1", "panel-1");
+
+    // Another client takes the keyboard: a second shell whose panel is exclusive. The seat has a keyboard, and so a focus to
+    // lose, only while a `wtype` runs: this one sleeps through the step.
+    let keyboard = Process(
+        Command::new("wtype")
+            .args(["-s", "60000"])
+            .env("XDG_RUNTIME_DIR", &sway.dir)
+            .env("WAYLAND_DISPLAY", &sway.display)
+            .spawn()
+            .expect("wtype runs"),
+    );
+    sleep(Duration::from_millis(300));
+    open(&mut pointer, "panel-2");
+    // It has a directory of its own: a `.kl` file below `base` would reload the first shell.
+    let other = std::env::temp_dir().join(format!("kachel-sway-{}-e{backend}", std::process::id()));
+    fs::create_dir_all(&other).expect("a directory");
+    let taker = other.join("main.kl");
+    let program = DISMISS_SHELL
+        .replace("state open = false", "state open = true")
+        .replace("keyboard = OnDemand", "keyboard = Exclusive")
+        .replace("anchor = Top", "anchor = Bottom");
+    fs::write(&taker, program).expect("the other shell is written");
+    let (_, second) = run_shell(&sway, &other, backend, &taker);
+    dismissed("2", "panel-2");
+    drop(second);
+    drop(keyboard);
+    let _ = fs::remove_dir_all(&other);
+
+    open(&mut pointer, "panel-3");
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    dismissed("3", "panel-3");
+    sleep(Duration::from_millis(500));
+    assert_eq!(bar_flag(&socket, "open"), Some(false), "the click that dismissed the panel does not open it again");
+    assert_eq!(bar_state(&socket, "dismissed").as_deref(), Some("3"), "one click dismisses once");
 
     drop(kachel);
     drop(sway);

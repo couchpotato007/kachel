@@ -1,0 +1,6 @@
+# popup_toggle (#118): the popup surface appears with the if, and goes when the state is toggled back.
+inspect --socket {socket} tree
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
+inspect --socket {socket} tree
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
+inspect --socket {socket} tree

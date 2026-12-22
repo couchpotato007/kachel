@@ -1,2 +1,2 @@
-# The clock of this shell is real: `time.advance` is an error (E0014).
-! inspect --socket {socket} time.advance ms=10
+# The clock of this shell is real: `clock.advance` is an error (E0014).
+! inspect --socket {socket} clock.advance by=10

@@ -68,7 +68,7 @@ impl SocketBackend {
         self.connected = false;
         if !self.outage {
             self.outage = true;
-            eprintln!("warning[W0004]: niri: {message}; retrying");
+            crate::logged_eprintln!("warning[W0004]: niri: {message}; retrying");
         }
         sched.schedule(self.backoff, Action::NiriRetry);
         self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
@@ -83,7 +83,7 @@ impl SocketBackend {
 impl Backend for SocketBackend {
     fn start(&mut self, sched: &mut Sched) {
         if self.path.is_none() {
-            eprintln!(
+            crate::logged_eprintln!(
                 "warning[W0002]: the service `niri` has no backend: `NIRI_SOCKET` is not set, so its sources are empty and its actions do nothing"
             );
             return;
@@ -169,10 +169,12 @@ fn open(path: &Path, sched: &mut Sched) -> Result<(), String> {
                         _ => {}
                     }
                     if !sched.niri.apply(event.clone()) {
-                        eprintln!("warning[W0006]: niri sent an event the service cannot apply: {event:?}");
+                        crate::logged_eprintln!(
+                            "warning[W0006]: niri sent an event the service cannot apply: {event:?}"
+                        );
                     }
                 }
-                Err(e) => eprintln!("warning[W0006]: niri sent a line that is not an event: {e}"),
+                Err(e) => crate::logged_eprintln!("warning[W0006]: niri sent a line that is not an event: {e}"),
             }
         }
         if workspaces && windows {
@@ -219,7 +221,7 @@ fn read_events(mut stream: &UnixStream, pending: &RefCell<Vec<u8>>, queue: &RefC
             while let Some(line) = take_line(&mut buf) {
                 match serde_json::from_str::<Event>(&line) {
                     Ok(event) => queue.borrow_mut().push_back((None, Action::Niri(event))),
-                    Err(e) => eprintln!("warning[W0006]: niri sent a line that is not an event: {e}"),
+                    Err(e) => crate::logged_eprintln!("warning[W0006]: niri sent a line that is not an event: {e}"),
                 }
             }
             // Every complete line is taken, so what is left is one incomplete line.

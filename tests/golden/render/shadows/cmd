@@ -1,0 +1,1 @@
+render main.kl --component Shadows --size 900x140 --out out.png

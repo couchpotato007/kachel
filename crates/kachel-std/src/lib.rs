@@ -252,6 +252,9 @@ pub const PRELUDE_PATH: &str = "std/prelude";
 /// element has its type (ADR 0033).
 pub const STYLE_PATH: &str = "kachel/style";
 
+/// The import path of `kachel/motion` (M5, ADR 0068): `spring` and `tween`, whose sites the checker restricts (E0327).
+pub const MOTION_PATH: &str = "kachel/motion";
+
 /// The standard packages. The prelude is loaded with every program (see `kachel-sema`).
 pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: PRELUDE_PATH, files: &[("prelude.kl", include_str!("../std/prelude/prelude.kl"))] },
@@ -268,6 +271,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/niri", files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))] },
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
     StdPackage { path: STYLE_PATH, files: &[("style.kl", include_str!("../kachel/style/style.kl"))] },
+    StdPackage { path: MOTION_PATH, files: &[("motion.kl", include_str!("../kachel/motion/motion.kl"))] },
 ];
 
 /// The intrinsics of all standard packages.

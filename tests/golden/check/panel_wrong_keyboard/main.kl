@@ -1,0 +1,8 @@
+component Bar()
+  Box {
+    Panel {
+      keyboard = "on_demand",
+      Text { text = "panel" },
+    },
+  }
+end

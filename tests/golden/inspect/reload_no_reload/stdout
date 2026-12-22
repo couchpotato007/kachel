@@ -1,0 +1,3 @@
+$ inspect --socket {socket} reload
+error[E0025]: this shell does not reload
+exit 1

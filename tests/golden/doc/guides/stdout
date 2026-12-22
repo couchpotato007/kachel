@@ -1,0 +1,6 @@
+styles     Spacing and colors as typed utilities for the `style` property of every element.
+motion     Transitions animate a change of a computed colour over time, on one frame clock that ticks only while something moves.
+surfaces   Bars on the outputs of a shell, and the `--headless` mode that renders them offscreen.
+services   Connections to the outside: `std/json`, `std/re`, `std/time`, `std/proc` and `kachel/niri`.
+inspector  `kachel inspect` asks a running shell over its socket for its tree, its state and screenshots.
+tools      The developer tools: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.

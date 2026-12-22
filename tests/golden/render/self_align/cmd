@@ -1,0 +1,1 @@
+render main.kl --component SelfAlign --size 240x80 --out out.png

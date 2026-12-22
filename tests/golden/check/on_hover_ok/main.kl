@@ -1,0 +1,6 @@
+component Bar()
+  Column {
+    on_hover = fn(h) print(h) end,
+    Text { text = "bar" },
+  }
+end

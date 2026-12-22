@@ -99,3 +99,89 @@ pub fn run_on_both_backends(args: &[&str], file: &std::path::Path, expected: &st
     }
     problems
 }
+
+/// Checks the fenced code blocks of `text`, a Markdown document called `label` in the messages (ADR 0061). A block whose
+/// info string starts with `kachel` needs a mode: `kachel check` (clean), `kachel error=CODES` (the codes of
+/// `check --json`) or `kachel run`, which must be followed by an `output` block and passes on both backends
+/// (`run_on_both_backends`). A `kachel run fake=NAME` block also gets `--fake NAME=FILE`, where FILE is written from the
+/// nearest preceding `json fake=NAME` block. The block files go to `dir`, named after `label`. Returns one message for each
+/// failing block.
+#[allow(dead_code)]
+pub fn check_blocks(label: &str, text: &str, dir: &std::path::Path) -> Vec<String> {
+    let blocks = blocks(text);
+    let stem: String = label.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let mut failures = Vec::new();
+    for (i, block) in blocks.iter().enumerate() {
+        let words: Vec<&str> = block.info.split_whitespace().collect();
+        if words.first() != Some(&"kachel") {
+            continue;
+        }
+        let file = dir.join(format!("{stem}_line_{}.kl", block.line));
+        std::fs::write(&file, &block.body).expect("write block file");
+        let fail = |msg: String| format!("{label}:{}: {msg}", block.line);
+
+        match words.get(1).copied() {
+            Some("check") => {
+                let (code, stdout) = kachel_on(&["check"], &file);
+                if code != 0 || !stdout.is_empty() {
+                    failures.push(fail(format!("`kachel check` should be clean, got:\n{stdout}")));
+                }
+            }
+            Some(mode) if mode.starts_with("error=") => {
+                let mut expected: Vec<String> = mode["error=".len()..].split(',').map(str::to_string).collect();
+                expected.sort();
+                let (_, stdout) = kachel_on(&["check", "--json"], &file);
+                let actual = check_codes(&stdout);
+                if actual != expected {
+                    failures.push(fail(format!("expected codes {expected:?}, got {actual:?}")));
+                }
+            }
+            Some("run") => {
+                let output_block = blocks.get(i + 1).filter(|b| b.info == "output");
+                // `fake=NAME` gives `--fake NAME=FILE`, where FILE is written from the nearest preceding `json fake=NAME`
+                // block. The file lives next to the block files, so the example needs no file of its own.
+                let mut run_args: Vec<String> = vec!["run".into()];
+                for name in words.iter().filter_map(|w| w.strip_prefix("fake=")) {
+                    let info = format!("json fake={name}");
+                    match blocks[..i].iter().rev().find(|b| b.info == info) {
+                        Some(json) => {
+                            let path = dir.join(format!("{stem}_fake_{name}_{}.json", block.line));
+                            std::fs::write(&path, &json.body).expect("write fake file");
+                            run_args.extend(["--fake".into(), format!("{name}={}", path.display())]);
+                        }
+                        None => {
+                            failures.push(fail(format!("`fake={name}` needs a `json fake={name}` block before it")))
+                        }
+                    }
+                }
+                let run_args: Vec<&str> = run_args.iter().map(String::as_str).collect();
+                match output_block {
+                    None => failures.push(fail("`kachel run` must be followed directly by an `output` block".into())),
+                    Some(expected) => {
+                        for problem in run_on_both_backends(&run_args, &file, &expected.body) {
+                            failures.push(fail(problem));
+                        }
+                    }
+                }
+            }
+            _ => failures.push(fail(
+                "a `kachel` block needs a mode: `kachel check`, `kachel error=CODES` or `kachel run`".into(),
+            )),
+        }
+    }
+    failures
+}
+
+/// The codes of the diagnostics in `kachel check --json` output, sorted.
+#[allow(dead_code)]
+pub fn check_codes(json: &str) -> Vec<String> {
+    let value: serde_json::Value = serde_json::from_str(json).expect("check --json prints JSON");
+    let mut codes: Vec<String> = value["diagnostics"]
+        .as_array()
+        .expect("a diagnostics array")
+        .iter()
+        .map(|d| d["code"].as_str().expect("a code").to_string())
+        .collect();
+    codes.sort();
+    codes
+}

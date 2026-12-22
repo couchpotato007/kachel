@@ -1,0 +1,10 @@
+component Bar()
+  Column {
+    Text { text = "a", id = "x" },
+    Button { text = "b", id = "y" },
+    Text { text = "c", id = "x" },
+  }
+end
+
+pub fn main()
+end

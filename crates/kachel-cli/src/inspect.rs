@@ -15,9 +15,9 @@ use serde_json::{json, Map, Value as Json};
 const USAGE: &str = "usage: kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n";
 
 /// A failure of the client: its diagnostic code and message (E0011 to E0013, or the code the shell gave).
-struct Failure {
-    code: String,
-    message: String,
+pub(crate) struct Failure {
+    pub(crate) code: String,
+    pub(crate) message: String,
 }
 
 fn fail(code: &str, message: String) -> Failure {
@@ -64,8 +64,10 @@ pub fn inspect_command(args: &[String]) -> ExitCode {
         eprintln!("error[E0024]: `screenshot` writes its PNG to a file: give it `--out FILE`");
         return ExitCode::from(1);
     }
+    // A `wait` may run for its whole `timeout` before it answers (#122), so the read waits that long too.
+    let patience = if method == "wait" { params.get("timeout").and_then(Json::as_u64).unwrap_or(5_000) } else { 0 };
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": Json::Object(params)});
-    let answer = resolve_socket(socket, pid).and_then(|path| call(&path, &request));
+    let answer = resolve_socket(socket, pid).and_then(|path| call(&path, &request, patience));
     let response = match answer {
         Ok(response) => response,
         Err(failure) => {
@@ -117,7 +119,7 @@ fn print_json(value: &impl Serialize) {
 
 /// The socket to talk to: the one named, the one of the process `pid`, or the only one in the socket directory (E0011 if
 /// there is none, E0012 if there are several).
-fn resolve_socket(socket: Option<PathBuf>, pid: Option<u32>) -> Result<PathBuf, Failure> {
+pub(crate) fn resolve_socket(socket: Option<PathBuf>, pid: Option<u32>) -> Result<PathBuf, Failure> {
     if let Some(path) = socket {
         return Ok(path);
     }
@@ -168,11 +170,12 @@ fn live_sockets(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Sends the request on the socket and reads the answer line (within 30 s). A socket that does not answer is E0013.
-fn call(path: &Path, request: &Json) -> Result<Json, Failure> {
+/// Sends the request on the socket and reads the answer line, within 30 s and `patience` ms more (a `wait` answers after its
+/// timeout, #122). A socket that does not answer is E0013.
+pub(crate) fn call(path: &Path, request: &Json, patience: u64) -> Result<Json, Failure> {
     let refused = |e: std::io::Error| fail("E0013", format!("cannot talk to {}: {e}", path.display()));
     let mut stream = UnixStream::connect(path).map_err(refused)?;
-    stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(refused)?;
+    stream.set_read_timeout(Some(Duration::from_secs(30) + Duration::from_millis(patience))).map_err(refused)?;
     writeln!(stream, "{request}").map_err(refused)?;
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line).map_err(refused)?;
@@ -206,13 +209,42 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             fs::write(path, &bytes).map_err(|e| fail("E0013", format!("cannot write {}: {e}", path.display())))?;
             format!("wrote {} ({}x{})\n", path.display(), result["w"], result["h"])
         }
+        "find" => {
+            let mut text = String::new();
+            for entry in result["matches"].as_array().into_iter().flatten() {
+                let (surface, path, kind) = (&entry["surface"], &entry["path"], &entry["type"]);
+                text.push_str(&format!(
+                    "{} {} {}",
+                    surface.as_str().unwrap_or(""),
+                    path.as_str().unwrap_or(""),
+                    kind.as_str().unwrap_or("")
+                ));
+                if let Some(id) = entry["id"].as_str() {
+                    text.push_str(&format!(" id={id:?}"));
+                }
+                if let Some(content) = entry["text"].as_str() {
+                    text.push_str(&format!(" text={content:?}"));
+                }
+                text.push('\n');
+            }
+            text
+        }
         "click" => match result["clicked"].as_str() {
             Some(path) => format!("clicked {path}\n"),
             None => "clicked nothing\n".to_string(),
         },
         "state.set" => "ok\n".to_string(),
-        "time.advance" => format!("advanced {}\n", result["advanced"]),
+        "clock.advance" => format!("advanced {}\n", result["advanced"]),
         "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
+        // One line per entry: `out` or `err`, then the text (#122). `--json` also gives `seq`, `time` and `next`.
+        "logs" => result["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                format!("{}: {}\n", entry["stream"].as_str().unwrap_or("?"), entry["text"].as_str().unwrap_or(""))
+            })
+            .collect(),
         _ => format!("{result}\n"),
     })
 }

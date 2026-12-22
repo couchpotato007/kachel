@@ -1,0 +1,119 @@
+# Inspector
+
+`kachel inspect` asks a running shell over its socket for its tree, its state and screenshots.
+
+## Inspector (`kachel inspect`)
+
+A shell answers requests on a socket (SPEC 11.2, ADR 0031, ADR 0032), opened with its first surface at
+`$XDG_RUNTIME_DIR/kachel/PID.sock` or at `--inspect-socket`. The golden `tests/golden/inspect/sample_bar` is a session
+of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request per line.
+
+- `kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]`: without a socket the only
+  one in the directory is used (`E0011` if none, `E0012` if several). A value is JSON, else a string.
+- `tree [surface=NAME]`: the scene of each open surface, named `bar-OUTPUT`, as an outline; the JSON gives each surface its `frames` and its `layout` (`full`, or `reused` when the last frame kept the previous layout, ADR 0064).
+- `state.get path=P` and `state.set path=P name=N value=JSON`: the `state` and `derived` values of the component at `P`.
+- `screenshot surface=NAME [node=P] --out FILE.png`: the frame, or the part a node covers. A node path is `0` (the
+  surface root), then child indices: `0/0/2` is the third child of the root's first child.
+- `click surface=NAME x=X y=Y` or `node=P`: runs the `on_click` of the topmost node at the point (logical pixels), or of
+  the node. A panicking handler has its state writes undone and is reported; its actions stay.
+- `pointer surface=NAME x=X y=Y` or `node=P`, `action=move|down|up|leave`: drives the hover and pressed state of a
+  surface; `up` over the pressed node runs its handler as `click` does. The result lists the hovered paths and the
+  pressed and clicked paths. A change of the hovered paths calls the `on_hover` handlers of those nodes (the surfaces
+  guide).
+- `key surface=NAME key=KEYSYM [text=T] [mods=ctrl,alt,shift,super]`: delivers a key as the keyboard would, to the focused
+  node and up through its ancestors (the `on_key` handlers of the surfaces guide). `key` is the xkb keysym name and is
+  required. The reply lists `handled_by`, the path of the node that returned `true` (or null), and `focused`, the path of
+  the focused node (or null for the surface root). An unknown modifier is `E0033`. In a `steps` file a line `key ARGS` is
+  this method.
+- The scene marks the focused node with `"focused": true`; no other node carries the key.
+- Popups are surfaces (the surfaces guide): `popup-N` with `kind`, `parent`, `position` and `grab` in the tree. A press
+  on a surface (a `click`, or a `pointer` `down`) outside a grabbing popup dismisses it, and the reply gets `dismissed`:
+  the names of the popups dismissed, in call order, and no press or `on_click` runs. `key` with `Escape` on a popup
+  dismisses it when no handler took the key; its reply gets `dismissed` with the one name. A panel with `on_dismiss` is
+  dismissed the same way by a press outside it and by an unhandled `Escape` (#125). The inspector does not simulate a loss
+  of keyboard focus: that comes from the compositor on Wayland only.
+- Panels are surfaces too (ADR 0073): `panel-N` with `kind` `panel`, `parent`, `output`, `position`, `keyboard` and
+  `exclusive_zone` in the tree. A `click` on a panel's button or a `key` reaches it like any surface.
+- `fake.log service=niri`: the actions the fake niri recorded so far. `clock.advance by=N`: moves a fake clock (`E0014`
+  with a real one). With `--inspect-socket` the fake clock moves only this way, and the run ends when killed.
+- `wait`, `logs` and `reload` are described in the next section.
+
+## Waiting, the log and reloading (#122)
+
+- `clock.advance by=N` moves a fake clock by N ms in frames; `clock.advance settle=true` steps frames until nothing moves.
+  Both are refused with E0014 on a real clock (a shell started without `--fake time=FILE`).
+- `wait [timeout=MS]`: answers `{"waited": ms}` once the shell is idle, i.e. no surface's motion runs and no timer of the
+  program is due within a frame. On a real clock the answer comes when the shell is idle, while other requests keep being
+  answered. After `timeout` (5000 ms by default) without idle it is E0035 (`kachel explain E0035`): a repeating timer or an
+  endless animation keeps the shell busy.
+- `logs [since=N]`: the last 1000 entries of the run, each as `out: text` (what the program prints) or `err: text` (the
+  warnings, errors and panic reports on stderr). `--json` gives `seq`, `time` (the run's clock in ms), `stream`, `text`,
+  and `next`: pass `next` as `since` next time to get only the new entries.
+- `reload`: checks the project now and installs the new generation when it has no errors, without waiting for the file
+  watcher's debounce. The answer is `reload.status` after the reload; its
+  `ms` and `compiled` are null, as they are measured when the new generation has started: ask `reload.status` for them. With `--no-reload` the shell refuses it.
+  The socket stays open across a reload: a request sent meanwhile is answered by the new generation, and a parked `wait`
+  goes on there.
+
+An agent's loop: act, then wait, then look.
+
+```sh
+inspect --socket S pointer surface=bar-DP-1 x=20 y=20 action=move   # starts a 200 ms transition
+inspect --socket S --json wait                                       # {"waited": 304} on a fake clock: nothing moves any more
+inspect --socket S screenshot surface=bar-DP-1 --out after.png
+```
+
+On a fake clock, `wait` moves the clock itself, so the same three lines show the settled frame without `clock.advance`.
+
+## Finding nodes and revisions (#121)
+
+- `find [surface=NAME] [type=T] [text=S] [id=ID]`: the nodes that match every criterion given (at least one is needed).
+  `type` is the node type as `tree` writes it (`Button`), `text` a part of the node's `text` prop (case sensitive), `id`
+  the node's id. Each match gives its surface, its path (the form `click` takes), its type, and its id and text when it has
+  them. A node that is leaving (`exiting`, a ghost of an `if`) is still found, with `"exiting": true`. `find` and `tree`
+  also report the `revision`.
+- `id` is a prop of every built-in element: `Button { text = "go", id = "go" }`. It names the element for `find` and for
+  agents; it changes neither layout nor paint. Two elements of one surface with the same id give W0015 (`kachel explain
+  W0015`): once on stderr at runtime, and in the `warnings` of the surface in `tree`. An element that is leaving does not
+  count, so an id can move from one element to the next.
+- The `revision` starts at 1 and changes when the structure of the tree changes: an element appears or leaves, a `for` is
+  reordered, a surface opens or closes, a reload installs new code. Text, style, prop values and sizes do not change it,
+  so a ticking clock keeps the revision; a node path stays valid while it does.
+- `click`, `pointer` and `key` accept `revision=N`. When the tree has another revision, the action is not performed and the
+  error is E0034 (`kachel explain E0034`), with the current revision in its data.
+
+An agent finds a node by its id and clicks it on the revision it read:
+
+```sh
+inspect --json find id=go                 # the match and the revision, say 4
+inspect click surface=bar-DP-1 node=0/0/0 revision=4
+```
+
+On a refused click (E0034), call `find` again and retry with the revision it reports. The sample bar has ids: the clock is
+`clock`, the workspace buttons are `ws-N`, so `kachel inspect find id=clock` finds the clock.
+
+## MCP server (`kachel mcp`, ADR 0074)
+
+`kachel mcp` serves the inspector to an MCP client over stdio. Each inspector method is a tool of the same name, with the
+same arguments; a `.` in a method's name is a `_` in its tool name: `state_get`, `clock_advance`, `reload_status`,
+`fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `key`,
+`clock_advance`, `wait`, `logs`, `reload`, `reload_status` and `fake_log`. A `screenshot` comes back as a PNG image.
+
+Two modes:
+
+- **Attached**: `kachel mcp` finds the only running shell, `kachel mcp --attach PID` the shell of that pid, and
+  `kachel mcp --socket PATH` a socket. The shell is looked up at every call, so the server can start before the shell does.
+- **Headless**: `kachel mcp --headless PATH [--backend=jit|interp] [--fake SERVICE=FILE]... [--fake-log FILE] [--no-reload]`
+  starts the program as a shell of its own and stops it when the client closes the connection.
+
+Setup for a client (Claude Code), once per project:
+
+```sh
+claude mcp add kachel -- kachel mcp
+claude mcp add kachel-headless -- kachel mcp --headless main.kl --fake time=clock.json
+```
+
+The workflow is the one of the sections above: `find` the node, `click` it with the `revision` that `find` returned, `wait`,
+then `screenshot`. A failed tool call is `isError` with the diagnostic as JSON: `code` and `message`, and with E0034 the
+current `revision`. E0011 means no shell (or none where the server looks), E0012 several shells (name one with `--attach`).
+A protocol error (an unknown tool, a bad version) is an error of the JSON-RPC message, not of the tool.

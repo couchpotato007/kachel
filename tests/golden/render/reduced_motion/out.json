@@ -1,0 +1,135 @@
+{
+  "size": {
+    "w": 40,
+    "h": 40
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Move",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 40.0,
+      "h": 40.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Box",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 40.0,
+          "h": 40.0
+        },
+        "props": {},
+        "children": [],
+        "bindings": {
+          "style": [
+            "source time.now(1s)"
+          ]
+        },
+        "hovered": false,
+        "pressed": false,
+        "painted": {
+          "x": 0.0,
+          "y": 8.0,
+          "w": 40.0,
+          "h": 40.0
+        },
+        "style": [
+          {
+            "utility": "p(4)",
+            "overridden": false
+          },
+          {
+            "utility": "transition_all",
+            "overridden": false
+          },
+          {
+            "utility": "duration_500",
+            "overridden": false
+          },
+          {
+            "utility": "ease_linear",
+            "overridden": false
+          },
+          {
+            "utility": "translate_y(2)",
+            "overridden": false
+          },
+          {
+            "utility": "bg(#5e81acff)",
+            "overridden": false
+          }
+        ],
+        "computed": {
+          "padding": [
+            16.0,
+            16.0,
+            16.0,
+            16.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 0.0,
+          "background": "#445161ff",
+          "border": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "border_color": "#ffffffff",
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "translate": [
+            "0px",
+            "8px"
+          ],
+          "transition": {
+            "groups": [
+              "colors",
+              "opacity",
+              "shadow",
+              "transform",
+              "layout"
+            ],
+            "duration": "500ms",
+            "easing": "linear"
+          },
+          "inherited": [],
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "column",
+          "justify": "start",
+          "items": "start"
+        },
+        "animations": [
+          {
+            "property": "background",
+            "from": "#333333ff",
+            "to": "#5e81acff",
+            "progress": 0.4,
+            "kind": "transition"
+          }
+        ]
+      }
+    ],
+    "bindings": {},
+    "hovered": false,
+    "pressed": false,
+    "path": "Move",
+    "state": {},
+    "derived": {}
+  },
+  "reduced_motion": true
+}

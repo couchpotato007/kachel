@@ -1,0 +1,9 @@
+# popup_nested_dismiss (#118): a click inside the outer menu dismisses only the inner; a click on the bar dismisses both, inner first.
+inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0/0
+inspect --socket {socket} --json click surface=popup-1 node=0/0/0
+inspect --socket {socket} --json click surface=popup-1 node=0/0
+inspect --socket {socket} state.get path=Bar
+inspect --socket {socket} --json click surface=popup-1 node=0/0/0
+inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/1
+inspect --socket {socket} state.get path=Bar
+inspect --socket {socket} tree
