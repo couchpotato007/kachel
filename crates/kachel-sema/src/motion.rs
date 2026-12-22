@@ -17,6 +17,8 @@ pub(crate) struct Globals {
     pub spring: usize,
     pub tween: usize,
     pub style: HashSet<usize>,
+    /// The item `shadow_color` of `kachel/style`: no driver names the shadow (ADR 0070), so a call in its argument is refused.
+    pub shadow_color: Option<usize>,
 }
 
 /// One E0327 diagnostic in the file it was found in: the span of the call, its message, its label and its notes.
@@ -41,6 +43,7 @@ pub(crate) fn check(files: &[File], res: &[Option<Res>], types: &[Option<Ty>], g
     for (file, ast) in files.iter().enumerate() {
         let mut calls: Vec<MotionCall> = Vec::new();
         let mut allowed: HashSet<NodeId> = HashSet::new();
+        let mut shadow: HashSet<NodeId> = HashSet::new();
         {
             let mut visit = |node: Node<'_>| {
                 let Node::Expr(e) = node else { return };
@@ -50,6 +53,10 @@ pub(crate) fn check(files: &[File], res: &[Option<Res>], types: &[Option<Ty>], g
                             if let Some(target) = args.first() {
                                 calls.push(MotionCall { id: e.id, span: e.span.clone(), target: target.id });
                             }
+                        }
+                        if is_shadow_color(res, callee, globals) {
+                            shadow
+                                .extend(args.iter().filter(|arg| is_motion_call(res, arg, globals)).map(|arg| arg.id));
                         }
                     }
                     ExprKind::Element { entries, .. } => {
@@ -68,6 +75,19 @@ pub(crate) fn check(files: &[File], res: &[Option<Res>], types: &[Option<Ty>], g
             }
         }
         for call in calls {
+            if shadow.contains(&call.id) {
+                findings.push(Finding {
+                    file,
+                    span: call.span.clone(),
+                    message: "`spring` and `tween` cannot animate a shadow".into(),
+                    label: "the shadow color is not animated by a call".into(),
+                    notes: vec![
+                        "write `s.transition_shadow` and a duration in the list: a change of the shadow then fades"
+                            .into(),
+                    ],
+                });
+                continue;
+            }
             if !allowed.contains(&call.id) {
                 findings.push(Finding {
                     file,
@@ -76,7 +96,7 @@ pub(crate) fn check(files: &[File], res: &[Option<Res>], types: &[Option<Ty>], g
                     label: "not an allowed site".into(),
                     notes: vec![
                         "allowed: the whole value of a `Length` prop (`width`, `height`) of a built-in element \
-                         (Text, Row, Column, Box, Button)"
+                         (Text, Row, Column, Box, Button, Popup, Panel)"
                             .into(),
                         "allowed: a direct argument of a `kachel/style` utility in the `style` list of a built-in element"
                             .into(),
@@ -108,6 +128,12 @@ pub(crate) fn check(files: &[File], res: &[Option<Res>], types: &[Option<Ty>], g
 fn is_motion(res: &[Option<Res>], callee: &Expr, globals: &Globals) -> bool {
     matches!(callee.kind, ExprKind::Member { .. })
         && matches!(res[callee.id.0 as usize], Some(Res::Item(id)) if id == globals.spring || id == globals.tween)
+}
+
+/// Whether `callee` is `shadow_color` of `kachel/style`.
+fn is_shadow_color(res: &[Option<Res>], callee: &Expr, globals: &Globals) -> bool {
+    matches!(callee.kind, ExprKind::Member { .. })
+        && matches!(res[callee.id.0 as usize], Some(Res::Item(id)) if Some(id) == globals.shadow_color)
 }
 
 /// Whether `callee` is an item of `kachel/style`.
