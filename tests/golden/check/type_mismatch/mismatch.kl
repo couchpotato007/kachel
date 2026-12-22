@@ -1,6 +1,0 @@
-pub fn main()
-  let x: int = true
-  if 1 then
-    print(2)
-  end
-end

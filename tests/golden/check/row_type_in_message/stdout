@@ -1,2 +1,0 @@
-main.kl:8:16: error[E0301]: expected int, found fn({x: float, y: float | r}) -> float
-  label at 8:10: int expected because of this annotation

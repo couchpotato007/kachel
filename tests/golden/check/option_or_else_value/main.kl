@@ -1,5 +1,0 @@
-import "std/option"
-
-pub fn main()
-  print(option.or_else(Some(1), Some(2)))
-end

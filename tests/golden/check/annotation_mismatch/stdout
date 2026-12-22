@@ -1,4 +1,0 @@
-main.kl:6:3: error[E0301]: expected string, found int
-  label at 5:19: string expected because of this annotation
-main.kl:10:16: error[E0301]: expected int, found string
-  label at 1:14: int expected because of this annotation

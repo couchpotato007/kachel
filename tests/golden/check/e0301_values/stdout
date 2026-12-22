@@ -1,0 +1,57 @@
+values.kl:11:14: error[E0301]: expected Point, found int
+  label at 5:12: Point expected because of this annotation
+values.kl:13:22: error[E0301]: expected Wrap[int], found Option[string]
+  label at 13:10: Wrap[int] expected because of this annotation
+  label at 13:27: string because of this argument
+values.kl:24:3: error[E0301]: expected string, found int
+  label at 22:19: string expected because of this annotation
+values.kl:29:16: error[E0301]: expected int, found string
+  label at 18:14: int expected because of this annotation
+values.kl:44:14: error[E0301]: expected {x: float}, found {y: float}
+  label at 38:12: {x: float} expected because of this annotation
+  label at 44:14: {y: float} because of this record
+values.kl:49:14: error[E0301]: expected {x: float}, found {x: float, y: float}
+  label at 38:12: {x: float} expected because of this annotation
+  label at 49:14: {x: float, y: float} because of this record
+values.kl:62:19: error[E0301]: expected string, found int
+  label at 62:10: string expected because of this annotation
+  label at 59:18: int because of this argument
+values.kl:69:13: error[E0301]: expected int, found float
+  label at 69:9: int expected because of this operand
+  note: int and float are never converted implicitly
+  fix: write 1.0
+values.kl:71:15: error[E0301]: expected float, found int
+  label at 71:9: float expected because of this operand
+  note: int and float are never converted implicitly
+  fix: write 2.0
+values.kl:81:11: error[E0301]: expected int, found string
+  label at 79:11: int because of this argument
+values.kl:91:16: error[E0301]: expected int, found fn(a, a) -> a where ord a
+  label at 91:10: int expected because of this annotation
+values.kl:99:33: error[E0301]: expected fn() -> Option[int], found Option[int]
+values.kl:106:11: error[E0301]: expected [a], found int
+values.kl:112:35: error[E0301]: expected int, found string
+  label at 112:12: int because of this argument
+values.kl:123:16: error[E0301]: expected int, found fn({x: int | r}) -> bool where eq r
+  label at 123:10: int expected because of this annotation
+values.kl:135:16: error[E0301]: expected int, found fn({x: float, y: float | r}) -> float
+  label at 135:10: int expected because of this annotation
+values.kl:145:16: error[E0301]: expected int, found fn({x: a | r}, {y: a | r2}) -> a where num a
+  label at 145:10: int expected because of this annotation
+values.kl:156:15: error[E0301]: expected Result[int, int], found Result[int, string]
+  label at 154:19: Result[int, int] expected because of this annotation
+  label at 156:15: string because of this value
+values.kl:163:16: error[E0301]: expected int, found bool
+  label at 163:10: int expected because of this annotation
+values.kl:169:6: error[E0301]: expected bool, found int
+  label at 169:3: bool expected because of this `if`
+values.kl:177:15: error[E0301]: expected Length, found Duration
+  label at 177:9: Length expected because of this operand
+values.kl:182:15: error[E0301]: expected Length, found int
+  label at 182:9: Length expected because of this operand
+values.kl:186:21: error[E0301]: expected Duration, found Length
+  label at 186:10: Duration expected because of this annotation
+values.kl:196:16: error[E0301]: expected int, found fn(a, a) -> a where num a
+  label at 196:10: int expected because of this annotation
+values.kl:204:16: error[E0301]: expected int, found fn(a, b) -> bool where num a, ord a, eq b
+  label at 204:10: int expected because of this annotation
