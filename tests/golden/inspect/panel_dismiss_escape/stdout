@@ -1,0 +1,14 @@
+$ inspect --socket {socket} --json key surface=panel-2 key=Escape
+{"handled_by":"0","focused":null}
+$ inspect --socket {socket} --json key surface=panel-1 key=Escape
+{"handled_by":null,"focused":null,"dismissed":"panel-1"}
+$ inspect --socket {socket} tree
+surface bar-HEADLESS-1
+  Bar [0.0,0.0 1920.0x60.0]
+    Column [0.0,0.0 1920.0x60.0]
+      Button [4.0,4.0 23.0x18.0] text="bar"
+      Panel [0.0,0.0 0.0x0.0]
+        Text [0.0,0.0 0.0x0.0] text="held"
+surface panel-2
+  Panel [0.0,0.0 30.0x18.0]
+    Text [0.0,0.0 30.0x18.0] text="held"

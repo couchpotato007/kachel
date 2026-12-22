@@ -372,8 +372,10 @@ impl KeyboardHandler for App {
         _: &[u32],
         _: &[Keysym],
     ) {
-        // The keyboard focus goes to the bar the compositor entered; a surface that is not a bar takes none.
+        // The keyboard focus goes to the surface the compositor entered, a bar or a panel of the shell; another surface takes
+        // none (#125).
         self.focus = self.bar_id(surface);
+        self.events.push(BackendEvent::Focus(self.focus));
     }
 
     fn leave(
@@ -385,6 +387,7 @@ impl KeyboardHandler for App {
         _: u32,
     ) {
         self.focus = None;
+        self.events.push(BackendEvent::Focus(None));
     }
 
     fn press_key(

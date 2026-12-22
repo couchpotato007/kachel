@@ -94,13 +94,14 @@ static POPUP_PROPS: [PropSpec; 10] = [
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
-/// The props of `Panel`, in declaration order (#120). Its children are its content, not a prop. A panel is open while it is
+/// The props of `Panel`, in declaration order (#120, `on_dismiss` in #125). Its children are its content, not a prop. A panel is open while it is
 /// rendered, on the output of the surface that holds it.
-static PANEL_PROPS: [PropSpec; 10] = [
+static PANEL_PROPS: [PropSpec; 11] = [
     PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
     PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
     PropSpec { name: "exclusive_zone", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
+    PropSpec { name: "on_dismiss", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
