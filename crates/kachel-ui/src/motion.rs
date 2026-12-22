@@ -10,12 +10,11 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use kachel_ir::Ty;
-
+use crate::look::{Look, Site};
 use crate::paint::{self, PaintItem};
 use crate::style::node_has_modifier;
 use crate::style::{self, Computed, Easing, ModifierKind, State};
-use crate::{Kind, Node, Owned};
+use crate::{Kind, Node};
 
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
 pub const FRAME_MS: i64 = 16;
@@ -501,11 +500,11 @@ impl Clock {
 struct StackRun {
     mode: StackMode,
     clock: Option<Clock>,
-    args: Vec<(usize, Rc<str>, Clock)>,
+    args: Vec<(usize, &'static str, Clock)>,
 }
 
 /// The driver of an argument of a paint layer (M6-07c): the layer, the argument's name and its driver.
-type ArgDriver = (usize, Rc<str>, Driver);
+type ArgDriver = (usize, &'static str, Driver);
 
 impl StackRun {
     /// The layers shown at `now`, each with its alpha. A glide shows the interpolated stack at full alpha; a fade shows the
@@ -531,7 +530,7 @@ impl StackRun {
 
     /// The clock of an argument `arg` of `layer`: its own, else the stack's. None when no clock runs for it.
     fn arg_clock(&self, layer: usize, arg: &str) -> Option<Clock> {
-        let own = self.args.iter().find(|(l, a, _)| *l == layer && &**a == arg).map(|(_, _, clock)| *clock);
+        let own = self.args.iter().find(|(l, a, _)| *l == layer && *a == arg).map(|(_, _, clock)| *clock);
         own.or(self.clock)
     }
 
@@ -690,9 +689,9 @@ fn node_stack(
         StackProp { target: target.clone(), run, lifecycle: true, exit: false }
     };
     match prev {
-        None if block_has_paint(node, "starting") => {
+        None if block_has_paint(node, ModifierKind::Starting) => {
             let starting = block_paint(
-                &node.props,
+                &node.look,
                 State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false },
             );
             let from = StackProp { target: starting, run: None, lifecycle: false, exit: false };
@@ -703,29 +702,25 @@ fn node_stack(
     }
 }
 
-/// Whether the block `label` (`starting` or `exiting`) of a node has a `paint` entry (M6-08).
-fn block_has_paint(node: &Node, label: &str) -> bool {
-    node.props.iter().any(|(l, block)| {
-        &**l == label
-            && match block.info().ty() {
-                Ty::Record(fields, _) => fields.iter().any(|(name, _)| name == "paint"),
-                _ => false,
-            }
-    })
+/// Whether the block `kind` (`starting` or `exiting`) of a node has a `paint` entry (M6-08).
+fn block_has_paint(node: &Node, kind: ModifierKind) -> bool {
+    node.look.blocks.iter().any(|(block_kind, props)| *block_kind == kind && props.iter().any(|(l, _)| *l == "paint"))
 }
 
-/// The paint stack of the props `props` in `state` (M6-08): `effective_props` with the blocks that the state holds.
-fn block_paint(props: &[(Rc<str>, Owned)], state: State) -> Vec<PaintItem> {
-    paint::of_props(&style::effective_props(props, state))
+/// The paint stack of the look `look` in `state` (M6-08): `effective_props` with the blocks that the state holds.
+fn block_paint(look: &Look, state: State) -> Vec<PaintItem> {
+    paint::of_props(&style::effective_props(look, state))
 }
 
 /// The driver of the paint stack of a lifecycle block `kind` (M6-08, ADR 0077): the block's own `paint` motion, else the
 /// node's `paint` driver, else `LIFECYCLE_DEFAULT`.
 fn lifecycle_paint_driver(node: &Node, kind: ModifierKind) -> Driver {
-    drivers(&node.props)
+    node.look
+        .motions
+        .clone()
         .iter()
         .find_map(|(site, driver)| match site {
-            Site::Modifier(k, name) if *k == kind && &**name == "paint" => Some(*driver),
+            Site::Modifier(k, name) if *k == kind && *name == "paint" => Some(*driver),
             _ => None,
         })
         .or_else(|| paint_driver(node))
@@ -792,9 +787,9 @@ fn start_stack(
     let plain = prev.run.as_ref().map_or(true, |run| matches!(run.mode, StackMode::Glide { .. }));
     let items: Vec<PaintItem> = shown.iter().map(|(item, _)| item.clone()).collect();
     if !reduced && plain && paint::same_shape(&items, target) {
-        let arg_clocks: Vec<(usize, Rc<str>, Clock)> = args
+        let arg_clocks: Vec<(usize, &'static str, Clock)> = args
             .iter()
-            .filter_map(|(layer, arg, drive)| Some((*layer, Rc::clone(arg), clock_of(*drive, now, reduced)?)))
+            .filter_map(|(layer, arg, drive)| Some((*layer, *arg, clock_of(*drive, now, reduced)?)))
             .collect();
         if stack_clock.is_none() && arg_clocks.is_empty() {
             return None;
@@ -819,9 +814,9 @@ fn start_stack(
 /// The driver of the paint stack of a node (M6-07): the `paint` motion, overridden by the `paint` motion of a `hover` or
 /// `pressed` block that holds (as `field_drivers` does for the fields).
 fn paint_driver(node: &Node) -> Option<Driver> {
-    let all = drivers(&node.props);
+    let all = &node.look.motions;
     let mut driver = all.iter().find_map(|(site, d)| match site {
-        Site::Named(name) if &**name == "paint" => Some(*d),
+        Site::Named(name) if *name == "paint" => Some(*d),
         _ => None,
     });
     for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
@@ -829,7 +824,7 @@ fn paint_driver(node: &Node) -> Option<Driver> {
             continue;
         }
         let block = all.iter().find_map(|(site, d)| match site {
-            Site::Modifier(k, name) if *k == kind && &**name == "paint" => Some(*d),
+            Site::Modifier(k, name) if *k == kind && *name == "paint" => Some(*d),
             _ => None,
         });
         if block.is_some() {
@@ -842,27 +837,27 @@ fn paint_driver(node: &Node) -> Option<Driver> {
 /// The drivers of the arguments of the paint layers of a node (M6-07c): the `paint[K].ARG` motions, where a `hover` or
 /// `pressed` block's motion for an argument wins while the block holds.
 fn paint_arg_drivers(node: &Node) -> Vec<ArgDriver> {
-    fn put(out: &mut Vec<ArgDriver>, layer: usize, arg: &Rc<str>, driver: Driver) {
-        match out.iter_mut().find(|(l, a, _)| *l == layer && a == arg) {
+    fn put(out: &mut Vec<ArgDriver>, layer: usize, arg: &'static str, driver: Driver) {
+        match out.iter_mut().find(|(l, a, _)| *l == layer && *a == arg) {
             Some(entry) => entry.2 = driver,
-            None => out.push((layer, Rc::clone(arg), driver)),
+            None => out.push((layer, arg, driver)),
         }
     }
-    let all = drivers(&node.props);
+    let all = &node.look.motions;
     let mut out: Vec<ArgDriver> = Vec::new();
-    for (site, driver) in &all {
+    for (site, driver) in all {
         if let Site::PaintArg { layer, arg, modifier: None } = site {
-            put(&mut out, *layer, arg, *driver);
+            put(&mut out, *layer, *arg, *driver);
         }
     }
     for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
         if !holds {
             continue;
         }
-        for (site, driver) in &all {
+        for (site, driver) in all {
             if let Site::PaintArg { layer, arg, modifier: Some(k) } = site {
                 if *k == kind {
-                    put(&mut out, *layer, arg, *driver);
+                    put(&mut out, *layer, *arg, *driver);
                 }
             }
         }
@@ -1147,9 +1142,9 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool, last_stack: Option<&StackPr
         .collect();
     // A lifecycle block's paint (M6-08): the stack runs from what the node showed to the `exiting` stack, under the `exiting`
     // driver. Computed before the node is moved.
-    let stack = block_has_paint(element_root(&last.node), "exiting").then(|| {
+    let stack = block_has_paint(element_root(&last.node), ModifierKind::Exiting).then(|| {
         let root = element_root(&last.node);
-        let target = block_paint(&root.props, State { hovered: false, pressed: false, starting: false, exiting: true });
+        let target = block_paint(&root.look, State { hovered: false, pressed: false, starting: false, exiting: true });
         let from = last_stack.cloned().unwrap_or_else(|| StackProp {
             target: crate::paint_of(root).into_owned(),
             run: None,
@@ -1298,9 +1293,9 @@ fn find_mut<'n>(node: &'n mut Node, ident: &str) -> Option<&'n mut Node> {
 /// the node is hovered, the `hover` drivers replace the base ones of their fields, and while it is pressed the `pressed`
 /// ones replace those in turn. So entering runs the block's motion and leaving runs the base motion.
 fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
-    let all = drivers(&node.props);
+    let all = &node.look.motions;
     let mut out: Vec<(Field, Driver)> = Vec::new();
-    for (site, driver) in &all {
+    for (site, driver) in all {
         let fields: Vec<Field> = match site {
             Site::Named(name) => prop_fields(name),
             Site::Modifier(..) | Site::PaintArg { .. } => continue,
@@ -1316,7 +1311,7 @@ fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
             continue;
         }
         let mut block: Vec<(Field, Driver)> = Vec::new();
-        for (site, driver) in &all {
+        for (site, driver) in all {
             let Site::Modifier(k, name) = site else { continue };
             if *k != kind {
                 continue;
@@ -1385,7 +1380,8 @@ fn visit(
     node.paint_shown = None;
     node.paint_run = None;
     // A lifecycle block (M6-08): its `starting` drivers of every field, which its entering and returning runs use.
-    let blocks = node.props.iter().any(|(l, _)| &**l == "starting" || &**l == "exiting");
+    let blocks =
+        node.look.blocks.iter().any(|(kind, _)| matches!(kind, ModifierKind::Starting | ModifierKind::Exiting));
     let starting_drives: Vec<(Field, Driver)> = if blocks {
         Field::ALL.iter().map(|&f| (f, lifecycle_driver(node, ModifierKind::Starting, f, &drives))).collect()
     } else {
@@ -1530,7 +1526,9 @@ pub const LIFECYCLE_DEFAULT: Driver = Driver::Tween { duration_ms: 150, easing: 
 /// The driver of a field in a lifecycle run (M6-08, ADR 0077): the first `~` of the block `kind` (`starting` or `exiting`)
 /// for the field, else the node's own driver of it (`base`), else `LIFECYCLE_DEFAULT`.
 fn lifecycle_driver(node: &Node, kind: ModifierKind, field: Field, base: &[(Field, Driver)]) -> Driver {
-    drivers(&node.props)
+    node.look
+        .motions
+        .clone()
         .iter()
         .find_map(|(site, driver)| match site {
             Site::Modifier(k, name) if *k == kind && prop_fields(name).contains(&field) => Some(*driver),
@@ -1646,19 +1644,6 @@ fn start(previous: &Prop, target: Value, drive: Option<Driver>, now: i64, field:
     }
 }
 
-/// Where an animation runs: the property named by a `$motion:` prop, a modifier block's property or a paint argument (ADR 0068).
-#[derive(Debug, Clone, PartialEq)]
-pub enum Site {
-    /// A property named by a `$motion:` prop (M6): its name may stand for several fields (`prop_fields`).
-    Named(Rc<str>),
-    /// The property of a modifier block (M6-07, #139): `$motion:hover:NAME`, `$motion:pressed:NAME`, `$motion:starting:NAME` or
-    /// `$motion:exiting:NAME`. It drives its fields while the block holds (`field_drivers`).
-    Modifier(ModifierKind, Rc<str>),
-    /// An argument of a paint layer (M6-07c, ADR 0077): `$motion:paint[K].ARG`, or with `hover:` or `pressed:` before it.
-    /// It drives the argument of layer `layer` while the stack runs (`paint_arg_drivers`).
-    PaintArg { layer: usize, arg: Rc<str>, modifier: Option<ModifierKind> },
-}
-
 /// What drives an animation: a spring, or a tween along an easing curve, with the parameters of its record (SPEC 13).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Driver {
@@ -1673,88 +1658,6 @@ pub enum Driver {
         easing: Easing,
         delay_ms: i64,
     },
-}
-
-/// The animations of an element: each `$motion:` prop that the lowering made (ADR 0068, ADR 0077), with its site and the
-/// driver of its motion. A prop of another name is not an animation.
-pub fn drivers(props: &[(Rc<str>, Owned)]) -> Vec<(Site, Driver)> {
-    props
-        .iter()
-        .filter_map(|(label, value)| {
-            let rest = label.strip_prefix("$motion:")?;
-            Some((motion_site(rest), motion_driver(value)))
-        })
-        .collect()
-}
-
-/// The site of a `$motion:` prop, without its prefix: `hover:`, `pressed:`, `starting:` or `exiting:` for a modifier block, then a paint argument
-/// (`paint[K].ARG`, M6-07c) or the name of a prop.
-fn motion_site(rest: &str) -> Site {
-    let (modifier, name) = if let Some(name) = rest.strip_prefix("hover:") {
-        (Some(ModifierKind::Hover), name)
-    } else if let Some(name) = rest.strip_prefix("pressed:") {
-        (Some(ModifierKind::Pressed), name)
-    } else if let Some(name) = rest.strip_prefix("starting:") {
-        (Some(ModifierKind::Starting), name)
-    } else if let Some(name) = rest.strip_prefix("exiting:") {
-        (Some(ModifierKind::Exiting), name)
-    } else {
-        (None, rest)
-    };
-    if let Some((layer, arg)) = paint_arg_name(name) {
-        return Site::PaintArg { layer, arg: Rc::from(arg), modifier };
-    }
-    match modifier {
-        Some(kind) => Site::Modifier(kind, Rc::from(name)),
-        None => Site::Named(Rc::from(name)),
-    }
-}
-
-/// The layer and the argument of a paint argument's name, `paint[K].ARG` (M6-07c).
-fn paint_arg_name(name: &str) -> Option<(usize, &str)> {
-    let (layer, arg) = name.strip_prefix("paint[")?.split_once("].")?;
-    Some((layer.parse().ok()?, arg))
-}
-
-/// The driver of a prelude `Motion` (M6, ADR 0077): the presets of ADR 0068, a spring of its own, a curve, or a motion after
-/// a delay (the delays add up).
-fn motion_driver(value: &Owned) -> Driver {
-    let spring_preset = |bounce: f64| Driver::Spring { duration_ms: 500, bounce, delay_ms: 0 };
-    match value.tag() {
-        0 => spring_preset(0.0),
-        1 => spring_preset(0.15),
-        2 => spring_preset(0.3),
-        3 => spring(&value.payload()[0]),
-        tag => {
-            let parts = value.payload();
-            let curve = |easing: Easing| Driver::Tween { duration_ms: payload_ms(&parts[0]), easing, delay_ms: 0 };
-            match tag {
-                4 => curve(Easing::Default),
-                5 => curve(Easing::In),
-                6 => curve(Easing::Out),
-                7 => curve(Easing::InOut),
-                8 => curve(Easing::Linear),
-                _ => {
-                    // `Delay(d, m)`: the motion of `m`, after `d` more.
-                    let delay = payload_ms(&parts[0]);
-                    let inner = motion_driver(&parts[1]);
-                    match inner {
-                        Driver::Spring { duration_ms, bounce, delay_ms } => {
-                            Driver::Spring { duration_ms, bounce, delay_ms: delay_ms + delay }
-                        }
-                        Driver::Tween { duration_ms, easing, delay_ms } => {
-                            Driver::Tween { duration_ms, easing, delay_ms: delay_ms + delay }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// A `Duration` value in ms; a negative one is 0.
-fn payload_ms(duration: &Owned) -> i64 {
-    (duration.words()[0] as i64).max(0)
 }
 
 /// The fields a named property drives (M6): `padding` its four sides, `padding_x` left and right, `size` the text size, ...
@@ -1782,34 +1685,15 @@ fn prop_fields(name: &str) -> Vec<Field> {
     }
 }
 
-/// The driver of a `Spring` record. A bounce outside `0.0..=0.99` is clamped.
-fn spring(record: &Owned) -> Driver {
-    Driver::Spring {
-        duration_ms: duration_ms(record),
-        bounce: float(&record.field("bounce")).clamp(0.0, 0.99),
-        delay_ms: 0,
-    }
-}
-
-/// The `duration` field of a `Spring` or `Tween` record, in ms; a negative one is 0.
-fn duration_ms(record: &Owned) -> i64 {
-    (record.field("duration").words()[0] as i64).max(0)
-}
-
-/// A `float` (or `Length`) value: its bits.
-fn float(value: &Owned) -> f64 {
-    f64::from_bits(value.words()[0])
-}
-
 /// The helpers that the motion tests share: the props of a motion (`$motion:` props, ADR 0077) and the prelude enum `Motion`.
 #[cfg(test)]
-mod test_values {
+pub(crate) mod test_values {
     use super::*;
-    use kachel_ir::Ty;
+    use kachel_ir::{Owned, Ty};
     use kachel_rt::build::variant;
     use kachel_rt::typeinfo::{install_enums, type_info, EnumDecl};
 
-    pub(super) fn label(name: &str) -> Rc<str> {
+    pub(crate) fn label(name: &str) -> Rc<str> {
         Rc::from(name)
     }
 
@@ -1817,7 +1701,7 @@ mod test_values {
     const MOTION_ENUM: usize = 77;
 
     /// A value of the prelude enum `Motion` (ADR 0077) with tag `tag`, its payload parts and their words.
-    pub(super) fn motion_value(tag: u64, parts: Vec<(Ty, Vec<bool>)>, words: Vec<u64>) -> Owned {
+    pub(crate) fn motion_value(tag: u64, parts: Vec<(Ty, Vec<bool>)>, words: Vec<u64>) -> Owned {
         install_enums(&[EnumDecl {
             id: MOTION_ENUM,
             variants: [
@@ -1846,14 +1730,30 @@ mod test_values {
     }
 
     /// `Ease`, `Linear` and the other curves: a `Duration` payload in ms.
-    pub(super) fn curve(tag: u64, duration_ms: u64) -> Owned {
+    pub(crate) fn curve(tag: u64, duration_ms: u64) -> Owned {
         motion_value(tag, vec![(Ty::Duration, vec![false])], vec![duration_ms])
     }
 
     /// `Delay(duration, motion)`: the inner motion is shared into the variant object.
-    pub(super) fn delay(duration_ms: u64, inner: Owned) -> Owned {
+    pub(crate) fn delay(duration_ms: u64, inner: Owned) -> Owned {
         let inner_word = inner.clone().into_words()[0];
         motion_value(9, vec![(Ty::Duration, vec![false]), (motion_ty(), vec![true])], vec![duration_ms, inner_word])
+    }
+    /// A `Spring` value: the record `{bounce: float, duration: Duration}`, its fields in label order.
+    pub(crate) fn spring_record(duration_ms: i64, bounce: f64) -> Owned {
+        let ty = Ty::Record(vec![("bounce".into(), Ty::Float), ("duration".into(), Ty::Duration)], None);
+        Owned::new(vec![bounce.to_bits(), duration_ms as u64], type_info(&ty))
+    }
+
+    /// A preset of `Motion` (a fieldless variant).
+    pub(crate) fn preset(tag: u64) -> Owned {
+        motion_value(tag, Vec::new(), Vec::new())
+    }
+
+    /// `Spring({duration, bounce})`: the record of its payload, its fields in label order.
+    pub(crate) fn spring_motion(duration_ms: i64, bounce: f64) -> Owned {
+        let record = Ty::Record(vec![("bounce".into(), Ty::Float), ("duration".into(), Ty::Duration)], None);
+        motion_value(3, vec![(record, vec![false, false])], vec![bounce.to_bits(), duration_ms as u64])
     }
 }
 
@@ -1863,6 +1763,7 @@ mod tests {
     use super::*;
     use crate::style;
     use crate::{Bounds, Kind};
+    use kachel_ir::Owned;
 
     const RED: [u8; 4] = [0xff, 0, 0, 0xff];
     const BLUE: [u8; 4] = [0, 0, 0xff, 0xff];
@@ -1870,10 +1771,12 @@ mod tests {
 
     /// A box whose colour is `color`, with the props `props` (its motion), and no children.
     fn node(color: [u8; 4], props: Vec<(Rc<str>, Owned)>) -> Node {
+        let look = Look::of(&props);
         let computed = Computed { color, ..style::NONE };
         let folded = style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() };
         Node {
             kind: Kind::Box,
+            look,
             props,
             deps: Vec::new(),
             children: Vec::new(),
@@ -1883,7 +1786,6 @@ mod tests {
             hovered: false,
             pressed: false,
             focused: false,
-            paint: Vec::new(),
             folded: Some(folded),
             animations: Vec::new(),
             ident: Rc::from("0"),
@@ -2127,10 +2029,9 @@ mod tests {
 
 #[cfg(test)]
 mod driver_tests {
-    use super::test_values::{curve, delay, label, motion_value};
+    use super::test_values::{curve, label, spring_motion};
     use super::*;
-    use kachel_ir::Ty;
-    use kachel_rt::typeinfo::type_info;
+    use kachel_ir::Owned;
 
     /// Reduce Motion (#124): a width driven by a spring jumps to its target, and no spring runs (the control runs one).
     #[test]
@@ -2154,109 +2055,6 @@ mod driver_tests {
     }
 
     #[test]
-    fn a_negative_duration_is_zero_and_the_bounce_is_clamped() {
-        let props = vec![
-            (label("$motion:width"), spring_motion(-40, 2.0)),
-            (label("$motion:height"), spring_motion(300, -1.0)),
-        ];
-        assert_eq!(
-            drivers(&props),
-            vec![
-                (Site::Named(label("width")), Driver::Spring { duration_ms: 0, bounce: 0.99, delay_ms: 0 }),
-                (Site::Named(label("height")), Driver::Spring { duration_ms: 300, bounce: 0.0, delay_ms: 0 }),
-            ]
-        );
-    }
-
-    #[test]
-    fn other_props_are_no_animation() {
-        let props = vec![(label("width"), spring_record(500, 0.0)), (label("$unknown:width"), spring_record(500, 0.0))];
-        assert_eq!(drivers(&props), Vec::new());
-    }
-
-    /// A `Spring` value: the record `{bounce: float, duration: Duration}`, its fields in label order.
-    fn spring_record(duration_ms: i64, bounce: f64) -> Owned {
-        let ty = Ty::Record(vec![("bounce".into(), Ty::Float), ("duration".into(), Ty::Duration)], None);
-        Owned::new(vec![bounce.to_bits(), duration_ms as u64], type_info(&ty))
-    }
-
-    /// A preset of `Motion` (a fieldless variant).
-    fn preset(tag: u64) -> Owned {
-        motion_value(tag, Vec::new(), Vec::new())
-    }
-
-    /// `Spring({duration, bounce})`: the record of its payload, its fields in label order.
-    fn spring_motion(duration_ms: i64, bounce: f64) -> Owned {
-        let record = Ty::Record(vec![("bounce".into(), Ty::Float), ("duration".into(), Ty::Duration)], None);
-        motion_value(3, vec![(record, vec![false, false])], vec![bounce.to_bits(), duration_ms as u64])
-    }
-
-    #[test]
-    fn the_presets_are_springs_of_adr_0068() {
-        let props =
-            vec![(label("$motion:a"), preset(0)), (label("$motion:b"), preset(1)), (label("$motion:c"), preset(2))];
-        assert_eq!(
-            drivers(&props),
-            vec![
-                (Site::Named(label("a")), Driver::Spring { duration_ms: 500, bounce: 0.0, delay_ms: 0 }),
-                (Site::Named(label("b")), Driver::Spring { duration_ms: 500, bounce: 0.15, delay_ms: 0 }),
-                (Site::Named(label("c")), Driver::Spring { duration_ms: 500, bounce: 0.3, delay_ms: 0 }),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_motion_spring_record_is_a_spring_of_its_duration_and_bounce() {
-        let props = vec![(label("$motion:width"), spring_motion(300, 2.0))];
-        assert_eq!(
-            drivers(&props),
-            vec![(Site::Named(label("width")), Driver::Spring { duration_ms: 300, bounce: 0.99, delay_ms: 0 })]
-        );
-    }
-
-    #[test]
-    fn a_linear_curve_is_a_tween_with_its_duration() {
-        let props = vec![(label("$motion:padding"), curve(8, 200))];
-        assert_eq!(
-            drivers(&props),
-            vec![(
-                Site::Named(label("padding")),
-                Driver::Tween { duration_ms: 200, easing: Easing::Linear, delay_ms: 0 }
-            )]
-        );
-    }
-
-    #[test]
-    fn delays_add_up_and_hold_the_motion_they_wrap() {
-        let props = vec![
-            (label("$motion:width"), delay(100, curve(4, 50))),
-            (label("$motion:height"), delay(100, delay(50, curve(8, 200)))),
-        ];
-        assert_eq!(
-            drivers(&props),
-            vec![
-                (
-                    Site::Named(label("width")),
-                    Driver::Tween { duration_ms: 50, easing: Easing::Default, delay_ms: 100 }
-                ),
-                (
-                    Site::Named(label("height")),
-                    Driver::Tween { duration_ms: 200, easing: Easing::Linear, delay_ms: 150 }
-                ),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_delayed_spring_motion_keeps_its_delay() {
-        let props = vec![(label("$motion:width"), delay(100, spring_motion(500, 0.0)))];
-        assert_eq!(
-            drivers(&props),
-            vec![(Site::Named(label("width")), Driver::Spring { duration_ms: 500, bounce: 0.0, delay_ms: 100 })]
-        );
-    }
-
-    #[test]
     fn a_motion_names_the_fields_of_its_property() {
         assert_eq!(
             prop_fields("padding"),
@@ -2274,8 +2072,10 @@ mod driver_tests {
 
     /// A box with the props `props`, hovered and pressed as given. It has no style and no children.
     fn boxed(props: Vec<(Rc<str>, Owned)>, hovered: bool, pressed: bool) -> Node {
+        let look = Look::of(&props);
         Node {
             kind: crate::Kind::Box,
+            look,
             props,
             deps: Vec::new(),
             children: Vec::new(),
@@ -2285,7 +2085,6 @@ mod driver_tests {
             hovered,
             pressed,
             focused: false,
-            paint: Vec::new(),
             folded: None,
             animations: Vec::new(),
             ident: Rc::from("0"),
@@ -2540,7 +2339,7 @@ mod stack_tests {
     fn an_argument_glides_under_its_own_driver() {
         let stack = Some(Driver::Tween { duration_ms: 400, easing: Easing::Linear, delay_ms: 0 });
         let fill = Driver::Tween { duration_ms: 100, easing: Easing::Linear, delay_ms: 0 };
-        let args: Vec<ArgDriver> = vec![(0, Rc::from("color"), fill)];
+        let args: Vec<ArgDriver> = vec![(0, "color", fill)];
         let first = stack_frame(None, vec![PaintItem::Fill(RED), border(2.0, WHITE)], stack, &args, 0, false);
         let second = stack_frame(Some(&first), vec![PaintItem::Fill(BLUE), border(6.0, WHITE)], stack, &args, 0, false);
         let run = second.run.as_ref().expect("a glide runs");

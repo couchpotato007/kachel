@@ -23,9 +23,11 @@ pub use tree::{StateError, Tree};
 
 mod frame_log;
 mod inspect;
+mod look;
 mod motion;
 pub use motion::reduced_from_env;
 mod paint;
+use look::Look;
 use paint::PaintItem;
 mod positioner;
 mod reload;
@@ -147,8 +149,8 @@ pub struct Node {
     /// The node is the focused node of its surface (#115): the last click that reached a node with `on_key` set it.
     /// Set by `mark`, before `layout`.
     pub(crate) focused: bool,
-    /// The paint stack of the node, from its `paint` prop, painted from the first to the last in its box (M6, ADR 0076).
-    pub(crate) paint: Vec<PaintItem>,
+    /// The look of the node: its look properties, blocks and motions as plain data (ADR 0078), read once per snapshot.
+    pub(crate) look: Look,
     /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an error).
     pub(crate) folded: Option<style::Folded>,
     /// The animations running on the node in this frame (ADR 0067, ADR 0077), set by `Motion::step`. Empty when none runs.
@@ -263,10 +265,6 @@ fn keyboard_prop(props: &[(Rc<str>, Owned)]) -> Keyboard {
         Some(2) => Keyboard::Exclusive,
         _ => Keyboard::OnDemand,
     }
-}
-
-pub(crate) fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
-    matches!(prop(props, label), Some(value) if matches!(value.info().ty(), Ty::Bool) && value.words()[0] != 0)
 }
 
 /// The props of a component instance: one value per prop, sorted by label, as the props record of the component is. A
@@ -770,11 +768,16 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
 /// The paint stack of `node` in its state (M6, ADR 0076): with a `hover` or `pressed` block, the paint of the props its
 /// active blocks lay over its own, else the stack it was built with.
 pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
-    if !node.props.iter().any(|(label, _)| &**label == "hover" || &**label == "pressed") {
-        return Cow::Borrowed(&node.paint);
+    if !node
+        .look
+        .blocks
+        .iter()
+        .any(|(kind, _)| matches!(kind, style::ModifierKind::Hover | style::ModifierKind::Pressed))
+    {
+        return Cow::Borrowed(paint::paint_slice(&node.look.props));
     }
     let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
-    Cow::Owned(paint::of_props(&style::effective_props(&node.props, state)))
+    Cow::Owned(paint::of_props(&style::effective_props(&node.look, state)))
 }
 
 /// Paints the box of `node`: its paint stack (M6, ADR 0076), drawn in order from the first paint to the last. A stack that
@@ -1303,7 +1306,7 @@ mod tests {
             hovered: false,
             pressed: false,
             focused: false,
-            paint: Vec::new(),
+            look: Look::default(),
             folded: Some(folded),
             animations: Vec::new(),
             ident: Rc::from("0"),

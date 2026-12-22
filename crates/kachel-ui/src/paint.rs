@@ -2,11 +2,10 @@
 //! tag, as the other prelude enums are. The paints are drawn in the box from the first to the last; they take no room in the
 //! layout.
 
-use std::rc::Rc;
-
 use kachel_ir::Owned;
 use serde_json::{json, Value as Json};
 
+use crate::look::Plain;
 use crate::motion::mix;
 
 /// One paint of a box, as the UI draws it. The order of the variants is the order of the prelude's `Paint`.
@@ -28,10 +27,15 @@ pub enum PaintItem {
 const DIRECTIONS: [u8; 8] = [0, 4, 6, 2, 7, 1, 5, 3];
 
 /// The paint stack of a node: the paints of its `paint` prop, in order, or none when the prop is absent.
-pub fn of_props(props: &[(Rc<str>, Owned)]) -> Vec<PaintItem> {
-    match props.iter().find(|(label, _)| &**label == "paint") {
-        Some((_, list)) => paints(list),
-        None => Vec::new(),
+pub fn of_props(props: &[(&'static str, Plain)]) -> Vec<PaintItem> {
+    paint_slice(props).to_vec()
+}
+
+/// The paint stack of a look's props, borrowed: the `Paint` value of `paint`, or none when the look has none.
+pub(crate) fn paint_slice<'a>(props: &'a [(&'static str, Plain)]) -> &'a [PaintItem] {
+    match props.iter().find(|(label, _)| *label == "paint") {
+        Some((_, Plain::Paint(stack))) => stack,
+        _ => &[],
     }
 }
 
@@ -101,7 +105,7 @@ pub fn layer_json(item: &PaintItem) -> Json {
 }
 
 /// The paints of a `[Paint]` value, in order. A value that is not a `Paint` is left out.
-fn paints(list: &Owned) -> Vec<PaintItem> {
+pub(crate) fn paints(list: &Owned) -> Vec<PaintItem> {
     (0..list.array_len()).filter_map(|i| paint_one(&list.element(i))).collect()
 }
 

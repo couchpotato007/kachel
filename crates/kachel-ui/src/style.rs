@@ -4,10 +4,8 @@
 //! them, and the scene JSON shows them.
 
 use std::borrow::Cow;
-use std::rc::Rc;
 
-use kachel_ir::{Owned, Ty};
-
+use crate::look::{Look, Plain};
 use crate::{Align, Kind, Node};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -286,59 +284,69 @@ pub fn fold(start: Computed, parent: Inherit, own: OwnText) -> Folded {
 
 /// The text values a node sets with named properties (M6, ADR 0076): they count as set, so the parent's values do not
 /// replace them and the children inherit them.
-fn own_text(props: &[(Rc<str>, Owned)]) -> OwnText {
-    OwnText {
-        color: crate::prop(props, "color").is_some(),
-        size: crate::prop(props, "size").is_some(),
-        weight: crate::prop(props, "weight").is_some(),
-    }
+fn own_text(props: &[(&'static str, Plain)]) -> OwnText {
+    let has = |label: &str| props.iter().any(|(l, _)| *l == label);
+    OwnText { color: has("color"), size: has("size"), weight: has("weight") }
 }
 
 /// Whether the node has a modifier block of `kind` (any kind for `None`): a node that has one can change its look when
 /// its state changes (ADR 0033, point 5). A `hover`, `pressed`, `starting` or `exiting` block (M6, ADR 0076) is one.
 pub fn node_has_modifier(node: &Node, kind: Option<ModifierKind>) -> bool {
-    let block = |label: &str, block_kind: ModifierKind| {
-        node.props.iter().any(|(l, _)| &**l == label) && kind.is_none_or(|k| k == block_kind)
-    };
-    block("hover", ModifierKind::Hover)
-        || block("pressed", ModifierKind::Pressed)
-        || block("starting", ModifierKind::Starting)
-        || block("exiting", ModifierKind::Exiting)
+    node.look.blocks.iter().any(|(block_kind, _)| kind.is_none_or(|k| k == *block_kind))
 }
 
-/// The props of a node in `state` (M6, ADR 0076): its own props with the fields of its `hover` block laid over them while
+/// The look properties of a node in `state` (M6, ADR 0076): its own with the properties of its `hover` block laid over them while
 /// it is hovered, then those of its `pressed` block while it is pressed, then those of its `starting` block while it is
 /// starting, then those of its `exiting` block while it exits; later wins. A node without an active block borrows its props.
-pub fn effective_props(props: &[(Rc<str>, Owned)], state: State) -> Cow<'_, [(Rc<str>, Owned)]> {
-    let mut laid: Option<Vec<(Rc<str>, Owned)>> = None;
-    for (label, active) in
-        [("hover", state.hovered), ("pressed", state.pressed), ("starting", state.starting), ("exiting", state.exiting)]
-    {
+pub fn effective_props(look: &Look, state: State) -> Cow<'_, [(&'static str, Plain)]> {
+    let mut laid: Option<Vec<(&'static str, Plain)>> = None;
+    for (kind, active) in [
+        (ModifierKind::Hover, state.hovered),
+        (ModifierKind::Pressed, state.pressed),
+        (ModifierKind::Starting, state.starting),
+        (ModifierKind::Exiting, state.exiting),
+    ] {
         if !active {
             continue;
         }
-        let Some((_, block)) = props.iter().find(|(l, _)| &**l == label) else { continue };
-        let Ty::Record(fields, _) = block.info().ty() else { continue };
-        let list = laid.get_or_insert_with(|| props.to_vec());
-        for (name, _) in fields {
-            let value = block.field(name);
-            match list.iter().position(|(l, _)| &**l == name.as_str()) {
-                Some(i) => list[i].1 = value,
-                None => list.push((name.as_str().into(), value)),
+        let Some((_, block)) = look.blocks.iter().find(|(block_kind, _)| *block_kind == kind) else { continue };
+        let list = laid.get_or_insert_with(|| look.props.clone());
+        for (name, value) in block {
+            match list.iter().position(|(l, _)| *l == *name) {
+                Some(i) => list[i].1 = value.clone(),
+                None => list.push((name, value.clone())),
             }
         }
     }
     match laid {
         Some(list) => Cow::Owned(list),
-        None => Cow::Borrowed(props),
+        None => Cow::Borrowed(look.props.as_slice()),
     }
+}
+
+/// The look value of the prop `label`, if the look has it.
+fn find<'v>(props: &'v [(&'static str, Plain)], label: &str) -> Option<&'v Plain> {
+    props.iter().find(|(l, _)| *l == label).map(|(_, value)| value)
+}
+
+/// A `Length` prop in logical pixels, if the element has it.
+fn opt_length(props: &[(&'static str, Plain)], label: &str) -> Option<f32> {
+    match find(props, label) {
+        Some(Plain::Length(px)) => Some(*px),
+        _ => None,
+    }
+}
+
+/// A `bool` prop that is set to true; an absent or false prop is false.
+fn flag(props: &[(&'static str, Plain)], label: &str) -> bool {
+    matches!(find(props, label), Some(Plain::Bool(true)))
 }
 
 /// The four sides `[top, right, bottom, left]` of a spacing property `base` (`padding` or `margin`, M6, ADR 0076): a side
 /// (`padding_left`) wins over its axis (`padding_x`), which wins over the base (`padding`), whatever the order they are
 /// written in. A side that none of them sets is 0.
-fn sides(props: &[(Rc<str>, Owned)], base: &str) -> [f32; 4] {
-    let get = |name: String| crate::opt_length(props, &name);
+fn sides(props: &[(&'static str, Plain)], base: &str) -> [f32; 4] {
+    let get = |name: String| opt_length(props, &name);
     let axis_x = get(format!("{base}_x"));
     let axis_y = get(format!("{base}_y"));
     let all = get(base.to_string());
@@ -347,25 +355,35 @@ fn sides(props: &[(Rc<str>, Owned)], base: &str) -> [f32; 4] {
 }
 
 /// A `Color` prop as its RGBA bytes, if the element has it (M6-03).
-fn opt_color(props: &[(Rc<str>, Owned)], label: &str) -> Option<[u8; 4]> {
-    crate::prop(props, label)
-        .and_then(|value| matches!(value.info().ty(), Ty::Color).then(|| (value.words()[0] as u32).to_le_bytes()))
+fn opt_color(props: &[(&'static str, Plain)], label: &str) -> Option<[u8; 4]> {
+    match find(props, label) {
+        Some(Plain::Color(rgba)) => Some(*rgba),
+        _ => None,
+    }
 }
 
 /// The tag of an enum prop of the prelude (`Align`, the order of its variants), if the element has it.
-fn enum_tag(props: &[(Rc<str>, Owned)], label: &str) -> Option<u64> {
-    crate::prop(props, label).map(Owned::tag)
+fn enum_tag(props: &[(&'static str, Plain)], label: &str) -> Option<u64> {
+    match find(props, label) {
+        Some(Plain::Tag(tag)) => Some(*tag),
+        _ => None,
+    }
 }
 
 /// An `int` prop, if the element has it.
-fn opt_int(props: &[(Rc<str>, Owned)], label: &str) -> Option<i64> {
-    crate::prop(props, label).and_then(|value| matches!(value.info().ty(), Ty::Int).then(|| value.words()[0] as i64))
+fn opt_int(props: &[(&'static str, Plain)], label: &str) -> Option<i64> {
+    match find(props, label) {
+        Some(Plain::Int(int)) => Some(*int),
+        _ => None,
+    }
 }
 
 /// The value of a `float` prop (`opacity`, `scale`, M6), or `None` when it is not written.
-fn opt_float(props: &[(Rc<str>, Owned)], label: &str) -> Option<f32> {
-    crate::prop(props, label)
-        .and_then(|value| matches!(value.info().ty(), Ty::Float).then(|| f64::from_bits(value.words()[0]) as f32))
+fn opt_float(props: &[(&'static str, Plain)], label: &str) -> Option<f32> {
+    match find(props, label) {
+        Some(Plain::Float(float)) => Some(*float),
+        _ => None,
+    }
 }
 
 /// The cross axis of an `align` or `align_self` tag of the prelude's `Align`: `Stretch` stretches, and `Between`, which
@@ -410,7 +428,7 @@ fn justify_of(tag: u64) -> Justify {
 /// and the inherited values are the root defaults (the parent's values are folded in later). A `Row` centers its children
 /// across its cross axis, the other elements start them. The named props `padding` (all four sides) and `radius` (M6,
 /// ADR 0076) start the values they name; an absent prop leaves the start as it was.
-fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
+fn start(kind: &Kind, props: &[(&'static str, Plain)]) -> Option<Computed> {
     let items = match kind {
         Kind::Row => Align::Center,
         Kind::Component { .. } | Kind::Error { .. } => return None,
@@ -425,38 +443,33 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         padding: sides(props, "padding").map(|v| v.max(0.0)),
         // A panel's `margin` is its distance to the edges of its output, not a spacing around it (ADR 0076, "Surfaces").
         margin: if matches!(kind, Kind::Panel { .. }) { [0.0; 4] } else { sides(props, "margin") },
-        gap: crate::opt_length(props, "gap").unwrap_or(0.0).max(0.0),
+        gap: opt_length(props, "gap").unwrap_or(0.0).max(0.0),
         color: opt_color(props, "color").unwrap_or(DEFAULT_COLOR),
         justify: enum_tag(props, "justify").map_or(Justify::Start, justify_of),
         items,
         align_self: enum_tag(props, "align_self").map(cross_align),
-        wrap: crate::bool_prop(props, "wrap"),
+        wrap: flag(props, "wrap"),
         grow: opt_int(props, "grow").map_or(0.0, |grow| grow.max(0) as f32),
         shrink: opt_int(props, "shrink").map_or(1.0, |shrink| shrink.max(0) as f32),
-        width: crate::opt_length(props, "width"),
-        height: crate::opt_length(props, "height"),
-        min_width: crate::opt_length(props, "min_width"),
-        min_height: crate::opt_length(props, "min_height"),
-        max_width: crate::opt_length(props, "max_width"),
-        max_height: crate::opt_length(props, "max_height"),
-        radius: crate::opt_length(props, "radius").unwrap_or(0.0),
-        text_size: crate::opt_length(props, "size").map_or(DEFAULT_TEXT_SIZE, |size| size.max(0.0)),
+        width: opt_length(props, "width"),
+        height: opt_length(props, "height"),
+        min_width: opt_length(props, "min_width"),
+        min_height: opt_length(props, "min_height"),
+        max_width: opt_length(props, "max_width"),
+        max_height: opt_length(props, "max_height"),
+        radius: opt_length(props, "radius").unwrap_or(0.0),
+        text_size: opt_length(props, "size").map_or(DEFAULT_TEXT_SIZE, |size| size.max(0.0)),
         font_weight: opt_int(props, "weight").map_or(DEFAULT_FONT_WEIGHT, |weight| weight.clamp(1, 1000)),
         opacity: opt_float(props, "opacity").map_or(1.0, |o| o.clamp(0.0, 1.0)),
-        translate: [
-            crate::opt_length(props, "translate_x").unwrap_or(0.0),
-            crate::opt_length(props, "translate_y").unwrap_or(0.0),
-        ],
+        translate: [opt_length(props, "translate_x").unwrap_or(0.0), opt_length(props, "translate_y").unwrap_or(0.0)],
         scale: opt_float(props, "scale").map_or(1.0, |s| s.max(0.0)),
         place: match enum_tag(props, "place") {
             Some(tag) => Some(place_of(tag)),
             // `x` or `y` alone place the child at the top left (M6-02).
-            None if crate::opt_length(props, "x").is_some() || crate::opt_length(props, "y").is_some() => {
-                Some(Place::TopLeft)
-            }
+            None if opt_length(props, "x").is_some() || opt_length(props, "y").is_some() => Some(Place::TopLeft),
             None => None,
         },
-        offset: [crate::opt_length(props, "x").unwrap_or(0.0), crate::opt_length(props, "y").unwrap_or(0.0)],
+        offset: [opt_length(props, "x").unwrap_or(0.0), opt_length(props, "y").unwrap_or(0.0)],
     })
 }
 
@@ -469,7 +482,7 @@ pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
 /// The folded style of a built-in element under `parent` in `state` (#112): `of` with a state that is not the node's own,
 /// as the motion folds the values a node glides from and to.
 pub fn of_state(node: &Node, parent: Inherit, state: State) -> Option<Folded> {
-    let props = effective_props(&node.props, state);
+    let props = effective_props(&node.look, state);
     let start = start(&node.kind, &props)?;
     Some(fold(start, parent, own_text(&props)))
 }
@@ -599,7 +612,9 @@ mod tests {
 #[cfg(test)]
 mod effective_tests {
     use super::*;
+    use kachel_ir::{Owned, Ty};
     use kachel_rt::typeinfo::type_info;
+    use std::rc::Rc;
 
     /// A `Length` value of `px` pixels.
     fn length(px: f32) -> Owned {
@@ -612,8 +627,8 @@ mod effective_tests {
         Owned::new(fields.iter().map(|(_, px)| f64::from(*px).to_bits()).collect(), type_info(&ty))
     }
 
-    fn padding_of(props: &[(Rc<str>, Owned)]) -> Option<f32> {
-        crate::opt_length(props, "padding")
+    fn padding_of(props: &[(&'static str, Plain)]) -> Option<f32> {
+        opt_length(props, "padding")
     }
 
     fn state(hovered: bool, pressed: bool) -> State {
@@ -625,8 +640,8 @@ mod effective_tests {
     fn a_hover_block_lays_its_fields_over_the_props_while_hovered() {
         let props: Vec<(Rc<str>, Owned)> =
             vec![("padding".into(), length(4.0)), ("hover".into(), block(&[("padding", 6.0)]))];
-        assert_eq!(padding_of(&effective_props(&props, state(false, false))), Some(4.0));
-        assert_eq!(padding_of(&effective_props(&props, state(true, false))), Some(6.0));
+        assert_eq!(padding_of(&effective_props(&Look::of(&props), state(false, false))), Some(4.0));
+        assert_eq!(padding_of(&effective_props(&Look::of(&props), state(true, false))), Some(6.0));
     }
 
     /// With both blocks setting `padding` (6 and 8), hovered and pressed gives 8: `pressed` wins over `hover`.
@@ -637,17 +652,18 @@ mod effective_tests {
             ("hover".into(), block(&[("padding", 6.0)])),
             ("pressed".into(), block(&[("padding", 8.0)])),
         ];
-        assert_eq!(padding_of(&effective_props(&props, state(true, true))), Some(8.0));
-        assert_eq!(padding_of(&effective_props(&props, state(true, false))), Some(6.0));
+        assert_eq!(padding_of(&effective_props(&Look::of(&props), state(true, true))), Some(8.0));
+        assert_eq!(padding_of(&effective_props(&Look::of(&props), state(true, false))), Some(6.0));
     }
 
     /// A field the node does not have is pushed; a node without an active block borrows its props.
     #[test]
     fn a_field_the_node_lacks_is_added_and_no_block_means_no_copy() {
         let props: Vec<(Rc<str>, Owned)> = vec![("hover".into(), block(&[("gap", 3.0)]))];
-        let laid = effective_props(&props, state(true, false));
-        assert_eq!(crate::opt_length(&laid, "gap"), Some(3.0));
-        assert!(matches!(effective_props(&props, state(false, false)), Cow::Borrowed(_)));
+        let look = Look::of(&props);
+        let laid = effective_props(&look, state(true, false));
+        assert_eq!(opt_length(&laid, "gap"), Some(3.0));
+        assert!(matches!(effective_props(&look, state(false, false)), Cow::Borrowed(_)));
     }
 
     /// A `Float` value.
@@ -661,10 +677,9 @@ mod effective_tests {
         Owned::new(fields.iter().map(|(_, value)| value.to_bits()).collect(), type_info(&ty))
     }
 
-    fn opacity_of(props: &[(Rc<str>, Owned)]) -> Option<f64> {
-        let (_, value) = props.iter().find(|(l, _)| &**l == "opacity")?;
-        match value.info().ty() {
-            Ty::Float => Some(f64::from_bits(value.words()[0])),
+    fn opacity_of(props: &[(&'static str, Plain)]) -> Option<f64> {
+        match find(props, "opacity") {
+            Some(Plain::Float(opacity)) => Some(f64::from(*opacity)),
             _ => None,
         }
     }
@@ -680,12 +695,16 @@ mod effective_tests {
             ("exiting".into(), float_block(&[("opacity", 0.5)])),
         ];
         let idle = State::default();
-        assert_eq!(opacity_of(&effective_props(&props, idle)), Some(1.0));
+        assert_eq!(opacity_of(&effective_props(&Look::of(&props), idle)), Some(1.0));
         let starting = State { starting: true, ..State::default() };
-        assert_eq!(opacity_of(&effective_props(&props, starting)), Some(0.0));
+        assert_eq!(opacity_of(&effective_props(&Look::of(&props), starting)), Some(0.0));
         let exiting = State { exiting: true, ..State::default() };
-        assert_eq!(opacity_of(&effective_props(&props, exiting)), Some(0.5));
+        assert_eq!(opacity_of(&effective_props(&Look::of(&props), exiting)), Some(0.5));
         let hovered_starting = State { hovered: true, starting: true, ..State::default() };
-        assert_eq!(opacity_of(&effective_props(&props, hovered_starting)), Some(0.0), "starting wins over hover");
+        assert_eq!(
+            opacity_of(&effective_props(&Look::of(&props), hovered_starting)),
+            Some(0.0),
+            "starting wins over hover"
+        );
     }
 }
