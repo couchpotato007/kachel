@@ -8,7 +8,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::look::{Look, Site};
 use crate::paint::{self, PaintItem};
@@ -994,8 +994,8 @@ pub fn reduced_from_env() -> bool {
 #[derive(Debug, Clone)]
 struct LastNode {
     node: Node,
-    parent: Rc<str>,
-    previous: Vec<Rc<str>>,
+    parent: Arc<str>,
+    previous: Vec<Arc<str>>,
     inherit: style::Inherit,
 }
 
@@ -1003,8 +1003,8 @@ struct LastNode {
 #[derive(Debug)]
 struct Ghost {
     node: Node,
-    parent: Rc<str>,
-    previous: Vec<Rc<str>>,
+    parent: Arc<str>,
+    previous: Vec<Arc<str>>,
     props: NodeProps,
     /// The paint stack of the ghost's root, from what it showed to the `exiting` stack (M6-08), if its `exiting` block has a
     /// `paint` entry.
@@ -1099,7 +1099,7 @@ impl Motion {
             if ghosts.iter().any(|ghost| ghost.parent == last.parent) {
                 if let Some(parent) = find_mut(root, &last.parent) {
                     let before = parent.children.iter().take_while(|child| *child.ident != **ident);
-                    last.previous = before.map(|child| Rc::clone(&child.ident)).collect();
+                    last.previous = before.map(|child| Arc::clone(&child.ident)).collect();
                     last.previous.reverse();
                 }
             }
@@ -1352,7 +1352,7 @@ fn visit(
 ) {
     let prev = pass.prev;
     let now = pass.now;
-    let ident = Rc::clone(&node.ident);
+    let ident = Arc::clone(&node.ident);
     let first_sight = !prev.contains_key(&*ident);
     let previous: &[(Field, Prop)] = prev.get(&*ident).map_or(&[], Vec::as_slice);
     let drives = field_drivers(node);
@@ -1477,8 +1477,8 @@ fn visit(
             clear_surface_content(&mut leaving);
             let last = LastNode {
                 node: leaving,
-                parent: Rc::clone(&ident),
-                previous: node.children[..at].iter().rev().map(|before| Rc::clone(&before.ident)).collect(),
+                parent: Arc::clone(&ident),
+                previous: node.children[..at].iter().rev().map(|before| Arc::clone(&before.ident)).collect(),
                 inherit: child_inherit,
             };
             pass.exits.insert(child.ident.to_string(), last);
@@ -1686,10 +1686,10 @@ fn prop_fields(name: &str) -> Vec<Field> {
 /// The helpers that the motion tests share: the props of a motion (`$motion:` props, ADR 0077) and the prelude enum `Motion`.
 #[cfg(test)]
 pub(crate) mod test_values {
-    use super::*;
     use kachel_ir::{Owned, Ty};
     use kachel_rt::build::variant;
     use kachel_rt::typeinfo::{install_enums, type_info, EnumDecl};
+    use std::rc::Rc;
 
     pub(crate) fn label(name: &str) -> Rc<str> {
         Rc::from(name)
@@ -1762,6 +1762,7 @@ mod tests {
     use crate::style;
     use crate::{Bounds, Kind};
     use kachel_ir::Owned;
+    use std::rc::Rc;
 
     const RED: [u8; 4] = [0xff, 0, 0, 0xff];
     const BLUE: [u8; 4] = [0, 0, 0xff, 0xff];
@@ -1775,8 +1776,6 @@ mod tests {
         Node {
             kind: Kind::Box,
             look,
-            props,
-            deps: Vec::new(),
             children: Vec::new(),
             bounds: Bounds::default(),
             painted: Bounds::default(),
@@ -1786,7 +1785,9 @@ mod tests {
             focused: false,
             folded: Some(folded),
             animations: Vec::new(),
-            ident: Rc::from("0"),
+            ident: Arc::from("0"),
+            id: None,
+            handlers: crate::Handlers::default(),
             exiting: false,
             paint_shown: None,
             paint_run: None,
@@ -2030,6 +2031,7 @@ mod driver_tests {
     use super::test_values::{curve, label, spring_motion};
     use super::*;
     use kachel_ir::Owned;
+    use std::rc::Rc;
 
     /// Reduce Motion (#124): a width driven by a spring jumps to its target, and no spring runs (the control runs one).
     #[test]
@@ -2074,8 +2076,6 @@ mod driver_tests {
         Node {
             kind: crate::Kind::Box,
             look,
-            props,
-            deps: Vec::new(),
             children: Vec::new(),
             bounds: crate::Bounds::default(),
             painted: crate::Bounds::default(),
@@ -2085,7 +2085,9 @@ mod driver_tests {
             focused: false,
             folded: None,
             animations: Vec::new(),
-            ident: Rc::from("0"),
+            ident: Arc::from("0"),
+            id: None,
+            handlers: crate::Handlers::default(),
             exiting: false,
             paint_shown: None,
             paint_run: None,

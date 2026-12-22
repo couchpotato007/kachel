@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kachel_diag::Span;
 use kachel_ir::{
@@ -13,8 +14,9 @@ use kachel_ir::{
     ElementOrRegion, ElementValue, JsonSchema, NodeId, Owned, Panic, Program, Region, Runtime, Session,
 };
 
+use crate::facts::{Fact, Facts};
 use crate::look::Look;
-use crate::{builtin_kind, Bounds, Kind, Node, Scope as NodeScope};
+use crate::{builtin_kind, handlers_of, id_of, Bounds, Handlers, Kind, Node, Scope as NodeScope};
 
 /// An index of the arena of entries.
 type Idx = usize;
@@ -968,28 +970,40 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.dirty.insert(surface);
     }
 
-    /// The tree of a surface as the layout and the painter see it (see `snapshot`).
-    pub fn surface_snapshot(&self, surface: usize) -> Node {
+    /// The tree of a surface as the layout and the painter see it (see `snapshot`), with the facts of its nodes.
+    pub fn surface_snapshot(&self, surface: usize) -> (Node, Facts) {
         let paths = self.paths();
         let names = self.signal_names(&paths);
         let mut out = Vec::new();
-        self.nodes(self.scopes[surface].root, &paths, &names, "0", &mut out);
-        out.pop().expect("a surface has one root node")
+        let mut facts = Facts::default();
+        self.nodes(self.scopes[surface].root, &paths, &names, "0", &mut out, &mut facts);
+        (out.pop().expect("a surface has one root node"), facts)
     }
 
-    /// The tree as the layout and the painter see it: values read now, regions expanded.
-    pub fn snapshot(&self) -> Node {
+    /// The tree as the layout and the painter see it: values read now, regions expanded. The facts of its nodes (the props,
+    /// the bindings and the scope of a component) come with it, by identity.
+    pub fn snapshot(&self) -> (Node, Facts) {
         let paths = self.paths();
         let names = self.signal_names(&paths);
         let mut out = Vec::new();
-        self.nodes(self.root, &paths, &names, "0", &mut out);
-        out.pop().expect("the root is one node")
+        let mut facts = Facts::default();
+        self.nodes(self.root, &paths, &names, "0", &mut out, &mut facts);
+        (out.pop().expect("the root is one node"), facts)
     }
 
-    /// The nodes of the entry at `idx` into `out`. `ident` is the identity of the entry (#112): the identity of its parent,
-    /// `/` and its index among the entries of the parent. A region has no node of its own: its groups' children are its
-    /// nodes, with the identities `ident[key]j` (the key of the group shown, `j` the index of the child in the group).
-    fn nodes(&self, idx: Idx, paths: &[String], names: &HashMap<NodeId, String>, ident: &str, out: &mut Vec<Node>) {
+    /// The nodes of the entry at `idx` into `out`, and the facts of each into `facts`. `ident` is the identity of the entry
+    /// (#112): the identity of its parent, `/` and its index among the entries of the parent. A region has no node of its
+    /// own: its groups' children are its nodes, with the identities `ident[key]j` (the key of the group shown, `j` the index
+    /// of the child in the group).
+    fn nodes(
+        &self,
+        idx: Idx,
+        paths: &[String],
+        names: &HashMap<NodeId, String>,
+        ident: &str,
+        out: &mut Vec<Node>,
+        facts: &mut Facts,
+    ) {
         match &self.entries[idx] {
             Entry::Free => {}
             Entry::Element { kind, props, children, .. } => {
@@ -999,13 +1013,14 @@ impl<'s, 'a> Tree<'s, 'a> {
                     .collect();
                 let mut kids = Vec::new();
                 for (i, child) in children.iter().enumerate() {
-                    self.nodes(*child, paths, names, &format!("{ident}/{i}"), &mut kids);
+                    self.nodes(*child, paths, names, &format!("{ident}/{i}"), &mut kids, facts);
                 }
+                let deps = self.deps_of(props, names);
                 out.push(Node {
                     kind: builtin_kind(*kind, &values),
-                    deps: self.deps_of(props, names),
+                    id: id_of(&values),
+                    handlers: handlers_of(&values),
                     look: Look::of(&values),
-                    props: values,
                     children: kids,
                     bounds: Bounds::default(),
                     painted: Bounds::default(),
@@ -1015,11 +1030,12 @@ impl<'s, 'a> Tree<'s, 'a> {
                     focused: false,
                     folded: None,
                     animations: Vec::new(),
-                    ident: Rc::from(ident),
+                    ident: Arc::from(ident),
                     exiting: false,
                     paint_shown: None,
                     paint_run: None,
                 });
+                facts.insert(Arc::from(ident), Fact { props: values, deps, scope: None });
             }
             Entry::Instance { scope } => {
                 let data = &self.scopes[*scope];
@@ -1039,13 +1055,12 @@ impl<'s, 'a> Tree<'s, 'a> {
                 let state = signals(false);
                 let derived = signals(true);
                 let mut kids = Vec::new();
-                self.nodes(data.root, paths, names, &format!("{ident}/0"), &mut kids);
+                self.nodes(data.root, paths, names, &format!("{ident}/0"), &mut kids, facts);
+                let component = NodeScope { id: *scope, component: data.component.clone(), path, state, derived };
                 out.push(Node {
-                    kind: Kind::Component {
-                        scope: NodeScope { id: *scope, component: data.component.clone(), path, state, derived },
-                    },
-                    deps: Vec::new(),
-                    props: values,
+                    kind: Kind::Component { component: component.component.clone() },
+                    id: None,
+                    handlers: handlers_of(&values),
                     children: kids,
                     bounds: Bounds::default(),
                     painted: Bounds::default(),
@@ -1056,25 +1071,27 @@ impl<'s, 'a> Tree<'s, 'a> {
                     look: Look::default(),
                     folded: None,
                     animations: Vec::new(),
-                    ident: Rc::from(ident),
+                    ident: Arc::from(ident),
                     exiting: false,
                     paint_shown: None,
                     paint_run: None,
                 });
+                facts.insert(Arc::from(ident), Fact { props: values, deps: Vec::new(), scope: Some(component) });
             }
             Entry::Region { groups, .. } => {
                 for group in groups {
                     let shown = self.session_ref().show(&group.key);
                     for (j, child) in group.children.iter().enumerate() {
-                        self.nodes(*child, paths, names, &format!("{ident}[{shown}]{j}"), out);
+                        self.nodes(*child, paths, names, &format!("{ident}[{shown}]{j}"), out, facts);
                     }
                 }
             }
             Entry::Error { component, code, message, at } => {
+                facts.insert(Arc::from(ident), Fact { props: Vec::new(), deps: Vec::new(), scope: None });
                 out.push(Node {
                     kind: Kind::Error { component: component.clone(), code, message: message.clone(), at: at.clone() },
-                    deps: Vec::new(),
-                    props: Vec::new(),
+                    id: None,
+                    handlers: Handlers::default(),
                     children: Vec::new(),
                     bounds: Bounds::default(),
                     painted: Bounds::default(),
@@ -1085,7 +1102,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     look: Look::default(),
                     folded: None,
                     animations: Vec::new(),
-                    ident: Rc::from(ident),
+                    ident: Arc::from(ident),
                     exiting: false,
                     paint_shown: None,
                     paint_run: None,
@@ -1522,7 +1539,7 @@ end
     /// The identities of the `Text` nodes of the tree (#112).
     fn text_idents(tree: &Tree) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        texts(&tree.snapshot(), &mut out);
+        texts(&tree.snapshot().0, &mut out);
         out
     }
 

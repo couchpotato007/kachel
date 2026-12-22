@@ -4,23 +4,25 @@
 //! out or rendered, so an idle shell renders nothing.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
-use kachel_ir::{Anchor, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest, Ty};
+use kachel_ir::{Anchor, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest};
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, Painter, RenderError};
 use serde_json::{json, Value as Json};
 
+use crate::facts::Facts;
 use crate::frame_log::{thread_cpu_us, FrameLog};
 use crate::inspect::{can_dismiss, follow, grabs, mark, CarriedWait, Inspector, KeyPress, Pointer};
 use crate::motion::{Motion, FRAME_MS};
 use crate::positioner;
 use crate::reload::{CarriedSurface, Carry, Check, Reload, QUIET_MS};
 use crate::{
-    lay_out, layout, opt_length, paint, popup_size, same_popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass,
-    Node, Placement, Position, Tree,
+    lay_out, layout, paint, popup_size, same_popup_size, scene, Align, Bounds, Keyboard, Kind, LayoutPass, Node,
+    Placement, Position, Tree,
 };
 
 /// The background of a surface: opaque black, as `kachel render` paints it by default.
@@ -77,13 +79,13 @@ pub struct PanelDesc {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SurfaceKind {
     Bar,
-    Popup { parent: SurfaceId, ident: Rc<str>, position: (f32, f32) },
-    Panel { parent: SurfaceId, ident: Rc<str>, position: (f32, f32) },
+    Popup { parent: SurfaceId, ident: Arc<str>, position: (f32, f32) },
+    Panel { parent: SurfaceId, ident: Arc<str>, position: (f32, f32) },
 }
 
 impl SurfaceKind {
     /// The parent and the ident of a popup or a panel; None for a bar.
-    pub(crate) fn child(&self) -> Option<(SurfaceId, &Rc<str>)> {
+    pub(crate) fn child(&self) -> Option<(SurfaceId, &Arc<str>)> {
         match self {
             SurfaceKind::Bar => None,
             SurfaceKind::Popup { parent, ident, .. } | SurfaceKind::Panel { parent, ident, .. } => {
@@ -364,7 +366,7 @@ pub(crate) struct Open {
     pub(crate) pointer: Pointer,
     /// The focused node of the surface (#115): the identity (ADR 0069) of the last node that a click reached with `on_key`
     /// set, or None for the surface root. A key starts there. A focus that is no longer in the tree counts as None.
-    pub(crate) focus: Option<Rc<str>>,
+    pub(crate) focus: Option<Arc<str>>,
     /// The width, height and scale that `last` was laid out and drawn at (ADR 0064): a layout is reused only at these.
     pub(crate) laid_out_at: Option<(f32, f32, f32)>,
     /// How `last` was laid out: taffy ran (`Full`) or the previous bounds were reused (`Reused`, ADR 0064).
@@ -449,10 +451,13 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     panels_opened: u64,
     /// The popups a backend refused, by parent and ident: they are not tried again while their node is there (#118). The
     /// entries of a parent are dropped when it closes (`forget_surface`, #127).
-    skipped_popups: Vec<(SurfaceId, Rc<str>)>,
+    skipped_popups: Vec<(SurfaceId, Arc<str>)>,
     /// The W0015 duplicate ids printed so far, by surface name and id (#121). The entries of a surface are dropped when it
     /// closes, so a surface opened again is warned about again (`forget_surface`, #127).
     warned_ids: Vec<(String, String)>,
+    /// The facts of the nodes of each scope (ADR 0078, #142), by scope: a bar and its popups and panels share one. A frame
+    /// merges the facts of its tree before it is shown; `retain_facts` drops those of the nodes that are gone.
+    facts: HashMap<usize, Facts>,
     /// The revision of the tree (#121): it starts at 1 and counts the changes the inspector can see (see `sync_revision`).
     pub(crate) revision: u64,
     /// The hash of the tree structure the revision was last synced with (`shape_hash`). `None` before the first request.
@@ -512,6 +517,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             panels_opened: 0,
             skipped_popups: Vec::new(),
             warned_ids: Vec::new(),
+            facts: HashMap::new(),
             revision: 1,
             revision_seen: None,
             compositor_dismissed: Vec::new(),
@@ -676,7 +682,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .filter_map(|open| {
                 let (node, _) = open.last.as_ref()?;
                 let frame = open.frame.as_ref()?;
-                let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
+                let facts = self.facts_at_scope(open.scope);
+                let mut scene = scene(node, facts, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
                 crate::mark_reduced_motion(&mut scene, open.motion.reduced());
                 if let Json::Object(map) = &mut scene {
                     map.insert("frames".into(), json!(open.frames));
@@ -875,6 +882,36 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.backend.close(open.id);
         self.forget_surface(open.id, &open.name);
         self.tree.remove_surface(open.scope);
+        // Its facts go with it, unless another surface of its scope (a bar, for its popup) still shows nodes of the scope.
+        if self.open.iter().any(|other| other.scope == open.scope) {
+            self.retain_facts(open.scope);
+        } else {
+            self.facts.remove(&open.scope);
+        }
+    }
+
+    /// The facts of the nodes of the scope `scope`: its frames merge them before they are shown, so a shown surface has them.
+    pub(crate) fn facts_at_scope(&self, scope: usize) -> &Facts {
+        self.facts.get(&scope).expect("a surface with a frame has its facts")
+    }
+
+    /// The facts of the surface at `index` of `self.open`.
+    pub(crate) fn facts_at(&self, index: usize) -> &Facts {
+        self.facts_at_scope(self.open[index].scope)
+    }
+
+    /// Keeps the facts of `scope` only for the nodes of its open surfaces' last trees (#142): the nodes that are gone lose
+    /// theirs. A popup's nodes are in the tree of its parent, so they are kept with it.
+    fn retain_facts(&mut self, scope: usize) {
+        let mut idents = HashSet::new();
+        for open in self.open.iter().filter(|open| open.scope == scope) {
+            if let Some((node, _)) = &open.last {
+                crate::identities(node, &mut idents);
+            }
+        }
+        if let Some(facts) = self.facts.get_mut(&scope) {
+            facts.retain(|ident| idents.contains(ident));
+        }
     }
 
     /// Forgets what a closed surface left in the shell (#127): the popups its backend refused as its children, and the
@@ -926,7 +963,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             ),
         };
         let now = self.tree.runtime().frame_time_ms();
-        let mut seen: Vec<Rc<str>> = Vec::new();
+        let mut seen: Vec<Arc<str>> = Vec::new();
         for mut request in requests {
             seen.push(request.ident.clone());
             if self.skipped_popups.iter().any(|(p, i)| *p == parent && *i == request.ident) {
@@ -943,7 +980,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let (position, shown) = match request.node.kind {
                 Kind::Popup { placement, align, offset } => {
                     let at = positioner::place(request.anchor, (width, height), placement, align, offset, popup_area);
-                    let grab = dismiss_handler(&request.node).is_some();
+                    let grab = request.node.handlers.dismiss;
                     let shown = Shown::Popup { grab, anchor: request.anchor, placement, align, offset };
                     (at, shown)
                 }
@@ -954,8 +991,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                         margin,
                         keyboard,
                         exclusive_zone,
-                        width: opt_length(&request.node.props, "width"),
-                        height: opt_length(&request.node.props, "height"),
+                        width: request.node.look.length("width"),
+                        height: request.node.look.length("height"),
                     };
                     (at, Shown::Panel(panel))
                 }
@@ -1053,7 +1090,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         &mut self,
         parent: SurfaceId,
         desc: &SurfaceDesc,
-        ident: &Rc<str>,
+        ident: &Arc<str>,
         (x, y): (f32, f32),
         (width, height): (f32, f32),
         origin: (f32, f32),
@@ -1111,7 +1148,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         child: SurfaceDesc,
         position: (f32, f32),
         origin: (f32, f32),
-        ident: &Rc<str>,
+        ident: &Arc<str>,
     ) -> bool {
         let id = self.open[index].id;
         let (parent, popup) = match &self.open[index].kind {
@@ -1335,7 +1372,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let scale = open.desc.scale;
             // The last layout is reused only at the same size and scale (ADR 0064); a hot reload has no last layout.
             let same_size = open.laid_out_at == Some((width, height, scale));
-            let mut node = self.tree.surface_snapshot(scope);
+            let (mut node, snapshot_facts) = self.tree.surface_snapshot(scope);
             open.mark(&mut node);
             let previous = open.last.as_ref().filter(|_| same_size).map(|(node, _)| node);
             let pass = layout(
@@ -1359,6 +1396,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             if self.present_drawn(at, &list, (width, height, scale), pass).is_none() {
                 continue;
             }
+            self.facts.entry(scope).or_default().merge(snapshot_facts);
             let open = &mut self.open[at];
             note_duplicate_ids(&mut self.warned_ids, &open.name, &node);
             let requests = popups_of(&node, width, height);
@@ -1368,6 +1406,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.pass = pass;
             // The popups of the surface are drawn after it, whenever it is drawn (#118).
             self.sync_popups(id, desc, origin, requests);
+            self.retain_facts(scope);
             // Its popups and panels share its scope, and have their own motion (#125).
             animating |= self.open.iter().any(|open| open.scope == scope && open.motion.is_running());
         }
@@ -1382,7 +1421,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 /// A popup of a laid-out surface (#118): its ident, its anchor (the painted bounds of its nearest ancestor that is not a
 /// component), and a copy of its node, which is the root of its own surface.
 pub(crate) struct PopupRequest {
-    ident: Rc<str>,
+    ident: Arc<str>,
     anchor: Bounds,
     node: Node,
 }
@@ -1393,12 +1432,11 @@ fn popup_key(popup: &PopupDesc) -> (SurfaceId, f32, f32, bool, Placement, Align,
 }
 
 /// The `on_dismiss` handler of a popup node (#118), if it has one: a popup with one grabs (see `PopupDesc::grab`).
-pub(crate) fn dismiss_handler(node: &Node) -> Option<Owned> {
-    node.props
-        .iter()
-        .find(|(label, _)| &**label == "on_dismiss")
-        .map(|(_, value)| value.clone())
-        .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
+pub(crate) fn dismiss_handler(node: &Node, facts: &Facts) -> Option<Owned> {
+    if !node.handlers.dismiss {
+        return None;
+    }
+    facts.handler(&node.ident, "on_dismiss")
 }
 
 /// The popups of a laid-out surface of `width` x `height`, in tree order.
@@ -1578,7 +1616,7 @@ end
     fn assert_same_as_full_layout(shell: &Shell<'_, '_, Headless>) {
         let open = &shell.open[0];
         let (last, _) = open.last.as_ref().expect("a frame");
-        let mut full = shell.tree.surface_snapshot(open.scope);
+        let (mut full, _) = shell.tree.surface_snapshot(open.scope);
         mark(&mut full, "0", &open.pointer, open.focus.as_deref());
         let (width, height) = (open.desc.width, open.desc.height);
         let pass = layout(&mut full, width, height, &mut font_system(), &mut Measure::default(), None, None);
@@ -2533,7 +2571,8 @@ end
 
     /// Whether `node` is a button of the test programs: an element with a click handler or a `hover` block.
     fn is_button(node: &Node) -> bool {
-        node.props.iter().any(|(label, _)| matches!(&**label, "on_click" | "hover"))
+        node.handlers.click
+            || node.look.blocks.iter().any(|(kind, _)| matches!(kind, crate::style::ModifierKind::Hover))
     }
 
     /// The bounds of the buttons of `node`, in tree order (#128).
@@ -2567,7 +2606,7 @@ end
         let open = &shell.open[0];
         let (width, height, scale) = (open.desc.width, open.desc.height, open.desc.scale);
         let start = Instant::now();
-        let mut node = shell.tree.surface_snapshot(open.scope);
+        let (mut node, _) = shell.tree.surface_snapshot(open.scope);
         mark(&mut node, "0", pointer, None);
         let pass = layout(&mut node, width, height, fs, measure, previous, None);
         let mut painter =

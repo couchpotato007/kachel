@@ -11,13 +11,15 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use kachel_diag::report_to_json;
-use kachel_ir::{owned_bool, owned_record, owned_str, Owned, Panic, Runtime, Ty, ROOT_OWNER};
+use kachel_ir::{owned_bool, owned_record, owned_str, Owned, Panic, Runtime, ROOT_OWNER};
 use kachel_render::crop;
 use serde_json::{json, Map, Value as Json};
 
+use crate::facts::Facts;
 use crate::motion::FRAME_MS;
 use crate::shell::{dismiss_handler, frame_of, Open, PointerAction, SurfaceBackend, SurfaceId, SurfaceKind};
 use crate::style::{self, ModifierKind};
@@ -77,10 +79,10 @@ struct Criteria<'c> {
 
 impl Criteria<'_> {
     /// Adds to `found` the nodes of the tree at `node` (at `path`) that match, in tree order.
-    fn search(&self, node: &Node, path: &str, surface: &str, found: &mut Vec<Json>) {
+    fn search(&self, node: &Node, facts: &Facts, path: &str, surface: &str, found: &mut Vec<Json>) {
         let (kind, _) = kind_of(node);
         let id = node_id(node);
-        let text = node_text(node);
+        let text = node_text(node, facts);
         let matches = self.kind.is_none_or(|wanted| wanted == kind)
             && self.text.is_none_or(|part| text.as_deref().is_some_and(|t| t.contains(part)))
             && self.id.is_none_or(|wanted| id.as_deref() == Some(wanted));
@@ -98,7 +100,7 @@ impl Criteria<'_> {
             found.push(entry);
         }
         for (i, child) in node.children.iter().enumerate() {
-            self.search(child, &format!("{path}/{i}"), surface, found);
+            self.search(child, facts, &format!("{path}/{i}"), surface, found);
         }
     }
 }
@@ -394,21 +396,19 @@ fn node_at<'n>(root: &'n Node, path: &str) -> Result<&'n Node, RpcError> {
 }
 
 /// The handler of a node: its `on_click`, if the element has one (a closure or a named function).
-fn handler(node: &Node) -> Option<Owned> {
-    node.props
-        .iter()
-        .find(|(label, _)| &**label == "on_click")
-        .map(|(_, value)| value.clone())
-        .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
+fn handler(node: &Node, facts: &Facts) -> Option<Owned> {
+    if !node.handlers.click {
+        return None;
+    }
+    facts.handler(&node.ident, "on_click")
 }
 
 /// The `on_hover` handler of a node, if the element has one (#117).
-fn hover_handler(node: &Node) -> Option<Owned> {
-    node.props
-        .iter()
-        .find(|(label, _)| &**label == "on_hover")
-        .map(|(_, value)| value.clone())
-        .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
+fn hover_handler(node: &Node, facts: &Facts) -> Option<Owned> {
+    if !node.handlers.hover {
+        return None;
+    }
+    facts.handler(&node.ident, "on_hover")
 }
 
 /// Whether `node` at `path` is a popup or a panel inside its surface (#118, #120). It is out of its parent's flow and gets no
@@ -472,7 +472,7 @@ pub(crate) fn can_dismiss(open: &Open) -> bool {
     }
     match open.kind {
         SurfaceKind::Popup { .. } => grabs(open),
-        SurfaceKind::Panel { .. } => dismiss_handler(node).is_some(),
+        SurfaceKind::Panel { .. } => node.handlers.dismiss,
         SurfaceKind::Bar => false,
     }
 }
@@ -487,18 +487,18 @@ fn with_dismissed(mut reply: Json, dismissed: Vec<String>) -> Json {
 
 /// The topmost node at (x, y) that has a handler, as its index path. Paint order is the tree's pre-order, so the last match
 /// is the topmost one (ADR 0031).
-fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<(String, Owned)>) {
+fn hit(node: &Node, facts: &Facts, path: &str, x: f32, y: f32, found: &mut Option<(String, Owned)>) {
     if node.exiting || is_popup_below_root(node, path) {
         return;
     }
     let b = node.painted;
-    if let Some(value) = handler(node) {
+    if let Some(value) = handler(node, facts) {
         if x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h {
             *found = Some((path.to_string(), value));
         }
     }
     for (i, child) in node.children.iter().enumerate() {
-        hit(child, &format!("{path}/{i}"), x, y, found);
+        hit(child, facts, &format!("{path}/{i}"), x, y, found);
     }
 }
 
@@ -557,7 +557,7 @@ fn pressed_at(root: &Node, x: f32, y: f32) -> Option<String> {
     topmost(root, "0", x, y, &mut found);
     chain(&found?).into_iter().rev().find(|path| {
         node_at(root, path)
-            .is_ok_and(|node| style::node_has_modifier(node, Some(ModifierKind::Pressed)) || handler(node).is_some())
+            .is_ok_and(|node| style::node_has_modifier(node, Some(ModifierKind::Pressed)) || node.handlers.click)
     })
 }
 
@@ -596,27 +596,23 @@ pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer, focus: Option
 }
 
 /// The key handler of a node: its `on_key`, if the element has one (#115).
-fn key_handler(node: &Node) -> Option<Owned> {
-    node.props
-        .iter()
-        .find(|(label, _)| &**label == "on_key")
-        .map(|(_, value)| value.clone())
-        .filter(|value| matches!(value.info().ty(), Ty::Fn(..)))
+fn key_handler(node: &Node, facts: &Facts) -> Option<Owned> {
+    if !node.handlers.key {
+        return None;
+    }
+    facts.handler(&node.ident, "on_key")
 }
 
 /// The focus a click at `path` sets (#115): the identity of the nearest ancestor-or-self of that node with `on_key`, or
 /// None (the surface root).
-fn focus_from(root: &Node, path: &str) -> Option<Rc<str>> {
+fn focus_from(root: &Node, path: &str) -> Option<Arc<str>> {
     chain(path).into_iter().rev().find_map(|p| {
-        node_at(root, &p)
-            .ok()
-            .filter(|node| !node.exiting && key_handler(node).is_some())
-            .map(|node| node.ident.clone())
+        node_at(root, &p).ok().filter(|node| !node.exiting && node.handlers.key).map(|node| node.ident.clone())
     })
 }
 
 /// The focus a click at (x, y) sets (#115): from the topmost node there. None outside the surface.
-fn focus_at(root: &Node, x: f32, y: f32) -> Option<Rc<str>> {
+fn focus_at(root: &Node, x: f32, y: f32) -> Option<Arc<str>> {
     let mut found = None;
     topmost(root, "0", x, y, &mut found);
     found.and_then(|path| focus_from(root, &path))
@@ -868,7 +864,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             match only {
                 Some(only) if only != name => {}
                 _ => {
-                    let mut scene = scene(node, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
+                    let facts = self.facts_at_scope(open.scope);
+                    let mut scene =
+                        scene(node, facts, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
                     crate::mark_reduced_motion(&mut scene, open.motion.reduced());
                     if let Json::Object(map) = &mut scene {
                         map.insert("frames".into(), json!(open.frames));
@@ -924,7 +922,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             if only.is_some_and(|only| only != open.name) {
                 continue;
             }
-            criteria.search(node, "0", &open.name, &mut matches);
+            criteria.search(node, self.facts_at_scope(open.scope), "0", &open.name, &mut matches);
         }
         Ok(json!({"matches": matches, "revision": self.revision}))
     }
@@ -1047,7 +1045,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                             if let (Ok(node), Some((x, y))) = (node_at(&root, &path), pointer.at) {
                                 if contains(node.painted, x, y) {
                                     focus_to_set = Some(focus_at(&root, x, y));
-                                    if let Some(value) = handler(node) {
+                                    if let Some(value) = handler(node, self.facts_at(index)) {
                                         handler_to_run = Some(value);
                                         clicked = Some(path);
                                     }
@@ -1067,7 +1065,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.tree.damage(scope);
         }
         self.open[index].pointer = pointer.clone();
-        let hover = self.run_hover(&root, &before.hovered, &pointer.hovered);
+        let hover = self.run_hover(index, &root, &before.hovered, &pointer.hovered);
         let clicking = match handler_to_run {
             Some(value) => self.run_handler(&value),
             None => Ok(()),
@@ -1081,16 +1079,20 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// `false`, deepest first, then the nodes it entered are called with `true`, from the root down. Each call is a
     /// transaction (`run_closure`); a panic does not stop the other calls, and the first error is returned. A path that is
     /// not in `root`, or a node that is exiting, is skipped.
-    fn run_hover(&mut self, root: &Node, before: &[String], after: &[String]) -> Result<(), RpcError> {
+    fn run_hover(&mut self, index: usize, root: &Node, before: &[String], after: &[String]) -> Result<(), RpcError> {
         let left = before.iter().rev().filter(|path| !has(after, path)).map(|path| (path.clone(), false));
         let entered = after.iter().filter(|path| !has(before, path)).map(|path| (path.clone(), true));
         let calls: Vec<(String, bool)> = left.chain(entered).collect();
+        // The handlers are taken before any of them runs: they are read from the tree the calls are made on.
+        let values: Vec<(Owned, bool)> = calls
+            .into_iter()
+            .filter_map(|(path, hovered)| {
+                let node = node_at(root, &path).ok().filter(|node| !node.exiting)?;
+                hover_handler(node, self.facts_at(index)).map(|value| (value, hovered))
+            })
+            .collect();
         let mut first = Ok(());
-        for (path, hovered) in calls {
-            let handler = node_at(root, &path).ok().filter(|node| !node.exiting).and_then(hover_handler);
-            let Some(value) = handler else {
-                continue;
-            };
+        for (value, hovered) in values {
             if let Err(error) = self.run_closure(&value, vec![owned_bool(hovered)]) {
                 if first.is_ok() {
                     first = Err(error);
@@ -1114,13 +1116,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let (target, focus) = match params.get("node") {
             Some(path) => {
                 let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
-                let target = handler(node_at(&root, path)?).map(|value| (path.to_string(), value));
+                let target =
+                    handler(node_at(&root, path)?, self.facts_at(index)).map(|value| (path.to_string(), value));
                 (target, focus_from(&root, path))
             }
             None => {
                 let (x, y) = (num_param(params, "x")?, num_param(params, "y")?);
                 let mut found = None;
-                hit(&root, "0", x as f32, y as f32, &mut found);
+                hit(&root, self.facts_at(index), "0", x as f32, y as f32, &mut found);
                 (found, focus_at(&root, x as f32, y as f32))
             }
         };
@@ -1257,7 +1260,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let mut dismissed = Vec::new();
         let mut first = Ok(());
         for (_, at) in candidates {
-            let Some(value) = self.open[at].last.as_ref().and_then(|(node, _)| dismiss_handler(node)) else {
+            let Some(value) =
+                self.open[at].last.as_ref().and_then(|(node, _)| dismiss_handler(node, self.facts_at(at)))
+            else {
                 continue;
             };
             dismissed.push(self.open[at].name.clone());
@@ -1276,7 +1281,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if !can_dismiss(&self.open[index]) {
             return Ok(None);
         }
-        let Some(value) = self.open[index].last.as_ref().and_then(|(node, _)| dismiss_handler(node)) else {
+        let Some(value) =
+            self.open[index].last.as_ref().and_then(|(node, _)| dismiss_handler(node, self.facts_at(index)))
+        else {
             return Ok(None);
         };
         let name = self.open[index].name.clone();
@@ -1290,7 +1297,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     /// Sets the focus of the open surface at `index` (#115). A change damages the surface, so its next frame shows it.
-    fn set_focus(&mut self, index: usize, focus: Option<Rc<str>>) {
+    fn set_focus(&mut self, index: usize, focus: Option<Arc<str>>) {
         if self.open[index].focus != focus {
             self.open[index].focus = focus;
             let scope = self.open[index].scope;
@@ -1311,7 +1318,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             if node.exiting {
                 continue;
             }
-            let Some(value) = key_handler(node) else {
+            let Some(value) = key_handler(node, self.facts_at(index)) else {
                 continue;
             };
             let handled = self.run_closure(&value, vec![key_record(press)])?;

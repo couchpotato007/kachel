@@ -123,6 +123,14 @@ pub fn plain(label: &str, value: &Owned) -> Option<Plain> {
 }
 
 impl Look {
+    /// The length of the look property `label` (`width` or `height`, say), if the look holds one (the base properties only).
+    pub fn length(&self, label: &str) -> Option<f32> {
+        self.props.iter().find(|(name, _)| *name == label).and_then(|(_, value)| match value {
+            Plain::Length(px) => Some(*px),
+            _ => None,
+        })
+    }
+
     /// The look of an element with the props `props`, read from their program values. The motions are the `$motion:`
     /// props.
     pub fn of(props: &[(Rc<str>, Owned)]) -> Look {
