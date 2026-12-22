@@ -1,0 +1,129 @@
+-- Processes under the fake clock (--fake time=). Each section starts in the callback of the previous one, so the
+-- processes never race: failures as values, a basic spawn, options (stdin, env, cwd, a failing exit status), a
+-- source that is Pending and then Done, and a process whose lines are read again after it has restarted.
+import "std/proc"
+import "std/str"
+import "std/time"
+
+-- Failures are values: a missing program, an empty argv and output that is not UTF-8 give `Err`, and never panic.
+pub fn main()
+  errors_missing()
+  print("started")
+end
+
+fn errors_missing()
+  proc.spawn(["kachel-no-such-program"], proc.defaults, fn(r)
+    show(r)
+    errors_empty()
+  end)
+end
+
+fn errors_empty()
+  proc.spawn([], proc.defaults, fn(r)
+    show(r)
+    errors_utf8()
+  end)
+end
+
+fn errors_utf8()
+  proc.spawn(["printf", "\\377"], proc.defaults, fn(r)
+    show(r)
+    basic()
+  end)
+end
+
+-- A basic spawn: the status and the output of echo.
+fn basic()
+  proc.spawn(["echo", "hi"], proc.defaults, fn(r)
+    show_basic(r)
+    options_stdin()
+  end)
+  print("started")
+end
+
+fn show_basic(r: Result[proc.Output, string])
+  match r
+    Ok(o) => print("{o.status} {str.trim(o.stdout)}")
+    Err(e) => print(e)
+  end
+end
+
+-- Options: stdin for sort, an env variable and a working directory, and a command that exits with status 1.
+fn options_stdin()
+  proc.spawn(["sort", "-r"], {proc.defaults with stdin = "a\nb\n"}, fn(r)
+    show(r)
+    options_env()
+  end)
+end
+
+fn options_env()
+  proc.spawn(["sh", "-c", "echo $GREETING; pwd"], {proc.defaults with env = [("GREETING", "hi")], cwd = "/"}, fn(r)
+    show(r)
+    options_exit()
+  end)
+end
+
+fn options_exit()
+  proc.spawn(["false"], proc.defaults, fn(r)
+    show(r)
+    source()
+  end)
+end
+
+fn show(r: Result[proc.Output, string])
+  match r
+    Ok(o) => show_ok(o)
+    Err(e) => print(e)
+  end
+end
+
+fn show_ok(o: proc.Output)
+  let text = str.replace(str.trim(o.stdout), "\n", " | ")
+  print("{o.status} [{text}]")
+end
+
+-- The source is Pending when first read, and Done when it is read again after the process has exited.
+fn source()
+  check()
+  time.after(1s, fn() check_again() end)
+end
+
+fn check()
+  match proc.run(["echo", "hi"], proc.defaults)
+    Pending => print("pending")
+    Done(Ok(o)) => print("done {o.status} {o.stdout}")
+    Done(Err(e)) => print(e)
+  end
+end
+
+fn check_again()
+  match proc.run(["echo", "hi"], proc.defaults)
+    Pending => print("pending")
+    Done(Ok(o)) => print("done {o.status} {o.stdout}")
+    Done(Err(e)) => print(e)
+  end
+  restarting()
+end
+
+-- The process prints two lines and exits. `all` reads every line, and `tail` keeps the last three.
+-- It is read again 2500 ms later.
+fn restarting()
+  all()
+  tail()
+  time.after(2500ms, fn() all() end)
+  time.after(2500ms, fn() tail() end)
+end
+
+fn all()
+  for l in proc.lines(["sh", "-c", "echo a; echo b"], proc.defaults, 100) do
+    print(l)
+  end
+  print("--")
+end
+
+fn tail()
+  for l in proc.lines(["sh", "-c", "echo a; echo b"], proc.defaults, 3) do
+    print(l)
+  end
+  print("--")
+end
