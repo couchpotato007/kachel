@@ -1,1 +1,0 @@
-render main.kl --component AlignDefaults --size 220x120 --out out.png

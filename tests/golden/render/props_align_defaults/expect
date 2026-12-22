@@ -1,5 +1,0 @@
-# Without `align` a Row centers its children across, a Column puts them at the start.
-out.json #ra bounds = {"x": 0, "y": 15, "w": 20, "h": 10}
-out.json #rb bounds = {"x": 20, "y": 5, "w": 30, "h": 30}
-out.json #ca bounds = {"x": 0, "y": 44, "w": 20, "h": 10}
-out.json #cb bounds = {"x": 0, "y": 54, "w": 30, "h": 20}

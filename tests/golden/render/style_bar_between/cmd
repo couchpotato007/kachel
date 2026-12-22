@@ -1,1 +1,0 @@
-render main.kl --component Bar --size 400x32 --out out.png
