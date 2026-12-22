@@ -1,0 +1,1 @@
+render main.kl --component Boxes --size 600x480 --out out.png

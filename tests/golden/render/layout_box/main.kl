@@ -1,0 +1,84 @@
+-- Sizes, padding, margins and text boxes (M6, ADR 0076). Each section is one placed child of the root, so no section
+-- moves another. Boxes that stand in for content have fixed sizes; a Text is measured only where its width is the point.
+
+component Boxes()
+  Box {
+    width = 600px, height = 480px,
+
+    -- sizes: width and height, min and max of each. The column stacks the boxes with gap 8.
+    Column { id = "sizes", place = TopLeft, x = 0px, y = 0px, gap = 8px,
+      Box { id = "sz_width", width = 48px, height = 16px, paint = [Fill(#ef4444ff)] },
+      Box { id = "sz_width2", width = 30px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "sz_min_w", min_width = 80px, height = 16px, paint = [Fill(#22c55eff)] },
+      Box { id = "sz_min_w2", min_width = 50px, height = 6px, paint = [Fill(#fbbf24ff)] },
+      Box { id = "sz_max_w", width = 160px, max_width = 32px, height = 16px, paint = [Fill(#64748bff)] },
+      Box { id = "sz_max_w2", width = 160px, max_width = 20px, height = 16px, paint = [Fill(#71717aff)] },
+      Box { id = "sz_min_h", height = 48px, min_height = 16px, width = 32px, paint = [Fill(#38bdf8ff)] },
+      Box { id = "sz_max_h", height = 160px, max_height = 24px, width = 32px, paint = [Fill(#f9a8d4ff)] },
+    },
+
+    -- padding: the spacing row. Each child is a 10px box with its own padding; align Start keeps the tops level.
+    Box { id = "sp_root", place = TopLeft, x = 200px, y = 0px, padding = 8px, paint = [Fill(#1e293bff)],
+      Row { id = "sp_row", margin_top = 4px, gap = 8px, align = Start,
+        Box { id = "sp_all", padding = 4px, paint = [Fill(#3b82f6ff)],
+          Box { width = 10px, height = 10px, paint = [Fill(#ffffffff)] } },
+        Box { id = "sp_xy", padding_x = 8px, padding_y = 4px, paint = [Fill(#ef4444ff)],
+          Box { width = 10px, height = 10px, paint = [Fill(#ffffffff)] } },
+        Box { id = "sp_sides", padding_top = 12px, padding_right = 8px, padding_bottom = 4px, padding_left = 16px,
+          paint = [Fill(#10b981ff)],
+          Box { width = 10px, height = 10px, paint = [Fill(#ffffffff)] } },
+        Box { id = "sp_margin", margin_left = 12px, paint = [Fill(#fbbf24ff)],
+          Box { width = 10px, height = 10px, paint = [Fill(#ffffffff)] } },
+      },
+    },
+
+    -- margins: a Row with gap 4; each box has a different margin.
+    Row { id = "margins", place = TopLeft, x = 0px, y = 240px, gap = 4px, align = Start,
+      Box { id = "mg_all", margin = 4px, width = 32px, height = 24px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "mg_x", margin_x = 8px, width = 32px, height = 24px, paint = [Fill(#ef4444ff)] },
+      Box { id = "mg_y", margin_y = 8px, width = 32px, height = 24px, paint = [Fill(#10b981ff)] },
+      Box { id = "mg_right", margin_right = 12px, width = 32px, height = 24px, paint = [Fill(#fbbf24ff)] },
+      Box { id = "mg_bottom", margin_bottom = 12px, width = 32px, height = 24px, paint = [Fill(#38bdf8ff)] },
+    },
+
+    -- precedence: a side beats its axis, which beats the base, whatever the order (props_spacing of M6).
+    Row { id = "prec", place = TopLeft, x = 0px, y = 320px, gap = 8px, align = Start,
+      Box { id = "pa", padding_left = 2px, padding = 10px, padding_x = 6px, paint = [Fill(#3b82f6ff)],
+        Box { width = 5px, height = 5px, paint = [Fill(#ffffffff)] } },
+      Box { id = "pb", margin_top = 4px, margin = 8px, paint = [Fill(#22c55eff)],
+        Box { width = 5px, height = 5px, paint = [Fill(#ffffffff)] } },
+      Box { id = "pc", padding_y = 12px, margin_x = 3px, paint = [Fill(#ef4444ff)],
+        Box { width = 5px, height = 5px, paint = [Fill(#ffffffff)] } },
+    },
+
+    -- padding on one axis: padding_x widens the box, padding_y makes it taller.
+    Column { id = "px", place = TopLeft, x = 400px, y = 0px, padding = 7px, gap = 5px,
+      Box { id = "px_x", padding_x = 3px, paint = [Fill(#fbbf24ff)],
+        Box { width = 5px, height = 5px, paint = [Fill(#ffffffff)] } },
+      Box { id = "px_y", padding_y = 9px, paint = [Fill(#38bdf8ff)],
+        Box { width = 5px, height = 5px, paint = [Fill(#ffffffff)] } },
+    },
+
+    -- a border: a paint, so it takes no room; padding_right does take room.
+    Box { id = "bd_auto", place = TopLeft, x = 300px, y = 300px, paint = [Fill(#334155ff), BorderRight(4px, #ffffffff)],
+      Box { id = "bd_in", width = 10px, height = 10px, paint = [Fill(#38bdf8ff)] },
+    },
+    Box { id = "bd_pad", place = TopLeft, x = 300px, y = 340px, width = 32px, height = 24px, padding_right = 1px,
+      paint = [Fill(#3b82f6ff), BorderRight(1px, #ffffffff)],
+    },
+
+    -- text boxes: a Text with padding and radius sits at the end of the row's cross axis (align_self End); its
+    -- margin_left moves the next Text.
+    Row { id = "tags", place = TopLeft, x = 300px, y = 100px, padding = 10px, height = 80px, align = Start,
+      Text { id = "tag", text = "tag", size = 12px, padding = 8px, radius = 6px, paint = [Fill(#3b4252ff)], align_self = End },
+      Text { id = "plain", text = "plain", size = 12px, margin_left = 6px },
+    },
+
+    -- text padding: padding on one side or all, and a border with padding.
+    Row { id = "text_pad", place = TopLeft, x = 0px, y = 400px, padding = 4px, gap = 8px,
+      Text { id = "p2", text = "p2", padding = 8px, paint = [Fill(#334155ff)] },
+      Text { id = "pl4", text = "pl4 pt1", padding_top = 4px, padding_left = 16px, paint = [Fill(#334155ff)] },
+      Text { id = "bordered", text = "border", padding = 8px, paint = [Fill(#334155ff), Border(4px, #38bdf8ff)] },
+    },
+  }
+end

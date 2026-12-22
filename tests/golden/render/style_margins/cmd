@@ -1,1 +1,0 @@
-render main.kl --component Margins --size 240x120 --out out.png

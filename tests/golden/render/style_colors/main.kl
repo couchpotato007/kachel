@@ -1,8 +1,0 @@
-import "kachel/palette" as p
-
-component Colors()
-  Column { padding = 4px,
-    Box { paint = [Fill(p.indigo_900)], Text { text = "indigo", color = p.white } },
-    Box { paint = [Fill(#2e3440)], Text { text = "custom", color = p.slate_200 } },
-  }
-end

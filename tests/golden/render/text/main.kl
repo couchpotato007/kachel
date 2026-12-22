@@ -1,0 +1,74 @@
+-- Text: sizes, weights, inherited values over levels, palette colours (M6, ADR 0076). The one PNG of the text kind
+-- shows the sections; their values are checked with the expectations, a Text's width only where the size or weight is the point.
+import "kachel/palette" as p
+
+component Texts()
+  Box { width = 600px, height = 420px, paint = [Fill(#0f172aff)],
+
+    -- sizes: each Text takes its own size; a 30px line is wider than a 12px one.
+    Column { id = "sizes", place = TopLeft, x = 8px, y = 8px, gap = 4px, color = #f1f5f9ff,
+      Text { id = "sz_12", text = "text_xs 12px", size = 12px },
+      Text { id = "sz_14", text = "text_sm 14px", size = 14px },
+      Text { id = "sz_16", text = "text_base 16px", size = 16px },
+      Text { id = "sz_18", text = "text_lg 18px", size = 18px },
+      Text { id = "sz_20", text = "text_xl 20px", size = 20px },
+      Text { id = "sz_24", text = "text_2xl 24px", size = 24px },
+      Text { id = "sz_30", text = "text_3xl 30px", size = 30px },
+      Text { id = "sz_9", text = "text_px 9px", size = 9px },
+    },
+
+    -- weights: 400 and 700 differ in width; the weight prop is the value that is set.
+    Column { id = "fonts", place = TopLeft, x = 240px, y = 8px, gap = 4px, color = #f1f5f9ff, size = 18px,
+      Text { id = "f_400", text = "font_normal 400: Kachel 12:34", weight = 400 },
+      Text { id = "f_500", text = "font_medium 500: Kachel 12:34", weight = 500 },
+      Text { id = "f_600", text = "font_semibold 600: Kachel 12:34", weight = 600 },
+      Text { id = "f_700", text = "font_bold 700: Kachel 12:34", weight = 700 },
+      Text { id = "f_550", text = "font_weight(550): Kachel 12:34", weight = 550 },
+    },
+
+    -- inherited values over levels: the root Column sets colour, size and weight for everything below it.
+    Column { id = "levels", place = TopLeft, x = 240px, y = 200px, color = #fde68aff, size = 18px, gap = 4px,
+      Text { id = "top", text = "top" },
+      Row { id = "row", weight = 700, gap = 8px,
+        Text { id = "bold", text = "bold" },
+        Box { id = "tinted", color = #93c5fdff,
+          Text { id = "blue", text = "blue" },
+        },
+      },
+      Text { id = "small", text = "small", size = 10px },
+    },
+    Column { id = "inherit", place = TopLeft, x = 0px, y = 240px, padding = 8px, gap = 4px, color = p.sky_400, size = 14px,
+      weight = 700, paint = [Fill(p.slate_900)],
+      Text { id = "inh_all", text = "inherits all" },
+      Text { id = "inh_over", text = "overrides fg", color = p.amber_500 },
+      Box { id = "inh_box", padding = 4px,
+        Text { id = "inh_grand", text = "grandchild inherits" },
+      },
+    },
+
+    -- a Text with no value set: nothing is inherited from the root defaults.
+    Row { id = "defaults", place = TopLeft, x = 240px, y = 370px,
+      Text { id = "plain", text = "plain" },
+    },
+
+    -- a Text with a border and padding: the line is drawn inside the padding. Regression: a text with padding and a border
+    -- draws its line inside them, in its content box (found at the merge of #118: the line was drawn at the outer corner).
+    Row { id = "bordered_row", place = TopLeft, x = 0px, y = 372px, padding = 4px,
+      Text { id = "bordered", text = "border", padding = 8px, paint = [Fill(p.slate_700), Border(4px, p.sky_400)] },
+    },
+
+    -- palette colours: a constant is a plain colour, a hex colour is kept as written.
+    Column { id = "colors", place = TopLeft, x = 420px, y = 200px, padding = 4px, gap = 4px,
+      Box { id = "col_indigo", paint = [Fill(p.indigo_900)],
+        Text { id = "col_white", text = "indigo", color = p.white },
+      },
+      Box { id = "col_custom", paint = [Fill(#2e3440ff)],
+        Text { id = "col_slate", text = "custom", color = p.slate_200 },
+      },
+    },
+    Row { id = "palette", place = TopLeft, x = 420px, y = 320px, padding = 10px, color = p.sky_400,
+      Box { id = "pal_b", width = 40px, height = 40px, paint = [Fill(p.slate_700)] },
+      Text { id = "pal_t", text = "p" },
+    },
+  }
+end

@@ -1,0 +1,50 @@
+# sizes: a Text takes its own size, and each inherits the colour of its Column (not the size, which it sets).
+out.json #sz_12 computed.text_size = 12
+out.json #sz_14 computed.text_size = 14
+out.json #sz_16 computed.text_size = 16
+out.json #sz_18 computed.text_size = 18
+out.json #sz_20 computed.text_size = 20
+out.json #sz_24 computed.text_size = 24
+out.json #sz_30 computed.text_size = 30
+out.json #sz_9 computed.text_size = 9
+out.json #sz_30 computed.inherited = ["color"]
+out.json #sz_30 bounds.w = 204
+# weights: the weight is the one set; the 400 and 700 lines differ in width, and the size comes from the Column (18).
+out.json #f_400 props.weight = 400
+out.json #f_400 computed.font_weight = 400
+out.json #f_400 computed.text_size = 18
+out.json #f_400 bounds.w = 277
+out.json #f_550 computed.font_weight = 550
+out.json #f_700 computed.font_weight = 700
+out.json #f_700 bounds.w = 284
+out.json #f_600 computed.font_weight = 600
+# inherited over levels: the root sets colour and size, the Row the weight; the box sets a colour its Text inherits; the
+# small Text sets its own size and inherits only the colour.
+out.json #top computed.color = "#fde68aff"
+out.json #top computed.inherited = ["color", "text_size"]
+out.json #bold computed.inherited = ["color", "text_size", "font_weight"]
+out.json #blue computed.color = "#93c5fdff"
+out.json #blue computed.inherited = ["color", "text_size", "font_weight"]
+out.json #small computed.text_size = 10
+out.json #small computed.inherited = ["color"]
+# inherited from a Column that sets colour, size and weight: the plain Text inherits all three, an overriding Text keeps
+# its own colour, and a Text inside a padded Box inherits through the Box.
+out.json #inh_all computed.color = "#38bdf8ff"
+out.json #inh_all computed.inherited = ["color", "text_size", "font_weight"]
+out.json #inh_over computed.color = "#f59e0bff"
+out.json #inh_over computed.inherited = ["text_size", "font_weight"]
+out.json #inh_grand computed.color = "#38bdf8ff"
+out.json #inh_grand computed.inherited = ["color", "text_size", "font_weight"]
+# nothing sets a text value: the root defaults, none of them marked inherited.
+out.json #plain computed.color = "#ffffffff"
+out.json #plain computed.inherited = []
+# a border and padding on a Text: the padding is its box, the paints are kept in order (the line is on the PNG).
+out.json #bordered computed.padding = [8, 8, 8, 8]
+out.json #bordered props.paint = [{"Fill": "#334155ff"}, {"Border": [4, "#38bdf8ff"]}]
+# palette: a constant is a plain colour; a hex colour is kept as written.
+out.json #col_indigo props.paint = [{"Fill": "#312e81ff"}]
+out.json #col_white computed.color = "#ffffffff"
+out.json #col_custom props.paint = [{"Fill": "#2e3440ff"}]
+out.json #col_slate computed.color = "#e2e8f0ff"
+out.json #pal_b props.paint = [{"Fill": "#334155ff"}]
+out.json #pal_t computed.color = "#38bdf8ff"

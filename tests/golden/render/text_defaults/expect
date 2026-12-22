@@ -1,3 +1,0 @@
-# Nothing sets a text value: the root defaults, none of them marked inherited.
-out.json #plain computed.color = "#ffffffff"
-out.json #plain computed.inherited = []
