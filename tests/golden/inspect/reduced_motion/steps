@@ -1,0 +1,18 @@
+# Named steps: each name is a moment. The hover and the state of `open` run on the first Text and the width.
+hover_start: inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=move
+advance 50ms
+hover_50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 50ms
+open_50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 50ms
+close_50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 200ms
+end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The lifecycle element: it is in place at once, and its colour runs.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2
+advance 100ms
+own_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+own_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

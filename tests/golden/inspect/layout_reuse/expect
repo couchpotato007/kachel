@@ -1,0 +1,24 @@
+# A fresh surface is laid out in full on its first frame.
+step:start . surfaces.bar-HEADLESS-1.layout = "full"
+
+# A hover that changes only the colour reuses the layout (ADR 0064): the layout is `reused` while the colour changes.
+step:colour_hover . surfaces.bar-HEADLESS-1.layout = "reused"
+# A hover that changes the padding runs the layout again, and leaving the hover gives the base padding, also `full`.
+step:padding_hover . surfaces.bar-HEADLESS-1.layout = "full"
+step:left . surfaces.bar-HEADLESS-1.layout = "full"
+
+# The panel: a colour hover on its first text keeps the layout and the height (61 px, the measured height of its rows).
+step:panel_colour . surfaces.panel-1.layout = "reused"
+step:panel_colour . surfaces.panel-1.size.h = 61
+step:panel_colour . surfaces.panel-1.size.w = 200
+
+# More content and padding: the layout runs again and the panel is taller (93 px, the measured height of its rows;
+# the text rows are laid out, the height is not derived here). The panel is a new surface, `panel-2`.
+step:panel_long . surfaces.panel-2.layout = "full"
+step:panel_long . surfaces.panel-2.size.h = 93
+step:panel_long . surfaces.panel-2.size.w = 200
+
+# The explicit width changes: `full` again, and the panel is 300 px wide under its new surface name `panel-3`.
+step:panel_wide . surfaces.panel-3.layout = "full"
+step:panel_wide . surfaces.panel-3.size.w = 300
+step:panel_wide . surfaces.panel-3.size.h = 93

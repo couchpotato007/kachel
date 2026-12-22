@@ -1,8 +1,0 @@
-# The menu opens as `panel-1` at 40px. The button in it sets the width to 200px: the panel is opened again as `panel-2`, and the
-# spring runs from 40px in it. 100 ms in its width is on the way (between 40px and 200px); `settle` brings it to 200px.
-inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
-inspect --socket {socket} click surface=panel-1 node=0/0/0
-advance 100ms
-inspect --socket {socket} --json tree surface=panel-2
-settle
-inspect --socket {socket} --json tree surface=panel-2

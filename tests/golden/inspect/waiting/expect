@@ -1,0 +1,14 @@
+# Ten seconds without a change draw nothing: the first frame is the only one.
+step:idle . surfaces.bar-HEADLESS-1.frames = 1
+
+# `wait` on an idle shell answers at once (ADR 0067): nothing waited.
+step:wait_idle . waited = 0
+
+# `wait` after the hover answers when the 300 ms colour transition is over: at the first frame after its end, and the frames of
+# the fake clock are 16 ms apart (19 * 16 = 304).
+step:wait_done . waited = 304
+
+# After the wait the colour has arrived and nothing runs (the hover is still on).
+step:after_wait #fade animations = absent
+step:after_wait #fade hovered = true
+step:after_wait #fade paint_shown = absent

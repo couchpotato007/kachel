@@ -1,0 +1,29 @@
+# Named steps: each name is a moment; the widths are reversed 100 ms into their runs.
+rest: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 100ms
+open_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The reversal starts from the shown values: the curve from 150 px, the spring from its shown width.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+reverse: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+reverse_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The colour is left half-way: the pointer leaves `tint` 100 ms into its run, and the new run starts from the shown colour.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/3 action=move
+advance 100ms
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+tint_leave: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 50ms
+tint_50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+tint_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The box leaves; 100 ms into its exit it comes back, with the identity of its ghost.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4/0
+advance 100ms
+ghost_exit: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4/0
+ghost_back: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+ghost_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

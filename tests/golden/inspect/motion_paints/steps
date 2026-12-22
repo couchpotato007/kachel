@@ -1,0 +1,44 @@
+# Named steps: each name is a moment. The click turns `lit` on: the arg's fill and border start, the rest run as well.
+rest: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 50ms
+t50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 50ms
+t100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The one picture of this case: a colour, a gradient and a border on their way, and two stacks that cross-fade. How they mix
+# is the behaviour, and only pixels show it.
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out mixed100.png
+settle
+end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The shadow comes in on hover.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/6 action=move
+lift_start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+lift_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+lift_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A colour on hover, fading along the ease-out curve.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/7 action=move
+fade_start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 100ms
+fade_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+fade_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The label of the entry row: fast in (100 ms), slow out (400 ms).
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/8 action=move
+advance 50ms
+entry_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 50ms
+entry_in: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+advance 200ms
+leave_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+leave_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The reversal of the stack: the switch is clicked again 100 ms after the settled state, and the glide goes back from
+# its 6 px border; half-way back its border is 4 px (the stack glides from what is shown).
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 100ms
+back_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+back_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

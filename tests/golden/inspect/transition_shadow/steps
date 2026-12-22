@@ -1,9 +1,0 @@
-# {socket} is the socket of the shell (ADR 0031); the clock is the held fake clock of the file.
-# The hover starts a 200 ms shadow transition from no shadow to `shadow_lg`. 100 ms later the layers are half-way: the
-# `computed.shadow` of the tree and the screenshot show the half alpha and offset (the `shadow` field of the animations).
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=move
-advance 100ms
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out shadow100.png
-settle
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1

@@ -1,0 +1,63 @@
+# A first value does not animate (ADR 0068): the targets show at once and no run exists.
+step:first #curve bounds.w = 100
+step:first #late bounds.w = 100
+step:first #spring bounds.w = 100
+step:first #first bounds.w = 120
+step:first #first animations = absent
+step:first #curve animations = absent
+
+# Curve (Linear 200 ms, from the click): half-way at 100 ms, at the target at 200 ms, and no run after.
+step:t100 #curve bounds.w = 150
+step:t200 #curve bounds.w = 200
+step:end #curve bounds.w = 200
+step:end #curve animations = absent
+
+# Delay 100 ms, then Linear 200 ms: nothing at 100 ms, half-way at 200 ms, at the target at the end.
+step:t100 #late bounds.w = 100
+step:t200 #late bounds.w = 150
+step:end #late bounds.w = 200
+step:end #late animations = absent
+
+# Spring (Bouncy): its run is a spring at 100 ms, on its way to 200 px. The width at 100 ms is 142.33: the spring
+# covers 42.33 % of the way at that time, the same share as in the old snapshot `spring_width` (its width went 40 px
+# to 200 px and was 107.73 px at 100 ms, 0.4233 of the way). A spring's share depends only on time, not on the start.
+step:t100 #spring animations[0].kind = "spring"
+step:t100 #spring animations[0].to = "200px"
+step:t100 #spring computed.width = 142.33
+# A width that moves runs the layout again on each frame (`full`), as the spring of `spring_layout_full` does.
+step:t100 . surfaces.bar-HEADLESS-1.layout = "full"
+step:end #spring bounds.w = 200
+step:end #spring animations = absent
+
+# Opacity (Ease 200 ms) on hover: the run starts at 1, is at 0.6122 at 100 ms (the value of the old snapshot
+# `transition_opacity` at the same time) and ends at 0.5 with no run left.
+step:fade_start #fade computed.opacity = 1.0
+step:fade_start #fade animations[0].kind = "tween"
+step:fade_start #fade animations[0].to = "0.5"
+step:fade_mid #fade computed.opacity = 0.6122
+step:fade_end #fade computed.opacity = 0.5
+step:fade_end #fade animations = absent
+
+# Translate (Ease 200 ms) on hover: the run is at 9.8977 px at 100 ms (the value of the old snapshot
+# `transition_translate_reused`), 4 px above the resting place 13 px. The layout is reused during the run.
+step:lift_start #lift animations[0].kind = "tween"
+step:lift_start #lift animations[0].to = "-4px"
+step:lift_mid #lift painted.y = 9.8977
+step:lift_mid . surfaces.bar-HEADLESS-1.layout = "reused"
+step:lift_end #lift animations = absent
+
+# Padding (Ease 200 ms) on hover is a layout value: the layout runs again on each frame of the run (`full`).
+# The height is 34 px at 8 px padding, 46 px at 100 ms (the value of the old snapshot `transition_all_full`), 50 px at 16 px.
+step:grow_start #grow bounds.h = 34
+step:grow_mid #grow bounds.h = 46
+step:grow_mid . surfaces.bar-HEADLESS-1.layout = "full"
+step:grow_end #grow bounds.h = 50
+step:grow_end #grow animations = absent
+
+# Colour after a delay (Delay 100 ms, Ease 200 ms): nothing is painted differently at 50 ms, when the delay is
+# still running; at 200 ms the colour is 100 ms into the run, half-way (the value of the old snapshot
+# `transition_delay`); at the end the run is gone.
+step:delay_wait #delay animations[0].progress = 0.0
+step:delay_wait #delay paint_shown[0].layer.Fill = "#334155ff"
+step:delay_mid #delay paint_shown[0].layer.Fill = "#298dc6ff"
+step:delay_end #delay animations = absent

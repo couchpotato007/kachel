@@ -1,0 +1,30 @@
+# Hover (Ease 300 ms): the colour runs as a fade of its paint (progress 0.167 at 50 ms); the translate jumps to -8 px, so
+# the node is painted 8 px above its place (bounds y 21 -> painted y 13) and no animation is listed (ADR 0068).
+step:hover_50 #hover paint_run.kind = "tween"
+step:hover_50 #hover paint_run.mode = "fade"
+step:hover_50 #hover paint_run.progress = 0.167
+step:hover_50 #hover painted.y = 13
+step:hover_50 #hover animations = absent
+# The width jumps to 200 px when `open` turns true: no run at all (geometry jumps).
+step:open_50 #wide computed.width = 200
+step:open_50 #wide animations = absent
+# The item enters with its opacity fading over 150 ms (a starting run, 1/3 of the way at 50 ms: ADR 0068 gives a geometry
+# change under Reduce Motion a 150 ms fade) and its translate jumped; the translate is not listed.
+step:open_50 #item animations[0].property = "opacity"
+step:open_50 #item animations[0].kind = "starting"
+step:open_50 #item animations[0].progress = 0.333
+# Closing: the item leaves with a fading opacity (an exiting run), and the width jumps back to 40 px.
+step:close_50 #item exiting = true
+step:close_50 #item animations[0].property = "opacity"
+step:close_50 #item animations[0].kind = "exiting"
+step:close_50 #wide computed.width = 40
+step:end #item . = absent
+step:end #wide animations = absent
+
+# An element that enters with a translate (Linear 200 ms) and a colour: no translate run, the colour runs, and the
+# opacity fades in with a `starting` run. Regression: Reduce Motion turns moves into fades, colour still runs (#124).
+step:own_100 #own animations[0].property = "color"
+step:own_100 #own animations[1].property = "opacity"
+step:own_100 #own animations[1].kind = "starting"
+step:own_100 #own painted = absent
+step:own_end #own animations = absent

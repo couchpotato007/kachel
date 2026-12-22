@@ -1,6 +1,0 @@
-# {socket} is the socket of the shell (ADR 0031); the clock is the held fake clock of the file.
-# The hover starts a 200 ms opacity transition from 100% to 50%. 100 ms later the opacity is part-way (an animation of the
-# `opacity` field), and the layout is reused.
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=move
-advance 100ms
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1

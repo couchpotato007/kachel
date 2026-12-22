@@ -1,0 +1,43 @@
+# Opening: 100 ms in, the curve is half-way and the delayed box has not left 100 px. The spring is at 107.73 px, the
+# value of the old snapshot `spring_width` at 100 ms (the same spring from 40 px).
+step:open_100 #curve bounds.w = 150
+step:open_100 #late bounds.w = 100
+step:open_100 #spring computed.width = 107.73
+
+# Reversed at 150 px: the new run starts at the shown width, so the curve runs 150 -> 100. The spring turns back to 40 px.
+step:reverse #curve animations[0].from = "150px"
+step:reverse #curve animations[0].to = "100px"
+step:reverse #spring animations[0].kind = "spring"
+step:reverse #spring animations[0].to = "40px"
+step:reverse #spring computed.width = 107.73
+# 100 ms after the reversal the curve is at 125, half-way back to 100. The delayed box waits again: it is still at 100 px.
+step:reverse_100 #curve bounds.w = 125
+step:reverse_100 #late bounds.w = 100
+# Settled: every width has arrived at its rest value.
+step:end #curve bounds.w = 100
+step:end #curve animations = absent
+step:end #late bounds.w = 100
+step:end #spring bounds.w = 40
+step:end #spring animations = absent
+
+# The colour left half-way: the new run starts from the colour shown at the leave (#2494d0, the value of the old
+# snapshot `transition_interrupted`), and goes back to the base colour. 50 ms later it is at 0.25 of its run, the value
+# of the old snapshot at the same time.
+step:tint_leave #tint animations[0].from = "#2494d0ff"
+step:tint_leave #tint animations[0].to = "#334155ff"
+step:tint_leave #tint animations[0].progress = 0.0
+step:tint_50 #tint paint_shown[0].layer.Fill = "#356387ff"
+step:tint_end #tint animations = absent
+
+# The ghost after 100 ms of its exit: half-way, at opacity 0.2244 (the value of the old snapshot `exit_toggle_quick`).
+step:ghost_exit #ghost exiting = true
+step:ghost_exit #ghost computed.opacity = 0.2244
+step:ghost_exit #ghost animations[0].kind = "exiting"
+step:ghost_exit #ghost animations[0].progress = 0.5
+# Back in the tree with the identity of the ghost: the run starts from the opacity the ghost shows, as a `starting`
+# run (ADR 0077, M6-08: the node returns with its starting motion; the step name `transition` of the old case is out of date).
+step:ghost_back #ghost animations[0].kind = "starting"
+step:ghost_back #ghost animations[0].progress = 0.0
+step:ghost_back #ghost computed.opacity = 0.2244
+step:ghost_end #ghost computed.opacity = 1.0
+step:ghost_end #ghost animations = absent

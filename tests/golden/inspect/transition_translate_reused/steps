@@ -1,6 +1,0 @@
-# {socket} is the socket of the shell (ADR 0031); the clock is the held fake clock of the file.
-# The hover starts a 200 ms transform transition of the translate. 100 ms later the translate is half-way and the layout is
-# still reused: the paint-only fields do not change the layout (ADR 0064).
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=move
-advance 100ms
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1
