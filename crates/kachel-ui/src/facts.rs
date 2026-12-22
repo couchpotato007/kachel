@@ -58,6 +58,13 @@ impl Facts {
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         self.nodes.retain(|ident, _| keep(ident));
     }
+
+    /// Drops the facts of the nodes `idents`.
+    pub fn remove(&mut self, idents: &[Arc<str>]) {
+        for ident in idents {
+            self.nodes.remove(ident);
+        }
+    }
 }
 
 #[cfg(test)]

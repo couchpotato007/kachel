@@ -57,14 +57,17 @@ Decided by Claude in M7-01 (#166) for review, except where #151 is named.
   scope the shape of its tree with the data of the changed nodes. It carries a number, the generation of the program, and the
   number of the last event the program has handled. Commits are applied in order and none is left out, because a node without
   data keeps what the commit before gave it; several that wait are applied before one frame.
-- `Outputs` (sizes of the outputs, when a fake or niri reports them), `Tick` (the fake time, only on a fake clock), `Ask` (a
-  question of the inspector, which gets one answer), and `Stop`.
+- `Outputs` (sizes of the outputs, when a fake or niri reports them), `Tick` (the fake time, only on a fake clock), `FrameDue` (the
+  frame that `NextFrame` asked for is due), `Ask` (a question of the inspector, which gets one answer), and `Stop`.
+- The tree of a bar is built before the backend answers whether it opened the bar, so E0016 is printed after the components of the
+  bar have run once.
 
 **Render to program**
 - `Event`: a number, the surface, and what happened to which node: `Click`, `Hover` (entered or left), `Key` (the press and the
   nodes with an `on_key` from the focus to the root; the program calls them in this order until one returns `true`), `Dismiss`.
-- `Outputs`, `Refused` (a bar the backend did not open), `Left` (nodes whose `exiting` has ended, so that the program drops their
-  facts), `Presented` (once, for the memory release of ADR 0058), `Failed` (an error of the renderer, which ends the run with its
+- `Outputs`, `Opened` (a bar is open: the first one opens the inspector's socket and starts the watch of the project), `NextFrame` (a
+  motion runs and the backend does not pace it), `Refused` (a bar the backend did not open), `Left` (nodes whose `exiting` has
+  ended, so that the program drops their facts), `Presented` (once, for the memory release of ADR 0058), `Failed` (an error of the renderer, which ends the run with its
   code), and `Answer`.
 
 **Events**
@@ -121,6 +124,19 @@ Decided by Claude in M7-01 (#166) for review, except where #151 is named.
 ## Consequences
 - Folding (`style.rs`), motion state and the frame path of `kachel-ui` are rebuilt around the render tree.
 - Program and render tree hold the texts and props of the nodes twice; the memory budget covers this.
+
+## Measurement of the divided shell, headless (M7-02, #167)
+`scripts/panel-motion.sh BIN headless 8`, release binaries of dae2002 and of #167, in turn with the order swapped, 24 pairs, 2026-12-22,
+in a container with 2 cores:
+
+| binary | cpu_us median | cpu_us p95 |
+|--------|---------------|------------|
+| before (dae2002) | 30.4 | 373.9 |
+| divided (#167)   | 31.8 | 263.5 |
+
+- The median is 1.1 us higher (paired; in 22 of 24 pairs). The code of a motion frame does the same as before, and the CPU time of all
+  threads of the shell over 20 cycles is unchanged: 246.2 ms before, 245.9 ms after (16 pairs, single runs 231 to 257 ms).
+- The p95 is lower because the log now times the render side only: settling and walking the program's tree happen before the frame.
 
 ## Measurement with the render tree, headless (M6-12, #143)
 `scripts/panel-motion.sh BIN headless 8` on the user's machine, release binaries, two runs each, 2026-12-22. 224 slide frames per

@@ -858,10 +858,12 @@ impl<'a> Runtime<'a> {
         self.sched.borrow_mut().connected = true;
     }
 
-    /// The logical size of the output `name` in pixels, if it is listed (#118): a popup's bounds are the output's.
-    pub fn output_size(&self, name: &str) -> Option<(f32, f32)> {
-        let (width, height, _) = self.sched.borrow().niri.output_geometry(name)?;
-        Some((width as f32, height as f32))
+    /// The logical sizes of all listed outputs, by name, if they are not those of `known` (ADR 0078).
+    pub fn output_sizes_unlike(&self, known: &BTreeMap<String, (f32, f32)>) -> Option<BTreeMap<String, (f32, f32)>> {
+        let sched = self.sched.borrow();
+        let sizes = || sched.niri.output_sizes();
+        let same = sizes().eq(known.iter().map(|(name, size)| (name.as_str(), *size)));
+        (!same).then(|| sizes().map(|(name, size)| (name.to_string(), size)).collect())
     }
 
     /// Sets the outputs from a backend that knows them itself (the Wayland display, ADR 0032). The answers of niri for the

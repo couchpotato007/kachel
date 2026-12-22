@@ -1013,7 +1013,7 @@ struct SnapshotFile {
 
 /// The snapshot of the open surfaces (ADR 0030): for each, `bar-OUTPUT.png` (the frame) and `bar-OUTPUT.json` (the scene,
 /// pretty printed).
-fn snapshot_files(surfaces: &[SurfaceView<'_>]) -> Result<Vec<SnapshotFile>, String> {
+fn snapshot_files(surfaces: &[SurfaceView]) -> Result<Vec<SnapshotFile>, String> {
     let mut files = Vec::new();
     for surface in surfaces {
         let png =
