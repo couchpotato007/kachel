@@ -1,2 +1,2 @@
 main.kl:2:24: error[E0306]: prop `padding` is set twice
-  label at 2:24: not a prop of this element
+  label at 2:24: set again here

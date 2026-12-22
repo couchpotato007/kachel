@@ -10,6 +10,6 @@ main.kl:11:24: error[E0307]: `Text` takes no children
 main.kl:12:13: error[E0307]: `Clock` takes no children
   label at 12:13: a child is not allowed here
 main.kl:13:28: error[E0306]: prop `format` is set twice
-  label at 13:28: not a prop of this element
+  label at 13:28: set again here
 main.kl:18:3: error[E0301]: expected Element, found int
   label at 17:1: Element expected because of this annotation

@@ -2458,7 +2458,7 @@ impl<'a> Checker<'a> {
                                     "E0306",
                                     format!("prop `{prop_name}` is set twice"),
                                     prop_span.clone(),
-                                    vec![(prop_span, "not a prop of this element".into())],
+                                    vec![(prop_span, "set again here".into())],
                                 );
                             } else {
                                 // A typo's hint: the prop of this element with the closest name, as a note and a fix.
