@@ -1,0 +1,47 @@
+-- Borders: widths, single sides, a rounded border, and padding beside a border. Each section is one placed child of the
+-- root, so no section moves another. A border is drawn inside its box and takes no room: the padding makes the room.
+import "kachel/palette" as p
+
+component Borders()
+  Box {
+    width = 420px, height = 260px,
+
+    -- Widths 1, 2, 4 and 8px on boxes of the same size: the width changes the line, not the box. The last box has padding 6px
+    -- and a 4px border, and its text starts after the padding.
+    Row { id = "widths", place = TopLeft, x = 8px, y = 8px, gap = 8px, align = Start,
+      Box { id = "w_1", width = 40px, height = 24px, paint = [Border(1px, p.sky_400)] },
+      Box { id = "w_2", width = 40px, height = 24px, paint = [Border(2px, p.red_500)] },
+      Box { id = "w_4", width = 40px, height = 24px, paint = [Border(4px, p.green_500)] },
+      Box { id = "w_8", width = 40px, height = 24px, paint = [Border(8px, p.amber_500)] },
+      Box { id = "w_pad", padding = 6px, paint = [Border(4px, p.green_500)],
+        Text { id = "w_pad_text", text = "4px" },
+      },
+    },
+
+    -- One side at a time, and two sides together. The per-side padding of the last box is 5px at the top, 4px below, 4px at
+    -- the left and 7px at the right: the text starts 4px in and 5px down.
+    Row { id = "sides", place = TopLeft, x = 8px, y = 60px, gap = 8px, align = Start,
+      Box { id = "s_top", width = 40px, height = 24px, paint = [BorderTop(1px, p.amber_500)] },
+      Box { id = "s_right", width = 40px, height = 24px, paint = [BorderRight(3px, p.amber_500)] },
+      Box { id = "s_bottom", width = 40px, height = 24px, paint = [BorderBottom(1px, p.sky_400)] },
+      Box { id = "s_left", width = 40px, height = 24px, paint = [BorderLeft(1px, p.sky_400)] },
+      Box { id = "s_tr", width = 40px, height = 24px, paint = [BorderTop(1px, p.amber_500), BorderRight(3px, p.amber_500)] },
+      Box { id = "s_bl", width = 40px, height = 24px, paint = [BorderBottom(1px, p.sky_400), BorderLeft(1px, p.sky_400)] },
+      Box { id = "s_pad", padding_top = 5px, padding_right = 7px, padding_bottom = 4px, padding_left = 4px,
+        paint = [BorderTop(1px, p.amber_500), BorderRight(3px, p.amber_500)],
+        Text { id = "s_pad_text", text = "t r" },
+      },
+    },
+
+    -- An odd width, and a box with no paint at all: the box is the same size either way.
+    Row { id = "odd", place = TopLeft, x = 8px, y = 180px, gap = 8px, align = Start,
+      Box { id = "w_5", width = 40px, height = 24px, paint = [Border(5px, p.slate_100)] },
+      Box { id = "no_paint", width = 40px, height = 24px },
+    },
+
+    -- A rounded border: the radius of the box rounds the line; the text starts after the 10px padding on each side.
+    Box { id = "rounded", place = TopLeft, x = 8px, y = 120px, padding = 10px, radius = 8px, paint = [Border(2px, p.red_500)],
+      Text { id = "rounded_text", text = "rounded border" },
+    },
+  }
+end
