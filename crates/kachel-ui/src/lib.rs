@@ -137,7 +137,8 @@ pub struct Node {
     /// The box the node paints and hit-tests in: `bounds` under the transforms of the node and its ancestors (#111). Set
     /// by `layout` (`set_painted`); equal to `bounds` for an untransformed node.
     pub(crate) painted: Bounds,
-    /// The product of the scales of the node and its ancestors: the factor of its radius, borders and text size on paint.
+    /// The product of the scales of the node and its ancestors: the factor of its radius, its paint layers and its text size
+    /// on paint.
     pub(crate) paint_scale: f32,
     /// The pointer is over the node or a node below it (SPEC 11.4), set by the surface before `layout`.
     pub(crate) hovered: bool,
@@ -150,7 +151,7 @@ pub struct Node {
     pub(crate) paint: Vec<PaintItem>,
     /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an error).
     pub(crate) folded: Option<style::Folded>,
-    /// The transitions running on the node in this frame (ADR 0067), set by `Motion::step`. Empty when none runs.
+    /// The animations running on the node in this frame (ADR 0067, ADR 0077), set by `Motion::step`. Empty when none runs.
     pub(crate) animations: Vec<motion::Animation>,
     /// The identity of the node, stable across the frames of a surface (#112, ADR 0069): the identity of its parent, `/`,
     /// and its segment (its index among the entries of its parent, or `[key]` and its index for a node of a region). The
@@ -443,22 +444,14 @@ fn resolve(node: &mut Node, parent: style::Inherit) {
     }
 }
 
-/// The taffy border of the computed border widths `[top, right, bottom, left]`.
-fn border_rect(b: [f32; 4]) -> taffy::Rect<LengthPercentage> {
-    taffy::Rect { top: length(b[0]), right: length(b[1]), bottom: length(b[2]), left: length(b[3]) }
-}
-
 /// The taffy margin of the computed margin, as `[top, right, bottom, left]`.
 fn margin_rect(m: [f32; 4]) -> taffy::Rect<LengthPercentageAuto> {
     taffy::Rect { top: length(m[0]), right: length(m[1]), bottom: length(m[2]), left: length(m[3]) }
 }
 
-/// The size of a content box with the computed padding and border around it.
+/// The size of a content box with the computed padding around it.
 fn padded(content: (f32, f32), c: &Computed) -> (f32, f32) {
-    (
-        content.0 + c.padding[1] + c.padding[3] + c.border[1] + c.border[3],
-        content.1 + c.padding[0] + c.padding[2] + c.border[0] + c.border[2],
-    )
+    (content.0 + c.padding[1] + c.padding[3], content.1 + c.padding[0] + c.padding[2])
 }
 
 /// The minimum and maximum sizes of the computed values, as taffy's `min_size` and `max_size` (automatic where unset).
@@ -484,7 +477,6 @@ fn leaf_style(c: &Computed, root: bool, surface: (f32, f32), content: (f32, f32)
         min_size,
         max_size,
         margin: margin_rect(c.margin),
-        border: border_rect(c.border),
         align_self: c.align_self.map(taffy_self),
         flex_grow: c.grow,
         flex_shrink: c.shrink,
@@ -668,7 +660,6 @@ fn container(c: &Computed, direction: FlexDirection, root: bool, surface: (f32, 
             left: length(pad[3]),
         },
         margin: margin_rect(c.margin),
-        border: border_rect(c.border),
         size: Size {
             width: dimension(c.width, root.then_some(surface.0), None),
             height: dimension(c.height, root.then_some(surface.1), None),
@@ -703,12 +694,12 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32), 
         _ => {
             node.bounds = Bounds { x, y, w: layout.size.width, h: layout.size.height };
             let c = computed(node);
-            // The content box of a box: inside its border and padding. A placed child is put in it (M6-02).
+            // The content box of a box: inside its padding. A placed child is put in it (M6-02).
             let content = Bounds {
-                x: x + c.border[3] + c.padding[3],
-                y: y + c.border[0] + c.padding[0],
-                w: layout.size.width - c.border[1] - c.border[3] - c.padding[1] - c.padding[3],
-                h: layout.size.height - c.border[0] - c.border[2] - c.padding[0] - c.padding[2],
+                x: x + c.padding[3],
+                y: y + c.padding[0],
+                w: layout.size.width - c.padding[1] - c.padding[3],
+                h: layout.size.height - c.padding[0] - c.padding[2],
             };
             let is_box = matches!(node.kind, Kind::Box);
             let child_ids = tree.children(id).expect("taffy children");
@@ -728,8 +719,8 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32), 
     }
 }
 
-/// Paints the tree in order (SPEC 10.5): every built-in element fills its computed background (`bg`) and draws its border,
-/// with corners of its radius. A text draws its line at its bounds in its font size and weight, a button centres its label,
+/// Paints the tree in order (SPEC 10.5): every built-in element paints its paint stack (`paint`), with corners of its
+/// radius. A text draws its line at its bounds in its font size and weight, a button centres its label,
 /// and an error node shows its line on the red background. The opacity of an element multiplies the alpha of everything it
 /// paints and of its children (ADR 0033).
 pub fn paint(node: &Node, painter: &mut Painter) {
@@ -759,8 +750,8 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
     match &node.kind {
         Kind::Text { text, .. } => {
             paint_box(node, painter, &c, opacity);
-            // The line starts in the content box: inside the border and the padding (left and top).
-            let (x, y) = (b.x + (c.border[3] + c.padding[3]) * s, b.y + (c.border[0] + c.padding[0]) * s);
+            // The line starts in the content box: inside the padding (left and top).
+            let (x, y) = (b.x + c.padding[3] * s, b.y + c.padding[0] * s);
             painter.text(text, x, y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
         }
         Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity),
@@ -786,30 +777,12 @@ pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
     Cow::Owned(paint::of_props(&style::effective_props(&node.props, state)))
 }
 
-/// Paints the box of `node`: its shadows, then its background (a linear gradient replaces the colour), then its paint stack
-/// (M6, ADR 0076), drawn in order from the first paint to the last, then its border (ADR 0070). A shadow is drawn outside
-/// the box. The shadows are drawn last layer first, so the first layer is on top, as in CSS. A transparent background
-/// is not filled.
+/// Paints the box of `node`: its paint stack (M6, ADR 0076), drawn in order from the first paint to the last. A stack that
+/// runs (M6-07) is drawn as its motion shows it.
 fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
     let b = node.painted;
     let s = node.paint_scale;
     let rect = [b.x, b.y, b.w, b.h];
-    if let Some(shadow) = c.shadow {
-        for layer in shadow.list().iter().rev() {
-            let offset = [layer.x * s, layer.y * s];
-            painter.shadow(rect, c.radius * s, offset, layer.blur * s, layer.spread * s, scaled(layer.color, opacity));
-        }
-    }
-    if let Some(gradient) = c.gradient {
-        let mut stops = vec![(0.0, scaled(gradient.from, opacity))];
-        if let Some(via) = gradient.via {
-            stops.push((0.5, scaled(via, opacity)));
-        }
-        stops.push((1.0, scaled(gradient.to, opacity)));
-        painter.gradient(rect, c.radius * s, gradient.direction, &stops);
-    } else if c.background[3] > 0 {
-        painter.rect(b.x, b.y, b.w, b.h, c.radius * s, scaled(c.background, opacity));
-    }
     // A stack that runs (M6-07) is drawn as the motion shows it, each layer with its alpha; else the stack of the node.
     let own = paint_of(node);
     let layers: Vec<(&PaintItem, f32)> = match &node.paint_shown {
@@ -839,18 +812,6 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
                 painter.shadow(rect, c.radius * s, [x * s, y * s], blur * s, spread * s, scaled(*color, opacity));
             }
         }
-    }
-    draw_border(node, painter, c, opacity);
-}
-
-/// Draws the border of `node` where a width is set: the color is the text color unless `border_color` sets one.
-fn draw_border(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
-    if c.border.iter().any(|width| *width > 0.0) {
-        let b = node.painted;
-        let s = node.paint_scale;
-        let color = c.border_color.unwrap_or(c.color);
-        let widths = c.border.map(|width| width * s);
-        painter.border([b.x, b.y, b.w, b.h], c.radius * s, widths, scaled(color, opacity));
     }
 }
 
@@ -1086,9 +1047,9 @@ fn place_name(place: Place) -> &'static str {
     }
 }
 
-/// The computed values as the scene shows them (ADR 0033): padding and margin as `[top, right, bottom, left]`, the
-/// background always, the flex factors, the sizes that are set, the `direction`, `gap`, `justify` and `items` of a flex
-/// container (`Row`, `Column`, `Box`) and the `color` of a text or a button.
+/// The computed values as the scene shows them (ADR 0033): padding and margin as `[top, right, bottom, left]`, the flex
+/// factors, the sizes that are set, the `direction`, `gap`, `justify` and `items` of a flex container (`Row`, `Column`,
+/// `Box`) and the `color` of a text.
 fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     let mut out = Map::new();
     out.insert("padding".into(), json!(c.padding));
@@ -1105,9 +1066,6 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     if direction.is_some() {
         out.insert("gap".into(), json!(c.gap));
     }
-    out.insert("background".into(), json!(style::hex(c.background)));
-    out.insert("border".into(), json!(c.border));
-    out.insert("border_color".into(), json!(style::hex(c.border_color.unwrap_or(c.color))));
     out.insert("radius".into(), json!(c.radius));
     out.insert("text_size".into(), json!(c.text_size));
     out.insert("font_weight".into(), json!(c.font_weight));
@@ -1117,46 +1075,6 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     }
     if c.scale != 1.0 {
         out.insert("scale".into(), json!(c.scale));
-    }
-    if c.transition.groups != 0 {
-        let groups: Vec<&str> = [(1, "colors"), (2, "opacity"), (4, "shadow"), (8, "transform"), (16, "layout")]
-            .into_iter()
-            .filter(|(bit, _)| c.transition.groups & bit != 0)
-            .map(|(_, name)| name)
-            .collect();
-        let duration = format!("{}ms", c.transition.duration_ms);
-        let mut transition = json!({"groups": groups, "duration": duration, "easing": c.transition.easing.name()});
-        if c.transition.delay_ms != 0 {
-            transition["delay"] = json!(format!("{}ms", c.transition.delay_ms));
-        }
-        out.insert("transition".into(), transition);
-    }
-    if let Some(shadow) = c.shadow {
-        let layers: Vec<Json> = shadow
-            .list()
-            .iter()
-            .map(|layer| {
-                json!({
-                    "x": format!("{}px", layer.x),
-                    "y": format!("{}px", layer.y),
-                    "blur": format!("{}px", layer.blur),
-                    "spread": format!("{}px", layer.spread),
-                    "color": style::hex(layer.color),
-                })
-            })
-            .collect();
-        out.insert("shadow".into(), json!(layers));
-    }
-    if let Some(gradient) = c.gradient {
-        let mut value = json!({
-            "direction": style::direction_name(gradient.direction),
-            "from": style::hex(gradient.from),
-            "to": style::hex(gradient.to),
-        });
-        if let Some(via) = gradient.via {
-            value["via"] = json!(style::hex(via));
-        }
-        out.insert("gradient".into(), value);
     }
     if let Some(align) = c.align_self {
         out.insert("align_self".into(), json!(items_name(align)));
@@ -1259,7 +1177,7 @@ pub enum RenderError {
 }
 
 /// How a render looks and runs: the scale and background of the surface, the time it is rendered at (`at`, the fake time
-/// after the start, ADR 0067) and whether the transitions are run until they settle (`settle`). Without `at` nor `settle`
+/// after the start, ADR 0067) and whether the animations are run until they settle (`settle`). Without `at` nor `settle`
 /// the render is the snapshot of the tree as it is. The runtime (the clock, the fake niri service, the evaluator) is given
 /// to `render` separately (ADR 0049).
 pub struct Options {
@@ -1311,7 +1229,7 @@ pub fn render<'a>(
         }
         advance_to(&mut tree, end, &mut panics)?;
         root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, &mut panics);
-        // `settle`: frames of `FRAME_MS` until no transition runs, or E0032 after `SETTLE_LIMIT_MS`.
+        // `settle`: frames of `FRAME_MS` until no animation runs, or E0032 after `SETTLE_LIMIT_MS`.
         while settle && motion.is_running() {
             if tree.runtime().now_ms() - end >= SETTLE_LIMIT_MS {
                 return Err(RenderError::Settle);
@@ -1339,7 +1257,7 @@ pub fn render<'a>(
 /// The time a render's motion is settled to, after which E0032 is reported (ADR 0067), in ms of fake time.
 const SETTLE_LIMIT_MS: i64 = 60_000;
 
-/// The frame of a render at the clock's time: the tree settled and snapshotted, laid out, and its transitions stepped to
+/// The frame of a render at the clock's time: the tree settled and snapshotted, laid out, and its animations stepped to
 /// the time (ADR 0067). The panics of the callbacks that ran are kept in `panics`.
 fn frame_at(
     tree: &mut Tree<'_, '_>,

@@ -66,14 +66,6 @@
                 0.0,
                 0.0
               ],
-              "background": "#00000000",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#f1f5f9ff",
               "radius": 0.0,
               "text_size": 18.0,
               "font_weight": 400,
@@ -117,14 +109,6 @@
                 0.0,
                 0.0
               ],
-              "background": "#00000000",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#f1f5f9ff",
               "radius": 0.0,
               "text_size": 18.0,
               "font_weight": 500,
@@ -168,14 +152,6 @@
                 0.0,
                 0.0
               ],
-              "background": "#00000000",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#f1f5f9ff",
               "radius": 0.0,
               "text_size": 18.0,
               "font_weight": 600,
@@ -219,14 +195,6 @@
                 0.0,
                 0.0
               ],
-              "background": "#00000000",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#f1f5f9ff",
               "radius": 0.0,
               "text_size": 18.0,
               "font_weight": 700,
@@ -270,14 +238,6 @@
                 0.0,
                 0.0
               ],
-              "background": "#00000000",
-              "border": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "border_color": "#f1f5f9ff",
               "radius": 0.0,
               "text_size": 18.0,
               "font_weight": 550,
@@ -309,14 +269,6 @@
             0.0
           ],
           "gap": 4.0,
-          "background": "#00000000",
-          "border": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "border_color": "#f1f5f9ff",
           "radius": 0.0,
           "text_size": 18.0,
           "font_weight": 400,

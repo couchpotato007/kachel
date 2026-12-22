@@ -55,8 +55,7 @@ pub enum Justify {
     Between,
 }
 
-/// The easing curve of a transition (`s.ease_out`). `Default` is the curve of Tailwind v4 (`cubic-bezier(0.4, 0, 0.2, 1)`),
-/// the one a transition has when no `ease_*` is written.
+/// The easing curve of a tween (ADR 0068). `Default` is the curve of `Ease` (`cubic-bezier(0.4, 0, 0.2, 1)`, Tailwind v4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Easing {
     Default,
@@ -67,17 +66,6 @@ pub enum Easing {
 }
 
 impl Easing {
-    /// The name the scene shows.
-    pub fn name(self) -> &'static str {
-        match self {
-            Easing::Default => "default",
-            Easing::Linear => "linear",
-            Easing::In => "ease_in",
-            Easing::Out => "ease_out",
-            Easing::InOut => "ease_in_out",
-        }
-    }
-
     /// The control points `[x1, y1, x2, y2]` of the cubic bezier of the curve, or `None` for a linear curve.
     pub fn bezier(self) -> Option<[f32; 4]> {
         match self {
@@ -89,69 +77,12 @@ impl Easing {
     }
 }
 
-/// The transition of an element (ADR 0067): the groups of properties that animate when they change (a bit set; bit 1 is
-/// the colours), the duration in milliseconds and the easing. Not inherited; paint only.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Transition {
-    pub groups: u32,
-    pub duration_ms: i64,
-    pub easing: Easing,
-    /// The delay before the transition starts, in milliseconds (`s.delay_100`); 0 when none is written.
-    pub delay_ms: i64,
-}
-
-/// One layer of a box shadow (ADR 0070): its offset `x` and `y`, its blur radius and spread in logical pixels, and its
-/// colour (straight RGBA). Paint only, and not inherited.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ShadowLayer {
-    pub x: f32,
-    pub y: f32,
-    pub blur: f32,
-    pub spread: f32,
-    pub color: [u8; 4],
-}
-
-/// The layers of a box shadow, the first on top (CSS order). A shadow has one or two layers: `layers[..count]` are its
-/// layers, the rest is unused.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ShadowSpec {
-    pub layers: [ShadowLayer; 2],
-    pub count: usize,
-}
-
-impl ShadowSpec {
-    /// The layers of the shadow, the first on top.
-    pub fn list(&self) -> &[ShadowLayer] {
-        &self.layers[..self.count]
-    }
-}
-
-/// A linear gradient of the background (ADR 0070): its direction (`bg_linear_to_*`, see `direction_name`), its colour
-/// stops at 0%, 50% (only when `via` is written) and 100%. A missing stop is transparent.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Gradient {
-    pub direction: u8,
-    pub from: [u8; 4],
-    pub via: Option<[u8; 4]>,
-    pub to: [u8; 4],
-}
-
-/// The name of a gradient direction as the scene shows it (`to_r` for `bg_linear_to_r`).
-pub fn direction_name(direction: u8) -> &'static str {
-    const NAMES: [&str; 8] = ["to_t", "to_tr", "to_r", "to_br", "to_b", "to_bl", "to_l", "to_tl"];
-    NAMES[usize::from(direction % 8)]
-}
-
-/// The transition of an element that writes none: no group, 150ms, the default curve.
-const NO_TRANSITION: Transition = Transition { groups: 0, duration_ms: 150, easing: Easing::Default, delay_ms: 0 };
-
 /// The computed values of an element with no style: nothing is padded, margined or colored, and it is not sized. The
 /// flex factors are the defaults of taffy (no grow, shrink 1), which is what an element without a style gets.
 pub const NONE: Computed = Computed {
     padding: [0.0; 4],
     margin: [0.0; 4],
     gap: 0.0,
-    background: [0; 4],
     color: DEFAULT_COLOR,
     justify: Justify::Start,
     items: Align::Start,
@@ -165,17 +96,12 @@ pub const NONE: Computed = Computed {
     min_height: None,
     max_width: None,
     max_height: None,
-    border: [0.0; 4],
-    border_color: None,
     radius: 0.0,
     text_size: DEFAULT_TEXT_SIZE,
     font_weight: DEFAULT_FONT_WEIGHT,
     opacity: 1.0,
     translate: [0.0; 2],
     scale: 1.0,
-    transition: NO_TRANSITION,
-    shadow: None,
-    gradient: None,
     place: None,
     offset: [0.0; 2],
 };
@@ -187,14 +113,13 @@ const DEFAULT_TEXT_SIZE: f32 = 14.0;
 const DEFAULT_FONT_WEIGHT: i64 = 400;
 
 /// The computed values of an element: the padding and the margin as `[top, right, bottom, left]`, the gap between the
-/// children, the background and the text color (RGBA), the main-axis `justify` and cross-axis `items` of a flex
+/// children, the text color (RGBA), the main-axis `justify` and cross-axis `items` of a flex
 /// container, the `grow` and `shrink` factors of a child, and the sizes. The lengths are logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Computed {
     pub padding: [f32; 4],
     pub margin: [f32; 4],
     pub gap: f32,
-    pub background: [u8; 4],
     pub color: [u8; 4],
     pub justify: Justify,
     pub items: Align,
@@ -210,10 +135,6 @@ pub struct Computed {
     pub min_height: Option<f32>,
     pub max_width: Option<f32>,
     pub max_height: Option<f32>,
-    /// The border widths as `[top, right, bottom, left]`, in logical pixels (taffy's border, painted over the background).
-    pub border: [f32; 4],
-    /// The color of the border; `None` is the text color of the element (`currentColor`).
-    pub border_color: Option<[u8; 4]>,
     /// The corner radius, in logical pixels.
     pub radius: f32,
     /// The font size of the text, in logical pixels.
@@ -227,12 +148,6 @@ pub struct Computed {
     pub translate: [f32; 2],
     /// The scale of the element, about its own centre: 1 is as laid out. Paint only, and not inherited.
     pub scale: f32,
-    /// The transition of the colours and their duration and easing (ADR 0067). Paint only, and not inherited.
-    pub transition: Transition,
-    /// The box shadow (ADR 0070): its layers, the first on top. `None` for `shadow_none` or when none is written. Paint only.
-    pub shadow: Option<ShadowSpec>,
-    /// The linear gradient that replaces the background (ADR 0070). `None` when no `bg_linear_*` is written. Paint only.
-    pub gradient: Option<Gradient>,
     /// Where a child of a `Box` is placed out of the flow (M6-02, `place`, `x`, `y`); `None` when it is in the flow.
     pub place: Option<Place>,
     /// The `x` and `y` of a placed child, in logical pixels.
@@ -240,9 +155,8 @@ pub struct Computed {
 }
 
 impl Computed {
-    /// Whether `self` and `other` lay out the same (ADR 0064): every layout field is equal. The paint fields (`background`,
-    /// `color`, `border_color`, `radius`, `opacity`, `translate`, `scale`) do not change the layout, so two values that differ only in them give
-    /// the same boxes. The destructuring names every field, so a new field does not compile until it is classified here.
+    /// Whether `self` and `other` lay out the same (ADR 0064): every layout field is equal. The paint fields (`color`, `radius`,
+    /// `opacity`, `translate`, `scale`) do not change the layout, so two values that differ only in them give the same boxes. The destructuring names every field, so a new field does not compile until it is classified here.
     pub fn layout_eq(&self, other: &Computed) -> bool {
         let Computed {
             padding,
@@ -260,21 +174,15 @@ impl Computed {
             min_height,
             max_width,
             max_height,
-            border,
             text_size,
             font_weight,
             place,
             offset,
-            background: _,
             color: _,
-            border_color: _,
             radius: _,
             opacity: _,
             translate: _,
             scale: _,
-            transition: _,
-            shadow: _,
-            gradient: _,
         } = self;
         *padding == other.padding
             && *margin == other.margin
@@ -291,7 +199,6 @@ impl Computed {
             && *min_height == other.min_height
             && *max_width == other.max_width
             && *max_height == other.max_height
-            && *border == other.border
             && *text_size == other.text_size
             && *font_weight == other.font_weight
             && *place == other.place
@@ -498,7 +405,7 @@ fn justify_of(tag: u64) -> Justify {
     }
 }
 
-/// The start values of an element, from its properties: nothing is padded, margined, backgrounded or
+/// The start values of an element, from its properties: nothing is padded, margined or
 /// rounded, the flex factors are the defaults of taffy (grow 0, shrink 1), the sizes are the `width` and `height` props,
 /// and the inherited values are the root defaults (the parent's values are folded in later). A `Row` centers its children
 /// across its cross axis, the other elements start them. The named props `padding` (all four sides) and `radius` (M6,
@@ -519,7 +426,6 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         // A panel's `margin` is its distance to the edges of its output, not a spacing around it (ADR 0076, "Surfaces").
         margin: if matches!(kind, Kind::Panel { .. }) { [0.0; 4] } else { sides(props, "margin") },
         gap: crate::opt_length(props, "gap").unwrap_or(0.0).max(0.0),
-        background: [0; 4],
         color: opt_color(props, "color").unwrap_or(DEFAULT_COLOR),
         justify: enum_tag(props, "justify").map_or(Justify::Start, justify_of),
         items,
@@ -533,8 +439,6 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         min_height: crate::opt_length(props, "min_height"),
         max_width: crate::opt_length(props, "max_width"),
         max_height: crate::opt_length(props, "max_height"),
-        border: [0.0; 4],
-        border_color: None,
         radius: crate::opt_length(props, "radius").unwrap_or(0.0),
         text_size: crate::opt_length(props, "size").map_or(DEFAULT_TEXT_SIZE, |size| size.max(0.0)),
         font_weight: opt_int(props, "weight").map_or(DEFAULT_FONT_WEIGHT, |weight| weight.clamp(1, 1000)),
@@ -544,9 +448,6 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
             crate::opt_length(props, "translate_y").unwrap_or(0.0),
         ],
         scale: opt_float(props, "scale").map_or(1.0, |s| s.max(0.0)),
-        transition: NO_TRANSITION,
-        shadow: None,
-        gradient: None,
         place: match enum_tag(props, "place") {
             Some(tag) => Some(place_of(tag)),
             // `x` or `y` alone place the child at the top left (M6-02).
@@ -649,15 +550,14 @@ mod tests {
     }
 
     /// Every computed field, with a change of it from `NONE` (the field alone differs), and whether it is a layout field
-    /// (ADR 0064). The table lists the 23 fields of `Computed`; `layout_eq` names each one, so a new field is classified there.
+    /// (ADR 0064). The table lists the 24 fields of `Computed`; `layout_eq` names each one, so a new field is classified there.
     #[test]
     fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
         type Change = fn(&mut Computed);
-        let table: [(&str, Change, bool); 29] = [
+        let table: [(&str, Change, bool); 24] = [
             ("padding", |c| c.padding[2] = 3.0, true),
             ("margin", |c| c.margin[1] = 3.0, true),
             ("gap", |c| c.gap = 3.0, true),
-            ("background", |c| c.background = [1, 2, 3, 4], false),
             ("color", |c| c.color = [1, 2, 3, 4], false),
             ("justify", |c| c.justify = Justify::End, true),
             ("items", |c| c.items = Align::End, true),
@@ -671,25 +571,9 @@ mod tests {
             ("min_height", |c| c.min_height = Some(30.0), true),
             ("max_width", |c| c.max_width = Some(30.0), true),
             ("max_height", |c| c.max_height = Some(30.0), true),
-            ("border", |c| c.border[0] = 1.0, true),
-            ("border_color", |c| c.border_color = Some([1, 2, 3, 4]), false),
             ("radius", |c| c.radius = 4.0, false),
             ("text_size", |c| c.text_size = 20.0, true),
             ("font_weight", |c| c.font_weight = 700, true),
-            (
-                "shadow",
-                |c| {
-                    c.shadow = Some(ShadowSpec {
-                        layers: [
-                            ShadowLayer { x: 0.0, y: 1.0, blur: 3.0, spread: 0.0, color: [0, 0, 0, 26] },
-                            ShadowLayer { x: 0.0, y: 1.0, blur: 2.0, spread: -1.0, color: [0, 0, 0, 26] },
-                        ],
-                        count: 2,
-                    })
-                },
-                false,
-            ),
-            ("gradient", |c| c.gradient = Some(Gradient { direction: 2, from: [1; 4], via: None, to: [2; 4] }), false),
             ("opacity", |c| c.opacity = 0.5, false),
             ("translate", |c| c.translate = [3.0, 0.0], false),
             ("scale", |c| c.scale = 0.5, false),

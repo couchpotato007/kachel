@@ -60,14 +60,6 @@
             0.0,
             0.0
           ],
-          "background": "#00000000",
-          "border": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "border_color": "#00ff00ff",
           "radius": 0.0,
           "text_size": 20.0,
           "font_weight": 400,

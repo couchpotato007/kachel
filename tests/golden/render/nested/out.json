@@ -111,14 +111,6 @@
                             0.0,
                             0.0
                           ],
-                          "background": "#00000000",
-                          "border": [
-                            0.0,
-                            0.0,
-                            0.0,
-                            0.0
-                          ],
-                          "border_color": "#00ff00ff",
                           "radius": 0.0,
                           "text_size": 20.0,
                           "font_weight": 400,
@@ -193,14 +185,6 @@
                             0.0,
                             0.0
                           ],
-                          "background": "#00000000",
-                          "border": [
-                            0.0,
-                            0.0,
-                            0.0,
-                            0.0
-                          ],
-                          "border_color": "#ff8800ff",
                           "radius": 0.0,
                           "text_size": 20.0,
                           "font_weight": 400,
@@ -237,14 +221,6 @@
                     0.0
                   ],
                   "gap": 4.0,
-                  "background": "#00000000",
-                  "border": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "border_color": "#ffffffff",
                   "radius": 0.0,
                   "text_size": 14.0,
                   "font_weight": 400,
@@ -283,14 +259,6 @@
             0.0
           ],
           "gap": 0.0,
-          "background": "#00000000",
-          "border": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "border_color": "#ffffffff",
           "radius": 0.0,
           "text_size": 14.0,
           "font_weight": 400,
