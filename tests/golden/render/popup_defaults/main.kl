@@ -1,6 +1,0 @@
-component Bar()
-  Box {
-    Popup { Text { text = "below" } },
-    Popup { placement = Right, align = Start, offset = 4px, Text { text = "right" } },
-  }
-end

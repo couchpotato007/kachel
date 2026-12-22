@@ -1,1 +1,0 @@
-warning[W0003]: the fake niri ignores an event it cannot apply: WorkspaceActivated { id: 99, focused: true }

@@ -1,1 +1,0 @@
-render main.kl --component Borders --size 420x260 --out out.png

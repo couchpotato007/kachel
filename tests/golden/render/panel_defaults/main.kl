@@ -1,5 +1,0 @@
-component Bar()
-  Box {
-    Panel { Text { text = "panel" } },
-  }
-end

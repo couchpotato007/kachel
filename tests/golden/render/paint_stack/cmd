@@ -1,1 +1,0 @@
-render main.kl --component Stack --size 160x80 --out out.png

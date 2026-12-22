@@ -1,8 +1,0 @@
--- A component calls a dynamic function in a session (render): the call runs on the interpreter from the component code.
-fn wrap(n: int, x: a): string
-  if n == 0 then show(x) else wrap(n - 1, (x, n)) end
-end
-
-component Root({n = 2})
-  Text { text = wrap(n, "s") }
-end

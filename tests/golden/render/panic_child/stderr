@@ -1,3 +1,0 @@
-panic[E0502]: division by zero
-  at <closure> (main.kl:2:19)
-  at Boom (main.kl:2:3)

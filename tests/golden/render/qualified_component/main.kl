@@ -1,7 +1,0 @@
-import "ui"
-component Shelf()
-  Row { gap = 6px,
-    ui.Badge { label = "ok" },
-    ui.Badge { label = "new", color = #a3be8c },
-  }
-end

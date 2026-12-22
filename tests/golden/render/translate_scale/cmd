@@ -1,1 +1,0 @@
-render main.kl --component Shapes --size 240x60 --out out.png

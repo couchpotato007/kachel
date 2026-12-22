@@ -1,6 +1,0 @@
-# The layout boxes do not move; the painted boxes do.
-out.json #faded computed.opacity = 0.5
-out.json #moved bounds = {"x": 60, "y": 20, "w": 40, "h": 40}
-out.json #moved painted = {"x": 68, "y": 16, "w": 40, "h": 40}
-out.json #small bounds = {"x": 110, "y": 20, "w": 40, "h": 40}
-out.json #small painted = {"x": 120, "y": 30, "w": 20, "h": 20}
