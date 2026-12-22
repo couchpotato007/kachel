@@ -1,0 +1,10 @@
+-- Spacing properties (M6, ADR 0076): a side wins over its axis, which wins over the base, whatever the order.
+component Spacing()
+  Row {
+    gap = 8px,
+    paint = [Fill(#1e293bff)],
+    Box { padding_left = 2px, padding = 10px, padding_x = 6px, paint = [Fill(#3b82f6ff)], Text { text = "a" } },
+    Box { margin_top = 4px, margin = 8px, paint = [Fill(#22c55eff)], Text { text = "b" } },
+    Box { padding_y = 12px, margin_x = 3px, paint = [Fill(#ef4444ff)], Text { text = "c" } },
+  }
+end

@@ -72,9 +72,31 @@ static BUTTON_PROPS: [PropSpec; 9] = [
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
+/// The named properties of M6 that may not stand beside `style` on this branch (E0328).
+pub const NAMED_LOOK_PROPS: &[&str] = &[
+    "padding",
+    "padding_x",
+    "padding_y",
+    "padding_top",
+    "padding_right",
+    "padding_bottom",
+    "padding_left",
+    "margin",
+    "margin_x",
+    "margin_y",
+    "margin_top",
+    "margin_right",
+    "margin_bottom",
+    "margin_left",
+    "gap",
+    "radius",
+    "paint",
+];
+
 /// The props of `Row`, `Column` and `Box`, in declaration order. `on_click`, `padding`, `radius` and `paint` are the named
-/// properties of M6 (ADR 0076); they stand beside `style` only where `style` is not written (E0328).
-static CONTAINER_PROPS: [PropSpec; 10] = [
+/// properties of M6 (ADR 0076); they stand beside `style` only where `style` is not written (E0328). The spacing props
+/// (`padding_x` and the sides, `margin` and its family, `gap`) are named properties too.
+static CONTAINER_PROPS: [PropSpec; 24] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
@@ -82,6 +104,20 @@ static CONTAINER_PROPS: [PropSpec; 10] = [
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "gap", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },

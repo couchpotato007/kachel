@@ -2441,10 +2441,26 @@ impl<'a> Checker<'a> {
                         );
                         if prop_name == "style" {
                             style_span.get_or_insert(prop_span.clone());
-                        } else if matches!(prop_name.as_str(), "padding" | "radius" | "paint")
+                        } else if elements::NAMED_LOOK_PROPS.contains(&prop_name.as_str())
                             && !matches!(target, Some(ElementRef::Component(_)))
+                            // A panel's `margin` is its own prop, the distance to the edges (ADR 0076, "Surfaces").
+                            && !(matches!(target, Some(ElementRef::Panel)) && prop_name == "margin")
                         {
                             named_span.get_or_insert(prop_span.clone());
+                        }
+                        // E0329 (M6, ADR 0076): padding and gap are 0px or more; a margin may be negative.
+                        if !matches!(target, Some(ElementRef::Component(_)))
+                            && (prop_name.starts_with("padding") || prop_name == "gap")
+                            && is_negative_length(value)
+                        {
+                            self.push(
+                                "E0329",
+                                format!("`{prop_name}` cannot be negative"),
+                                value.span.clone(),
+                                vec![(value.span.clone(), "a negative length".into())],
+                                vec!["padding and gap are 0px or more".into()],
+                                vec![],
+                            );
                         }
                         if prop_name == "id" && matches!(target, Some(t) if !matches!(t, ElementRef::Component(_))) {
                             self.element_id(value);
@@ -5872,5 +5888,14 @@ impl<'a> Checker<'a> {
         let mut vars = Vec::new();
         self.free_vars(&ty, &mut vars);
         Scheme { vars: vars.into_iter().map(|v| (v, self.cons[v as usize].clone())).collect(), ty }
+    }
+}
+
+/// Whether a spacing value is a negative length literal: `-4px`, or a length written below zero.
+fn is_negative_length(value: &Expr) -> bool {
+    match &value.kind {
+        ExprKind::Unary { op: UnOp::Neg, operand, .. } => matches!(operand.kind, ExprKind::Length(_)),
+        ExprKind::Length(v) => *v < 0.0,
+        _ => false,
     }
 }

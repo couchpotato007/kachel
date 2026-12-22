@@ -1164,6 +1164,18 @@ fn applied_one(value: &Owned) -> Option<Applied> {
     Some(Applied { spec, value })
 }
 
+/// The four sides `[top, right, bottom, left]` of a spacing property `base` (`padding` or `margin`, M6, ADR 0076): a side
+/// (`padding_left`) wins over its axis (`padding_x`), which wins over the base (`padding`), whatever the order they are
+/// written in. A side that none of them sets is 0.
+fn sides(props: &[(Rc<str>, Owned)], base: &str) -> [f32; 4] {
+    let get = |name: String| crate::opt_length(props, &name);
+    let axis_x = get(format!("{base}_x"));
+    let axis_y = get(format!("{base}_y"));
+    let all = get(base.to_string());
+    let side = |name: &str, axis: Option<f32>| get(format!("{base}_{name}")).or(axis).or(all).unwrap_or(0.0);
+    [side("top", axis_y), side("right", axis_x), side("bottom", axis_y), side("left", axis_x)]
+}
+
 /// The start values of an element, before the utilities of its `style` list: nothing is padded, margined, backgrounded or
 /// rounded, the flex factors are the defaults of taffy (grow 0, shrink 1), the sizes are the `width` and `height` props,
 /// and the inherited values are the root defaults (the parent's values are folded in later). A `Row` centers its children
@@ -1176,9 +1188,10 @@ fn start(kind: &Kind, props: &[(Rc<str>, Owned)]) -> Option<Computed> {
         _ => Align::Start,
     };
     Some(Computed {
-        padding: crate::opt_length(props, "padding").map_or([0.0; 4], |p| [p; 4]),
-        margin: [0.0; 4],
-        gap: 0.0,
+        padding: sides(props, "padding").map(|v| v.max(0.0)),
+        // A panel's `margin` is its distance to the edges of its output, not a spacing around it (ADR 0076, "Surfaces").
+        margin: if matches!(kind, Kind::Panel { .. }) { [0.0; 4] } else { sides(props, "margin") },
+        gap: crate::opt_length(props, "gap").unwrap_or(0.0).max(0.0),
         background: [0; 4],
         color: DEFAULT_COLOR,
         justify: Justify::Start,

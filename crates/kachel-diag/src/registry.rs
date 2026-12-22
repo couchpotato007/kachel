@@ -1162,6 +1162,29 @@ Corrected: the look is written in the named properties only.
 ",
     },
     CodeInfo {
+        code: "E0329",
+        title: "a spacing property is negative",
+        explain: "\
+E0329: a spacing property is negative
+
+The spacing properties `padding`, its sides and axes (`padding_x`, `padding_left` and so on) and `gap` are 0px or
+more: a negative padding or gap is refused, and the label shows the value. A margin may be negative, as in CSS. A
+spacing value that is computed, not written as a literal, is clamped to 0px at run time without a message.
+
+Wrong: a negative `padding_left`.
+
+    component Chip()
+      Box { padding_left = -4px, Text { text = \"x\" } }
+    end
+
+Corrected: a padding of 0px or more.
+
+    component Chip()
+      Box { padding_left = 4px, Text { text = \"x\" } }
+    end
+",
+    },
+    CodeInfo {
         code: "E0310",
         title: "type does not support operator",
         explain: "\
