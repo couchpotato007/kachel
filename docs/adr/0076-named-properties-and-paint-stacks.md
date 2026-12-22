@@ -56,6 +56,7 @@ end
 - **Paints of M6.** `Fill(Color)`, `Gradient(Direction, [Color])` with evenly spaced stops, `Border(Length, Color)`,
   `BorderTop`, `BorderRight`, `BorderBottom` and `BorderLeft` with the same payload, and `Shadow({x, y, blur, spread, color})`.
   `Direction` has `Up Down ToLeft ToRight ToTopLeft ToTopRight ToBottomLeft ToBottomRight` (`Left` and `Right` are `Placement`).
+- A `Text` takes the box properties too (padding, margin, sizes, `align_self`, `radius`, `paint`, `on_click`), not the container ones (M6-09).
 - **A border is paint.** It takes no room in the layout; `padding` makes the room.
 - **Options records.** A record literal written directly in a paint may leave fields out, as an element may leave out
   properties. A record that is not a literal has every field.

@@ -1,0 +1,2 @@
+main.kl:2:22: error[E0306]: `Text` has no prop `gap`
+  label at 2:22: not a prop of this element

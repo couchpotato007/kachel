@@ -56,18 +56,44 @@ pub struct PropSpec {
     pub fill: PropFill,
 }
 
-/// The props of `Text`, in declaration order. Every built-in element takes `id` last: an optional string that names the node for
-/// the inspector (#121); it changes neither layout nor paint.
-static TEXT_PROPS: [PropSpec; 21] = [
+/// The props of `Text`, in declaration order. A `Text` is a box around its line: it takes the box properties of `Row`, `Column`
+/// and `Box` (`on_click`, the spacing and size props, the flex child props, `radius`, `paint`; M6, SPEC 10.7), but not `gap`,
+/// `justify`, `align` or `wrap`, since it has no children. Every built-in element takes `id` last: an optional string that names
+/// the node for the inspector (#121); it changes neither layout nor paint.
+static TEXT_PROPS: [PropSpec; 45] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "style", ty: PropTy::Styles, fill: PropFill::EmptyArray },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "place", ty: PropTy::Enum("Position"), fill: PropFill::Optional },
     PropSpec { name: "x", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "align_self", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "grow", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "shrink", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
     PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Optional },
     PropSpec { name: "size", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "weight", ty: PropTy::Int, fill: PropFill::Optional },
