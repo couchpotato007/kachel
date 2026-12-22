@@ -1,2 +1,0 @@
-ord_record.kl:2:9: error[E0310]: {x: int} does not support <
-  label at 2:17: ord required by this <

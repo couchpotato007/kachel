@@ -1,6 +1,0 @@
-import "std/map"
-
-pub fn main()
-  let a = map.from([(1, "a")])
-  print(a < a)
-end

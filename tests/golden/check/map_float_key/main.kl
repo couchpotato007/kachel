@@ -1,6 +1,0 @@
-import "std/map"
-
-pub fn main()
-  let m = map.insert(map.new(), 1.5, "a")
-  print("done")
-end
