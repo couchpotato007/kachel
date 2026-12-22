@@ -1,0 +1,34 @@
+norm2 of a literal record: 1.0
+norm2 of an annotated Point: 25.0
+alias record shown: {x = 3.0, y = 4.0}
+alias tuple destructured sum: 3
+open row, closed record: 1.0
+open row, wider record: 2.0
+after field assign: {x = 5.0, y = 2.5}
+copy made before a later assign: {x = 5.0, y = 2.5}
+original after a later assign: {x = 4.0, y = 2.5}
+nested array element: [[0, 0], [5, 0]]
+array element compound and element from element: [11, 2, 22]
+record field holding an array: {items = [9, 2], name = "r"}
+field of a record in an array: [{name = "a"}, {name = "y"}]
+array original after a copy changed: [11, 2, 22]
+array copy changed: [11, 0, 22]
+compound assignment by index: [0, 1]
+pattern sum of renamed field: 3.0
+pattern with a punned field: pt
+pattern with a renamed name, ignoring x: pt
+punned fields: {px = 1.0, py = 2.0}
+record update with a punned field: {px = 1.0, py = 2.0}
+empty record: {}
+trailing comma record: {x = 1}
+punned parameter record: {x = 3.0}
+return of a record in an if: {n = 2}
+return after the if: {n = 0}
+open row with a label field, norm: 5.0
+open row, fields in another order, norm: 5.0
+annotated record return, sum: 2.0
+record with a text field shown: {name = "q", x = 1.0, y = 2.0}
+annotated record shown: {x = 5.0, y = 0.0}
+updated copy: {x = 10.0, y = 2.0}
+original kept: {x = 1.0, y = 2.0}
+var record updated: {x = 0.5, y = 2.5}
