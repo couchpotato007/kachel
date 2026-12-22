@@ -1,0 +1,33 @@
+# Panel defaults: at the top centre, no margin, no exclusive zone, keyboard OnDemand. The Panel takes no room (0x0).
+out.json #panel_default children[0].props.position = "TopCenter"
+out.json #panel_default children[0].props.margin = 0
+out.json #panel_default children[0].props.exclusive_zone = 0
+out.json #panel_default children[0].props.keyboard = "OnDemand"
+out.json #panel_default children[0].bounds = {"x": 0, "y": 0, "w": 0, "h": 0}
+# Panel with explicit values: each value is kept as written.
+out.json #panel_explicit children[0].props.position = "BottomRight"
+out.json #panel_explicit children[0].props.margin = 8
+out.json #panel_explicit children[0].props.keyboard = "Exclusive"
+out.json #panel_explicit children[0].props.exclusive_zone = 12
+out.json #panel_explicit children[0].props.width = 100
+out.json #panel_explicit children[0].props.height = 30
+out.json #panel_explicit children[0].bounds = {"x": 0, "y": 0, "w": 0, "h": 0}
+# Popup defaults: below the anchor, centred, no offset. A popup takes no room (0x0).
+out.json #popup_default children[0].props.placement = "Below"
+out.json #popup_default children[0].props.align = "Center"
+out.json #popup_default children[0].props.offset = 0
+out.json #popup_default children[0].bounds = {"x": 0, "y": 0, "w": 0, "h": 0}
+# Popup with explicit values: to the right, at the start, 4px away.
+out.json #popup_explicit children[0].props.placement = "Right"
+out.json #popup_explicit children[0].props.align = "Start"
+out.json #popup_explicit children[0].props.offset = 4
+out.json #popup_explicit children[0].bounds = {"x": 0, "y": 0, "w": 0, "h": 0}
+# Lifecycle blocks: the modifiers are listed in the order hover, starting, exiting. A render is one frame with no motion, so
+# starting is not active; the exiting values are kept but not applied. The box keeps its opacity 1.
+out.json #b modifiers[0].kind = "hover"
+out.json #b modifiers[1].kind = "starting"
+out.json #b modifiers[1].active = false
+out.json #b modifiers[2].kind = "exiting"
+out.json #b modifiers[2].active = false
+out.json #b modifiers[2].props = {"opacity": 0, "translate_y": -8}
+out.json #b computed.opacity = 1
